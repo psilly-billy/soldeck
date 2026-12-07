@@ -30,7 +30,7 @@ let mockWorkspace = {
   target: {
     id: 'target-1',
     organizationId: 'org-1',
-    projectId: 'soldeck-sandbox',
+    projectId: 'example-project',
     displayName: 'Sandbox',
     defaultRegion: 'us-central1',
     status: 'healthy' as const,
@@ -71,7 +71,7 @@ vi.mock('../apps/web/src/components/workspace/workspace-context', () => ({
 
 const sampleIam: CloudTargetIam = {
   cloudTargetId: 'target-1',
-  projectId: 'soldeck-sandbox',
+  projectId: 'example-project',
   onboardingRequired: false,
   apis: { status: 'available', stale: false, observedAt: '2026-12-02T12:00:00.000Z', data: {} },
   policy: {
@@ -96,7 +96,7 @@ const sampleIam: CloudTargetIam = {
     status: 'available',
     stale: false,
     observedAt: '2026-12-02T12:00:00.000Z',
-    data: [{ email: 'app@soldeck-sandbox.iam.gserviceaccount.com', uniqueId: '1', displayName: 'App', disabled: false }],
+    data: [{ email: 'app@example-project.iam.gserviceaccount.com', uniqueId: '1', displayName: 'App', disabled: false }],
   },
   viewer: { directBindings: [], caveat: 'Direct project bindings only.' },
   protectedEnvironments: [{ id: 'env-1', name: 'prod' }],
@@ -115,7 +115,7 @@ function stubSettingsFetch(onPost?: (url: string) => void) {
     if (url.endsWith('/apis')) {
       return Response.json({
         cloudTargetId: 'target-1',
-        projectId: 'soldeck-sandbox',
+        projectId: 'example-project',
         services: [
           { serviceName: 'serviceusage.googleapis.com', title: 'Service Usage API', state: 'ENABLED' },
           { serviceName: 'run.googleapis.com', title: 'Cloud Run Admin API', state: 'ENABLED' },
@@ -322,8 +322,8 @@ describe('SettingsTab scope split and sub-navigation', () => {
 describe('DangerZone post-teardown leftovers display', () => {
   it('shows retained shared images instead of "No billable resources remaining" and displays failure reasons', async () => {
     stubSettingsFetch();
-    const sharedDigest = 'us-central1-docker.pkg.dev/soldeck-sandbox/soldeck/api@sha256:' + 'a'.repeat(64);
-    const failedArchive = 'gs://shared-source/soldeck-github-app/soldeck-sandbox/org-1/dep-1/src.tar.gz#99';
+    const sharedDigest = 'us-central1-docker.pkg.dev/example-project/soldeck/api@sha256:' + 'a'.repeat(64);
+    const failedArchive = 'gs://shared-source/soldeck-github-app/example-project/org-1/dep-1/src.tar.gz#99';
 
     mockWorkspace.teardowns = [
       {
@@ -393,9 +393,9 @@ describe('DangerZone post-teardown leftovers display', () => {
 
   it('labels post-teardown artifact leftovers as Image, Package, Source archive, and State object when artifactKind is set', async () => {
     stubSettingsFetch();
-    const imgRef = 'us-central1-docker.pkg.dev/soldeck-sandbox/soldeck/api@sha256:' + 'b'.repeat(64);
-    const pkgRef = 'us-central1-docker.pkg.dev/soldeck-sandbox/soldeck/api';
-    const archiveRef = 'gs://shared-source/soldeck-github-app/soldeck-sandbox/org-1/dep-2/src.tar.gz#101';
+    const imgRef = 'us-central1-docker.pkg.dev/example-project/soldeck/api@sha256:' + 'b'.repeat(64);
+    const pkgRef = 'us-central1-docker.pkg.dev/example-project/soldeck/api';
+    const archiveRef = 'gs://shared-source/soldeck-github-app/example-project/org-1/dep-2/src.tar.gz#101';
     const stateRef = 'gs://soldeck-tfstate/soldeck/org-1/env-1/default.tfstate';
 
     mockWorkspace.teardowns = [

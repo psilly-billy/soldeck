@@ -23,11 +23,11 @@ const externalDetail: BucketDetail = {
   lastKnownStatus: 'active',
   provisioned: true,
   disconnected: false,
-  target: { id: '22222222-2222-4222-8222-222222222222', projectId: 'soldeck-sandbox', displayName: 'Sandbox' },
+  target: { id: '22222222-2222-4222-8222-222222222222', projectId: 'example-project', displayName: 'Sandbox' },
   environment: null,
   protectedEnvironments: [{ id: '33333333-3333-4333-8333-333333333333', name: 'production' }],
   capability: { canDelete: true, reason: null, code: null, mode: 'external_operation', requiresExternalWriteConfirmation: true, warnings: [] },
-  consoleUrls: bucketConsoleUrls('soldeck-sandbox', 'ext-assets-bucket'),
+  consoleUrls: bucketConsoleUrls('example-project', 'ext-assets-bucket'),
 };
 
 const standardManagedDetail: BucketDetail = {
@@ -42,14 +42,14 @@ const standardManagedDetail: BucketDetail = {
 /** The answer of GET /api/cloud-targets/{id}/access for the given held permissions. */
 function accessAnswer(granted: readonly string[]) {
   return Response.json({
-    project: { cloudTargetId: externalDetail.target.id, projectId: 'soldeck-sandbox', name: 'Sandbox' },
-    access: summarizeProjectAccess('soldeck-sandbox', granted, 'you@example.com'),
+    project: { cloudTargetId: externalDetail.target.id, projectId: 'example-project', name: 'Sandbox' },
+    access: summarizeProjectAccess('example-project', granted, 'you@example.com'),
   });
 }
 
 const nonEmptyObs: BucketObservation = {
   identity: {
-    projectId: 'soldeck-sandbox',
+    projectId: 'example-project',
     projectNumber: '999000111',
     bucketName: 'ext-assets-bucket',
     timeCreated: '2026-01-01T00:00:00.000Z',

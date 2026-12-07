@@ -22,7 +22,7 @@ const mockRouter: AppRouterInstance = {
 const target = {
   id: '99999999-9999-4999-8999-999999999999',
   organizationId: 'org-1',
-  projectId: 'soldeck-sandbox',
+  projectId: 'example-project',
   displayName: 'Sandbox',
   defaultRegion: 'us-central1',
   status: 'healthy' as const,
@@ -133,7 +133,7 @@ describe('Workspace disconnected banner reconnect', () => {
     fireEvent.click(reconnectButton);
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Reconnect soldeck-sandbox?')).toBeTruthy();
+    expect(within(dialog).getByText('Reconnect example-project?')).toBeTruthy();
     expect(within(dialog).getByText('Its environments and history come back, and Soldeck checks the connection.')).toBeTruthy();
 
     await act(async () => {

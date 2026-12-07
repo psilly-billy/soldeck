@@ -58,13 +58,13 @@ const OTHER_ENV = '44444444-4444-4444-8444-444444444444';
 const actor = { organizationId: 'org-1', actor: 'v@example.com' };
 
 const cloudTarget = {
-  id: PROJECT_ID, organizationId: 'org-1', projectId: 'soldeck-sandbox', displayName: 'Sandbox', defaultRegion: 'us-central1',
+  id: PROJECT_ID, organizationId: 'org-1', projectId: 'example-project', displayName: 'Sandbox', defaultRegion: 'us-central1',
   status: 'healthy', diagnostics: [], disconnectedAt: null,
 };
 const environment = { id: ENV, organizationId: 'org-1', applicationId: 'app-1', cloudTargetId: PROJECT_ID, name: 'prod', protectionTier: 'protected' };
 
 const externalRow = {
-  id: ID, organizationId: 'org-1', cloudTargetId: PROJECT_ID, projectId: 'soldeck-sandbox', cloudTargetDisplayName: 'Sandbox',
+  id: ID, organizationId: 'org-1', cloudTargetId: PROJECT_ID, projectId: 'example-project', cloudTargetDisplayName: 'Sandbox',
   resourceType: 'database', nativeName: 'legacy-db', region: 'us-central1', status: 'RUNNABLE', metadata: null, lastSyncedAt: '2026-11-27T00:00:00.000Z',
 };
 
@@ -124,7 +124,7 @@ describe('Database and Secret pages', () => {
     mocks.findDefaultProjectEnvironment.mockResolvedValueOnce(null);
     render(await DatabaseDetailPage({ params: Promise.resolve({ origin: 'external', id: ID }) }));
     expect(screen.getByText(/does not have a workspace environment yet/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Open soldeck-sandbox' }).getAttribute('href')).toBe(`/projects/${PROJECT_ID}`);
+    expect(screen.getByRole('link', { name: 'Open example-project' }).getAttribute('href')).toBe(`/projects/${PROJECT_ID}`);
   });
 });
 

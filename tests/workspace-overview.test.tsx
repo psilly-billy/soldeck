@@ -60,7 +60,7 @@ function resource(overrides: Partial<WorkspaceResource>): WorkspaceResource {
 }
 
 const architecture: ProjectArchitecture = {
-  projectId: 'soldeck-sandbox',
+  projectId: 'example-project',
   discoveredAt: iso(),
   nodes: [],
   edges: [],
@@ -72,7 +72,7 @@ const architecture: ProjectArchitecture = {
 
 function baseWorkspace(overrides: Record<string, unknown> = {}) {
   return {
-    target: { id: TARGET_ID, projectId: 'soldeck-sandbox', displayName: 'Sandbox', defaultRegion: 'us-central1' },
+    target: { id: TARGET_ID, projectId: 'example-project', displayName: 'Sandbox', defaultRegion: 'us-central1' },
     environment: { id: 'env-1', name: 'production' },
     protectedEnvironment: false,
     ready: true, inventoryReady: true, inventoryError: '', syncing: false, lastSyncedAt: iso(-3600_000),
@@ -434,7 +434,7 @@ describe('overview model', () => {
       resources: [],
       openDriftCount: 0,
       architecture: {
-        projectId: 'soldeck-sandbox',
+        projectId: 'example-project',
         discoveredAt: iso(),
         nodes: [],
         edges: [],

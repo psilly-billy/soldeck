@@ -39,7 +39,7 @@ let mockWorkspace = {
   target: {
     id: 'target-1',
     organizationId: 'org-1',
-    projectId: 'soldeck-sandbox',
+    projectId: 'example-project',
     displayName: 'Sandbox',
     defaultRegion: 'us-central1',
     status: 'healthy' as const,
@@ -73,7 +73,7 @@ const defaultEnv: ProjectEnvironmentItem = {
   cloudTargetId: 'target-1',
   name: 'default',
   protectionTier: 'standard',
-  applicationName: 'soldeck-sandbox',
+  applicationName: 'example-project',
   isDefault: true,
 };
 
@@ -84,7 +84,7 @@ const prodEnv: ProjectEnvironmentItem = {
   cloudTargetId: 'target-1',
   name: 'production',
   protectionTier: 'protected',
-  applicationName: 'soldeck-sandbox',
+  applicationName: 'example-project',
   isDefault: false,
 };
 
@@ -95,7 +95,7 @@ const stagingEnv: ProjectEnvironmentItem = {
   cloudTargetId: 'target-1',
   name: 'staging',
   protectionTier: 'standard',
-  applicationName: 'soldeck-sandbox',
+  applicationName: 'example-project',
   isDefault: false,
 };
 

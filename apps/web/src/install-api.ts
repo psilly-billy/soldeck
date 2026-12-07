@@ -26,7 +26,7 @@ export type GetInstallService = (actor: ActorContext) => Promise<InstallService>
 export async function getInstallService(actor: ActorContext): Promise<InstallService> {
   const { pool } = await getRuntime();
   return {
-    summary: () => installIdentitySummary(pool, actor.organizationId),
+    summary: () => installIdentitySummary(pool, actor.organizationId, actor.hiddenCloudTargetIds),
     takeOver: request => takeOverInstall(pool, actor, request),
     answerCopy: input => answerInstallCopy(pool, actor, input),
   };

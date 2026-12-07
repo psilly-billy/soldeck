@@ -19,11 +19,11 @@ function makeChange(overrides: Partial<OwnershipChange> = {}): OwnershipChange {
     cloudTargetId: '44444444-4444-4444-8444-444444444444',
     action: 'adopt',
     status: 'awaiting_confirmation',
-    identity: { projectId: 'soldeck-sandbox', region: 'us-central1', nativeName: 'billing-api' },
+    identity: { projectId: 'example-project', region: 'us-central1', nativeName: 'billing-api' },
     managedResourceId: '55555555-5555-4555-8555-555555555555',
     externalResourceId: '66666666-6666-4666-8666-666666666666',
     preview: {
-      identity: { projectId: 'soldeck-sandbox', region: 'us-central1', nativeName: 'billing-api' },
+      identity: { projectId: 'example-project', region: 'us-central1', nativeName: 'billing-api' },
       stateAddress: 'google_cloud_run_v2_service.adopted',
       spec: {
         name: 'billing-api',
@@ -39,7 +39,7 @@ function makeChange(overrides: Partial<OwnershipChange> = {}): OwnershipChange {
       dependencies: [
         {
           resourceType: 'database',
-          nativeName: 'soldeck-sandbox:us-central1:billing-db',
+          nativeName: 'example-project:us-central1:billing-db',
           resolution: 'resolved',
           externalResourceId: '77777777-7777-4777-8777-777777777777',
           consoleUrl: 'https://console.cloud.google.com/sql/instances/billing-db',
@@ -304,7 +304,7 @@ describe('OwnershipChangeSheet & workspace adoption model', () => {
       createdAt: '2026-12-02T14:50:00.000Z',
       updatedAt: '2026-12-02T14:50:00.000Z',
       adoption: {
-        identity: { projectId: 'soldeck-sandbox', region: 'us-central1', nativeName: 'billing-api' },
+        identity: { projectId: 'example-project', region: 'us-central1', nativeName: 'billing-api' },
         adoptedAt: '2026-12-02T14:50:00.000Z',
         dependencies: [],
         limitations: [],
@@ -315,7 +315,7 @@ describe('OwnershipChangeSheet & workspace adoption model', () => {
       id: '66666666-6666-4666-8666-666666666666',
       organizationId: adopted.organizationId,
       cloudTargetId: '44444444-4444-4444-8444-444444444444',
-      projectId: 'soldeck-sandbox',
+      projectId: 'example-project',
       cloudTargetDisplayName: 'Sandbox',
       resourceType: 'service',
       nativeName: 'billing-api',

@@ -10,6 +10,10 @@ const ACTION_LABELS: Record<string, string> = {
   disconnected: 'Disconnect project',
   project_renamed: 'Rename project',
   project_created: 'Create project',
+  project_deleted: 'Delete project from Google Cloud',
+  project_deleted_outside: 'Project found deleted in Google Cloud',
+  project_restored: 'Restore project',
+  deleted_project_removed: 'Remove deleted project from the list',
   verification_requested: 'Check connection',
   verified: 'Check connection',
 
@@ -222,6 +226,11 @@ const ACTION_CATEGORIES: Record<string, ActivityEventCategory> = {
   project_renamed: 'sync',
   // A new Google Cloud project, created from Soldeck
   project_created: 'infrastructure',
+  // A Google Cloud project deleted or restored (from Soldeck, or found deleted)
+  project_deleted: 'infrastructure',
+  project_deleted_outside: 'infrastructure',
+  project_restored: 'infrastructure',
+  deleted_project_removed: 'sync',
   verification_requested: 'sync',
   verified: 'sync',
   install_id_rotated: 'access',

@@ -16,7 +16,7 @@ const mapSync = vi.fn();
 
 vi.mock('../apps/web/src/components/workspace/workspace-context', () => ({
   useWorkspace: () => ({
-    target: { id: TARGET_ID, projectId: 'soldeck-sandbox', displayName: 'Sandbox', defaultRegion: 'us-central1' },
+    target: { id: TARGET_ID, projectId: 'example-project', displayName: 'Sandbox', defaultRegion: 'us-central1' },
     environment: { id: 'env-1', name: 'production' },
     architecture: null,
     resources: [], managed: [], external: [], changes: mapChanges,
@@ -34,7 +34,7 @@ function openItem(id: string) {
     cloudTargetId: TARGET_ID,
     discoveryId: 'disc',
     changeKey: `service:us-central1:${id}`,
-    identity: { projectId: 'soldeck-sandbox', resourceType: 'service', region: 'us-central1', nativeName: `svc-${id}` },
+    identity: { projectId: 'example-project', resourceType: 'service', region: 'us-central1', nativeName: `svc-${id}` },
     scope: '*',
     kind: 'changed',
     classification: 'out_of_band',

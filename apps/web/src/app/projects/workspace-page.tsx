@@ -50,7 +50,11 @@ export function parseInitialTab(value: string | string[] | undefined): Workspace
   return resolveWorkspaceLocation({ tab: firstParam(value) })?.tab;
 }
 
-export type WorkspaceCloudTarget = CloudTarget & { disconnectedAt: Date | string | null };
+export type WorkspaceCloudTarget = CloudTarget & {
+  disconnectedAt: Date | string | null;
+  /** Set when the project was deleted in Google Cloud (it is then disconnected too). */
+  googleDeletedAt?: Date | string | null;
+};
 
 const loadEnvironmentCached = cache(async (
   organizationId: string,
@@ -189,6 +193,7 @@ export async function renderEnvironmentWorkspace({
         initialExternalResources={externalResources}
         initialAuditEntries={auditPage.entries}
         disconnected={disconnected}
+        deletedInGoogleAt={cloudTarget.googleDeletedAt ? new Date(cloudTarget.googleDeletedAt).toISOString() : null}
         scope={scope}
         contextEnvParam={contextEnvParam}
         initialTab={initialLocation?.tab}

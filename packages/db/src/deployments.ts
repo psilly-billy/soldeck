@@ -1,5 +1,5 @@
 import { activeOwnershipStatuses } from './ownership-reservations';
-import { backgroundWorkAllowed } from './background-work';
+import { backgroundHiddenTargets, backgroundWorkAllowed } from './background-work';
 import { activeStateMoveSql } from './state-location';
 import {
   allowInstallConflictInTransaction, copiedDatabaseCheck, installConflictAs, unconfirmedInstallConflict,
@@ -1171,6 +1171,8 @@ export async function pollGitHubBranches(pool: Pool, boss: PgBoss, gitPort: GitP
   const queued: Deployment[] = [];
   // Signed out: GitHub is not asked and no deployment is queued. Due sources are polled after sign-in.
   if (!(await backgroundWorkAllowed(boss))) return { queued };
+  // Sources in projects the signed-in account cannot reach are not polled: they stay due.
+  const hidden = await backgroundHiddenTargets(boss);
   for (let count = 0; count < 10 && !signal.aborted; count++) {
     // Reserve one source before making a GitHub request. The next due time both rotates the
     // work across sources and lets another worker recover the reservation after a crash.
@@ -1184,6 +1186,7 @@ export async function pollGitHubBranches(pool: Pool, boss: PgBoss, gitPort: GitP
       JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
       WHERE ds.config->>'pushDetection' = 'poll' AND ds.branch_poll_after <= now()
         AND (i.branch_poll_after IS NULL OR i.branch_poll_after <= now()) AND ct.disconnected_at IS NULL
+        AND NOT (ct.id = ANY($1::uuid[]))
         AND mr.resource_type = 'service' AND mr.applied_spec IS NOT NULL
         AND (ds.config->>'automaticDeploy' = 'true' OR ds.config->>'webhookMode' = 'candidate')
       ORDER BY ds.branch_poll_after, ds.organization_id, ds.environment_id, ds.managed_resource_id
@@ -1196,7 +1199,7 @@ export async function pollGitHubBranches(pool: Pool, boss: PgBoss, gitPort: GitP
     FROM next WHERE (ds.organization_id, ds.environment_id, ds.managed_resource_id) =
       (next.organization_id, next.environment_id, next.managed_resource_id)
     RETURNING ds.organization_id AS "organizationId", ds.environment_id AS "environmentId",
-      ds.managed_resource_id AS "resourceId", ds.config, ds.branch_poll_claim AS id`);
+      ds.managed_resource_id AS "resourceId", ds.config, ds.branch_poll_claim AS id`, [hidden]);
     if (!claim || signal.aborted) break;
     try {
       const sha = parseCommitSha(await gitPort.resolveCommit(claim.config.repo, claim.config.branch, claim.config, signal));

@@ -74,7 +74,7 @@ describe('ResourcesTab job rows', () => {
       notify: vi.fn(),
       openActivity: vi.fn(),
       environment: { id: 'env-1', name: 'dev', protectionTier: 'standard' },
-      target: { id: 't-1', projectId: 'soldeck-sandbox', displayName: 'Sandbox', status: 'healthy' },
+      target: { id: 't-1', projectId: 'example-project', displayName: 'Sandbox', status: 'healthy' },
     });
 
     render(<ResourcesTab />);

@@ -16,12 +16,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const SOLDECK_SA = 'soldeck-operator@soldeck-sandbox.iam.gserviceaccount.com';
+const SOLDECK_SA = 'soldeck-operator@example-project.iam.gserviceaccount.com';
 const SOLDECK_REASON = 'Soldeck uses this account. Removing its access can stop Soldeck from working.';
 
 const sampleIam: CloudTargetIam = {
   cloudTargetId: 'target-1',
-  projectId: 'soldeck-sandbox',
+  projectId: 'example-project',
   systemServiceAccounts: [{ email: SOLDECK_SA, role: 'service_account', label: 'Soldeck system', reason: SOLDECK_REASON }],
   onboardingRequired: false,
   apis: { status: 'available', stale: false, observedAt: '2026-12-02T12:00:00.000Z', data: { 'run.googleapis.com': 'enabled' } },
@@ -47,7 +47,7 @@ const sampleIam: CloudTargetIam = {
     stale: false,
     observedAt: '2026-12-02T12:00:00.000Z',
     data: [
-      { email: 'app@soldeck-sandbox.iam.gserviceaccount.com', uniqueId: '1001', displayName: 'App', disabled: false },
+      { email: 'app@example-project.iam.gserviceaccount.com', uniqueId: '1001', displayName: 'App', disabled: false },
       { email: SOLDECK_SA, uniqueId: '1002', displayName: 'Soldeck', disabled: false },
     ],
   },
@@ -56,7 +56,7 @@ const sampleIam: CloudTargetIam = {
     caveat: 'Direct project bindings only. Inherited org/folder/group roles are not expanded.',
   },
   protectedEnvironments: [],
-  warnings: [{ code: 'broad_project_role', message: 'app@soldeck-sandbox.iam.gserviceaccount.com holds roles/editor' }],
+  warnings: [{ code: 'broad_project_role', message: 'app@example-project.iam.gserviceaccount.com holds roles/editor' }],
   observedAt: '2026-12-02T12:00:00.000Z',
   attemptedAt: '2026-12-02T12:00:00.000Z',
   nextCheckAt: null,
@@ -167,7 +167,7 @@ describe('IamTab', () => {
         members: [
           'serviceAccount:123456789012@cloudservices.gserviceaccount.com',
           'serviceAccount:service-123456789012@gcp-sa-cloudsql.iam.gserviceaccount.com',
-          'serviceAccount:app@soldeck-sandbox.iam.gserviceaccount.com',
+          'serviceAccount:app@example-project.iam.gserviceaccount.com',
           `serviceAccount:${SOLDECK_SA}`,
         ],
       },

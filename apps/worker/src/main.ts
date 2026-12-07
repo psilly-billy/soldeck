@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import {
   FakeAccountAccessAdapter,
+  FakeProjectLifecycleAdapter,
   FakeCloudAuditAdapter,
   FakeDay2OperationsAdapter,
   FakeDeploymentExecutionAdapter,
@@ -26,11 +27,12 @@ import {
 import { githubAppClientFromEnv } from '@soldeck/core/github-app';
 import {
   backfillLegacyStateBuckets, backgroundWorkAllowed, createBackgroundWorkGate, createDatabase, DEFAULT_ORGANIZATION_ID, deployments, dispatchGitHubAppWebhook, findStateRowFor, getInstallIdentity, LOCAL_DATABASE_URL, migrate,
-  gateBackgroundWork, pollGitHubBranches, readSoldeckSession, runAuditTeardownWorker, runDeploymentWorker, runDiscoveryWorker,
+  gateBackgroundWork, pollGitHubBranches, readSoldeckSession, resolveProjectReach, runAuditTeardownWorker, runDeploymentWorker, runDiscoveryWorker,
   runDatabaseAdminWorker, runDiscoverySchedulerTick, runOperationsWorker, runStructuralWorker, runVerificationWorker, startQueue,
 } from '@soldeck/db';
 import { FakeDatabaseAdminAdapter, GcpDatabaseAdminAdapter } from './gcp-database-admin';
 import { GcpVerificationAdapter } from './gcp-verification';
+import { GcpProjectLifecycleAdapter } from './gcp-project-lifecycle';
 import { GcpAccountAccessAdapter } from './gcp-account-access';
 import {
   GcpCloudAuditAdapter,
@@ -65,6 +67,10 @@ const verificationAdapter: CloudExecutionPort = useFake
       },
     }
   : new GcpVerificationAdapter({ tokens: tokenProvider });
+
+const projectLifecycle = new GcpProjectLifecycleAdapter({ tokens: tokenProvider });
+/** SOLDECK_USE_FAKE_CLOUD: every stored project counts as reachable. */
+const fakeProjectLifecycle = new FakeProjectLifecycleAdapter();
 
 const discoveryAdapter = useFake
   ? new FakeExternalResourceDiscoveryAdapter()
@@ -140,13 +146,20 @@ try {
       readSessionAccount: async () => (await readSoldeckSession(pool))?.account ?? null,
       readGcloudAccount: () => accountPort.signedInAccount(),
       log: line => console.log(line),
+      // The worker leaves alone every stored project the signed-in account cannot reach (round 21).
+      readHiddenProjects: async account => ({
+        organizationId: DEFAULT_ORGANIZATION_ID,
+        ...await resolveProjectReach(pool, useFake ? fakeProjectLifecycle : projectLifecycle, DEFAULT_ORGANIZATION_ID, account),
+      }),
     });
     gateBackgroundWork(boss, pool, backgroundWork);
     await backgroundWork.check();
     const mayPull = () => backgroundWorkAllowed(boss);
     await runVerificationWorker(pool, boss, verificationAdapter);
     await runDiscoveryWorker(pool, boss, discoveryAdapter, useFake ? undefined
-      : target => discoverGcpProjectArchitecture(tokenProvider, target.projectId));
+      : target => discoverGcpProjectArchitecture(tokenProvider, target.projectId),
+    // A project deleted in Google Cloud outside Soldeck joins the deleted projects (round 21).
+    useFake ? undefined : target => projectLifecycle.readProject(target.projectId));
     await runStructuralWorker(pool, boss, tofuAdapter, deployAdapter instanceof GcpDeploymentExecutionAdapter
       ? async target => {
           await prepareImageBuild(target.projectId, target.region);

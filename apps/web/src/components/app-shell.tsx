@@ -1,5 +1,6 @@
 'use client';
 
+import { forgetAccountLocalState } from '@/lib/account-local-state';
 import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -59,7 +60,7 @@ export function AccountMenu({ session, variant = 'menu' }: {
   const [switching, setSwitching] = useState(false);
   const [confirmRevoke, setConfirmRevoke] = useState(false);
   const { hideSensitive, setHideSensitive } = useSensitivePreferences();
-  const signIn = useGoogleSignInFlow({ resume: false, onDone: () => reloadPage() });
+  const signIn = useGoogleSignInFlow({ resume: false, onDone: () => { forgetAccountLocalState(); reloadPage(); } });
 
   async function signOut() {
     if (busy) return;
@@ -72,6 +73,7 @@ export function AccountMenu({ session, variant = 'menu' }: {
         setError(body?.error || 'Could not sign out. Try again.');
         return;
       }
+      forgetAccountLocalState();
       reloadPage();
     } catch {
       setError('Could not sign out. Check your connection and try again.');

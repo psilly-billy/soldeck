@@ -18,6 +18,14 @@ The account menu has:
 
 If you switch account with gcloud outside Soldeck, Soldeck notices and asks you to confirm the new account before it does anything as it.
 
+## Each account sees its own projects
+
+Soldeck shows a project only while the signed-in Google account can reach it in Google Cloud. Sign in as another account and you see that account's projects: the ones the earlier account added are hidden unless the new account can reach them too. Hidden means everywhere: lists, pages, Activity, search and API answers (`404 Not found.`). Background work leaves hidden projects alone, and queued work for them waits.
+
+Nothing is deleted when a project is hidden. Soldeck keeps its records, and the project is back, with its history, when an account that can reach it signs in. Soldeck asks Google again every 15 minutes, after signing out and in, and at once when you open something it had hidden.
+
+This follows what Google shows each account. It is not protection against somebody who can use this computer: see [SECURITY.md](../SECURITY.md#what-another-google-account-sees-on-the-same-computer).
+
 ## Only this computer can reach Soldeck
 
 Whoever can send requests to Soldeck's port acts as you, so Soldeck serves the computer it runs on and nothing else. No setting changes this.

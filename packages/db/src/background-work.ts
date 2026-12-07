@@ -12,9 +12,17 @@
  * jobs go back to the queue untouched (same attempt count, no failure) and are looked at again a few
  * seconds later, so they start by themselves once somebody signs in. Tests that run workers on an
  * ungated queue (tests/harness.ts) are not affected: without `gateBackgroundWork` nothing is gated.
+ *
+ * Round 21: the worker acts as the signed-in account, so it also leaves alone every stored project
+ * that account cannot reach in Google Cloud (packages/db/src/project-reach.ts). A queued job that
+ * names anything in such a project goes back to the queue the same way and waits there until an
+ * account that can reach the project is signed in; sweeps and polling loops skip those projects
+ * (`backgroundHiddenTargets`). So a change queued by one account never runs with another account's
+ * credentials on a project that other account cannot reach.
  */
 import type { Pool } from 'pg';
 import type { PgBoss } from 'pg-boss';
+import { collectStrings, collectUuids, hiddenEntityIds, type ProjectReach } from './project-reach';
 
 export type BackgroundWorkPauseReason = 'signed_out' | 'account_changed';
 
@@ -54,6 +62,11 @@ export function backgroundWorkState(sessionAccount: string | null, gcloudAccount
 export interface BackgroundWorkGate {
   /** Asked whenever a job, a sweep or a polling loop is about to start work. */
   check(): Promise<BackgroundWorkState>;
+  /**
+   * The stored projects the signed-in account cannot reach, with the Organization they belong to.
+   * Null when the worker was not told how to ask (tests of the pause alone): then nothing is hidden.
+   */
+  hidden?(): Promise<(ProjectReach & { organizationId: string }) | null>;
 }
 
 export interface BackgroundWorkGateDependencies {
@@ -66,6 +79,11 @@ export interface BackgroundWorkGateDependencies {
   now?: () => number;
   /** One line when work pauses and one when it resumes. Never an email address. */
   log?: (line: string) => void;
+  /**
+   * The stored projects `account` cannot reach (`resolveProjectReach` with the worker's own Google
+   * adapter). Asked whenever work is about to start; the answer itself is remembered for 15 minutes.
+   */
+  readHiddenProjects?: (account: string) => Promise<ProjectReach & { organizationId: string }>;
 }
 
 const PAUSE_LINES: Record<BackgroundWorkPauseReason, string> = {
@@ -107,7 +125,26 @@ export function createBackgroundWorkGate(dependencies: BackgroundWorkGateDepende
       }
       return state;
     },
+    async hidden() {
+      if (!dependencies.readHiddenProjects) return null;
+      const sessionAccount = await dependencies.readSessionAccount();
+      return sessionAccount ? dependencies.readHiddenProjects(sessionAccount) : null;
+    },
   };
+}
+
+/** The jobs among `jobs` that name something only in projects the signed-in account cannot reach. */
+async function unreachableJobs(pool: Pool, gate: BackgroundWorkGate, jobs: { id: string; data?: unknown }[]): Promise<string[]> {
+  const reach = await gate.hidden?.();
+  if (!reach?.hiddenCloudTargetIds.length) return [];
+  const hiddenProjects = new Set(reach.hiddenProjectIds);
+  const waiting: string[] = [];
+  for (const job of jobs) {
+    const named = [...collectStrings(job.data)].some(value => hiddenProjects.has(value));
+    const ids = [...collectUuids(job.data)];
+    if (named || (await hiddenEntityIds(pool, reach.organizationId, ids, reach.hiddenCloudTargetIds)).length) waiting.push(job.id);
+  }
+  return waiting;
 }
 
 type Work = (name: string, ...args: unknown[]) => Promise<string>;
@@ -123,6 +160,8 @@ const gated = new WeakMap<object, Gated>();
 export interface GateBackgroundWorkOptions {
   /** How long a job that was put back waits before the worker looks at it again. Default 10 seconds. */
   holdSeconds?: number;
+  /** The same for a job in a project the signed-in account cannot reach. Default 60 seconds. */
+  unreachableHoldSeconds?: number;
 }
 
 /**
@@ -160,6 +199,14 @@ export function gateBackgroundWork<T extends PgBoss>(boss: T, pool: Pool, gate: 
         await putBack(pool, name, jobs.map(job => job.id), holdSeconds);
         return undefined;
       }
+      // Jobs for projects the signed-in account cannot reach wait; the others run.
+      const waiting = await unreachableJobs(pool, gate, jobs);
+      if (waiting.length) {
+        await putBack(pool, name, waiting, options.unreachableHoldSeconds ?? 60);
+        const runnable = jobs.filter(job => !waiting.includes(job.id));
+        if (!runnable.length) return undefined;
+        return handler(runnable, ...rest);
+      }
       return handler(jobs, ...rest);
     });
   };
@@ -171,6 +218,14 @@ export function gateBackgroundWork<T extends PgBoss>(boss: T, pool: Pool, gate: 
 export async function backgroundWorkAllowed(boss: PgBoss): Promise<boolean> {
   const entry = gated.get(boss);
   return !entry || !(await entry.gate.check()).paused;
+}
+
+/**
+ * The Cloud Target ids background work must leave alone now: stored projects the signed-in account
+ * cannot reach. Empty on a queue nobody gated.
+ */
+export async function backgroundHiddenTargets(boss: PgBoss): Promise<string[]> {
+  return (await gated.get(boss)?.gate.hidden?.())?.hiddenCloudTargetIds ?? [];
 }
 
 /**

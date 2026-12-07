@@ -58,7 +58,7 @@ describe('deleting a database', () => {
     useWorkspaceMock.mockReturnValue({
       removing: database, askRemove, removeResource, protectedEnvironment: false,
       environment: { id: 'env-1', name: 'staging', protectionTier: 'standard' },
-      target: { id: 't-1', projectId: 'soldeck-sandbox' }, locked: false, lockReason: null,
+      target: { id: 't-1', projectId: 'example-project' }, locked: false, lockReason: null,
     });
     render(<RemoveResourceDialog />);
     return { removeResource, askRemove };
@@ -118,7 +118,7 @@ describe('tearing down an environment with databases', () => {
   it('lists the databases, asks what happens to their data, and passes the choice', async () => {
     const requestTeardown = vi.fn().mockResolvedValue(undefined);
     useWorkspaceMock.mockReturnValue({
-      target: { id: 't-1', projectId: 'soldeck-sandbox' },
+      target: { id: 't-1', projectId: 'example-project' },
       environment: { id: 'env-1', name: 'staging', protectionTier: 'standard' },
       environments: [], protectedEnvironment: false, locked: false, lockReason: null,
       managed: [{ id: 'db-1', name: 'orders-db', resourceType: 'database', consoleUrl: null }],
@@ -192,18 +192,18 @@ describe('teardown and the private service connection (compute.networks.removePe
 
 describe('Backups of deleted databases', () => {
   const backup: DeletedDatabaseBackup = {
-    id: '1764900000000', name: 'projects/soldeck-sandbox/backups/1764900000000', instanceName: 'old-db',
+    id: '1764900000000', name: 'projects/example-project/backups/1764900000000', instanceName: 'old-db',
     type: 'FINAL', state: 'SUCCESSFUL', takenAt: '2026-12-01T10:00:00Z', expiresAt: '2026-12-31T10:00:00Z',
     instanceDeletedAt: '2026-12-01T10:05:00Z', sizeBytes: 3 * 1024 * 1024, description: null,
     databaseVersion: 'POSTGRES_16', location: 'us-central1',
-    restoreCommand: 'gcloud sql backups restore projects/soldeck-sandbox/backups/1764900000000 --restore-instance=NEW_INSTANCE_NAME --project=soldeck-sandbox',
+    restoreCommand: 'gcloud sql backups restore projects/example-project/backups/1764900000000 --restore-instance=NEW_INSTANCE_NAME --project=example-project',
   };
 
   function stubFetch(backups: DeletedDatabaseBackup[], granted?: string[]) {
     const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
       if (String(input).includes('/access')) return Response.json(accessAnswer({ cloudTargetId: 't-1', granted }));
       if ((init?.method ?? 'GET') === 'DELETE') return Response.json({ deleted: true }, { status: 202 });
-      return Response.json({ cloudTargetId: 't-1', projectId: 'soldeck-sandbox', backups });
+      return Response.json({ cloudTargetId: 't-1', projectId: 'example-project', backups });
     });
     vi.stubGlobal('fetch', fetchMock);
     return fetchMock;

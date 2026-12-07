@@ -18,7 +18,7 @@ import {
 import type { StructuralChangeDiff } from '../../core/src/managed-resources';
 import type { CloudSqlOperationHandle } from '../../core/src/operations';
 import { managedResources } from './managed-resources';
-import { runBackgroundSweep } from './background-work';
+import { backgroundHiddenTargets, runBackgroundSweep } from './background-work';
 
 export interface MutationRow {
   organization_id: string; id: string; database_id: string; cloud_target_id: string;
@@ -1438,8 +1438,11 @@ export async function reconcileDatabaseAdminMutations(
   boss?: PgBoss,
   dependencies?: DatabaseAdminExecutionDependencies,
 ) {
+  // Changes in projects the signed-in account cannot reach wait for an account that can.
+  const hidden = boss ? await backgroundHiddenTargets(boss) : [];
   const { rows } = await pool.query<{ organization_id: string; id: string }>(`SELECT organization_id,id
-    FROM database_admin_mutations WHERE ${ready} ORDER BY reconcile_after NULLS FIRST, created_at LIMIT 50`);
+    FROM database_admin_mutations WHERE ${ready} AND NOT (cloud_target_id = ANY($1::uuid[]))
+    ORDER BY reconcile_after NULLS FIRST, created_at LIMIT 50`, [hidden]);
   for (const item of rows) {
     const claim = await claimAdminMutation(pool, item.organization_id, item.id);
     if (claim) await processAdminMutation(pool, port, boss, claim, undefined, dependencies).catch(() => {});

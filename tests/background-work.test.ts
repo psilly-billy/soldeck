@@ -141,7 +141,7 @@ describe('the worker', () => {
     await pause(3_000);
     expect(seen).toEqual([]);
     expect(await jobState(queue, id)).toEqual({ state: 'created', retry_count: 0 });
-    expect(await countWaitingBackgroundWork(harness.pool)).toBeGreaterThanOrEqual(1);
+    await expect.poll(() => countWaitingBackgroundWork(harness.pool), { timeout: 4_000 }).toBeGreaterThanOrEqual(1);
     expect(await backgroundWorkAllowed(harness.boss)).toBe(false);
 
     await saveSoldeckSession(harness.pool, A);
@@ -291,8 +291,8 @@ describe('the GitHub webhook consumer', () => {
     let allowed = false;
     await consumeGitHubWebhookSubscription(
       {
-        subscription: 'projects/soldeck-sandbox/subscriptions/github-webhook',
-        secretVersion: 'projects/soldeck-sandbox/secrets/github-webhook/versions/1',
+        subscription: 'projects/example-project/subscriptions/github-webhook',
+        secretVersion: 'projects/example-project/secrets/github-webhook/versions/1',
       },
       async () => { throw new Error('a delivery was accepted while paused'); },
       controller.signal,

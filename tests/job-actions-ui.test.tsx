@@ -13,17 +13,17 @@ afterEach(() => {
 const protectedExternalDetail: JobDetail = {
   origin: 'external',
   resourceId: '11111111-1111-4111-8111-111111111111',
-  projectId: 'soldeck-sandbox',
+  projectId: 'example-project',
   region: 'us-central1',
   jobName: 'nightly-etl',
-  target: { id: '22222222-2222-4222-8222-222222222222', projectId: 'soldeck-sandbox', displayName: 'Sandbox' },
+  target: { id: '22222222-2222-4222-8222-222222222222', projectId: 'example-project', displayName: 'Sandbox' },
   provisioned: true,
   disconnected: false,
   lastKnownStatus: 'active',
   environment: null,
   protectedEnvironments: [{ id: '33333333-3333-4333-8333-333333333333', name: 'production' }],
   capability: { canRun: true, canCancel: true, canManageSchedules: true, code: null, reason: null, requiresExternalWriteConfirmation: true },
-  consoleUrls: jobConsoleUrls('soldeck-sandbox', 'us-central1', 'nightly-etl'),
+  consoleUrls: jobConsoleUrls('example-project', 'us-central1', 'nightly-etl'),
 };
 
 const obs: JobObservation = {
@@ -34,7 +34,7 @@ const obs: JobObservation = {
   scheduleDiscovery: {
     status: 'complete',
     schedules: [{
-      name: 'projects/soldeck-sandbox/locations/us-central1/jobs/prod-nightly-etl',
+      name: 'projects/example-project/locations/us-central1/jobs/prod-nightly-etl',
       location: 'us-central1',
       state: 'ENABLED',
       schedule: '0 2 * * *',

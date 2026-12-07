@@ -98,7 +98,24 @@ function toAuditLogEntry(row: AuditLogRow): AuditLogEntry {
   };
 }
 
-export function auditLogExplorer(pool: Pool, organizationId: string) {
+/**
+ * `hiddenCloudTargetIds`: projects the signed-in account cannot reach (project-reach.ts). Their
+ * entries are left out everywhere: entries of the project, of its Environments, of a grouping
+ * that has Environments only in such projects, and entries whose details name the project's id.
+ */
+export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloudTargetIds: readonly string[] = []) {
+  const hidden = [...hiddenCloudTargetIds];
+  /** `$n` is the hidden Cloud Target ids. True for an entry the account may see. */
+  const visibleEntry = (n: number) => hidden.length === 0 ? 'TRUE' : `(
+    (al.cloud_target_id IS NULL OR NOT (al.cloud_target_id = ANY($${n}::uuid[])))
+    AND NOT EXISTS (SELECT 1 FROM environments he WHERE he.organization_id = al.organization_id
+      AND he.id = al.environment_id AND he.cloud_target_id = ANY($${n}::uuid[]))
+    AND NOT (al.application_id IS NOT NULL AND al.cloud_target_id IS NULL AND al.environment_id IS NULL
+      AND EXISTS (SELECT 1 FROM environments he WHERE he.organization_id = al.organization_id AND he.application_id = al.application_id)
+      AND NOT EXISTS (SELECT 1 FROM environments he WHERE he.organization_id = al.organization_id
+        AND he.application_id = al.application_id AND NOT (he.cloud_target_id = ANY($${n}::uuid[]))))
+    AND NOT EXISTS (SELECT 1 FROM cloud_targets hp WHERE hp.organization_id = al.organization_id
+      AND hp.id = ANY($${n}::uuid[]) AND position(hp.project_id in al.details::text) > 0))`;
   return {
     async query(rawFilter: AuditLogFilter | Record<string, unknown> | URLSearchParams = {}): Promise<AuditLogPage> {
       const filter = parseAuditLogFilter(rawFilter);
@@ -106,6 +123,10 @@ export function auditLogExplorer(pool: Pool, organizationId: string) {
 
       const conditions: string[] = ['al.organization_id = $1'];
       const values: unknown[] = [organizationId];
+      if (hidden.length) {
+        values.push(hidden);
+        conditions.push(visibleEntry(values.length));
+      }
 
       if (filter.applicationId) {
         values.push(filter.applicationId);
@@ -185,8 +206,8 @@ export function auditLogExplorer(pool: Pool, organizationId: string) {
       }
       const { rows: [row] } = await pool.query<AuditLogRow>(
         `${SELECT_AUDIT_ENTRY}
-         WHERE al.organization_id = $1 AND al.id = $2::bigint`,
-        [organizationId, id],
+         WHERE al.organization_id = $1 AND al.id = $2::bigint AND ${visibleEntry(3)}`,
+        hidden.length ? [organizationId, id, hidden] : [organizationId, id],
       );
       if (!row) {
         throw new AuditLogEntryNotFound('Audit Log entry not found.');
@@ -266,8 +287,13 @@ export function auditLogExplorer(pool: Pool, organizationId: string) {
           [organizationId],
         ),
         pool.query<{ id: string; name: string }>(
-          'SELECT id, name FROM applications WHERE organization_id = $1 ORDER BY name ASC, id ASC',
-          [organizationId],
+          `SELECT a.id, a.name FROM applications a WHERE a.organization_id = $1
+             AND (EXISTS (SELECT 1 FROM environments e WHERE e.organization_id = a.organization_id
+                    AND e.application_id = a.id AND NOT (e.cloud_target_id = ANY($2::uuid[])))
+               OR NOT (EXISTS (SELECT 1 FROM environments e WHERE e.organization_id = a.organization_id AND e.application_id = a.id)
+                 OR a.name IN (SELECT h.project_id FROM cloud_targets h WHERE h.id = ANY($2::uuid[]))))
+           ORDER BY a.name ASC, a.id ASC`,
+          [organizationId, hidden],
         ),
         pool.query<{
           id: string;
@@ -287,15 +313,15 @@ export function auditLogExplorer(pool: Pool, organizationId: string) {
            FROM environments e
            LEFT JOIN cloud_targets ct
              ON ct.organization_id = e.organization_id AND ct.id = e.cloud_target_id
-           WHERE e.organization_id = $1
+           WHERE e.organization_id = $1 AND NOT (e.cloud_target_id = ANY($2::uuid[]))
            ORDER BY COALESCE(ct.display_name, ct.project_id, '') ASC, e.name ASC, e.id ASC`,
-          [organizationId],
+          [organizationId, hidden],
         ),
         pool.query<{ id: string; displayName: string; projectId: string }>(
           `SELECT id, display_name AS "displayName", project_id AS "projectId", disconnected_at AS "disconnectedAt"
-           FROM cloud_targets WHERE organization_id = $1
+           FROM cloud_targets WHERE organization_id = $1 AND NOT (id = ANY($2::uuid[]))
            ORDER BY project_id ASC, disconnected_at DESC NULLS FIRST, id ASC`,
-          [organizationId],
+          [organizationId, hidden],
         ),
       ]);
 

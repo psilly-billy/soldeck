@@ -46,7 +46,7 @@ describe('RemoveResourceDialog for Managed buckets', () => {
       removeResource,
       protectedEnvironment: false,
       environment: { id: 'env-1', name: 'staging', protectionTier: 'standard' },
-      target: { id: 't-1', projectId: 'soldeck-sandbox' },
+      target: { id: 't-1', projectId: 'example-project' },
       locked: false,
       lockReason: null,
     });

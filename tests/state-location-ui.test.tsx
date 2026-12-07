@@ -9,7 +9,7 @@ import { accessAnswer, allBut, deniedReason, gatedReason, isBlocked } from './pr
 const observedAt = '2026-12-02T12:00:00.000Z';
 
 const base: CloudTargetStateLocation = {
-  cloudTargetId: 'target-1', projectId: 'soldeck-sandbox', bucket: null, source: null, previousBucket: null,
+  cloudTargetId: 'target-1', projectId: 'example-project', bucket: null, source: null, previousBucket: null,
   ensuredAt: null, movedAt: null, error: null, move: null,
 };
 
@@ -30,7 +30,7 @@ function stub(location: CloudTargetStateLocation, onMove?: (body: unknown) => Cl
 function renderPanel() {
   render(
     <ProjectAccessProvider cloudTargetId="target-1" project="Project">
-      <StateLocationPanel targetId="target-1" projectId="soldeck-sandbox" disconnected={false} />
+      <StateLocationPanel targetId="target-1" projectId="example-project" disconnected={false} />
     </ProjectAccessProvider>,
   );
 }
@@ -43,9 +43,9 @@ afterEach(() => {
 
 describe('StateLocationPanel', () => {
   it('shows a bucket inside the project', async () => {
-    stub({ ...base, bucket: 'soldeck-sandbox-soldeck-state', source: 'project' });
+    stub({ ...base, bucket: 'example-project-soldeck-state', source: 'project' });
     renderPanel();
-    expect(await screen.findByText('In this project: gs://soldeck-sandbox-soldeck-state')).toBeTruthy();
+    expect(await screen.findByText('In this project: gs://example-project-soldeck-state')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Move records to this project/ })).toBeNull();
     // Plain heading, no engine name (round 14).
     expect(screen.getByText("Soldeck's records bucket")).toBeTruthy();

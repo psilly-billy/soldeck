@@ -1,8 +1,8 @@
 'use client';
 
 /**
- * Danger Zone: Environment teardown and disconnecting the project, kept apart from
- * day-to-day settings.
+ * Danger Zone: Environment teardown, disconnecting the project and deleting it in Google Cloud,
+ * kept apart from day-to-day settings.
  *
  * The trigger opens a dialog. A Standard Environment asks for the Environment name
  * and starts destroying at once; a Protected Environment only generates a destroy
@@ -35,6 +35,7 @@ import { useProjectAccess } from '@/components/project-access';
 import { teardownPermissions } from './resource-permissions';
 import { backupFromChoice, DatabaseBackupChoice, INITIAL_BACKUP_CHOICE, type BackupChoiceState } from './database-backup-choice';
 import { DeleteApplications } from './delete-application';
+import { DeleteProject } from './delete-project';
 
 const SETTLED = new Set<EnvironmentTeardownRun['status']>(['destroyed', 'failed']);
 
@@ -216,8 +217,8 @@ function DisconnectProject({ disconnected, bordered = true }: { disconnected: bo
       <div className="min-w-0 flex-1 basis-72">
         <p className="text-[13px] font-medium text-foreground">Disconnect project</p>
         <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
-          Removes <span className="font-mono text-foreground"><Sensitive value={target.projectId} what="project ID" kind="project-id" /></span> from Soldeck. Resources in GCP stay
-          in place and keep running.
+          Removes <span className="font-mono text-foreground"><Sensitive value={target.projectId} what="project ID" kind="project-id" /></span> from Soldeck. Nothing changes in
+          Google Cloud: the project and its resources stay in place and keep running.
         </p>
         {reason && (
           <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground" role="status">
@@ -539,7 +540,7 @@ export function DangerZone({
 }: {
   disconnected?: boolean;
   id?: string;
-  /** `environment` renders teardown + delete environment; `project` renders Disconnect project. */
+  /** `environment` renders teardown + delete environment; `project` renders Disconnect project, Delete application and Delete project. */
   scope?: WorkspaceScope;
 }) {
   const { target, environment, protectedEnvironment, locked, lockReason, managed, teardowns, requestTeardown } = useWorkspace();
@@ -562,6 +563,7 @@ export function DangerZone({
         <Panel className="overflow-hidden border-destructive/30">
           <DisconnectProject disconnected={disconnected} bordered={false} />
           <DeleteApplications />
+          <DeleteProject disconnected={disconnected} />
         </Panel>
       </section>
     );

@@ -7,15 +7,17 @@
  * 2. the user confirmed that same account in Soldeck (the `soldeck_session` row).
  * Soldeck stores no token. Signing out forgets the confirmation; gcloud stays signed in.
  *
- * The lookup is cached in-process for `GOOGLE_SESSION_CACHE_MS`, so a page load does not read the
- * database or ask gcloud on every request. The session routes invalidate the cache.
+ * Which account gcloud is signed in as is cached in-process for `GOOGLE_SESSION_CACHE_MS`, so a
+ * page load does not ask gcloud on every request. The session routes invalidate that cache. The
+ * confirmed session is read from the database on every request and is never cached.
  */
 import { SignInRequiredError } from '../../../packages/core/src/actor';
 import { FakeAccountAccessAdapter, type AccountAccessPort } from '../../../packages/core/src/gcp-permissions';
 import type { SoldeckSession } from '../../../packages/db/src/soldeck-session';
 import { backgroundWorkState, githubWebhookQueueConfigured, type BackgroundWorkSummary } from '../../../packages/db/src/background-work';
 
-export const GOOGLE_SESSION_CACHE_MS = 30_000;
+/** Short on purpose: an account switched in gcloud, outside Soldeck, is noticed within this time. The lookup itself is a local file check. */
+export const GOOGLE_SESSION_CACHE_MS = 2_000;
 
 export interface GoogleSessionStore {
   read(): Promise<SoldeckSession | null>;
@@ -115,12 +117,7 @@ function sameAccount(left: string | null, right: string | null): boolean {
   return Boolean(left && right && left.trim().toLowerCase() === right.trim().toLowerCase());
 }
 
-async function lookUp(): Promise<GoogleSessionState> {
-  const { store, accounts } = await dependencies();
-  const [gcloudAccount, session] = await Promise.all([
-    accounts.signedInAccount().catch(() => null),
-    store.read(),
-  ]);
+function sessionState(gcloudAccount: string | null, session: SoldeckSession | null): GoogleSessionState {
   const signedIn = sameAccount(gcloudAccount, session?.account ?? null);
   return {
     signedIn,
@@ -131,30 +128,51 @@ async function lookUp(): Promise<GoogleSessionState> {
   };
 }
 
-let cache: { state: GoogleSessionState; expiresAt: number } | null = null;
-let pending: Promise<GoogleSessionState> | null = null;
-let generation = 0;
+/**
+ * Only the answer to "which account is gcloud signed in as" is cached. It lives on `globalThis`,
+ * because Next.js can load this module more than once in one process (pages and API routes are
+ * separate bundles): a module-level variable would leave the pages with the old answer after an
+ * API route signed out. The confirmed session is read from the database every time, so signing
+ * out, and signing in as somebody else, take effect on the very next request everywhere.
+ */
+interface GcloudAccountCache {
+  entry: { account: string | null; expiresAt: number } | null;
+  pending: Promise<string | null> | null;
+  generation: number;
+}
+const globalCache = globalThis as typeof globalThis & { __soldeckGcloudAccountCache?: GcloudAccountCache };
+const shared: GcloudAccountCache = globalCache.__soldeckGcloudAccountCache ??= { entry: null, pending: null, generation: 0 };
 
 export function invalidateGoogleSessionCache(): void {
-  cache = null;
-  pending = null;
-  generation++;
+  shared.entry = null;
+  shared.pending = null;
+  shared.generation++;
 }
 
-/** Current state, from the in-process cache unless `fresh`. */
-export async function readGoogleSessionState(options: { fresh?: boolean; now?: number } = {}): Promise<GoogleSessionState> {
-  const now = options.now ?? Date.now();
-  if (!options.fresh && cache && cache.expiresAt > now) return cache.state;
-  if (!options.fresh && pending) return pending;
-  const startedIn = generation;
-  const lookup = lookUp().then(state => {
-    if (startedIn === generation) cache = { state, expiresAt: now + GOOGLE_SESSION_CACHE_MS };
-    return state;
-  }).finally(() => {
-    if (pending === lookup) pending = null;
-  });
-  pending = lookup;
+async function gcloudAccountNow(fresh: boolean, now: number): Promise<string | null> {
+  if (!fresh && shared.entry && shared.entry.expiresAt > now) return shared.entry.account;
+  if (!fresh && shared.pending) return shared.pending;
+  const startedIn = shared.generation;
+  const lookup: Promise<string | null> = dependencies()
+    .then(({ accounts }) => accounts.signedInAccount().catch(() => null))
+    .then(account => {
+      if (startedIn === shared.generation) shared.entry = { account, expiresAt: now + GOOGLE_SESSION_CACHE_MS };
+      return account;
+    }).finally(() => {
+      if (shared.pending === lookup) shared.pending = null;
+    });
+  shared.pending = lookup;
   return lookup;
+}
+
+/** Current state. The gcloud account comes from the in-process cache unless `fresh`; the session never does. */
+export async function readGoogleSessionState(options: { fresh?: boolean; now?: number } = {}): Promise<GoogleSessionState> {
+  const { store } = await dependencies();
+  const [gcloudAccount, session] = await Promise.all([
+    gcloudAccountNow(Boolean(options.fresh), options.now ?? Date.now()),
+    store.read(),
+  ]);
+  return sessionState(gcloudAccount, session);
 }
 
 /**

@@ -13,7 +13,7 @@ type GetAuditLogExplorer = (actor: ActorContext) => Promise<AuditLogExplorer>;
 
 export async function getAuditLogExplorer(actor: ActorContext): Promise<AuditLogExplorer> {
   const { pool } = await getRuntime();
-  return auditLogExplorer(pool, actor.organizationId);
+  return auditLogExplorer(pool, actor.organizationId, actor.hiddenCloudTargetIds);
 }
 
 async function respond(run: () => Promise<unknown>, status = 200): Promise<Response> {

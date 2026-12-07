@@ -32,7 +32,7 @@ vi.mock('@/components/workspace/workspace', () => ({
 import ProjectWorkspacePage from '../apps/web/src/app/projects/[id]/page';
 import EnvironmentWorkspacePage from '../apps/web/src/app/projects/[id]/environments/[envId]/page';
 
-const target = { id: 't-1', organizationId: 'org-1', projectId: 'soldeck-sandbox', displayName: 'Sandbox', defaultRegion: 'us-central1', status: 'healthy', diagnostics: [] };
+const target = { id: 't-1', organizationId: 'org-1', projectId: 'example-project', displayName: 'Sandbox', defaultRegion: 'us-central1', status: 'healthy', diagnostics: [] };
 const environment = { id: 'env-1', organizationId: 'org-1', applicationId: 'app-1', name: 'default', cloudTargetId: 't-1', protectionTier: 'standard' };
 
 /** `redirect()` throws an error whose digest carries the target URL. */
@@ -52,7 +52,7 @@ afterEach(() => {
 describe('Project workspace Access & setup integration', () => {
   it('a project without an Environment gets its default one, then opens Access & setup (no read-only fallback)', async () => {
     resolvePageAuthMock.mockResolvedValue({ status: 'authenticated', actor: { organizationId: 'org-1', actor: 'v', googleEmail: 'you@example.com' } });
-    const listed = [{ ...environment, applicationName: 'soldeck-sandbox', isDefault: true }];
+    const listed = [{ ...environment, applicationName: 'example-project', isDefault: true }];
     const listProjectEnvironments = vi.fn().mockResolvedValueOnce([]).mockResolvedValue(listed);
     const createProjectEnvironment = vi.fn().mockResolvedValue(environment);
     getApplicationsRuntimeMock.mockResolvedValue({
@@ -79,7 +79,7 @@ describe('Project workspace Access & setup integration', () => {
     resolvePageAuthMock.mockResolvedValue({ status: 'authenticated', actor: { organizationId: 'org-1', actor: 'a', googleEmail: 'admin@example.com' } });
     getApplicationsRuntimeMock.mockResolvedValue({
       getEnvironmentOverview: vi.fn().mockResolvedValue({ environment, cloudTarget: { ...target, disconnectedAt: null } }),
-      listProjectEnvironments: vi.fn().mockResolvedValue([{ ...environment, applicationName: 'soldeck-sandbox', isDefault: true }]),
+      listProjectEnvironments: vi.fn().mockResolvedValue([{ ...environment, applicationName: 'example-project', isDefault: true }]),
     });
     await expect(EnvironmentWorkspacePage({
       params: Promise.resolve({ id: 't-1', envId: 'env-1' }),
@@ -91,7 +91,7 @@ describe('Project workspace Access & setup integration', () => {
     resolvePageAuthMock.mockResolvedValue({ status: 'authenticated', actor: { organizationId: 'org-1', actor: 'a', googleEmail: 'admin@example.com' } });
     getApplicationsRuntimeMock.mockResolvedValue({
       getEnvironmentOverview: vi.fn().mockResolvedValue({ environment, cloudTarget: { ...target, disconnectedAt: null } }),
-      listProjectEnvironments: vi.fn().mockResolvedValue([{ ...environment, applicationName: 'soldeck-sandbox', isDefault: true }]),
+      listProjectEnvironments: vi.fn().mockResolvedValue([{ ...environment, applicationName: 'example-project', isDefault: true }]),
     });
     await expect(EnvironmentWorkspacePage({
       params: Promise.resolve({ id: 't-1', envId: 'env-1' }),

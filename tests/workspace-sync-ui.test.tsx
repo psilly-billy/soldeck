@@ -10,7 +10,7 @@ const target: CloudTarget = {
   id: '11111111-1111-4111-8111-111111111111',
   organizationId: '00000000-0000-4000-8000-000000000001',
   displayName: 'Sandbox',
-  projectId: 'soldeck-sandbox',
+  projectId: 'example-project',
   defaultRegion: 'us-central1',
   status: 'healthy',
   diagnostics: [],

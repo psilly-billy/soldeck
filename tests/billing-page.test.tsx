@@ -25,7 +25,7 @@ vi.mock('@/components/workspace/workspace', () => ({
 import ProjectWorkspacePage from '../apps/web/src/app/projects/[id]/page';
 import EnvironmentWorkspacePage from '../apps/web/src/app/projects/[id]/environments/[envId]/page';
 
-const target = { id: 't-1', organizationId: 'org-1', projectId: 'soldeck-sandbox', displayName: 'Sandbox', defaultRegion: 'us-central1', status: 'healthy', diagnostics: [] };
+const target = { id: 't-1', organizationId: 'org-1', projectId: 'example-project', displayName: 'Sandbox', defaultRegion: 'us-central1', status: 'healthy', diagnostics: [] };
 const environment = { id: 'env-1', organizationId: 'org-1', applicationId: 'app-1', name: 'default', cloudTargetId: 't-1', protectionTier: 'standard' };
 
 /** `redirect()` throws an error whose digest carries the target URL. */
@@ -39,9 +39,9 @@ beforeEach(() => {
   getExternalResourcesServiceMock.mockResolvedValue({ listForCloudTarget: vi.fn().mockResolvedValue([]) });
   getAuditLogExplorerMock.mockResolvedValue({ query: vi.fn().mockResolvedValue({ entries: [] }) });
   getApplicationsRuntimeMock.mockResolvedValue({
-    findDefaultProjectEnvironment: vi.fn().mockResolvedValue({ ...environment, applicationName: 'soldeck-sandbox', isDefault: true }),
+    findDefaultProjectEnvironment: vi.fn().mockResolvedValue({ ...environment, applicationName: 'example-project', isDefault: true }),
     getEnvironmentOverview: vi.fn().mockResolvedValue({ environment, cloudTarget: { ...target, disconnectedAt: null } }),
-    listProjectEnvironments: vi.fn().mockResolvedValue([{ ...environment, applicationName: 'soldeck-sandbox', isDefault: true }]),
+    listProjectEnvironments: vi.fn().mockResolvedValue([{ ...environment, applicationName: 'example-project', isDefault: true }]),
   });
 });
 

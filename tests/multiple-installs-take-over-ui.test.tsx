@@ -31,7 +31,7 @@ const mockWorkspace: Record<string, unknown> = {};
 function resetWorkspace(overrides: Record<string, unknown> = {}) {
   for (const key of Object.keys(mockWorkspace)) delete mockWorkspace[key];
   Object.assign(mockWorkspace, {
-    target: { id: 'target-1', projectId: 'soldeck-sandbox', displayName: 'Sandbox', defaultRegion: 'us-central1', status: 'healthy' },
+    target: { id: 'target-1', projectId: 'example-project', displayName: 'Sandbox', defaultRegion: 'us-central1', status: 'healthy' },
     environment: { id: 'env-1', organizationId: 'org-1', applicationId: 'app-1', cloudTargetId: 'target-1', name: 'staging',
       protectionTier: 'standard', installConflict: conflict },
     environments: [],

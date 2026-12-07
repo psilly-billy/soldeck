@@ -29,7 +29,11 @@ import { FakeAccountAccessAdapter, type AccountAccessPort } from '../../../packa
 import { GcpAccountAccessAdapter } from '../../worker/src/gcp-account-access';
 import { FakeProjectCreationAdapter, type ProjectCreationPort } from '../../../packages/core/src/project-creation';
 import { GcpProjectCreationAdapter } from '../../worker/src/gcp-project-creation';
+import { FakeProjectLifecycleAdapter, type ProjectLifecyclePort } from '../../../packages/core/src/project-deletion';
+import { GcpProjectLifecycleAdapter } from '../../worker/src/gcp-project-lifecycle';
+import { projectDeletions } from '../../../packages/db/src/project-deletion';
 import { deleteProjectAccess } from '../../../packages/db/src/account-access';
+import { expireProjectReach } from '../../../packages/db/src/project-reach';
 import { clearSoldeckSession, readSoldeckSession, saveSoldeckSession } from '../../../packages/db/src/soldeck-session';
 import { countWaitingBackgroundWork } from '../../../packages/db/src/background-work';
 import { applicationDeletions } from '../../../packages/db/src/application-deletion';
@@ -73,6 +77,15 @@ export function getProjectCreationPort(): ProjectCreationPort {
   return projectCreationPort;
 }
 
+/** "Delete project" and "Restore project": Resource Manager, as the signed-in Google account. */
+const projectLifecyclePort: ProjectLifecyclePort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
+  ? new FakeProjectLifecycleAdapter()
+  : new GcpProjectLifecycleAdapter();
+
+export function getProjectLifecyclePort(): ProjectLifecyclePort {
+  return projectLifecyclePort;
+}
+
 /** Where the signed-in account is read from (see google-session.ts): the database and gcloud ADC. */
 export function getGoogleSessionDependencies(): GoogleSessionDependencies {
   return {
@@ -82,7 +95,10 @@ export function getGoogleSessionDependencies(): GoogleSessionDependencies {
       save: async account => saveSoldeckSession((await getRuntime()).pool, account),
       clear: async () => clearSoldeckSession((await getRuntime()).pool),
       forgetAccount: async account => {
-        await deleteProjectAccess((await getRuntime()).pool, account);
+        const { pool } = await getRuntime();
+        await deleteProjectAccess(pool, account);
+        // Google is asked again which projects the account can reach at its next sign-in.
+        await expireProjectReach(pool, account);
       },
       countWaitingWork: async () => countWaitingBackgroundWork((await getRuntime()).pool),
     },
@@ -188,6 +204,12 @@ export function getRuntime(): Promise<RuntimeState> {
 export async function getCloudTargets(actor: ActorContext) {
   const { pool, boss } = await getRuntime();
   return cloudTargets(pool, boss, actor);
+}
+
+/** Deleting a project in Google Cloud, restoring it, and the list of deleted projects. */
+export async function getProjectDeletionsRuntime(actor: ActorContext) {
+  const { pool, boss } = await getRuntime();
+  return projectDeletions(pool, boss, actor, { lifecycle: projectLifecyclePort });
 }
 
 export async function getApplicationsRuntime(actor: ActorContext) {

@@ -25,7 +25,7 @@ const target: CloudTarget = {
   id: '11111111-1111-4111-8111-111111111111',
   organizationId: '00000000-0000-4000-8000-000000000001',
   displayName: 'Sandbox',
-  projectId: 'soldeck-sandbox',
+  projectId: 'example-project',
   defaultRegion: 'us-central1',
   status: 'healthy',
   diagnostics: [],
@@ -152,7 +152,7 @@ describe('A5: External Resources that belong to no environment', () => {
 
   it('leaves Soldeck system resources out of the link count, as the Map does (round 14)', async () => {
     const stateBucket = {
-      ...external('soldeck-sandbox-soldeck-state', 'bucket'),
+      ...external('example-project-soldeck-state', 'bucket'),
       system: { role: 'state_bucket', label: 'Soldeck system', reason: 'State.' },
     } as ExternalResource;
     const resources = [...EXTERNAL, stateBucket];
@@ -230,7 +230,7 @@ describe('A6: document.title follows client-side tab switches with the server fo
       tab: tab as never, environmentName: environment.name, projectId: target.projectId,
     }));
     expect(document.title).toBe(expected('overview'));
-    expect(document.title).toBe('Overview · staging · soldeck-sandbox — Soldeck');
+    expect(document.title).toBe('Overview · staging · example-project — Soldeck');
     for (const tab of ['resources', 'deployments', 'activity', 'settings'] as const) {
       fireEvent.click(screen.getByRole('button', { name: `Go ${tab}` }));
       await settle();
@@ -255,17 +255,17 @@ describe('A6: document.title follows client-side tab switches with the server fo
     await settle();
     const expected = (tab: string) => formatDocumentTitle(formatProjectTitle({ tab: tab as never, projectId: target.projectId }));
     expect(document.title).toBe(expected('map'));
-    expect(document.title).toBe('Map · soldeck-sandbox — Soldeck');
+    expect(document.title).toBe('Map · example-project — Soldeck');
     for (const tab of ['billing', 'access', 'apis', 'settings'] as const) {
       fireEvent.click(screen.getByRole('button', { name: `Go ${tab}` }));
       await settle();
       expect(document.title).toBe(expected(tab));
     }
-    expect(document.title).toBe('Settings · soldeck-sandbox — Soldeck');
+    expect(document.title).toBe('Settings · example-project — Soldeck');
   });
 
   it('leaves the title alone on standalone (detail) pages', async () => {
-    document.title = 'orders · staging · soldeck-sandbox — Soldeck';
+    document.title = 'orders · staging · example-project — Soldeck';
     render(
       <WorkspaceProvider target={target} environment={environment} initialExternalResources={[]} initialAuditEntries={[]} standalone>
         <TabSwitcher tabs={['resources']} />
@@ -274,6 +274,6 @@ describe('A6: document.title follows client-side tab switches with the server fo
     await settle();
     fireEvent.click(screen.getByRole('button', { name: 'Go resources' }));
     await settle();
-    expect(document.title).toBe('orders · staging · soldeck-sandbox — Soldeck');
+    expect(document.title).toBe('orders · staging · example-project — Soldeck');
   });
 });

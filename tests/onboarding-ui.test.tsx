@@ -6,7 +6,7 @@ import { ProjectAccessProvider, resetProjectAccessCache } from '../apps/web/src/
 import { OnboardingCard } from '../apps/web/src/components/workspace/onboarding-card';
 import { LegacyOperatorNote } from '../apps/web/src/components/legacy-operator-note';
 
-const PROJECT = 'soldeck-sandbox';
+const PROJECT = 'example-project';
 const full = summarizeProjectAccess(PROJECT, ALL_CHECKED_PERMISSIONS, 'you@example.com');
 const readOnly = summarizeProjectAccess(PROJECT, ['run.services.list', 'resourcemanager.projects.get'], 'you@example.com');
 

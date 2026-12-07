@@ -46,8 +46,8 @@ test('passes the original signature, body and delivery ID to the deployment stor
 });
 
 test('requires a pinned secret version from the subscription project', () => {
-  const subscription = 'projects/soldeck-sandbox/subscriptions/github-webhook';
-  const secretVersion = 'projects/soldeck-sandbox/secrets/github-webhook/versions/1';
+  const subscription = 'projects/example-project/subscriptions/github-webhook';
+  const secretVersion = 'projects/example-project/secrets/github-webhook/versions/1';
   expect(githubWebhookSubscriptionConfig({})).toBeUndefined();
   expect(() => githubWebhookSubscriptionConfig({ SOLDECK_GITHUB_WEBHOOK_SUBSCRIPTION: subscription })).toThrow('pinned secret');
   expect(githubWebhookSubscriptionConfig({
@@ -96,8 +96,8 @@ test('backs off exponentially up to 60s, deduplicates repeated error logs, logs 
 
   await consumeGitHubWebhookSubscription(
     {
-      subscription: 'projects/soldeck-sandbox/subscriptions/github-webhook',
-      secretVersion: 'projects/soldeck-sandbox/secrets/github-webhook/versions/1',
+      subscription: 'projects/example-project/subscriptions/github-webhook',
+      secretVersion: 'projects/example-project/secrets/github-webhook/versions/1',
     },
     async () => undefined,
     controller.signal,

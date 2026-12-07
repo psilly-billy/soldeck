@@ -377,7 +377,7 @@ describe('deleting a schedule made outside Soldeck', () => {
 });
 
 test('migration 054: the database accepts the new kind and still refuses what it refused before', async () => {
-  expect(DATABASE_SCHEMA_VERSION).toBe(54);
+  expect(DATABASE_SCHEMA_VERSION).toBe(55);
   expect((await harness.pool.query('SELECT 1 FROM soldeck_migrations WHERE version = 54')).rowCount).toBe(1);
   const target = await project('migration');
   const resource = (type: string) => harness.pool.query(`

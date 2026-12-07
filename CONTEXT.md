@@ -30,6 +30,14 @@ _Avoid_: User role, viewer/operator/admin, operator account, principal, runtime 
 What the Signed-in account can do in one GCP Project, read with `testIamPermissions` (read-only) and summarised per capability as full, partial, view or none. A control is disabled only when the account lacks the permission: "Your Google account doesn't have <permission> in <project>."
 _Avoid_: Capability grant, role check
 
+**Reachable project**:
+A Cloud Target the Signed-in account can reach in Google Cloud right now: Google answers `projects.get` for it when asked as that account. Soldeck shows, and works on, only reachable projects. A project the account cannot reach is hidden everywhere and its queued work waits; nothing is deleted, and it is back when an account that can reach it signs in.
+_Avoid_: Owned project, my projects, tenant, visible project (for anything but this rule)
+
+**Deleted project**:
+A Cloud Target whose GCP Project was deleted in Google Cloud, from Soldeck or outside it. Google keeps it for 30 days ("Deleted, restorable until <date>"), during which Restore brings it back; after that it is "Permanently deleted" and can only be removed from the list. Not the same as a disconnected project, where nothing changed in Google Cloud.
+_Avoid_: Removed project, archived project, disconnected project
+
 **Overridable warning**:
 An "Are you sure?" check for an action Google allows but that is risky (a Protected Environment, a Soldeck system resource, an API in use, access for an identity from outside Google, a copied database, skipping a final backup). The server answers `409 confirmation_required` with the warnings; the same request proceeds once it confirms them, and the confirmation is recorded. Data-integrity guards (state locks, one operation at a time) are not warnings: they stay hard refusals.
 _Avoid_: Block, lock, guard (for something the user can confirm), protected/refused

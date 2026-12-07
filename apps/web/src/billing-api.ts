@@ -12,6 +12,8 @@ async function respond(run: () => Promise<unknown>) {
   } catch (error) {
     const auth = authErrorResponse(error);
     if (auth) {
+      // Something in a project the account cannot reach: the same answer on every route.
+      if (auth.status === 404) return auth;
       const body: { error: string; code?: string } = await auth.json();
       // Keep a specific code from the shared mapper (sign_in_required, confirmation_required, install_conflict).
       const code = body.code ?? (auth.status === 401 ? 'authentication_required' : auth.status === 403 ? 'forbidden' : 'auth_unavailable');

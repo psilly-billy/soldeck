@@ -117,13 +117,19 @@ export const PROJECT_VISIBLE_PERMISSION = 'resourcemanager.projects.get';
  *   network as the signed-in account (apps/worker/src/service-networking-peering.ts). Asked for by
  *   the controls that delete such a database: removing it, tearing down its environment, deleting
  *   its application. It is valid in a project-level `testIamPermissions` call.
+ * - `resourcemanager.projects.delete`: "Delete project" in the project's Danger zone, which deletes
+ *   the Google Cloud project itself (round 21).
  *
  * A cached answer stored before a permission was added here does not say whether the account holds
  * it. Such a permission is listed in `GcpProjectAccess.unknown` and is never gated on until Google
  * has been asked again (packages/db/src/account-access.ts).
  */
 export const NETWORK_CLEANUP_PERMISSION = 'compute.networks.removePeering';
-export const EXTRA_CHECKED_PERMISSIONS: readonly string[] = ['cloudscheduler.jobs.delete', NETWORK_CLEANUP_PERMISSION];
+/** "Delete project" in the project's Danger zone (packages/core/src/project-deletion.ts). */
+export const PROJECT_DELETE_CHECKED_PERMISSION = 'resourcemanager.projects.delete';
+export const EXTRA_CHECKED_PERMISSIONS: readonly string[] = [
+  'cloudscheduler.jobs.delete', NETWORK_CLEANUP_PERMISSION, PROJECT_DELETE_CHECKED_PERMISSION,
+];
 
 /** Every permission Soldeck asks Google about, de-duplicated, in a stable order. */
 export const ALL_CHECKED_PERMISSIONS: readonly string[] = [...new Set([

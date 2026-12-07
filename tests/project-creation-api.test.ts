@@ -596,3 +596,131 @@ describe('when Google refuses', () => {
     expect(creation).toMatchObject({ status: 'failed', error: { kind: 'id_taken', field: 'projectId', message: PROJECT_ID_TAKEN_MESSAGE } });
   });
 });
+
+/**
+ * Round 21: the paths round 20 could not try against real Google Cloud (the live test created one
+ * project with no organisation and no billing account). Same simulated Google as above.
+ */
+describe('with billing, under a folder, and refusals for quota and organisation policy', () => {
+  const FOLDER = 'folders/234567890123';
+  const hierarchy = {
+    organizations: [{ name: ORGANIZATION, displayName: 'example.com' }],
+    folders: [{ name: FOLDER, displayName: 'Team projects', parent: ORGANIZATION }],
+  };
+  const billingAccounts = [{ name: BILLING, displayName: 'My billing account', open: true }];
+  const latest = async (routes: ReturnType<typeof setup>['routes']) =>
+    (await (await routes.GET(get())).json() as { creation: ProjectCreationRun }).creation;
+  const created = async (projectId: string) => (await entriesFor(projectId)).filter(entry => entry.action === 'project_created');
+
+  test('in a folder with a billing account: the folder is the parent, billing is linked, and Activity records both', async () => {
+    const projectId = freshId('folder');
+    const { routes, calls } = setup({ billingAccounts }, { hierarchy });
+    await routes.OPTIONS_GET(options());
+    calls.length = 0;
+    const response = await routes.POST(post(request(projectId, { parent: FOLDER, billingAccount: BILLING })));
+    expect(response.status).toBe(202);
+    expect((await response.json()).creation).toMatchObject({ parentName: 'Team projects', billingAccountName: 'My billing account' });
+    await waitForProjectCreation(ACCOUNT, projectId);
+
+    expect(calls[0]!.body).toEqual({ projectId, displayName: 'Example project', parent: FOLDER });
+    expect(calls.at(-1)!.body).toEqual({ billingAccountName: BILLING });
+    expect(calls.every(call => call.quotaProject === null)).toBe(true);
+    expect(forbiddenCalls(calls)).toEqual([]);
+    expect(await latest(routes)).toMatchObject({ projectId, status: 'succeeded', billing: 'linked', billingReason: null });
+    const [entry] = await created(projectId);
+    expect(entry).toMatchObject({ actor: ACCOUNT, outcome: 'succeeded' });
+    expect(entry!.details).toMatchObject({ parent: FOLDER, billingAccount: BILLING, billingLinked: true });
+  });
+
+  test('the options offer the folder under its organisation, and refuse neither when the account may create there', async () => {
+    const { routes } = setup({ billingAccounts, parents: { [FOLDER]: [] } }, { hierarchy });
+    const body = await (await routes.OPTIONS_GET(options())).json() as ProjectCreationOptions;
+    const text = JSON.stringify(body);
+    expect(text).toContain(FOLDER);
+    expect(text).toContain('Team projects');
+    // The folder the account may not create in carries the reason; the organisation does not.
+    expect(text).toContain(`Your Google account doesn't have resourcemanager.projects.create`);
+  });
+
+  test('project quota refused on the call itself: 429, nothing added, recorded as refused, and the same ID can be tried again', async () => {
+    const projectId = freshId('quota-now');
+    const message = 'Quota exceeded for quota metric \'Project creation requests\' and limit \'Project creation requests per day\'.';
+    const { routes, calls } = setup({ createError: new GcpApiError(message, 429, 'x') });
+    const response = await routes.POST(post(request(projectId, { billingAccount: BILLING })));
+    const body = await response.json() as { error: string; code: string; kind?: string };
+    expect(response.status).toBe(429);
+    expect(body.kind).toBe('quota');
+    expect(body.error).toContain('a project limit is reached');
+    expect(body.error).toContain(message);
+    expect(calls.some(call => call.method === 'PUT')).toBe(false);
+    expect(await targetFor(projectId)).toBeNull();
+    expect((await created(projectId)).map(entry => [entry.actor, entry.outcome])).toEqual([[ACCOUNT, 'refused']]);
+    const again = setup();
+    expect((await again.routes.POST(post(request(projectId)))).status).toBe(202);
+    await waitForProjectCreation(ACCOUNT, projectId);
+    expect(await targetFor(projectId)).not.toBeNull();
+  });
+
+  test("an organisation policy refusal arriving in the operation's error: nothing added, billing never linked", async () => {
+    const projectId = freshId('policy-late');
+    const message = 'Constraint constraints/resourcemanager.allowedProjectParents violated for folders/234567890123.';
+    const { routes, calls } = setup({ billingAccounts, operationError: { code: 9, message } }, { hierarchy });
+    expect((await routes.POST(post(request(projectId, { parent: FOLDER, billingAccount: BILLING })))).status).toBe(202);
+    await waitForProjectCreation(ACCOUNT, projectId);
+    const creation = await latest(routes);
+    expect(creation).toMatchObject({ status: 'failed', cloudTargetId: null, error: { kind: 'org_policy' } });
+    expect(creation.error!.message).toContain('constraints/resourcemanager.allowedProjectParents');
+    expect(calls.some(call => call.method === 'PUT')).toBe(false);
+    expect(await targetFor(projectId)).toBeNull();
+    expect((await created(projectId)).map(entry => entry.outcome)).toEqual(['refused']);
+  });
+
+  test('billing refused after the project exists (a policy, a limit on the billing account, a closed account, no answer): the project stays without billing', async () => {
+    const refusals: Array<[string, Error]> = [
+      ['policy', new GcpApiError('Constraint constraints/billing.restrictAccountUsage violated: this billing account cannot be used here.', 400, 'x')],
+      ['limit', new GcpApiError('Cloud billing quota exceeded: this billing account cannot be linked to more projects.', 400, 'x')],
+      ['closed', new GcpApiError('The billing account is closed.', 400, 'x')],
+      ['silent', new GcpApiError('backend error', 503, 'x')],
+    ];
+    for (const [name, billingError] of refusals) {
+      const projectId = freshId(`billing-${name}`);
+      const { routes } = setup({ billingAccounts, billingError }, { hierarchy });
+      expect((await routes.POST(post(request(projectId, { parent: ORGANIZATION, billingAccount: BILLING })))).status).toBe(202);
+      await waitForProjectCreation(ACCOUNT, projectId);
+      const creation = await latest(routes);
+      expect(creation, name).toMatchObject({ status: 'succeeded', billing: 'not_linked', error: null });
+      expect(creation.billingReason, name).toBeTruthy();
+      expect(creation.billingReason, name).not.toMatch(/backend error/);
+      const target = await targetFor(projectId);
+      expect(creation.cloudTargetId).toBe(target!.id);
+      const [entry] = await created(projectId);
+      expect(entry, name).toMatchObject({ actor: ACCOUNT, outcome: 'partial' });
+      expect(entry!.details).toMatchObject({ parent: ORGANIZATION, billingAccount: BILLING, billingLinked: false });
+    }
+  });
+
+  test('the sign-in is lost after the project exists: the project is added, billing is reported as not linked', async () => {
+    const projectId = freshId('billing-signin');
+    const { routes } = setup({ billingAccounts, billingError: new SignInRequiredError() });
+    expect((await routes.POST(post(request(projectId, { billingAccount: BILLING })))).status).toBe(202);
+    await waitForProjectCreation(ACCOUNT, projectId);
+    const creation = await latest(routes);
+    expect(creation).toMatchObject({ status: 'succeeded', billing: 'not_linked' });
+    expect(creation.billingReason).toBeTruthy();
+    expect(await targetFor(projectId)).not.toBeNull();
+  });
+
+  test('a place or a billing account that is not one is refused before anything is sent', async () => {
+    for (const overrides of [
+      { parent: 'projects/123' }, { parent: 'folders/abc' }, { parent: 'organizations/' },
+      { billingAccount: 'billingAccounts/not-an-id' }, { billingAccount: '012345-6789AB-CDEF01' },
+    ]) {
+      const projectId = freshId('bad-place');
+      const { routes, calls } = setup({ billingAccounts }, { hierarchy });
+      const response = await routes.POST(post(request(projectId, overrides)));
+      expect(response.status, JSON.stringify(overrides)).toBe(400);
+      expect(calls.filter(call => call.method !== 'GET' && !call.url.pathname.endsWith(':testIamPermissions'))).toEqual([]);
+      expect(await targetFor(projectId)).toBeNull();
+    }
+  });
+});

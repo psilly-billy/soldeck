@@ -1,4 +1,5 @@
 import { requireOverrides, type OverridableWarning } from '../../core/src/overrides';
+import { hiddenTargetsOf } from './project-reach';
 import type { Pool, PoolClient } from 'pg';
 import { activeStateMoveSql } from './state-location';
 import { queuedBehindChanges, waitBrieflyForLocks } from './change-queue';
@@ -81,6 +82,8 @@ export async function findEnvironmentBlockingWork(client: Pool | PoolClient, org
 
 export function applications(pool: Pool, scope: string | ActorContext) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
+  /** Projects the signed-in account cannot reach are left out of every list (project-reach.ts). */
+  const hidden = hiddenTargetsOf(scope);
   const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
   async function transaction<T>(run: (client: PoolClient) => Promise<T>, readOnly = false): Promise<T> {
     const client = await pool.connect();
@@ -185,8 +188,16 @@ export function applications(pool: Pool, scope: string | ActorContext) {
 
   return {
     async listApplications() {
+      // Left out: a grouping whose Environments are all in projects the signed-in account cannot
+      // reach, and an empty grouping named after such a project.
       const { rows } = await pool.query<Application>(`SELECT ${applicationColumns}
-        FROM applications WHERE organization_id = $1 ORDER BY name, id`, [organizationId]);
+        FROM applications WHERE organization_id = $1
+          AND (EXISTS (SELECT 1 FROM environments e WHERE e.organization_id = applications.organization_id
+                 AND e.application_id = applications.id AND NOT (e.cloud_target_id = ANY($2::uuid[])))
+            OR NOT (EXISTS (SELECT 1 FROM environments e WHERE e.organization_id = applications.organization_id
+                 AND e.application_id = applications.id)
+              OR applications.name IN (SELECT h.project_id FROM cloud_targets h WHERE h.id = ANY($2::uuid[]))))
+        ORDER BY name, id`, [organizationId, hidden]);
       return rows;
     },
 
@@ -235,16 +246,18 @@ export function applications(pool: Pool, scope: string | ActorContext) {
     async listEnvironments(applicationId: string) {
       await findApplication(applicationId, pool);
       const { rows } = await pool.query<Environment>(`SELECT ${environmentColumns} FROM environments
-        WHERE organization_id = $1 AND application_id = $2 ORDER BY name, id`, [organizationId, applicationId]);
+        WHERE organization_id = $1 AND application_id = $2 AND NOT (cloud_target_id = ANY($3::uuid[]))
+        ORDER BY name, id`, [organizationId, applicationId, hidden]);
       return rows;
     },
 
     getEnvironmentOverview(id: string) {
       return transaction(async client => {
         const environment = await findEnvironment(id, client);
-        const { rows: [cloudTarget] } = await client.query<CloudTarget & { disconnectedAt: Date | null }>(`SELECT id,
+        const { rows: [cloudTarget] } = await client.query<CloudTarget & { disconnectedAt: Date | null; googleDeletedAt: Date | null }>(`SELECT id,
           organization_id AS "organizationId", project_id AS "projectId", display_name AS "displayName",
-          default_region AS "defaultRegion", status, diagnostics, disconnected_at AS "disconnectedAt"
+          default_region AS "defaultRegion", status, diagnostics, disconnected_at AS "disconnectedAt",
+          google_deleted_at AS "googleDeletedAt"
           FROM cloud_targets WHERE organization_id = $1 AND id = $2`, [organizationId, environment.cloudTargetId]);
         const { rows: recentAuditEntries } = await client.query<AuditEntry>(`SELECT id, actor, action, outcome, details,
           occurred_at AS "occurredAt" FROM audit_log WHERE organization_id = $1 AND environment_id = $2
@@ -298,8 +311,11 @@ export function applications(pool: Pool, scope: string | ActorContext) {
       const { rows: projects } = await pool.query<ProjectRow & { displayName: string; disconnectedAt: Date }>(`SELECT ct.id,
         ct.project_id AS "projectId", ct.display_name AS "displayName", ct.disconnected_at AS "disconnectedAt"
         FROM cloud_targets ct WHERE ct.organization_id = $1 AND ct.disconnected_at IS NOT NULL
+          -- A project deleted in Google Cloud is listed with the deleted projects, not here.
+          AND ct.google_deleted_at IS NULL
+          AND NOT (ct.id = ANY($2::uuid[]))
           AND EXISTS (SELECT 1 FROM environments e WHERE e.organization_id = ct.organization_id AND e.cloud_target_id = ct.id)
-        ORDER BY ct.disconnected_at DESC, ct.project_id, ct.id`, [organizationId]);
+        ORDER BY ct.disconnected_at DESC, ct.project_id, ct.id`, [organizationId, hidden]);
       return Promise.all(projects.map(async project => ({
         id: project.id,
         projectId: project.projectId,

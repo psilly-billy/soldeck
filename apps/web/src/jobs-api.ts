@@ -53,6 +53,8 @@ async function respond(request: Request, params: JobRoute, get: GetJobsService,
   } catch (error) {
     const auth = authErrorResponse(error);
     if (auth) {
+      // Something in a project the account cannot reach: the same answer on every route.
+      if (auth.status === 404) return auth;
       const body = await auth.json() as { error: string; code?: string };
       // Keep a specific code from the shared mapper (sign_in_required, confirmation_required, install_conflict).
       const code = body.code ?? (auth.status === 401 ? 'unauthenticated' : auth.status === 403 ? 'forbidden' : 'auth_unavailable');

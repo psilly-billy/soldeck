@@ -39,7 +39,7 @@ const target: CloudTarget = {
   id: '11111111-1111-4111-8111-111111111111',
   organizationId: '00000000-0000-4000-8000-000000000001',
   displayName: 'Sandbox',
-  projectId: 'soldeck-sandbox',
+  projectId: 'example-project',
   defaultRegion: 'us-central1',
   status: 'healthy',
   diagnostics: [],
@@ -64,7 +64,7 @@ function schedule(name: string, metadata: Record<string, unknown>, status = 'ena
 }
 
 const weekly = schedule('weekly-report', { targetKind: 'http', targetUri: 'https://reports.example.com/run', httpMethod: 'POST' });
-const digest = schedule('publish-digest', { targetKind: 'pubsub', targetTopic: 'projects/soldeck-sandbox/topics/digest', timeZone: 'Etc/UTC' }, 'paused');
+const digest = schedule('publish-digest', { targetKind: 'pubsub', targetTopic: 'projects/example-project/topics/digest', timeZone: 'Etc/UTC' }, 'paused');
 /** Starts a Job this environment manages. */
 const starter = schedule('start-nightly', {
   targetKind: 'run_job', targetJob: { projectId: target.projectId, region: 'us-central1', name: 'nightly' },
@@ -193,7 +193,7 @@ describe('a schedule made outside Soldeck on the project Map', () => {
     const dialog = await screen.findByRole('dialog');
     expect(dialog.textContent).toContain('Delete schedule weekly-report?');
     expect(dialog.textContent).toContain(
-      'This deletes the Cloud Scheduler job (what it starts stays as it is) from soldeck-sandbox, using your Google account. This cannot be undone.');
+      'This deletes the Cloud Scheduler job (what it starts stays as it is) from example-project, using your Google account. This cannot be undone.');
     expect((await screen.findByTestId('external-delete-warnings')).textContent).toContain(NOT_CREATED.message);
     // Nothing that belongs to a database or a bucket.
     expect(within(dialog).queryByRole('radio')).toBeNull();

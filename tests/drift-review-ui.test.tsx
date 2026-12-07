@@ -13,7 +13,7 @@ vi.mock('../apps/web/src/components/workspace/workspace-context', () => ({
   useWorkspace: () => ({
     target: {
       id: '11111111-1111-4111-8111-111111111111',
-      projectId: 'soldeck-sandbox',
+      projectId: 'example-project',
       displayName: 'Sandbox',
       defaultRegion: 'us-central1',
     },
@@ -35,17 +35,17 @@ function makeItem(overrides: Partial<DriftReviewItem> = {}): DriftReviewItem {
     cloudTargetId: '11111111-1111-4111-8111-111111111111',
     discoveryId: '33333333-3333-4333-8333-333333333333',
     changeKey: 'service:us-central1:billing-api',
-    identity: { projectId: 'soldeck-sandbox', resourceType: 'service', region: 'us-central1', nativeName: 'billing-api' },
+    identity: { projectId: 'example-project', resourceType: 'service', region: 'us-central1', nativeName: 'billing-api' },
     scope: '*',
     kind: 'changed',
     classification: 'out_of_band',
     before: {
-      identity: { projectId: 'soldeck-sandbox', resourceType: 'service', region: 'us-central1', nativeName: 'billing-api' },
+      identity: { projectId: 'example-project', resourceType: 'service', region: 'us-central1', nativeName: 'billing-api' },
       configuration: { ingress: 'INGRESS_TRAFFIC_INTERNAL_ONLY', maxInstances: 2 },
       evidence: {},
     },
     after: {
-      identity: { projectId: 'soldeck-sandbox', resourceType: 'service', region: 'us-central1', nativeName: 'billing-api' },
+      identity: { projectId: 'example-project', resourceType: 'service', region: 'us-central1', nativeName: 'billing-api' },
       configuration: { ingress: 'INGRESS_TRAFFIC_ALL', maxInstances: 5 },
       evidence: {},
     },
@@ -57,7 +57,7 @@ function makeItem(overrides: Partial<DriftReviewItem> = {}): DriftReviewItem {
     updatedBy: 'discovery-worker',
     resolutionNote: null,
     links: {
-      consoleUrl: 'https://console.cloud.google.com/run/detail/us-central1/billing-api?project=soldeck-sandbox',
+      consoleUrl: 'https://console.cloud.google.com/run/detail/us-central1/billing-api?project=example-project',
       inspectHref: '/services/managed/44444444-4444-4444-8444-444444444444',
       remediationHref: '/projects/11111111-1111-4111-8111-111111111111/environments/55555555-5555-4555-8555-555555555555?tab=workloads',
     },
@@ -76,7 +76,7 @@ afterEach(() => {
 describe('DriftReviewTab', () => {
   it('renders drift items, before/after evidence, unknown coverage notice, and safe links', async () => {
     mockArchitecture = {
-      projectId: 'soldeck-sandbox',
+      projectId: 'example-project',
       discoveredAt: '2026-12-02T15:00:00.000Z',
       nodes: [],
       edges: [],
@@ -85,12 +85,12 @@ describe('DriftReviewTab', () => {
     const managedItem = makeItem();
     const externalItem = makeItem({
       id: '99999999-9999-4999-8999-999999999999',
-      identity: { projectId: 'soldeck-sandbox', resourceType: 'bucket', region: 'us-central1', nativeName: 'raw-uploads' },
+      identity: { projectId: 'example-project', resourceType: 'bucket', region: 'us-central1', nativeName: 'raw-uploads' },
       classification: 'soldeck_change_possible',
       correlations: [{
         kind: 'structural',
         id: 'chg-1',
-        resource: { projectId: 'soldeck-sandbox', resourceType: 'bucket', region: 'us-central1', nativeName: 'raw-uploads' },
+        resource: { projectId: 'example-project', resourceType: 'bucket', region: 'us-central1', nativeName: 'raw-uploads' },
         status: 'applying',
         startedAt: '2026-12-02T14:58:00.000Z',
         completedAt: null,
@@ -221,7 +221,7 @@ describe('DriftReviewTab', () => {
     const correlation = {
       kind: 'deployment' as const, id: 'dep-1', status: 'succeeded', startedAt: '2026-12-02T14:58:00.000Z',
       completedAt: '2026-12-02T14:59:00.000Z',
-      resource: { projectId: 'soldeck-sandbox', resourceType: 'service' as const, region: 'us-central1', nativeName: 'billing-api' },
+      resource: { projectId: 'example-project', resourceType: 'service' as const, region: 'us-central1', nativeName: 'billing-api' },
     };
     const autoResolved = makeItem({
       classification: 'soldeck_change_possible', correlations: [correlation], doneBySoldeck: true,
@@ -250,9 +250,9 @@ describe('DriftReviewTab', () => {
   it('shows a removed resource as one plain line and the same open count as the Map badge', async () => {
     const removed = makeItem({
       kind: 'removed', after: null,
-      identity: { projectId: 'soldeck-sandbox', resourceType: 'secret', region: 'global', nativeName: 'testsecret' },
+      identity: { projectId: 'example-project', resourceType: 'secret', region: 'global', nativeName: 'testsecret' },
       before: {
-        identity: { projectId: 'soldeck-sandbox', resourceType: 'secret', region: 'global', nativeName: 'testsecret' },
+        identity: { projectId: 'example-project', resourceType: 'secret', region: 'global', nativeName: 'testsecret' },
         configuration: { replication: 'automatic', replicaLocations: [] }, evidence: {},
       },
       updatedBy: 'system',

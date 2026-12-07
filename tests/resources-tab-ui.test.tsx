@@ -76,7 +76,7 @@ function setupWorkspace(options: {
     sync: vi.fn(),
     syncing: false,
     environment: { id: 'env-1', name: 'dev', protectionTier: 'standard' },
-    target: { id: 't-1', projectId: 'soldeck-sandbox', displayName: 'Sandbox', status: 'healthy', defaultRegion: 'us-central1' },
+    target: { id: 't-1', projectId: 'example-project', displayName: 'Sandbox', status: 'healthy', defaultRegion: 'us-central1' },
   });
   return { setResourceKind, openForm, askRemove, notify, rotate };
 }

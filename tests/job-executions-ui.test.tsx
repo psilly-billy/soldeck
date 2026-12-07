@@ -11,17 +11,17 @@ afterEach(() => {
 const detail: JobDetail = {
   origin: 'managed',
   resourceId: '11111111-1111-4111-8111-111111111111',
-  projectId: 'soldeck-sandbox',
+  projectId: 'example-project',
   region: 'us-central1',
   jobName: 'nightly-etl',
-  target: { id: '22222222-2222-4222-8222-222222222222', projectId: 'soldeck-sandbox', displayName: 'Sandbox' },
+  target: { id: '22222222-2222-4222-8222-222222222222', projectId: 'example-project', displayName: 'Sandbox' },
   provisioned: true,
   disconnected: false,
   lastKnownStatus: 'active',
   environment: null,
   protectedEnvironments: [],
   capability: { canRun: true, canCancel: true, canManageSchedules: true, code: null, reason: null, requiresExternalWriteConfirmation: false },
-  consoleUrls: jobConsoleUrls('soldeck-sandbox', 'us-central1', 'nightly-etl'),
+  consoleUrls: jobConsoleUrls('example-project', 'us-central1', 'nightly-etl'),
 };
 
 const executions: JobExecution[] = [

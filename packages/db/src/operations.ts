@@ -1,4 +1,5 @@
 import { foreignInstallSql, hasPhysicalOwner, isForeignInstallExternal, physicalOwnerSql } from './physical-ownership';
+import { hiddenTargetsOf } from './project-reach';
 import { installConflictFromDatabaseError } from '../../core/src/install-identity';
 import { FOREIGN_INSTALL_REFUSAL, externalServiceChangeWarning } from '../../core/src/external-resources';
 import { requireOverrides } from '../../core/src/overrides';
@@ -2364,8 +2365,9 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
       const filters = parseOperationFilters(
         (rawFilters as Record<string, unknown> | URLSearchParams | undefined) ?? {},
       );
-      const conditions: string[] = ['organization_id = $1'];
-      const values: unknown[] = [organizationId];
+      // Operations in projects the signed-in account cannot reach are left out (project-reach.ts).
+      const conditions: string[] = ['organization_id = $1', 'NOT (cloud_target_id = ANY($2::uuid[]))'];
+      const values: unknown[] = [organizationId, hiddenTargetsOf(actor)];
 
       if (filters.operationType) {
         values.push(filters.operationType);

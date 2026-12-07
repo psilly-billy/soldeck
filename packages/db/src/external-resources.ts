@@ -1,4 +1,5 @@
 import { classifySystemResource, type SystemResourceConfig } from '../../core/src/system-resources';
+import { hiddenTargetsOf } from './project-reach';
 import { systemResourceConfig } from './state-location';
 import { randomUUID } from 'node:crypto';
 import type { ActorContext } from '../../core/src/actor';
@@ -11,6 +12,8 @@ import { knownEnvironmentIds, managedScheduleNames } from './physical-ownership'
 import { installOwnershipContext, recordInstallConflict } from './install-identity';
 import { classifyResourceOwnership, SOLDECK_INSTALL_LABEL_KEY } from '../../core/src/install-identity';
 import { appendDiscoveryAudit } from './discovery-audit';
+import { markDeletedOutside } from './project-deletion';
+import type { GoogleProjectLifecycle } from '../../core/src/project-deletion';
 import { finalizeDiscoverySnapshot } from './discovery-snapshots';
 import { readProjectArchitecture, saveProjectArchitecture } from './project-architecture';
 import {
@@ -290,6 +293,8 @@ export async function enqueueDiscoveryRun(client: PoolClient, boss: PgBoss, orga
 
 export function externalResources(pool: Pool, boss: PgBoss, scope: string | ActorContext) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
+  /** Projects the signed-in account cannot reach are left out of every list (project-reach.ts). */
+  const hidden = hiddenTargetsOf(scope);
   const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
   return {
     async requestDiscovery(cloudTargetId: string): Promise<DiscoveryRequestResult> {
@@ -392,8 +397,9 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
         `${externalResourceSelect}
          WHERE er.organization_id = $1
            AND ct.disconnected_at IS NULL
+           AND NOT (ct.id = ANY($2::uuid[]))
          ORDER BY ct.display_name, er.resource_type, er.native_name, er.id`,
-        [organizationId],
+        [organizationId, hidden],
       );
       const config = await systemResourceConfig(pool);
       return rows.map(row => toExternalResource(row, config));
@@ -402,9 +408,9 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
     async listCloudTargets(): Promise<CloudTargetDiscoverySummary[]> {
       const { rows } = await pool.query<CloudTargetRow>(
         `SELECT ${cloudTargetColumns} FROM cloud_targets
-         WHERE organization_id = $1 AND disconnected_at IS NULL
+         WHERE organization_id = $1 AND disconnected_at IS NULL AND NOT (id = ANY($2::uuid[]))
          ORDER BY display_name, id`,
-        [organizationId],
+        [organizationId, hidden],
       );
       return rows.map(row => ({
         id: row.id,
@@ -754,6 +760,8 @@ export async function runDiscoveryWorker(
   boss: PgBoss,
   discoveryPort: ExternalResourceDiscoveryPort,
   discoverArchitecture?: (target: Readonly<CloudTarget>) => Promise<ProjectArchitecture>,
+  /** Whether Google reports the project as deleted. Never throws. Without it, nothing is asked. */
+  readProjectLifecycle?: (target: Readonly<CloudTarget>) => Promise<GoogleProjectLifecycle>,
 ) {
   await ensureDiscoveryQueue(boss);
   await boss.work<DiscoveryJobPayload>(PROJECT_ARCHITECTURE_DISCOVERY_QUEUE, { pollingIntervalSeconds: 1 }, async ([job]) => {
@@ -782,6 +790,15 @@ export async function runDiscoveryWorker(
     const { organizationId, cloudTargetId, discoveryId } = job.data;
     const target = await startPhase(pool, job.data, 'inventory');
     if (!target) return;
+    if (readProjectLifecycle) {
+      const lifecycle = await readProjectLifecycle(target).catch((): GoogleProjectLifecycle => ({ state: 'UNKNOWN', deleteTime: null }));
+      if (lifecycle.state === 'DELETE_REQUESTED') {
+        // Deleted in Google Cloud outside Soldeck: the project joins the deleted projects and this sync ends quietly.
+        await markDeletedOutside(pool, { organizationId, id: cloudTargetId }, lifecycle, 'sync');
+        await finishPhase(pool, job.data, target, 'inventory', { status: 'skipped', errorMessage: null });
+        return;
+      }
+    }
     // finishPhase calls this only when it moves this discovery's inventory phase out of 'running', so at most once.
     const auditFailure = (client: PoolClient) => appendDiscoveryAudit(
       client, organizationId, cloudTargetId, 'discovery worker', 'discovered', 'failed',

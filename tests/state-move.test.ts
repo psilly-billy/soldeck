@@ -438,7 +438,7 @@ describe('Move state to this project', () => {
 
 describe('migration 045', () => {
   it('is the schema version and guards the new columns and operation type', async () => {
-    expect(DATABASE_SCHEMA_VERSION).toBe(54);
+    expect(DATABASE_SCHEMA_VERSION).toBe(55);
     expect((await harness.pool.query('SELECT 1 FROM soldeck_migrations WHERE version = 45')).rowCount).toBe(1);
     const { id, projectId } = await target('migration', null);
     await expect(harness.pool.query(`UPDATE cloud_targets SET state_bucket = 'only-a-name' WHERE id = $1`, [id]))

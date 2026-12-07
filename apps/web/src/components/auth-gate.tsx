@@ -9,6 +9,7 @@
  * "Continue as <email>" confirms that account. The command to run by hand is always one click
  * away, and opens by itself when Soldeck cannot start gcloud.
  */
+import { forgetAccountLocalState } from '@/lib/account-local-state';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ExternalLink, LoaderCircle, Lock, ShieldAlert } from 'lucide-react';
 import { Sensitive, SensitiveText, useSensitivePreferences } from '@/components/sensitive';
@@ -198,6 +199,7 @@ export function BackgroundWorkPausedBanner({ google }: { google: GoogleSessionSu
       {work.waiting > 0 && (confirming
         ? <> {queued} will then run as <Sensitive value={google.gcloudAccount!} what="email address" />.</>
         : ` ${queued} will then run as the account you sign in with.`)}
+      {work.waiting > 0 && ' Work for projects that account cannot reach keeps waiting.'}
       {work.githubWebhookQueue && ' GitHub pushes wait in Google Cloud meanwhile, for 7 days unless you set the queue up differently. After that they are lost.'}
     </p>
   );
@@ -212,7 +214,7 @@ function GoogleAccountStep({ google }: { google: GoogleSessionSummary }) {
     onDone: done => {
       // The session was confirmed on the server. The optional gcloud command sign-in is offered first.
       if (done.kind === 'application_default' && done.offerCliLogin) setFinished(done);
-      else reloadPage();
+      else { forgetAccountLocalState(); reloadPage(); }
     },
   });
 
@@ -222,6 +224,7 @@ function GoogleAccountStep({ google }: { google: GoogleSessionSummary }) {
     setError('');
     try {
       await sendJson('/api/auth/session', { action: 'continue', account });
+      forgetAccountLocalState();
       reloadPage();
     } catch (failure) {
       setError(errorMessage(failure, 'Could not sign in. Try again.'));

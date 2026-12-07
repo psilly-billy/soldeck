@@ -4,6 +4,7 @@ import {
 } from '../../../packages/core/src/install-identity';
 import {
   AuthorizationError,
+  NotVisibleToAccountError,
   SignInRequiredError,
   type ActorContext,
 } from '../../../packages/core/src/actor';
@@ -12,6 +13,7 @@ import { isWaitingForChangeError, WaitingForChangeError, WAITING_FOR_CHANGE_STAT
 import { waitingForChangeBody } from './lib/waiting-for-change';
 
 import { GoogleAccountChangedError, requireGoogleAccount } from './google-session';
+import { assertRequestVisible, resolveHiddenProjects } from './project-scope';
 
 /**
  * Who may use this Soldeck, and as whom.
@@ -24,6 +26,10 @@ import { GoogleAccountChangedError, requireGoogleAccount } from './google-sessio
  * 2. The Google account: Soldeck acts as the Google account gcloud is signed in as on this
  *    computer, once the user confirmed it (see google-session.ts). That account is the actor
  *    recorded in audit entries, and Google alone decides what it may do.
+ *
+ * The account also sees only the projects it can reach in Google Cloud (round 21, see
+ * project-scope.ts): a request that names anything in another stored project is answered 404, and
+ * the actor carries the hidden projects so that lists leave them out.
  */
 
 /** The actor of a signed-in request: the Google account. */
@@ -128,7 +134,13 @@ export async function authenticateRequest(
 ): Promise<SignedInActor> {
   assertLocalRequest(request, env);
   const account = await requireGoogleAccount({ now: nowMs });
-  return { actor: account, googleEmail: account, organizationId: DEFAULT_ORGANIZATION_ID };
+  const reach = await resolveHiddenProjects(DEFAULT_ORGANIZATION_ID, account, nowMs);
+  if (!reach) return { actor: account, googleEmail: account, organizationId: DEFAULT_ORGANIZATION_ID };
+  const current = await assertRequestVisible(request, DEFAULT_ORGANIZATION_ID, reach);
+  return {
+    actor: account, googleEmail: account, organizationId: DEFAULT_ORGANIZATION_ID,
+    ...(current.hiddenCloudTargetIds.length ? { hiddenCloudTargetIds: current.hiddenCloudTargetIds } : {}),
+  };
 }
 
 /**
@@ -212,6 +224,10 @@ export function authErrorResponse(error: unknown): Response | null {
   }
   if (error instanceof AuthConfigurationError) {
     return jsonNoStore({ error: error.message }, { status: 503 });
+  }
+  // Something in a project the signed-in account cannot reach: the same answer for every route.
+  if (error instanceof NotVisibleToAccountError) {
+    return jsonNoStore({ error: error.message }, { status: 404 });
   }
   if (error instanceof AuthorizationError) {
     return jsonNoStore({ error: error.message }, { status: error.status });

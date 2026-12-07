@@ -57,8 +57,8 @@ test('the lookup is cached in-process and the session routes invalidate it', asy
   const spy = vi.spyOn(accounts, 'signedInAccount');
   const now = Date.now();
   await readGoogleSessionState({ now });
-  await readGoogleSessionState({ now: now + 1000 });
-  await Promise.all([1, 2, 3].map(() => readGoogleSessionState({ now: now + 2000 })));
+  await readGoogleSessionState({ now: now + 500 });
+  await Promise.all([1, 2, 3].map(() => readGoogleSessionState({ now: now + 1000 })));
   expect(spy).toHaveBeenCalledTimes(1);
   await readGoogleSessionState({ now: now + GOOGLE_SESSION_CACHE_MS + 1 });
   expect(spy).toHaveBeenCalledTimes(2);
@@ -68,6 +68,17 @@ test('the lookup is cached in-process and the session routes invalidate it', asy
   expect((await readGoogleSessionState()).signedIn).toBe(false);
   await confirmGoogleAccount();
   expect((await readGoogleSessionState()).signedIn).toBe(true);
+});
+
+test('a session changed somewhere else (another bundle or process) is seen on the next read, with no invalidation', async () => {
+  const { store } = install('you@example.com', 'you@example.com');
+  expect((await readGoogleSessionState()).signedIn).toBe(true);
+  // Signed out behind this module's back: only the database row changed.
+  store.session = null;
+  expect(await readGoogleSessionState()).toMatchObject({ signedIn: false, account: null, sessionAccount: null });
+  // Somebody else signed in meanwhile: this account is not treated as signed in.
+  store.session = { account: 'other@example.com', signedInAt: new Date().toISOString() };
+  expect(await readGoogleSessionState()).toMatchObject({ signedIn: false, account: null, sessionAccount: 'other@example.com' });
 });
 
 test('"Continue as" confirms the current gcloud account, and refuses a stale account name', async () => {

@@ -32,11 +32,11 @@ const sampleDetail: BucketDetail = {
   lastKnownStatus: 'active',
   provisioned: true,
   disconnected: false,
-  target: { id: '22222222-2222-4222-8222-222222222222', projectId: 'soldeck-sandbox', displayName: 'Sandbox' },
+  target: { id: '22222222-2222-4222-8222-222222222222', projectId: 'example-project', displayName: 'Sandbox' },
   environment: null,
   protectedEnvironments: [],
   capability: { canDelete: true, reason: null, code: null, mode: 'external_operation', requiresExternalWriteConfirmation: true, warnings: [] },
-  consoleUrls: bucketConsoleUrls('soldeck-sandbox', 'soldeck-logs-bucket'),
+  consoleUrls: bucketConsoleUrls('example-project', 'soldeck-logs-bucket'),
 };
 
 beforeEach(() => {

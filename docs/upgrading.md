@@ -106,7 +106,7 @@ pnpm doctor
 ```
 
 `pnpm doctor` checks Node, pnpm, Docker and the rest against what the new version needs. Before the
-first start it reports the database as `schema version 53; this checkout expects 54` with the fix
+first start it reports the database as `schema version 54; this checkout expects 55` with the fix
 "Restart the worker or web app (pnpm start); they apply migrations at startup". That is expected.
 
 ## 5. Start
@@ -124,7 +124,7 @@ databases tested for this guide it took 2 to 4 seconds from schema version 43, 4
 See the schema version with `pnpm doctor`:
 
 ```text
-[ ok ] Database: 127.0.0.1:5439/soldeck, schema version 54 (current)
+[ ok ] Database: 127.0.0.1:5439/soldeck, schema version 55 (current)
 ```
 
 or in the web app's health check, `http://127.0.0.1:3000/api/health`:
@@ -161,7 +161,7 @@ version, before changing anything: the worker stops at startup (so `pnpm start` 
 web app's pages fail, both with this message in the terminal:
 
 > This database was last used by a newer version of Soldeck (database schema version 55; this version
-> of Soldeck knows versions up to 54). An older Soldeck cannot run on a newer database. Update this
+> of Soldeck knows versions up to 55). An older Soldeck cannot run on a newer database. Update this
 > copy of Soldeck (git pull, then pnpm install), or restore the backup you took before upgrading and
 > run the version that made it. See docs/upgrading.md.
 
@@ -313,6 +313,14 @@ Delete these from `.env`. They are ignored now:
 GitHub deploys: `SOLDECK_GITHUB_APP_BASE_URL` must be the address you open Soldeck at on this
 computer (`http://127.0.0.1:3000` by default), and the GitHub App's setup and callback URLs must use
 the same address. See [GitHub App](github-app.md).
+
+## Round 21 change: each Google account sees only its own projects
+
+After this upgrade Soldeck shows a project only while the signed-in Google account can reach it in Google Cloud. If your install was used with more than one Google account, each account now sees only the projects it can reach; the others are hidden, not deleted, and are back when an account that can reach them signs in. Queued work for a hidden project waits until then.
+
+If a project you expect is missing after the upgrade, check in the Google Cloud console that the account you are signed in as can open it. Soldeck asks Google again within a minute when you open the project's address, and every 15 minutes otherwise.
+
+The upgrade adds five columns to the stored projects (for projects deleted in Google Cloud) and one small table that remembers which projects each account can reach. Nothing existing is rewritten.
 
 ## Upgrading from the service-account model
 

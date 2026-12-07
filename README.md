@@ -80,6 +80,8 @@ Soldeck reads that sign-in and asks Google for short-lived access tokens, which 
 
 Everything Soldeck does in Google Cloud is done as you. Cloud Audit Logs show your account, not a Soldeck account. Background work (scheduled checks for outside changes, GitHub branch polling, changes you approved) also runs as you, while Soldeck is running and you are signed in.
 
+**You see only the projects your account can reach.** Soldeck shows a project only while the signed-in Google account can reach it in Google Cloud. If you sign in as another account, the projects the first account added are not shown unless the new account can reach them too, and background work leaves them alone. Nothing is deleted: Soldeck keeps its records of those projects, and they are back, with their history, when an account that can reach them signs in. This keeps Soldeck in line with Google; it does not hide anything from somebody who can use this computer (see [SECURITY.md](SECURITY.md#what-another-google-account-sees-on-the-same-computer)).
+
 **Sign out** (the account menu) makes Soldeck forget you and pauses background work until you sign in again; gcloud stays signed in. **Sign out and revoke** also removes gcloud's application sign-in from this computer, which signs out every other tool that uses it. See [SECURITY.md](SECURITY.md#sign-out-and-revoke).
 
 ### What Soldeck changes in your projects
@@ -89,6 +91,7 @@ Everything Soldeck does in Google Cloud is done as you. Cloud Audit Logs show yo
 - **The first change in a project** creates a private bucket, `<project-id>-soldeck-state`, where Soldeck keeps its record of what it creates there. The operation's log says so. Your account needs `storage.buckets.create` for this.
 - **A deploy** turns on the Google Cloud APIs it needs (for example Cloud Run), and the operation's log names each one. It creates the resources you asked for, and a service account for each service or job, with only the access that workload needs.
 
+- **Deleting a project** (Project settings → Danger zone → **Delete project**) asks Google to delete the project itself, with everything in it, as you. Soldeck allows it only when nothing it manages is left in the project. Google keeps a deleted project for 30 days; until then **Restore** on the Projects page brings it back, though some data may already be gone and billing has to be linked again. Your account needs `resourcemanager.projects.delete`, and `resourcemanager.projects.undelete` to restore.
 - **What Soldeck did not create** (services, jobs, databases, secrets, buckets and Cloud Scheduler jobs it finds in the project) is listed as "Existing in GCP". Soldeck never changes it on its own; **Delete from Google Cloud** deletes one after you confirm.
 
 Each change is done as you, so Google refuses what your account may not do. Soldeck then shows Google's reason in plain words.
@@ -97,7 +100,7 @@ Each change is done as you, so Google refuses what your account may not do. Sold
 
 Soldeck adds no restrictions on top of Google Cloud. Where an action is risky but allowed (deleting the bucket with Soldeck's records, changing a Protected Environment, turning off an API something still uses, granting Owner, giving access to an identity from outside Google), Soldeck asks "Are you sure?" and lists what could go wrong. You can continue anyway. Typing a name to confirm a delete stays as it is. A few checks protect Soldeck's own records and stay hard: only one change at a time per environment, and OpenTofu's state lock. When something you ask for has to wait for a change that is still running in the same project, Soldeck says so ("Waiting for the change that adds the database orders-db to finish in My project."), links to that change, and carries on by itself when it has finished. You can stop waiting; nothing has been changed until then. For API clients this is HTTP 409 with code `waiting_for_change`, a `Retry-After` header and a `waitingFor` object (`kind`, `id`, `label`, `href`): send the same request again.
 
-**Disconnect** removes a project from Soldeck's list. Its Activity history is kept. Nothing changes in Google Cloud.
+**Disconnect** removes a project from Soldeck's list. Its Activity history is kept. Nothing changes in Google Cloud. **Delete project** is a different thing: it deletes the project in Google Cloud.
 
 ### Settings
 

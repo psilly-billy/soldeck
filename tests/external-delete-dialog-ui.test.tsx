@@ -26,8 +26,8 @@ afterEach(() => {
 });
 
 const NOT_CREATED = { code: 'not_created_by_soldeck', message: "Soldeck didn't create this. Deleting it removes it from Google Cloud." };
-const database: ExternalDeleteTarget = { id: 'db-1', kind: 'database', name: 'orders-db', projectId: 'soldeck-sandbox' };
-const service: ExternalDeleteTarget = { id: 'svc-1', kind: 'service', name: 'legacy-api', projectId: 'soldeck-sandbox' };
+const database: ExternalDeleteTarget = { id: 'db-1', kind: 'database', name: 'orders-db', projectId: 'example-project' };
+const service: ExternalDeleteTarget = { id: 'svc-1', kind: 'service', name: 'legacy-api', projectId: 'example-project' };
 
 function previewOf(target: ExternalDeleteTarget, extra: Record<string, unknown> = {}) {
   return {
@@ -68,7 +68,7 @@ describe('ExternalDeleteDialog', () => {
     render(<ExternalDeleteDialog target={database} onClose={() => undefined} />);
     const dialog = await screen.findByRole('dialog');
     expect(dialog.textContent).toContain('Delete database orders-db?');
-    expect(dialog.textContent).toContain('This deletes the Cloud SQL instance and every database in it from soldeck-sandbox, using your Google account.');
+    expect(dialog.textContent).toContain('This deletes the Cloud SQL instance and every database in it from example-project, using your Google account.');
     expect((await screen.findByTestId('external-delete-warnings')).textContent).toContain(NOT_CREATED.message);
 
     // The safe choice is selected: keep a final backup for 30 days.
@@ -199,7 +199,7 @@ describe('ExternalDeleteDialog', () => {
     const finished = vi.fn();
     render(<ExternalDeleteDialog target={service} onClose={() => undefined} onFinished={finished} />);
     expect((await screen.findByText(system.message)).closest('[data-testid]')?.textContent).toContain(NOT_CREATED.message);
-    expect(screen.getByRole('dialog').textContent).toContain('This deletes the Cloud Run service and every revision of it from soldeck-sandbox');
+    expect(screen.getByRole('dialog').textContent).toContain('This deletes the Cloud Run service and every revision of it from example-project');
     typeName('legacy-api');
     vi.useFakeTimers();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete service' })); });
@@ -228,8 +228,8 @@ describe('the delete control is disabled only by a missing Google permission', (
   const answer = (granted: readonly string[]) => vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url.includes('/access')) {
       return Response.json({
-        project: { cloudTargetId: 'target-1', projectId: 'soldeck-sandbox', name: 'Sandbox' },
-        access: summarizeProjectAccess('soldeck-sandbox', granted, 'you@example.com'),
+        project: { cloudTargetId: 'target-1', projectId: 'example-project', name: 'Sandbox' },
+        access: summarizeProjectAccess('example-project', granted, 'you@example.com'),
       });
     }
     return Response.json(previewOf(service));

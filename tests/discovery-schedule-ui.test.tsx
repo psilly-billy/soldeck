@@ -12,7 +12,7 @@ vi.mock('../apps/web/src/components/workspace/workspace-context', () => ({
   useWorkspace: () => ({
     target: {
       id: '11111111-1111-4111-8111-111111111111',
-      projectId: 'soldeck-sandbox',
+      projectId: 'example-project',
     },
     notify: mockNotify,
   }),

@@ -10,7 +10,7 @@ import {
 } from '../apps/web/src/components/workspace/project-architecture-insights';
 
 const sampleArch: ProjectArchitecture = {
-  projectId: 'soldeck-sandbox',
+  projectId: 'example-project',
   discoveredAt: '2026-12-02T12:00:00.000Z',
   coverage: [
     { source: 'run.locations', status: 'complete', count: 1 },
@@ -67,12 +67,12 @@ describe('project-architecture-insights', () => {
         {
           id: 'drift-1',
           kind: 'changed',
-          identity: { projectId: 'soldeck-sandbox', resourceType: 'cloud_run_service', nativeName: 'public-api', region: 'us-central1' },
+          identity: { projectId: 'example-project', resourceType: 'cloud_run_service', nativeName: 'public-api', region: 'us-central1' },
         } as never,
         {
           id: 'drift-2',
           kind: 'removed',
-          identity: { projectId: 'soldeck-sandbox', resourceType: 'cloud_run_service', nativeName: 'deleted-service', region: 'us-central1' },
+          identity: { projectId: 'example-project', resourceType: 'cloud_run_service', nativeName: 'deleted-service', region: 'us-central1' },
         } as never,
       ],
       latestComparison: null,
@@ -139,32 +139,32 @@ describe('project-architecture-insights', () => {
       },
     ];
 
-    expect(resolveDetailRoute(sampleArch.nodes[0], 'soldeck-sandbox', resources)).toEqual({
+    expect(resolveDetailRoute(sampleArch.nodes[0], 'example-project', resources)).toEqual({
       href: '/services/managed/svc-1',
       label: 'Open service detail',
     });
-    expect(resolveDetailRoute(sampleArch.nodes[5], 'soldeck-sandbox', resources)).toEqual({
+    expect(resolveDetailRoute(sampleArch.nodes[5], 'example-project', resources)).toEqual({
       href: '/buckets/external/b-1',
       label: 'Open bucket detail',
     });
     // Unsupported database kind never generates a URL
-    expect(resolveDetailRoute(sampleArch.nodes[3], 'soldeck-sandbox', resources)).toBeNull();
+    expect(resolveDetailRoute(sampleArch.nodes[3], 'example-project', resources)).toBeNull();
     // Ambiguous duplicate identity returns null
     expect(resolveDetailRoute(
       { id: 'run/dup', kind: 'cloud-run', name: 'dup-svc', region: 'us-central1' },
-      'soldeck-sandbox',
+      'example-project',
       resources,
     )).toBeNull();
     // Missing region on service node returns null
     expect(resolveDetailRoute(
       { id: 'run/no-region', kind: 'cloud-run', name: 'public-api' },
-      'soldeck-sandbox',
+      'example-project',
       resources,
     )).toBeNull();
     // External resource belonging to another project returns null
     expect(resolveDetailRoute(
       { id: 'run/other-proj', kind: 'cloud-run', name: 'other-svc', region: 'us-central1' },
-      'soldeck-sandbox',
+      'example-project',
       [{
         key: 'external:other-1', id: 'other-1', kind: 'service', origin: 'external', name: 'other-svc',
         region: 'us-central1', status: 'active', statusLabel: 'Active', tone: 'success',
@@ -175,7 +175,7 @@ describe('project-architecture-insights', () => {
     // Database and secret nodes resolve to /databases/... and /secrets/...
     expect(resolveDetailRoute(
       { id: 'sql/orders', kind: 'cloud-sql', name: 'orders-db', region: 'us-central1' },
-      'soldeck-sandbox',
+      'example-project',
       [{
         key: 'managed:db-1', id: 'db-1', kind: 'database', origin: 'managed', name: 'orders-db',
         region: 'us-central1', status: 'healthy', statusLabel: 'Running', tone: 'success',
@@ -185,12 +185,12 @@ describe('project-architecture-insights', () => {
     )).toEqual({ href: '/databases/managed/db-1', label: 'Open database detail' });
     expect(resolveDetailRoute(
       { id: 'sec/api-key', kind: 'secret', name: 'api-key' },
-      'soldeck-sandbox',
+      'example-project',
       [{
         key: 'external:sec-1', id: 'sec-1', kind: 'secret', origin: 'external', name: 'api-key',
         region: 'global', status: 'active', statusLabel: 'Active', tone: 'success',
         provisioned: true, busy: false, consoleUrl: null, lastError: null, updatedAt: '',
-        external: { nativeName: 'api-key', projectId: 'soldeck-sandbox' } as never,
+        external: { nativeName: 'api-key', projectId: 'example-project' } as never,
       }],
       'env-1',
     )).toEqual({ href: '/secrets/external/sec-1?env=env-1', label: 'Open secret detail' });
@@ -198,11 +198,11 @@ describe('project-architecture-insights', () => {
 
   it('enforces defaultUriDisabled, internal-only LB exclusion, internet kind matching, suspended SQL reason, incomplete drift, and expanded child counts', () => {
     const arch: ProjectArchitecture = {
-      projectId: 'soldeck-sandbox',
+      projectId: 'example-project',
       discoveredAt: '2026-12-02T12:00:00.000Z',
       coverage: [],
       nodes: [
-        { id: 'gcp-architecture://soldeck-sandbox/internet', kind: 'internet', name: 'Internet' },
+        { id: 'gcp-architecture://example-project/internet', kind: 'internet', name: 'Internet' },
         { id: 'run/disabled-uri', kind: 'cloud-run', name: 'disabled-uri', region: 'us-central1', details: { ingress: 'INGRESS_TRAFFIC_ALL', defaultUriDisabled: true } },
         { id: 'run/internal-behind-lb', kind: 'cloud-run', name: 'internal-behind-lb', region: 'us-central1', details: { ingress: 'INGRESS_TRAFFIC_INTERNAL_ONLY' } },
         { id: 'fr/ext', kind: 'forwarding-rule', name: 'ext-fr', details: { loadBalancingScheme: 'EXTERNAL_MANAGED' } },
@@ -211,7 +211,7 @@ describe('project-architecture-insights', () => {
       ],
       edges: [
         { from: 'fr/ext', to: 'run/internal-behind-lb', label: 'LB', evidence: 'lb' },
-        { from: 'gcp-architecture://soldeck-sandbox/internet', to: 'run/via-internet-edge', label: 'HTTPS', evidence: 'ingress' },
+        { from: 'gcp-architecture://example-project/internet', to: 'run/via-internet-edge', label: 'HTTPS', evidence: 'ingress' },
       ],
     };
     const topology = buildVisualTopology(arch, new Set());
@@ -231,7 +231,7 @@ describe('project-architecture-insights', () => {
 
   it('does not treat policy-restricted regions as coverage gaps or incomplete evidence', () => {
     const arch: ProjectArchitecture = {
-      projectId: 'soldeck-sandbox',
+      projectId: 'example-project',
       discoveredAt: '2026-12-02T12:00:00.000Z',
       coverage: [
         { source: 'run.locations', status: 'complete', count: 2 },

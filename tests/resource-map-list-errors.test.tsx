@@ -18,7 +18,7 @@ const environments = [CURRENT, { id: 'env-1', name: 'staging' }, { id: 'env-2', 
 vi.mock('../apps/web/src/components/workspace/workspace-context', async importOriginal => ({
   ...await importOriginal<typeof import('../apps/web/src/components/workspace/workspace-context')>(),
   useWorkspace: () => ({
-    target: { id: TARGET_ID, projectId: 'soldeck-sandbox', displayName: 'Sandbox', defaultRegion: 'us-central1' },
+    target: { id: TARGET_ID, projectId: 'example-project', displayName: 'Sandbox', defaultRegion: 'us-central1' },
     environment: CURRENT, environments, contextEnvParam: CURRENT.id,
     managed: [], external: [], changes: [], ownershipChanges: [], operations: [], liveDatabaseStates: {},
     ready: true, lastSyncedAt: null, syncing: false, sync: vi.fn(),

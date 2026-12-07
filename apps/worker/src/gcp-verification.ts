@@ -1,8 +1,10 @@
 import {
   GCP_CAPABILITIES, requiredGcpApis,
-  type AccountAccessPort, type CloudExecutionPort, type CloudTarget, type GcpProjectAccess, type VerificationResult,
+  type AccountAccessPort, type CloudExecutionPort, type CloudTarget, type GcpProjectAccess, type ProjectLifecyclePort,
+  type VerificationResult,
 } from '@soldeck/core';
 import { GcpAccountAccessAdapter } from './gcp-account-access';
+import { GcpProjectLifecycleAdapter } from './gcp-project-lifecycle';
 import { GcpApiError, GcpUserTokenProvider } from './gcp-ops-adapter';
 import { GcpCredentialsError } from './gcp-user-credentials';
 
@@ -21,6 +23,8 @@ type Tokens = Pick<GcpUserTokenProvider, 'requestJson'>;
 export interface GcpVerificationAdapterOptions {
   access?: AccountAccessPort;
   tokens?: Tokens;
+  /** Reads whether Google reports the project as deleted. Default: asked through `tokens`. */
+  lifecycle?: Pick<ProjectLifecyclePort, 'readProject'>;
 }
 
 /** One plain sentence about what the account can do in the project (also printed by `pnpm doctor --project`). */
@@ -45,14 +49,24 @@ export function projectAccessSummary(projectId: string, access: GcpProjectAccess
 export class GcpVerificationAdapter implements CloudExecutionPort {
   private readonly access: AccountAccessPort;
   private readonly tokens: Tokens;
+  private readonly lifecycle: Pick<ProjectLifecyclePort, 'readProject'>;
 
   constructor(options: GcpVerificationAdapterOptions = {}) {
     this.tokens = options.tokens ?? new GcpUserTokenProvider();
     this.access = options.access ?? new GcpAccountAccessAdapter();
+    this.lifecycle = options.lifecycle ?? new GcpProjectLifecycleAdapter({ tokens: this.tokens });
   }
 
   async verifyCloudTarget(target: CloudTarget): Promise<VerificationResult> {
     const { projectId } = target;
+    // A project deleted in Google Cloud (outside Soldeck) is reported as such, not as a failed check.
+    const lifecycle = await this.lifecycle.readProject(projectId);
+    if (lifecycle.state === 'DELETE_REQUESTED') {
+      return {
+        status: 'failed', projectDeleted: { deleteTime: lifecycle.deleteTime },
+        diagnostics: [`The project ${projectId} was deleted in Google Cloud.`],
+      };
+    }
     const access = await this.access.checkProject(projectId);
     if (access.error) return { status: 'failed', diagnostics: [access.error], access };
     if (!access.granted.includes('resourcemanager.projects.get')) {

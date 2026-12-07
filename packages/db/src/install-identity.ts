@@ -314,7 +314,10 @@ async function latestCopyAnswer(db: Queryable) {
   return { actor: row.actor, answeredAt: row.occurredAt.toISOString(), installIds };
 }
 
-export async function installIdentitySummary(db: Queryable, organizationId: string): Promise<InstallIdentitySummary> {
+/** `hiddenCloudTargetIds`: projects the signed-in account cannot reach; their conflicts are left out. */
+export async function installIdentitySummary(
+  db: Queryable, organizationId: string, hiddenCloudTargetIds: readonly string[] = [],
+): Promise<InstallIdentitySummary> {
   const identity = await getInstallIdentity(db);
   const { rows } = await db.query<{
     environmentId: string; environmentName: string; cloudTargetId: string; projectId: string;
@@ -324,10 +327,15 @@ export async function installIdentitySummary(db: Queryable, organizationId: stri
     FROM environments e
     JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
     CROSS JOIN LATERAL soldeck_environment_install_conflict(e.organization_id, e.id) c
-    WHERE e.organization_id = $1
-    ORDER BY ct.project_id, e.name, e.id`, [organizationId]);
+    WHERE e.organization_id = $1 AND NOT (e.cloud_target_id = ANY($2::uuid[]))
+    ORDER BY ct.project_id, e.name, e.id`, [organizationId, [...hiddenCloudTargetIds]]);
   const own = [identity.installId, ...identity.ownPreviousInstallIds];
-  const candidates = await takeOverCandidates(db, organizationId, own);
+  const hiddenTargets = new Set(hiddenCloudTargetIds);
+  // The other install's Environments are named only in projects the signed-in account can reach
+  // (the count stays: it names nothing).
+  const candidates = (await takeOverCandidates(db, organizationId, own)).map(candidate => ({
+    ...candidate, environments: candidate.environments.filter(environment => !hiddenTargets.has(environment.cloudTargetId)),
+  }));
   const liveInstall = await liveInstallEvidence(db, organizationId, candidates.map(c => c.installId), own);
   const answer = candidates.length ? await latestCopyAnswer(db) : null;
   const copyAnswer = answer && candidates.every(candidate => answer.installIds.includes(candidate.installId))

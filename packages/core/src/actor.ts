@@ -9,6 +9,25 @@ export interface ActorContext {
   /** The signed-in Google account email. */
   googleEmail?: string;
   organizationId: string;
+  /**
+   * Connected projects (Cloud Target ids) the signed-in account cannot reach in Google Cloud right
+   * now (round 21). Soldeck answers as if they, and everything in them, did not exist. Absent or
+   * empty: nothing is hidden. Set by the request authoriser (apps/web/src/project-scope.ts).
+   */
+  hiddenCloudTargetIds?: readonly string[];
+}
+
+/**
+ * The request names something in a project the signed-in account cannot reach in Google Cloud.
+ * Every API route answers it with HTTP 404 and the same body, whatever was asked for, so the
+ * answer does not say whether the thing exists.
+ */
+export class NotVisibleToAccountError extends Error {
+  readonly status = 404;
+  constructor() {
+    super('Not found.');
+    this.name = 'NotVisibleToAccountError';
+  }
 }
 
 export class AuthorizationError extends Error {

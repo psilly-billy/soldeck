@@ -30,7 +30,7 @@ describe('the paused banner on the sign-in screen', () => {
     stubSession({ gcloudAccount: 'you@example.com', sessionAccount: null, backgroundWork: { paused: true, reason: 'signed_out', waiting: 2 } });
     render(<AuthGate status="unauthenticated" message="Sign in." />);
     expect((await screen.findByTestId('background-work-paused')).textContent)
-      .toBe('Background work is paused until you sign in. 2 queued items will then run as the account you sign in with.');
+      .toBe('Background work is paused until you sign in. 2 queued items will then run as the account you sign in with. Work for projects that account cannot reach keeps waiting.');
     expect(screen.getByRole('button', { name: 'Continue with your Google account' })).toBeTruthy();
   });
 
@@ -72,7 +72,7 @@ describe('the paused banner on the sign-in screen', () => {
       'Background work is paused until you sign in. GitHub pushes wait in Google Cloud meanwhile, for 7 days unless you set the queue up differently. After that they are lost.');
     rerender(<BackgroundWorkPausedBanner google={{ ...google, backgroundWork: { paused: true, reason: 'signed_out', waiting: 2, githubWebhookQueue: true } }} />);
     expect(screen.getByTestId('background-work-paused').textContent).toBe(
-      'Background work is paused until you sign in. 2 queued items will then run as the account you sign in with. GitHub pushes wait in Google Cloud meanwhile, for 7 days unless you set the queue up differently. After that they are lost.');
+      'Background work is paused until you sign in. 2 queued items will then run as the account you sign in with. Work for projects that account cannot reach keeps waiting. GitHub pushes wait in Google Cloud meanwhile, for 7 days unless you set the queue up differently. After that they are lost.');
   });
 
   it('shows nothing when work is not paused or the answer has no backgroundWork', async () => {

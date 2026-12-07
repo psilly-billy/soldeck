@@ -9,7 +9,7 @@ test('migration 036 preserves operation types and enforces physical and request 
   const { pool, targets, close } = await createHarness();
   try {
     await migrateBucketOperations(pool);
-    expect(DATABASE_SCHEMA_VERSION).toBe(54);
+    expect(DATABASE_SCHEMA_VERSION).toBe(55);
     expect((await pool.query('SELECT version FROM soldeck_migrations WHERE version = 36')).rowCount).toBe(1);
     const target = await targets.register({ projectId, displayName: 'Buckets', defaultRegion: 'us-central1' });
     const insert = (name: string, type: string, parameters: object, status = 'queued') => pool.query(

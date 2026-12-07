@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased: delete and restore a project, each account sees only its own projects (round 21)
+
+### Added
+
+- Delete a Google Cloud project from Soldeck. **Project settings → Danger zone** has **Delete project**, next to **Disconnect project**. Disconnect only removes the project from Soldeck and changes nothing in Google Cloud; Delete asks Google to delete the project itself (Resource Manager `projects.delete`), as you. The dialog says plainly what Google does: the project and everything in it stops working at once, including what Soldeck did not create and Soldeck's records bucket; Google keeps the project for 30 days and then deletes it for good; the project ID can never be used again; the project counts against your project quota during those 30 days; billing for it stops. It lists what Soldeck found in the project that it did not create, by kind, as of the last sync, and you type the project ID to confirm. The button is disabled only when Google would refuse ("Your Google account doesn't have `resourcemanager.projects.delete` in `<project>`."), or while Soldeck still manages something in the project.
+- Soldeck refuses to delete a project that still has things it manages, or work that is running or queued there. The row says what to remove first, with links to each environment's Danger zone and to Activity. This protects Soldeck's records, so it cannot be confirmed away, and the server and the worker refuse it as well as the page.
+- Deleted projects, and **Restore**. A deleted project moves to **Deleted projects** on the Projects page: "Deleted, restorable until `<date>`", with who deleted it and a link to its history. Background work for it stops. **Restore** asks Google to restore it (`projects.undelete`), as you, and Soldeck manages it again with its environments and history. The button is disabled only when Google would refuse ("Your Google account doesn't have `resourcemanager.projects.undelete` in `<project>`."). The dialog says what Google says: some data may be gone sooner than 30 days (Cloud Storage buckets and Pub/Sub, for example), it can take up to 36 hours until everything works again, and billing is not switched back on. After 30 days, or when Google no longer shows the project, it is listed as "Permanently deleted" and can be removed from the list. Its Activity history stays.
+- A project deleted outside Soldeck (in the Google Cloud console or with gcloud) is found at the next connection check or sync and lands in the same list. One that somebody restored outside Soldeck is offered as **Add back to Soldeck**.
+- Activity records who deleted and who restored a project, and Google's reason when it refused.
+
+### Changed
+
+- **Each Google account sees only the projects it can reach.** Before, a project added while signed in as one Google account stayed visible after signing in as another, even when that account had no access to it. Now Soldeck shows a project only while the signed-in account can reach it in Google Cloud (Google answers `projects.get` for it; an account that can only view a project still sees it, with the controls it cannot use disabled as before). Everything about a project the account cannot reach is hidden: the project list and switcher, its groupings, environments, resources, map, access, billing, deployments, operations, Activity entries, deleted projects and the counts on the start page. Its name and ID appear nowhere, also not in page titles, links or error messages. An account that can reach none of the stored projects sees the normal "choose projects" start.
+- The server enforces this, not only the pages. Every API route answers `404 Not found.` for anything in a project the signed-in account cannot reach, the same answer for every route, and every list leaves such projects out. A test walks the whole route table as an account without access and fails if any route answers with something from the hidden project.
+- Nothing is deleted. Soldeck's own records of a hidden project stay in its database: when an account that can reach the project signs in (the same account again, or another one with access), the project is there with its history. Nothing changes in Google Cloud. This is not protection against somebody who can use this computer: the database on it still holds the data. See [SECURITY.md](SECURITY.md#what-another-google-account-sees-on-the-same-computer).
+- Background work follows the same rule. The worker acts as the signed-in account, so it does not sync, check for outside changes, poll GitHub, deploy or run queued changes in a project that account cannot reach. Queued work for such a project waits, untouched, and runs when an account that can reach the project is signed in. A change one account queued is never run with another account's sign-in on a project that other account cannot reach.
+- Soldeck asks Google which projects the account can reach once per account and project, and again after 15 minutes, after signing out and in, and at once when a request names a hidden project (at most once a minute). So access you were just given shows up within a minute, and access you lost disappears within 15 minutes.
+- Signing in or out clears what the browser remembered about a project (dismissed notices). The theme, the default region and "Hide sensitive details" stay.
+- The checks on every pull request use current versions of the GitHub Actions they run (`actions/checkout@v7`, `pnpm/action-setup@v6`, `actions/setup-node@v7`, `actions/cache@v6`), which run on Node 24.
+- Database schema version 55 (see [docs/upgrading.md](docs/upgrading.md)).
+
+### Fixed
+
+- Signing out, and signing in as another account, now take effect on the very next page. Before, pages could go on showing the previous account's projects for up to 30 seconds, because pages and API routes each kept their own copy of "who is signed in". The confirmed sign-in is now read from the database on every request, and only "which account gcloud is signed in as" is remembered, for 2 seconds.
+- The sign-in screen's notice about queued work now says that work for projects the new account cannot reach keeps waiting.
+- Test data no longer uses a project name that looks like a real one.
+
 ## Unreleased: create a project, privacy on screen, waiting explained (round 20)
 
 ### Added

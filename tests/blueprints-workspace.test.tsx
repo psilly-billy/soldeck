@@ -35,7 +35,7 @@ describe('Project APIs tab integration', () => {
       if (url.includes('/api/cloud-targets/') && url.endsWith('/apis')) {
         return Promise.resolve(jsonResponse({
           cloudTargetId: 'target-1',
-          projectId: 'soldeck-sandbox',
+          projectId: 'example-project',
           services: [
             { serviceName: 'run.googleapis.com', title: 'Cloud Run Admin API', state: 'ENABLED' },
             { serviceName: 'serviceusage.googleapis.com', title: 'Service Usage API', state: 'ENABLED' },
@@ -47,8 +47,8 @@ describe('Project APIs tab integration', () => {
       if (url.includes('/api/cloud-targets/') && url.endsWith('/iam')) {
         return Promise.resolve(jsonResponse({
           cloudTargetId: 'target-1',
-          projectId: 'soldeck-sandbox',
-          executionPrincipal: 'serviceAccount:soldeck@soldeck-sandbox.iam.gserviceaccount.com',
+          projectId: 'example-project',
+          executionPrincipal: 'serviceAccount:soldeck@example-project.iam.gserviceaccount.com',
           catalogVersion: 1,
           onboardingRequired: false,
           capabilities: { status: 'unavailable', stale: false, data: null, observedAt: null },
@@ -107,7 +107,7 @@ describe('Project APIs tab integration', () => {
           target={{
             id: 'target-1',
             organizationId: 'org-1',
-            projectId: 'soldeck-sandbox',
+            projectId: 'example-project',
             displayName: 'Sandbox',
             defaultRegion: 'us-central1',
             status: 'healthy',

@@ -32,8 +32,8 @@ const baseResponse: ServiceDomainsResponse = {
     reason: null,
     protectedEnvironmentName: 'production',
   },
-  consoleUrl: 'https://console.cloud.google.com/run/domains?project=soldeck-sandbox',
-  loadBalancerConsoleUrl: 'https://console.cloud.google.com/net-services/loadbalancing/list/loadBalancers?project=soldeck-sandbox',
+  consoleUrl: 'https://console.cloud.google.com/run/domains?project=example-project',
+  loadBalancerConsoleUrl: 'https://console.cloud.google.com/net-services/loadbalancing/list/loadBalancers?project=example-project',
 };
 
 afterEach(() => {
@@ -59,7 +59,7 @@ describe('ServiceDomainsPanel', () => {
       return Response.json(baseResponse);
     }));
 
-    render(<ServiceDomainsPanel origin="managed" resourceId="svc-1" projectId="soldeck-sandbox" provisioned disconnected={false} />);
+    render(<ServiceDomainsPanel origin="managed" resourceId="svc-1" projectId="example-project" provisioned disconnected={false} />);
     expect(await screen.findByText('example.com')).toBeTruthy();
     expect(screen.getByText('Not returned by GCP (apex / zone root)')).toBeTruthy();
     expect(screen.getByText('216.239.32.21')).toBeTruthy();
@@ -98,7 +98,7 @@ describe('ServiceDomainsPanel', () => {
       return Response.json(baseResponse);
     }));
 
-    render(<ServiceDomainsPanel origin="managed" resourceId="svc-1" projectId="soldeck-sandbox" provisioned disconnected={false} />);
+    render(<ServiceDomainsPanel origin="managed" resourceId="svc-1" projectId="example-project" provisioned disconnected={false} />);
     await screen.findByText('example.com');
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove mapping' }));
@@ -125,10 +125,10 @@ describe('ServiceDomainsPanel', () => {
   it('keeps Console and Load Balancer links visible on error and hides mutations when not allowed or unsupported', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Provider unavailable.' }, { status: 502 })));
 
-    render(<ServiceDomainsPanel origin="external" resourceId="svc-2" projectId="soldeck-sandbox" provisioned disconnected={false} />);
+    render(<ServiceDomainsPanel origin="external" resourceId="svc-2" projectId="example-project" provisioned disconnected={false} />);
     expect(await screen.findByText('Provider unavailable.')).toBeTruthy();
-    expect(screen.getByRole('link', { name: /Cloud Run Domains/ }).getAttribute('href')).toContain('run/domains?project=soldeck-sandbox');
-    expect(screen.getByRole('link', { name: /Global Load Balancer/ }).getAttribute('href')).toContain('loadBalancers?project=soldeck-sandbox');
+    expect(screen.getByRole('link', { name: /Cloud Run Domains/ }).getAttribute('href')).toContain('run/domains?project=example-project');
+    expect(screen.getByRole('link', { name: /Global Load Balancer/ }).getAttribute('href')).toContain('loadBalancers?project=example-project');
     expect(screen.queryByRole('button', { name: 'Map domain' })).toBeNull();
   });
 
@@ -148,7 +148,7 @@ describe('ServiceDomainsPanel', () => {
       });
     }));
 
-    render(<ServiceDomainsPanel origin="managed" resourceId="svc-1" projectId="soldeck-sandbox" provisioned disconnected={false} />);
+    render(<ServiceDomainsPanel origin="managed" resourceId="svc-1" projectId="example-project" provisioned disconnected={false} />);
     await screen.findByText('example.com');
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove mapping' }));
@@ -170,8 +170,8 @@ describe('ServiceDomainsPanel', () => {
       mappings: [{ domain: 'broken.example.com', serviceName: 'api', state: 'pending' }],
     })));
 
-    render(<ServiceDomainsPanel origin="managed" resourceId="svc-1" projectId="soldeck-sandbox" provisioned disconnected={false} />);
+    render(<ServiceDomainsPanel origin="managed" resourceId="svc-1" projectId="example-project" provisioned disconnected={false} />);
     expect(await screen.findByText(/Unexpected response while loading custom domain mappings/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: /Cloud Run Domains/ }).getAttribute('href')).toContain('run/domains?project=soldeck-sandbox');
+    expect(screen.getByRole('link', { name: /Cloud Run Domains/ }).getAttribute('href')).toContain('run/domains?project=example-project');
   });
 });

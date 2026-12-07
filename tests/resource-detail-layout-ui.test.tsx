@@ -25,7 +25,7 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-const PROJECT = { id: '22222222-2222-4222-8222-222222222222', projectId: 'soldeck-sandbox' };
+const PROJECT = { id: '22222222-2222-4222-8222-222222222222', projectId: 'example-project' };
 const ENVIRONMENT = { id: '33333333-3333-4333-8333-333333333333', name: 'staging' };
 
 function tabLabels() {
@@ -148,7 +148,7 @@ describe('ResourceDetailLayout', () => {
 
     const crumbs = within(screen.getByRole('navigation', { name: 'Breadcrumb' }));
     expect(crumbs.queryByText('staging')).toBeNull();
-    expect(crumbs.getByRole('link', { name: 'soldeck-sandbox' }).getAttribute('href'))
+    expect(crumbs.getByRole('link', { name: 'example-project' }).getAttribute('href'))
       .toBe(`/projects/${PROJECT.id}/environments/${ENVIRONMENT.id}?tab=resources&kind=secret`);
     expect(document.querySelector('[data-detail-environment]')?.textContent).toBe('No environment (exists only in GCP)');
     expect(tabLabels()).toEqual(['Overview', 'Versions', 'Settings']);

@@ -64,7 +64,7 @@ describe('BillingTab', () => {
     const runAudit = vi.fn(() => Promise.resolve());
     useIamMock.mockReturnValue({ iam: null, reload: vi.fn(() => Promise.resolve()) });
     useWorkspaceMock.mockReturnValue({
-      target: { id: 'target-1', projectId: 'soldeck-sandbox' },
+      target: { id: 'target-1', projectId: 'example-project' },
       audits: [{
         id: 'scan-1',
         organizationId: 'org-1',
@@ -118,7 +118,7 @@ describe('BillingTab', () => {
     });
     useIamMock.mockReturnValue({ iam: null, reload: vi.fn(() => Promise.resolve()) });
     useWorkspaceMock.mockReturnValue({
-      target: { id: 'target-1', projectId: 'soldeck-sandbox' },
+      target: { id: 'target-1', projectId: 'example-project' },
       audits: [{
         id: 'scan-1', organizationId: 'org-1', cloudTargetId: 'target-1', status: 'succeeded', billableCount: 0, orphanCount: 0,
         createdAt: '2026-12-02T11:55:00.000Z', completedAt: '2026-12-02T11:56:00.000Z', items: [],
@@ -178,7 +178,7 @@ describe('BillingTab', () => {
 
     useIamMock.mockReturnValue({ iam: null, reload: vi.fn(() => Promise.resolve()) });
     useWorkspaceMock.mockReturnValue({
-      target: { id: 'target-1', projectId: 'soldeck-sandbox' },
+      target: { id: 'target-1', projectId: 'example-project' },
       audits: [],
       setTab: vi.fn(),
     });
@@ -202,7 +202,7 @@ describe('BillingTab', () => {
       reload: reloadIam,
     });
     useWorkspaceMock.mockReturnValue({
-      target: { id: 'target-1', projectId: 'soldeck-sandbox' },
+      target: { id: 'target-1', projectId: 'example-project' },
       audits: [],
       setTab: vi.fn(),
     });
@@ -222,7 +222,7 @@ describe('BillingTab', () => {
             api: 'billingbudgets.googleapis.com',
             enableApi: {
               serviceName: 'billingbudgets.googleapis.com',
-              projectId: 'soldeck-sandbox',
+              projectId: 'example-project',
               cloudTargetId: 'target-1',
             },
           },
@@ -249,7 +249,7 @@ describe('BillingTab', () => {
 
     render(<BillingTab />);
 
-    expect(await screen.findByText('gcloud services enable billingbudgets.googleapis.com --project=soldeck-sandbox')).toBeTruthy();
+    expect(await screen.findByText('gcloud services enable billingbudgets.googleapis.com --project=example-project')).toBeTruthy();
     const enableBtn = screen.getByRole('button', { name: /Enable billingbudgets\.googleapis\.com automatically/i });
     fireEvent.click(enableBtn);
 
@@ -315,7 +315,7 @@ describe('BillingTab', () => {
 
     // Case 1: older failed + newer succeeded -> no failure banner, estimate shown, old failure in Earlier reports.
     useWorkspaceMock.mockReturnValue({
-      target: { id: 'target-1', projectId: 'soldeck-sandbox' },
+      target: { id: 'target-1', projectId: 'example-project' },
       audits: [olderFailed, newerSucceeded],
       auditing: false,
       runAudit: vi.fn(() => Promise.resolve()),
@@ -328,7 +328,7 @@ describe('BillingTab', () => {
 
     // Case 2: older failed + newer running -> shows running banner, not the old failure banner.
     useWorkspaceMock.mockReturnValue({
-      target: { id: 'target-1', projectId: 'soldeck-sandbox' },
+      target: { id: 'target-1', projectId: 'example-project' },
       audits: [olderFailed, newerRunning],
       auditing: false,
       runAudit: vi.fn(() => Promise.resolve()),
@@ -340,7 +340,7 @@ describe('BillingTab', () => {
 
     // Case 3: older failed + new scan requested (auditing=true before audits updates) -> hides old failure banner.
     useWorkspaceMock.mockReturnValue({
-      target: { id: 'target-1', projectId: 'soldeck-sandbox' },
+      target: { id: 'target-1', projectId: 'example-project' },
       audits: [olderFailed],
       auditing: true,
       runAudit: vi.fn(() => Promise.resolve()),

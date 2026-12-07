@@ -32,7 +32,7 @@ function stub(handler: (url: string, init?: RequestInit) => Promise<Response> | 
 
 const adminIam: CloudTargetIam = {
   cloudTargetId: 'target-1',
-  projectId: 'soldeck-sandbox',
+  projectId: 'example-project',
   onboardingRequired: false,
   apis: { status: 'available', stale: false, observedAt: '2026-12-02T12:00:00.000Z', data: {} },
   policy: {
@@ -45,7 +45,7 @@ const adminIam: CloudTargetIam = {
     status: 'available',
     stale: false,
     observedAt: '2026-12-02T12:00:00.000Z',
-    data: [{ email: 'worker@soldeck-sandbox.iam.gserviceaccount.com', uniqueId: '9001', displayName: 'Worker', disabled: false }],
+    data: [{ email: 'worker@example-project.iam.gserviceaccount.com', uniqueId: '9001', displayName: 'Worker', disabled: false }],
   },
   viewer: { directBindings: [], caveat: 'Direct bindings only.' },
   protectedEnvironments: [],

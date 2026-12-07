@@ -17,16 +17,16 @@ const baseDetail: BucketDetail = {
   lastKnownStatus: 'active',
   provisioned: true,
   disconnected: false,
-  target: { id: '22222222-2222-4222-8222-222222222222', projectId: 'soldeck-sandbox', displayName: 'Sandbox' },
+  target: { id: '22222222-2222-4222-8222-222222222222', projectId: 'example-project', displayName: 'Sandbox' },
   environment: null,
   protectedEnvironments: [],
   capability: { canDelete: true, reason: null, code: null, mode: 'external_operation', requiresExternalWriteConfirmation: true, warnings: [] },
-  consoleUrls: bucketConsoleUrls('soldeck-sandbox', 'prod-media-bucket'),
+  consoleUrls: bucketConsoleUrls('example-project', 'prod-media-bucket'),
 };
 
 const truncatedObservation: BucketObservation = {
   identity: {
-    projectId: 'soldeck-sandbox',
+    projectId: 'example-project',
     projectNumber: '123456789',
     bucketName: 'prod-media-bucket',
     timeCreated: '2026-01-01T00:00:00.000Z',
@@ -125,7 +125,7 @@ describe('BucketDetailView observation & resilience', () => {
             id: '33333333-3333-4333-8333-333333333333',
             name: 'staging',
             protectionTier: 'standard',
-            applicationName: 'soldeck-sandbox',
+            applicationName: 'example-project',
           },
         }}
       />,
@@ -157,7 +157,7 @@ describe('BucketDetailView observation & resilience', () => {
     );
     const trail = screen.getByRole('navigation', { name: 'Breadcrumb' });
     // An external bucket lives on the project Map's "Not in any environment" view, not on an environment's Resources tab.
-    expect(within(trail).getByRole('link', { name: 'soldeck-sandbox' }).getAttribute('href'))
+    expect(within(trail).getByRole('link', { name: 'example-project' }).getAttribute('href'))
       .toBe('/projects/22222222-2222-4222-8222-222222222222?tab=map&view=unassigned&env=33333333-3333-4333-8333-333333333333');
     expect(screen.getAllByText('This bucket has a locked retention policy, so it cannot be deleted yet.').length).toBeGreaterThan(0);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: /Delete bucket from GCP/ }).getAttribute('aria-disabled')).toBe('true');

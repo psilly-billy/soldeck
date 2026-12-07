@@ -13,17 +13,17 @@ afterEach(() => {
 const baseDetail: JobDetail = {
   origin: 'external',
   resourceId: '11111111-1111-4111-8111-111111111111',
-  projectId: 'soldeck-sandbox',
+  projectId: 'example-project',
   region: 'us-central1',
   jobName: 'billing-sync',
-  target: { id: '22222222-2222-4222-8222-222222222222', projectId: 'soldeck-sandbox', displayName: 'Sandbox' },
+  target: { id: '22222222-2222-4222-8222-222222222222', projectId: 'example-project', displayName: 'Sandbox' },
   provisioned: true,
   disconnected: false,
   lastKnownStatus: 'active',
   environment: null,
   protectedEnvironments: [],
   capability: { canRun: true, canCancel: true, canManageSchedules: true, code: null, reason: null, requiresExternalWriteConfirmation: true },
-  consoleUrls: jobConsoleUrls('soldeck-sandbox', 'us-central1', 'billing-sync'),
+  consoleUrls: jobConsoleUrls('example-project', 'us-central1', 'billing-sync'),
 };
 
 const obsWithUnavailableSchedule: JobObservation = {
@@ -32,11 +32,11 @@ const obsWithUnavailableSchedule: JobObservation = {
   parallelism: 2,
   maxRetries: 1,
   timeoutSeconds: 600,
-  serviceAccount: 'runner@soldeck-sandbox.iam.gserviceaccount.com',
+  serviceAccount: 'runner@example-project.iam.gserviceaccount.com',
   containers: [
     {
       name: 'worker',
-      image: 'gcr.io/soldeck-sandbox/etl:v2',
+      image: 'gcr.io/example-project/etl:v2',
       env: [
         { name: 'MODE', source: 'literal' },
         { name: 'API_KEY', source: 'secret', secret: 'api-key', version: 'latest' },
@@ -57,7 +57,7 @@ describe('JobDetailView', () => {
     }));
 
     render(<JobDetailView initialDetail={baseDetail} />);
-    expect(await screen.findByText('gcr.io/soldeck-sandbox/etl:v2')).toBeTruthy();
+    expect(await screen.findByText('gcr.io/example-project/etl:v2')).toBeTruthy();
     expect(screen.getByText('API_KEY')).toBeTruthy();
     expect(screen.getByText('secret:api-key@latest')).toBeTruthy();
     await act(async () => {
@@ -132,7 +132,7 @@ describe('JobDetailView', () => {
     expect(document.getElementById(run.getAttribute('aria-describedby')!)?.textContent).toBe('Viewers cannot run jobs.');
     expect(screen.getByText('Job actions restricted')).toBeTruthy();
     const trail = screen.getByRole('navigation', { name: 'Breadcrumb' });
-    expect(within(trail).getByRole('link', { name: 'soldeck-sandbox' }).getAttribute('href'))
+    expect(within(trail).getByRole('link', { name: 'example-project' }).getAttribute('href'))
       .toBe('/projects/22222222-2222-4222-8222-222222222222/environments/33333333-3333-4333-8333-333333333333?tab=resources&kind=job');
     // Round 12: an External Job's configuration is read-only in Soldeck, and Settings says why.
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));

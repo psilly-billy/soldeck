@@ -341,9 +341,10 @@ function InstallConflictBanner({ scope }: { scope: WorkspaceScope }) {
 }
 
 function WorkspaceBody({
-  disconnected, googleEmail, scope,
+  disconnected, deletedInGoogleAt = null, googleEmail, scope,
 }: {
   disconnected: boolean;
+  deletedInGoogleAt?: string | null;
   googleEmail?: string | null;
   scope: WorkspaceScope;
 }) {
@@ -365,7 +366,21 @@ function WorkspaceBody({
 
         <InstallConflictBanner scope={scope} />
 
-        {disconnected && (
+        {disconnected && deletedInGoogleAt && (
+          <InlineAlert tone="warning" title="Project deleted in Google Cloud" className="mt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <p>
+                  This project was deleted in Google Cloud. What you see here is Soldeck&apos;s last record of it, and nothing
+                  can be changed. Google keeps a deleted project for 30 days: until then you can restore it from the list
+                  of deleted projects.
+                </p>
+              </div>
+              <Link href="/" className={buttonVariants({ variant: 'outline', size: 'sm' })}>Deleted projects</Link>
+            </div>
+          </InlineAlert>
+        )}
+        {disconnected && !deletedInGoogleAt && (
           <InlineAlert tone="warning" title="Project disconnected" className="mt-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
@@ -478,7 +493,7 @@ function WorkspaceBody({
  */
 export function Workspace({
   target, environment, environments, initialExternalResources, initialAuditEntries,
-  disconnected = false, scope = 'environment', contextEnvParam = null, initialTab, initialLocation, googleEmail,
+  disconnected = false, deletedInGoogleAt = null, scope = 'environment', contextEnvParam = null, initialTab, initialLocation, googleEmail,
 }: {
   target: CloudTarget;
   environment: Environment;
@@ -492,6 +507,8 @@ export function Workspace({
    */
   breadcrumbs?: unknown;
   disconnected?: boolean;
+  /** When the project was deleted in Google Cloud (ISO), for a project in the deleted list. */
+  deletedInGoogleAt?: string | null;
   /** Whether to render the environment workspace or the project-level area. */
   scope?: WorkspaceScope;
   /** Validated `?env=` environment id on the project area, kept across project tabs. */
@@ -518,7 +535,7 @@ export function Workspace({
       initialTab={initialTab}
       initialLocation={initialLocation}
     >
-      <WorkspaceBody disconnected={disconnected} googleEmail={googleEmail} scope={scope} />
+      <WorkspaceBody disconnected={disconnected} deletedInGoogleAt={deletedInGoogleAt} googleEmail={googleEmail} scope={scope} />
     </WorkspaceProvider>
   );
 }

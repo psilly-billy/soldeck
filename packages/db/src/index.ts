@@ -9,6 +9,7 @@ import { migrateConfirmedOverrides } from './migrations/051-confirmed-overrides'
 import { migrateExternalResourceDelete } from './migrations/052-external-resource-delete';
 import { migrateApplicationDeletions } from './migrations/053-application-deletions';
 import { migrateExternalSchedules } from './migrations/054-external-schedules';
+import { migrateProjectDeletion } from './migrations/055-project-deletion';
 import { ensureInstallIdentity } from './install-identity';
 import { migrateSavedPlanTeardown } from './migrations/043-saved-plan-teardown';
 import { migrateHardeningPr3 } from './migrations/042-hardening-pr3';
@@ -20,6 +21,8 @@ import { migrateIamCapabilities } from './migrations/038-iam-capabilities';
 import { migrateBillingCost } from './migrations/037-billing-cost';
 import { lockBucketProject } from './buckets';
 import { requestTransaction } from './change-queue';
+import { CONNECTION_CHECK_QUEUE, markDeletedOutside } from './project-deletion';
+import { hiddenTargetsOf } from './project-reach';
 export { buckets } from './buckets';
 import { migrateWorkerHeartbeats } from './migrations/035-worker-heartbeats';
 import { migrateScheduledDriftReview } from './migrations/034-scheduled-drift-review';
@@ -78,7 +81,7 @@ import { ensureOwnershipQueue } from './resource-adoption';
 export const DEFAULT_ORGANIZATION_ID = '00000000-0000-4000-8000-000000000001';
 /** The local Compose database (port from SOLDECK_DB_PORT, default 5439). Read once at module load. */
 export const LOCAL_DATABASE_URL = localDatabaseUrl();
-const queue = 'verify-cloud-target';
+const queue = CONNECTION_CHECK_QUEUE;
 const columns = `id, organization_id AS "organizationId", project_id AS "projectId",
   display_name AS "displayName", default_region AS "defaultRegion", status, diagnostics`;
 const columnsWithVerification = `${columns}, verification_id AS "verificationId"`;
@@ -224,6 +227,7 @@ export async function migrate(pool: Pool) {
   await migrateExternalResourceDelete(pool);
   await migrateApplicationDeletions(pool);
   await migrateExternalSchedules(pool);
+  await migrateProjectDeletion(pool);
   // Every start (web and worker): create the install id once, and take a new one when this
   // database turns out to be a copy or restore of another install's (see ensureInstallIdentity).
   await ensureInstallIdentity(pool);
@@ -264,6 +268,8 @@ async function appendAudit(
 export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorContext) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
+  /** Projects the signed-in account cannot reach are left out of every list (project-reach.ts). */
+  const hidden = hiddenTargetsOf(scope);
   /**
    * A change to one project record. Asked for by a request (a signed-in actor), it answers
    * `waiting_for_change` instead of blocking while a running change holds the project row.
@@ -274,7 +280,8 @@ export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorCont
   return {
     async list({ readOnly = false } = {}) {
       const result = await pool.query<CloudTargetRow>(`SELECT ${columnsWithVerification} FROM cloud_targets
-        WHERE organization_id = $1 AND disconnected_at IS NULL ORDER BY display_name, id`, [organizationId]);
+        WHERE organization_id = $1 AND disconnected_at IS NULL AND NOT (id = ANY($2::uuid[]))
+        ORDER BY display_name, id`, [organizationId, hidden]);
       const targets: CloudTarget[] = [];
       for (const row of result.rows) {
         if (!readOnly && row.status === 'verifying' && await isVerificationJobTerminated(boss, row.verificationId)) {
@@ -368,14 +375,17 @@ export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorCont
 
         await lockBucketProject(client, initial.projectId);
 
-        const { rows: [row] } = await client.query<CloudTargetRow & { disconnectedAt: Date | null }>(
-          `SELECT ${columnsWithVerification}, disconnected_at AS "disconnectedAt" FROM cloud_targets
+        const { rows: [row] } = await client.query<CloudTargetRow & { disconnectedAt: Date | null; googleDeletedAt: Date | null }>(
+          `SELECT ${columnsWithVerification}, disconnected_at AS "disconnectedAt", google_deleted_at AS "googleDeletedAt" FROM cloud_targets
            WHERE organization_id = $1 AND id = $2 FOR UPDATE`,
           [organizationId, targetId],
         );
         if (!row) throw new CloudTargetNotFound('Project not found.');
         if (row.disconnectedAt === null) {
           throw new CloudTargetConflict('This project is already connected.');
+        }
+        if (row.googleDeletedAt !== null) {
+          throw new CloudTargetConflict('This project was deleted in Google Cloud. Restore it from the list of deleted projects.');
         }
 
         const activeConflict = await client.query(
@@ -431,7 +441,8 @@ export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorCont
     async auditLog() {
       const { rows } = await pool.query(`SELECT id, cloud_target_id AS "cloudTargetId", actor, action,
         outcome, details, occurred_at AS "occurredAt" FROM audit_log
-        WHERE organization_id = $1 ORDER BY id`, [organizationId]);
+        WHERE organization_id = $1 AND (cloud_target_id IS NULL OR NOT (cloud_target_id = ANY($2::uuid[])))
+        ORDER BY id`, [organizationId, hidden]);
       return rows;
     },
   };
@@ -456,6 +467,11 @@ export async function runVerificationWorker(pool: Pool, boss: PgBoss, cloud: Clo
       result = await cloud.verifyCloudTarget(target);
     } catch {
       result = { status: 'failed', diagnostics: ['Soldeck could not reach Google Cloud. Check the internet connection and try again.'] };
+    }
+    if (result.projectDeleted) {
+      // Deleted in Google Cloud outside Soldeck: it joins the deleted projects instead of failing check after check.
+      await markDeletedOutside(pool, { organizationId, id: targetId }, result.projectDeleted, 'connection check');
+      return;
     }
     const recorded = await transaction(pool, async client => {
       const update = await client.query(`UPDATE cloud_targets SET status = $4, diagnostics = $5, verification_id = NULL
@@ -518,4 +534,7 @@ export * from './state-location';
 export * from './change-queue';
 export * from './install-identity';
 export * from './background-work';
+export * from './project-deletion';
+export * from './project-reach';
+export { migrateProjectDeletion } from './migrations/055-project-deletion';
 export * from './soldeck-session';

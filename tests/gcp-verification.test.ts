@@ -39,9 +39,10 @@ describe('connection check (read-only)', () => {
     expect(result.diagnostics).toEqual([`Your Google account has full control in ${projectId}.`]);
     expect(result.access).toMatchObject({ projectId, level: 'full', account: 'you@example.com' });
     expect(access.checks).toEqual([projectId]);
-    // Only reads: one Service Usage GET, nothing else.
-    expect(calls).toEqual([expect.objectContaining({ projectId, method: 'GET' })]);
-    expect(calls[0].url).not.toContain('iamcredentials');
+    // Only reads: the project's state, and one Service Usage GET. Nothing else.
+    expect(calls.every(call => call.method === 'GET')).toBe(true);
+    expect(calls.filter(call => call.url.includes('serviceusage'))).toEqual([expect.objectContaining({ projectId, method: 'GET' })]);
+    expect(calls.some(call => call.url.includes('iamcredentials'))).toBe(false);
   });
 
   it('a read-only project is still connected (healthy) and says so', async () => {
@@ -72,7 +73,8 @@ describe('connection check (read-only)', () => {
     const result = await new GcpVerificationAdapter({ access, tokens }).verifyCloudTarget(target);
     expect(result.status).toBe('healthy');
     expect(result.diagnostics[1]).toContain("doesn't have serviceusage.services.list");
-    expect(calls).toHaveLength(0);
+    expect(calls.filter(call => call.url.includes('serviceusage'))).toHaveLength(0);
+    expect(calls.every(call => call.method === 'GET')).toBe(true);
   });
 
   it('a project the account cannot see fails with the permission it lacks', async () => {

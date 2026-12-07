@@ -84,7 +84,7 @@ describe('ResourcesTab bucket rows', () => {
       syncExternal: vi.fn(),
       syncing: false,
       environment: { id: 'env-1', name: 'dev', protectionTier: 'standard' },
-      target: { id: 't-1', projectId: 'soldeck-sandbox', displayName: 'Sandbox', status: 'healthy' },
+      target: { id: 't-1', projectId: 'example-project', displayName: 'Sandbox', status: 'healthy' },
     });
 
     render(<ResourcesTab />);
@@ -126,7 +126,7 @@ describe('ResourcesTab row actions menu', () => {
       syncing: false,
       ready: true,
       environment: { id: 'env-1', name: 'dev', protectionTier: 'standard' },
-      target: { id: 't-1', projectId: 'soldeck-sandbox', displayName: 'Sandbox', status: 'healthy', defaultRegion: 'us-central1' },
+      target: { id: 't-1', projectId: 'example-project', displayName: 'Sandbox', status: 'healthy', defaultRegion: 'us-central1' },
       ...overrides,
     };
   }

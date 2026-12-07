@@ -22,6 +22,7 @@ import { checkProjects } from '../../worker/src/gcp-account-access';
 import { isSignInRequiredError } from '../../worker/src/gcp-user-credentials';
 import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
 import { getAccountAccessPort } from './google-session';
+import { refreshProjectReach } from './project-scope';
 
 /** How long the list of organisations, folders and projects is reused before Google is asked again. */
 export const HIERARCHY_TTL_MS = 5 * 60_000;
@@ -295,6 +296,18 @@ function wantsRefresh(request: Request) {
   return ['1', 'true'].includes(new URL(request.url).searchParams.get('refresh') ?? '');
 }
 
+/**
+ * "Check my access again" also asks Google again which stored projects the account can reach
+ * (project-scope.ts), so a project the account was just given shows up at once.
+ */
+async function withFreshReach<T extends ActorContext>(actor: T, refresh: boolean): Promise<T> {
+  if (!refresh) return actor;
+  const reach = await refreshProjectReach(actor);
+  if (!reach) return actor;
+  const { hiddenCloudTargetIds: _stale, ...rest } = actor;
+  return (reach.hiddenCloudTargetIds.length ? { ...rest, hiddenCloudTargetIds: reach.hiddenCloudTargetIds } : rest) as T;
+}
+
 async function respond(run: () => Promise<Response>) {
   try {
     return await run();
@@ -313,13 +326,13 @@ export function accountDiscoveryRoutes(load?: () => Promise<AccountDiscoveryDepe
   return {
     GET(request: Request) {
       return respond(async () => {
-        const actor = await authorizeRequest(request);
+        const actor = await withFreshReach(await authorizeRequest(request), wantsRefresh(request));
         return jsonNoStore(await readAccountDiscovery(actor, await dependencies(), { refresh: wantsRefresh(request) }));
       });
     },
     POST(request: Request) {
       return respond(async () => {
-        const actor = await authorizeRequest(request);
+        const actor = await withFreshReach(await authorizeRequest(request), wantsRefresh(request));
         return jsonNoStore(await startDiscoveryCheck(actor, await dependencies(), { refresh: wantsRefresh(request) }), { status: 202 });
       });
     },

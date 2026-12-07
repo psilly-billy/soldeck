@@ -19,6 +19,11 @@ export interface VerificationResult {
   diagnostics: string[];
   /** What the signed-in account can do in the project, when Google could be asked. */
   access?: GcpProjectAccess;
+  /**
+   * Set when Google reports the project as deleted (`DELETE_REQUESTED`), with Google's `deleteTime`.
+   * Soldeck then lists it with the deleted projects instead of reporting a failed check.
+   */
+  projectDeleted?: { deleteTime: string | null };
 }
 
 export interface CloudTarget extends CloudTargetInput {
@@ -142,3 +147,4 @@ export * from './overrides';
 export * from './waiting-for-change';
 export * from './gcp-permissions';
 export * from './project-creation';
+export * from './project-deletion';
