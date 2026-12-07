@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: soldeck
+      POSTGRES_PASSWORD: soldeck
+      POSTGRES_DB: soldeck
+    ports:
+      # Host port comes from SOLDECK_DB_PORT in the repo-root .env (Compose reads that file).
+      - "127.0.0.1:${SOLDECK_DB_PORT:-5439}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U soldeck -d soldeck"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+volumes:
+  postgres-data:

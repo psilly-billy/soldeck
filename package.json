@@ -1,0 +1,35 @@
+{
+  "name": "soldeck",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.2.2",
+  "engines": {
+    "node": ">=22.13 <23"
+  },
+  "scripts": {
+    "setup:local": "node --import tsx scripts/soldeck/setup.ts",
+    "doctor": "node --import tsx scripts/soldeck/doctor.ts",
+    "start": "node --import tsx scripts/soldeck/start.ts",
+    "backup": "node --import tsx scripts/soldeck/backup.ts",
+    "dev": "pnpm --filter @soldeck/web dev",
+    "worker": "pnpm --filter @soldeck/worker start",
+    "build": "pnpm typecheck && pnpm --filter @soldeck/web build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^22",
+    "@types/pg": "^8",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "jsdom": "^31.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsx": "^4",
+    "typescript": "~5.9.3",
+    "vitest": "^4"
+  }
+}

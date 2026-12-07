@@ -1,0 +1,298 @@
+/**
+ * What the signed-in Google account can do in a GCP project (round 17).
+ *
+ * Soldeck has no roles of its own. A control is enabled or disabled only by the account's real
+ * permissions in that project, read with `projects.testIamPermissions` (read-only). This file is
+ * the ONE place that maps a Soldeck capability to concrete GCP permissions. UI gating, the
+ * per-project capability chips and the server-side access cache all use it.
+ *
+ * Every permission listed here must be testable at project level (an unknown or non-project
+ * permission makes Google reject the whole testIamPermissions call). tests/smoke covers this live.
+ */
+
+export const GCP_CAPABILITY_IDS = [
+  'deploy', 'databases', 'buckets', 'secrets', 'access', 'apis', 'billing', 'observe',
+] as const;
+export type GcpCapabilityId = (typeof GCP_CAPABILITY_IDS)[number];
+
+export interface GcpCapability {
+  id: GcpCapabilityId;
+  /** Chip text. */
+  label: string;
+  /** One plain sentence: what this lets the user do in Soldeck. */
+  description: string;
+  /** Permissions that only read. Holding any of them means the account can see this area. */
+  view: readonly string[];
+  /** Permissions that change something. Holding all of them means full control of this area. */
+  manage: readonly string[];
+}
+
+export const GCP_CAPABILITIES: Readonly<Record<GcpCapabilityId, GcpCapability>> = {
+  deploy: {
+    id: 'deploy',
+    label: 'Deploy',
+    description: 'Deploy, change and delete services and jobs.',
+    view: ['run.services.list', 'run.jobs.list'],
+    manage: [
+      'run.services.create', 'run.services.update', 'run.services.delete', 'run.services.setIamPolicy',
+      'run.jobs.create', 'run.jobs.update', 'run.jobs.delete', 'run.jobs.run',
+      'iam.serviceAccounts.actAs',
+      'artifactregistry.repositories.uploadArtifacts',
+      'cloudbuild.builds.create',
+    ],
+  },
+  databases: {
+    id: 'databases',
+    label: 'Databases',
+    description: 'Create, change, back up and delete databases.',
+    view: ['cloudsql.instances.list'],
+    manage: [
+      'cloudsql.instances.create', 'cloudsql.instances.update', 'cloudsql.instances.delete',
+      'cloudsql.backupRuns.create', 'cloudsql.backupRuns.delete', 'cloudsql.users.update',
+    ],
+  },
+  buckets: {
+    id: 'buckets',
+    label: 'Buckets',
+    description: 'Create, change and delete storage buckets.',
+    view: ['storage.buckets.list'],
+    // Not storage.buckets.update / setIamPolicy: Owners and Editors hold those on each bucket (through
+    // the projectOwner/projectEditor convenience bindings), not on the project, so a project-level
+    // check reports them missing for an Owner (measured live in round 17). Google decides per bucket.
+    manage: ['storage.buckets.create', 'storage.buckets.delete'],
+  },
+  secrets: {
+    id: 'secrets',
+    label: 'Secrets',
+    description: 'Create secrets, add versions and delete them.',
+    view: ['secretmanager.secrets.list'],
+    manage: ['secretmanager.secrets.create', 'secretmanager.secrets.delete', 'secretmanager.versions.add', 'secretmanager.versions.access'],
+  },
+  access: {
+    id: 'access',
+    label: 'Access',
+    description: "Change who can do what in this project (Google Cloud IAM).",
+    view: ['resourcemanager.projects.getIamPolicy', 'iam.serviceAccounts.list'],
+    manage: ['resourcemanager.projects.setIamPolicy', 'iam.serviceAccounts.create', 'iam.serviceAccounts.delete'],
+  },
+  apis: {
+    id: 'apis',
+    label: 'APIs',
+    description: 'Turn Google Cloud APIs on and off.',
+    view: ['serviceusage.services.list'],
+    manage: ['serviceusage.services.enable', 'serviceusage.services.disable'],
+  },
+  billing: {
+    id: 'billing',
+    label: 'Billing',
+    description: 'See what this project costs.',
+    // The project-level permission behind Google's cost reports. Not resourcemanager.projects.get:
+    // anyone who can merely see a project holds that. Billing-account permissions (budgets, resource
+    // associations) are not valid in a project-level check: Google rejects the whole call.
+    view: ['billing.resourceCosts.get'],
+    manage: [],
+  },
+  observe: {
+    id: 'observe',
+    label: 'Logs & metrics',
+    description: 'Read logs and metrics.',
+    view: ['logging.logEntries.list', 'monitoring.timeSeries.list'],
+    manage: [],
+  },
+};
+
+/** Holding this means the account can see that the project exists. It belongs to no capability. */
+export const PROJECT_VISIBLE_PERMISSION = 'resourcemanager.projects.get';
+
+/**
+ * Permissions asked about for one control only. Like the project permission above they belong to
+ * no capability, so they never change a capability level or the project summary: an Owner still
+ * reads "full control" whatever Google answers for them.
+ *
+ * - `cloudscheduler.jobs.delete`: "Delete from Google Cloud" on a schedule made outside Soldeck.
+ *   Listing those schedules is not gated (Google's answer to the listing decides), so
+ *   `cloudscheduler.jobs.list` is not asked about.
+ */
+export const EXTRA_CHECKED_PERMISSIONS: readonly string[] = ['cloudscheduler.jobs.delete'];
+
+/** Every permission Soldeck asks Google about, de-duplicated, in a stable order. */
+export const ALL_CHECKED_PERMISSIONS: readonly string[] = [...new Set([
+  PROJECT_VISIBLE_PERMISSION,
+  ...GCP_CAPABILITY_IDS.flatMap(id => [...GCP_CAPABILITIES[id].view, ...GCP_CAPABILITIES[id].manage]),
+  ...EXTRA_CHECKED_PERMISSIONS,
+])];
+
+/** testIamPermissions accepts at most 100 permissions per call. */
+export const TEST_IAM_PERMISSIONS_BATCH = 100;
+
+/**
+ * - `full`: every manage permission (or, for a view-only capability, every view permission).
+ * - `partial`: some but not all manage permissions.
+ * - `view`: can see it, cannot change it.
+ * - `none`: cannot even see it.
+ */
+export type GcpCapabilityLevel = 'full' | 'partial' | 'view' | 'none';
+/** Project summary bucket, as shown in "full control in X, partial in Y, read-only in Z". */
+export type GcpProjectAccessLevel = 'full' | 'partial' | 'read_only' | 'none';
+
+export interface GcpCapabilityAccess {
+  id: GcpCapabilityId;
+  level: GcpCapabilityLevel;
+  /** Permissions of this capability the account does not hold in the project. */
+  missing: string[];
+}
+
+export interface GcpProjectAccess {
+  projectId: string;
+  /** The Google account that was checked. */
+  account: string | null;
+  /** ISO time of the check. */
+  checkedAt: string;
+  /** Permissions Google says the account holds, out of `ALL_CHECKED_PERMISSIONS`. */
+  granted: string[];
+  capabilities: GcpCapabilityAccess[];
+  level: GcpProjectAccessLevel;
+  /** Set when Google could not be asked (network, API off, signed out). Then nothing is gated. */
+  error?: string;
+}
+
+export function capabilityAccess(capability: GcpCapability, granted: ReadonlySet<string>): GcpCapabilityAccess {
+  const all = [...capability.view, ...capability.manage];
+  const missing = all.filter(permission => !granted.has(permission));
+  const manageHeld = capability.manage.filter(permission => granted.has(permission)).length;
+  const viewHeld = capability.view.filter(permission => granted.has(permission)).length;
+  let level: GcpCapabilityLevel;
+  if (capability.manage.length === 0) {
+    level = viewHeld === 0 ? 'none' : viewHeld === capability.view.length ? 'full' : 'view';
+  } else if (manageHeld === capability.manage.length) level = 'full';
+  else if (manageHeld > 0) level = 'partial';
+  else level = viewHeld > 0 ? 'view' : 'none';
+  return { id: capability.id, level, missing };
+}
+
+/** Builds the per-project answer from the permissions Google returned. */
+export function summarizeProjectAccess(
+  projectId: string,
+  grantedPermissions: readonly string[],
+  account: string | null,
+  checkedAt: string = new Date().toISOString(),
+): GcpProjectAccess {
+  const granted = new Set(grantedPermissions);
+  const capabilities = GCP_CAPABILITY_IDS.map(id => capabilityAccess(GCP_CAPABILITIES[id], granted));
+  const managing = capabilities.filter(entry => GCP_CAPABILITIES[entry.id].manage.length > 0);
+  let level: GcpProjectAccessLevel;
+  if (managing.every(entry => entry.level === 'full')) level = 'full';
+  else if (managing.some(entry => entry.level === 'full' || entry.level === 'partial')) level = 'partial';
+  else level = capabilities.some(entry => entry.level !== 'none') || granted.has(PROJECT_VISIBLE_PERMISSION) ? 'read_only' : 'none';
+  return {
+    projectId, account, checkedAt, level, capabilities,
+    granted: ALL_CHECKED_PERMISSIONS.filter(permission => granted.has(permission)),
+  };
+}
+
+/**
+ * The sentence shown on a disabled control, or `null` when the account may try the action.
+ * `access` undefined means the check has not answered yet; an `error` means Google could not be
+ * asked, and then nothing is disabled (Google decides when the action runs).
+ */
+export function permissionGateReason(input: {
+  access: Pick<GcpProjectAccess, 'granted' | 'error'> | null | undefined;
+  /** One permission, or several that are all needed. */
+  permission: string | readonly string[];
+  /** The project's display name (or id). */
+  project: string;
+  loading?: boolean;
+}): string | null {
+  if (input.loading) return 'Checking what your Google account can do…';
+  if (!input.access || input.access.error) return null;
+  const needed = typeof input.permission === 'string' ? [input.permission] : input.permission;
+  const missing = needed.filter(permission => !input.access!.granted.includes(permission));
+  if (missing.length === 0) return null;
+  return `Your Google account doesn't have ${missing.join(', ')} in ${input.project}.`;
+}
+
+/** Counts for "You can see N projects: full control in X, partial in Y, read-only in Z". */
+export function summarizeAccountAccess(projects: readonly Pick<GcpProjectAccess, 'level' | 'error'>[]) {
+  const counts = { total: projects.length, full: 0, partial: 0, readOnly: 0, none: 0, unknown: 0 };
+  for (const project of projects) {
+    if (project.error) counts.unknown++;
+    else if (project.level === 'full') counts.full++;
+    else if (project.level === 'partial') counts.partial++;
+    else if (project.level === 'read_only') counts.readOnly++;
+    else counts.none++;
+  }
+  return counts;
+}
+
+/** A node of the account's resource hierarchy, as Cloud Resource Manager search returns it. */
+export interface GcpAccountOrganization { name: string; displayName: string }
+export interface GcpAccountFolder { name: string; displayName: string; parent: string }
+export interface GcpAccountProject {
+  projectId: string;
+  projectNumber: string | null;
+  displayName: string;
+  /** `organizations/123`, `folders/456`, or null for a project with no organisation. */
+  parent: string | null;
+}
+
+export interface GcpAccountHierarchy {
+  account: string | null;
+  organizations: GcpAccountOrganization[];
+  folders: GcpAccountFolder[];
+  projects: GcpAccountProject[];
+  /** Plain-words notes about parts that could not be listed (for example folders without permission). */
+  notes: string[];
+}
+
+/**
+ * Read-only port for everything Soldeck asks Google about the signed-in account. The real adapter
+ * lives in apps/worker/src/gcp-account-access.ts and uses the user's own credentials.
+ */
+export interface AccountAccessPort {
+  /** The signed-in Google account email, or null when nobody is signed in. */
+  signedInAccount(signal?: AbortSignal): Promise<string | null>;
+  /** Organisations, folders and every active project the account can see. */
+  listHierarchy(signal?: AbortSignal): Promise<GcpAccountHierarchy>;
+  /** testIamPermissions for one project. Never throws for "denied": an unreadable project yields `error`. */
+  checkProject(projectId: string, signal?: AbortSignal): Promise<GcpProjectAccess>;
+}
+
+/** In-memory adapter for tests and SOLDECK_USE_FAKE_CLOUD. Unlisted projects have every permission. */
+export class FakeAccountAccessAdapter implements AccountAccessPort {
+  account: string | null = 'you@example.com';
+  hierarchy: GcpAccountHierarchy = { account: this.account, organizations: [], folders: [], projects: [], notes: [] };
+  readonly grantedByProject = new Map<string, readonly string[]>();
+  readonly errorsByProject = new Map<string, string>();
+  readonly checks: string[] = [];
+
+  async signedInAccount(): Promise<string | null> {
+    return this.account;
+  }
+
+  async listHierarchy(): Promise<GcpAccountHierarchy> {
+    return structuredClone({ ...this.hierarchy, account: this.account });
+  }
+
+  async checkProject(projectId: string): Promise<GcpProjectAccess> {
+    this.checks.push(projectId);
+    const access = summarizeProjectAccess(projectId, this.grantedByProject.get(projectId) ?? ALL_CHECKED_PERMISSIONS, this.account);
+    const error = this.errorsByProject.get(projectId);
+    return error ? { ...access, granted: [], error } : access;
+  }
+}
+
+/**
+ * `code` of an API error body when Google refused an action for the signed-in account at run time:
+ * `{ error: <Google's reason in plain words>, code: 'gcp_permission_denied', permission?, project? }`.
+ * The web layer passes `error` through untouched (see `deniedMessage` in apps/web/src/lib/api.ts).
+ */
+export const GCP_PERMISSION_DENIED_CODE = 'gcp_permission_denied';
+
+export interface GcpPermissionDeniedBody {
+  error: string;
+  code: typeof GCP_PERMISSION_DENIED_CODE;
+  /** The permission Google named, when it named one. */
+  permission?: string;
+  /** The project's display name or id. */
+  project?: string;
+}

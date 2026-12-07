@@ -1,0 +1,520 @@
+import { parseExternalDatabaseIds, cpuPresets, InvalidManagedResource, memoryPresets, type ComputeDriver } from './managed-resources';
+
+export const databaseTiers = ['micro', 'small', 'medium'] as const;
+export const databaseAvailabilityTypes = ['ZONAL', 'REGIONAL'] as const;
+export const databaseDefaults = {
+  availabilityType: 'ZONAL',
+  backupEnabled: true,
+  backupStartTime: '03:00',
+  backupRetentionCount: 7,
+  pointInTimeRecovery: false,
+  diskAutoresize: true,
+  diskAutoresizeLimitGb: 0,
+  iamAuthEnabled: false,
+} as const;
+export const bucketStorageClasses = ['STANDARD', 'NEARLINE', 'ARCHIVE'] as const;
+export const managedExtraTypes = ['database', 'secret', 'bucket', 'job'] as const;
+export type ManagedExtraType = typeof managedExtraTypes[number];
+
+export interface DatabaseReadReplicaSpec {
+  name: string;
+  region?: string;
+  tierPreset: 'small' | 'medium';
+  storageGb: number;
+  availabilityType?: 'ZONAL' | 'REGIONAL';
+}
+
+export interface DatabaseSpec {
+  databaseFlags?: Record<string, string>;
+  deletionProtection?: boolean;
+  readReplicas?: DatabaseReadReplicaSpec[];
+  name: string;
+  postgresVersion: string;
+  tierPreset: typeof databaseTiers[number];
+  storageGb: number;
+  privateNetworking: true;
+  boundWorkloads: string[];
+  availabilityType?: typeof databaseAvailabilityTypes[number];
+  preferredZone?: string;
+  backupEnabled?: boolean;
+  backupStartTime?: string;
+  backupRetention?: number;
+  backupRetentionCount?: number;
+  pointInTimeRecovery?: boolean;
+  diskAutoresize?: boolean;
+  diskAutoresizeLimitGb?: number;
+  iamAuthEnabled?: boolean;
+  maxConnections?: number;
+  logMinDurationMs?: number;
+  pgStatStatements?: boolean;
+}
+
+export interface SecretSpec {
+  name: string;
+  boundWorkloads: string[];
+}
+
+export const CLOUD_RUN_RESERVED_ENV_VARS = new Set([
+  'PORT',
+  'K_SERVICE',
+  'K_REVISION',
+  'K_CONFIGURATION',
+  'SOLDECK_EXTERNAL_DATABASES',
+]);
+
+/**
+ * Injective mapping from a Secret name (e.g. `db-password`) to its injected Cloud Run
+ * env var (`DB_PASSWORD`). Escapes Cloud Run Service/Job reserved names (`PORT`, `K_*`,
+ * `CLOUD_RUN_*`) and already-prefixed `SOLDECK_SECRET_*` names so no two valid Secret
+ * names can ever collide.
+ */
+export function secretEnvVarName(secretName: string): string {
+  const base = secretName.replace(/-/g, '_').toUpperCase();
+  const needsEscape =
+    CLOUD_RUN_RESERVED_ENV_VARS.has(base) ||
+    base.startsWith('CLOUD_RUN_') ||
+    base.startsWith('SOLDECK_SECRET_');
+  return needsEscape ? `SOLDECK_SECRET_${base}` : base;
+}
+
+export interface SecretInput extends SecretSpec {
+  value?: string;
+}
+
+export interface SecretMetadata extends SecretSpec {
+  hasValue: boolean;
+  version?: string;
+}
+
+export const bucketPublicAccessPreventions = ['enforced', 'inherited'] as const;
+export type BucketPublicAccessPrevention = typeof bucketPublicAccessPreventions[number];
+
+/** Limits shared by the create/edit form and the server. */
+export const BUCKET_LIMITS = {
+  /** User labels; Soldeck's own labels (managed-by, soldeck-org, soldeck-env) are added on top. */
+  maxLabels: 32,
+  deleteAfterDays: { min: 1, max: 3650 },
+  noncurrentVersionsToKeep: { min: 1, max: 100 },
+} as const;
+
+export const JOB_LIMITS = {
+  maxEnvVars: 100,
+  /** Bytes of one environment variable value. */
+  maxEnvValueBytes: 32768,
+  maxRetries: { min: 0, max: 10 },
+  /** Seconds. Cloud Run's default is 600 (10 minutes); 24 hours is the generally available maximum. */
+  taskTimeoutSeconds: { min: 1, max: 86400 },
+} as const;
+
+/** Object lifecycle rules Soldeck manages on a Bucket. Each one deletes objects. */
+export interface BucketLifecycle {
+  /** Delete objects older than this many days (GCS `age` condition). */
+  deleteAfterDays?: number;
+  /** Keep only this many noncurrent versions of each object (GCS `numNewerVersions`). Needs versioning. */
+  noncurrentVersionsToKeep?: number;
+}
+
+export interface BucketSpec {
+  name: string;
+  storageClass: typeof bucketStorageClasses[number];
+  boundWorkloads: string[];
+  /** User labels, sorted by key. Missing means none. */
+  labels?: Record<string, string>;
+  /**
+   * Object versioning. Missing means Soldeck has never managed it (the bucket keeps its GCS
+   * default, off). Stored as `false` only once it has been managed, so turning it off is applied.
+   */
+  versioning?: boolean;
+  /** Missing means `enforced`, Soldeck's default: public access to objects is blocked. */
+  publicAccessPrevention?: BucketPublicAccessPrevention;
+  /** Missing means no lifecycle rules. */
+  lifecycle?: BucketLifecycle;
+}
+
+export interface JobEnvVar {
+  name: string;
+  value: string;
+}
+
+export interface JobSpec {
+  externalDatabaseIds?: string[];
+  name: string;
+  computeDriver: ComputeDriver;
+  command: string[];
+  args: string[];
+  schedule?: string;
+  cpuPreset: typeof cpuPresets[number];
+  memoryPreset: typeof memoryPresets[number];
+  /** Plain environment variables, in order. Missing means none. Use a Secret for sensitive values. */
+  env?: JobEnvVar[];
+  /** Retries per failed task. Missing means the Cloud Run default (3). */
+  maxRetries?: number;
+  /** Task timeout in seconds. Missing means the Cloud Run default (10 minutes). */
+  taskTimeoutSeconds?: number;
+}
+
+export interface SecretValueTarget {
+  organizationId: string;
+  environmentId: string;
+  projectId: string;
+  name: string;
+}
+
+export interface SecretValuePort {
+  writeVersion(target: SecretValueTarget, value: string): Promise<{ version: string }>;
+}
+
+export class FakeSecretValueAdapter implements SecretValuePort {
+  readonly versions: Array<{ target: SecretValueTarget; value: string; version: string }> = [];
+
+  async writeVersion(target: SecretValueTarget, value: string) {
+    const version = String(this.versions.length + 1);
+    this.versions.push({ target: { ...target }, value, version });
+    return { version };
+  }
+}
+
+function fields(input: unknown) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new InvalidManagedResource('Provide a resource configuration.');
+  }
+  return input as Record<string, unknown>;
+}
+
+const resourceName = /^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
+
+function nameOf(input: unknown) {
+  if (typeof input !== 'string' || !resourceName.test(input)) {
+    throw new InvalidManagedResource('Use a name of up to 48 lowercase letters, numbers or hyphens. Start with a letter and end with a letter or number.');
+  }
+  return input;
+}
+
+function stringList(input: unknown, label: string): string[] {
+  if (!Array.isArray(input) || input.some(item => typeof item !== 'string' || item.includes('\0'))) {
+    throw new InvalidManagedResource(label + ' must be a list of strings.');
+  }
+  return input;
+}
+
+function bindings(input: unknown) {
+  const workloads = stringList(input ?? [], 'Bound workloads');
+  if (workloads.some(name => !resourceName.test(name))) {
+    throw new InvalidManagedResource('Use Service or Job names for bound workloads.');
+  }
+  return [...new Set(workloads)];
+}
+
+function preset<T extends string>(input: unknown, values: readonly T[], label: string): T {
+  const value = values.find(option => option === input);
+  if (!value) throw new InvalidManagedResource('Choose a supported ' + label + '.');
+  return value;
+}
+
+function databaseBoolean(input: unknown, label: string): boolean {
+  if (typeof input !== 'boolean') throw new InvalidManagedResource(label + ' must be enabled or disabled.');
+  return input;
+}
+
+function databaseInteger(input: unknown, min: number, max: number, label: string): number {
+  if (typeof input !== 'number' || !Number.isInteger(input) || input < min || input > max) {
+    throw new InvalidManagedResource(`Enter a whole ${label} from ${min} to ${max}.`);
+  }
+  return input;
+}
+
+export function postgresMajorVersion(version: unknown): number | null {
+  if (typeof version !== 'string') return null;
+  const match = /^POSTGRES_(1[3-8])$/.exec(version);
+  return match ? Number(match[1]) : null;
+}
+
+function parseDatabaseFlags(input: unknown): Record<string, string> {
+  const flags = fields(input);
+  const entries = Object.entries(flags);
+  if (![Object.prototype, null].includes(Object.getPrototypeOf(flags)) || entries.length > 16) {
+    throw new InvalidManagedResource('Provide up to 16 custom database flags.');
+  }
+  const minimums = new Map([['work_mem', 64], ['maintenance_work_mem', 1024]]);
+  for (const [name, value] of entries) {
+    const minimum = minimums.get(name);
+    if (minimum === undefined || typeof value !== 'string' || value.length > 128 ||
+        !/^[1-9][0-9]*$/.test(value) || Number(value) < minimum || Number(value) > 2147483647) {
+      throw new InvalidManagedResource('Unsupported custom database flag or value.');
+    }
+  }
+  return Object.fromEntries(entries) as Record<string, string>;
+}
+
+export function parseDatabaseSpec(input: unknown): DatabaseSpec {
+  const inputFields = fields(input);
+  const allowed = new Set(['name', 'postgresVersion', 'tierPreset', 'storageGb', 'privateNetworking', 'boundWorkloads',
+    'preferredZone', 'availabilityType', 'backupEnabled', 'backupStartTime', 'backupRetention', 'backupRetentionCount',
+    'pointInTimeRecovery', 'diskAutoresize', 'diskAutoresizeLimitGb', 'iamAuthEnabled', 'maxConnections', 'logMinDurationMs', 'pgStatStatements', 'readReplicas', 'databaseFlags', 'deletionProtection']);
+  if (Object.keys(inputFields).some(key => !allowed.has(key))) {
+    throw new InvalidManagedResource('Database settings contain an unknown field.');
+  }
+  const {
+    name, postgresVersion, tierPreset, storageGb, privateNetworking = true, boundWorkloads, preferredZone,
+    availabilityType = databaseDefaults.availabilityType, backupEnabled = databaseDefaults.backupEnabled,
+    backupStartTime = databaseDefaults.backupStartTime, backupRetention,
+    backupRetentionCount = backupRetention === undefined ? databaseDefaults.backupRetentionCount : backupRetention,
+    pointInTimeRecovery = databaseDefaults.pointInTimeRecovery, diskAutoresize = databaseDefaults.diskAutoresize,
+    diskAutoresizeLimitGb = databaseDefaults.diskAutoresizeLimitGb, iamAuthEnabled = databaseDefaults.iamAuthEnabled,
+    maxConnections, logMinDurationMs, pgStatStatements, readReplicas = [], databaseFlags, deletionProtection,
+  } = inputFields;
+  if (postgresMajorVersion(postgresVersion) === null) {
+    throw new InvalidManagedResource('Choose a PostgreSQL version from 13 through 18.');
+  }
+  const pgVersion = postgresVersion as string;
+  if (typeof storageGb !== 'number' || !Number.isInteger(storageGb) || storageGb < 10 || storageGb > 65536) {
+    throw new InvalidManagedResource('Enter a whole storage size from 10 to 65536 GB.');
+  }
+  if (privateNetworking !== true) throw new InvalidManagedResource('Databases require private networking.');
+  const tier = preset(tierPreset, databaseTiers, 'Database tier');
+  const availability = preset(availabilityType, databaseAvailabilityTypes, 'availability type');
+  const backups = databaseBoolean(backupEnabled, 'Automated backups');
+  const pitr = databaseBoolean(pointInTimeRecovery, 'Point-in-time recovery');
+  if (availability === 'REGIONAL' && (tier === 'micro' || !pitr)) {
+    throw new InvalidManagedResource('Regional availability requires a dedicated tier and point-in-time recovery.');
+  }
+  if (pitr && !backups) throw new InvalidManagedResource('Point-in-time recovery requires automated backups.');
+  if (preferredZone !== undefined && (typeof preferredZone !== 'string' || !/^[a-z]+-[a-z]+[0-9]+-[a-z]$/.test(preferredZone))) {
+    throw new InvalidManagedResource('Enter a preferred zone such as us-central1-a.');
+  }
+  if (typeof backupStartTime !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(backupStartTime)) {
+    throw new InvalidManagedResource('Enter a backup time in UTC using HH:MM.');
+  }
+  if (backupRetention !== undefined && backupRetentionCount !== backupRetention) {
+    throw new InvalidManagedResource('Provide either backupRetentionCount or backupRetention, not conflicting values.');
+  }
+  const autoresize = databaseBoolean(diskAutoresize, 'Automatic storage increases');
+  const limit = diskAutoresizeLimitGb === 0 ? 0 : databaseInteger(diskAutoresizeLimitGb, storageGb, 65536, 'storage limit in GB');
+  if (!autoresize && limit > 0) {
+    throw new InvalidManagedResource('Enable automatic storage increases to set a storage growth limit, or set the limit to 0.');
+  }
+  const primaryName = nameOf(name);
+  if (!Array.isArray(readReplicas)) throw new InvalidManagedResource('Read replicas must be a list.');
+  if (readReplicas.length && (!backups || !pitr)) {
+    throw new InvalidManagedResource('Read replicas require automated backups and point-in-time recovery.');
+  }
+  const names = new Set([primaryName]);
+  const replicas: DatabaseReadReplicaSpec[] = readReplicas.map(input => {
+    const replica = fields(input);
+    if (Object.keys(replica).some(key => !['name', 'region', 'tierPreset', 'storageGb', 'availabilityType'].includes(key))) {
+      throw new InvalidManagedResource('Read replica settings contain an unknown field.');
+    }
+    const name = nameOf(replica.name);
+    if (names.has(name)) throw new InvalidManagedResource('Database instance names must be unique.');
+    names.add(name);
+    const { region } = replica;
+    if (region !== undefined && (typeof region !== 'string' || !/^[a-z]+-[a-z]+[0-9]$/.test(region))) {
+      throw new InvalidManagedResource('Enter a read replica region such as us-central1.');
+    }
+    return {
+      name, ...(region === undefined ? {} : { region }),
+      tierPreset: preset(replica.tierPreset, ['small', 'medium'] as const, 'read replica tier'),
+      storageGb: databaseInteger(replica.storageGb, storageGb, 65536, 'read replica storage size in GB'),
+      availabilityType: preset(replica.availabilityType === undefined ? 'ZONAL' : replica.availabilityType,
+        databaseAvailabilityTypes, 'read replica availability type'),
+    };
+  });
+  return {
+    ...(databaseFlags === undefined ? {} : { databaseFlags: parseDatabaseFlags(databaseFlags) }),
+    ...(deletionProtection === undefined ? {} : { deletionProtection: databaseBoolean(deletionProtection, 'Deletion protection') }),
+    readReplicas: replicas,
+    name: primaryName, postgresVersion: pgVersion, tierPreset: tier, storageGb, privateNetworking, boundWorkloads: bindings(boundWorkloads),
+    availabilityType: availability, ...(preferredZone === undefined ? {} : { preferredZone }),
+    backupEnabled: backups, backupStartTime,
+    backupRetentionCount: databaseInteger(backupRetentionCount, 1, 365, 'backup count'),
+    pointInTimeRecovery: pitr, diskAutoresize: autoresize,
+    diskAutoresizeLimitGb: limit, iamAuthEnabled: databaseBoolean(iamAuthEnabled, 'IAM database authentication'),
+    ...(maxConnections === undefined ? {} : { maxConnections: databaseInteger(maxConnections, 14, 262140, 'connection limit') }),
+    ...(logMinDurationMs === undefined ? {} : { logMinDurationMs: databaseInteger(logMinDurationMs, -1, 2147483647, 'log duration in milliseconds') }),
+    ...(pgStatStatements === undefined ? {} : { pgStatStatements: databaseBoolean(pgStatStatements, 'Statement tracking') }),
+  };
+}
+
+export function parseSecretSpec(input: unknown): SecretSpec {
+  const { name, boundWorkloads } = fields(input);
+  return { name: nameOf(name), boundWorkloads: bindings(boundWorkloads) };
+}
+
+export function parseSecretMetadata(input: unknown): SecretMetadata {
+  const spec = parseSecretSpec(input);
+  const { hasValue, version } = fields(input);
+  if (typeof hasValue !== 'boolean' || (version !== undefined &&
+      (!hasValue || typeof version !== 'string' || !/^[1-9][0-9]{0,19}$/.test(version)))) {
+    throw new InvalidManagedResource('Provide valid Secret metadata.');
+  }
+  return { ...spec, hasValue, ...(version === undefined ? {} : { version }) };
+}
+
+export function parseSecretInput(input: unknown): SecretInput {
+  const spec = parseSecretSpec(input);
+  const { value } = fields(input);
+  if (value === undefined) return spec;
+  if (typeof value !== 'string' || !value.length || new TextEncoder().encode(value).length > 65536) {
+    throw new InvalidManagedResource('Enter a Secret value with a size from 1 byte to 64 KiB.');
+  }
+  return { ...spec, value };
+}
+
+/** Label keys Soldeck and Google own. A user can never set, change or remove them. */
+export function isReservedLabelKey(key: string): boolean {
+  return key === 'managed-by' || key.startsWith('soldeck') || key.startsWith('goog');
+}
+
+const labelKeyPattern = /^[a-z][a-z0-9_-]{0,62}$/;
+const labelValuePattern = /^[a-z0-9_-]{0,63}$/;
+
+function parseBucketLabels(input: unknown): Record<string, string> | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (typeof input !== 'object' || Array.isArray(input) || ![Object.prototype, null].includes(Object.getPrototypeOf(input))) {
+    throw new InvalidManagedResource('Labels must be key and value pairs.');
+  }
+  const entries = Object.entries(input as Record<string, unknown>);
+  if (entries.length > BUCKET_LIMITS.maxLabels) {
+    throw new InvalidManagedResource(`Add up to ${BUCKET_LIMITS.maxLabels} labels.`);
+  }
+  for (const [key, value] of entries) {
+    if (!labelKeyPattern.test(key)) {
+      throw new InvalidManagedResource('Use label keys of 1 to 63 lowercase letters, numbers, hyphens or underscores, starting with a letter.');
+    }
+    if (isReservedLabelKey(key)) {
+      throw new InvalidManagedResource(`The label ${key} is reserved for Soldeck and Google. Choose another key.`);
+    }
+    if (typeof value !== 'string' || !labelValuePattern.test(value)) {
+      throw new InvalidManagedResource('Use label values of up to 63 lowercase letters, numbers, hyphens or underscores.');
+    }
+  }
+  if (!entries.length) return undefined;
+  return Object.fromEntries(entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) as Record<string, string>;
+}
+
+function optionalInteger(input: unknown, limits: { min: number; max: number }, message: string): number | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (typeof input !== 'number' || !Number.isInteger(input) || input < limits.min || input > limits.max) {
+    throw new InvalidManagedResource(message);
+  }
+  return input;
+}
+
+/**
+ * Validates a Bucket spec. `previous` is the stored spec when editing: it decides whether a
+ * submitted `versioning: false` is stored (versioning was managed before, so turning it off must be
+ * applied) or left out (versioning was never managed, so the edit is not a change).
+ */
+export function parseBucketSpec(input: unknown, previous?: Partial<BucketSpec> | null): BucketSpec {
+  const { name, storageClass, boundWorkloads, labels, versioning, publicAccessPrevention, lifecycle } = fields(input);
+  const bucketName = nameOf(name);
+  if (bucketName.length < 3) throw new InvalidManagedResource('Use at least three characters for the Bucket name.');
+  if (versioning !== undefined && typeof versioning !== 'boolean') {
+    throw new InvalidManagedResource('Object versioning must be enabled or disabled.');
+  }
+  const previousVersioning = typeof previous?.versioning === 'boolean' ? previous.versioning : undefined;
+  // Left out: unchanged. Off when it was never managed: still unmanaged, so not a change.
+  const nextVersioning: boolean | undefined = typeof versioning !== 'boolean' ? previousVersioning
+    : versioning || previousVersioning !== undefined ? versioning : undefined;
+  if (publicAccessPrevention !== undefined && !bucketPublicAccessPreventions.some(value => value === publicAccessPrevention)) {
+    throw new InvalidManagedResource('Choose enforced or inherited public access prevention.');
+  }
+  let rules: BucketLifecycle | undefined;
+  if (lifecycle !== undefined && lifecycle !== null) {
+    const rule = fields(lifecycle);
+    if (Object.keys(rule).some(key => key !== 'deleteAfterDays' && key !== 'noncurrentVersionsToKeep')) {
+      throw new InvalidManagedResource('Lifecycle rules contain an unknown field.');
+    }
+    const { min: dayMin, max: dayMax } = BUCKET_LIMITS.deleteAfterDays;
+    const { min: keepMin, max: keepMax } = BUCKET_LIMITS.noncurrentVersionsToKeep;
+    const deleteAfterDays = optionalInteger(rule.deleteAfterDays, BUCKET_LIMITS.deleteAfterDays,
+      `Delete objects after a whole number of days from ${dayMin} to ${dayMax}.`);
+    const noncurrentVersionsToKeep = optionalInteger(rule.noncurrentVersionsToKeep, BUCKET_LIMITS.noncurrentVersionsToKeep,
+      `Keep a whole number of noncurrent versions from ${keepMin} to ${keepMax}.`);
+    if (noncurrentVersionsToKeep !== undefined && nextVersioning !== true) {
+      throw new InvalidManagedResource('Turn on object versioning to limit noncurrent versions.');
+    }
+    if (deleteAfterDays !== undefined || noncurrentVersionsToKeep !== undefined) {
+      rules = {
+        ...(deleteAfterDays === undefined ? {} : { deleteAfterDays }),
+        ...(noncurrentVersionsToKeep === undefined ? {} : { noncurrentVersionsToKeep }),
+      };
+    }
+  }
+  const userLabels = parseBucketLabels(labels);
+  return {
+    name: bucketName, storageClass: preset(storageClass, bucketStorageClasses, 'storage class'),
+    boundWorkloads: bindings(boundWorkloads),
+    // Defaults are left out, so a spec stored before these fields existed compares equal.
+    ...(userLabels ? { labels: userLabels } : {}),
+    ...(nextVersioning === undefined ? {} : { versioning: nextVersioning }),
+    ...(publicAccessPrevention === 'inherited' ? { publicAccessPrevention: 'inherited' as const } : {}),
+    ...(rules ? { lifecycle: rules } : {}),
+  };
+}
+
+/** Why a Job environment variable name cannot be used, or null. */
+export function jobEnvVarNameProblem(name: string): string | null {
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,254}$/.test(name)) {
+    return 'Use environment variable names of letters, numbers and underscores, not starting with a number.';
+  }
+  const upper = name.toUpperCase();
+  if (CLOUD_RUN_RESERVED_ENV_VARS.has(upper) || upper.startsWith('CLOUD_RUN_') || upper.startsWith('SOLDECK_') ||
+      upper.startsWith('X_GOOGLE_') || upper.startsWith('K_')) {
+    return `${name} is set by Cloud Run or Soldeck. Choose another name.`;
+  }
+  return null;
+}
+
+function parseJobEnv(input: unknown): JobEnvVar[] | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (!Array.isArray(input) || input.length > JOB_LIMITS.maxEnvVars) {
+    throw new InvalidManagedResource(`Add up to ${JOB_LIMITS.maxEnvVars} environment variables.`);
+  }
+  const seen = new Set<string>();
+  const env = input.map(item => {
+    const entry = fields(item);
+    if (Object.keys(entry).some(key => key !== 'name' && key !== 'value')) {
+      throw new InvalidManagedResource('Environment variables contain an unknown field.');
+    }
+    const { name, value } = entry;
+    if (typeof name !== 'string') throw new InvalidManagedResource('Enter a name for every environment variable.');
+    const problem = jobEnvVarNameProblem(name);
+    if (problem) throw new InvalidManagedResource(problem);
+    if (seen.has(name)) throw new InvalidManagedResource(`The environment variable ${name} is listed twice.`);
+    seen.add(name);
+    if (typeof value !== 'string' || value.includes('\0') || new TextEncoder().encode(value).length > JOB_LIMITS.maxEnvValueBytes) {
+      throw new InvalidManagedResource(`Enter an environment variable value of up to ${JOB_LIMITS.maxEnvValueBytes / 1024} KiB.`);
+    }
+    return { name, value };
+  });
+  return env.length ? env : undefined;
+}
+
+export function parseJobSpec(input: unknown): JobSpec {
+  const {
+    externalDatabaseIds: externalIds, name, computeDriver = 'cloud_run', command = [], args = [], schedule, cpuPreset, memoryPreset,
+    env, maxRetries, taskTimeoutSeconds,
+  } = fields(input);
+  if (computeDriver !== 'cloud_run') throw new InvalidManagedResource('Choose the Cloud Run compute driver.');
+  if (schedule !== undefined && (typeof schedule !== 'string' ||
+      !/^[0-9*,/\-]+(?:\s+[0-9*,/\-]+){4}$/.test(schedule.trim()))) {
+    throw new InvalidManagedResource('Enter a five-field cron schedule.');
+  }
+  const cpu = preset(cpuPreset, cpuPresets, 'CPU preset');
+  const memory = preset(memoryPreset, memoryPresets, 'memory preset');
+  if (cpu === '1' && memory === '4Gi') throw new InvalidManagedResource('Choose a supported CPU and memory combination.');
+  const externalDatabaseIds = parseExternalDatabaseIds(externalIds);
+  const envVars = parseJobEnv(env);
+  const { min: retryMin, max: retryMax } = JOB_LIMITS.maxRetries;
+  const { min: timeoutMin, max: timeoutMax } = JOB_LIMITS.taskTimeoutSeconds;
+  const retries = optionalInteger(maxRetries, JOB_LIMITS.maxRetries, `Set maximum retries from ${retryMin} to ${retryMax}.`);
+  const timeout = optionalInteger(taskTimeoutSeconds, JOB_LIMITS.taskTimeoutSeconds,
+    `Set the task timeout from ${timeoutMin} to ${timeoutMax} seconds.`);
+  return { ...(externalDatabaseIds === undefined ? {} : { externalDatabaseIds }), name: nameOf(name), computeDriver, command: stringList(command, 'Command'),
+    args: stringList(args, 'Arguments'), cpuPreset: cpu, memoryPreset: memory,
+    ...(schedule === undefined ? {} : { schedule: schedule.trim() }),
+    ...(envVars ? { env: envVars } : {}),
+    ...(retries === undefined ? {} : { maxRetries: retries }),
+    ...(timeout === undefined ? {} : { taskTimeoutSeconds: timeout }) };
+}

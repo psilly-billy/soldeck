@@ -1,0 +1,218 @@
+import {
+  applications,
+  billing,
+  buckets,
+  cloudTargets,
+  createDatabase,
+  driftReview,
+  externalResources,
+  jobs,
+  iam,
+  projectApis,
+  LOCAL_DATABASE_URL,
+  DATABASE_SCHEMA_VERSION,
+  migrate,
+  resourceAdoption,
+  startQueue,
+} from '@soldeck/db';
+import { getExternalResourceDeletion, getStateLocations } from '../../../packages/db/src/operations';
+import { FakeBucketsAdapter, GcpBucketsAdapter } from '../../worker/src/gcp-buckets';
+import { FakeBillingAdapter, GcpBillingAdapter } from '../../worker/src/gcp-billing';
+import { FakeIamAdapter, GcpIamAdapter } from '../../worker/src/gcp-iam';
+import { FakeJobsAdapter, GcpJobsAdapter } from '../../worker/src/gcp-jobs';
+import { FakeServiceUsageAdapter, GcpServiceUsageAdapter } from '../../worker/src/gcp-service-usage';
+import { GcpRetainedDatabaseBackupAdapter } from '../../worker/src/gcp-retained-backups';
+import { FakeRetainedDatabaseBackupAdapter } from '../../../packages/core/src/database-deletion';
+import { retainedDatabaseBackups } from '../../../packages/db/src/retained-backups';
+import type { ActorContext } from '../../../packages/core/src/actor';
+import { FakeAccountAccessAdapter, type AccountAccessPort } from '../../../packages/core/src/gcp-permissions';
+import { GcpAccountAccessAdapter } from '../../worker/src/gcp-account-access';
+import { deleteProjectAccess } from '../../../packages/db/src/account-access';
+import { clearSoldeckSession, readSoldeckSession, saveSoldeckSession } from '../../../packages/db/src/soldeck-session';
+import { countWaitingBackgroundWork } from '../../../packages/db/src/background-work';
+import { applicationDeletions } from '../../../packages/db/src/application-deletion';
+import type { GoogleSessionDependencies } from './google-session';
+
+const bucketPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
+  ? new FakeBucketsAdapter()
+  : new GcpBucketsAdapter();
+
+const jobsPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
+  ? new FakeJobsAdapter()
+  : new GcpJobsAdapter();
+
+const billingPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
+  ? new FakeBillingAdapter()
+  : new GcpBillingAdapter();
+
+const iamPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
+  ? new FakeIamAdapter()
+  : new GcpIamAdapter();
+
+const serviceUsagePort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
+  ? new FakeServiceUsageAdapter()
+  : new GcpServiceUsageAdapter();
+
+const retainedBackupPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
+  ? new FakeRetainedDatabaseBackupAdapter()
+  : new GcpRetainedDatabaseBackupAdapter();
+
+/** The signed-in Google account (gcloud Application Default Credentials) and its per-project access. */
+const accountAccessPort: AccountAccessPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
+  ? new FakeAccountAccessAdapter()
+  : new GcpAccountAccessAdapter();
+
+/** Where the signed-in account is read from (see google-session.ts): the database and gcloud ADC. */
+export function getGoogleSessionDependencies(): GoogleSessionDependencies {
+  return {
+    accounts: accountAccessPort,
+    store: {
+      read: async () => readSoldeckSession((await getRuntime()).pool),
+      save: async account => saveSoldeckSession((await getRuntime()).pool, account),
+      clear: async () => clearSoldeckSession((await getRuntime()).pool),
+      forgetAccount: async account => {
+        await deleteProjectAccess((await getRuntime()).pool, account);
+      },
+      countWaitingWork: async () => countWaitingBackgroundWork((await getRuntime()).pool),
+    },
+  };
+}
+
+export async function getProjectApisRuntime(actor: ActorContext) {
+  const { pool } = await getRuntime();
+  return projectApis(pool, actor, serviceUsagePort);
+}
+
+/** Backups that outlive their deleted Cloud SQL instance ("Backups of deleted databases"). */
+export async function getRetainedBackupsRuntime(actor: ActorContext) {
+  const { pool } = await getRuntime();
+  return retainedDatabaseBackups(pool, actor, retainedBackupPort);
+}
+
+export async function getIamRuntime(actor: ActorContext) {
+  const { pool } = await getRuntime();
+  return iam(pool, actor, iamPort);
+}
+
+export async function getBillingRuntime(actor: ActorContext) {
+  const { pool } = await getRuntime();
+  return billing(pool, actor, billingPort);
+}
+
+export async function getJobsRuntime(actor: ActorContext) {
+  const { pool } = await getRuntime();
+  return jobs(pool, actor, jobsPort);
+}
+
+export async function getBucketsRuntime(actor: ActorContext) {
+  const { pool } = await getRuntime();
+  return buckets(pool, actor, bucketPort);
+}
+
+/** Deleting a resource Soldeck did not create: the preview the dialog shows and the tracked deletion. */
+export async function getExternalResourceDeletionRuntime(actor: ActorContext) {
+  const { pool, boss } = await getRuntime();
+  return getExternalResourceDeletion(pool, boss, actor, bucketPort);
+}
+
+const RUNTIME_SCHEMA_VERSION = DATABASE_SCHEMA_VERSION;
+
+async function initialize() {
+  const connectionString = process.env.DATABASE_URL ?? LOCAL_DATABASE_URL;
+  const pool = createDatabase(connectionString);
+  try {
+    await migrate(pool);
+    const boss = await startQueue(connectionString);
+    return {
+      pool,
+      boss,
+      schemaVersion: RUNTIME_SCHEMA_VERSION,
+    };
+  } catch (error) {
+    await pool.end();
+    throw error;
+  }
+}
+
+type RuntimeState = Awaited<ReturnType<typeof initialize>>;
+type CachedDevelopmentRuntime = Omit<RuntimeState, 'schemaVersion'> & {
+  schemaVersion?: number;
+};
+
+let runtime: Promise<RuntimeState> | undefined;
+// Next development reloads replace modules without closing their database pools.
+// Keep one runtime per process across those reloads, upgrading stale shapes in-place.
+const developmentRuntime = globalThis as typeof globalThis & {
+  __soldeckDevelopmentRuntime?: Promise<CachedDevelopmentRuntime>;
+  __soldeckDevelopmentUpgrade?: Promise<RuntimeState>;
+};
+
+async function ensureDevelopmentRuntimeCurrent(cached: CachedDevelopmentRuntime): Promise<RuntimeState> {
+  if (cached.schemaVersion === RUNTIME_SCHEMA_VERSION) {
+    return cached as RuntimeState;
+  }
+  return developmentRuntime.__soldeckDevelopmentUpgrade ??= (async () => {
+    await migrate(cached.pool);
+    cached.schemaVersion = RUNTIME_SCHEMA_VERSION;
+    return cached as RuntimeState;
+  })().finally(() => {
+    developmentRuntime.__soldeckDevelopmentUpgrade = undefined;
+  });
+}
+
+export function getRuntime(): Promise<RuntimeState> {
+  if (process.env.NODE_ENV === 'development') {
+    const existing = developmentRuntime.__soldeckDevelopmentRuntime ??= initialize().catch(error => {
+      developmentRuntime.__soldeckDevelopmentRuntime = undefined;
+      throw error;
+    });
+    return existing.then(ensureDevelopmentRuntimeCurrent);
+  }
+  return runtime ??= initialize().catch(error => {
+    runtime = undefined;
+    throw error;
+  });
+}
+
+export async function getCloudTargets(actor: ActorContext) {
+  const { pool, boss } = await getRuntime();
+  return cloudTargets(pool, boss, actor);
+}
+
+export async function getApplicationsRuntime(actor: ActorContext) {
+  const { pool } = await getRuntime();
+  return applications(pool, actor);
+}
+
+/** Deleting an Application: the preview, the confirmed request and its tracked run. */
+export async function getApplicationDeletionsRuntime(actor: ActorContext) {
+  const { pool, boss } = await getRuntime();
+  return applicationDeletions(pool, boss, actor, {
+    // A cheap live look, as the signed-in account: the first page of object versions.
+    bucketObjects: async target => {
+      const page = await bucketPort.listObjectVersions(target, { maxResults: 100 });
+      return { count: page.items.length, more: page.nextPageToken !== null };
+    },
+  });
+}
+
+export async function getExternalResourcesRuntime(actor: ActorContext) {
+  const { pool, boss } = await getRuntime();
+  return externalResources(pool, boss, actor);
+}
+
+export async function getDriftReviewRuntime(actor: ActorContext) {
+  const { pool } = await getRuntime();
+  return driftReview(pool, actor);
+}
+
+/** Per-project OpenTofu state location, read from the database only (no SOLDECK_STATE_BUCKET needed here). */
+export async function getStateLocationsRuntime(actor: ActorContext) {
+  const { pool, boss } = await getRuntime();
+  return getStateLocations(pool, boss, actor);
+}
+
+export async function getOwnershipRuntime(actor: ActorContext) {
+  const { pool, boss } = await getRuntime();
+  return resourceAdoption(pool, boss, actor);
+}

@@ -1,0 +1,267 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BLUEPRINT_CATALOG } from '../packages/core/src/blueprints';
+import type { BlueprintTargetOptions } from '../apps/web/src/blueprint-targets';
+import { BlueprintsClient } from '../apps/web/src/app/blueprints/blueprints-client';
+import { resetProjectAccessCache } from '../apps/web/src/components/project-access';
+import { accessAnswer, allBut, deniedReason } from './project-access-fixtures';
+
+const pushMock = vi.fn();
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+const sampleOptions: BlueprintTargetOptions = {
+  targets: [
+    {
+      id: 'target-1',
+      projectId: 'proj-alpha',
+      displayName: 'Alpha',
+      defaultEnvironmentId: 'env-alpha-default',
+      environments: [
+        { id: 'env-alpha-default', applicationId: 'app-1', applicationName: 'proj-alpha', name: 'default', protectionTier: 'standard' },
+        { id: 'env-alpha-prod', applicationId: 'app-1', applicationName: 'proj-alpha', name: 'prod', protectionTier: 'protected' },
+      ],
+    },
+    {
+      id: 'target-2',
+      projectId: 'proj-beta',
+      displayName: 'Beta',
+      defaultEnvironmentId: null,
+      environments: [],
+    },
+  ],
+};
+
+beforeEach(() => {
+  pushMock.mockReset();
+});
+
+afterEach(() => {
+  cleanup();
+  resetProjectAccessCache();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
+  it('renders all 10 blueprints, filters by category, selects project/environment, previews, and launches to Activity', async () => {
+    vi.useFakeTimers();
+
+    const launchedUrls: string[] = [];
+    const fetchMock = vi.fn((input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/blueprints') {
+        return Promise.resolve(jsonResponse({ blueprints: BLUEPRINT_CATALOG }));
+      }
+      if (url.includes('/access')) return Promise.resolve(jsonResponse(accessAnswer()));
+      if (url.endsWith('/blueprints/preview')) {
+        const body = JSON.parse(String(init?.body)) as { params: { stackPrefix: string } };
+        return Promise.resolve(jsonResponse({
+          blueprint: BLUEPRINT_CATALOG[0],
+          resources: [{
+            key: 'web',
+            resourceType: 'service',
+            spec: {
+              name: `${body.params.stackPrefix}-web`,
+              port: 8080,
+              ingress: 'private',
+              cpuPreset: '1',
+              memoryPreset: '512Mi',
+              minInstances: 0,
+              maxInstances: 3,
+              computeDriver: 'cloud_run',
+            },
+          }],
+          canLaunch: true,
+          blockers: [],
+        }));
+      }
+      if (url.endsWith('/blueprints') && init?.method === 'POST') {
+        launchedUrls.push(url);
+        return Promise.resolve(jsonResponse({ launchId: 'l-1', change: { id: 'c-1' }, resources: [], replayed: false }, 202));
+      }
+      return Promise.resolve(jsonResponse({}));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<BlueprintsClient options={sampleOptions} onNavigate={pushMock} />);
+    await act(async () => { await Promise.resolve(); });
+
+    // Disclaimer appears once in the header, slugs are hidden on cards, and "Applications" category is labelled "Web apps"
+    expect(screen.getAllByText(/Blueprints provision infrastructure only/i)).toHaveLength(1);
+    expect(screen.queryByText('web-app-postgres')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Web apps' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Applications' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: /Configure & launch/i })).toHaveLength(10);
+
+    fireEvent.click(screen.getByRole('button', { name: 'AI' }));
+    expect(screen.getByText('AI RAG service')).toBeTruthy();
+    expect(screen.queryByText('Web app with PostgreSQL')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Blueprints' })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: /Configure & launch/i })[0]);
+    expect(screen.getByText(/Soldeck prepares a preview of changes for these resources/i)).toBeTruthy();
+    expect(screen.queryByText(/OpenTofu/i)).toBeNull();
+
+    // Default project and environment are preselected; options omit internal Application name
+    const projectSelect = screen.getByLabelText('Destination GCP project') as HTMLSelectElement;
+    const envSelect = screen.getByLabelText('Destination Environment') as HTMLSelectElement;
+    expect(projectSelect.value).toBe('target-1');
+    expect(envSelect.value).toBe('env-alpha-default');
+    expect([...envSelect.options].map(option => option.text)).toEqual([
+      'default',
+      'prod (Protected)',
+    ]);
+
+    // A Protected environment is never blocked: it previews and waits for the typed confirmation.
+    fireEvent.change(envSelect, { target: { value: 'env-alpha-prod' } });
+    expect(screen.getByText(/Protected Environment: Soldeck shows a preview of changes and waits for your typed confirmation/)).toBeTruthy();
+    expect(screen.queryByText(/only a Soldeck administrator/)).toBeNull();
+
+    // Switching to project with zero environments shows initialization link
+    fireEvent.change(projectSelect, { target: { value: 'target-2' } });
+    expect(screen.getByText(/Project workspace Environment not initialized/i)).toBeTruthy();
+    expect(screen.getByRole('link', { name: /Open proj-beta workspace/i })).toBeTruthy();
+
+    // Switch back to Standard environment on target-1 and launch
+    fireEvent.change(projectSelect, { target: { value: 'target-1' } });
+    fireEvent.change(screen.getByLabelText('Name prefix'), { target: { value: 'demo' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+
+    expect(screen.getByText('demo-web')).toBeTruthy();
+    const launchBtn = screen.getByRole('button', { name: /Launch blueprint/i }) as HTMLButtonElement;
+    expect(launchBtn.disabled).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(launchBtn);
+      await Promise.resolve();
+    });
+
+    expect(launchedUrls).toEqual(['/api/environments/env-alpha-default/blueprints']);
+    expect(pushMock).toHaveBeenCalledWith('/projects/target-1/environments/env-alpha-default?tab=activity');
+  });
+
+  it('preselects the project and environment passed from Deploy → From a template and shows a context bar with Back link', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse({ blueprints: BLUEPRINT_CATALOG }))));
+    const { rerender } = render(
+      <BlueprintsClient options={sampleOptions} initialTargetId="target-1" initialEnvironmentId="env-alpha-prod" onNavigate={pushMock} />,
+    );
+    await act(async () => { await Promise.resolve(); });
+    const context = screen.getByRole('region', { name: 'Launch context' });
+    expect(context.textContent).toContain('Launching into proj-alpha / prod');
+    expect(screen.getByRole('link', { name: 'Back to workspace' }).getAttribute('href'))
+      .toBe('/projects/target-1/environments/env-alpha-prod');
+
+    // When opened from Deploy (`from=deploy`), Back links back to Deploy.
+    rerender(
+      <BlueprintsClient options={sampleOptions} initialTargetId="target-1" initialEnvironmentId="env-alpha-prod" from="deploy" onNavigate={pushMock} />,
+    );
+    expect(screen.getByRole('link', { name: 'Back to Deploy' }).getAttribute('href'))
+      .toBe('/projects/target-1/environments/env-alpha-prod/deploy');
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Configure & launch/i })[0]);
+    expect((screen.getByLabelText('Destination GCP project') as HTMLSelectElement).value).toBe('target-1');
+    expect((screen.getByLabelText('Destination Environment') as HTMLSelectElement).value).toBe('env-alpha-prod');
+    // The Protected environment previews first; nothing is blocked by a Soldeck role.
+    expect(screen.getByText(/Protected Environment: Soldeck shows a preview of changes/)).toBeTruthy();
+  });
+
+  it('ignores a preselected environment that belongs to another project', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse({ blueprints: BLUEPRINT_CATALOG }))));
+    render(<BlueprintsClient options={sampleOptions} initialTargetId="target-2" initialEnvironmentId="env-alpha-prod" onNavigate={pushMock} />);
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.click(screen.getAllByRole('button', { name: /Configure & launch/i })[0]);
+    expect((screen.getByLabelText('Destination GCP project') as HTMLSelectElement).value).toBe('target-2');
+    expect(screen.queryByLabelText('Destination Environment')).toBeNull();
+  });
+
+  it('adds a neutral disambiguator when two environments in the same project share a name', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(jsonResponse({ blueprints: BLUEPRINT_CATALOG }))));
+    const duplicateOptions: BlueprintTargetOptions = {
+      targets: [{
+        id: 'target-dup',
+        projectId: 'proj-dup',
+        displayName: 'Dup',
+        defaultEnvironmentId: 'env-11111111',
+        environments: [
+          { id: 'env-11111111', applicationId: 'app-1', applicationName: 'proj-dup', name: 'default', protectionTier: 'standard' },
+          { id: 'env-22222222', applicationId: 'app-2', applicationName: 'legacy-group', name: 'default', protectionTier: 'protected' },
+        ],
+      }],
+    };
+    render(<BlueprintsClient options={duplicateOptions} onNavigate={pushMock} />);
+    await act(async () => { await Promise.resolve(); });
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Configure & launch/i })[0]);
+    const envSelect = screen.getByLabelText('Destination Environment') as HTMLSelectElement;
+    const labels = [...envSelect.options].map(option => option.text);
+    expect(labels).toEqual([
+      'default (env-1111)',
+      'default (legacy-group) (Protected)',
+    ]);
+    expect(labels.join(' ')).not.toMatch(/application/i);
+  });
+  it('defaults the main service to Authenticated and offers Public only to an account that may make services public, after confirming', async () => {
+    vi.useFakeTimers();
+    const previews: Array<{ params: Record<string, unknown> }> = [];
+    const launches: Array<Record<string, unknown>> = [];
+    let granted = allBut('run.services.setIamPolicy');
+    vi.stubGlobal('fetch', vi.fn((input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/access')) return Promise.resolve(jsonResponse(accessAnswer({ granted })));
+      if (url === '/api/blueprints') return Promise.resolve(jsonResponse({ blueprints: BLUEPRINT_CATALOG }));
+      if (url.endsWith('/blueprints/preview')) {
+        previews.push(JSON.parse(String(init?.body)));
+        return Promise.resolve(jsonResponse({ blueprint: BLUEPRINT_CATALOG[0], resources: [], canLaunch: true, blockers: [] }));
+      }
+      if (url.endsWith('/blueprints') && init?.method === 'POST') {
+        launches.push(JSON.parse(String(init.body)));
+        return Promise.resolve(jsonResponse({ launchId: 'l-1', change: { id: 'c-1' }, resources: [], replayed: false }, 202));
+      }
+      return Promise.resolve(jsonResponse({ error: 'Not checked' }, 503));
+    }));
+
+    // Without run.services.setIamPolicy: Authenticated chosen and Public shown but unavailable, with the reason.
+    render(<BlueprintsClient options={sampleOptions} onNavigate={pushMock} />);
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.click(screen.getAllByRole('button', { name: /Configure & launch/i })[0]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect((screen.getByRole('radio', { name: /Authenticated/ }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('radio', { name: /Public/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText(deniedReason('run.services.setIamPolicy', 'Alpha'))).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Name prefix'), { target: { value: 'demo' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(previews.at(-1)?.params).toMatchObject({ stackPrefix: 'demo', exposure: 'authenticated' });
+    cleanup();
+    resetProjectAccessCache();
+    granted = allBut();
+
+    // With the permission, Public can be chosen, but launching waits for the confirmation.
+    render(<BlueprintsClient options={sampleOptions} onNavigate={pushMock} />);
+    await act(async () => { await Promise.resolve(); });
+    fireEvent.click(screen.getAllByRole('button', { name: /Configure & launch/i })[0]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    fireEvent.change(screen.getByLabelText('Name prefix'), { target: { value: 'demo' } });
+    fireEvent.click(screen.getByRole('radio', { name: /Public/ }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(previews.at(-1)?.params).toMatchObject({ exposure: 'public' });
+    const launch = screen.getByRole('button', { name: /Launch blueprint/i }) as HTMLButtonElement;
+    expect(launch.disabled).toBe(true);
+    fireEvent.click(screen.getByRole('checkbox', { name: /Anyone on the internet can open this service without signing in/ }));
+    expect(launch.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(launch);
+      await Promise.resolve();
+    });
+    expect(launches).toEqual([expect.objectContaining({
+      blueprintId: BLUEPRINT_CATALOG[0].id, params: expect.objectContaining({ exposure: 'public' }), confirmPublicAccess: true,
+    })]);
+  });
+});

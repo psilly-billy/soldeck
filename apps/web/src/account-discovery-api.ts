@@ -1,0 +1,292 @@
+/**
+ * What the signed-in Google account can see and do (round 17), read-only.
+ *
+ * - `GET /api/account/discovery` answers the account, its organisations, folders and every project
+ *   it can see, each with the last known access check (`GcpProjectAccess`), whether Soldeck already
+ *   manages it, the summary counts, and the progress of the current check pass.
+ * - `POST /api/account/discovery/check` starts (or, while one runs, continues) a background pass that
+ *   asks Google what the account can do in each project, a few projects at a time, and stores every
+ *   answer as it arrives (`account_project_access`), so the page fills in progressively. It checks
+ *   projects with no answer or an answer older than 15 minutes; `?refresh=1` re-checks every project
+ *   and lists the projects again. One pass at a time per account.
+ *
+ * Nothing here changes anything in Google Cloud.
+ */
+import type { Pool } from 'pg';
+import type { ActorContext } from '../../../packages/core/src/actor';
+import {
+  summarizeAccountAccess, type AccountAccessPort, type GcpAccountHierarchy, type GcpAccountProject, type GcpProjectAccess,
+} from '../../../packages/core/src/gcp-permissions';
+import { isProjectAccessFresh, listProjectAccess, upsertProjectAccess } from '../../../packages/db/src/account-access';
+import { checkProjects } from '../../worker/src/gcp-account-access';
+import { isSignInRequiredError } from '../../worker/src/gcp-user-credentials';
+import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { getAccountAccessPort } from './google-session';
+
+/** How long the list of organisations, folders and projects is reused before Google is asked again. */
+export const HIERARCHY_TTL_MS = 5 * 60_000;
+/** Projects checked at the same time in one pass. */
+export const DISCOVERY_CONCURRENCY = 4;
+
+export interface ManagedTarget {
+  id: string;
+  projectId: string;
+  displayName: string;
+  status: string;
+}
+
+export interface AccountDiscoveryDependencies {
+  pool: Pool;
+  accounts: AccountAccessPort;
+  /** The Organization's connected projects. */
+  listTargets: (actor: ActorContext) => Promise<ManagedTarget[]>;
+  now?: () => number;
+}
+
+export interface DiscoveredProject extends GcpAccountProject {
+  /** The last access check, or null when it has not been checked yet. */
+  access: GcpProjectAccess | null;
+  /** Soldeck's connected project for it, or null when Soldeck does not manage it. */
+  managed: { cloudTargetId: string; name: string; status: string } | null;
+  /** A managed project Google no longer lists for this account. */
+  missing?: boolean;
+}
+
+export interface DiscoveryCheckProgress {
+  running: boolean;
+  checked: number;
+  total: number;
+  startedAt: string | null;
+  finishedAt: string | null;
+  /** Why the pass stopped early, in plain words. */
+  error: string | null;
+}
+
+export interface AccountDiscovery {
+  account: string;
+  organizations: GcpAccountHierarchy['organizations'];
+  folders: GcpAccountHierarchy['folders'];
+  projects: DiscoveredProject[];
+  /** True when the account sees no organisation: its projects belong to the account directly. */
+  noOrganization: boolean;
+  notes: string[];
+  /** Counts over the projects checked so far. */
+  summary: ReturnType<typeof summarizeAccountAccess> & { unchecked: number };
+  check: DiscoveryCheckProgress;
+  listedAt: string;
+}
+
+interface Pass extends DiscoveryCheckProgress {
+  promise: Promise<void> | null;
+}
+
+interface DiscoveryMemory {
+  hierarchies: Map<string, { hierarchy: GcpAccountHierarchy; at: number }>;
+  hierarchyLoads: Map<string, Promise<{ hierarchy: GcpAccountHierarchy; at: number }>>;
+  passes: Map<string, Pass>;
+}
+
+// Kept across development reloads, like the runtime.
+const holder = globalThis as typeof globalThis & { __soldeckAccountDiscovery?: DiscoveryMemory };
+function memory(): DiscoveryMemory {
+  return holder.__soldeckAccountDiscovery ??= { hierarchies: new Map(), hierarchyLoads: new Map(), passes: new Map() };
+}
+
+/** Forgets cached project lists and passes (tests, and after a sign-in as another account). */
+export function resetAccountDiscovery(): void {
+  holder.__soldeckAccountDiscovery = undefined;
+}
+
+let overrideDependencies: (() => Promise<AccountDiscoveryDependencies>) | null = null;
+
+/** Tests: where discovery reads from. `null` restores the default. */
+export function setAccountDiscoveryDependencies(load: (() => Promise<AccountDiscoveryDependencies>) | null): void {
+  overrideDependencies = load;
+}
+
+async function defaultDependencies(): Promise<AccountDiscoveryDependencies> {
+  const { getRuntime, getCloudTargets } = await import('./runtime');
+  const [{ pool }, accounts] = await Promise.all([getRuntime(), getAccountAccessPort()]);
+  return {
+    pool, accounts,
+    listTargets: async actor => (await (await getCloudTargets(actor)).list({ readOnly: true }))
+      .map(target => ({ id: target.id, projectId: target.projectId, displayName: target.displayName, status: target.status })),
+  };
+}
+
+function accountKey(account: string) {
+  return account.trim().toLowerCase();
+}
+
+async function loadHierarchy(deps: AccountDiscoveryDependencies, account: string, refresh: boolean) {
+  const key = accountKey(account);
+  const now = deps.now?.() ?? Date.now();
+  const store = memory();
+  const cached = store.hierarchies.get(key);
+  if (!refresh && cached && now - cached.at < HIERARCHY_TTL_MS) return cached;
+  const running = store.hierarchyLoads.get(key);
+  if (running) return running;
+  const load = deps.accounts.listHierarchy().then(hierarchy => {
+    const entry = { hierarchy, at: deps.now?.() ?? Date.now() };
+    memory().hierarchies.set(key, entry);
+    return entry;
+  }).finally(() => memory().hierarchyLoads.delete(key));
+  store.hierarchyLoads.set(key, load);
+  return load;
+}
+
+function progressOf(pass: Pass | undefined): DiscoveryCheckProgress {
+  if (!pass) return { running: false, checked: 0, total: 0, startedAt: null, finishedAt: null, error: null };
+  const { promise: _promise, ...progress } = pass;
+  return { ...progress };
+}
+
+/** The discovery answer: hierarchy, cached access per project, managed projects and progress. */
+export async function readAccountDiscovery(
+  actor: ActorContext,
+  deps: AccountDiscoveryDependencies,
+  options: { refresh?: boolean } = {},
+): Promise<AccountDiscovery> {
+  const account = actor.googleEmail ?? actor.actor;
+  const key = accountKey(account);
+  const [{ hierarchy, at }, cachedAccess, targets] = await Promise.all([
+    loadHierarchy(deps, account, options.refresh === true),
+    listProjectAccess(deps.pool, account),
+    deps.listTargets(actor),
+  ]);
+  const managedByProject = new Map(targets.map(target => [target.projectId, target]));
+  const accessByProject = new Map(cachedAccess.map(access => [access.projectId, access]));
+
+  const listed = new Set<string>();
+  const projects: DiscoveredProject[] = [];
+  const describe = (project: GcpAccountProject, missing = false): DiscoveredProject => {
+    const target = managedByProject.get(project.projectId);
+    return {
+      ...project,
+      access: accessByProject.get(project.projectId) ?? null,
+      managed: target ? { cloudTargetId: target.id, name: target.displayName || target.projectId, status: target.status } : null,
+      ...(missing ? { missing: true } : {}),
+    };
+  };
+  for (const project of hierarchy.projects) {
+    if (listed.has(project.projectId)) continue;
+    listed.add(project.projectId);
+    projects.push(describe(project));
+  }
+  for (const target of targets) {
+    if (listed.has(target.projectId)) continue;
+    listed.add(target.projectId);
+    projects.push(describe({ projectId: target.projectId, projectNumber: null, displayName: target.displayName || target.projectId, parent: null }, true));
+  }
+
+  const checked = projects.flatMap(project => project.access ? [project.access] : []);
+  return {
+    account,
+    organizations: hierarchy.organizations,
+    folders: hierarchy.folders,
+    projects,
+    noOrganization: hierarchy.organizations.length === 0,
+    notes: hierarchy.notes,
+    summary: { ...summarizeAccountAccess(checked), unchecked: projects.length - checked.length },
+    check: progressOf(memory().passes.get(key)),
+    listedAt: new Date(at).toISOString(),
+  };
+}
+
+/**
+ * Starts a check pass for the account, unless one is running (then that one continues). Checks the
+ * projects with no answer or a stale one; `refresh` checks them all.
+ */
+export async function startDiscoveryCheck(
+  actor: ActorContext,
+  deps: AccountDiscoveryDependencies,
+  options: { refresh?: boolean } = {},
+): Promise<AccountDiscovery> {
+  const account = actor.googleEmail ?? actor.actor;
+  const key = accountKey(account);
+  const store = memory();
+  if (!store.passes.get(key)?.running) {
+    const discovery = await readAccountDiscovery(actor, deps, { refresh: options.refresh });
+    const now = deps.now?.() ?? Date.now();
+    const due = discovery.projects
+      .filter(project => !project.missing)
+      .filter(project => options.refresh || !project.access || !isProjectAccessFresh(project.access, now))
+      .map(project => project.projectId);
+    // Another request may have started a pass while the list loaded.
+    if (!store.passes.get(key)?.running && due.length > 0) {
+      const pass: Pass = {
+        running: true, checked: 0, total: due.length, startedAt: new Date(now).toISOString(), finishedAt: null, error: null,
+        promise: null,
+      };
+      store.passes.set(key, pass);
+      pass.promise = runPass(pass, deps, account, due);
+    }
+  }
+  return readAccountDiscovery(actor, deps);
+}
+
+class AccountSwitchedError extends Error {}
+
+async function runPass(pass: Pass, deps: AccountDiscoveryDependencies, account: string, projectIds: string[]) {
+  const saves: Promise<void>[] = [];
+  try {
+    await checkProjects(deps.accounts, projectIds, {
+      concurrency: DISCOVERY_CONCURRENCY,
+      onResult: access => {
+        // gcloud switched to another account while the pass ran: its answers belong to that account.
+        if (access.account && accountKey(access.account) !== accountKey(account)) throw new AccountSwitchedError();
+        saves.push(upsertProjectAccess(deps.pool, { ...access, account: accountKey(account) })
+          .then(() => { pass.checked++; }));
+      },
+    });
+    await Promise.all(saves);
+  } catch (error) {
+    await Promise.allSettled(saves);
+    pass.error = isSignInRequiredError(error) || error instanceof AccountSwitchedError
+      ? 'Your Google sign-in changed while Soldeck was checking. Sign in again.'
+      : 'Soldeck could not finish checking your projects. Try "Check my access again".';
+  } finally {
+    pass.running = false;
+    pass.finishedAt = new Date(deps.now?.() ?? Date.now()).toISOString();
+  }
+}
+
+/** Waits for the account's running pass (tests). */
+export async function waitForDiscoveryCheck(account: string): Promise<void> {
+  await memory().passes.get(accountKey(account))?.promise;
+}
+
+function wantsRefresh(request: Request) {
+  return ['1', 'true'].includes(new URL(request.url).searchParams.get('refresh') ?? '');
+}
+
+async function respond(run: () => Promise<Response>) {
+  try {
+    return await run();
+  } catch (error) {
+    const mapped = authErrorResponse(error);
+    if (mapped) return mapped;
+    if (isSignInRequiredError(error)) {
+      return jsonNoStore({ error: (error as Error).message, code: 'sign_in_required' }, { status: 401 });
+    }
+    return jsonNoStore({ error: 'Soldeck could not list your Google Cloud projects. Try again in a minute.' }, { status: 503 });
+  }
+}
+
+export function accountDiscoveryRoutes(load?: () => Promise<AccountDiscoveryDependencies>) {
+  const dependencies = () => (load ?? overrideDependencies ?? defaultDependencies)();
+  return {
+    GET(request: Request) {
+      return respond(async () => {
+        const actor = await authorizeRequest(request);
+        return jsonNoStore(await readAccountDiscovery(actor, await dependencies(), { refresh: wantsRefresh(request) }));
+      });
+    },
+    POST(request: Request) {
+      return respond(async () => {
+        const actor = await authorizeRequest(request);
+        return jsonNoStore(await startDiscoveryCheck(actor, await dependencies(), { refresh: wantsRefresh(request) }), { status: 202 });
+      });
+    },
+  };
+}

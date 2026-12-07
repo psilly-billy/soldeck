@@ -1,0 +1,12 @@
+{
+  "name": "@soldeck/db",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {},
+  "dependencies": {
+    "@soldeck/core": "workspace:*",
+    "pg": "^8",
+    "pg-boss": "12.39.0"
+  }
+}

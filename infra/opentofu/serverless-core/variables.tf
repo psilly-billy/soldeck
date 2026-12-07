@@ -1,0 +1,252 @@
+variable "project_id" {
+  type = string
+}
+
+variable "region" {
+  type = string
+}
+
+variable "organization_id" {
+  type = string
+}
+
+variable "environment_id" {
+  type = string
+}
+
+# The Soldeck install that applies this environment (round 14). Added to resource labels as
+# `soldeck-install`. Empty (the default) leaves the label out, so callers that do not pass it plan
+# exactly as before.
+variable "install_id" {
+  type    = string
+  default = ""
+
+  validation {
+    condition     = can(regex("^([a-z0-9][a-z0-9_-]{0,62})?$", var.install_id))
+    error_message = "install_id must be empty or a valid GCP label value."
+  }
+}
+
+variable "service_image" {
+  type    = string
+  default = "us-docker.pkg.dev/cloudrun/container/hello"
+}
+
+variable "job_image" {
+  type    = string
+  default = "us-docker.pkg.dev/cloudrun/container/job"
+}
+
+variable "services" {
+  type = map(object({
+    external_database_json = optional(string)
+    cloud_sql_instances    = optional(set(string), [])
+    external_private_tcp   = optional(bool, false)
+    name                   = string
+    port                   = number
+    cpu                    = string
+    memory                 = string
+    max_concurrency        = optional(number)
+    request_timeout        = optional(string)
+    min_instances          = number
+    max_instances          = number
+    ingress                = string
+    # Public: grant allUsers roles/run.invoker on the service. Requires public ingress.
+    allow_unauthenticated = optional(bool, false)
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for service in values(var.services) : !service.allow_unauthenticated || service.ingress == "public"])
+    error_message = "A service open to unauthenticated callers must use public ingress."
+  }
+}
+
+variable "jobs" {
+  type = map(object({
+    external_database_json = optional(string)
+    cloud_sql_instances    = optional(set(string), [])
+    external_private_tcp   = optional(bool, false)
+    name                   = string
+    cpu                    = string
+    memory                 = string
+    command                = list(string)
+    args                   = list(string)
+    schedule               = optional(string)
+    # Plain environment variables. Secrets are injected separately from bound Secrets.
+    env = optional(list(object({
+      name  = string
+      value = string
+    })), [])
+    # Null keeps the Cloud Run defaults (3 retries, 10 minute task timeout).
+    max_retries  = optional(number)
+    task_timeout = optional(string)
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for job in values(var.jobs) : (
+        (job.max_retries == null ? true : (job.max_retries >= 0 && job.max_retries <= 10 && floor(job.max_retries) == job.max_retries))
+        && (job.task_timeout == null ? true : can(regex("^[1-9][0-9]{0,4}s$", job.task_timeout)))
+        && length(job.env) <= 100
+        && length(job.env) == length(toset([for variable in job.env : variable.name]))
+        && alltrue([for variable in job.env : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", variable.name)) && !startswith(upper(variable.name), "SOLDECK_") && !startswith(upper(variable.name), "CLOUD_RUN_")])
+      )
+    ])
+    error_message = "Job retries must be 0-10, task timeouts whole seconds, and environment variables unique, valid names that Cloud Run and Soldeck do not reserve."
+  }
+}
+
+variable "databases" {
+  type = map(object({
+    name                     = string
+    postgres_version         = string
+    tier                     = string
+    storage_gb               = number
+    bound_workloads          = set(string)
+    availability_type        = optional(string, "ZONAL")
+    preferred_zone           = optional(string)
+    backup_enabled           = optional(bool, true)
+    backup_start_time        = optional(string, "03:00")
+    backup_retention_count   = optional(number, 7)
+    point_in_time_recovery   = optional(bool, false)
+    disk_autoresize          = optional(bool, true)
+    disk_autoresize_limit_gb = optional(number, 0)
+    iam_auth_enabled         = optional(bool, false)
+    max_connections          = optional(number)
+    log_min_duration_ms      = optional(number)
+    pg_stat_statements       = optional(bool)
+    deletion_protection      = optional(bool, false)
+    database_flags           = optional(map(string), {})
+    read_replicas = optional(list(object({
+      name              = string
+      region            = optional(string)
+      tier              = string
+      storage_gb        = number
+      availability_type = optional(string, "ZONAL")
+    })), [])
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for db in values(var.databases) : length(db.database_flags) <= 16 && alltrue([
+        for name, value in db.database_flags : try(
+          contains(["work_mem", "maintenance_work_mem"], name)
+          && length(value) <= 128 && can(regex("^[1-9][0-9]*$", value))
+          && tonumber(value) >= (name == "work_mem" ? 64 : 1024) && tonumber(value) <= 2147483647,
+          false
+        )
+      ])
+    ])
+    error_message = "Custom flags must be canonical decimal work_mem or maintenance_work_mem values within their supported ranges."
+  }
+
+  validation {
+    condition = alltrue([
+      for db in values(var.databases) : (
+        can(regex("^POSTGRES_(1[3-8])$", db.postgres_version))
+        && contains(["micro", "small", "medium"], db.tier)
+        && db.storage_gb >= 10 && db.storage_gb <= 65536 && floor(db.storage_gb) == db.storage_gb
+        && (db.availability_type == "ZONAL" || (db.availability_type == "REGIONAL" && db.tier != "micro" && db.point_in_time_recovery))
+        && (!db.point_in_time_recovery || db.backup_enabled)
+        && (db.preferred_zone == null ? true : can(regex("^${var.region}-[a-z]$", db.preferred_zone)))
+      )
+    ])
+    error_message = "Use PostgreSQL 13-18, a supported tier, 10-65536 GB storage, and a zone in the environment region. Regional availability requires a dedicated tier and point-in-time recovery. Point-in-time recovery requires automated backups."
+  }
+
+  validation {
+    condition = alltrue([
+      for db in values(var.databases) : (
+        can(regex("^([01][0-9]|2[0-3]):[0-5][0-9]$", db.backup_start_time))
+        && db.backup_retention_count >= 1 && db.backup_retention_count <= 365
+        && floor(db.backup_retention_count) == db.backup_retention_count
+        && (db.disk_autoresize || db.disk_autoresize_limit_gb == 0)
+        && (db.disk_autoresize_limit_gb == 0 || (db.disk_autoresize_limit_gb >= db.storage_gb && db.disk_autoresize_limit_gb <= 65536))
+        && floor(db.disk_autoresize_limit_gb) == db.disk_autoresize_limit_gb
+        && (db.max_connections == null ? true : (db.max_connections >= 14 && db.max_connections <= 262140 && floor(db.max_connections) == db.max_connections))
+        && (db.log_min_duration_ms == null ? true : (db.log_min_duration_ms >= -1 && db.log_min_duration_ms <= 2147483647 && floor(db.log_min_duration_ms) == db.log_min_duration_ms))
+      )
+    ])
+    error_message = "Check backup time and retention count, storage limit (must be 0 when automatic storage increases are disabled), and database flag ranges."
+  }
+
+  validation {
+    condition = alltrue([
+      for db in values(var.databases) : (
+        length(db.read_replicas) == 0 || (
+          db.backup_enabled && db.point_in_time_recovery && alltrue([
+            for replica in db.read_replicas : (
+              can(regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", replica.name))
+              && replica.name != db.name
+              && contains(["small", "medium"], replica.tier)
+              && replica.storage_gb >= db.storage_gb && replica.storage_gb <= 65536 && floor(replica.storage_gb) == replica.storage_gb
+              && contains(["ZONAL", "REGIONAL"], replica.availability_type)
+              && (replica.region == null ? true : can(regex("^[a-z]+-[a-z]+[0-9]$", replica.region)))
+            )
+          ])
+        )
+      )
+    ])
+    error_message = "Read replicas require primary automated backups and point-in-time recovery, valid unique names, dedicated tiers (small/medium), integer storage >= primary storage, valid availability type, and a valid GCP region."
+  }
+
+  validation {
+    condition = length(concat(
+      [for db in values(var.databases) : db.name],
+      flatten([for db in values(var.databases) : [for replica in db.read_replicas : replica.name]])
+      )) == length(toset(concat(
+        [for db in values(var.databases) : db.name],
+        flatten([for db in values(var.databases) : [for replica in db.read_replicas : replica.name]])
+    )))
+    error_message = "Primary database and read replica instance names must be unique across the Environment."
+  }
+}
+
+variable "database_deletion_protection" {
+  type    = bool
+  default = false
+}
+
+variable "secrets" {
+  type = map(object({
+    name            = string
+    bound_workloads = set(string)
+    has_value       = optional(bool, false)
+    version         = optional(string)
+  }))
+  default = {}
+}
+
+variable "buckets" {
+  type = map(object({
+    name            = string
+    storage_class   = string
+    bound_workloads = set(string)
+    # User labels. Soldeck's own labels are merged on top and always win.
+    labels = optional(map(string), {})
+    # Null leaves versioning unmanaged (buckets created before Soldeck managed it).
+    versioning               = optional(bool)
+    public_access_prevention = optional(string, "enforced")
+    # Each set value adds a Delete lifecycle rule.
+    lifecycle_delete_after_days           = optional(number)
+    lifecycle_noncurrent_versions_to_keep = optional(number)
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for bucket in values(var.buckets) : (
+        contains(["enforced", "inherited"], bucket.public_access_prevention)
+        && alltrue([for key in keys(bucket.labels) : !startswith(key, "soldeck") && !startswith(key, "goog") && key != "managed-by"])
+        && (bucket.lifecycle_delete_after_days == null ? true : (bucket.lifecycle_delete_after_days >= 1 && bucket.lifecycle_delete_after_days <= 3650))
+        && (bucket.lifecycle_noncurrent_versions_to_keep == null ? true : (
+          bucket.versioning == true && bucket.lifecycle_noncurrent_versions_to_keep >= 1 && bucket.lifecycle_noncurrent_versions_to_keep <= 100
+        ))
+      )
+    ])
+    error_message = "Bucket public access prevention must be enforced or inherited, labels must not use reserved soldeck/goog/managed-by keys, and lifecycle limits must be in range (noncurrent version limits need versioning)."
+  }
+}

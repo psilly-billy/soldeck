@@ -1,0 +1,203 @@
+/**
+ * Signing out pauses background work (round 18).
+ *
+ * The worker starts new work only while somebody is signed in to Soldeck: there is a Soldeck session
+ * and the Google account on this computer (the one the worker would act as) is that session's
+ * account. Anything else is "paused":
+ * - `signed_out`: no session, or no usable Google sign-in on this computer;
+ * - `account_changed`: the computer's Google account is not the session's account. Work queued by
+ *   one account never runs as another until the user confirms the new account in Soldeck.
+ *
+ * The gate is asked at the moment a job would start. Work that is already running finishes. Queued
+ * jobs go back to the queue untouched (same attempt count, no failure) and are looked at again a few
+ * seconds later, so they start by themselves once somebody signs in. Tests that run workers on an
+ * ungated queue (tests/harness.ts) are not affected: without `gateBackgroundWork` nothing is gated.
+ */
+import type { Pool } from 'pg';
+import type { PgBoss } from 'pg-boss';
+
+export type BackgroundWorkPauseReason = 'signed_out' | 'account_changed';
+
+export interface BackgroundWorkState {
+  paused: boolean;
+  reason: BackgroundWorkPauseReason | null;
+}
+
+/** `backgroundWork` of `GET /api/auth/session`. */
+export interface BackgroundWorkSummary extends BackgroundWorkState {
+  /** Queued jobs that have not started (best effort). */
+  waiting: number;
+  /**
+   * True when this install receives GitHub pushes through a webhook queue (a Pub/Sub pull
+   * subscription). While work is paused those pushes wait in Google Cloud, only for as long as
+   * the subscription keeps messages; the sign-in screen says so.
+   */
+  githubWebhookQueue?: boolean;
+}
+
+/** Whether a GitHub webhook subscription is configured (the same settings the worker reads). */
+export function githubWebhookQueueConfigured(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
+  return Boolean(env.SOLDECK_GITHUB_WEBHOOK_SUBSCRIPTION?.trim() || env.SOLDECK_GITHUB_APP_WEBHOOK_SUBSCRIPTION?.trim());
+}
+
+const RUNNING: BackgroundWorkState = { paused: false, reason: null };
+
+/** The rule itself. `gcloudAccount` is the Google account the worker would act as on this computer. */
+export function backgroundWorkState(sessionAccount: string | null, gcloudAccount: string | null): BackgroundWorkState {
+  const session = sessionAccount?.trim().toLowerCase();
+  const gcloud = gcloudAccount?.trim().toLowerCase();
+  if (!session || !gcloud) return { paused: true, reason: 'signed_out' };
+  if (session !== gcloud) return { paused: true, reason: 'account_changed' };
+  return RUNNING;
+}
+
+export interface BackgroundWorkGate {
+  /** Asked whenever a job, a sweep or a polling loop is about to start work. */
+  check(): Promise<BackgroundWorkState>;
+}
+
+export interface BackgroundWorkGateDependencies {
+  /** The account of the Soldeck session, or null when nobody is signed in. Read at every check. */
+  readSessionAccount: () => Promise<string | null>;
+  /** The Google account on this computer, or null. Cached for `gcloudCacheMs`. */
+  readGcloudAccount: () => Promise<string | null>;
+  /** Default 5 seconds. */
+  gcloudCacheMs?: number;
+  now?: () => number;
+  /** One line when work pauses and one when it resumes. Never an email address. */
+  log?: (line: string) => void;
+}
+
+const PAUSE_LINES: Record<BackgroundWorkPauseReason, string> = {
+  signed_out: 'Background work is paused: nobody is signed in to Soldeck. Queued work waits. Jobs already running finish.',
+  account_changed: 'Background work is paused: the Google account on this computer is not the one signed in to Soldeck. ' +
+    'Queued work waits until the account is confirmed in Soldeck.',
+};
+
+export function createBackgroundWorkGate(dependencies: BackgroundWorkGateDependencies): BackgroundWorkGate {
+  const cacheMs = dependencies.gcloudCacheMs ?? 5_000;
+  const now = dependencies.now ?? Date.now;
+  let gcloud: { account: string | null; expiresAt: number } | null = null;
+  let pending: Promise<string | null> | null = null;
+  let logged: BackgroundWorkPauseReason | 'running' | null = null;
+
+  function gcloudAccount(): Promise<string | null> {
+    if (gcloud && gcloud.expiresAt > now()) return Promise.resolve(gcloud.account);
+    pending ??= dependencies.readGcloudAccount()
+      // A lookup that fails (no network) says nothing new: keep the last answer, or none.
+      .catch(() => gcloud?.account ?? null)
+      .then(account => {
+        gcloud = { account, expiresAt: now() + cacheMs };
+        return account;
+      })
+      .finally(() => { pending = null; });
+    return pending;
+  }
+
+  return {
+    async check() {
+      const sessionAccount = await dependencies.readSessionAccount();
+      // No session: paused whatever gcloud says, so gcloud is not asked.
+      const state = backgroundWorkState(sessionAccount, sessionAccount ? await gcloudAccount() : null);
+      const current = state.reason ?? 'running';
+      if (current !== logged) {
+        if (state.reason) dependencies.log?.(PAUSE_LINES[state.reason]);
+        else if (logged) dependencies.log?.('Background work resumed.');
+        logged = current;
+      }
+      return state;
+    },
+  };
+}
+
+type Work = (name: string, ...args: unknown[]) => Promise<string>;
+
+interface Gated {
+  gate: BackgroundWorkGate;
+  /** pg-boss's own `work`, for sweeps that are skipped instead of put back. */
+  work: Work;
+}
+
+const gated = new WeakMap<object, Gated>();
+
+export interface GateBackgroundWorkOptions {
+  /** How long a job that was put back waits before the worker looks at it again. Default 10 seconds. */
+  holdSeconds?: number;
+}
+
+/**
+ * Puts jobs a worker just took back in the queue exactly as they were: same state (waiting, or
+ * waiting for a retry), same attempt count, no failure recorded. They become visible again after
+ * `holdSeconds`, and their retention is extended so a long pause never drops them.
+ * (pg-boss has no public call for this; its own `restore` does the same for the first-attempt case.)
+ */
+async function putBack(pool: Pool, name: string, ids: string[], holdSeconds: number) {
+  if (!ids.length) return;
+  await pool.query(`
+    UPDATE pgboss.job SET
+      state = CASE WHEN retry_count > 0 THEN 'retry' ELSE 'created' END::pgboss.job_state,
+      started_on = CASE WHEN retry_count > 0 THEN started_on ELSE NULL END,
+      retry_count = GREATEST(retry_count - 1, 0),
+      heartbeat_on = NULL,
+      start_after = now() + make_interval(secs => $3),
+      keep_until = GREATEST(keep_until, now() + interval '14 days')
+    WHERE name = $1 AND id = ANY($2::uuid[]) AND state = 'active'`, [name, ids, holdSeconds]);
+}
+
+/**
+ * Gates every worker registered on `boss` from now on: `boss.work(...)` handlers run only while
+ * the gate says work may start. Call it before the workers are registered. Returns `boss`.
+ */
+export function gateBackgroundWork<T extends PgBoss>(boss: T, pool: Pool, gate: BackgroundWorkGate,
+  options: GateBackgroundWorkOptions = {}): T {
+  const holdSeconds = options.holdSeconds ?? 10;
+  const work = boss.work.bind(boss) as unknown as Work;
+  gated.set(boss, { gate, work });
+  const gatedWork: Work = (name, ...args) => {
+    const handler = args.at(-1) as (jobs: { id: string }[], ...rest: unknown[]) => Promise<unknown>;
+    return work(name, ...args.slice(0, -1), async (jobs: { id: string }[], ...rest: unknown[]) => {
+      if ((await gate.check()).paused) {
+        await putBack(pool, name, jobs.map(job => job.id), holdSeconds);
+        return undefined;
+      }
+      return handler(jobs, ...rest);
+    });
+  };
+  boss.work = gatedWork as unknown as T['work'];
+  return boss;
+}
+
+/** True when work may start now on this queue. A queue nobody gated always allows it. */
+export async function backgroundWorkAllowed(boss: PgBoss): Promise<boolean> {
+  const entry = gated.get(boss);
+  return !entry || !(await entry.gate.check()).paused;
+}
+
+/**
+ * Registers a recurring sweep (a queue fed by a schedule) and runs it once now. While work is
+ * paused the sweep is skipped, not kept: the next tick comes anyway, so nothing piles up.
+ */
+export async function runBackgroundSweep(boss: PgBoss, queue: string, sweep: () => Promise<void>): Promise<void> {
+  const run = async () => {
+    if (await backgroundWorkAllowed(boss)) await sweep();
+  };
+  const work = gated.get(boss)?.work ?? (boss.work.bind(boss) as unknown as Work);
+  await work(queue, run);
+  await run();
+}
+
+/**
+ * Queued jobs that have not started: waiting, or waiting for a retry. Recurring sweeps and
+ * pg-boss's own queues are left out. Best effort: 0 when the queue tables do not exist yet.
+ */
+export async function countWaitingBackgroundWork(pool: Pool): Promise<number> {
+  try {
+    const { rows: [row] } = await pool.query<{ waiting: number }>(`
+      SELECT count(*)::int AS waiting FROM pgboss.job j
+      WHERE j.state IN ('created', 'retry') AND left(j.name, 10) <> '__pgboss__'
+        AND NOT EXISTS (SELECT 1 FROM pgboss.schedule s WHERE s.name = j.name)`);
+    return row?.waiting ?? 0;
+  } catch {
+    return 0;
+  }
+}

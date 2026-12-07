@@ -1,0 +1,127 @@
+import type { InstallConflict } from './install-identity';
+export type ProtectionTier = 'standard' | 'protected';
+
+export interface Application {
+  id: string;
+  organizationId: string;
+  name: string;
+}
+
+export interface Environment {
+  id: string;
+  organizationId: string;
+  applicationId: string;
+  cloudTargetId: string;
+  name: string;
+  protectionTier: ProtectionTier;
+  /**
+   * Present (on the workspace and project reads) when this environment came from a copy of another
+   * Soldeck install's database: every change to its resources is refused, with `reason`.
+   */
+  installConflict?: InstallConflict;
+}
+
+export class InvalidApplication extends Error {}
+export class ApplicationNotFound extends Error {}
+export class ApplicationConflict extends Error {}
+export class InvalidEnvironment extends Error {}
+export class EnvironmentNotFound extends Error {}
+export class EnvironmentConflict extends Error {}
+
+export function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+}
+
+function field(input: unknown, key: string): unknown {
+  return input !== null && typeof input === 'object' && !Array.isArray(input) && Object.hasOwn(input, key)
+    ? (input as Record<string, unknown>)[key]
+    : undefined;
+}
+
+function parseName(input: unknown, kind: string, Invalid: typeof InvalidApplication) {
+  const raw = field(input, 'name');
+  const name = typeof raw === 'string' ? raw.trim() : '';
+  if (!name || name.length > 100 || /[\u0000-\u001f\u007f]/.test(name)) {
+    throw new Invalid(`${kind} name must contain 1 to 100 characters and no control characters.`);
+  }
+  return name;
+}
+
+export function parseApplication(input: unknown) {
+  return { name: parseName(input, 'Application', InvalidApplication) };
+}
+
+export function parseProtectionTier(value: unknown): ProtectionTier {
+  if (value === 'standard' || value === 'protected') return value;
+  throw new InvalidEnvironment('Protection tier must be standard or protected.');
+}
+
+export function parseEnvironment(input: unknown) {
+  const name = parseName(input, 'Environment', InvalidEnvironment);
+  const cloudTargetId = field(input, 'cloudTargetId');
+  if (!isUuid(cloudTargetId)) throw new InvalidEnvironment('Select a connected project.');
+  return { name, cloudTargetId, protectionTier: parseProtectionTier(field(input, 'protectionTier')) };
+}
+
+/** An Environment as shown inside its project, with its internal grouping name. */
+export interface ProjectEnvironment extends Environment {
+  /** Name of the internal grouping that holds the Environment. Never shown as "Application" in the UI. */
+  applicationName: string;
+  /** True for the Environment that `/projects/{id}` opens. */
+  isDefault: boolean;
+}
+
+/** A disconnected project that still has Environments, so its workspaces stay reachable. */
+export interface DisconnectedProjectEnvironments {
+  id: string;
+  projectId: string;
+  displayName: string;
+  disconnectedAt: Date;
+  environments: ProjectEnvironment[];
+}
+
+/**
+ * The one rule for a project's default Environment.
+ *
+ * `environments` must all belong to the project and be ordered by grouping name, then
+ * Environment name (the order the database returns them in). The default is the `default`
+ * Environment of the grouping named after the GCP project ID, else that grouping's first
+ * Environment, else the `default` or first Environment of the next grouping.
+ */
+export function pickDefaultEnvironment<T extends Pick<Environment, 'applicationId' | 'name'> & { applicationName: string }>(
+  projectId: string,
+  environments: readonly T[],
+): T | null {
+  const groups = new Map<string, T[]>();
+  for (const environment of environments) {
+    const group = groups.get(environment.applicationId) ?? [];
+    group.push(environment);
+    groups.set(environment.applicationId, group);
+  }
+  const ordered = [...groups.values()];
+  const primary = ordered.find(group => group[0].applicationName === projectId);
+  for (const group of primary ? [primary, ...ordered.filter(item => item !== primary)] : ordered) {
+    const preferred = group.find(environment => environment.name === 'default') ?? group[0];
+    if (preferred) return preferred;
+  }
+  return null;
+}
+
+export function parseEnvironmentName(input: unknown) {
+  return { name: parseName(input, 'Environment', InvalidEnvironment) };
+}
+
+/** Input of `POST /api/cloud-targets/{id}/environments`. A missing tier means Standard. */
+export function parseProjectEnvironment(input: unknown) {
+  const tier = field(input, 'protectionTier');
+  return {
+    name: parseName(input, 'Environment', InvalidEnvironment),
+    protectionTier: tier === undefined ? 'standard' as const : parseProtectionTier(tier),
+  };
+}
+
+/** Input of `DELETE /api/environments/{id}`. */
+export function parseEnvironmentDeletion(input: unknown) {
+  const confirmationText = field(input, 'confirmationText');
+  return { confirmationText: typeof confirmationText === 'string' ? confirmationText : '' };
+}

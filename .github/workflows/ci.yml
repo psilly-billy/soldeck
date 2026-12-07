@@ -1,0 +1,74 @@
+# Checks every pull request and every push to main: install, typecheck, the production build and the
+# whole test suite. It needs no Google credentials and no secrets: tests run against a throw-away
+# PostgreSQL and a fake cloud adapter, and never call Google Cloud (see CONTRIBUTING.md, "Tests").
+# The repository has no lint step; add it here when one exists.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Read-only token; nothing here writes to the repository or uses a secret.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Typecheck, build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    services:
+      # Same image, user, password and database as docker-compose.yml.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: soldeck
+          POSTGRES_PASSWORD: soldeck
+          POSTGRES_DB: soldeck
+        ports:
+          - 5439:5432
+        options: >-
+          --health-cmd "pg_isready -U soldeck -d soldeck"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+
+    env:
+      # The server tests create their own soldeck_test_* databases on this server; this user may create databases.
+      TEST_DATABASE_URL: postgres://soldeck:soldeck@127.0.0.1:5439/soldeck
+      NEXT_TELEMETRY_DISABLED: '1'
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Reads the pnpm version from "packageManager" in package.json.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # pnpm-workspace.yaml keeps the package store inside the checkout (.local/pnpm-store).
+      - uses: actions/cache@v4
+        with:
+          path: .local/pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Build
+        run: pnpm --filter @soldeck/web build
+
+      - name: Test
+        run: pnpm test

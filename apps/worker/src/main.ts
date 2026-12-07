@@ -1,0 +1,253 @@
+import { FakeResourceAdoptionAdapter, GcpResourceAdoptionAdapter } from './resource-adoption-adapter';
+import { runResourceAdoptionWorker } from './resource-adoption-worker';
+import { FakeBucketsAdapter, GcpBucketsAdapter } from './gcp-buckets';
+import { GcpResourceDeletionAdapter } from './gcp-resource-deletion';
+import { FakeGoogleResourceDeletionAdapter } from '../../../packages/core/src/external-resources';
+import { discoverGcpProjectArchitecture } from './gcp-project-architecture';
+import { startHeartbeat } from './heartbeat';
+import { tmpdir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
+import { join } from 'node:path';
+import {
+  FakeAccountAccessAdapter,
+  FakeCloudAuditAdapter,
+  FakeDay2OperationsAdapter,
+  FakeDeploymentExecutionAdapter,
+  FakeEnvironmentDestroyAdapter,
+  FakeExternalResourceDiscoveryAdapter,
+  FakeOpenTofuExecutionAdapter,
+  GitHubProviderAdapter,
+  legacyStateBucketFromEnv,
+  UnconfiguredEnvironmentDestroyAdapter,
+  UnconfiguredOpenTofuExecutionAdapter,
+  type CloudExecutionPort,
+  type OpenTofuExecutionPort,
+} from '@soldeck/core';
+import { githubAppClientFromEnv } from '@soldeck/core/github-app';
+import {
+  backfillLegacyStateBuckets, backgroundWorkAllowed, createBackgroundWorkGate, createDatabase, DEFAULT_ORGANIZATION_ID, deployments, dispatchGitHubAppWebhook, findStateRowFor, getInstallIdentity, LOCAL_DATABASE_URL, migrate,
+  gateBackgroundWork, pollGitHubBranches, readSoldeckSession, runAuditTeardownWorker, runDeploymentWorker, runDiscoveryWorker,
+  runDatabaseAdminWorker, runDiscoverySchedulerTick, runOperationsWorker, runStructuralWorker, runVerificationWorker, startQueue,
+} from '@soldeck/db';
+import { FakeDatabaseAdminAdapter, GcpDatabaseAdminAdapter } from './gcp-database-admin';
+import { GcpVerificationAdapter } from './gcp-verification';
+import { GcpAccountAccessAdapter } from './gcp-account-access';
+import {
+  GcpCloudAuditAdapter,
+  GcpDay2OperationsAdapter,
+  GcpDeploymentExecutionAdapter,
+  GcpExternalResourceDiscoveryAdapter,
+  GcpUserTokenProvider,
+} from './gcp-ops-adapter';
+import { ensureImageBuildDependencies } from './image-build-dependencies';
+import { GcpOpenTofuStructuralAdapter } from './opentofu-runner';
+import { getUserAccessToken } from './gcp-user-credentials';
+import { GcsStructuralArtifactStore, InMemoryStructuralArtifactStore } from './structural-artifact-store';
+import { StateBucketClaimCheck } from './resource-claim-check';
+import { GcpStateStorage } from './gcp-state-bucket';
+import { createStateLocationResolver, fixedStateLocation } from './state-location';
+import { consumeGitHubWebhookSubscription, githubWebhookSubscriptionConfig } from './github-webhook-subscription';
+import { logWorkerStartupSummary } from './startup-summary';
+import { runApplicationDeletionWorker } from '../../../packages/db/src/application-deletion';
+
+const connectionString = process.env.DATABASE_URL ?? LOCAL_DATABASE_URL;
+logWorkerStartupSummary(process.env, connectionString);
+const pool = createDatabase(connectionString);
+const useFake = process.env.SOLDECK_USE_FAKE_CLOUD === 'true';
+const tokenProvider = new GcpUserTokenProvider();
+const githubApp = githubAppClientFromEnv(process.env);
+
+// The connection check is read-only: it never changes the project (round 17).
+const verificationAdapter: CloudExecutionPort = useFake
+  ? {
+      async verifyCloudTarget() {
+        return { status: 'healthy', diagnostics: [] };
+      },
+    }
+  : new GcpVerificationAdapter({ tokens: tokenProvider });
+
+const discoveryAdapter = useFake
+  ? new FakeExternalResourceDiscoveryAdapter()
+  : new GcpExternalResourceDiscoveryAdapter({}, tokenProvider);
+// Legacy shared location. Only targets connected before per-project buckets keep using it (recorded once at startup).
+const legacyStateBucket = legacyStateBucketFromEnv();
+const stateStorage = new GcpStateStorage(tokenProvider);
+// One resolver for every connected project: the recorded bucket, else a bucket created inside the
+// project, lazily, by the first change that needs it (never at connect, never by a background job).
+const stateLocation = createStateLocationResolver({
+  pool,
+  ensureBucket: target => stateStorage.ensureProjectBucket(target),
+  storeFor: bucket => new GcsStructuralArtifactStore(bucket, refresh => getUserAccessToken({ forceRefresh: refresh })),
+});
+
+const auditAdapter = useFake
+  ? new FakeCloudAuditAdapter()
+  : new GcpCloudAuditAdapter({
+      // Teardown cleanup only reads the recorded location; it never creates a bucket.
+      stateBucketFor: async target => (await findStateRowFor(pool, target))?.bucket ?? null,
+    }, tokenProvider);
+const prepareImageBuild = (projectId: string, region: string) => ensureImageBuildDependencies(projectId, region, tokenProvider);
+const deployAdapter = useFake
+  ? new FakeDeploymentExecutionAdapter()
+  : new GcpDeploymentExecutionAdapter({
+      prepareImageBuild, githubApp,
+      githubAppSourceBucket: process.env.SOLDECK_GITHUB_APP_SOURCE_BUCKET?.trim(),
+      githubAppSourceBucketProject: process.env.SOLDECK_GITHUB_APP_SOURCE_BUCKET_PROJECT?.trim(),
+    }, tokenProvider);
+const opsAdapter = useFake
+  ? new FakeDay2OperationsAdapter()
+  : new GcpDay2OperationsAdapter({}, tokenProvider);
+
+const openTofuAdapter = !useFake
+  ? new GcpOpenTofuStructuralAdapter({
+      stateLocation,
+      planDirectory: process.env.SOLDECK_PLAN_DIR ?? join(tmpdir(), 'soldeck-plans'),
+      workDirectory: process.env.SOLDECK_WORK_DIR ?? join(tmpdir(), 'soldeck-work'),
+    })
+  : null;
+
+const tofuAdapter: OpenTofuExecutionPort = useFake
+  ? new FakeOpenTofuExecutionAdapter()
+  : (openTofuAdapter ?? new UnconfiguredOpenTofuExecutionAdapter());
+const destroyAdapter = useFake
+  ? new FakeEnvironmentDestroyAdapter()
+  : (openTofuAdapter ?? new UnconfiguredEnvironmentDestroyAdapter());
+const webhookSubscription = githubWebhookSubscriptionConfig(process.env);
+const appWebhookSubscription = githubWebhookSubscriptionConfig(process.env, 'app');
+if (appWebhookSubscription && !githubApp) throw new Error('Configure GitHub App credentials for the App webhook subscription.');
+
+const shutdown = new AbortController();
+const requestShutdown = () => shutdown.abort();
+process.once('SIGINT', requestShutdown);
+process.once('SIGTERM', requestShutdown);
+
+try {
+  await migrate(pool);
+  {
+    const install = await getInstallIdentity(pool);
+    console.log(`Soldeck install ${install.installId}${install.dbFingerprint ? '' : ' (database fingerprint unavailable: copied-database detection is off)'}`);
+  }
+  // Existing installs with SOLDECK_STATE_BUCKET: targets connected before per-project buckets keep their shared bucket,
+  // recorded as their legacy location. Runs once per install; targets connected later get their own bucket.
+  if (!useFake && legacyStateBucket) await backfillLegacyStateBuckets(pool, legacyStateBucket);
+  const boss = await startQueue(connectionString);
+  try {
+    // Signing out pauses background work: every worker below, the two sweeps, the sync scheduler,
+    // the branch poller and the webhook consumers start work only while somebody is signed in to
+    // Soldeck as the Google account on this computer. Jobs already running finish.
+    const accountPort = useFake ? new FakeAccountAccessAdapter() : new GcpAccountAccessAdapter();
+    const backgroundWork = createBackgroundWorkGate({
+      readSessionAccount: async () => (await readSoldeckSession(pool))?.account ?? null,
+      readGcloudAccount: () => accountPort.signedInAccount(),
+      log: line => console.log(line),
+    });
+    gateBackgroundWork(boss, pool, backgroundWork);
+    await backgroundWork.check();
+    const mayPull = () => backgroundWorkAllowed(boss);
+    await runVerificationWorker(pool, boss, verificationAdapter);
+    await runDiscoveryWorker(pool, boss, discoveryAdapter, useFake ? undefined
+      : target => discoverGcpProjectArchitecture(tokenProvider, target.projectId));
+    await runStructuralWorker(pool, boss, tofuAdapter, deployAdapter instanceof GcpDeploymentExecutionAdapter
+      ? async target => {
+          await prepareImageBuild(target.projectId, target.region);
+          await deployAdapter.prepareGitHubSourceBucket(target);
+        }
+      : undefined);
+    if (useFake) {
+      await runResourceAdoptionWorker(pool, boss, new FakeResourceAdoptionAdapter(),
+        new StateBucketClaimCheck(pool, fixedStateLocation('fake-state-bucket', new InMemoryStructuralArtifactStore())));
+    } else {
+      // "This is mine" claims: the live-install check reads the project's state bucket and, when this
+      // install has one, its legacy shared bucket.
+      await runResourceAdoptionWorker(pool, boss, new GcpResourceAdoptionAdapter(stateLocation),
+        new StateBucketClaimCheck(pool, stateLocation, legacyStateBucket ? {
+          bucket: legacyStateBucket,
+          store: new GcsStructuralArtifactStore(legacyStateBucket, refresh => getUserAccessToken({ forceRefresh: refresh })),
+        } : null, projectId => ({
+          bucket: `${projectId}-soldeck-state`,
+          store: new GcsStructuralArtifactStore(`${projectId}-soldeck-state`, refresh => getUserAccessToken({ forceRefresh: refresh })),
+        })));
+    }
+    await runAuditTeardownWorker(pool, boss, auditAdapter, destroyAdapter);
+    // Deletes one resource in Google Cloud as the signed-in account.
+    const resourceDeletion = useFake ? new FakeGoogleResourceDeletionAdapter() : new GcpResourceDeletionAdapter(tokenProvider);
+    // Deleting an Application: watches the teardowns of its Environments, deletes what was added
+    // from Google Cloud, then removes Soldeck's records.
+    await runApplicationDeletionWorker(pool, boss, auditAdapter, resourceDeletion);
+    await runDeploymentWorker(pool, boss, deployAdapter);
+    await runOperationsWorker(pool, boss, opsAdapter, useFake ? new FakeBucketsAdapter() : new GcpBucketsAdapter(tokenProvider),
+      useFake ? undefined : stateStorage, resourceDeletion);
+    await runDatabaseAdminWorker(
+      pool,
+      boss,
+      useFake ? new FakeDatabaseAdminAdapter() : new GcpDatabaseAdminAdapter({}, tokenProvider),
+      tofuAdapter.verifyPlanBundle ? { verifyPlanBundle: tofuAdapter.verifyPlanBundle.bind(tofuAdapter) } : {},
+    );
+
+    const stop = new AbortController();
+    const discoveryScheduler = (async () => {
+      while (!stop.signal.aborted) {
+        try {
+          await runDiscoverySchedulerTick(pool, boss, stop.signal);
+        } catch {
+          if (!stop.signal.aborted) console.error('Scheduled discovery could not reconcile jobs or enqueue a scan.');
+        }
+        await delay(30_000, undefined, { signal: stop.signal }).catch(error => {
+          if (!stop.signal.aborted) throw error;
+        });
+      }
+    })();
+    const branchPoller = githubApp && (async () => {
+      const git = new GitHubProviderAdapter('', undefined, githubApp);
+      while (!stop.signal.aborted) {
+        try {
+          await pollGitHubBranches(pool, boss, git, stop.signal);
+        } catch {
+          if (!stop.signal.aborted) console.error('GitHub branch polling could not read or update its schedule.');
+        }
+        await delay(30_000, undefined, { signal: stop.signal }).catch(error => {
+          if (!stop.signal.aborted) throw error;
+        });
+      }
+    })();
+    const webhookStore = deployments(pool, boss, {
+      actor: 'github-webhook',
+      organizationId: DEFAULT_ORGANIZATION_ID,
+    });
+    const webhookConsumer = webhookSubscription && consumeGitHubWebhookSubscription(
+      webhookSubscription,
+      (headers, rawBody, git, receivedAt) => webhookStore.handleGitWebhook(headers, rawBody, git, { durable: true, receivedAt }),
+      stop.signal,
+      undefined,
+      { mayPull },
+    );
+    const appWebhookConsumer = appWebhookSubscription && consumeGitHubWebhookSubscription(
+      appWebhookSubscription,
+      (headers, rawBody, git, receivedAt) => dispatchGitHubAppWebhook(pool, boss, headers, rawBody, git, receivedAt),
+      stop.signal,
+      githubApp,
+      { mayPull },
+    );
+    let stopHeartbeat: Awaited<ReturnType<typeof startHeartbeat>> | undefined;
+    try {
+      if (!shutdown.signal.aborted) stopHeartbeat = await startHeartbeat(connectionString, true);
+      if (!shutdown.signal.aborted) {
+        console.log('Soldeck worker listening (verification + discovery + structural + audit/teardown + deployments + operations)');
+        await new Promise<void>(resolve => shutdown.signal.addEventListener('abort', () => resolve(), { once: true }));
+      }
+    } finally {
+      try {
+        await stopHeartbeat?.();
+      } finally {
+        stop.abort();
+        await Promise.all([webhookConsumer, appWebhookConsumer, branchPoller, discoveryScheduler]);
+      }
+    }
+  } finally {
+    await boss.stop({ close: true });
+  }
+} finally {
+  process.removeListener('SIGINT', requestShutdown);
+  process.removeListener('SIGTERM', requestShutdown);
+  await pool.end();
+}

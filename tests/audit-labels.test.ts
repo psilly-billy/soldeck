@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ACTIVITY_CATEGORIES, ACTIVITY_CATEGORY_LABELS, DEFAULT_ACTIVITY_CATEGORY, actionsForCategory, auditActionCategory,
+  auditActionLabel, auditOutcomeLabel, isActivityCategory, knownAuditActions,
+} from '../apps/web/src/lib/audit-labels';
+
+describe('audit-labels', () => {
+  it('maps known audit actions to plain human labels', () => {
+    expect(auditActionLabel('registered')).toBe('Connect project');
+    expect(auditActionLabel('reconnected')).toBe('Reconnect project');
+    expect(auditActionLabel('disconnected')).toBe('Disconnect project');
+    expect(auditActionLabel('discovery_requested')).toBe('Request project sync');
+    expect(auditActionLabel('cloud_audit_completed')).toBe('Run cost scan');
+    expect(auditActionLabel('gcp_api_disable')).toBe('Disable API');
+    expect(auditActionLabel('iam_binding_revoke')).toBe('Revoke IAM role');
+    expect(auditActionLabel('environment_protection_changed')).toBe('Update environment protection');
+    expect(auditActionLabel('environment_renamed')).toBe('Rename environment');
+    expect(auditActionLabel('environment_deleted')).toBe('Delete environment');
+  });
+
+  it('maps known audit outcomes to plain human labels', () => {
+    expect(auditOutcomeLabel('awaiting_confirmation')).toBe('Waiting for confirmation');
+    expect(auditOutcomeLabel('succeeded')).toBe('Succeeded');
+    expect(auditOutcomeLabel('recovery_required')).toBe('Needs recovery');
+    expect(auditOutcomeLabel('rolled_back')).toBe('Rolled back');
+  });
+
+  it('falls back to sentence case for unknown snake_case, dotted, or hyphenated values', () => {
+    expect(auditActionLabel('custom_domain.cert_renewed')).toBe('Custom domain cert renewed');
+    expect(auditActionLabel('foo-bar_baz')).toBe('Foo bar baz');
+    expect(auditActionLabel('')).toBe('Activity');
+    expect(auditOutcomeLabel('partially_applied.warning')).toBe('Partially applied warning');
+    expect(auditOutcomeLabel('  ')).toBe('Unknown');
+  });
+});
+
+describe('activity categories', () => {
+  it('lists the categories in order with their labels', () => {
+    expect(ACTIVITY_CATEGORIES.map(category => ACTIVITY_CATEGORY_LABELS[category])).toEqual([
+      'All', 'Deployments', 'Infrastructure changes', 'Operations', 'Access', 'Billing', 'Sync',
+    ]);
+    expect(isActivityCategory('billing')).toBe(true);
+    expect(isActivityCategory('audit')).toBe(false);
+  });
+
+  it('maps every labelled action to exactly one concrete category', () => {
+    const known = knownAuditActions();
+    expect(known.length).toBeGreaterThan(50);
+    for (const action of known) {
+      expect(actionsForCategory('all')).toContain(action);
+      const category = auditActionCategory(action);
+      expect(category).not.toBe('all');
+      expect(actionsForCategory(category)).toContain(action);
+      const owners = ACTIVITY_CATEGORIES.filter(item => item !== 'all' && actionsForCategory(item).includes(action));
+      expect(owners).toEqual([category]);
+    }
+  });
+
+  it('groups representative actions and keeps cost scans under Billing', () => {
+    expect(auditActionCategory('deployment_completed')).toBe('deployments');
+    expect(auditActionCategory('structural_change_applied')).toBe('infrastructure');
+    expect(auditActionCategory('environment_teardown_requested')).toBe('infrastructure');
+    expect(auditActionCategory('operation_requested')).toBe('operations');
+    expect(auditActionCategory('job_run_override')).toBe('operations');
+    expect(auditActionCategory('iam_binding_grant')).toBe('access');
+    expect(auditActionCategory('gcp_api_enable')).toBe('access');
+    expect(auditActionCategory('cloud_audit_completed')).toBe('billing');
+    expect(auditActionLabel('cloud_audit_requested')).toBe('Request cost scan');
+    expect(auditActionCategory('billing_refresh')).toBe('billing');
+    expect(auditActionCategory('discovered')).toBe('sync');
+    expect(auditActionCategory('registered')).toBe('sync');
+    expect(auditActionCategory('reconnected')).toBe('sync');
+  });
+
+  it('puts unknown actions under infrastructure changes', () => {
+    expect(DEFAULT_ACTIVITY_CATEGORY).toBe('infrastructure');
+    expect(auditActionCategory('something_new')).toBe('infrastructure');
+    expect(actionsForCategory('billing')).toEqual([
+      'billing_export_config_cleared', 'billing_export_config_saved', 'billing_refresh',
+      'cloud_audit_completed', 'cloud_audit_requested',
+    ]);
+  });
+});

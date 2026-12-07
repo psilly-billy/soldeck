@@ -1,0 +1,17 @@
+node_modules/
+.next/
+.env
+.env.*
+!.env.example
+dist/
+*.tsbuildinfo
+next-env.d.ts
+.local/
+backups/
+
+# Local working files, never published
+.scratch/
+.terraform/
+infra/opentofu/serverless-core/.terraform.lock.hcl
+apps/web/AGENTS.md
+*.dump

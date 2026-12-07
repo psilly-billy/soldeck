@@ -1,0 +1,245 @@
+/**
+ * The model behind the one inspector: Operations, Deployments and activity entries map to the same
+ * view (title, who/when, shared status vocabulary, failure cause + next step, links, technical
+ * details), and unknown records map to a "not found" state.
+ */
+import { describe, expect, it } from 'vitest';
+import type { AuditLogEntry, Deployment, OperationRecord } from '../packages/core/src';
+import { activityEventFromEntries } from '../apps/web/src/lib/activity';
+import { describeFailure } from '../apps/web/src/lib/failure-causes';
+import {
+  activityView, deploymentInspectHref, deploymentView, inspectorNotFound, operationInspectHref, operationView,
+  statusFromEventOutcome, statusFromOperation,
+} from '../apps/web/src/lib/inspector-model';
+
+const CT = '11111111-1111-4111-8111-111111111111';
+const ENV = '22222222-2222-4222-8222-222222222222';
+const OP = '33333333-3333-4333-8333-333333333333';
+const DEP = '44444444-4444-4444-8444-444444444444';
+const SVC = '55555555-5555-4555-8555-555555555555';
+
+function operation(overrides: Partial<OperationRecord> = {}): OperationRecord {
+  return {
+    id: OP, organizationId: 'org', operationType: 'db_restore', ownership: 'managed', resourceId: 'db-1', resourceName: 'orders-db',
+    cloudTargetId: CT, applicationId: null, environmentId: ENV, targetEnvironmentName: 'production', status: 'succeeded',
+    previewSummary: 'Restore backup b-1', parameters: { confirmationEnvironmentName: 'production', backupId: 'b-1' }, logs: ['started', 'done'],
+    exitCode: 0, result: { restored: true }, errorMessage: null, confirmedAt: null, createdAt: '2026-12-03T10:00:00.000Z',
+    completedAt: '2026-12-03T10:05:00.000Z', ...overrides,
+  };
+}
+
+function deployment(overrides: Partial<Deployment> = {}): Deployment {
+  return {
+    id: DEP, organizationId: 'org', environmentId: ENV, managedResourceId: SVC, sourceType: 'git_cloud_build', commitSha: 'abcdef1234567',
+    actor: 'dev@example.com', status: 'succeeded', revisionName: 'web-00002', active: true, buildLogs: 'built', migrationLogs: '',
+    rolloutLogs: 'rolled out', errorMessage: null, createdAt: '2026-12-03T10:00:00.000Z', completedAt: '2026-12-03T10:04:00.000Z',
+    mode: 'automatic', rolloutOutcome: 'promoted', ...overrides,
+  };
+}
+
+function entry(overrides: Partial<AuditLogEntry> = {}): AuditLogEntry {
+  return {
+    id: '77', organizationId: 'org', applicationId: null, applicationName: null, environmentId: ENV, environmentName: 'production',
+    cloudTargetId: CT, cloudTargetName: 'Alpha', cloudTargetProjectId: 'alpha-prod', actor: 'ops@example.com',
+    action: 'bucket_object_upload', outcome: 'succeeded', details: { resourceType: 'bucket', managedResourceId: 'b-1', name: 'uploads' },
+    occurredAt: '2026-12-03T10:00:00.000Z', ...overrides,
+  };
+}
+
+describe('operationView', () => {
+  it('maps a finished Operation: plain title, shared badge, links, and technical details', () => {
+    const view = operationView(operation(), { actor: 'ops@example.com' });
+    expect(view).toMatchObject({
+      kind: 'operation', title: 'Restore Database orders-db', actor: 'ops@example.com', occurredAt: '2026-12-03T10:00:00.000Z',
+      status: { state: 'healthy', label: 'Succeeded', tone: 'success' }, failure: null,
+    });
+    expect(view.links).toEqual([
+      { label: 'Open orders-db', href: '/databases/managed/db-1' },
+      { label: 'Environment production', href: `/projects/${CT}/environments/${ENV}` },
+    ]);
+    expect(view.technical.facts).toContainEqual({ label: 'Operation ID', value: OP });
+    expect(view.technical.logs).toEqual([
+      { label: 'Impact preview', text: 'Restore backup b-1' },
+      { label: 'Execution logs', text: 'started\ndone' },
+    ]);
+    expect(view.technical.data.map(item => item.label)).toEqual(['Parameters', 'Result']);
+  });
+
+  it('keeps the impact preview out of Technical details while it waits for approval, and explains why', () => {
+    const view = operationView(operation({ status: 'awaiting_confirmation', completedAt: null }));
+    expect(view.status).toMatchObject({ state: 'needs_attention', label: 'Awaiting approval', tone: 'warning' });
+    expect(view.summary).toMatch(/waits for your confirmation/);
+    expect(view.technical.logs.map(item => item.label)).toEqual(['Execution logs']);
+  });
+
+  it('turns a permission error into a cause and an Access & setup link, keeping the raw message technical', () => {
+    const message = "Permission 'cloudsql.instances.restoreBackup' denied on resource project alpha-prod (PERMISSION_DENIED).";
+    const view = operationView(operation({ status: 'failed', errorMessage: message }));
+    expect(view.status).toMatchObject({ state: 'failed', label: 'Failed', tone: 'danger' });
+    expect(view.failure).toMatchObject({
+      key: 'permission',
+      cause: 'Your Google account is missing a permission in this Google Cloud project.',
+      action: { label: 'Open Access & setup', href: `/projects/${CT}?tab=access&env=${ENV}` },
+      message,
+    });
+    expect(view.failure?.cause).not.toContain('PERMISSION_DENIED');
+    expect(view.technical.facts).toContainEqual({ label: 'Error message', value: message });
+  });
+
+  it('never shows secret-looking parameters or results', () => {
+    const view = operationView(operation({
+      operationType: 'external_secret_rotate', parameters: { secretValue: 's3cr3t', token: 'abc', note: 'password=hunter2' },
+      result: { apiKey: 'k' },
+    }));
+    const json = JSON.stringify(view.technical.data);
+    expect(json).not.toMatch(/s3cr3t|hunter2|"abc"|"k"/);
+    expect(json).toContain('[REDACTED]');
+  });
+
+  it('links back to itself through ?inspect=', () => {
+    expect(operationInspectHref(operation())).toBe(`/projects/${CT}/environments/${ENV}?tab=activity&inspect=operation:${OP}`);
+  });
+});
+
+describe('deploymentView', () => {
+  const context = { resource: { name: 'web', kind: 'service' as const }, cloudTargetId: CT, environmentName: 'production', resourceExists: true };
+
+  it('maps a live Deployment with its logs and links', () => {
+    const view = deploymentView(deployment(), context);
+    expect(view).toMatchObject({
+      kind: 'deployment', title: 'Deploy web from commit abcdef1', actor: 'dev@example.com',
+      status: { state: 'live', label: 'Live' }, failure: null, nextAction: null,
+    });
+    expect(view.links).toEqual([
+      { label: 'Open web', href: `/services/managed/${SVC}` },
+      { label: 'Deployments in production', href: `/projects/${CT}/environments/${ENV}?tab=deployments` },
+    ]);
+    expect(view.technical.logs.map(item => item.label)).toEqual(['Build output', 'Rollout output']);
+  });
+
+  it('shows a protected staged Deployment as Staged · not serving with a promote step', () => {
+    const view = deploymentView(deployment({ mode: 'candidate', rolloutOutcome: 'staged', rolloutReason: 'protected_environment', active: false }), context);
+    expect(view.status).toMatchObject({ state: 'staged', label: 'Staged · not serving', tone: 'info' });
+    expect(view.status.explanation).toMatch(/0% traffic/);
+    expect(view.summary).toMatch(/staged at 0% traffic\. Protected environments deploy without traffic/);
+    expect(view.nextAction).toEqual({ label: 'Promote it on the Service page', href: `/services/managed/${SVC}?tab=deployments` });
+  });
+
+  it('shows a staged Deployment whose revision now serves traffic as Live, without a promote step', () => {
+    const view = deploymentView(deployment({ mode: 'candidate', rolloutOutcome: 'staged', active: false }), { ...context, serving: true });
+    expect(view.status).toMatchObject({ state: 'live', label: 'Live' });
+    expect(view.summary).toMatch(/has since been promoted/);
+    expect(view.nextAction).toBeNull();
+    expect(deploymentView(deployment({ mode: 'candidate', rolloutOutcome: 'staged' }), { ...context, serving: true, superseded: true }).status.label)
+      .toBe('Superseded');
+  });
+
+  it('reads Superseded, Removed and Rolled back honestly', () => {
+    expect(deploymentView(deployment(), { ...context, superseded: true }).status.label).toBe('Superseded');
+    const removed = deploymentView(deployment(), { ...context, resourceExists: false });
+    expect(removed.status.label).toBe('Removed');
+    expect(removed.links.map(link => link.label)).toEqual(['Deployments in production']);
+    const removedStaged = deploymentView(deployment({ mode: 'candidate', rolloutOutcome: 'staged' }), { ...context, resourceExists: false });
+    expect(removedStaged.status.label).toBe('Removed');
+    expect(removedStaged.summary).toBe('The Service this deployment targeted has since been removed.');
+    expect(removedStaged.nextAction).toBeNull();
+    const rolledBack = deploymentView(deployment({ status: 'rolled_back' }), context);
+    expect(rolledBack.status).toMatchObject({ state: 'rolled_back', label: 'Rolled back' });
+    expect(rolledBack.summary).toMatch(/earlier revision/);
+  });
+
+  it('names a failed build as the cause and points at the build output', () => {
+    const view = deploymentView(deployment({ status: 'failed', buildSubmitted: true, errorMessage: 'step exited with code 1', rolloutLogs: '' }), context);
+    expect(view.failure).toMatchObject({ key: 'build', cause: 'The container image did not build.', action: null });
+    expect(view.failure?.nextStep).toMatch(/build output under Technical details/);
+  });
+
+  it('uses the legacy environment link without a project id', () => {
+    expect(deploymentView(deployment(), {}).links).toEqual([
+      { label: 'Open the Service', href: `/services/managed/${SVC}` },
+      { label: 'Deployments in this environment', href: `/environments/${ENV}?tab=deployments` },
+    ]);
+    expect(deploymentInspectHref(deployment(), CT)).toBe(`/projects/${CT}/environments/${ENV}?tab=deployments&inspect=deployment:${DEP}`);
+    expect(deploymentInspectHref(deployment())).toBe(`/environments/${ENV}?tab=deployments&inspect=deployment:${DEP}`);
+  });
+});
+
+describe('activityView', () => {
+  it('maps a succeeded entry with the outcome word in the shared badge and its related links', () => {
+    const item = entry();
+    const view = activityView(activityEventFromEntries([item]), item);
+    expect(view).toMatchObject({
+      kind: 'activity', actor: 'ops@example.com', occurredAt: item.occurredAt,
+      status: { state: 'healthy', label: 'Succeeded', tone: 'success' }, failure: null,
+    });
+    // The resource link appears once, even though the entry's own links name it too.
+    expect(view.links).toEqual([
+      { label: 'Open uploads', href: '/buckets/managed/b-1' },
+      { label: 'Project: alpha-prod', href: `/projects/${CT}` },
+      { label: 'Environment: production', href: `/projects/${CT}/environments/${ENV}` },
+    ]);
+    expect(view.technical.data).toEqual([{ label: 'Details', value: item.details }]);
+    expect(view.technical.facts).toContainEqual({ label: 'Log entry ID', value: '77' });
+  });
+
+  it('maps a failed entry about a missing bucket to Resources', () => {
+    const item = entry({ outcome: 'failed', details: { resourceType: 'bucket', managedResourceId: 'b-1', errorMessage: 'The specified bucket does not exist.' } });
+    const view = activityView(activityEventFromEntries([item]), item);
+    expect(view.status).toMatchObject({ state: 'failed', label: 'Failed' });
+    expect(view.failure).toMatchObject({
+      key: 'bucket_missing',
+      action: { label: 'Open Resources', href: `/projects/${CT}/environments/${ENV}?tab=resources&kind=bucket` },
+    });
+  });
+
+  it('says so when the environment has been deleted', () => {
+    const item = entry({ environmentName: null });
+    expect(activityView(activityEventFromEntries([item]), item).summary).toMatch(/since been deleted/);
+  });
+});
+
+describe('statuses', () => {
+  it('renders event outcomes through the shared states', () => {
+    expect(statusFromEventOutcome('cancelled')).toMatchObject({ state: 'cancelled', label: 'Cancelled' });
+    expect(statusFromEventOutcome('rolled_back').state).toBe('rolled_back');
+    expect(statusFromEventOutcome('queued')).toMatchObject({ state: 'updating', tone: 'progress' });
+    expect(statusFromEventOutcome('awaiting_confirmation')).toMatchObject({ state: 'needs_attention', tone: 'warning' });
+    expect(statusFromEventOutcome('something_new').state).toBe('unknown');
+    expect(statusFromOperation('running')).toMatchObject({ state: 'updating', label: 'Running' });
+    expect(statusFromOperation('bogus').state).toBe('unknown');
+  });
+});
+
+describe('describeFailure', () => {
+  const context = { cloudTargetId: CT, environmentId: ENV, projectId: 'alpha-prod' };
+  it.each([
+    ['Cloud Run Admin API has not been used in project 123 before or it is disabled. SERVICE_DISABLED', 'api_disabled', `/projects/${CT}?tab=apis&env=${ENV}`],
+    ['googleapi: Error 403: caller does not have permission, forbidden', 'permission', `/projects/${CT}?tab=access&env=${ENV}`],
+    ['NoSuchBucket: The specified bucket does not exist.', 'bucket_missing', `/projects/${CT}/environments/${ENV}?tab=resources&kind=bucket`],
+    ['RESOURCE_EXHAUSTED: Quota exceeded for quota metric', 'quota', 'https://console.cloud.google.com/iam-admin/quotas?project=alpha-prod'],
+    ['FAILED_PRECONDITION: etag mismatch', 'conflict', null],
+    ['Instance orders-db not found (404)', 'not_found', `/projects/${CT}/environments/${ENV}?tab=resources`],
+    ['DEADLINE_EXCEEDED while waiting', 'timeout', null],
+    ['exit status 2', 'unknown', null],
+    ['', 'unknown', null],
+  ])('%s → %s', (message, key, href) => {
+    const result = describeFailure(message, context);
+    expect(result.key).toBe(key);
+    expect(result.action?.href ?? null).toBe(href);
+    expect(result.cause).not.toBe('');
+    expect(result.nextStep).not.toBe('');
+  });
+
+  it('offers no Soldeck link without a project', () => {
+    expect(describeFailure('PERMISSION_DENIED').action).toBeNull();
+  });
+});
+
+describe('inspectorNotFound', () => {
+  it('names the kind without echoing the id', () => {
+    expect(inspectorNotFound('operation').title).toBe('This operation was not found');
+    expect(inspectorNotFound('deployment').title).toBe('This deployment was not found');
+    expect(inspectorNotFound('activity').title).toBe('This activity entry was not found');
+    expect(inspectorNotFound(null).title).toBe('This item was not found');
+  });
+});

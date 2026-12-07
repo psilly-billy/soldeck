@@ -1,0 +1,154 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test, vi } from 'vitest';
+import type { EnvironmentDestroyContext } from '../packages/core/src/audit-teardown';
+import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
+import { artifactJson, InMemoryStructuralArtifactStore, readArtifact, structuralPlanKey } from '../apps/worker/src/structural-artifact-store';
+
+const context: EnvironmentDestroyContext = {
+  teardownId: 'teardown-1', organizationId: 'org-1', environmentId: 'env-1', environmentName: 'production',
+  cloudTargetId: 'target-1', projectId: 'project-1', region: 'us-central1', managedResources: [],
+};
+const backendState = 'soldeck/org-1/env-1/default.tfstate';
+const bucket = { address: 'google_storage_bucket.buckets["assets"]', type: 'google_storage_bucket', mode: 'managed' };
+const subnet = { address: 'google_compute_subnetwork.serverless', type: 'google_compute_subnetwork', mode: 'managed' };
+
+async function withDestroyPlan(
+  run: (fixture: Awaited<ReturnType<typeof fixtureFor>>) => Promise<void>,
+  hasInitialState = true,
+) {
+  const directory = await mkdtemp(join(tmpdir(), 'soldeck-destroy-plan-'));
+  try {
+    await run(await fixtureFor(directory, hasInitialState));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function fixtureFor(workDirectory: string, hasInitialState: boolean) {
+  const store = new InMemoryStructuralArtifactStore();
+  const setState = async (serial: number) => {
+    const current = await readArtifact(store, backendState);
+    await store.put(backendState, artifactJson({ lineage: 'environment-lineage', serial }), current?.generation ?? '0');
+  };
+  if (hasInitialState) await setState(1);
+  let remaining = hasInitialState ? [bucket, subnet] : [];
+  let outcome: 'success' | 'partial' | 'ambiguous' = 'success';
+  let journalKey: string;
+  const stateView = () => ({ format_version: '1.2', values: { root_module: { resources: remaining } } });
+  const planView = () => JSON.stringify({
+    format_version: '1.2', planned_values: {}, prior_state: stateView(),
+    resource_changes: remaining.map(resource => ({
+      ...resource, change: { actions: ['delete'], before: { force_destroy: resource === bucket } },
+    })),
+  });
+  const execute = vi.fn(async (args: readonly string[], { cwd, signal }: { cwd: string; signal?: AbortSignal }) => {
+    switch (args[0]) {
+      case 'init':
+        if (!args.includes('-lockfile=readonly')) await writeFile(join(cwd, '.terraform.lock.hcl'), 'providers');
+        return '';
+      case 'plan':
+        expect(args).toContain('-destroy');
+        if (args.includes('-out=approved.tfplan')) await writeFile(join(cwd, 'approved.tfplan'), 'original binary plan');
+        return '';
+      case 'show':
+        return args[2] ? planView() : JSON.stringify(stateView());
+      case 'apply':
+        expect(signal?.aborted).toBe(false);
+        expect(args.at(-1)).toBe('approved.tfplan');
+        expect(await readFile(join(cwd, 'approved.tfplan'), 'utf8')).toBe('original binary plan');
+        expect(JSON.parse((await readArtifact(store, journalKey))!.bytes.toString())).toMatchObject({ phase: 'apply_started' });
+        remaining = outcome === 'partial' ? [subnet] : [];
+        if (hasInitialState) await setState(2);
+        if (outcome !== 'success') throw new Error('Apply lost its connection.');
+        return '';
+      default:
+        throw new Error(`Unexpected OpenTofu command ${args[0]}`);
+    }
+  });
+  const reconcileRuntimeIam = vi.fn(async () => {
+    expect(JSON.parse((await readArtifact(store, journalKey))!.bytes.toString()).phase).toMatch(/apply_started|applied|apply_outcome_unknown/);
+  });
+  const runner = new GcpOpenTofuStructuralAdapter({
+    artifactStore: store, stateBucket: 'soldeck-state', workDirectory, execute,
+    accessToken: async () => 'test-token', reconcileRuntimeIam,
+  });
+  const plan = await runner.planEnvironmentDestroy(context);
+  const prefix = structuralPlanKey(context, plan.planRef);
+  journalKey = prefix + '/apply.json';
+  return { runner, plan, prefix, store, setState, execute, reconcileRuntimeIam, setOutcome: (value: typeof outcome) => { outcome = value; } };
+}
+
+test('teardown applies the saved binary plan after durable journaling and previews supporting infrastructure and bucket deletions', async () => {
+  await withDestroyPlan(async ({ runner, plan, prefix, store, execute, reconcileRuntimeIam }) => {
+    expect(plan.preview).toContain('Supporting infrastructure');
+    expect(plan.preview).toContain(subnet.address);
+    expect(plan.preview).toContain(`${bucket.address} (force_destroy = true)`);
+    expect(plan.preview).toContain('IAM cleanup');
+    expect(await readArtifact(store, prefix + '/.terraform.lock.hcl')).toBeTruthy();
+    await runner.verifyEnvironmentDestroyPlan(context, plan);
+    await runner.destroyEnvironment(context, plan);
+    expect(execute.mock.calls.filter(([args]) => args[0] === 'apply')).toHaveLength(1);
+    expect(execute.mock.calls.some(([args]) => args[0] === 'destroy')).toBe(false);
+    expect(reconcileRuntimeIam).toHaveBeenCalledTimes(2);
+    expect(await runner.reconcileEnvironmentDestroy(context, plan)).toEqual({ outcome: 'applied' });
+  });
+});
+
+test('rejects both a mismatched digest and a tampered binary plan before IAM cleanup', async () => {
+  await withDestroyPlan(async ({ runner, plan, prefix, store, execute, reconcileRuntimeIam }) => {
+    await expect(runner.destroyEnvironment(context, { ...plan, planDigest: 'stale' })).rejects.toThrow(/integrity/);
+    const key = prefix + '/approved.tfplan';
+    await store.put(key, Buffer.from('modified binary plan'), (await readArtifact(store, key))!.generation);
+    await expect(runner.verifyEnvironmentDestroyPlan(context, plan)).rejects.toThrow(/integrity/);
+    await expect(runner.destroyEnvironment(context, plan)).rejects.toThrow(/integrity/);
+    expect(reconcileRuntimeIam).not.toHaveBeenCalled();
+    expect(execute.mock.calls.some(([args]) => args[0] === 'apply')).toBe(false);
+  });
+});
+
+test('rejects backend drift before IAM cleanup even when destroy is called without a separate verification step', async () => {
+  await withDestroyPlan(async ({ runner, plan, setState, reconcileRuntimeIam, execute }) => {
+    await setState(2);
+    await expect(runner.verifyEnvironmentDestroyPlan(context, plan)).rejects.toThrow(/state changed/);
+    await expect(runner.destroyEnvironment(context, plan)).rejects.toThrow(/state changed/);
+    expect(reconcileRuntimeIam).not.toHaveBeenCalled();
+    expect(execute.mock.calls.some(([args]) => args[0] === 'apply')).toBe(false);
+  });
+});
+
+test.each([
+  ['partial', 'recovery_required'],
+  ['ambiguous', 'applied'],
+] as const)('reconciles an interrupted %s apply without replaying it', async (failure, outcome) => {
+  await withDestroyPlan(async ({ runner, plan, execute, setOutcome }) => {
+    setOutcome(failure);
+    await expect(runner.destroyEnvironment(context, plan)).rejects.toThrow(/lost its connection/);
+    await expect(runner.destroyEnvironment(context, plan)).rejects.toThrow(/already started/);
+    await expect(runner.reconcileEnvironmentDestroy(context, plan)).resolves.toMatchObject({ outcome });
+    expect(execute.mock.calls.filter(([args]) => args[0] === 'apply')).toHaveLength(1);
+  });
+});
+
+test('reconciles an empty Environment with an apply receipt and no backend state object', async () => {
+  await withDestroyPlan(async ({ runner, plan, store }) => {
+    await runner.destroyEnvironment(context, plan);
+    expect(await readArtifact(store, backendState)).toBeNull();
+    expect(await runner.reconcileEnvironmentDestroy(context, plan)).toEqual({ outcome: 'applied' });
+  }, false);
+});
+
+test('rejects state drift during executor initialization before IAM cleanup', async () => {
+  await withDestroyPlan(async ({ runner, plan, setState, execute, reconcileRuntimeIam }) => {
+    await runner.verifyEnvironmentDestroyPlan(context, plan);
+    execute.mockImplementationOnce(async (args) => {
+      expect(args[0]).toBe('init');
+      await setState(2);
+      return '';
+    });
+    await expect(runner.destroyEnvironment(context, plan)).rejects.toThrow(/state changed/);
+    expect(reconcileRuntimeIam).not.toHaveBeenCalled();
+    expect(execute.mock.calls.some(([args]) => args[0] === 'apply')).toBe(false);
+  });
+});

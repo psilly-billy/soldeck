@@ -1,0 +1,512 @@
+import { migrateDatabaseBackupDelete } from './migrations/044-database-backup-delete';
+import { migrateProjectStateBuckets } from './migrations/045-project-state-buckets';
+import { migrateOperationActors } from './migrations/046-operation-actors';
+import { migrateInstallId } from './migrations/047-install-id';
+import { migrateDatabaseDeletionChoice } from './migrations/048-database-deletion-choice';
+import { migrateGoogleSession } from './migrations/049-google-session';
+import { migrateInstallConflictOverride } from './migrations/050-install-conflict-override';
+import { migrateConfirmedOverrides } from './migrations/051-confirmed-overrides';
+import { migrateExternalResourceDelete } from './migrations/052-external-resource-delete';
+import { migrateApplicationDeletions } from './migrations/053-application-deletions';
+import { migrateExternalSchedules } from './migrations/054-external-schedules';
+import { ensureInstallIdentity } from './install-identity';
+import { migrateSavedPlanTeardown } from './migrations/043-saved-plan-teardown';
+import { migrateHardeningPr3 } from './migrations/042-hardening-pr3';
+import { migrateBucketOperations } from './migrations/036-bucket-operations';
+import { migrateHardeningPr2 } from './migrations/041-hardening-pr2';
+import { migrateJobRunIdempotency } from './migrations/040-job-run-idempotency';
+import { migrateBlueprints } from './migrations/039-blueprints';
+import { migrateIamCapabilities } from './migrations/038-iam-capabilities';
+import { migrateBillingCost } from './migrations/037-billing-cost';
+import { lockBucketProject } from './buckets';
+export { buckets } from './buckets';
+import { migrateWorkerHeartbeats } from './migrations/035-worker-heartbeats';
+import { migrateScheduledDriftReview } from './migrations/034-scheduled-drift-review';
+import { migrateServiceAdoption } from './migrations/033-service-adoption';
+import { migrateMigrationRecoveryCorrelation } from './migrations/024-migration-recovery-correlation';
+import { migrateGitWebhookDelivery } from './migrations/025-git-webhook-delivery';
+import { migrateGitHubAppInstallations } from './migrations/026-github-app-installations';
+import { migrateGitHubAppBuildSource } from './migrations/027-github-app-build-source';
+import { migrateDeploymentRolloutOutcome } from './migrations/023-deployment-rollout-outcome';
+import { migrateProtectedDeploymentBuildIntent } from './migrations/021-protected-deployment-build-intent';
+import { migrateServiceCandidateRollout } from './migrations/020-service-candidate-rollout';
+import { migrateServiceTrafficControl } from './migrations/019-service-traffic-control';
+import { migrateDeploymentMigrationBackfill } from './migrations/018-deployment-migration-backfill';
+import { migrateDeploymentDurability } from './migrations/017-deployment-durability';
+import { migrateDatabaseHardening } from './migrations/016-database-hardening';
+import { migrateDatabaseAdminMetadata } from './migrations/015-database-admin-metadata';
+import { migrateDatabaseReplicaOperations } from './migrations/014-database-replica-operations';
+import { migrateOperationTransferGrants } from './migrations/013-operation-transfer-grants';
+import { migrateDatabaseAdminMutations } from './migrations/012-database-admin-mutations';
+import { randomUUID } from 'node:crypto';
+import { Pool, type PoolClient, type PoolConfig } from 'pg';
+import { PgBoss } from 'pg-boss';
+import {
+  CloudTargetConflict, CloudTargetNotFound, parseCloudTarget,
+  type ActorContext, type CloudExecutionPort, type CloudTarget, type VerificationResult,
+} from '@soldeck/core';
+import { upsertProjectAccess } from './account-access';
+import { foundationMigration } from './migration';
+import { migrateApplications } from './migrations/002-applications-environments';
+import { migrateExternalResources } from './migrations/003-external-resources';
+import { migrateManagedResources } from './migrations/004-managed-services-and-plans';
+import { migrateAuditsAndTeardowns } from './migrations/005-audits-and-teardowns';
+import { migrateDeployments } from './migrations/006-deployments';
+import { migrateGitBranchPolling } from './migrations/029-git-branch-polling';
+import { migrateProjectArchitecture } from './migrations/030-project-architecture';
+import { migratePollingMetadataRepair } from './migrations/031-polling-metadata-repair';
+export { DATABASE_SCHEMA_VERSION } from './schema-version';
+import { assertDatabaseSupported } from './schema-guard';
+export { UnsupportedDatabaseError } from './schema-guard';
+import { localDatabaseUrl } from './local-database-url';
+export { databaseUrlFromEnv, DEFAULT_LOCAL_DB_PORT, localDatabasePort, localDatabaseUrl, parsePort } from './local-database-url';
+export * from './worker-heartbeats';
+import { migrateGitHubDeploy } from './migrations/028-github-deploy';
+import { migrateOperations } from './migrations/007-day2-operations';
+import { migrateDatabaseOperationTypes } from './migrations/009-database-operation-types';
+import { migrateDatabaseBackupProvenance } from './migrations/010-database-backup-provenance';
+import { migrateOperationProviderHandles } from './migrations/011-operation-provider-handles';
+import { migrateDiscoveryRuns } from './migrations/032-discovery-runs';
+import { enqueueDiscoveryRun, ensureDiscoveryQueue } from './external-resources';
+import { ensureStructuralQueue } from './managed-resources';
+import { ensureAuditTeardownQueues } from './audit-teardown';
+import { ensureDeploymentQueue } from './deployments';
+import { ensureOperationsQueue } from './operations';
+import { ensureOwnershipQueue } from './resource-adoption';
+
+export const DEFAULT_ORGANIZATION_ID = '00000000-0000-4000-8000-000000000001';
+/** The local Compose database (port from SOLDECK_DB_PORT, default 5439). Read once at module load. */
+export const LOCAL_DATABASE_URL = localDatabaseUrl();
+const queue = 'verify-cloud-target';
+const columns = `id, organization_id AS "organizationId", project_id AS "projectId",
+  display_name AS "displayName", default_region AS "defaultRegion", status, diagnostics`;
+const columnsWithVerification = `${columns}, verification_id AS "verificationId"`;
+
+interface CloudTargetRow extends CloudTarget {
+  verificationId: string | null;
+}
+
+const terminalFailedJobStates = new Set(['failed', 'cancelled', 'expired']);
+const exhaustedDiagnostics = ['Verification job failed after retries. Try verifying again.'];
+
+async function isVerificationJobTerminated(boss: PgBoss, verificationId: string | null): Promise<boolean> {
+  if (!verificationId) return true;
+  const job = await boss.getJobById(queue, verificationId);
+  return !job || terminalFailedJobStates.has(job.state);
+}
+
+async function reconcileStuckVerification(
+  client: PoolClient,
+  boss: PgBoss,
+  target: CloudTargetRow,
+): Promise<CloudTarget> {
+  if (target.status !== 'verifying') {
+    const { verificationId: _unused, ...clean } = target;
+    return clean;
+  }
+  const terminated = await isVerificationJobTerminated(boss, target.verificationId);
+  if (!terminated) {
+    const { verificationId: _unused, ...clean } = target;
+    return clean;
+  }
+  const update = await client.query<CloudTarget>(
+    `UPDATE cloud_targets SET status = 'failed', diagnostics = $4, verification_id = NULL
+     WHERE organization_id = $1 AND id = $2 AND verification_id IS NOT DISTINCT FROM $3 AND disconnected_at IS NULL
+     RETURNING ${columns}`,
+    [target.organizationId, target.id, target.verificationId, exhaustedDiagnostics],
+  );
+  if (update.rows[0]) {
+    await appendAudit(client, update.rows[0], 'verification reconciler', 'verified', 'failed', {
+      verificationId: target.verificationId,
+      status: 'failed',
+      diagnostics: exhaustedDiagnostics,
+    });
+    return update.rows[0];
+  }
+  const { verificationId: _unused, ...clean } = target;
+  return clean;
+}
+
+/**
+ * A read-only connection check (round 17): can the signed-in Google account reach the project, and
+ * what can it do there. Nothing is set up.
+ */
+interface VerificationJob {
+  organizationId: string;
+  targetId: string;
+  verificationId: string;
+}
+
+export function createDatabase(connectionString: string, options?: Omit<PoolConfig, 'connectionString'>) {
+  const pool = new Pool({ ...options, connectionString });
+  pool.on('error', () => console.error('PostgreSQL connection error'));
+  return pool;
+}
+
+async function transaction<T>(pool: Pool, run: (client: PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await run(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function migrate(pool: Pool) {
+  await transaction(pool, async client => {
+    await client.query('SELECT pg_advisory_xact_lock(64532001)');
+    // A database from a newer Soldeck, or one Soldeck never set up: stop before changing anything.
+    await assertDatabaseSupported(client);
+    await client.query('CREATE TABLE IF NOT EXISTS soldeck_migrations (version integer PRIMARY KEY)');
+    const applied = await client.query('SELECT version FROM soldeck_migrations WHERE version = 1');
+    if (!applied.rowCount) {
+      await client.query(foundationMigration);
+      await client.query('INSERT INTO soldeck_migrations (version) VALUES (1)');
+    }
+    await client.query('INSERT INTO organizations (id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+      [DEFAULT_ORGANIZATION_ID, 'Default Organization']);
+  });
+  await migrateApplications(pool);
+  await migrateExternalResources(pool);
+  await migrateManagedResources(pool);
+  await migrateAuditsAndTeardowns(pool);
+  await migrateDeployments(pool);
+  await migrateOperations(pool);
+  await migrateDatabaseOperationTypes(pool);
+  await migrateDatabaseBackupProvenance(pool);
+  await migrateOperationProviderHandles(pool);
+  await migrateDatabaseAdminMutations(pool);
+  await migrateOperationTransferGrants(pool);
+  await migrateDatabaseReplicaOperations(pool);
+  await migrateDatabaseAdminMetadata(pool);
+  await migrateDatabaseHardening(pool);
+  await migrateDeploymentDurability(pool);
+  await migrateDeploymentMigrationBackfill(pool);
+  await migrateServiceTrafficControl(pool);
+  await migrateServiceCandidateRollout(pool);
+  await migrateProtectedDeploymentBuildIntent(pool);
+  await migrateDeploymentRolloutOutcome(pool);
+  await migrateMigrationRecoveryCorrelation(pool);
+  await migrateGitWebhookDelivery(pool);
+  await migrateGitHubAppInstallations(pool);
+  await migrateGitHubAppBuildSource(pool);
+  await migrateGitHubDeploy(pool);
+  await migrateGitBranchPolling(pool);
+  await migrateProjectArchitecture(pool);
+  await migratePollingMetadataRepair(pool);
+  await migrateDiscoveryRuns(pool);
+  await migrateServiceAdoption(pool);
+  await migrateScheduledDriftReview(pool);
+  await migrateWorkerHeartbeats(pool);
+  await migrateBucketOperations(pool);
+  await migrateBillingCost(pool);
+  await migrateIamCapabilities(pool);
+  await migrateBlueprints(pool);
+  await migrateJobRunIdempotency(pool);
+  await migrateHardeningPr2(pool);
+  await migrateHardeningPr3(pool);
+  await migrateSavedPlanTeardown(pool);
+  await migrateDatabaseBackupDelete(pool);
+  await migrateProjectStateBuckets(pool);
+  await migrateOperationActors(pool);
+  await migrateInstallId(pool);
+  await migrateDatabaseDeletionChoice(pool);
+  await migrateGoogleSession(pool);
+  await migrateInstallConflictOverride(pool);
+  await migrateConfirmedOverrides(pool);
+  await migrateExternalResourceDelete(pool);
+  await migrateApplicationDeletions(pool);
+  await migrateExternalSchedules(pool);
+  // Every start (web and worker): create the install id once, and take a new one when this
+  // database turns out to be a copy or restore of another install's (see ensureInstallIdentity).
+  await ensureInstallIdentity(pool);
+}
+
+export async function startQueue(connectionString: string, maxConnections?: number) {
+  const boss = new PgBoss({ connectionString, ...(maxConnections === undefined ? {} : { max: maxConnections }) });
+  boss.on('error', () => console.error('Cloud Target verification queue error'));
+  await boss.start();
+  try {
+    await boss.createQueue(queue);
+    await ensureDiscoveryQueue(boss);
+    await ensureStructuralQueue(boss);
+    await ensureAuditTeardownQueues(boss);
+    await ensureDeploymentQueue(boss);
+    await ensureOperationsQueue(boss);
+    await ensureOwnershipQueue(boss);
+    return boss;
+  } catch (error) {
+    await boss.stop();
+    throw error;
+  }
+}
+
+async function appendAudit(
+  client: PoolClient, target: CloudTarget, actor: string,
+  action: 'registered' | 'reconnected' | 'verification_requested' | 'verified' | 'disconnected' | 'discovery_requested' | 'project_renamed',
+  outcome: string, details: object,
+) {
+  await client.query(`INSERT INTO audit_log (organization_id, cloud_target_id, actor, action, outcome, details)
+    VALUES ($1, $2, $3, $4, $5, $6)`, [target.organizationId, target.id, actor, action, outcome, details]);
+}
+
+/**
+ * Soldeck's connected projects (Cloud Targets). Connecting changes nothing in Google Cloud: it
+ * records the project in Soldeck and queues a read-only check as the signed-in Google account.
+ */
+export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorContext) {
+  const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
+  const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
+  return {
+    async list({ readOnly = false } = {}) {
+      const result = await pool.query<CloudTargetRow>(`SELECT ${columnsWithVerification} FROM cloud_targets
+        WHERE organization_id = $1 AND disconnected_at IS NULL ORDER BY display_name, id`, [organizationId]);
+      const targets: CloudTarget[] = [];
+      for (const row of result.rows) {
+        if (!readOnly && row.status === 'verifying' && await isVerificationJobTerminated(boss, row.verificationId)) {
+          const reconciled = await transaction(pool, client => reconcileStuckVerification(client, boss, row));
+          targets.push(reconciled);
+        } else {
+          const { verificationId: _unused, ...clean } = row;
+          targets.push(clean);
+        }
+      }
+      return targets;
+    },
+
+    async register(value: unknown) {
+      const input = parseCloudTarget(value);
+      return transaction(pool, async client => {
+        await lockBucketProject(client, input.projectId);
+        const { rows: [target] } = await client.query<CloudTarget>(`INSERT INTO cloud_targets
+          (organization_id, project_id, display_name, default_region) VALUES ($1, $2, $3, $4)
+          ON CONFLICT (organization_id, project_id) WHERE disconnected_at IS NULL DO NOTHING
+          RETURNING ${columns}`, [organizationId, input.projectId, input.displayName, input.defaultRegion]);
+        if (!target) throw new CloudTargetConflict('This GCP Project is already registered.');
+        await client.query('INSERT INTO target_discovery_schedules (organization_id, cloud_target_id) VALUES ($1, $2)',
+          [organizationId, target.id]);
+        await appendAudit(client, target, actorName, 'registered', 'succeeded', input);
+        return target;
+      });
+    },
+
+    /** Queues a read-only connection check (no-op while one is running). */
+    async verify(targetId: string) {
+      await transaction(pool, async client => {
+        const { rows: [row] } = await client.query<CloudTargetRow>(`SELECT ${columnsWithVerification} FROM cloud_targets
+          WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL FOR UPDATE`, [organizationId, targetId]);
+        if (!row) throw new CloudTargetNotFound('Project not found.');
+        const target = await reconcileStuckVerification(client, boss, row);
+        if (target.status === 'verifying') return;
+
+        const verificationId = randomUUID();
+        const payload: VerificationJob = { organizationId, targetId, verificationId };
+        const jobId = await boss.send(queue, payload, {
+          id: verificationId,
+          db: { executeSql: (sql, values) => client.query(sql, values) },
+        });
+        if (!jobId) throw new Error('Project connection check could not be queued.');
+        await client.query(`UPDATE cloud_targets SET status = 'verifying', diagnostics = '{}', verification_id = $3
+          WHERE organization_id = $1 AND id = $2`, [organizationId, targetId, verificationId]);
+        await appendAudit(client, target, actorName, 'verification_requested', 'queued', { verificationId });
+      });
+    },
+
+    /**
+     * Renames a connected project in Soldeck only (`display_name`); nothing is sent to GCP.
+     * Returns the project; a name that did not change is not recorded again.
+     */
+    async rename(targetId: string, displayName: string) {
+      return transaction(pool, async client => {
+        const { rows: [before] } = await client.query<{ displayName: string }>(`SELECT display_name AS "displayName"
+          FROM cloud_targets WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL FOR UPDATE`,
+        [organizationId, targetId]);
+        if (!before) throw new CloudTargetNotFound('Project not found.');
+        const { rows: [target] } = await client.query<CloudTarget>(`UPDATE cloud_targets SET display_name = $3
+          WHERE organization_id = $1 AND id = $2 RETURNING ${columns}`, [organizationId, targetId, displayName]);
+        if (before.displayName !== displayName) {
+          await appendAudit(client, target, actorName, 'project_renamed', 'succeeded', {
+            projectId: target.projectId, previousName: before.displayName, name: displayName,
+          });
+        }
+        return target;
+      });
+    },
+
+    async disconnect(targetId: string) {
+      await transaction(pool, async client => {
+        const { rows: [target] } = await client.query<CloudTarget>(`UPDATE cloud_targets
+          SET disconnected_at = clock_timestamp(), verification_id = NULL
+          WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL RETURNING ${columns}`, [organizationId, targetId]);
+        if (!target) throw new CloudTargetNotFound('Project not found.');
+        await appendAudit(client, target, actorName, 'disconnected', 'succeeded', { projectId: target.projectId });
+      });
+    },
+
+    /** Reconnects a disconnected project record in place. */
+    async reconnect(targetId: string) {
+      return transaction(pool, async client => {
+        const { rows: [initial] } = await client.query<{ projectId: string }>(
+          `SELECT project_id AS "projectId" FROM cloud_targets WHERE organization_id = $1 AND id = $2`,
+          [organizationId, targetId],
+        );
+        if (!initial) throw new CloudTargetNotFound('Project not found.');
+
+        await lockBucketProject(client, initial.projectId);
+
+        const { rows: [row] } = await client.query<CloudTargetRow & { disconnectedAt: Date | null }>(
+          `SELECT ${columnsWithVerification}, disconnected_at AS "disconnectedAt" FROM cloud_targets
+           WHERE organization_id = $1 AND id = $2 FOR UPDATE`,
+          [organizationId, targetId],
+        );
+        if (!row) throw new CloudTargetNotFound('Project not found.');
+        if (row.disconnectedAt === null) {
+          throw new CloudTargetConflict('This project is already connected.');
+        }
+
+        const activeConflict = await client.query(
+          `SELECT 1 FROM cloud_targets
+           WHERE organization_id = $1 AND project_id = $2 AND disconnected_at IS NULL AND id <> $3 LIMIT 1`,
+          [organizationId, row.projectId, targetId],
+        );
+        if (activeConflict.rowCount) {
+          throw new CloudTargetConflict('This GCP project is already connected as a separate project record. Disconnect that one first.');
+        }
+
+        const verificationId = randomUUID();
+        let reconnected: CloudTarget;
+        try {
+          const { rows: [updated] } = await client.query<CloudTarget>(
+            `UPDATE cloud_targets
+             SET disconnected_at = NULL, status = 'verifying', diagnostics = '{}', verification_id = $3
+             WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NOT NULL
+             RETURNING ${columns}`,
+            [organizationId, targetId, verificationId],
+          );
+          if (!updated) throw new CloudTargetConflict('This project is already connected.');
+          reconnected = updated;
+        } catch (error) {
+          if ((error as { code?: string } | null)?.code === '23505') {
+            throw new CloudTargetConflict('This GCP project is already connected as a separate project record. Disconnect that one first.');
+          }
+          throw error;
+        }
+
+        // Scheduled sync resumes after a reconnect: an enabled schedule keeps its interval and is due
+        // now, so the scheduler syncs as soon as the queued connection check marks the project healthy.
+        await client.query(
+          `INSERT INTO target_discovery_schedules (organization_id, cloud_target_id)
+           VALUES ($1, $2) ON CONFLICT (organization_id, cloud_target_id) DO UPDATE
+           SET next_run_at = clock_timestamp(), updated_at = clock_timestamp(), updated_by = 'system'
+           WHERE target_discovery_schedules.enabled`,
+          [organizationId, reconnected.id],
+        );
+        await appendAudit(client, reconnected, actorName, 'reconnected', 'succeeded', { projectId: reconnected.projectId });
+
+        const payload: VerificationJob = { organizationId, targetId, verificationId };
+        const jobId = await boss.send(queue, payload, {
+          id: verificationId,
+          db: { executeSql: (sql, values) => client.query(sql, values) },
+        });
+        if (!jobId) throw new Error('Project connection check could not be queued.');
+        await appendAudit(client, reconnected, actorName, 'verification_requested', 'queued', { verificationId });
+        return reconnected;
+      });
+    },
+
+    async auditLog() {
+      const { rows } = await pool.query(`SELECT id, cloud_target_id AS "cloudTargetId", actor, action,
+        outcome, details, occurred_at AS "occurredAt" FROM audit_log
+        WHERE organization_id = $1 ORDER BY id`, [organizationId]);
+      return rows;
+    },
+  };
+}
+
+/**
+ * Runs the read-only connection checks. A healthy check queues the first sync of the project. What
+ * the account can do there (`result.access`) is kept in `account_project_access`, so the project's
+ * controls know it at once. Nothing is created in the project: Soldeck's private state bucket is
+ * made by the worker only when the first change needs it.
+ */
+export async function runVerificationWorker(pool: Pool, boss: PgBoss, cloud: CloudExecutionPort) {
+  return boss.work<VerificationJob>(queue, { pollingIntervalSeconds: 1 }, async ([job]) => {
+    const { organizationId, targetId, verificationId } = job.data;
+    const keys = [organizationId, targetId, verificationId];
+    const condition = 'organization_id = $1 AND id = $2 AND verification_id = $3 AND disconnected_at IS NULL';
+    const { rows: [target] } = await pool.query<CloudTarget>(`SELECT ${columns} FROM cloud_targets WHERE ${condition}`, keys);
+    if (!target) return;
+
+    let result: VerificationResult;
+    try {
+      result = await cloud.verifyCloudTarget(target);
+    } catch {
+      result = { status: 'failed', diagnostics: ['Soldeck could not reach Google Cloud. Check the internet connection and try again.'] };
+    }
+    const recorded = await transaction(pool, async client => {
+      const update = await client.query(`UPDATE cloud_targets SET status = $4, diagnostics = $5, verification_id = NULL
+        WHERE ${condition}`, [...keys, result.status, result.diagnostics]);
+      if (!update.rowCount) return false;
+      await appendAudit(client, target, 'verification worker', 'verified', result.status, {
+        verificationId, status: result.status, diagnostics: result.diagnostics,
+        ...(result.access ? { accessLevel: result.access.level } : {}),
+      });
+      if (result.status === 'healthy') {
+        const discoveryId = await enqueueDiscoveryRun(client, boss, target.organizationId, target.id);
+        // Record who asked for this sync, so Activity does not read it as a scheduled one.
+        await appendAudit(client, target, 'verification worker', 'discovery_requested', 'queued', {
+          discoveryId, projectId: target.projectId, source: 'connection_check',
+          startedBy: { kind: 'system', name: 'connection check' },
+        });
+      }
+      return true;
+    });
+    if (recorded && result.access?.account) {
+      await upsertProjectAccess(pool, { ...result.access, projectId: target.projectId }).catch(() => {
+        console.error('What the Google account can do in the project could not be saved after the check.');
+      });
+    }
+  });
+}
+
+export * from './applications';
+export * from './migrations/002-applications-environments';
+export * from './external-resources';
+export * from './discovery-scheduler';
+export * from './drift-review';
+export * from './migrations/003-external-resources';
+export * from './managed-resources';
+export * from './managed-extras';
+export * from './migrations/004-managed-services-and-plans';
+export * from './audit-log';
+export * from './billing';
+export * from './audit-teardown';
+export * from './migrations/005-audits-and-teardowns';
+export * from './deployments';
+export * from './github-app-installations';
+export * from './migrations/006-deployments';
+export * from './operations';
+export * from './migrations/007-day2-operations';
+export * from './migrations/009-database-operation-types';
+export * from './database-admin';
+export * from './database-targets';
+export { migrateDatabaseReplicaOperations };
+
+export { migrateServiceTrafficControl };
+
+export { migrateServiceCandidateRollout };
+export * from './resource-adoption';
+export * from './service-domains';
+export * from './jobs';
+export * from './iam';
+export * from './apis';
+export * from './state-location';
+export * from './install-identity';
+export * from './background-work';
+export * from './soldeck-session';

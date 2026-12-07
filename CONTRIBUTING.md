@@ -1,0 +1,122 @@
+# Contributing to Soldeck
+
+Thanks for helping. This page covers the development setup, how to run the tests, how the repository is laid out, and the rules every change follows.
+
+## Development setup
+
+You need:
+
+- **Node.js** 22.13 or later in the Node 22 line (`"engines": { "node": ">=22.13 <23" }` in `package.json`).
+- **pnpm** 11 (`"packageManager": "pnpm@11.2.2"`). `corepack enable` gives you the right version.
+- **Docker** with Compose v2, for the local PostgreSQL. Or your own PostgreSQL via `DATABASE_URL`.
+- **Google Cloud CLI** (`gcloud`), if you want to use a real Google account. Soldeck's start page signs you in through it (`gcloud auth application-default login`).
+- **OpenTofu** (`tofu`), only if you want to make real changes in GCP.
+
+```sh
+pnpm install
+pnpm setup:local   # checks tools, creates .env, starts PostgreSQL in Docker (safe to re-run)
+pnpm start         # web app and worker in one terminal; open http://127.0.0.1:3000
+pnpm doctor        # re-runs the checks without changing anything
+pnpm backup        # backs up the database to backups/ (read-only; restore steps in docs/upgrading.md)
+```
+
+`pnpm dev` (web only) and `pnpm worker` (worker only) run the two processes separately. The README has the details, including ports and running a second copy.
+
+The web app is Next.js. Its version differs from what you may know: read `apps/web/AGENTS.md` and the guides in `node_modules/next/dist/docs/` before changing routing or rendering code.
+
+## Tests
+
+```sh
+pnpm test                               # the whole suite (vitest run)
+pnpm vitest run tests/foo.test.ts       # one file
+pnpm typecheck                          # tsc --noEmit over the whole repo
+pnpm build                              # typecheck, then the production web build
+```
+
+- Tests never use your dev database. Each test that needs PostgreSQL creates its own throw-away `soldeck_test_*` database (`tests/test-database.ts`; `createHarness()` in `tests/harness.ts` wraps it) and drops it afterwards. `tests/database-guard.ts` refuses any other connection. `TEST_DATABASE_URL` overrides the server used to create those databases.
+- Integration tests use `FakeCloudExecutionAdapter` and never call Google Cloud.
+- UI tests run in jsdom: start the file with `// @vitest-environment jsdom`.
+
+### Continuous integration
+
+Every pull request and every push to `main` runs `.github/workflows/ci.yml` on GitHub Actions: `pnpm install --frozen-lockfile`, `pnpm typecheck`, the production web build and `pnpm test`, on Linux with Node 22 and a PostgreSQL 16 service container that matches `docker-compose.yml`. It uses no Google credentials and no secrets, so it also runs for pull requests from forks. The repository has no lint step. A pull request needs a green run; run the same commands locally first (see above).
+
+### Live tests against real GCP
+
+`tests/smoke/**` is excluded from `pnpm test`. These tests call real Google Cloud APIs and run only through the dedicated config:
+
+```sh
+SOLDECK_LIVE_SMOKE_PROJECT_ID=<throwaway-project-id> \
+pnpm exec vitest run --config vitest.live.config.ts tests/smoke/<file>.smoke.test.ts
+```
+
+They act as the Google account of your application default credentials (the same sign-in Soldeck uses), with that account's permissions.
+
+Safety rules for live tests:
+
+- Use a throw-away project that holds nothing you care about. Never point a live test at a production project.
+- `vitest.live.config.ts` runs one file at a time, serially, with long timeouts. Keep it that way.
+- The database smoke test is locked to one sandbox project, region, instance and project record, and wraps every HTTP call in a guard that refuses IAM policy writes, Storage writes, Secret Manager writes and any change outside the names that run generated (`tests/smoke/live-database-guard.ts`). A new live test that changes anything needs the same kind of guard.
+- A live test must clean up what it created, in `afterAll`, even when it fails.
+
+### Never send a destructive test request to a real instance
+
+A request that "should be refused" or "should ask for confirmation" is still destructive if the check has a bug. Send such requests only to a throw-away Soldeck instance that cannot reach GCP (no worker running, `SOLDECK_USE_FAKE_CLOUD=true` or a separate empty `CLOUDSDK_CONFIG`, so it has no usable Google sign-in) and that uses a throw-away database. Before each request, check the target URL and port and which database that instance uses. Never replay a test script against the instance you use day to day. Prefer a server-side test with `createHarness()`: it is faster and cannot touch anything real.
+
+## Repository layout
+
+| Path | What is there |
+|---|---|
+| `apps/web` | The Next.js web app: pages and components in `src/app` and `src/components`, API handlers in `src/*-api.ts`, shared UI helpers in `src/lib`. |
+| `apps/worker` | The background worker: talks to Google Cloud (`gcp-*.ts`), runs OpenTofu (`opentofu-runner.ts`), and processes queued jobs. |
+| `packages/core` | Shared types, validation and rules used by both the web app and the worker. No database, no network. |
+| `packages/db` | PostgreSQL access, job queues (pg-boss) and numbered migrations (`src/migrations`). |
+| `infra/opentofu` | The OpenTofu modules Soldeck applies in your projects (`serverless-core`, `adopted-service`). |
+| `infra/github-webhook` | The optional GitHub webhook receiver. |
+| `scripts/soldeck` | `setup:local`, `start`, `doctor`, `backup` and the take-over helper. |
+| `tests` | Vitest suites for every package (unit, integration and UI). `tests/smoke` holds the opt-in live tests. |
+| `docs` | Operator guides; `docs/adr` holds design decisions. |
+| `CONTEXT.md` | The domain glossary (Environment, Managed Resource, Operation…). Use these words in code and copy. |
+
+## Conventions
+
+### Plain-language UI copy
+
+Soldeck is for an operator who does not know OpenTofu or Soldeck's internals.
+
+- No engine terms in anything the UI shows: no "OpenTofu", "plan", "state", "state bucket", "marker", "lock", "reconcile", "drift" or "backfill". Say "change preview", "Soldeck's records", "Soldeck's records bucket", "outside change", "check again".
+- No raw ids, UUIDs or label keys where a name exists.
+- Short sentences. No em dashes.
+- Messages stored in database rows are never rewritten. `apps/web/src/lib/plain-messages.ts` maps known stored and worker messages to plain text when they are shown, and `errorMessage()` in `apps/web/src/lib/api.ts` applies it to every API error. When you add a worker or server message with an engine word in it, add a mapping there (with a test in `tests/plain-messages.test.ts`), or better, write the message in plain words.
+- Raw error output from Google may stay as it is under "Technical details" or "Show full error".
+- Everything must work at 390px width as well as on a desktop.
+- A control the signed-in Google account cannot use is shown disabled with the reason, not hidden. The reason is exactly "Your Google account doesn't have `<permission>` in `<project>`." Gate on a permission from `ALL_CHECKED_PERMISSIONS` in `packages/core/src/gcp-permissions.ts` (`useProjectAccess().gate(permission)`). Never gate on anything else: Soldeck has no roles.
+- When Google refuses an action, show its reason as it came (`errorMessage(error, fallback)`), never a generic message.
+
+Code identifiers, API field names, logs and developer docs keep their technical names.
+
+### Identity and checks on the server
+
+Soldeck uses your own Google login and nothing more. Every call to Google Cloud uses the Application Default Credentials read in `apps/worker/src/gcp-user-credentials.ts`; never add another way to get a token, a service account to act through, or a role check. Server checks come in three kinds:
+
+1. **GCP permissions.** Google decides when the action runs. The server does not check them first; it passes Google's refusal on as `403 { code: "gcp_permission_denied" }` with Google's reason.
+2. **Overridable warnings** (Protected Environments, Soldeck's own resources and records bucket, APIs in use, things still in use, basic roles, your own access, access for everyone or a whole domain, access for an identity from outside Google (workload and workforce identity, GKE workload identity), a copied database, skipping a final backup). Use `requireOverrides(...)` from `packages/core/src/overrides.ts`: collect every warning of the action and ask once. The request answers `409 confirmation_required` until it carries `confirmOverrides` with the matching codes, then proceeds. Record the accepted codes in the audit entry, and pass them to the worker when it checks the same thing again.
+3. **Data-integrity guards** stay hard refusals: OpenTofu state locks, one operation at a time per resource or environment, schema and version guards, input validation, optimistic concurrency, and the check that stops two installs from writing the same state at once.
+
+Typed-name confirmations on delete stay as they are. A delete with no typed name (a service, a secret, a job, an environment teardown) needs the `permanent_delete` code instead: the page's own "Delete?" dialog sends it with the first request, and a bare request is asked `409 confirmation_required`, so nothing is deleted from Google Cloud by accident. Every check is enforced in the API or the worker, not only in the UI. Every behaviour change gets a test. Every warning gets a server-side test for both cases (without the confirmation: `409` and nothing changed; with it: it proceeds and the confirmation is recorded), and every hard guard gets a test that sends the request the UI would never send and checks it is refused. Under Vitest the session is signed in as `you@example.com` with a fake account adapter, so tests never use a real Google account.
+
+### Migrations
+
+- One file per migration in `packages/db/src/migrations`, numbered in order (`NNN-short-name.ts`). Follow `047-install-id.ts`: take the advisory lock, check `soldeck_migrations` for the version, run the SQL, insert the version, all in one transaction.
+- Register it at the end of the list in `packages/db/src/index.ts` and bump `DATABASE_SCHEMA_VERSION` in `packages/db/src/schema-version.ts`. `tests/schema-upgrade.test.ts` checks they agree. Update tests and docs that mention the current version.
+- Prefer additive changes (new tables, new nullable columns). Never rewrite existing rows to change wording; map at render time instead.
+- Old stored values must keep working: readers handle rows written before the migration.
+- A migration must upgrade every older schema. `tests/schema-upgrade.test.ts` upgrades a real version-44 database (`tests/fixtures/schema-v44-6fd81a9.sql`) and checks that a database from a newer version is refused before anything changes. See [docs/upgrading.md](docs/upgrading.md) for what operators do.
+
+### Commits and pull requests
+
+- Keep a change focused. Run `pnpm typecheck` and `pnpm test` before opening a pull request. CI runs them again, with the build, on every pull request.
+- Describe what the operator will notice, and how you checked it.
+- Do not commit `.env`, credentials or anything from `.scratch/`.
+
+By contributing you agree that your contributions are licensed under the Apache License 2.0 (see [LICENSE](LICENSE)).

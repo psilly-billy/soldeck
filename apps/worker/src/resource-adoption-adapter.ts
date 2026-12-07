@@ -1,0 +1,246 @@
+import { execFile } from 'node:child_process';
+import { copyFile, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import type { OwnershipChange, OwnershipPreview } from '../../../packages/core/src/resource-adoption';
+import { adoptedServiceAddress, adoptedServiceProviderId, adoptedServiceStatePrefix, verifyAdoptionPlan } from './adoption-plan';
+import { describeLiveService, readCloudRunService } from './gcp-adoption-reader';
+import { getUserAccessToken } from './gcp-user-credentials';
+import { artifactDigest, readArtifact, writtenGeneration, type StructuralArtifactStore } from './structural-artifact-store';
+import { fixedStateLocation, type StateLocationResolver } from './state-location';
+
+const exec = promisify(execFile);
+
+export interface OwnershipSnapshot {
+  fingerprint: string;
+  stateVersion: string | null;
+  bundleDigest: string | null;
+}
+
+export interface AdoptionExecutionPort {
+  plan(change: OwnershipChange): Promise<{ preview: OwnershipPreview; snapshot: OwnershipSnapshot }>;
+  verify(change: OwnershipChange, snapshot: OwnershipSnapshot): Promise<void>;
+  mutate(change: OwnershipChange, snapshot: OwnershipSnapshot): Promise<void>;
+  inspect(change: OwnershipChange, snapshot: OwnershipSnapshot): Promise<'complete' | 'unchanged' | 'unknown'>;
+}
+
+export class StaleOwnershipPreview extends Error {}
+
+type State = { version: string | null; exactBinding: boolean };
+
+function statePrefix(change: OwnershipChange) {
+  if (!change.environmentId) throw new StaleOwnershipPreview('The Environment was deleted.');
+  return adoptedServiceStatePrefix(change.organizationId, change.environmentId, change.managedResourceId);
+}
+
+function planKey(change: OwnershipChange) {
+  return `${statePrefix(change)}/plans/${change.id}.tfplan`;
+}
+
+function previewOf(change: OwnershipChange, live?: ReturnType<typeof describeLiveService>): OwnershipPreview {
+  const canConfirm = change.action === 'release' || live?.spec !== undefined;
+  return {
+    identity: change.identity, stateAddress: adoptedServiceAddress, canConfirm,
+    ...(live?.spec ? { spec: live.spec } : {}),
+    dependencies: live?.dependencies ?? [], limitations: live?.limitations ?? [],
+    imports: change.action === 'adopt' && canConfirm ? 1 : 0,
+    forgets: change.action === 'release' ? 1 : 0,
+    diff: { toCreate: 0, toUpdate: 0, toDestroy: 0, toReplace: 0 },
+  };
+}
+
+export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
+  private readonly stateLocation: StateLocationResolver;
+
+  /** Pass the worker's per-project resolver, or a fixed bucket and store (tests). */
+  constructor(location: StateLocationResolver | string, store?: StructuralArtifactStore) {
+    if (typeof location === 'function') this.stateLocation = location;
+    else if (store) this.stateLocation = fixedStateLocation(location, store);
+    else throw new Error('Configure durable storage for adopted-service state.');
+  }
+
+  private location(change: OwnershipChange) {
+    return this.stateLocation({
+      organizationId: change.organizationId, projectId: change.identity.projectId, cloudTargetId: change.cloudTargetId,
+    });
+  }
+
+  private async state(change: OwnershipChange): Promise<State> {
+    const { store } = await this.location(change);
+    const object = await readArtifact(store, `${statePrefix(change)}/default.tfstate`);
+    if (!object) return { version: null, exactBinding: false };
+    const state = JSON.parse(object.bytes.toString()) as {
+      version?: number; lineage?: string; serial?: number;
+      resources?: { module?: string; mode: string; type: string; name: string; provider: string;
+        instances: { index_key?: string; deposed?: string; attributes?: { id?: string } }[] }[];
+    };
+    if (state.version !== 4 || !state.lineage || !Number.isInteger(state.serial) || !Array.isArray(state.resources)) {
+      throw new StaleOwnershipPreview('Isolated state has an unexpected format.');
+    }
+    const [resource] = state.resources;
+    const exactBinding = state.resources.length === 1 && resource.module === undefined && resource.mode === 'managed' &&
+      `${resource.type}.${resource.name}` === adoptedServiceAddress &&
+      /^provider\["registry\.(opentofu\.org|terraform\.io)\/hashicorp\/google"\]$/.test(resource.provider) &&
+      resource.instances.length === 1 && resource.instances[0].index_key === undefined &&
+      resource.instances[0].deposed === undefined && resource.instances[0].attributes?.id === adoptedServiceProviderId(change.identity);
+    if (state.resources.length && !exactBinding) throw new StaleOwnershipPreview('Isolated state has unexpected resources.');
+    return { version: `${state.lineage}/${state.serial}/${object.generation}`, exactBinding };
+  }
+
+  private async withTofu<T>(change: OwnershipChange, run: (cwd: string, tofu: (args: string[]) => Promise<string>) => Promise<T>) {
+    const { bucket } = await this.location(change);
+    const cwd = await mkdtemp(join(tmpdir(), 'soldeck-adopted-service-'));
+    try {
+      await copyFile(fileURLToPath(new URL('../../../infra/opentofu/adopted-service/main.tf', import.meta.url)), join(cwd, 'main.tf'));
+      const token = await getUserAccessToken();
+      const env = {
+        ...process.env, TF_IN_AUTOMATION: '1', GOOGLE_OAUTH_ACCESS_TOKEN: token,
+        TF_VAR_project_id: change.identity.projectId, TF_VAR_region: change.identity.region,
+        TF_VAR_service_name: change.identity.nativeName,
+      };
+      const tofu = async (args: string[]) => {
+        try {
+          return (await exec(process.env.SOLDECK_TOFU_BIN ?? 'tofu', args, {
+            cwd, env, windowsHide: true, timeout: 5 * 60_000, maxBuffer: 32 * 1024 * 1024,
+          })).stdout;
+        } catch {
+          throw new Error('OpenTofu could not complete the isolated ownership command.');
+        }
+      };
+      await tofu(['init', '-input=false', '-no-color', '-backend-config=bucket=' + bucket,
+        '-backend-config=prefix=' + statePrefix(change), '-backend-config=access_token=']);
+      return await run(cwd, tofu);
+    } finally {
+      await rm(cwd, { force: true, recursive: true });
+    }
+  }
+
+  async plan(change: OwnershipChange) {
+    const live = await readCloudRunService(change.identity, change.action === 'adopt', change.claim);
+    if (change.action === 'release' && !live.identityVerified) {
+      throw new StaleOwnershipPreview('Cloud Run did not return the exact adopted service identity.');
+    }
+    const state = await this.state(change);
+    if (state.exactBinding !== (change.action === 'release')) throw new StaleOwnershipPreview('The isolated binding has changed.');
+    const preview = previewOf(change, live);
+    if (change.action === 'release') {
+      preview.spec = undefined;
+      preview.limitations = [];
+      preview.dependencies = [];
+    }
+    const snapshot: OwnershipSnapshot = { fingerprint: live.fingerprint, stateVersion: state.version, bundleDigest: null };
+    if (change.action === 'adopt' && preview.canConfirm) {
+      snapshot.bundleDigest = await this.withTofu(change, async (cwd, tofu) => {
+        await tofu(['plan', '-input=false', '-no-color', '-lock-timeout=60s', '-out=adopt.tfplan']);
+        verifyAdoptionPlan(JSON.parse(await tofu(['show', '-json', 'adopt.tfplan'])), change.identity);
+        const plan = await readFile(join(cwd, 'adopt.tfplan'));
+        writtenGeneration(await (await this.location(change)).store.putImmutable(planKey(change), plan));
+        return artifactDigest(plan);
+      });
+      const planned = await this.state(change);
+      if (planned.version !== state.version) {
+        // The first time OpenTofu uses a backend prefix it writes an empty state object. That is not a
+        // concurrent change (nothing is bound yet): record that version, so `verify` compares against it.
+        // Any other difference means someone else changed the isolated state.
+        if (state.version !== null || planned.exactBinding) throw new StaleOwnershipPreview('The isolated state changed during planning.');
+        snapshot.stateVersion = planned.version;
+      }
+    }
+    return { preview, snapshot };
+  }
+
+  async verify(change: OwnershipChange, snapshot: OwnershipSnapshot) {
+    const [live, state] = await Promise.all([readCloudRunService(change.identity), this.state(change)]);
+    if (!live.identityVerified || live.fingerprint !== snapshot.fingerprint || state.version !== snapshot.stateVersion ||
+        state.exactBinding !== (change.action === 'release')) {
+      throw new StaleOwnershipPreview('The service or its isolated state changed. Request a new preview.');
+    }
+    if (change.action === 'adopt') await this.savedPlan(change, snapshot);
+  }
+
+  private async savedPlan(change: OwnershipChange, snapshot: OwnershipSnapshot) {
+    const artifact = await readArtifact((await this.location(change)).store, planKey(change));
+    if (!artifact || artifactDigest(artifact.bytes) !== snapshot.bundleDigest) {
+      throw new StaleOwnershipPreview('The approved saved plan is unavailable or has changed.');
+    }
+    return artifact.bytes;
+  }
+
+  async mutate(change: OwnershipChange, snapshot: OwnershipSnapshot) {
+    await this.withTofu(change, async (cwd, tofu) => {
+      await this.verify(change, snapshot);
+      if (change.action === 'adopt') {
+        await writeFile(join(cwd, 'adopt.tfplan'), await this.savedPlan(change, snapshot), { mode: 0o600 });
+        verifyAdoptionPlan(JSON.parse(await tofu(['show', '-json', 'adopt.tfplan'])), change.identity);
+        await tofu(['apply', '-input=false', '-no-color', '-lock-timeout=60s', 'adopt.tfplan']);
+      } else {
+        await tofu(['state', 'rm', '-lock-timeout=60s', adoptedServiceAddress]);
+      }
+    });
+  }
+
+  async inspect(change: OwnershipChange, snapshot: OwnershipSnapshot) {
+    const state = await this.state(change);
+    if (state.version === snapshot.stateVersion) return 'unchanged';
+    if (state.version && snapshot.stateVersion) {
+      const [lineage, serial] = state.version.split('/');
+      const [previousLineage, previousSerial] = snapshot.stateVersion.split('/');
+      if (lineage !== previousLineage || Number(serial) <= Number(previousSerial)) return 'unknown';
+    }
+    if (state.version && state.exactBinding === (change.action === 'adopt')) return 'complete';
+    return 'unknown';
+  }
+}
+
+export class FakeResourceAdoptionAdapter implements AdoptionExecutionPort {
+  readonly bindings = new Map<string, { revision: number; present: boolean }>();
+  /** Live Cloud Run labels by service name (none by default). */
+  readonly labels = new Map<string, Record<string, string>>();
+  readonly drift = new Set<string>();
+  readonly unsupported = new Set<string>();
+  readonly uncertain = new Set<string>();
+
+  async plan(change: OwnershipChange) {
+    const state = this.bindings.get(statePrefix(change));
+    if ((state?.present ?? false) !== (change.action === 'release')) throw new StaleOwnershipPreview('The isolated binding has changed.');
+    const live = describeLiveService(change.identity, {
+      name: adoptedServiceProviderId(change.identity), uid: 'fake-service', etag: 'initial',
+      ingress: 'INGRESS_TRAFFIC_ALL', labels: this.labels.get(change.identity.nativeName),
+      template: {
+        containers: [{ image: 'fake/image', resources: { limits: {
+          cpu: this.unsupported.has(change.identity.nativeName) ? '8' : '1', memory: '512Mi',
+        } }, ports: [{ containerPort: 8080 }] }],
+        scaling: { minInstanceCount: 0, maxInstanceCount: 10 },
+        maxInstanceRequestConcurrency: 80, timeout: '300s',
+      },
+    }, change.claim);
+    return { preview: previewOf(change, change.action === 'adopt' ? live : undefined), snapshot: {
+      fingerprint: 'initial', stateVersion: String(this.bindings.get(statePrefix(change))?.revision ?? 0),
+      bundleDigest: change.action === 'adopt' ? change.id : null,
+    } };
+  }
+
+  async verify(change: OwnershipChange, snapshot: OwnershipSnapshot) {
+    if (this.drift.has(change.identity.nativeName) ||
+        String(this.bindings.get(statePrefix(change))?.revision ?? 0) !== snapshot.stateVersion) {
+      throw new StaleOwnershipPreview('The service or its isolated state changed. Request a new preview.');
+    }
+  }
+
+  async mutate(change: OwnershipChange, snapshot: OwnershipSnapshot) {
+    await this.verify(change, snapshot);
+    this.bindings.set(statePrefix(change), {
+      revision: Number(snapshot.stateVersion) + 1,
+      present: change.action === 'adopt',
+    });
+    if (this.uncertain.has(change.identity.nativeName)) throw new Error('Fake interrupted mutation.');
+  }
+
+  async inspect(change: OwnershipChange, snapshot: OwnershipSnapshot) {
+    const state = this.bindings.get(statePrefix(change));
+    if (String(state?.revision ?? 0) === snapshot.stateVersion) return 'unchanged';
+    return state?.present === (change.action === 'adopt') ? 'complete' : 'unknown';
+  }
+}

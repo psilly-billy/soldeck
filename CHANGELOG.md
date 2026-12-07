@@ -1,0 +1,150 @@
+# Changelog
+
+## Unreleased: schedules from outside, checks on every pull request (round 19)
+
+### Added
+
+- Schedules made outside Soldeck. A Cloud Scheduler job that Soldeck did not create is now listed as a **Schedule** ("Existing in GCP") on the project's Map tab, under "Not in any environment", and on an environment's Resources tab when it starts one of that environment's jobs. The row shows when it runs (the cron text and time zone), whether it is enabled or paused, and what it starts. **Delete from Google Cloud** in its row menu works like for the other resources Soldeck did not create: the same warning, the typed name, a tracked operation in Activity. It is disabled only when your Google account lacks `cloudscheduler.jobs.delete`. The schedule of a job you created in Soldeck is not listed here: it stays on that job. From a schedule that calls a web address, Soldeck stores the address without its query string, user or password, and never its headers or body. Soldeck now also asks Google about `cloudscheduler.jobs.delete` when it checks what your account can do (database schema version 54).
+- The Access page asks before it gives access to a workload identity, a workforce identity or a Kubernetes service account (`principal://`, `principalSet://`, `serviceAccount:<project>.svc.id.goog[...]`). These are identities from outside Google (GitHub Actions, AWS, Azure, another identity provider), not Google accounts. Soldeck says who gets the access in plain words (one identity, a group, everyone with an attribute value, or the whole pool) and asks "Are you sure?" (`external_identity`); the answer is kept in Activity. Taking such access away is not asked. Before this round these grants went through without a question. API clients: `POST /api/cloud-targets/{id}/iam/bindings` and `/iam/members` now answer `409 confirmation_required` for these members until the request carries `confirmOverrides: ["external_identity"]`.
+- Checks on every pull request. A GitHub Actions workflow (`.github/workflows/ci.yml`) installs, typechecks, builds and runs the whole test suite on every pull request and every push to `main`, against a throw-away PostgreSQL. It needs no Google credentials and no secrets. See [CONTRIBUTING.md](CONTRIBUTING.md#continuous-integration).
+- The "Background work is paused" notice on the sign-in screen says what happens to GitHub pushes when a webhook receiver is set up: they wait in Google Cloud, for 7 days unless you set the queue up differently, and are lost after that. [docs/github-app.md](docs/github-app.md#pushes-while-you-are-signed-out) and [SECURITY.md](SECURITY.md#sign-out-and-revoke) explain it for both ways of receiving pushes.
+
+### Changed
+
+- Turning off the Cloud Scheduler API asks first when the project has schedules made outside Soldeck.
+- A sync now also reads Cloud Scheduler in every location. If the Cloud Scheduler API is off, that counts as "no schedules". If Google refuses the listing, the sync is marked as incomplete.
+- **Delete application** lists `cloudscheduler.jobs.delete` among the permissions it needs when the application has a scheduled job, and is disabled when your account lacks it. Before, Google's refusal only showed up half way through the deletion. Its list of what is deleted now names the private network Soldeck created for the environment's databases.
+- A deletion that stopped half way ("Deletion incomplete") says once why an environment stopped, instead of repeating the reason on every resource, and marks its unfinished resources "Not finished" instead of "Not deleted": some of them may already be gone from Google Cloud, and Retry deletes what is left.
+
+### Fixed
+
+- Deleting a database that has a private address (every database Soldeck creates) no longer leaves its network behind. For hours after a Cloud SQL instance is deleted, Google refuses to delete the private service connection it used ("Producer services ... are still using this connection"), so a teardown, a database removal or **Delete application** stopped half way with the network, its address range and its connection still in the project. Soldeck now removes the connection's peering from the network itself, as you (`compute.networks.removePeering`), right after the database is deleted, and then deletes the rest. Found and proven against real Google Cloud.
+- The first change in a newly chosen project no longer hangs. Recording the project's records bucket waited for the change that needed it, which waited for the recording. The bucket is now used at once and recorded when the change lets go.
+- **Delete from Google Cloud** on the project's Map tab ("Not in any environment") opens its dialog. It did nothing there before; it worked only on an environment's Resources tab and on detail pages.
+- The delete dialog for a resource Soldeck did not create keeps the typed name and the progress of the deletion while the page refreshes behind it. Before, a refresh could empty the name, and a finished deletion could show "External Resource not found." instead of "Deleted".
+- Dialogs keep the keyboard focus when the button that was pressed goes away (Delete, Retry, Cancel what remains). A long message from Google no longer makes the delete-application dialog scroll sideways.
+- "1 day" instead of "1 days" for a final backup kept for one day. "Google Cloud refused this change:" is no longer said twice in front of Google's reason.
+
+## Unreleased: Google sign-in is the only way in (round 18)
+
+### Removed
+
+- The operator token and Google OIDC sign-in modes. Soldeck has one way in: **Sign in with Google**, on the computer it runs on. It refuses requests that do not come from that computer, and no setting changes this. See [docs/signing-in.md](docs/signing-in.md).
+- The project allowlist (`SOLDECK_ORG_ALLOWED_PROJECTS`). You can connect exactly the projects your Google account can see.
+- Settings, all ignored now: `SOLDECK_AUTH_MODE`, `SOLDECK_OPERATOR_TOKENS`, `SOLDECK_SESSION_SECRET`, `SOLDECK_OIDC_GOOGLE_CLIENT_ID`, `SOLDECK_OIDC_GOOGLE_CLIENT_SECRET`, `SOLDECK_OIDC_IDENTITIES`, `SOLDECK_PUBLIC_ORIGIN`, `SOLDECK_ORGANIZATION_ID`, `SOLDECK_WEBHOOK_ORGANIZATION_ID`, `SOLDECK_ORG_ALLOWED_PROJECTS`, `SOLDECK_WORKER_HEARTBEAT_FILE`.
+- The VM guide and the server packaging that depended on those modes: `docs/production-deployment.md`, `docs/operator-auth.md`, `docker-compose.prod.yml`, `Dockerfile.web`, `Dockerfile.worker`, `.env.prod.example`, `scripts/migrate.ts`. Run Soldeck on your own computer with `pnpm start`. `docker-compose.yml` (the local database) stays.
+- `GET /api/auth/options`, the `/api/auth/oidc/*` routes, and the `mode`, `authMethod` and `organizationId` fields of `GET /api/auth/session`. An `Authorization` header is ignored.
+- The `jose` dependency.
+- `POST /api/buckets/external/{id}/delete`. Delete a bucket Soldeck did not create with `POST /api/external-resources/{id}/delete`, which asks every warning in one confirmation.
+
+### Added
+
+- Delete what Soldeck did not create. A Cloud Run service or job, a database, a secret or a bucket that Soldeck only found in the project ("Existing in GCP") now has **Delete from Google Cloud** in its row menu and on its page. Soldeck warns that it did not create the resource, lists anything else that could go wrong (part of Soldeck, in use, a Protected Environment, managed by another Soldeck install), and asks for the typed name. A database also asks what happens to the data (keep a final backup for 30 days by default), and a bucket with objects needs "also delete the objects" ticked. Soldeck then deletes it through the Google API as your account and records it in Activity. The control is turned off only when your account lacks the Google delete permission. Google's deletion protection is shown, never switched off. `POST /api/external-resources/{id}/delete` (database schema migration 052).
+- Delete an application with everything in it. The project's Danger zone has **Delete application**. Soldeck first shows exactly what will be deleted, grouped by environment and type, and what is not (the connected project, the shared records bucket, the image repository, enabled APIs, the GitHub connection, other applications). It asks once for the typed application name, what happens to database data (keep a final backup for 30 days by default) and whether the objects in its buckets go too. It then deletes the resources in Google Cloud as your account, shows progress per resource, and removes the application from Soldeck. If something cannot be deleted, the application stays, marked **Deletion incomplete**, with Retry and Cancel. Resources that were added from Google Cloud are deleted from Google Cloud too: the dialog lists them and says so, and a bare request is asked first (`not_created_by_soldeck`). If Google refuses one, it stays, with Google's reason, and Retry tries it again. An application with nothing in Google Cloud deletes after a simple confirmation. `GET` and `POST /api/applications/{id}/deletion`, `POST .../deletion/retry`, `POST .../deletion/cancel`, `GET /api/application-deletions/{id}` (database schema migration 053).
+
+### Changed
+
+- Traffic and domain changes on a service Soldeck did not create no longer need a switch turned on first. Soldeck asks "Are you sure?" (`not_created_by_soldeck`) and makes the change when you continue; the answer is kept with the operation. The switch on the service's Overview is now **Change without asking**: turn it on and Soldeck stops asking for that service. A domain change on a service that is part of more than one protected environment asks once (`protected_environment`) instead of being refused.
+- After deleting a service, job, database, secret or bucket that Soldeck did not create from its own page, Soldeck goes back to the Resources tab.
+
+### Fixed
+
+- **Remove it for me** (the old `soldeck-operator` account) now also removes the account's access on the shared records bucket of older installs (`SOLDECK_STATE_BUCKET`), and removes what Google leaves behind after the account is deleted (`deleted:serviceAccount:...` entries) from the project and from every records bucket. The note stays until those are gone, also when the account itself no longer exists.
+
+## Unreleased: your own Google login (round 17)
+
+Soldeck uses your own Google login and nothing more. It acts as the Google account you sign in with, and can do exactly what that account can do in Google Cloud.
+
+### Changed
+
+- The first screen is **Sign in with Google**. Soldeck starts gcloud's browser sign-in for you (`gcloud auth application-default login`), or continues as the account gcloud is already signed in as. Sign out, switch account, and sign out and revoke are in the account menu.
+- After sign-in, Soldeck lists your organisations, folders and every project your account can see, with what the account can do in each (full control, partial, read-only). Choosing a project to manage changes nothing in Google Cloud, and read-only projects can be chosen too.
+- Every call to Google Cloud, from the web app, the worker and OpenTofu, is made as your account. Cloud Audit Logs and Activity show your account.
+- Google Cloud IAM is the only permission system. A control is turned off only when your account lacks the Google permission, with the reason "Your Google account doesn't have `<permission>` in `<project>`." When Google refuses an action, its reason is shown in plain words.
+- Safety checks are now confirmations you can override. Actions that used to be refused (deleting or emptying Soldeck's records bucket or another Soldeck resource, changes in a Protected Environment, turning off an API that something uses, deleting something still in use, granting Owner or Editor, changing your own access, deleting a database without a final backup, working on environments from a copied database) now ask "Are you sure?", list what could go wrong, and go ahead when you confirm. The confirmation is recorded. Typed-name confirmations stay. State locks and one-change-at-a-time stay hard refusals.
+- An environment from a copy of another install's database (or one another install was seen working on) asks "Are you sure?" before every change instead of refusing it. Your answer is kept with the change, teardown, deployment or operation it started (database schema version 51), so the worker does not refuse it later. Two installs still never run OpenTofu on one environment's state at the same moment.
+- Deleting a service, a secret or a job, and tearing down an environment, now need an explicit confirmation on the server too (`confirmOverrides: ["permanent_delete"]`; the delete dialogs send it). A bare API request is asked "Are you sure?" and deletes nothing. Buckets and databases keep their typed-name confirmation.
+- The Billing capability is read from the project's cost permission (`billing.resourceCosts.get`), so a project you can merely see no longer shows Billing as available.
+- Deleting an environment that still has resources asks first instead of being blocked; the resources keep running in Google Cloud. Naming a service or a Blueprint's service like Soldeck's GitHub webhook receiver asks first instead of being refused.
+- The Access page is a front-end to Google Cloud IAM with no restrictions of its own. Owner and Editor can be granted (with a warning).
+- Connecting a project is read-only. Soldeck's private records bucket is created, as you, the first time a change in the project needs it, and the operation's log says so. APIs a deploy turns on are named in the operation's log.
+- `pnpm setup:local` writes no settings for your identity. `pnpm doctor` reports the signed-in Google account, and `pnpm doctor --project <id>` what it can do there.
+- On a VM, Soldeck acts as the VM's own Google identity (its attached service account, or a mounted credential file). Operator tokens and Google sign-in remain only as a door in front of the page, with no roles. (The VM guide and both sign-in modes were removed in round 18.)
+
+### Removed
+
+- The `soldeck-operator` service account model: no impersonation, no Token Creator grant, no service account or role grants when you connect a project, no setup command, no "Set this up for me".
+- Soldeck's own roles (viewer, operator, admin) and every role check. The `role` field in `SOLDECK_OPERATOR_TOKENS` and `SOLDECK_OIDC_IDENTITIES` is accepted and ignored.
+- "Grant missing roles", "Grant storage access" and the other capability grants for Soldeck's own account.
+- Settings: `SOLDECK_PRINCIPAL_EMAIL` and `SOLDECK_RUNTIME_TOKEN`.
+- The `gcloud auth print-access-token` fallback. Soldeck reads Application Default Credentials only.
+
+### Upgrade notes
+
+- Sign in with Google once after upgrading. Your connected projects keep working and switch to your identity automatically.
+- If your account relied on the operator account's roles, ask for those roles on your own account. On a VM, grant the VM's service account the project roles it needs.
+- Existing `soldeck-operator` service accounts and their role bindings are left in place and never removed automatically. Each project that still has one shows a note with **Remove it for me** and the gcloud commands. See [upgrading from the service-account model](docs/upgrading.md#upgrading-from-the-service-account-model).
+- Delete `SOLDECK_PRINCIPAL_EMAIL` and `SOLDECK_RUNTIME_TOKEN` from `.env`; they are ignored.
+
+## 0.1.0 (unreleased)
+
+The first release. This summarises what changed during development rounds 3 to 16.
+
+### Getting started
+
+- One-command local setup: `pnpm setup:local` checks your tools and prints the fix for anything missing, creates `.env`, and starts PostgreSQL in Docker. `pnpm start` runs the web app and the worker in one terminal and stops both cleanly with Ctrl-C (Windows and Linux). `pnpm doctor` re-checks everything without changing anything.
+- One `.env` file for every setting, with configurable database and web ports, so you can run a second copy side by side.
+- The Connect dialog lists exactly what connecting changes in your project before you click. Soldeck can set the project up for you with your gcloud login (adding only what is missing, never removing anything), or give you the command to run yourself.
+- Reconnecting a disconnected project works in place and resumes scheduled syncs.
+- An upgrade guide: [docs/upgrading.md](docs/upgrading.md).
+
+### Deploying and changing resources
+
+- One Deploy flow: pick a new or existing Service, deploy and send it traffic, or deploy without traffic and promote later. Each step is numbered with a plain summary.
+- Services, Jobs and Buckets can be edited in place. Soldeck shows a preview of the change and applies it; it never recreates a bucket.
+- Services can be made Public (admin only, with explicit confirmation). The default is Authenticated, also for blueprints.
+- In Protected environments, deploys roll out without traffic and promotion is always a separate, confirmed traffic change. The server enforces this.
+- Services Soldeck creates use request-based CPU.
+- Applies no longer touch stopped databases, so a change elsewhere in the environment does not fail because a database is stopped.
+- Short Google Cloud errors (rate limits, temporary Scheduler errors) are retried automatically.
+
+### Databases
+
+- Delete on-demand Cloud SQL backups (role-gated, with typed confirmation).
+- Deleting a database is guarded: you choose whether Soldeck keeps a final backup that outlives the database (and for how long), and you type the database name to confirm. The server refuses a delete without both.
+- Starting a stopped database asks for confirmation, because billing resumes. Backing up asks for confirmation and is disabled while the database is stopped.
+- The backup list matches what Cloud SQL really has.
+
+### Seeing what is going on
+
+- The workspace is split into an environment level (Overview, Resources, Deployments, Activity, Environment settings) and a project level (Map, Cost & Billing, Access & setup, APIs, Project settings). Old links redirect.
+- One status vocabulary across every screen, including "Live", "Staged · not serving", "Superseded", "Removed", "Rolled back" and "Needs value".
+- One inspector for operations, deployments and Activity entries, with the cause, the next step, and the technical details folded away. Browser Back closes it.
+- Operations and deployments record who or what started them (a person, a GitHub branch update, or Soldeck itself), and Activity shows it.
+- Changes made outside Soldeck are listed for review. Changes Soldeck made itself are recognised and resolved automatically.
+- When a change stops part-way, a plain-language recovery panel explains what broke, by resource name, and what you can do.
+- Error and status messages use plain language, including messages recorded by earlier versions.
+- Pages have titles, the header shows how many things are running, and the layout adapts to phone screens.
+
+### Access and roles
+
+- Access & setup shows people first, with Viewer, Developer and Admin presets (never Owner or Editor). Raw role bindings are under Advanced.
+- One-click "Grant missing roles" for Soldeck's own service account, admin only, with a live permission check.
+- Controls your role cannot use are shown disabled with the reason instead of being hidden.
+- The Viewer and Developer roles were reviewed across the UI and the server, so what each role can do matches everywhere.
+
+### Safety
+
+- Soldeck's own resources (its records bucket, GitHub source bucket, image repository, service accounts and webhook service) are listed as "Soldeck system" and cannot be deleted, emptied, adopted or revoked from Soldeck.
+- Soldeck keeps its records in a private, versioned bucket inside each connected project. Projects on the older shared bucket can move with "Move records to this project" (each file is copied and checked; the originals are kept).
+- APIs that Soldeck or your resources need cannot be disabled from Soldeck.
+- Two Soldeck installs can share a project safely: each changes only what it made, and shows the other's resources read-only.
+- Each install has its own id. A copied or restored database is detected, and its environments are locked until an admin confirms that this install replaces the original (one click in the UI, or `pnpm doctor --take-over`). A copied environment can also be forgotten without changing anything in GCP.
+- An admin can claim an orphaned Cloud Run service left by an install that is gone for good ("This is mine"). Soldeck first checks that no other install still manages it.
+- Tearing down an environment also removes the images, source archives and records Soldeck made for it, and lists anything it could not remove.
+- Database guard refusals return a clear message instead of a server error.
+
+### Project files
+
+- Added [LICENSE](LICENSE) (Apache 2.0), [SECURITY.md](SECURITY.md) (what Soldeck can access, what it stores, how to revoke it), and [CONTRIBUTING.md](CONTRIBUTING.md).
+- Tests always use their own throw-away databases and can never touch your dev database.

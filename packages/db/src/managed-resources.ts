@@ -1,0 +1,1343 @@
+import { hasPhysicalCollision, isWebhookServiceName, physicalJobLockKey, webhookServiceNameWarning } from './physical-ownership';
+import { createHash } from 'node:crypto';
+import {
+  BlueprintError, blueprintHasPublicService, expandBlueprint, getBlueprintDefinition, parseBlueprintLaunchRequest, parseBlueprintPreviewRequest,
+  type BlueprintLaunchResponse, type BlueprintPreviewResponse,
+} from '../../core/src/blueprints';
+import { checkBlueprintResources, isBlueprintMember, lockBlueprintResources } from './blueprints';
+import { classifySystemResource, systemResourceWarning } from '../../core/src/system-resources';
+import { requireOverrides, splitConfirmOverrides, type OverridableWarning } from '../../core/src/overrides';
+import { bucketLockKey, hasActiveBucketOperationForEnvironment, hasActiveBucketOperation } from './buckets';
+import { systemResourceConfig } from './state-location';
+import { activeOwnershipStatuses, assertOwnershipEnvironmentAvailable } from './ownership-reservations';
+import {
+  assertEnvironmentNotInConflict, getInstallIdentity, recordInstallConflict, unconfirmedInstallConflict,
+} from './install-identity';
+import { isInstallConflictError } from '../../core/src/install-identity';
+import { resolveExternalDatabaseIdentities } from './external-database-bindings';
+import { isDeepStrictEqual } from 'node:util';
+import { hasActiveServiceTrafficOperation, queueProvisionedGitHubDeployment, reconcileOrphanedRollbacks } from './deployments';
+import { AuthorizationError, type ActorContext } from '../../core/src/actor';
+import { DeploymentConflict, DeploymentNotFound, InvalidDeploymentConfig, isGitHubId, parseCommitSha, parseDeploymentSource, type DeploymentSourceConfig } from '../../core/src/deployments';
+import type { Pool, PoolClient } from 'pg';
+import type { PgBoss } from 'pg-boss';
+import { isUuid, type Environment } from '../../core/src/applications';
+import { databaseNameMatchesSql } from './database-targets';
+import { ADMIN_RECOVERY_CODES } from '../../core/src/database-admin';
+import type { DatabaseSpec } from '../../core/src/managed-extras';
+import {
+  DatabaseDeleteRequestError, parseStoredDeletionChoice, type CloudSqlInstanceDeletion,
+  type DatabaseDeletionBackup, type DatabaseDeletionChoice,
+} from '../../core/src/database-deletion';
+import { gcpConsoleUrl } from '../../core/src/external-resources';
+import {
+  ConfirmationRequiredError, EnvironmentLockedError, InvalidConfirmationError, InvalidManagedResource,
+  StructuralApplyOutcomeUnknownError, StructuralApplyReconciliationError, StructuralRecoveryConflictError,
+  ManagedResourceNotFound, parseServiceSpec, authorizePublicAccess, exposureServiceFields, serviceExposure,
+  DEFAULT_SERVICE_EXPOSURE, type ServiceExposure,
+  type ManagedResource, type OpenTofuEnvironment, type OpenTofuExecutionPort, type OpenTofuPlan,
+  type ManagedResourceType, type PlannedResource, type StructuralChange, type StructuralRecoveryAccepted,
+  type StructuralRecoveryCommand, type StructuralRecoveryRequest, type StructuralRecoveryResult,
+} from '../../core/src/managed-resources';
+
+export const STRUCTURAL_CHANGE_QUEUE = 'structural-change';
+
+type StructuralJob = { organizationId: string; changeId: string } & (
+  | { phase: 'plan' | 'apply' }
+  | { phase: 'reconcile'; recovery: StructuralRecoveryCommand }
+);
+
+interface ChangeRow extends StructuralChange {
+  planRef: string | null;
+  confirmationToken: string | null;
+  heldForAdminMutationId?: string | null;
+  recoveryPlanRef?: string | null;
+  hasGitHubDeploy?: boolean;
+}
+
+interface TargetEnvironment extends Environment {
+  projectId: string;
+  region: string;
+  disconnected: boolean;
+}
+
+const resourceColumns = `id, organization_id AS "organizationId", environment_id AS "environmentId",
+  resource_type AS "resourceType", name, compute_driver AS "computeDriver", spec, status,
+  console_url AS "consoleUrl", created_at::text AS "createdAt", updated_at::text AS "updatedAt"`;
+type StoredResource = ManagedResource & { appliedSpec: ManagedResource['spec'] | null };
+
+const changeColumns = `id, organization_id AS "organizationId", environment_id AS "environmentId",
+  resource_id AS "resourceId", action, status, diff_summary AS "diffSummary", plan_output AS "planOutput",
+  confirmed_at::text AS "confirmedAt", error_message AS "errorMessage",
+  recovery_reason AS "recoveryReason",
+  held_for_admin_mutation_id IS NOT NULL AS "heldForDatabaseCutover",
+  created_at::text AS "createdAt", completed_at::text AS "completedAt"`;
+const activeStatuses = "('planning', 'awaiting_confirmation', 'applying', 'recovery_required')";
+
+async function transaction<T>(pool: Pool, run: (client: PoolClient) => Promise<T>) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await run(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    if ((error as { constraint?: string }).constraint === 'structural_change_active_environment') {
+      throw new EnvironmentLockedError('This Environment already has an active structural change.');
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function findEnvironment(db: Pool | PoolClient, organizationId: string, id: string, lock: '' | 'FOR UPDATE OF e' | 'FOR SHARE OF e, ct' | 'FOR UPDATE OF e FOR SHARE OF ct' = '') {
+  if (!isUuid(id)) throw new ManagedResourceNotFound('Environment not found.');
+  const { rows: [environment] } = await db.query<TargetEnvironment>(`SELECT e.id, e.name,
+    e.organization_id AS "organizationId", e.application_id AS "applicationId",
+    e.cloud_target_id AS "cloudTargetId", e.protection_tier AS "protectionTier",
+    ct.project_id AS "projectId", ct.default_region AS region, ct.disconnected_at IS NOT NULL AS disconnected
+    FROM environments e JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
+    WHERE e.organization_id = $1 AND e.id = $2 ${lock}`, [organizationId, id]);
+  if (!environment) throw new ManagedResourceNotFound('Environment not found.');
+  return environment;
+}
+
+async function findChange(db: Pool | PoolClient, organizationId: string, changeId: string, lock = '') {
+  if (!isUuid(changeId)) throw new ManagedResourceNotFound('Structural change not found.');
+  const { rows: [change] } = await db.query<StructuralChange>(`SELECT ${changeColumns}
+    FROM structural_changes WHERE organization_id = $1 AND id = $2 ${lock}`, [organizationId, changeId]);
+  if (!change) throw new ManagedResourceNotFound('Structural change not found.');
+  return change;
+}
+
+/** The warnings the user accepted for this structural change (migration 051). */
+async function changeConfirmedOverrides(db: Pool | PoolClient, organizationId: string, changeId: string): Promise<string[]> {
+  const { rows: [row] } = await db.query<{ confirmedOverrides: string[] }>(`SELECT confirmed_overrides AS "confirmedOverrides"
+    FROM structural_changes WHERE organization_id = $1 AND id = $2`, [organizationId, changeId]);
+  return row?.confirmedOverrides ?? [];
+}
+
+async function assertUnlocked(
+  db: Pool | PoolClient,
+  organizationId: string,
+  environmentId: string,
+  bypassAdminMutationId: string | undefined,
+  reconcileRollbacks: boolean,
+  /** The request's accepted warnings; `null` skips the copied-database warning (a preview). */
+  confirmed: ReadonlySet<string> | null,
+) {
+  await assertOwnershipEnvironmentAvailable(db, organizationId, environmentId, confirmed);
+  const databaseOperations = await db.query(`SELECT 1 FROM operations WHERE organization_id=$1
+    AND status IN ('awaiting_confirmation','queued','running') AND left(operation_type, 3) = 'db_'
+    AND (environment_id=$2 OR parameters->>'sourceEnvironmentId'=$2::text) LIMIT 1`, [organizationId, environmentId]);
+  const adminReservations = await db.query(`SELECT 1 FROM database_admin_mutations dam
+    WHERE dam.reservation_released_at IS NULL
+      AND ($3::uuid IS NULL OR dam.id <> $3::uuid)
+      AND (
+      (dam.organization_id = $1 AND dam.environment_id = $2)
+      OR EXISTS (
+        SELECT 1 FROM managed_resources mr
+        JOIN environments e ON (e.organization_id,e.id) = (mr.organization_id,mr.environment_id)
+        JOIN cloud_targets ct ON (ct.organization_id,ct.id) = (e.organization_id,e.cloud_target_id)
+        WHERE mr.organization_id = $1 AND mr.environment_id = $2 AND mr.resource_type = 'database'
+          AND ct.project_id = dam.project_id AND mr.name = dam.instance_name
+      )
+    ) LIMIT 1`, [organizationId, environmentId, bypassAdminMutationId ?? null]);
+  if (adminReservations.rowCount) throw new EnvironmentLockedError('This Environment has an active database administration mutation.');
+  if (databaseOperations.rowCount) throw new EnvironmentLockedError('This Environment has an active database operation.');
+  if (await hasActiveServiceTrafficOperation(db, organizationId, environmentId)) {
+    throw new EnvironmentLockedError('This Environment has an active Service traffic Operation.');
+  }
+  if (await hasActiveBucketOperationForEnvironment(db, organizationId, environmentId)) {
+    throw new EnvironmentLockedError('This project has an active bucket deletion.');
+  }
+  const active = await db.query(`SELECT 1 FROM structural_changes WHERE organization_id = $1
+    AND environment_id = $2 AND status IN ${activeStatuses}`, [organizationId, environmentId]);
+  if (active.rowCount) throw new EnvironmentLockedError('This Environment already has an active structural change.');
+  const activeTeardown = await db.query(
+    `SELECT 1 FROM environment_teardowns WHERE organization_id = $1 AND environment_id = $2
+     AND status IN ('planning', 'awaiting_confirmation', 'destroying', 'auditing', 'recovery_required')`,
+    [organizationId, environmentId],
+  );
+  if (activeTeardown.rowCount) {
+    throw new EnvironmentLockedError('This Environment has an active teardown Operation.');
+  }
+  if (reconcileRollbacks) await reconcileOrphanedRollbacks(db, organizationId, environmentId);
+  const activeDeployment = await db.query(
+    `SELECT 1 FROM deployments WHERE organization_id = $1 AND environment_id = $2
+     AND status IN ('queued', 'building', 'migrating', 'rolling_out') LIMIT 1`,
+    [organizationId, environmentId],
+  );
+  if (activeDeployment.rowCount) {
+    throw new EnvironmentLockedError('This Environment has an active deployment.');
+  }
+}
+
+type AuditAction = 'structural_plan_requested' | 'structural_change_confirmed' | 'structural_change_applied' |
+  'structural_change_failed' | 'structural_change_recovery_requested' | 'structural_change_reconciled' | 'blueprint_launch';
+
+async function appendAudit(client: PoolClient, environment: TargetEnvironment, change: StructuralChange,
+  actor: string, action: AuditAction, outcome: string, details: object) {
+  await client.query(`INSERT INTO audit_log (organization_id, application_id, environment_id, cloud_target_id,
+    actor, action, outcome, details) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+  [environment.organizationId, environment.applicationId, environment.id, environment.cloudTargetId,
+    actor, action, outcome, { changeId: change.id, resourceId: change.resourceId, ...details }]);
+}
+
+export async function ensureStructuralQueue(boss: PgBoss) {
+  await boss.createQueue(STRUCTURAL_CHANGE_QUEUE, { expireInSeconds: 3600 });
+}
+
+async function enqueue(client: PoolClient, boss: PgBoss, change: StructuralChange,
+  job: 'plan' | 'apply' | StructuralRecoveryCommand) {
+  const keys = { organizationId: change.organizationId, changeId: change.id };
+  const payload: StructuralJob = typeof job === 'string' ? { ...keys, phase: job } :
+    { ...keys, phase: 'reconcile', recovery: job };
+  const id = await boss.send(STRUCTURAL_CHANGE_QUEUE, payload, {
+    db: { executeSql: (sql, values) => client.query(sql, values) },
+  });
+  if (!id) throw new Error('Structural change could not be queued.');
+}
+
+const activeJobStates = new Set(['created', 'retry', 'active']);
+const terminalFailedStates = new Set(['failed', 'cancelled', 'expired']);
+
+async function reconcileStuckChanges(pool: Pool, organizationId: string, environmentId: string) {
+  const { rows: active } = await pool.query<StructuralChange & { stale: boolean }>(
+    `SELECT ${changeColumns}, greatest(created_at, confirmed_at) < clock_timestamp() - interval '5 minutes' AS stale FROM structural_changes
+     WHERE organization_id = $1 AND environment_id = $2 AND status IN ('planning', 'applying')`,
+    [organizationId, environmentId],
+  );
+  for (const change of active) {
+    const { rows: [job] } = await pool.query<{ state: string }>(
+      `SELECT state FROM pgboss.job WHERE name = $1 AND data->>'changeId' = $2 ORDER BY (state IN ('created', 'retry', 'active')) DESC, created_on DESC LIMIT 1`,
+      [STRUCTURAL_CHANGE_QUEUE, change.id],
+    );
+    if (job && activeJobStates.has(job.state)) continue;
+    if (!change.stale && !(job && terminalFailedStates.has(job.state))) continue;
+    if (change.status === 'applying') {
+      // Never unlock an environment after a terminated apply job without durable outcome verification.
+      const errorMessage = 'Structural apply job terminated without a verified completion receipt; environment remains locked for inspected recovery.';
+      const recoveryReason = 'apply_job_terminated_without_receipt';
+      await transaction(pool, async client => {
+        const environment = await findEnvironment(client, organizationId, environmentId);
+        const { rows: [recovered] } = await client.query<StructuralChange>(
+          `UPDATE structural_changes
+           SET status = 'recovery_required',
+               error_message = $3,
+               recovery_reason = $4,
+               recovery_plan_ref = COALESCE(recovery_plan_ref, plan_ref),
+               completed_at = NULL
+           WHERE organization_id = $1 AND id = $2 AND status = 'applying'
+             AND NOT EXISTS (SELECT 1 FROM pgboss.job WHERE name = $5
+               AND data->>'changeId' = $2::text AND state IN ('created', 'retry', 'active'))
+           RETURNING ${changeColumns}`,
+          [organizationId, change.id, errorMessage, recoveryReason, STRUCTURAL_CHANGE_QUEUE],
+        );
+        if (!recovered) return;
+        await client.query(`UPDATE database_admin_mutations SET reconcile_after=clock_timestamp()
+          WHERE organization_id=$1 AND (rollout_change_id=$2 OR cutover_plan_change_id=$2)`,
+        [organizationId, change.id]);
+        await appendAudit(client, environment, recovered, 'structural worker', 'structural_change_failed', 'recovery_required', {
+          errorMessage,
+          recoveryReason,
+        });
+      });
+      continue;
+    }
+    const errorMessage = 'Structural change job failed after retries.';
+    await transaction(pool, async client => {
+      const environment = await findEnvironment(client, organizationId, environmentId);
+      const { rows: [failed] } = await client.query<StructuralChange>(
+        `UPDATE structural_changes SET status = 'failed', error_message = $3, completed_at = clock_timestamp()
+         WHERE organization_id = $1 AND id = $2 AND status = 'planning'
+           AND NOT EXISTS (SELECT 1 FROM pgboss.job WHERE name = $4
+             AND data->>'changeId' = $2::text AND state IN ('created', 'retry', 'active'))
+         RETURNING ${changeColumns}`,
+        [organizationId, change.id, errorMessage, STRUCTURAL_CHANGE_QUEUE],
+      );
+      if (!failed) return;
+      if (failed.resourceId) {
+        await client.query(
+          `UPDATE managed_resources SET status = 'failed', updated_at = clock_timestamp()
+           WHERE organization_id = $1 AND environment_id = $2 AND (id = $3 OR ${isBlueprintMember('$4')})`,
+          [organizationId, environmentId, failed.resourceId, failed.id],
+        );
+      }
+      await appendAudit(client, environment, failed, 'structural worker', 'structural_change_failed', 'failed', {
+        errorMessage,
+      });
+    });
+  }
+}
+
+export interface UpsertResourceOptions {
+  /** Only a linked database-admin cutover rollout may bypass its own admin reservation. */
+  bypassAdminMutationId?: string;
+  /** Hold the planned structural change before apply until explicitly released by cutover approval. */
+  holdAfterPlan?: boolean;
+  /** Marks a linked post-SQL retry rollout as already approved with the database password switch-over. */
+  preApprovedBy?: string;
+  /** Extra details recorded on the `structural_plan_requested` audit entry (for example a database backup choice). */
+  auditDetails?: object;
+  /** Accepted "Are you sure?" warnings of the request (packages/core/src/overrides.ts). */
+  confirmOverrides?: ReadonlySet<string>;
+}
+
+function parseRecoveryRequest(input: unknown): StructuralRecoveryRequest {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new InvalidManagedResource('Send a JSON object for structural recovery.');
+  }
+  const body = input as Record<string, unknown>;
+  const { action, confirmationText } = body;
+  if (action !== 'abandon_for_replan' && action !== 'reverify_and_resume') {
+    throw new InvalidManagedResource('Choose a structural recovery action.');
+  }
+  const keys = ['action', 'confirmationText'];
+  if (action === 'abandon_for_replan') {
+    keys.push('evidenceRef', 'explanation', 'backendLockConfirmedFree', 'acceptsReplanResponsibility');
+  }
+  if (Object.keys(body).some(key => !keys.includes(key))) {
+    throw new InvalidManagedResource('The recovery request contains an unknown field.');
+  }
+  if (confirmationText !== undefined && typeof confirmationText !== 'string') {
+    throw new InvalidConfirmationError('The Environment confirmation must be text.');
+  }
+  if (action === 'reverify_and_resume') return { action, confirmationText };
+
+  const { evidenceRef, explanation, backendLockConfirmedFree, acceptsReplanResponsibility } = body;
+  if (typeof evidenceRef !== 'string' || !evidenceRef.trim() || evidenceRef.length > 256) {
+    throw new InvalidManagedResource('Say what you checked, in 1 to 256 characters.');
+  }
+  if (typeof explanation !== 'string' || explanation.trim().length < 10 || explanation.length > 1000) {
+    throw new InvalidManagedResource('Say why you are discarding the change, in 10 to 1000 characters.');
+  }
+  if (backendLockConfirmedFree !== true || acceptsReplanResponsibility !== true) {
+    throw new InvalidManagedResource('Confirm that no other run is changing this environment and that you will make a new change if one is still needed.');
+  }
+  return { action, confirmationText, evidenceRef, explanation, backendLockConfirmedFree, acceptsReplanResponsibility };
+}
+
+function recoveryAuditDetails({ request }: StructuralRecoveryCommand) {
+  return request.action === 'abandon_for_replan'
+    ? { recoveryAction: request.action, evidenceRef: request.evidenceRef, explanation: request.explanation }
+    : { recoveryAction: request.action };
+}
+
+export function managedResources(pool: Pool, boss: PgBoss, scope: string | ActorContext) {
+  const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
+  const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
+  async function withUnlockedEnvironment<T>(environmentId: string,
+    run: (client: PoolClient, environment: TargetEnvironment) => Promise<T>,
+    bypassAdminMutationId: string | undefined, confirmed: ReadonlySet<string> = new Set()) {
+    // Reject an in-flight change before waiting for the Environment row lock.
+    await findEnvironment(pool, organizationId, environmentId);
+    await reconcileStuckChanges(pool, organizationId, environmentId);
+    await assertUnlocked(pool, organizationId, environmentId, bypassAdminMutationId, true, confirmed);
+    return transaction(pool, async client => {
+      const environment = await findEnvironment(client, organizationId, environmentId, 'FOR UPDATE OF e');
+      // Inside the transaction that inserts the change, so an accepted copied-database warning is recorded on it.
+      await assertUnlocked(client, organizationId, environmentId, bypassAdminMutationId, true, confirmed);
+      return run(client, environment);
+    });
+  }
+
+  async function insertChange(client: PoolClient, environment: TargetEnvironment,
+    resource: ManagedResource, action: StructuralChange['action'],
+    heldForAdminMutationId?: string, preApprovedBy?: string) {
+    const { rows: [change] } = await client.query<StructuralChange>(`INSERT INTO structural_changes
+        (organization_id, environment_id, resource_id, action, status, held_for_admin_mutation_id, confirmed_at)
+        VALUES ($1, $2, $3, $4, 'planning', $5, CASE WHEN $6::text IS NOT NULL THEN clock_timestamp() ELSE NULL END)
+        RETURNING ${changeColumns}`, [organizationId, environment.id, resource.id, action, heldForAdminMutationId ?? null, preApprovedBy ?? null]);
+    return change;
+  }
+
+  async function queueChange(client: PoolClient, environment: TargetEnvironment,
+    resource: ManagedResource, action: StructuralChange['action'],
+    heldForAdminMutationId?: string, preApprovedBy?: string, auditDetails?: object) {
+    const change = await insertChange(client, environment, resource, action, heldForAdminMutationId, preApprovedBy);
+    if (action === 'plan_apply' && resource.resourceType === 'service') {
+      // A replan of a failed import still owns the pinned first deployment.
+      await client.query(`UPDATE structural_changes current SET github_deploy = previous.github_deploy - 'requestId'
+        FROM (SELECT github_deploy, status, action FROM structural_changes
+          WHERE organization_id = $1 AND resource_id = $2 AND id <> $3 ORDER BY created_at DESC, id DESC LIMIT 1) previous
+        WHERE current.organization_id = $1 AND current.id = $3 AND previous.status = 'failed'
+          AND previous.action = 'plan_apply' AND previous.github_deploy IS NOT NULL
+          AND NOT (previous.github_deploy ? 'firstDeploymentId')`, [organizationId, resource.id, change.id]);
+    }
+    await enqueue(client, boss, change, 'plan');
+    await appendAudit(client, environment, change, actorName, 'structural_plan_requested', 'queued',
+      action === 'destroy' ? { action, ...auditDetails } : {
+        spec: resource.spec,
+        ...auditDetails,
+        ...(heldForAdminMutationId ? { heldForAdminMutationId } : {}),
+        ...(preApprovedBy ? { preApprovedBy } : {}),
+      });
+    return { resource, change };
+  }
+
+  function assertConnected(environment: TargetEnvironment) {
+    if (environment.disconnected) throw new InvalidManagedResource('Connect the project before changing Managed Resources.');
+  }
+
+  function requestChange(environmentId: string, action: StructuralChange['action'],
+    prepare: (client: PoolClient, environment: TargetEnvironment) => Promise<ManagedResource>,
+    onQueued?: (client: PoolClient, change: StructuralChange) => Promise<void>,
+    options?: UpsertResourceOptions) {
+    return withUnlockedEnvironment(environmentId, async (client, environment) => {
+      assertConnected(environment);
+      const heldForMutation = options?.holdAfterPlan ? options.bypassAdminMutationId : undefined;
+      const result = await queueChange(
+        client,
+        environment,
+        await prepare(client, environment),
+        action,
+        heldForMutation,
+        options?.holdAfterPlan ? undefined : options?.preApprovedBy,
+        options?.auditDetails,
+      );
+      await onQueued?.(client, result.change);
+      return result;
+    }, options?.bypassAdminMutationId, options?.confirmOverrides);
+  }
+
+  function permanentDeleteWarning(resource: Pick<ManagedResource, 'resourceType' | 'name'>): OverridableWarning {
+    const kind = resource.resourceType === 'secret' ? 'secret' : resource.resourceType === 'job' ? 'job' : resource.resourceType;
+    return {
+      code: 'permanent_delete',
+      message: resource.resourceType === 'secret'
+        ? `This deletes the secret ${resource.name} and every version of it from Google Cloud. It cannot be undone.`
+        : `This deletes the ${kind} ${resource.name} from Google Cloud. It cannot be undone.`,
+    };
+  }
+
+  async function findRemovableResource(client: PoolClient, environmentId: string, resourceId: string,
+    accepts: (resource: ManagedResource) => boolean) {
+    if (!isUuid(resourceId)) throw new ManagedResourceNotFound('Managed Resource not found.');
+    const { rows: [resource] } = await client.query<StoredResource>(`SELECT ${resourceColumns}, adoption, applied_spec AS "appliedSpec"
+      FROM managed_resources WHERE organization_id = $1 AND environment_id = $2 AND id = $3
+        AND released_at IS NULL AND (status <> 'healthy' OR applied_spec IS NOT NULL)`, [organizationId, environmentId, resourceId]);
+    if (!resource || !accepts(resource)) throw new ManagedResourceNotFound('Managed Resource not found.');
+    if (resource.adoption) throw new EnvironmentLockedError('Release the adopted Service first. It then shows as Existing in GCP, where you can delete it from Google Cloud.');
+    return resource;
+  }
+
+  async function upsertResource(environmentId: string, resourceType: ManagedResourceType, name: string,
+    computeDriver: ManagedResource['computeDriver'],
+    /** `confirm` asks the request's "Are you sure?" for a warning only the spec builder can see, and records it. */
+    prepareSpec: (environment: TargetEnvironment, existing: StoredResource | undefined,
+      confirm: (warnings: readonly (OverridableWarning | null)[]) => void) => object | Promise<object>,
+    onQueued?: (client: PoolClient, change: StructuralChange) => Promise<void>,
+    options?: UpsertResourceOptions) {
+    const auditDetails: { acceptedOverrides?: string[] } = { ...options?.auditDetails };
+    const confirm = (warnings: readonly (OverridableWarning | null)[]) => {
+      const accepted = requireOverrides(options?.confirmOverrides, warnings).map(warning => warning.code);
+      if (accepted.length) auditDetails.acceptedOverrides = [...new Set([...(auditDetails.acceptedOverrides ?? []), ...accepted])];
+    };
+    return requestChange(environmentId, 'plan_apply', async (client, environment) => {
+      const warnings: (OverridableWarning | null)[] = [];
+      if (resourceType === 'bucket') {
+        const system = classifySystemResource({ projectId: environment.projectId, kind: 'bucket', name }, await systemResourceConfig(client));
+        if (system) warnings.push(systemResourceWarning(system, 'manage this bucket as a Managed Bucket', environment.name));
+        const { rows: [lock] } = await client.query<{ acquired: boolean }>(
+          'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired', [bucketLockKey(name)]);
+        if (!lock.acquired || await hasActiveBucketOperation(client, name)) {
+          throw new EnvironmentLockedError('This bucket has an active deletion.');
+        }
+      }
+      if (resourceType === 'service') {
+        // Deploying under the webhook receiver's name would replace it, in the project that hosts it.
+        if (await isWebhookServiceName(client, environment.projectId, name)) warnings.push(webhookServiceNameWarning(name));
+      }
+      const accepted = requireOverrides(options?.confirmOverrides, warnings).map(warning => warning.code);
+      if (accepted.length) auditDetails.acceptedOverrides = accepted;
+      const keys = [organizationId, environmentId, resourceType, name];
+      const { rows: [existing] } = await client.query<StoredResource>(`SELECT ${resourceColumns}, adoption, applied_spec AS "appliedSpec"
+        FROM managed_resources WHERE organization_id = $1 AND environment_id = $2 AND resource_type = $3
+          AND name = $4 AND (adoption IS NOT NULL OR status <> 'healthy' OR applied_spec IS NOT NULL)`, keys);
+      if (existing?.adoption) throw new EnvironmentLockedError('This Service name belongs to an adopted Service.');
+      if (resourceType === 'service') {
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+          [`github-deploy/${environment.projectId}/${environment.region}/${name}`]);
+        const reservation = await client.query(`SELECT 1 FROM resource_ownership_changes
+          WHERE project_id = $1 AND region = $2 AND native_name = $3 AND status IN ${activeOwnershipStatuses}
+            AND (status <> 'awaiting_confirmation' OR expires_at > clock_timestamp())
+          UNION ALL SELECT 1 FROM managed_resources WHERE released_at IS NULL AND adoption IS NOT NULL
+            AND adoption #>> '{identity,projectId}' = $1 AND adoption #>> '{identity,region}' = $2
+            AND adoption #>> '{identity,nativeName}' = $3 LIMIT 1`,
+        [environment.projectId, environment.region, name]);
+        if (reservation.rowCount) throw new EnvironmentLockedError('This Service is adopted or has an active ownership change.');
+      }
+      const spec = await prepareSpec(environment, existing, confirm);
+      const { boundWorkloads } = spec as { boundWorkloads?: string[] };
+      if (boundWorkloads?.length) {
+        const adopted = await client.query(`SELECT 1 FROM managed_resources
+          WHERE organization_id = $1 AND environment_id = $2 AND adoption IS NOT NULL AND released_at IS NULL
+            AND name = ANY($3::text[]) LIMIT 1`, [organizationId, environmentId, boundWorkloads]);
+        if (adopted.rowCount) throw new EnvironmentLockedError('Dependencies cannot be attached to adopted Services.');
+      }
+      if (resourceType === 'secret' || resourceType === 'service' || resourceType === 'job') {
+        // H1: Shared physical-secret exclusion across all organizations and environments in this GCP project.
+        const referencedSecrets = new Set<string>();
+        if (resourceType === 'secret') {
+          referencedSecrets.add(name);
+        } else {
+          const specObj = spec as Record<string, unknown>;
+          for (const key of ['secrets', 'secretEnv', 'env'] as const) {
+            const list = specObj[key];
+            if (!Array.isArray(list)) continue;
+            for (const item of list) {
+              if (typeof item === 'string' && item.trim()) referencedSecrets.add(item.trim());
+              else if (item && typeof item === 'object') {
+                const entry = item as Record<string, unknown>;
+                for (const field of ['secretId', 'name', 'secret', 'secretName'] as const) {
+                  const v = entry[field];
+                  if (typeof v === 'string' && v.trim()) referencedSecrets.add(v.trim());
+                }
+              }
+            }
+          }
+          const { rows: activeCleanups } = await client.query<{ destination_secret_id: string }>(
+            `SELECT DISTINCT destination_secret_id
+             FROM database_admin_mutations
+             WHERE project_id = $1
+               AND destination_secret_id IS NOT NULL
+               AND status = 'failed'
+               AND cleanup_state IN ('pending', 'failed')
+               AND reservation_released_at IS NULL
+               AND (recovery_evidence->'destinationCandidateCleanup'->>'eligible') = 'true'`,
+            [environment.projectId],
+          );
+          const serializedSpec = JSON.stringify(spec);
+          for (const row of activeCleanups) {
+            if (serializedSpec.includes(`"${row.destination_secret_id}"`)) {
+              referencedSecrets.add(row.destination_secret_id);
+            }
+          }
+        }
+        const sortedSecrets = [...referencedSecrets].sort();
+        for (const secretId of sortedSecrets) {
+          await client.query(
+            'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+            [`secret-cleanup/${environment.projectId}/${secretId}`],
+          );
+        }
+        if (sortedSecrets.length > 0) {
+          const conflictingCleanup = await client.query(
+            `SELECT 1 FROM database_admin_mutations
+             WHERE project_id = $1
+               AND destination_secret_id = ANY($2::text[])
+               AND status = 'failed'
+               AND cleanup_state IN ('pending', 'failed')
+               AND reservation_released_at IS NULL
+               AND (recovery_evidence->'destinationCandidateCleanup'->>'eligible') = 'true'
+               AND ($3::uuid IS NULL OR id <> $3::uuid)
+             LIMIT 1`,
+            [environment.projectId, sortedSecrets, options?.bypassAdminMutationId ?? null],
+          );
+          if (conflictingCleanup.rowCount) {
+            throw new EnvironmentLockedError(
+              'A database password candidate cleanup for this Secret is in progress; retry once cleanup completes.',
+            );
+          }
+        }
+      }
+      if (resourceType === 'service' || resourceType === 'job') {
+        await resolveExternalDatabaseIdentities(client, organizationId, environmentId,
+          (spec as { externalDatabaseIds?: string[] }).externalDatabaseIds ?? []);
+      }
+      if (resourceType === 'database') {
+        const names = [name, ...((spec as DatabaseSpec).readReplicas ?? []).map(replica => replica.name)].sort();
+        for (const instanceName of names) {
+          const { rows: [lock] } = await client.query<{ acquired: boolean }>(
+            'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired',
+            ['database-admin/' + environment.projectId + '/' + instanceName],
+          );
+          if (!lock.acquired) throw new EnvironmentLockedError('This Cloud SQL instance name is reserved by another change.');
+        }
+        const reserved = await client.query(`
+          SELECT 1 FROM database_admin_mutations WHERE project_id=$1 AND instance_name=ANY($2::text[])
+            AND reservation_released_at IS NULL
+          UNION ALL SELECT 1 FROM operations
+            WHERE operation_type='db_clone' AND status IN ('awaiting_confirmation','queued','running')
+              AND parameters->>'targetProjectId'=$1 AND parameters->>'targetInstanceName'=ANY($2::text[])
+          UNION ALL SELECT 1 FROM operations
+            WHERE operation_type='db_promote_replica' AND status IN ('awaiting_confirmation','queued','running')
+              AND parameters->>'projectId'=$1 AND resource_name=ANY($2::text[])
+          LIMIT 1`, [environment.projectId, names]);
+        if (reserved.rowCount) throw new EnvironmentLockedError('This Cloud SQL instance name has an active database operation or administration mutation.');
+        const collision = await client.query(`
+          SELECT 1 FROM managed_resources mr
+          JOIN environments e ON (e.organization_id,e.id)=(mr.organization_id,mr.environment_id)
+          JOIN cloud_targets ct ON (ct.organization_id,ct.id)=(e.organization_id,e.cloud_target_id)
+          WHERE ct.project_id=$1 AND mr.resource_type='database' AND mr.status <> 'destroyed'
+            AND (mr.organization_id,mr.environment_id,mr.name) <> ($3::uuid,$4::uuid,$5::text)
+            AND ${databaseNameMatchesSql('$2')}
+          UNION ALL
+          SELECT 1 FROM external_resources er
+          JOIN cloud_targets ct ON (ct.organization_id,ct.id)=(er.organization_id,er.cloud_target_id)
+          WHERE ct.project_id=$1 AND ct.disconnected_at IS NULL
+            AND er.resource_type='database' AND er.native_name=ANY($2::text[])
+          LIMIT 1`,
+          [environment.projectId, names, organizationId, environmentId, name]);
+        if (collision.rowCount) throw new InvalidManagedResource('Cloud SQL instance names must be unique within the project.');
+      }
+      if (resourceType !== 'database') {
+        if (resourceType === 'job') {
+          const { rows: [lock] } = await client.query<{ acquired: boolean }>(
+            'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired',
+            [physicalJobLockKey(environment.projectId, environment.region, name)]);
+          if (!lock.acquired) throw new EnvironmentLockedError('This Job has an active mutation.');
+        }
+        if (await hasPhysicalCollision(client, environment, resourceType, name, true, existing?.appliedSpec == null)) {
+          throw new InvalidManagedResource(`The name "${name}" is already in use for a ${resourceType}.`);
+        }
+      }
+      const { rows: [resource] } = await client.query<ManagedResource>(`INSERT INTO managed_resources
+        (organization_id, environment_id, resource_type, name, compute_driver, spec, status)
+        VALUES ($1, $2, $3, $4, $5, $6, 'pending')
+        ON CONFLICT (organization_id, environment_id, resource_type, name)
+        DO UPDATE SET spec = EXCLUDED.spec, status = 'pending', deletion_choice = NULL, updated_at = clock_timestamp()
+        RETURNING ${resourceColumns}`, [...keys, computeDriver, spec]);
+      return resource;
+    }, onQueued, { ...options, auditDetails });
+  }
+
+  async function releasePreparedCutoverChange(changeId: string, adminMutationId: string, approvedBy: string) {
+    const pending = await findChange(pool, organizationId, changeId);
+    if (pending.status !== 'awaiting_confirmation') {
+      throw new InvalidConfirmationError('Prepared cutover change is no longer awaiting release.');
+    }
+    return transaction(pool, async client => {
+      const environment = await findEnvironment(client, organizationId, pending.environmentId, 'FOR UPDATE OF e');
+      const { rows: [change] } = await client.query<StructuralChange>(`UPDATE structural_changes
+        SET status = 'applying', confirmed_at = clock_timestamp(), confirmation_token = NULL
+        WHERE organization_id = $1 AND id = $2
+          AND status = 'awaiting_confirmation'
+          AND confirmation_token IS NOT NULL
+          AND held_for_admin_mutation_id = $3
+        RETURNING ${changeColumns}`, [organizationId, changeId, adminMutationId]);
+      if (!change) {
+        throw new InvalidConfirmationError('Prepared cutover change cannot be released for this mutation.');
+      }
+      await enqueue(client, boss, change, 'apply');
+      await appendAudit(client, environment, change, approvedBy || actorName, 'structural_change_confirmed', 'queued', {
+        diffSummary: change.diffSummary, planOutput: change.planOutput, approvedBy, adminMutationId,
+      });
+      return change;
+    });
+  }
+
+  function assertBlueprintActor() {
+    if (typeof scope === 'string') throw new AuthorizationError('Authentication is required.', 401);
+  }
+
+  return {
+    async previewBlueprint(environmentId: string, input: unknown): Promise<BlueprintPreviewResponse> {
+      const { blueprintId, params } = parseBlueprintPreviewRequest(input);
+      const blueprint = getBlueprintDefinition(blueprintId)!;
+      const resources = expandBlueprint(blueprintId, params);
+      const environment = await findEnvironment(pool, organizationId, environmentId);
+      const blockers: BlueprintPreviewResponse['blockers'] = [];
+      try {
+        assertBlueprintActor();
+      } catch (error) {
+        if (!(error instanceof AuthorizationError)) throw error;
+        blockers.push({ error: error.message, code: 'launch_forbidden' });
+      }
+      if (environment.disconnected) {
+        blockers.push({ error: 'Connect the project before launching a Blueprint.', code: 'target_disconnected' });
+      }
+      try {
+        // A preview only: the copied-database warning is asked when the Blueprint is launched.
+        await assertUnlocked(pool, organizationId, environmentId, undefined, false, null);
+      } catch (error) {
+        if (!(error instanceof EnvironmentLockedError)) throw error;
+        blockers.push({ error: error.message, code: 'environment_locked' });
+      }
+      // Warnings (a service under the webhook receiver's name) are asked when the Blueprint is launched.
+      for (const { message, code } of (await checkBlueprintResources(pool, environment, resources)).blockers) {
+        blockers.push({ error: message, code });
+      }
+      return { blueprint, resources, canLaunch: blockers.length === 0, blockers };
+    },
+
+    async launchBlueprint(environmentId: string, input: unknown): Promise<BlueprintLaunchResponse> {
+      if (typeof scope === 'string') throw new AuthorizationError('Authentication is required.', 401);
+      const { body, confirmed } = splitConfirmOverrides(input);
+      const { blueprintId, params, requestId, confirmPublicAccess } = parseBlueprintLaunchRequest(body);
+      const blueprint = getBlueprintDefinition(blueprintId)!;
+      const expanded = expandBlueprint(blueprintId, params);
+      // A new Public service needs the explicit confirmation, as for a Deploy.
+      authorizePublicAccess({ wasPublic: false, isPublic: blueprintHasPublicService(expanded), confirmPublicAccess });
+      const paramsHash = createHash('sha256').update(JSON.stringify({ blueprintId, version: blueprint.version, params })).digest('hex');
+      return transaction(pool, async client => {
+        const environment = await findEnvironment(client, organizationId, environmentId, 'FOR UPDATE OF e FOR SHARE OF ct');
+        assertBlueprintActor();
+        const { rows: [previous] } = await client.query<{ launchId: string; paramsHash: string; changeId: string }>(`
+          SELECT id AS "launchId", params_hash AS "paramsHash", structural_change_id AS "changeId"
+          FROM blueprint_launches WHERE organization_id = $1 AND environment_id = $2 AND request_id = $3`,
+        [organizationId, environmentId, requestId]);
+        if (previous) {
+          if (previous.paramsHash !== paramsHash) {
+            throw new BlueprintError('request_conflict', 'This requestId already belongs to a different Blueprint request.', 409);
+          }
+          const { rows: resources } = await client.query<ManagedResource>(`
+            SELECT ${resourceColumns} FROM managed_resources
+            WHERE organization_id = $1 AND environment_id = $2 AND id IN (
+              SELECT managed_resource_id FROM blueprint_launch_resources WHERE organization_id = $1 AND environment_id = $2 AND launch_id = $3
+            ) ORDER BY (SELECT ordinal FROM blueprint_launch_resources
+              WHERE organization_id = $1 AND environment_id = $2 AND launch_id = $3 AND managed_resource_id = managed_resources.id)`,
+          [organizationId, environmentId, previous.launchId]);
+          return { launchId: previous.launchId, change: await findChange(client, organizationId, previous.changeId), resources, replayed: true };
+        }
+        if (environment.disconnected) {
+          throw new BlueprintError('target_disconnected', 'Connect the project before launching a Blueprint.', 409);
+        }
+        await assertUnlocked(client, organizationId, environmentId, undefined, false, confirmed);
+        await lockBlueprintResources(client, environment, expanded);
+        const { blockers: [blocker], warnings } = await checkBlueprintResources(client, environment, expanded);
+        if (blocker) throw blocker;
+        const acceptedOverrides = requireOverrides(confirmed, warnings).map(warning => warning.code);
+
+        const resources: ManagedResource[] = [];
+        for (const { resourceType, spec } of expanded) {
+          const driver = 'computeDriver' in spec ? spec.computeDriver : null;
+          const { rows: [resource] } = await client.query<ManagedResource>(`INSERT INTO managed_resources
+            (organization_id, environment_id, resource_type, name, compute_driver, spec, status)
+            VALUES ($1, $2, $3, $4, $5, $6, 'pending') RETURNING ${resourceColumns}`,
+          [organizationId, environmentId, resourceType, spec.name, driver, spec]);
+          resources.push(resource);
+        }
+        const change = await insertChange(client, environment, resources[0], 'plan_apply');
+        const { rows: [{ id: launchId }] } = await client.query<{ id: string }>(`
+          INSERT INTO blueprint_launches
+            (organization_id, environment_id, blueprint_id, blueprint_version, request_id, params_hash, structural_change_id, actor)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+        [organizationId, environmentId, blueprintId, blueprint.version, requestId, paramsHash, change.id, actorName]);
+        for (const [ordinal, resource] of resources.entries()) {
+          await client.query(`INSERT INTO blueprint_launch_resources
+            (organization_id, environment_id, launch_id, managed_resource_id, resource_key, ordinal)
+            VALUES ($1, $2, $3, $4, $5, $6)`, [organizationId, environmentId, launchId, resource.id, expanded[ordinal].key, ordinal]);
+        }
+        await enqueue(client, boss, change, 'plan');
+        await appendAudit(client, environment, change, actorName, 'blueprint_launch', 'queued', {
+          launchId, blueprintId, blueprintVersion: blueprint.version, requestId, resourceIds: resources.map(resource => resource.id),
+          ...(acceptedOverrides.length ? { acceptedOverrides } : {}),
+        });
+        return { launchId, change, resources, replayed: false };
+      });
+    },
+    upsertResource,
+    releasePreparedCutoverChange,
+
+    async createServiceFromGitHub(environmentId: string, raw: unknown,
+      resolveBranch: (installationId: string, repositoryId: string, repository: string, branch: string,
+        strategy: DeploymentSourceConfig['buildStrategy'] | 'auto') => Promise<{ commitSha: string; buildStrategy: DeploymentSourceConfig['buildStrategy'] }>) {
+      const { body: input, confirmed } = splitConfirmOverrides(raw);
+      const body = input as Record<string, unknown> | null;
+      const { requestId, name, repository, branch, installationId, repositoryId, buildStrategy, automaticDeploy, pushDetection, confirmationText } = body ?? {};
+      if (typeof requestId !== 'string' || !isUuid(requestId) || !isGitHubId(installationId) || !isGitHubId(repositoryId) ||
+          typeof automaticDeploy !== 'boolean') {
+        throw new InvalidDeploymentConfig('Choose a connected GitHub repository and specify automatic deployment. A valid request ID is required.');
+      }
+      const id = requestId.toLowerCase();
+      const selection = parseDeploymentSource({ sourceType: 'git_cloud_build', repo: repository, branch,
+        buildStrategy: buildStrategy === 'auto' ? 'dockerfile' : buildStrategy, automaticDeploy, pushDetection,
+        githubInstallationId: installationId, githubRepositoryId: repositoryId });
+      const requestedStrategy = buildStrategy === 'auto' ? buildStrategy : selection.buildStrategy;
+      // Who can reach the new service. Omitted means the Deploy flow's default, authenticated (all
+      // ingress, IAM-checked callers). Public also grants allUsers the invoker role, which needs the
+      // explicit `confirmPublicAccess: true` (a new service is never already Public).
+      const exposure = body?.exposure === undefined ? DEFAULT_SERVICE_EXPOSURE : body.exposure;
+      if (exposure !== 'internal' && exposure !== 'authenticated' && exposure !== 'public') {
+        throw new InvalidDeploymentConfig('Choose who can reach the service: internal, authenticated or public.');
+      }
+      const spec = parseServiceSpec({ name, port: 8080, cpuPreset: '1', memoryPreset: '512Mi',
+        minInstances: 0, maxInstances: 3, ...exposureServiceFields(exposure as ServiceExposure) });
+      authorizePublicAccess({ wasPublic: false, isPublic: spec.allowUnauthenticated === true,
+        confirmPublicAccess: body?.confirmPublicAccess });
+
+      function confirmProtection(environment: TargetEnvironment) {
+        if (environment.protectionTier !== 'protected') return null;
+        if (confirmationText !== environment.name) {
+          throw new InvalidConfirmationError('Enter the exact protected Environment name to authorize the Git source.');
+        }
+        return environment.name;
+      }
+
+      async function previousRequest(db: Pool | PoolClient) {
+        const { rows: [previous] } = await db.query<{ resourceId: string; name: string; config: unknown; requestedStrategy: string;
+          ingress: string | null; allowUnauthenticated: boolean }>(`
+          SELECT resource_id AS "resourceId", github_deploy->>'name' AS name, github_deploy->'config' AS config,
+            github_deploy->>'requestedStrategy' AS "requestedStrategy", github_deploy->>'ingress' AS ingress,
+            COALESCE((github_deploy->>'allowUnauthenticated')::boolean, false) AS "allowUnauthenticated"
+          FROM structural_changes WHERE organization_id = $1 AND environment_id = $2
+            AND github_deploy IS NOT NULL AND github_deploy->>'requestId' = $3`, [organizationId, environmentId, id]);
+        if (!previous) return undefined;
+        const saved = parseDeploymentSource(previous.config);
+        // An omitted detection mode replays the original default, including pre-polling requests.
+        const replay = selection.automaticDeploy && !selection.pushDetection && saved.pushDetection === 'poll'
+          ? { ...selection, pushDetection: 'poll' as const } : selection;
+        if (previous.name !== spec.name || (previous.requestedStrategy ?? saved.buildStrategy) !== requestedStrategy ||
+            (previous.ingress !== null && previous.ingress !== spec.ingress) ||
+            previous.allowUnauthenticated !== (spec.allowUnauthenticated === true) ||
+            !isDeepStrictEqual({ ...saved, buildStrategy: selection.buildStrategy }, replay)) {
+          throw new DeploymentConflict('This request ID was already used for a different GitHub deployment.');
+        }
+        return { resourceId: previous.resourceId };
+      }
+
+      const initial = await findEnvironment(pool, organizationId, environmentId);
+      confirmProtection(initial);
+      const existing = await previousRequest(pool);
+      if (existing) return existing;
+      assertConnected(initial);
+      const installation = await pool.query('SELECT 1 FROM github_app_installations WHERE organization_id = $1 AND id = $2',
+        [organizationId, installationId]);
+      if (!installation.rowCount) throw new DeploymentNotFound('GitHub App installation not found.');
+      const resolved = await resolveBranch(installationId, repositoryId, selection.repo, selection.branch, requestedStrategy);
+      const commitSha = parseCommitSha(resolved.commitSha);
+      const config = parseDeploymentSource({ ...selection,
+        ...(selection.automaticDeploy && !selection.pushDetection ? { pushDetection: 'poll' } : {}),
+        buildStrategy: requestedStrategy === 'auto' ? resolved.buildStrategy : requestedStrategy });
+
+      await reconcileStuckChanges(pool, organizationId, environmentId);
+      return transaction(pool, async client => {
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+          [`github-deploy-request/${organizationId}/${environmentId}/${id}`]);
+        const previous = await previousRequest(client);
+        if (previous) return previous;
+        const environment = await findEnvironment(client, organizationId, environmentId, 'FOR UPDATE OF e');
+        const protectedName = confirmProtection(environment);
+        assertConnected(environment);
+        await assertUnlocked(client, organizationId, environment.id, undefined, true, confirmed);
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+          [`github-deploy/${environment.projectId}/${environment.region}/${spec.name}`]);
+        const accepted = requireOverrides(confirmed, [
+          await isWebhookServiceName(client, environment.projectId, spec.name) && webhookServiceNameWarning(spec.name),
+        ]).map(warning => warning.code);
+        const collision = await client.query(`
+          SELECT 1 FROM managed_resources mr
+          JOIN environments e ON (e.organization_id, e.id) = (mr.organization_id, mr.environment_id)
+          JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
+          WHERE ct.project_id = $1 AND ct.default_region = $2 AND mr.resource_type = 'service' AND mr.name = $3
+          UNION ALL
+          SELECT 1 FROM external_resources er
+          JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (er.organization_id, er.cloud_target_id)
+          WHERE ct.project_id = $1 AND ct.disconnected_at IS NULL AND er.resource_type = 'service'
+            AND er.region = $2 AND er.native_name = $3
+          LIMIT 1`, [environment.projectId, environment.region, spec.name]);
+        if (collision.rowCount) throw new DeploymentConflict('A Cloud Run Service with this name already exists in the target project and region.');
+
+        const { rows: [resource] } = await client.query<ManagedResource>(`INSERT INTO managed_resources
+          (organization_id, environment_id, resource_type, name, compute_driver, spec, status)
+          VALUES ($1, $2, 'service', $3, $4, $5, 'pending')
+          ON CONFLICT (organization_id, environment_id, resource_type, name) DO NOTHING
+          RETURNING ${resourceColumns}`, [organizationId, environment.id, spec.name, spec.computeDriver, spec]);
+        if (!resource) throw new DeploymentConflict('A Managed Service with this name already exists.');
+        const { change } = await queueChange(client, environment, resource, 'plan_apply', undefined, undefined,
+          accepted.length ? { acceptedOverrides: accepted } : undefined);
+        await client.query(`UPDATE structural_changes SET github_deploy = $3 WHERE organization_id = $1 AND id = $2`,
+          [organizationId, change.id, { requestId: id, name: spec.name, ingress: spec.ingress,
+            ...(spec.allowUnauthenticated === true ? { allowUnauthenticated: true } : {}), config, requestedStrategy, commitSha, actor: actorName, protectedName }]);
+        return { resourceId: resource.id };
+      });
+    },
+
+    upsertService(environmentId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
+      const spec = parseServiceSpec(input);
+      const confirmPublicAccess = (input as { confirmPublicAccess?: unknown }).confirmPublicAccess;
+      const isPublic = spec.allowUnauthenticated === true;
+      return upsertResource(environmentId, 'service', spec.name, spec.computeDriver, (_environment, existing) => {
+        // Keeping an already-Public service Public (any later edit) needs no new confirmation.
+        authorizePublicAccess({ wasPublic: serviceExposure(existing?.spec) === 'public', isPublic, confirmPublicAccess });
+        return spec;
+      }, undefined, { confirmOverrides });
+    },
+
+    removeService(environmentId: string, serviceId: string, confirmOverrides?: ReadonlySet<string>) {
+      return withUnlockedEnvironment(environmentId, async (client, environment) => {
+        const { appliedSpec, ...resource } = await findRemovableResource(client, environmentId, serviceId,
+          candidate => candidate.resourceType === 'service');
+        if (appliedSpec !== null) {
+          assertConnected(environment);
+          // Nothing is deleted from Google Cloud by a bare request: the flag must be explicit.
+          const accepted = requireOverrides(confirmOverrides, [permanentDeleteWarning(resource)]).map(warning => warning.code);
+          return queueChange(client, environment, resource, 'destroy', undefined, undefined, { acceptedOverrides: accepted });
+        }
+        if (resource.status !== 'failed') throw new EnvironmentLockedError('This Managed Service is still being provisioned.');
+        await client.query(`DELETE FROM managed_resources
+          WHERE organization_id = $1 AND environment_id = $2 AND id = $3`, [organizationId, environmentId, serviceId]);
+        await client.query(`INSERT INTO audit_log (organization_id, application_id, environment_id, cloud_target_id,
+          actor, action, outcome, details)
+          VALUES ($1, $2, $3, $4, $5, 'managed_service_deleted', 'succeeded', $6)`,
+        [organizationId, environment.applicationId, environmentId, environment.cloudTargetId,
+          actorName, { resourceId: serviceId, name: resource.name }]);
+        return { deleted: true as const };
+      }, undefined, confirmOverrides);
+    },
+
+    /**
+     * Stages the removal of one Managed Resource. A database is only removed with a confirmed backup
+     * choice (`databaseBackup`), which is stored on its row for the worker and recorded in the audit
+     * entry; the worker refuses to delete a Cloud SQL instance whose row carries no choice.
+     */
+    removeResource(environmentId: string, resourceId: string, accepts: (resource: ManagedResource) => boolean,
+      databaseBackupFor?: (resource: ManagedResource) => DatabaseDeletionBackup, confirmOverrides?: ReadonlySet<string>) {
+      const auditDetails: { databaseBackup?: DatabaseDeletionBackup; acceptedOverrides?: string[] } = {};
+      return requestChange(environmentId, 'destroy', async client => {
+        const { appliedSpec, ...resource } = await findRemovableResource(client, environmentId, resourceId, accepts);
+        if (resource.resourceType === 'database' && appliedSpec?.deletionProtection === true) {
+          throw new InvalidManagedResource('Apply database settings with deletion protection disabled before removing the database.');
+        }
+        if (resource.resourceType === 'database') {
+          const backup = databaseBackupFor?.(resource);
+          if (!backup) {
+            throw new DatabaseDeleteRequestError('backup_choice_required',
+              'Choose what happens to the data: keep a final backup (and for how many days), or delete without a final backup.');
+          }
+          // Deleting without a final backup is the user's choice, asked once more as a warning.
+          const accepted = requireOverrides(confirmOverrides, [backup.mode === 'none' && {
+            code: 'skip_safety_step',
+            message: `${resource.name} is deleted without a final backup. Its data and all of its backups are gone for good.`,
+          }]).map(warning => warning.code);
+          if (accepted.length) auditDetails.acceptedOverrides = accepted;
+          const choice: DatabaseDeletionChoice = { backup, confirmedBy: actorName, confirmedAt: new Date().toISOString() };
+          await client.query(`UPDATE managed_resources SET deletion_choice = $4
+            WHERE organization_id = $1 AND environment_id = $2 AND id = $3`,
+          [organizationId, environmentId, resource.id, choice]);
+          auditDetails.databaseBackup = backup;
+        } else if (resource.resourceType !== 'bucket') {
+          // A bucket and a database are confirmed by their typed name. Everything else needs the explicit flag.
+          auditDetails.acceptedOverrides = requireOverrides(confirmOverrides, [permanentDeleteWarning(resource)])
+            .map(warning => warning.code);
+        }
+        return resource;
+      }, undefined, { auditDetails, confirmOverrides });
+    },
+
+    async listForEnvironment(environmentId: string) {
+      await findEnvironment(pool, organizationId, environmentId);
+      const { rows } = await pool.query<Omit<ManagedResource, 'adoption'> & { adoption: ManagedResource['adoption'] | null }>(
+        `SELECT ${resourceColumns}, adoption,
+        CASE WHEN resource_type='database' THEN applied_spec END AS "appliedSpec",
+        CASE WHEN applied_spec IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object(
+          'boundWorkloads', applied_spec->'boundWorkloads',
+          'externalDatabaseIds', applied_spec->'externalDatabaseIds',
+          'hasValue', applied_spec->'hasValue',
+          'version', applied_spec->'version',
+          'schedule', applied_spec->'schedule',
+          'readReplicas', CASE WHEN resource_type='database' THEN applied_spec->'readReplicas' END
+        )) END AS "appliedTopology" FROM managed_resources
+        WHERE organization_id = $1 AND environment_id = $2 AND released_at IS NULL AND (status <> 'healthy' OR applied_spec IS NOT NULL)
+        ORDER BY resource_type, name, id`, [organizationId, environmentId]);
+      return rows.map(({ adoption, ...resource }): ManagedResource => adoption ? {
+        ...resource,
+        adoption,
+        releasedAt: null,
+        capabilities: {
+          canEdit: false, canDeploy: false, canDestroy: false, canAttachDependencies: false, canRelease: true,
+        },
+      } : resource);
+    },
+
+    async listChangesForEnvironment(environmentId: string) {
+      await findEnvironment(pool, organizationId, environmentId);
+      await reconcileStuckChanges(pool, organizationId, environmentId);
+      const { rows } = await pool.query<StructuralChange>(`SELECT ${changeColumns} FROM structural_changes
+        WHERE organization_id = $1 AND environment_id = $2 ORDER BY created_at DESC, id`, [organizationId, environmentId]);
+      return rows;
+    },
+
+    async getChange(changeId: string) {
+      const change = await findChange(pool, organizationId, changeId);
+      if (change.status !== 'applying' && change.status !== 'planning') return change;
+      await reconcileStuckChanges(pool, organizationId, change.environmentId);
+      return findChange(pool, organizationId, changeId);
+    },
+
+    async reconcileChange(changeId: string, input: unknown): Promise<StructuralRecoveryAccepted> {
+      if (typeof scope === 'string') throw new AuthorizationError('Authentication required.', 401);
+      const request = parseRecoveryRequest(input);
+      const pending = await findChange(pool, organizationId, changeId);
+      await reconcileStuckChanges(pool, organizationId, pending.environmentId);
+      return transaction(pool, async client => {
+        const change = await findChange(client, organizationId, changeId, 'FOR UPDATE');
+        if (change.status !== 'recovery_required') {
+          throw new StructuralRecoveryConflictError('This structural change is not awaiting recovery.');
+        }
+        const environment = await findEnvironment(client, organizationId, change.environmentId, 'FOR SHARE OF e, ct');
+        if (environment.protectionTier === 'protected' && request.confirmationText !== environment.name) {
+          throw new InvalidConfirmationError('Enter the exact Environment name to confirm recovery.');
+        }
+        const pending = await client.query(`SELECT 1 FROM pgboss.job WHERE name = $1
+          AND data->>'organizationId' = $2 AND data->>'changeId' = $3 AND data->>'phase' = 'reconcile'
+          AND state IN ('created', 'retry', 'active') LIMIT 1`, [STRUCTURAL_CHANGE_QUEUE, organizationId, changeId]);
+        if (pending.rowCount) throw new StructuralRecoveryConflictError('Recovery is already queued for this structural change.');
+        const recovery = { request, actor: scope.actor };
+        await appendAudit(client, environment, change, recovery.actor, 'structural_change_recovery_requested',
+          'queued', recoveryAuditDetails(recovery));
+        await enqueue(client, boss, change, recovery);
+        return { change, recoveryAction: request.action };
+      });
+    },
+
+    async confirmChange(changeId: string, confirmationText: unknown, confirmOverrides: ReadonlySet<string> = new Set()) {
+      const pending = await findChange(pool, organizationId, changeId);
+      if (pending.status !== 'awaiting_confirmation') {
+        throw new InvalidConfirmationError('This structural change is no longer awaiting confirmation.');
+      }
+      return transaction(pool, async client => {
+        const environment = await findEnvironment(client, organizationId, pending.environmentId, 'FOR UPDATE OF e');
+        // A change planned before this database was found to be a copy asks first; one requested
+        // after the warning was accepted already carries it.
+        const recorded = await changeConfirmedOverrides(client, organizationId, changeId);
+        const copied = await assertEnvironmentNotInConflict(client, organizationId, environment.id,
+          new Set([...confirmOverrides, ...recorded]));
+        if (copied.length && !recorded.includes('copied_database')) {
+          await client.query(`UPDATE structural_changes SET confirmed_overrides = array_append(confirmed_overrides, 'copied_database')
+            WHERE organization_id = $1 AND id = $2`, [organizationId, changeId]);
+        }
+        const { rows: [heldCheck] } = await client.query<{ heldForAdminMutationId: string | null }>(
+          `SELECT held_for_admin_mutation_id AS "heldForAdminMutationId"
+           FROM structural_changes WHERE organization_id = $1 AND id = $2 FOR UPDATE`,
+          [organizationId, changeId],
+        );
+        if (heldCheck?.heldForAdminMutationId) {
+          throw new InvalidConfirmationError(
+            'This structural change is held for a prepared database password cutover and must be released via database cutover approval.',
+          );
+        }
+        if (confirmationText !== environment.name) {
+          throw new InvalidConfirmationError('Enter the exact Environment name to confirm this change.');
+        }
+        const { rows: [change] } = await client.query<StructuralChange>(`UPDATE structural_changes
+          SET status = 'applying', confirmed_at = clock_timestamp(), confirmation_token = NULL
+          WHERE organization_id = $1 AND id = $2
+            AND status = 'awaiting_confirmation'
+            AND confirmation_token IS NOT NULL
+            AND held_for_admin_mutation_id IS NULL
+          RETURNING ${changeColumns}`, [organizationId, changeId]);
+        if (!change) throw new InvalidConfirmationError('This structural change is no longer awaiting confirmation.');
+        await enqueue(client, boss, change, 'apply');
+        await appendAudit(client, environment, change, actorName, 'structural_change_confirmed', 'queued', {
+          diffSummary: change.diffSummary, planOutput: change.planOutput,
+        });
+        return change;
+      });
+    },
+  };
+}
+
+/**
+ * The backup choice confirmed for each database of an environment, by Cloud SQL instance name.
+ * Only these instances may be deleted by the runner; see `CloudSqlInstanceDeletion`.
+ */
+export async function confirmedDatabaseDeletions(db: Pool | PoolClient, organizationId: string, environmentId: string) {
+  const { rows } = await db.query<{ name: string; deletionChoice: unknown }>(`SELECT name, deletion_choice AS "deletionChoice"
+    FROM managed_resources WHERE organization_id = $1 AND environment_id = $2 AND resource_type = 'database'
+      AND adoption IS NULL AND released_at IS NULL AND deletion_choice IS NOT NULL ORDER BY name, id`,
+  [organizationId, environmentId]);
+  return rows.flatMap(({ name, deletionChoice }): CloudSqlInstanceDeletion[] => {
+    const choice = parseStoredDeletionChoice(deletionChoice);
+    return choice ? [{ instanceName: name, backup: choice.backup }] : [];
+  });
+}
+
+async function loadDesiredResources(client: PoolClient, execution: OpenTofuEnvironment, plan = false) {
+  const { rows: resources } = await client.query<PlannedResource>(`
+    SELECT id, resource_type AS "resourceType", CASE WHEN changed THEN spec ELSE applied_spec END AS spec
+    FROM (
+      SELECT id, resource_type, spec, applied_spec, (id = $3 OR ${isBlueprintMember('$5')}) AS changed
+      FROM managed_resources WHERE organization_id = $1 AND environment_id = $2
+        AND adoption IS NULL AND released_at IS NULL
+    ) desired
+    WHERE CASE WHEN changed THEN NOT $4::boolean ELSE applied_spec IS NOT NULL END ORDER BY id`,
+  [execution.organizationId, execution.environmentId, execution.resourceId, execution.action === 'destroy', execution.changeId]);
+  const ids = resources.flatMap(resource => resource.resourceType === 'service' || resource.resourceType === 'job'
+    ? resource.spec.externalDatabaseIds ?? [] : []);
+  execution.externalDatabaseIdentities = await resolveExternalDatabaseIdentities(
+    client, execution.organizationId, execution.environmentId, ids,
+  );
+  if (plan) {
+    const { rows } = await client.query<PlannedResource>(`
+      SELECT id, resource_type AS "resourceType", applied_spec AS spec
+      FROM managed_resources WHERE organization_id = $1 AND environment_id = $2
+        AND adoption IS NULL AND released_at IS NULL
+        AND applied_spec IS NOT NULL AND resource_type IN ('database', 'service', 'job')
+      ORDER BY id`, [execution.organizationId, execution.environmentId]);
+    execution.appliedDatabaseWorkloads = rows;
+  }
+  return resources;
+}
+
+async function finish(client: PoolClient, environment: TargetEnvironment, change: ChangeRow,
+  result: { consoleUrl: string | null } | { errorMessage: string; structuralApplyCompleted?: boolean }, phase: StructuralJob['phase']) {
+  const keys = [change.organizationId, change.id];
+  const failed = 'errorMessage' in result;
+  const outcome = failed ? 'failed' : 'succeeded';
+  await client.query(`UPDATE structural_changes SET status = $3, completed_at = clock_timestamp(),
+    error_message = $4 WHERE organization_id = $1 AND id = $2`,
+  [...keys, outcome, failed ? result.errorMessage : null]);
+  const resourceKeys = [change.organizationId, change.environmentId, change.resourceId];
+  if (failed) {
+    await client.query(`UPDATE managed_resources SET status = 'failed',
+      applied_spec = CASE WHEN NOT $4::boolean THEN applied_spec WHEN $5::boolean THEN NULL ELSE spec END,
+      updated_at = clock_timestamp()
+      WHERE organization_id = $1 AND environment_id = $2 AND (id = $3 OR ${isBlueprintMember('$6')})`,
+    [...resourceKeys, result.structuralApplyCompleted === true, change.action === 'destroy', change.id]);
+  } else {
+    await client.query(`UPDATE managed_resources SET status = 'healthy',
+      applied_spec = CASE WHEN $5::boolean THEN NULL ELSE spec END, console_url = $4,
+      updated_at = clock_timestamp() WHERE organization_id = $1 AND environment_id = $2 AND id = $3`,
+    [...resourceKeys, result.consoleUrl, change.action === 'destroy']);
+    const { rows: members } = await client.query<{ id: string; name: string; resourceType: ManagedResourceType }>(`
+      SELECT id, name, resource_type AS "resourceType" FROM managed_resources
+      WHERE organization_id = $1 AND environment_id = $2 AND id <> $3 AND ${isBlueprintMember('$4')}`,
+    [...resourceKeys, change.id]);
+    for (const member of members) {
+      await client.query(`UPDATE managed_resources SET status = 'healthy', applied_spec = spec,
+        console_url = $4, updated_at = clock_timestamp()
+        WHERE organization_id = $1 AND environment_id = $2 AND id = $3`,
+      [change.organizationId, change.environmentId, member.id,
+        gcpConsoleUrl(environment.projectId, environment.region, member.resourceType, member.name)]);
+    }
+    await client.query(`UPDATE database_admin_mutations SET rollout_applied_at=clock_timestamp(), reconcile_after=clock_timestamp()
+      WHERE organization_id=$1 AND rollout_change_id=$2`, keys);
+  }
+  if (failed) {
+    await client.query(`UPDATE database_admin_mutations SET reconcile_after=clock_timestamp()
+      WHERE organization_id=$1 AND (rollout_change_id=$2 OR cutover_plan_change_id=$2)`, keys);
+  }
+  await appendAudit(client, environment, change, 'structural worker',
+    failed ? 'structural_change_failed' : 'structural_change_applied', outcome,
+    { phase, diffSummary: change.diffSummary, planOutput: change.planOutput, ...result });
+}
+
+async function markRecoveryRequired(
+  client: PoolClient,
+  environment: TargetEnvironment,
+  change: ChangeRow,
+  error: StructuralApplyOutcomeUnknownError,
+) {
+  const errorMessage = executionError(error);
+  const recoveryReason = error.recoveryReason ?? 'apply_outcome_unknown';
+  const recoveryPlanRef = error.planRef ?? change.planRef;
+  await client.query(`UPDATE structural_changes
+    SET status = 'recovery_required',
+        error_message = $3,
+        recovery_reason = $4,
+        recovery_plan_ref = $5,
+        completed_at = NULL
+    WHERE organization_id = $1 AND id = $2`,
+  [change.organizationId, change.id, errorMessage, recoveryReason, recoveryPlanRef]);
+  await client.query(`UPDATE database_admin_mutations SET reconcile_after=clock_timestamp()
+    WHERE organization_id=$1 AND (rollout_change_id=$2 OR cutover_plan_change_id=$2)`,
+  [change.organizationId, change.id]);
+  await appendAudit(client, environment, change, 'structural worker', 'structural_change_failed', 'recovery_required', {
+    phase: 'apply',
+    diffSummary: change.diffSummary,
+    planOutput: change.planOutput,
+    errorMessage,
+    recoveryReason,
+  });
+}
+
+async function applyConsoleUrl(client: PoolClient, execution: OpenTofuEnvironment, change: ChangeRow, nativeName: string) {
+  if (change.action === 'destroy') return null;
+  const { rows: [target] } = await client.query<{ type: ManagedResourceType }>(`SELECT resource_type AS type
+    FROM managed_resources WHERE organization_id = $1 AND environment_id = $2 AND id = $3`,
+  [change.organizationId, change.environmentId, change.resourceId]);
+  return gcpConsoleUrl(execution.projectId, execution.region, target.type, nativeName);
+}
+
+async function reconcileStructuralApply(
+  client: PoolClient, boss: PgBoss, tofu: OpenTofuExecutionPort, execution: OpenTofuEnvironment, environment: TargetEnvironment,
+  change: ChangeRow, command: StructuralRecoveryCommand,
+) {
+  const keys = [change.organizationId, change.id];
+  const details = recoveryAuditDetails(command);
+  let result: StructuralRecoveryResult;
+  try {
+    if (environment.disconnected) throw new StructuralRecoveryConflictError('The project is disconnected.');
+    if (!tofu.reconcileEnvironment || !change.planRef) {
+      throw new StructuralRecoveryConflictError('Recovery requires a saved plan and an OpenTofu recovery adapter.');
+    }
+    result = await tofu.reconcileEnvironment(execution, change.planRef, command);
+  } catch (error) {
+    const errorMessage = executionError(error);
+    await client.query(`UPDATE structural_changes SET error_message = $3 WHERE organization_id = $1 AND id = $2`,
+      [...keys, errorMessage]);
+    await appendAudit(client, environment, change, command.actor, 'structural_change_reconciled', 'recovery_required',
+      { ...details, errorMessage });
+    return;
+  }
+
+  if (result.outcome === 'resumed') {
+    const consoleUrl = await applyConsoleUrl(client, execution, change, result.nativeName);
+    await finish(client, environment, change, { consoleUrl }, 'apply');
+    if (change.hasGitHubDeploy) await queueProvisionedGitHubDeployment(client, boss, change.organizationId, environment, change.id, change.resourceId);
+    // Invalidate a polling lease that may have read the old, interrupted rollout status.
+    await client.query(`UPDATE database_admin_mutations
+      SET status = 'running', stage = 'rolling_out', recovery_code = NULL,
+          worker_lease_token = NULL, worker_lease_expires_at = NULL,
+          rollout_applied_at = COALESCE(rollout_applied_at, clock_timestamp()),
+          reconcile_after = clock_timestamp(), updated_at = clock_timestamp()
+      WHERE organization_id = $1 AND COALESCE(rollout_change_id, cutover_plan_change_id) = $2
+        AND ((status = 'recovery_required' AND recovery_code = $3) OR (status = 'running' AND stage = 'rolling_out'))`,
+    [...keys, ADMIN_RECOVERY_CODES.CUTOVER_ROLLOUT_FAILED]);
+  } else {
+    await client.query(`UPDATE structural_changes SET status = 'failed', completed_at = clock_timestamp(),
+      error_message = 'Saved OpenTofu plan was abandoned. Create a new plan.'
+      WHERE organization_id = $1 AND id = $2`, keys);
+    await client.query(`UPDATE managed_resources
+      SET status = 'failed',
+          updated_at = clock_timestamp()
+      WHERE organization_id = $1 AND environment_id = $2 AND (id = $3 OR ${isBlueprintMember('$4')})`,
+    [change.organizationId, change.environmentId, change.resourceId, change.id]);
+    await client.query(`UPDATE database_admin_mutations SET reconcile_after = clock_timestamp()
+      WHERE organization_id = $1 AND (rollout_change_id = $2 OR cutover_plan_change_id = $2)`, keys);
+  }
+  await client.query(`UPDATE structural_changes SET recovery_reason = NULL, recovery_plan_ref = NULL
+    WHERE organization_id = $1 AND id = $2`, keys);
+  await appendAudit(client, environment, change, command.actor, 'structural_change_reconciled', result.outcome,
+    { ...details, state: result.state });
+}
+
+export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTofuExecutionPort,
+  prepareFirstDeployment?: (target: OpenTofuEnvironment) => Promise<void>) {
+  await ensureStructuralQueue(boss);
+  async function execute(job: StructuralJob, canRetry: boolean) {
+    const { organizationId, changeId, phase } = job;
+    return transaction(pool, async client => {
+      const keys = [organizationId, changeId];
+      const { rows: [change] } = await client.query<ChangeRow>(`SELECT ${changeColumns}, plan_ref AS "planRef",
+        confirmation_token AS "confirmationToken",
+        held_for_admin_mutation_id AS "heldForAdminMutationId",
+        recovery_plan_ref AS "recoveryPlanRef", github_deploy IS NOT NULL AS "hasGitHubDeploy"
+        FROM structural_changes
+        WHERE organization_id = $1 AND id = $2 AND status = $3 FOR UPDATE`,
+      [...keys, phase === 'plan' ? 'planning' : phase === 'apply' ? 'applying' : 'recovery_required']);
+      if (!change) return;
+
+      const environment = await findEnvironment(client, organizationId, change.environmentId, 'FOR SHARE OF e, ct');
+      const execution: OpenTofuEnvironment = {
+        changeId, organizationId, environmentId: environment.id, projectId: environment.projectId,
+        region: environment.region, protectionTier: environment.protectionTier, cloudTargetId: environment.cloudTargetId,
+        resourceId: change.resourceId, action: change.action,
+      };
+      const install = await getInstallIdentity(client);
+      execution.installId = install.installId;
+      execution.ownPreviousInstallIds = install.ownPreviousInstallIds;
+      execution.databaseDeletions = await confirmedDatabaseDeletions(client, organizationId, environment.id);
+      // Worker-side gate: an environment from a copy of another install's database is never
+      // planned, applied or reconciled here, unless the user accepted the warning for this change.
+      const confirmedOverrides = await changeConfirmedOverrides(client, organizationId, changeId);
+      execution.confirmedOverrides = confirmedOverrides;
+      const conflict = await unconfirmedInstallConflict(client, organizationId, environment.id, confirmedOverrides);
+      if (conflict) {
+        if (job.phase === 'reconcile') {
+          await client.query(`UPDATE structural_changes SET error_message = $3 WHERE organization_id = $1 AND id = $2`,
+            [...keys, conflict.reason]);
+          await appendAudit(client, environment, change, job.recovery.actor, 'structural_change_reconciled', 'recovery_required',
+            { ...recoveryAuditDetails(job.recovery), errorMessage: conflict.reason });
+        } else {
+          await finish(client, environment, change, { errorMessage: conflict.reason }, phase);
+        }
+        return;
+      }
+      if (job.phase === 'reconcile') {
+        await reconcileStructuralApply(client, boss, tofu, execution, environment, change, job.recovery);
+        return;
+      }
+      if (environment.disconnected) {
+        await finish(client, environment, change, { errorMessage: 'The project is disconnected.' }, phase);
+        return;
+      }
+
+      if (phase === 'plan') {
+        let plan: OpenTofuPlan;
+        try {
+          plan = await tofu.planEnvironment(execution, await loadDesiredResources(client, execution, true));
+        } catch (error) {
+          await recordMarkerConflict(client, execution, error);
+          await finish(client, environment, change, { errorMessage: executionError(error) }, phase);
+          return;
+        }
+        const holdForApproval = Boolean(change.heldForAdminMutationId) ||
+          (environment.protectionTier === 'protected' && !change.confirmedAt);
+        await client.query(`UPDATE structural_changes SET status = $3, diff_summary = $4, plan_output = $5, plan_ref = $6,
+          confirmation_token = CASE WHEN $3 = 'awaiting_confirmation' THEN gen_random_uuid() ELSE NULL END
+          WHERE organization_id = $1 AND id = $2`,
+        [...keys, holdForApproval ? 'awaiting_confirmation' : 'applying', plan.diffSummary, plan.planOutput, plan.planRef]);
+        if (change.heldForAdminMutationId) {
+          await client.query(`UPDATE database_admin_mutations SET reconcile_after=clock_timestamp()
+            WHERE organization_id=$1 AND id=$2`, [organizationId, change.heldForAdminMutationId]);
+        }
+        if (!holdForApproval) await enqueue(client, boss, change, 'apply');
+        return !holdForApproval;
+      }
+
+      if (environment.protectionTier === 'protected' && !change.confirmedAt) {
+        // Protection may have been enabled after the plan queued an automatic apply.
+        await client.query(`UPDATE structural_changes SET status = 'awaiting_confirmation', confirmation_token = gen_random_uuid()
+          WHERE organization_id = $1 AND id = $2`, keys);
+        return;
+      }
+
+      let nativeName: string;
+      try {
+        if (!change.planRef || change.confirmationToken) {
+          throw new ConfirmationRequiredError('Apply requires a saved plan and completed confirmation.');
+        }
+        await loadDesiredResources(client, execution);
+        if (change.hasGitHubDeploy) await prepareFirstDeployment?.(execution);
+        ({ nativeName } = await tofu.applyEnvironment(execution, change.planRef));
+      } catch (error) {
+        if (error instanceof StructuralApplyOutcomeUnknownError) {
+          await markRecoveryRequired(client, environment, change, error);
+          return;
+        }
+        if (error instanceof StructuralApplyReconciliationError && canRetry) throw error;
+        await recordMarkerConflict(client, execution, error);
+        await finish(client, environment, change, {
+          errorMessage: executionError(error),
+          structuralApplyCompleted: error instanceof StructuralApplyReconciliationError,
+        }, phase);
+        return;
+      }
+      const consoleUrl = await applyConsoleUrl(client, execution, change, nativeName);
+      await finish(client, environment, change, { consoleUrl }, phase);
+      if (change.hasGitHubDeploy) await queueProvisionedGitHubDeployment(client, boss, change.organizationId, environment, change.id, change.resourceId);
+    });
+  }
+
+  const workerOptions = { pollingIntervalSeconds: 1, includeMetadata: true } as const;
+  return boss.work<StructuralJob, void, typeof workerOptions>(STRUCTURAL_CHANGE_QUEUE, workerOptions, async ([job]) => {
+    const applyNow = await execute(job.data, job.retryCount < job.retryLimit);
+    // The queued apply can recover a Standard change if this worker stops after committing the plan.
+    if (applyNow) {
+      try {
+        await execute({ ...job.data, phase: 'apply' }, true);
+      } catch (error) {
+        if (!(error instanceof StructuralApplyReconciliationError)) throw error;
+      }
+    }
+  });
+}
+
+/** The runner found the environment's state marker naming another install: keep that evidence for the web app. */
+async function recordMarkerConflict(client: PoolClient, execution: OpenTofuEnvironment, error: unknown) {
+  if (!isInstallConflictError(error) || error.conflict.kind !== 'state_marker') return;
+  await recordInstallConflict(client, {
+    organizationId: execution.organizationId, environmentId: execution.environmentId, kind: 'state_marker',
+    otherInstallId: error.conflict.otherInstallId, evidence: { source: 'structural_worker', changeId: execution.changeId },
+  });
+}
+
+function executionError(error: unknown) {
+  return error instanceof Error && error.message ? error.message : 'OpenTofu execution failed.';
+}

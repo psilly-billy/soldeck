@@ -1,0 +1,461 @@
+import type { ServiceAdoptionSummary, ServiceManagementCapabilities } from './resource-adoption';
+import type { ManageableResourceType } from './external-resources';
+import type { BucketSpec, DatabaseSpec, JobSpec, SecretMetadata } from './managed-extras';
+import type { ProtectionTier } from './applications';
+import type { CloudSqlInstanceDeletion } from './database-deletion';
+
+export type ManagedResourceType = ManageableResourceType;
+export type ComputeDriver = 'cloud_run';
+export const cpuPresets = ['1', '2'] as const;
+export const memoryPresets = ['512Mi', '1Gi', '2Gi', '4Gi'] as const;
+
+export interface ServiceSpec {
+  externalDatabaseIds?: string[];
+  name: string;
+  port: number;
+  cpuPreset: typeof cpuPresets[number];
+  memoryPreset: typeof memoryPresets[number];
+  maxConcurrency?: number;
+  requestTimeoutSeconds?: number;
+  minInstances: number;
+  maxInstances: number;
+  ingress: 'public' | 'private';
+  /**
+   * Anyone on the internet may call the service without signing in: Soldeck grants `allUsers`
+   * the Cloud Run invoker role on it. Only valid with public ingress. Missing means false, so
+   * specs stored before this field existed keep their access unchanged.
+   */
+  allowUnauthenticated?: boolean;
+  computeDriver: ComputeDriver;
+}
+
+/**
+ * "Who can reach it", the one access choice for a Service, mapped onto its spec fields:
+ * - internal: internal-only ingress (`ingress: 'private'`);
+ * - authenticated: all ingress, callers need Google Cloud permission to call it (`ingress: 'public'`);
+ * - public: all ingress and `allUsers` may call it (`ingress: 'public'`, `allowUnauthenticated: true`).
+ */
+export type ServiceExposure = 'internal' | 'authenticated' | 'public';
+
+/** The default for every new service: a reachable URL that still needs Google sign-in. */
+export const DEFAULT_SERVICE_EXPOSURE: ServiceExposure = 'authenticated';
+
+/** The statement a user confirms before a service becomes Public. */
+export const PUBLIC_ACCESS_STATEMENT = 'Anyone on the internet can open this service without signing in.';
+
+/** The exposure of a stored or submitted Service spec, or null when its ingress is unknown. */
+export function serviceExposure(spec: unknown): ServiceExposure | null {
+  if (!spec || typeof spec !== 'object') return null;
+  const { ingress, allowUnauthenticated } = spec as { ingress?: unknown; allowUnauthenticated?: unknown };
+  if (ingress === 'private') return 'internal';
+  if (ingress === 'public') return allowUnauthenticated === true ? 'public' : 'authenticated';
+  return null;
+}
+
+/** The Service spec fields for an exposure. */
+export function exposureServiceFields(exposure: ServiceExposure): Pick<ServiceSpec, 'ingress' | 'allowUnauthenticated'> {
+  if (exposure === 'internal') return { ingress: 'private' };
+  if (exposure === 'authenticated') return { ingress: 'public' };
+  return { ingress: 'public', allowUnauthenticated: true };
+}
+
+/**
+ * Server-side guard for turning Public on (a new Public service, or an existing service that was
+ * not Public): the request must carry `confirmPublicAccess: true`, which the UI sends after the
+ * user confirms PUBLIC_ACCESS_STATEMENT. Keeping a Public service Public, or turning Public off,
+ * needs nothing. Whether the account may grant allUsers the invoker role is Google's call.
+ */
+export function authorizePublicAccess(change: {
+  wasPublic: boolean;
+  isPublic: boolean;
+  confirmPublicAccess: unknown;
+}): void {
+  if (!change.isPublic || change.wasPublic) return;
+  if (change.confirmPublicAccess !== true) {
+    throw new InvalidConfirmationError(
+      'Confirm that anyone on the internet can open this service without signing in before making it Public.');
+  }
+}
+
+/** Fields needed to map the last applied configuration without exposing the full spec. */
+export interface AppliedResourceTopology {
+  boundWorkloads?: string[];
+  externalDatabaseIds?: string[];
+  hasValue?: boolean;
+  version?: string;
+  schedule?: string;
+  readReplicas?: { name: string; region?: string }[];
+}
+
+export interface ManagedResource {
+  adoption?: ServiceAdoptionSummary;
+  releasedAt?: string | null;
+  capabilities?: ServiceManagementCapabilities;
+  id: string;
+  organizationId: string;
+  environmentId: string;
+  resourceType: ManagedResourceType;
+  name: string;
+  computeDriver: ComputeDriver | null;
+  spec: Record<string, unknown>;
+  /** Last successfully applied database settings, for safe edit boundaries. */
+  appliedSpec?: Record<string, unknown> | null;
+  /** Null means no applied resource is recorded. */
+  appliedTopology?: AppliedResourceTopology | null;
+  status: 'pending' | 'healthy' | 'failed';
+  consoleUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StructuralChangeDiff {
+  toAdd: number;
+  toChange: number;
+  toDestroy: number;
+}
+
+export interface StructuralChange {
+  id: string;
+  organizationId: string;
+  environmentId: string;
+  resourceId: string;
+  action: 'plan_apply' | 'destroy';
+  status: 'draft' | 'planning' | 'awaiting_confirmation' | 'applying' | 'succeeded' | 'failed' | 'recovery_required';
+  diffSummary: StructuralChangeDiff | null;
+  planOutput: string | null;
+  confirmedAt: string | null;
+  errorMessage: string | null;
+  recoveryReason?: string | null;
+  heldForDatabaseCutover?: boolean;
+  createdAt: string;
+  completedAt: string | null;
+}
+
+export type StructuralRecoveryRequest =
+  | {
+      action: 'reverify_and_resume';
+      confirmationText?: string;
+    }
+  | {
+      action: 'abandon_for_replan';
+      evidenceRef: string;
+      explanation: string;
+      backendLockConfirmedFree: true;
+      acceptsReplanResponsibility: true;
+      confirmationText?: string;
+    };
+
+export interface StructuralRecoveryCommand {
+  request: StructuralRecoveryRequest;
+  actor: string;
+}
+
+export interface StructuralStateVersion {
+  lineage: string;
+  serial: number;
+  generation: string;
+}
+
+export type StructuralRecoveryResult =
+  | {
+      outcome: 'resumed';
+      nativeName: string;
+      state: StructuralStateVersion;
+    }
+  | {
+      outcome: 'abandoned';
+      state: StructuralStateVersion | null;
+    };
+
+export interface StructuralRecoveryAccepted {
+  change: StructuralChange;
+  recoveryAction: StructuralRecoveryRequest['action'];
+}
+
+export class StructuralRecoveryConflictError extends Error {}
+
+export type VerifyStructuralPlanBundle = (
+  environment: OpenTofuEnvironment,
+  planRef: string,
+) => Promise<void>;
+
+export type ChangePlan = StructuralChange;
+
+export type PlannedResource = { id: string } & (
+  | { resourceType: 'service'; spec: ServiceSpec }
+  | { resourceType: 'database'; spec: DatabaseSpec }
+  | { resourceType: 'secret'; spec: SecretMetadata }
+  | { resourceType: 'bucket'; spec: BucketSpec }
+  | { resourceType: 'job'; spec: JobSpec }
+);
+
+export interface ResolvedExternalDatabaseBinding {
+  id: string;
+  projectId: string;
+  region: string;
+  instanceName: string;
+  connectionName: string;
+  iamAuthEnabled: boolean;
+  connectionMode: 'cloudsql_socket' | 'private_tcp';
+  privateIp?: string;
+  privateNetwork?: string;
+}
+
+export interface OpenTofuEnvironment {
+  cloudTargetId?: string;
+  appliedDatabaseWorkloads?: PlannedResource[];
+  externalDatabaseBindings?: ResolvedExternalDatabaseBinding[];
+  externalDatabaseIdentities?: Pick<ResolvedExternalDatabaseBinding, 'id' | 'projectId' | 'region' | 'instanceName'>[];
+  changeId: string;
+  organizationId: string;
+  environmentId: string;
+  projectId: string;
+  region: string;
+  protectionTier?: ProtectionTier;
+  resourceId: string;
+  action?: StructuralChange['action'];
+  /**
+   * This install's id. When set, the runner labels resources `soldeck-install=<id>`, refuses to
+   * act when the environment's state marker names another install, and writes the marker after a
+   * successful apply. Not part of the saved plan's scope.
+   */
+  installId?: string;
+  /** Earlier ids of this same install (a take-over); a marker naming one is still this install's. */
+  ownPreviousInstallIds?: string[];
+  /**
+   * Warnings the user accepted for this work (migration 051). With `copied_database` the runner
+   * goes ahead although the state marker names another install. Not part of the saved plan's scope.
+   */
+  confirmedOverrides?: readonly string[];
+  /**
+   * The confirmed backup choice of every Cloud SQL instance this environment may delete. The
+   * runner refuses to delete a primary instance that has none. Not part of the saved plan's scope.
+   */
+  databaseDeletions?: CloudSqlInstanceDeletion[];
+}
+
+export interface OpenTofuPlan {
+  /** Durable reference to the exact saved plan. Keep its contents out of the API. */
+  planRef: string;
+  planOutput: string;
+  diffSummary: StructuralChangeDiff;
+}
+
+export interface OpenTofuExecutionPort {
+  planEnvironment(environment: OpenTofuEnvironment, resources: readonly PlannedResource[]): Promise<OpenTofuPlan>;
+  /** Apply the saved plan. Repeated calls for a change must return the same result after success. */
+  applyEnvironment(environment: OpenTofuEnvironment, planRef: string): Promise<{ nativeName: string }>;
+  /** Verify the saved plan bundle without planning or applying. */
+  verifyPlanBundle?: VerifyStructuralPlanBundle;
+  /** Reconcile an interrupted apply in recovery_required without replaying tofu apply. */
+  reconcileEnvironment?(
+    environment: OpenTofuEnvironment,
+    planRef: string,
+    command: StructuralRecoveryCommand,
+  ): Promise<StructuralRecoveryResult>;
+}
+
+export class InvalidManagedResource extends Error {}
+export class StructuralApplyReconciliationError extends Error {}
+export class StructuralApplyOutcomeUnknownError extends Error {
+  constructor(
+    message: string,
+    readonly planRef?: string,
+    readonly recoveryReason?: string,
+  ) {
+    super(message);
+    this.name = 'StructuralApplyOutcomeUnknownError';
+  }
+}
+export class ManagedResourceNotFound extends Error {}
+export class EnvironmentLockedError extends Error {}
+export class ConfirmationRequiredError extends Error {}
+export class InvalidConfirmationError extends Error {}
+
+export function parseExternalDatabaseIds(input: unknown): string[] | undefined {
+  if (input === undefined) return undefined;
+  if (!Array.isArray(input) || input.length > 16 ||
+      [...input].some(id => typeof id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) ||
+      new Set(input).size !== input.length) {
+    throw new InvalidManagedResource('Select up to 16 distinct external database UUIDs.');
+  }
+  return [...input];
+}
+
+export function parseServiceSpec(input: unknown): ServiceSpec {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new InvalidManagedResource('Provide a Service configuration.');
+  }
+  const externalDatabaseIds = parseExternalDatabaseIds((input as Partial<ServiceSpec>).externalDatabaseIds);
+  const { name, port, cpuPreset, memoryPreset, maxConcurrency, requestTimeoutSeconds, minInstances, maxInstances, ingress, computeDriver = 'cloud_run' } =
+    input as Partial<ServiceSpec>;
+  if (typeof name !== 'string' || name.trim() !== name || !/^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(name)) {
+    throw new InvalidManagedResource('Use 1 to 48 lowercase letters, numbers or hyphens for the Service name. Start with a letter and end with a letter or number.');
+  }
+  if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new InvalidManagedResource('Enter a port between 1 and 65535.');
+  }
+  if (!cpuPreset || !memoryPreset || !cpuPresets.includes(cpuPreset) || !memoryPresets.includes(memoryPreset) ||
+      (cpuPreset === '1' && memoryPreset === '4Gi')) {
+    throw new InvalidManagedResource('Choose a supported CPU and memory combination.');
+  }
+  if (typeof minInstances !== 'number' || typeof maxInstances !== 'number' ||
+      !Number.isInteger(minInstances) || !Number.isInteger(maxInstances) ||
+      minInstances < 0 || maxInstances < 1 || maxInstances > 1000 || minInstances > maxInstances) {
+    throw new InvalidManagedResource('Set minimum and maximum instances between 0 and 1000, with a maximum of at least 1.');
+  }
+  if (maxConcurrency !== undefined && (!Number.isInteger(maxConcurrency) || maxConcurrency < 1 || maxConcurrency > 1000)) {
+    throw new InvalidManagedResource('Set maximum concurrency between 1 and 1000 requests per instance.');
+  }
+  if (requestTimeoutSeconds !== undefined && (!Number.isInteger(requestTimeoutSeconds) || requestTimeoutSeconds < 1 || requestTimeoutSeconds > 3600)) {
+    throw new InvalidManagedResource('Set request timeout between 1 and 3600 seconds.');
+  }
+  if ((ingress !== 'public' && ingress !== 'private') || computeDriver !== 'cloud_run') {
+    throw new InvalidManagedResource('Choose public or private ingress and the Cloud Run compute driver.');
+  }
+  const { allowUnauthenticated } = input as Partial<ServiceSpec>;
+  if (allowUnauthenticated !== undefined && typeof allowUnauthenticated !== 'boolean') {
+    throw new InvalidManagedResource('Set allowUnauthenticated to true or false.');
+  }
+  if (allowUnauthenticated === true && ingress !== 'public') {
+    throw new InvalidManagedResource('A Public service must accept traffic from the internet. Choose public ingress, or turn off access without sign-in.');
+  }
+  return {
+    ...(externalDatabaseIds === undefined ? {} : { externalDatabaseIds }),
+    ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
+    ...(requestTimeoutSeconds === undefined ? {} : { requestTimeoutSeconds }),
+    name, port, cpuPreset, memoryPreset, minInstances, maxInstances, ingress,
+    // Stored only when true, so existing specs and their comparisons are unchanged.
+    ...(allowUnauthenticated === true ? { allowUnauthenticated: true } : {}),
+    computeDriver,
+  };
+}
+
+export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
+  readonly plans: string[] = [];
+  readonly applies: string[] = [];
+  readonly recoveries: Array<{ changeId: string; planRef: string; command: StructuralRecoveryCommand }> = [];
+  private readonly saved = new Map<string, { environment: OpenTofuEnvironment; resources: readonly PlannedResource[] }>();
+  private readonly deployed = new Map<string, Map<string, PlannedResource>>();
+  private readonly results = new Map<string, { nativeName: string }>();
+  private readonly abandoned = new Set<string>();
+  private readonly recoveryFixtures = new Map<string, StructuralRecoveryResult | Error>();
+
+  invalidatePlanBundle(planRef: string) {
+    this.saved.delete(planRef);
+  }
+
+  setRecoveryOutcome(planRef: string, outcome: StructuralRecoveryResult | Error) {
+    this.recoveryFixtures.set(planRef, outcome);
+  }
+
+  async verifyPlanBundle(environment: OpenTofuEnvironment, planRef: string): Promise<void> {
+    if (this.abandoned.has(planRef)) {
+      throw new Error('Saved OpenTofu plan bundle was abandoned and cannot be reused.');
+    }
+    const plan = this.saved.get(planRef);
+    if (
+      !plan ||
+      plan.environment.changeId !== environment.changeId ||
+      plan.environment.projectId !== environment.projectId ||
+      this.key(plan.environment) !== this.key(environment)
+    ) {
+      throw new Error('Saved OpenTofu plan bundle is unavailable or does not match this scope.');
+    }
+  }
+
+  async reconcileEnvironment(
+    environment: OpenTofuEnvironment,
+    planRef: string,
+    command: StructuralRecoveryCommand,
+  ): Promise<StructuralRecoveryResult> {
+    if (command.request.action === 'reverify_and_resume') await this.verifyPlanBundle(environment, planRef);
+    this.recoveries.push({ changeId: environment.changeId, planRef, command: structuredClone(command) });
+    const fixture = this.recoveryFixtures.get(planRef);
+    if (!fixture) {
+      throw new StructuralRecoveryConflictError('No verified recovery state recorded for this saved plan.');
+    }
+    if (fixture instanceof Error) throw fixture;
+    if (fixture.outcome === 'abandoned') {
+      if (command.request.action !== 'abandon_for_replan') {
+        throw new StructuralRecoveryConflictError('Recorded recovery fixture does not match requested action.');
+      }
+      this.abandoned.add(planRef);
+      return structuredClone(fixture);
+    }
+    if (command.request.action !== 'reverify_and_resume') {
+      throw new StructuralRecoveryConflictError('Recorded recovery fixture does not match requested action.');
+    }
+    const plan = this.saved.get(planRef)!;
+    this.deployed.set(this.key(environment), new Map(plan.resources.map(resource => [resource.id, resource])));
+    this.results.set(planRef, { nativeName: fixture.nativeName });
+    return structuredClone(fixture);
+  }
+
+  async planEnvironment(environment: OpenTofuEnvironment, resources: readonly PlannedResource[]): Promise<OpenTofuPlan> {
+    this.plans.push(environment.changeId);
+    const previous = this.deployed.get(this.key(environment));
+    const diffSummary = { toAdd: 0, toChange: 0, toDestroy: 0 };
+    const lines = resources.flatMap(({ id, spec, resourceType }) => {
+      const deployed = previous?.get(id)?.spec;
+      const label = resourceType[0].toUpperCase() + resourceType.slice(1);
+      if (!deployed) {
+        diffSummary.toAdd++;
+        return [`+ ${label} ${spec.name}: ${JSON.stringify(spec)}`];
+      }
+      const before: Record<string, unknown> = { ...deployed };
+      const after: Record<string, unknown> = { ...spec };
+      const fields = new Set([...Object.keys(before), ...Object.keys(after)]);
+      const changed = [...fields].filter(field => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
+      if (!changed.length) return [];
+      diffSummary.toChange++;
+      return [`~ ${label} ${spec.name}`, ...changed.map(field => `  ${field}: ${before[field]} → ${after[field]}`)];
+    });
+    const desired = new Set(resources.map(resource => resource.id));
+    for (const resource of previous?.values() ?? []) {
+      if (!desired.has(resource.id)) {
+        diffSummary.toDestroy++;
+        lines.push(`- ${resource.resourceType} ${resource.spec.name}`);
+      }
+    }
+    this.saved.set(environment.changeId, structuredClone({ environment, resources }));
+    lines.push(`Plan: ${diffSummary.toAdd} to add, ${diffSummary.toChange} to change, ${diffSummary.toDestroy} to destroy.`);
+    return { planRef: environment.changeId, planOutput: lines.join('\n'), diffSummary };
+  }
+
+  async applyEnvironment(environment: OpenTofuEnvironment, planRef: string) {
+    if (this.abandoned.has(planRef)) {
+      throw new Error('Saved OpenTofu plan was abandoned and cannot be applied.');
+    }
+    const plan = this.saved.get(planRef);
+    if (!plan || plan.environment.changeId !== environment.changeId || this.key(plan.environment) !== this.key(environment)) {
+      throw new Error('Saved OpenTofu plan is unavailable.');
+    }
+    const result = this.results.get(planRef);
+    if (result) return result;
+    const target = plan.resources.find(resource => resource.id === environment.resourceId);
+    if (!target && plan.environment.action !== 'destroy') throw new Error('Resource is missing from the saved plan.');
+
+    this.applies.push(environment.changeId);
+    this.deployed.set(this.key(environment), new Map(plan.resources.map(resource => [resource.id, resource])));
+    const applied = { nativeName: target?.spec.name ?? '' };
+    this.results.set(planRef, applied);
+    return applied;
+  }
+
+  private key(environment: OpenTofuEnvironment) {
+    return environment.organizationId + '/' + environment.environmentId;
+  }
+}
+
+const PROVISIONING_UNAVAILABLE = 'Provisioning is not available on this worker. Run the worker with Google Cloud access; it keeps OpenTofu state in a bucket inside each connected project.';
+
+export class UnconfiguredOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
+  async planEnvironment(): Promise<OpenTofuPlan> {
+    throw new Error(PROVISIONING_UNAVAILABLE);
+  }
+
+  async applyEnvironment(): Promise<{ nativeName: string }> {
+    throw new Error(PROVISIONING_UNAVAILABLE);
+  }
+}

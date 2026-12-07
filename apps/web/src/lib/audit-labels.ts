@@ -1,0 +1,407 @@
+/**
+ * Human-readable labels for Audit Log action and outcome enums.
+ * Filter values sent to the API always stay the raw database enum strings.
+ */
+
+const ACTION_LABELS: Record<string, string> = {
+  // Projects (cloud targets)
+  registered: 'Connect project',
+  reconnected: 'Reconnect project',
+  disconnected: 'Disconnect project',
+  project_renamed: 'Rename project',
+  verification_requested: 'Check connection',
+  verified: 'Check connection',
+
+  // Install id (copied databases)
+  install_id_rotated: 'New install id (database copied)',
+  install_take_over: 'This install replaces the original',
+  install_copy_confirmed: 'This is a copy (environments stay locked)',
+  install_copy_answer_cleared: 'Ask again: is this install replacing the original?',
+  environment_record_forgotten: 'Forget environment (copied database)',
+
+  // "This is mine": claiming an orphaned resource of another (or a forgotten) Soldeck install
+  resource_claim_requested: 'Claim resource ("This is mine")',
+  resource_claim_refused: 'Claim resource ("This is mine")',
+  resource_claim_completed: 'Claim resource ("This is mine")',
+  resource_claim_failed: 'Claim resource ("This is mine")',
+
+  // Sync / discovery
+  discovery_requested: 'Request project sync',
+  discovered: 'Sync project',
+  outside_change_auto_resolved: 'Close changes Soldeck made itself',
+  outside_change_resolved: 'Resolve outside change',
+
+  // Cost scans (cloud audits)
+  cloud_audit_requested: 'Request cost scan',
+  cloud_audit_completed: 'Run cost scan',
+
+  // Environments (legacy application_* entries map to Environment labels)
+  application_created: 'Create environment',
+  application_renamed: 'Rename environment',
+  application_deleted: 'Delete environment',
+  environment_created: 'Create environment',
+  environment_renamed: 'Rename environment',
+  environment_deleted: 'Delete environment',
+  environment_protection_changed: 'Update environment protection',
+  application_deletion_requested: 'Request application deletion',
+  application_deletion_environment: 'Delete environment of application',
+  application_deletion_retried: 'Retry application deletion',
+  application_deletion_cancelled: 'Cancel application deletion',
+  application_deletion_incomplete: 'Application deletion incomplete',
+  application_deletion_completed: 'Delete application',
+  environment_teardown_requested: 'Request environment teardown',
+  environment_teardown_planned: 'Preview environment teardown',
+  environment_teardown_confirmed: 'Confirm environment teardown',
+  environment_teardown_completed: 'Tear down environment',
+  environment_teardown_failed: 'Tear down environment',
+  environment_teardown_recovery_requested: 'Request teardown recovery',
+  environment_teardown_recovery_required: 'Check teardown recovery',
+
+  // Structural changes & blueprints
+  blueprint_launch: 'Launch blueprint',
+  structural_plan_requested: 'Preview resource change',
+  structural_change_confirmed: 'Confirm resource change',
+  structural_change_applied: 'Apply resource change',
+  structural_change_failed: 'Apply resource change',
+  structural_change_reconciled: 'Recover resource change',
+  structural_change_recovery_requested: 'Request change recovery',
+  structural_mutation_blocked: 'Block change to existing resource',
+
+  // Deployments
+  deployment_source_authorized: 'Connect deployment source',
+  deployment_requested: 'Start deployment',
+  deployment_completed: 'Deploy service',
+  deployment_failed: 'Deploy service',
+  deployment_candidate_health_checked: 'Check deployment health',
+  deployment_build_recovery_requested: 'Request build recovery',
+  deployment_build_abandoned: 'Abandon deployment build',
+  deployment_migration_recheck_requested: 'Recheck migration',
+  deployment_migration_abandoned: 'Abandon migration',
+  deployment_rollout_recheck_requested: 'Recheck rollout',
+  deployment_rollout_abandoned: 'Abandon rollout',
+
+  // Operations
+  operation_requested: 'Start operation',
+  operation_confirmed: 'Confirm operation',
+  operation_completed: 'Run operation',
+  operation_failed: 'Run operation',
+  operation_cancelled: 'Cancel operation',
+  operation_reconciliation_resumed: 'Resume operation check',
+
+  // Services, jobs, buckets, secrets, databases
+  service_traffic_update: 'Update service traffic',
+  service_rollback: 'Roll back service',
+  service_auto_promotion_resumed: 'Resume auto-promotion',
+  service_domain_create: 'Add custom domain',
+  service_domain_delete: 'Remove custom domain',
+  job_run: 'Run job',
+  job_run_override: 'Run job with overrides',
+  job_execution_cancel: 'Cancel job execution',
+  job_schedule_pause: 'Pause job schedule',
+  job_schedule_resume: 'Resume job schedule',
+  bucket_delete: 'Delete bucket',
+  bucket_empty_and_delete: 'Empty and delete bucket',
+  external_resource_delete: 'Delete from Google Cloud',
+  state_bucket_move: 'Move Soldeck records to project bucket',
+  state_bucket_legacy_backfill: 'Keep existing projects on the shared records bucket',
+  secret_staged: 'Stage secret version',
+  secret_published: 'Publish secret version',
+  secret_updated: 'Update secret',
+  database_created: 'Create database',
+  database_user_created: 'Create database user',
+  database_password_rotated: 'Rotate database password',
+  retained_backup_delete_requested: 'Delete backup of a deleted database',
+  retained_backup_delete: 'Delete backup of a deleted database',
+
+  // IAM & APIs
+  gcp_api_enable: 'Enable API',
+  gcp_api_disable: 'Disable API',
+  iam_binding_grant: 'Grant IAM role',
+  iam_binding_revoke: 'Revoke IAM role',
+  iam_member_access: 'Change member access',
+  iam_sa_create: 'Create service account',
+  iam_sa_disable: 'Disable service account',
+  iam_sa_enable: 'Enable service account',
+
+  // Billing
+  billing_refresh: 'Refresh billing data',
+  billing_export_config_saved: 'Save billing export settings',
+  billing_export_config_cleared: 'Clear billing export settings',
+};
+
+const OUTCOME_LABELS: Record<string, string> = {
+  awaiting_confirmation: 'Waiting for confirmation',
+  succeeded: 'Succeeded',
+  failed: 'Failed',
+  partial: 'Partial',
+  queued: 'Queued',
+  requested: 'Requested',
+  running: 'Running',
+  healthy: 'Healthy',
+  unhealthy: 'Unhealthy',
+  rejected: 'Rejected',
+  blocked: 'Blocked',
+  refused: 'Refused',
+  cancelled: 'Cancelled',
+  expired: 'Expired',
+  pending: 'Pending',
+  unknown: 'Unknown',
+  recovery_required: 'Needs recovery',
+  rolled_back: 'Rolled back',
+  destroyed: 'Destroyed',
+  resolved: 'Resolved',
+  error: 'Error',
+};
+
+/** Kept upper-case when an unknown enum falls back to sentence case. */
+const ACRONYMS = new Set(['gcp', 'api', 'iam', 'sql', 'url', 'id', 'sa', 'dns', 'ip']);
+
+function toSentenceCase(raw: string): string {
+  const words = raw
+    .trim()
+    .replace(/[._-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .filter(Boolean);
+  if (words.length === 0) return '';
+  const sentence = words
+    .map(word => word.toLowerCase())
+    .map(word => (ACRONYMS.has(word) ? word.toUpperCase() : word))
+    .join(' ');
+  return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+}
+
+export function auditActionLabel(action: string): string {
+  const trimmed = action.trim();
+  if (!trimmed) return 'Activity';
+  const mapped = ACTION_LABELS[trimmed] ?? ACTION_LABELS[trimmed.toLowerCase()];
+  if (mapped) return mapped;
+  return toSentenceCase(trimmed) || 'Activity';
+}
+
+export function auditOutcomeLabel(outcome: string): string {
+  const trimmed = outcome.trim();
+  if (!trimmed) return 'Unknown';
+  const mapped = OUTCOME_LABELS[trimmed] ?? OUTCOME_LABELS[trimmed.toLowerCase()];
+  if (mapped) return mapped;
+  return toSentenceCase(trimmed) || 'Unknown';
+}
+
+/* ------------------------------------------------------------------ */
+/* Activity categories                                                 */
+/* ------------------------------------------------------------------ */
+
+/** Activity filter categories. `all` is the unfiltered view. */
+export type ActivityCategory = 'all' | 'deployments' | 'infrastructure' | 'operations' | 'access' | 'billing' | 'sync';
+/** A concrete category; every action belongs to exactly one. */
+export type ActivityEventCategory = Exclude<ActivityCategory, 'all'>;
+
+export const ACTIVITY_CATEGORIES: readonly ActivityCategory[] = [
+  'all', 'deployments', 'infrastructure', 'operations', 'access', 'billing', 'sync',
+];
+
+export const ACTIVITY_CATEGORY_LABELS: Record<ActivityCategory, string> = {
+  all: 'All',
+  deployments: 'Deployments',
+  infrastructure: 'Infrastructure changes',
+  operations: 'Operations',
+  access: 'Access',
+  billing: 'Billing',
+  sync: 'Sync',
+};
+
+/** Where an action lands when it is not listed below. */
+export const DEFAULT_ACTIVITY_CATEGORY: ActivityEventCategory = 'infrastructure';
+
+const ACTION_CATEGORIES: Record<string, ActivityEventCategory> = {
+  // Project connection and discovery
+  registered: 'sync',
+  reconnected: 'sync',
+  disconnected: 'sync',
+  project_renamed: 'sync',
+  verification_requested: 'sync',
+  verified: 'sync',
+  install_id_rotated: 'access',
+  install_take_over: 'access',
+  install_copy_confirmed: 'access',
+  install_copy_answer_cleared: 'access',
+  environment_record_forgotten: 'infrastructure',
+  resource_claim_requested: 'infrastructure',
+  resource_claim_refused: 'infrastructure',
+  resource_claim_completed: 'infrastructure',
+  resource_claim_failed: 'infrastructure',
+  discovery_requested: 'sync',
+  discovered: 'sync',
+  outside_change_auto_resolved: 'sync',
+  outside_change_resolved: 'sync',
+
+  // Cost scans and billing
+  cloud_audit_requested: 'billing',
+  cloud_audit_completed: 'billing',
+  billing_refresh: 'billing',
+  billing_export_config_saved: 'billing',
+  billing_export_config_cleared: 'billing',
+
+  // Environments, blueprints, and structural changes
+  application_created: 'infrastructure',
+  application_renamed: 'infrastructure',
+  application_deleted: 'infrastructure',
+  environment_created: 'infrastructure',
+  environment_renamed: 'infrastructure',
+  environment_deleted: 'infrastructure',
+  environment_protection_changed: 'infrastructure',
+  application_deletion_requested: 'infrastructure',
+  application_deletion_environment: 'infrastructure',
+  application_deletion_retried: 'infrastructure',
+  application_deletion_cancelled: 'infrastructure',
+  application_deletion_incomplete: 'infrastructure',
+  application_deletion_completed: 'infrastructure',
+  environment_teardown_requested: 'infrastructure',
+  environment_teardown_planned: 'infrastructure',
+  environment_teardown_confirmed: 'infrastructure',
+  environment_teardown_completed: 'infrastructure',
+  environment_teardown_failed: 'infrastructure',
+  environment_teardown_recovery_requested: 'infrastructure',
+  environment_teardown_recovery_required: 'infrastructure',
+  blueprint_launch: 'infrastructure',
+  structural_plan_requested: 'infrastructure',
+  structural_change_confirmed: 'infrastructure',
+  structural_change_applied: 'infrastructure',
+  structural_change_failed: 'infrastructure',
+  structural_change_reconciled: 'infrastructure',
+  structural_change_recovery_requested: 'infrastructure',
+  structural_mutation_blocked: 'infrastructure',
+  service_domain_create: 'infrastructure',
+  service_domain_delete: 'infrastructure',
+  database_created: 'infrastructure',
+
+  // Deployments
+  deployment_source_authorized: 'deployments',
+  deployment_requested: 'deployments',
+  deployment_completed: 'deployments',
+  deployment_failed: 'deployments',
+  deployment_candidate_health_checked: 'deployments',
+  deployment_build_recovery_requested: 'deployments',
+  deployment_build_abandoned: 'deployments',
+  deployment_migration_recheck_requested: 'deployments',
+  deployment_migration_abandoned: 'deployments',
+  deployment_rollout_recheck_requested: 'deployments',
+  deployment_rollout_abandoned: 'deployments',
+  service_auto_promotion_resumed: 'deployments',
+
+  // Day-2 operations on existing resources
+  operation_requested: 'operations',
+  operation_confirmed: 'operations',
+  operation_completed: 'operations',
+  operation_failed: 'operations',
+  operation_cancelled: 'operations',
+  operation_reconciliation_resumed: 'operations',
+  service_traffic_update: 'operations',
+  service_rollback: 'operations',
+  job_run: 'operations',
+  job_run_override: 'operations',
+  job_execution_cancel: 'operations',
+  job_schedule_pause: 'operations',
+  job_schedule_resume: 'operations',
+  bucket_delete: 'operations',
+  bucket_empty_and_delete: 'operations',
+  external_resource_delete: 'operations',
+  state_bucket_move: 'operations',
+  state_bucket_legacy_backfill: 'operations',
+  secret_staged: 'operations',
+  secret_published: 'operations',
+  secret_updated: 'operations',
+  retained_backup_delete_requested: 'operations',
+  retained_backup_delete: 'operations',
+
+  // Access: IAM, APIs, database users
+  gcp_api_enable: 'access',
+  gcp_api_disable: 'access',
+  iam_binding_grant: 'access',
+  iam_binding_revoke: 'access',
+  iam_member_access: 'access',
+  iam_sa_create: 'access',
+  iam_sa_disable: 'access',
+  iam_sa_enable: 'access',
+  database_user_created: 'access',
+  database_password_rotated: 'access',
+};
+
+export function isActivityCategory(value: unknown): value is ActivityCategory {
+  return typeof value === 'string' && (ACTIVITY_CATEGORIES as readonly string[]).includes(value);
+}
+
+/** The category an audit action belongs to. Unknown actions count as infrastructure changes. */
+export function auditActionCategory(action: string): ActivityEventCategory {
+  const trimmed = action.trim();
+  return ACTION_CATEGORIES[trimmed] ?? ACTION_CATEGORIES[trimmed.toLowerCase()] ?? DEFAULT_ACTIVITY_CATEGORY;
+}
+
+/** Every known action in a category, sorted. `all` returns every known action. */
+export function actionsForCategory(category: ActivityCategory): string[] {
+  return Object.keys(ACTION_CATEGORIES)
+    .filter(action => category === 'all' || ACTION_CATEGORIES[action] === category)
+    .sort();
+}
+
+/** Every action that has a human label. */
+export function knownAuditActions(): string[] {
+  return Object.keys(ACTION_LABELS).sort();
+}
+
+/**
+ * Steps of one action, keyed by the action whose label names the outcome. The Action filter
+ * offers each group once ("Sync project"), and picking it matches the request and the result.
+ * Actions not listed form a group with every action that has the same label.
+ */
+const ACTION_FILTER_GROUPS: Record<string, { label?: string; members: readonly string[] }> = {
+  discovered: { members: ['discovery_requested'] },
+  cloud_audit_completed: { members: ['cloud_audit_requested'] },
+  gcp_api_enable: { members: ['gcp_api_enable_requested'] },
+  retained_backup_delete: { members: ['retained_backup_delete_requested'] },
+  gcp_api_disable: { members: ['gcp_api_disable_requested'] },
+  application_deletion_completed: {
+    members: [
+      'application_deletion_requested', 'application_deletion_environment', 'application_deletion_retried',
+      'application_deletion_cancelled', 'application_deletion_incomplete',
+    ],
+  },
+  environment_teardown_completed: {
+    members: ['environment_teardown_requested', 'environment_teardown_planned', 'environment_teardown_confirmed', 'environment_teardown_failed'],
+  },
+  environment_teardown_recovery_requested: {
+    label: 'Recover environment teardown', members: ['environment_teardown_recovery_required'],
+  },
+  structural_change_applied: {
+    members: ['structural_plan_requested', 'structural_change_confirmed', 'structural_change_failed'],
+  },
+  structural_change_recovery_requested: {
+    label: 'Recover resource change', members: ['structural_change_reconciled'],
+  },
+  deployment_completed: { members: ['deployment_requested', 'deployment_failed', 'deployment_candidate_health_checked'] },
+  operation_completed: { members: ['operation_requested', 'operation_confirmed', 'operation_failed'] },
+  secret_published: { members: ['secret_staged'] },
+};
+
+const FILTER_GROUP_OF = new Map<string, string>(
+  Object.entries(ACTION_FILTER_GROUPS).flatMap(([lead, group]) => [[lead, lead], ...group.members.map(member => [member, lead] as [string, string])]),
+);
+
+/** The label of the outcome an action belongs to, as the Action filter shows it ("Sync project"). */
+export function auditActionFilterLabel(action: string): string {
+  const lead = FILTER_GROUP_OF.get(action.trim());
+  return lead ? ACTION_FILTER_GROUPS[lead].label ?? auditActionLabel(lead) : auditActionLabel(action);
+}
+
+/**
+ * Every action the Action filter matches when `action` is picked: the request, steps and result
+ * of the same outcome, and every action with the same label, including `action` itself. Any
+ * member works as the filter value, so links with an older value keep working.
+ */
+export function actionsWithSameLabel(action: string): string[] {
+  const lead = FILTER_GROUP_OF.get(action.trim());
+  const grouped = lead ? [lead, ...ACTION_FILTER_GROUPS[lead].members] : [];
+  const label = auditActionLabel(lead ?? action);
+  const same = Object.keys(ACTION_LABELS).filter(item => ACTION_LABELS[item] === label && !FILTER_GROUP_OF.has(item));
+  return [...new Set([action, ...grouped, ...(lead ? [] : same)])].sort();
+}

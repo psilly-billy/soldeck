@@ -1,0 +1,61 @@
+import type { Metadata } from 'next';
+import { Fingerprint, UserCheck } from 'lucide-react';
+import { AuthGate } from '@/components/auth-gate';
+import { PageHeading } from '@/components/page-heading';
+import { InstallPanel } from '@/components/workspace/install-panel';
+import { SectionHeader } from '@/components/workspace/primitives';
+import { describeCredentials, type CredentialsDescription } from '../../../../worker/src/gcp-user-credentials';
+import { readGoogleSessionState } from '../../google-session';
+import { resolvePageAuth } from '../../server-auth';
+import { AccountSettings } from './account-settings';
+
+export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  title: 'Settings',
+};
+
+async function credentialsLocation(): Promise<CredentialsDescription | null> {
+  try {
+    return await describeCredentials();
+  } catch {
+    return null;
+  }
+}
+
+/** `/settings`: the signed-in Google account, and settings for this whole Soldeck install. */
+export default async function SettingsPage() {
+  const auth = await resolvePageAuth();
+  if (auth.status !== 'authenticated') {
+    return <AuthGate status={auth.status} message={auth.message} />;
+  }
+  const [session, credentials] = await Promise.all([readGoogleSessionState(), credentialsLocation()]);
+  return (
+    <main id="main-content" className="page-content">
+      <PageHeading title="Settings" description="Your Google account and this Soldeck install. Project settings are on each project's Settings tab." />
+      <div className="grid max-w-3xl gap-8">
+        <section id="account" className="grid gap-3 scroll-mt-6" aria-label="Google account">
+          <SectionHeader
+            title="Google account"
+            icon={<UserCheck size={15} className="text-muted-foreground" aria-hidden="true" />}
+            description="Soldeck works as this account. It can do exactly what the account can do in Google Cloud."
+          />
+          <AccountSettings
+            account={auth.actor.googleEmail}
+            signedInAt={session.signedInAt}
+            credentialsPath={credentials?.path ?? null}
+            credentialsSource={credentials?.source ?? null}
+          />
+        </section>
+        <section id="install" className="grid gap-3 scroll-mt-6" aria-label="Install">
+          <SectionHeader
+            title="Install"
+            icon={<Fingerprint size={15} className="text-muted-foreground" aria-hidden="true" />}
+            description="Which Soldeck install this is, and what to do after its database was restored or copied."
+          />
+          <InstallPanel />
+        </section>
+      </div>
+    </main>
+  );
+}

@@ -1,0 +1,18 @@
+# Text files are stored with LF. Windows checkouts may convert them to CRLF (core.autocrlf), which is fine for
+# TypeScript, JSON and Markdown.
+* text=auto
+
+# Read by sh, Docker, Compose or OpenTofu, often inside Linux containers or on a Linux VM: keep LF in every
+# checkout. A CRLF shell script fails with "bad interpreter: /bin/sh^M", and a CRLF env file can leave a
+# trailing \r on values.
+*.sh text eol=lf
+docker-compose*.yml text eol=lf
+.env.example text eol=lf
+*.tf text eol=lf
+*.tftpl text eol=lf
+*.hcl text eol=lf
+
+# Binary
+*.png binary
+*.jpg binary
+*.ico binary

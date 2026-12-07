@@ -1,0 +1,68 @@
+'use client';
+
+/** "New resource" button with the kind menu. Used by the workspace header and the Overview. */
+import { ChevronDown, Plus } from 'lucide-react';
+import { useProjectAccess } from '@/components/project-access';
+import { Button } from '@/components/ui/button';
+import { GatedButton } from '@/components/ui/gated-button';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { RESOURCE_KINDS, isManageableKind, type ManageableKind, type ResourceKind } from './model';
+import { KindIcon } from './primitives';
+import { CREATE_PERMISSION } from './resource-permissions';
+import { useWorkspace } from './workspace-context';
+
+export const NEW_RESOURCE_HINT: Record<ManageableKind, string> = {
+  service: 'Empty Cloud Run Service; runs a placeholder until you deploy',
+  job: 'Run-to-completion task, on demand or scheduled',
+  database: 'Managed PostgreSQL on Cloud SQL',
+  secret: 'Versioned value in Secret Manager',
+  bucket: 'Object storage on Cloud Storage',
+};
+
+export function NewResourceMenu({ disconnected = false, variant = 'default', size = 'default' }: {
+  disconnected?: boolean;
+  variant?: 'default' | 'outline';
+  size?: 'default' | 'sm';
+}) {
+  const { environment, openForm, locked, lockReason } = useWorkspace();
+  const { gate } = useProjectAccess();
+  const reason = disconnected ? 'Reconnect this GCP project from Projects to create a resource.' : null;
+  if (reason) {
+    // Blocked: the trigger stays visible, disabled, with why (no menu opens).
+    return (
+      <GatedButton type="button" variant={variant} size={size} reason={reason}>
+        <Plus aria-hidden="true" />New resource<ChevronDown className="opacity-70" aria-hidden="true" />
+      </GatedButton>
+    );
+  }
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={<Button type="button" variant={variant} size={size} />}
+      >
+        <Plus aria-hidden="true" />New resource<ChevronDown className="opacity-70" aria-hidden="true" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent className="w-72">
+        <DropdownMenuLabel>
+          {locked ? lockReason : `Create in ${environment.name}`}
+        </DropdownMenuLabel>
+        {(Object.keys(RESOURCE_KINDS) as ResourceKind[]).filter(isManageableKind).map(kind => {
+          // A kind the Google account can't create stays listed, disabled, with the permission it lacks.
+          const kindReason = gate(CREATE_PERMISSION[kind]);
+          return (
+            <DropdownMenuItem key={kind} disabled={Boolean(kindReason)} title={kindReason ?? undefined}
+              onClick={() => openForm(kind)} className="items-start py-2">
+              <KindIcon kind={kind} className="mt-0.5" />
+              <span className="min-w-0">
+                <span className="block font-medium">{RESOURCE_KINDS[kind].label}</span>
+                <span className="block text-xs text-muted-foreground">{kindReason ?? NEW_RESOURCE_HINT[kind]}</span>
+              </span>
+            </DropdownMenuItem>
+          );
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}

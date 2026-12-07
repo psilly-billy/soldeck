@@ -1,0 +1,239 @@
+import { createHash } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
+import {
+  ensureOwnershipQueue, OWNERSHIP_QUEUE, ownershipColumns, ownershipTransaction, readOwnershipEnvironment,
+  recordClaimAudit, type OwnershipJob,
+} from '../../../packages/db/src/resource-adoption';
+import { unconfirmedInstallConflict } from '../../../packages/db/src/install-identity';
+import type { OwnershipChange, OwnershipPreview } from '../../../packages/core/src/resource-adoption';
+import { CLAIM_NO_CHECKER_REFUSAL, type ClaimLiveCheck, type ResourceClaimRecord } from '../../../packages/core/src/resource-claim';
+import { StaleOwnershipPreview, type AdoptionExecutionPort, type OwnershipSnapshot } from './resource-adoption-adapter';
+import type { ClaimLiveCheckPort } from './resource-claim-check';
+
+interface Checkpoint {
+  snapshot: OwnershipSnapshot;
+  environmentName: string;
+  protectionTier: string;
+  mutationStarted?: boolean;
+  /** The recorded claim ("This is mine"), set by the server at request time and kept through every phase. */
+  claim?: ResourceClaimRecord;
+  /** The last live-install check of a claim. */
+  claimCheck?: ClaimLiveCheck;
+  /** "Are you sure?" warnings the user accepted at request time (round 17), re-checked at confirm. */
+  acceptedOverrides?: string[];
+}
+
+type Row = OwnershipChange & { checkpoint: Checkpoint | null; confirmedOverrides: string[] };
+
+async function load(db: Pool | PoolClient, job: OwnershipJob, lock = false) {
+  const { rows: [change] } = await db.query<Row>(`SELECT ${ownershipColumns}, execution_metadata AS checkpoint,
+    confirmed_overrides AS "confirmedOverrides" FROM resource_ownership_changes WHERE organization_id = $1 AND id = $2 ${lock ? 'FOR UPDATE' : ''}`, [job.organizationId, job.id]);
+  if (change?.checkpoint?.claim) change.claim = change.checkpoint.claim;
+  return change;
+}
+
+/** A claim refused by the worker: the change fails with this sentence (never recovery). */
+class ClaimRefused extends Error {
+  constructor(message: string, readonly liveCheck?: ClaimLiveCheck) {
+    super(message);
+  }
+}
+
+/**
+ * The worker's claim gate, before planning and again right before importing: the target
+ * Environment is not in install conflict (unless the user accepted the `copied_database` warning
+ * for this change), and no live install still names the claimed environment.
+ */
+async function checkClaim(pool: Pool, change: Row, claim: ResourceClaimRecord, checker: ClaimLiveCheckPort | undefined) {
+  const conflict = change.environmentId
+    ? await unconfirmedInstallConflict(pool, change.organizationId, change.environmentId,
+      [...(change.checkpoint?.acceptedOverrides ?? []), ...change.confirmedOverrides])
+    : null;
+  if (conflict) throw new ClaimRefused(conflict.reason);
+  if (!checker) throw new ClaimRefused(CLAIM_NO_CHECKER_REFUSAL);
+  const liveCheck = await checker.check(change, claim);
+  if (!liveCheck.allowed) throw new ClaimRefused(liveCheck.message, liveCheck);
+  return liveCheck;
+}
+
+function claimAudit(pool: Pool, change: OwnershipChange, claim: ResourceClaimRecord,
+  step: 'refused' | 'succeeded' | 'failed', details: Record<string, unknown>) {
+  return recordClaimAudit(pool, {
+    organizationId: change.organizationId, cloudTargetId: change.cloudTargetId, environmentId: change.environmentId,
+    actor: 'soldeck worker', step, outcome: step,
+    details: { ...claim, ownershipChangeId: change.id, externalResourceId: change.externalResourceId, ...details },
+  }).catch(() => {});
+}
+
+async function currentEnvironment(client: PoolClient, change: OwnershipChange) {
+  if (!change.environmentId) throw new StaleOwnershipPreview('The Environment was deleted.');
+  const environment = await readOwnershipEnvironment(client, change.organizationId, change.environmentId, true);
+  if (environment.disconnected || environment.target !== change.cloudTargetId ||
+      environment.project !== change.identity.projectId || environment.region !== change.identity.region) {
+    throw new StaleOwnershipPreview('The Cloud Target changed. Request a new preview.');
+  }
+  return environment;
+}
+
+async function resolveDependencies(db: Pool, change: OwnershipChange, preview: OwnershipPreview) {
+  for (const dependency of preview.dependencies) {
+    const [project, region, native] = dependency.resourceType === 'database'
+      ? dependency.nativeName.split(':') : dependency.nativeName.split('/').filter((_, index) => index % 2);
+    const { rows: [row] } = await db.query<{ id: string }>(`SELECT er.id
+      FROM external_resources er JOIN cloud_targets ct
+        ON (ct.organization_id, ct.id) = (er.organization_id, er.cloud_target_id)
+      WHERE er.organization_id = $1 AND ct.project_id = $2 AND ct.disconnected_at IS NULL
+        AND er.resource_type = $3 AND er.native_name = $4
+        AND ($5::text IS NULL OR er.region = $5)
+      ORDER BY (ct.id = $6) DESC, er.id LIMIT 1`, [change.organizationId, project, dependency.resourceType,
+      native ?? region, dependency.resourceType === 'database' ? region : null, change.cloudTargetId]);
+    if (row) {
+      dependency.externalResourceId = row.id;
+      if (dependency.resolution !== 'missing') dependency.resolution = 'resolved';
+    }
+  }
+}
+
+async function finish(client: PoolClient, change: Row) {
+  const { organizationId, environmentId, managedResourceId, cloudTargetId, identity } = change;
+  const { projectId, region, nativeName } = identity;
+  const consoleUrl = `https://console.cloud.google.com/run/detail/${region}/${nativeName}/metrics?project=${projectId}`;
+  if (change.action === 'adopt') {
+    const preview = change.preview;
+    if (!preview?.spec) throw new Error('The saved adoption preview is incomplete.');
+    const summary = { identity, adoptedAt: new Date().toISOString(), dependencies: preview.dependencies, limitations: preview.limitations };
+    const result = await client.query(`INSERT INTO managed_resources
+        (organization_id, environment_id, id, resource_type, name, compute_driver, spec, applied_spec, status, console_url, adoption)
+      VALUES ($1,$2,$3,'service',$4,'cloud_run',$5,$5,'healthy',$6,$7)
+      ON CONFLICT (organization_id, environment_id, resource_type, name) DO UPDATE
+        SET spec = EXCLUDED.spec, applied_spec = EXCLUDED.applied_spec, status = 'healthy',
+          console_url = EXCLUDED.console_url, adoption = EXCLUDED.adoption, released_at = NULL, updated_at = clock_timestamp()
+        WHERE managed_resources.id = EXCLUDED.id AND managed_resources.released_at IS NOT NULL
+          AND managed_resources.adoption IS NOT NULL`,
+    [organizationId, environmentId, managedResourceId, nativeName, preview.spec, consoleUrl, summary]);
+    if (result.rowCount !== 1) throw new Error('The managed resource identity changed.');
+    await client.query(`DELETE FROM external_resources WHERE organization_id = $1 AND cloud_target_id = $2
+      AND native_name = $3 AND region = $4 AND resource_type = 'service'`, [organizationId, cloudTargetId, nativeName, region]);
+  } else {
+    const result = await client.query(`UPDATE managed_resources SET released_at = clock_timestamp(), updated_at = clock_timestamp()
+      WHERE organization_id = $1 AND environment_id = $2 AND id = $3 AND adoption IS NOT NULL AND released_at IS NULL`,
+    [organizationId, environmentId, managedResourceId]);
+    if (result.rowCount !== 1) throw new Error('The managed resource identity changed.');
+    const { rows: [external] } = await client.query<{ id: string }>(`INSERT INTO external_resources
+      (organization_id, cloud_target_id, resource_type, native_name, region) VALUES ($1,$2,'service',$3,$4)
+      ON CONFLICT (organization_id, cloud_target_id, resource_type, region, native_name)
+      DO UPDATE SET last_synced_at = clock_timestamp() RETURNING id`, [organizationId, cloudTargetId, nativeName, region]);
+    change.externalResourceId = external.id;
+  }
+  await client.query(`UPDATE resource_ownership_changes SET status = 'succeeded', completed_at = clock_timestamp(),
+    error_message = NULL, external_resource_id = $3, receipt = $4 WHERE organization_id = $1 AND id = $2`,
+  [organizationId, change.id, change.externalResourceId, { action: change.action, identity, verifiedAt: new Date().toISOString() }]);
+}
+
+async function processOwnershipJob(pool: Pool, adapter: AdoptionExecutionPort, job: OwnershipJob, checker?: ClaimLiveCheckPort) {
+  const change = await load(pool, job);
+  if (!change) return;
+  const claim = change.claim;
+  if (job.phase === 'plan') {
+    if (change.status !== 'planning') return;
+    try {
+      const environment = await ownershipTransaction(pool, client => currentEnvironment(client, change));
+      const claimCheck = claim ? await checkClaim(pool, change, claim, checker) : undefined;
+      const { preview, snapshot } = await adapter.plan(change);
+      await resolveDependencies(pool, change, preview);
+      if (claim && claimCheck) preview.claim = { record: claim, liveCheck: claimCheck };
+      const acceptedOverrides = change.checkpoint?.acceptedOverrides;
+      const checkpoint: Checkpoint = { snapshot, environmentName: environment.name, protectionTier: environment.tier,
+        ...(claim ? { claim, claimCheck } : {}), ...(acceptedOverrides?.length ? { acceptedOverrides } : {}) };
+      const digest = createHash('sha256').update(JSON.stringify([change.id, preview, checkpoint])).digest('hex');
+      await pool.query(`UPDATE resource_ownership_changes
+        SET status = 'awaiting_confirmation', preview = $3, preview_digest = $4, execution_metadata = $5,
+           expires_at = clock_timestamp() + interval '15 minutes'
+        WHERE organization_id = $1 AND id = $2 AND status = 'planning'`,
+      [job.organizationId, job.id, preview, digest, checkpoint]);
+    } catch (error) {
+      const message = error instanceof StaleOwnershipPreview || error instanceof ClaimRefused
+        ? error.message : 'The ownership preview could not be prepared.';
+      const failed = await pool.query(`UPDATE resource_ownership_changes SET status = 'failed', completed_at = clock_timestamp(), error_message = $3
+        WHERE organization_id = $1 AND id = $2 AND status = 'planning'`, [job.organizationId, job.id, message]);
+      if (claim && failed.rowCount) {
+        await claimAudit(pool, change, claim, error instanceof ClaimRefused ? 'refused' : 'failed', {
+          reason: message, phase: 'plan', ...(error instanceof ClaimRefused && error.liveCheck ? { liveCheck: error.liveCheck } : {}),
+        });
+      }
+    }
+    return;
+  }
+  if (change.status !== 'executing' || !change.checkpoint) return;
+  const { snapshot } = change.checkpoint;
+  let mutationStarted = Boolean(change.checkpoint.mutationStarted);
+  try {
+    if (job.phase === 'execute') {
+      if (mutationStarted) throw new Error('Ownership mutation has already started.');
+      await adapter.verify(change, snapshot);
+      // A claim is checked again immediately before importing: another install may have applied meanwhile.
+      if (claim) {
+        const liveCheck = await checkClaim(pool, change, claim, checker);
+        await pool.query(`UPDATE resource_ownership_changes SET execution_metadata = execution_metadata || $3::jsonb
+          WHERE organization_id = $1 AND id = $2 AND status = 'executing'`,
+        [job.organizationId, job.id, JSON.stringify({ claimCheck: liveCheck })]);
+      }
+      await ownershipTransaction(pool, async client => {
+        const environment = await currentEnvironment(client, change);
+        const row = await load(client, job, true);
+        if (!row || row.status !== 'executing' || row.checkpoint?.mutationStarted) throw new Error('The reservation changed.');
+        if (environment.name !== change.checkpoint?.environmentName || environment.tier !== change.checkpoint.protectionTier) {
+          throw new StaleOwnershipPreview('The Environment changed. Request a new preview.');
+        }
+        await client.query(`UPDATE resource_ownership_changes SET execution_metadata = execution_metadata ||
+          '{"mutationStarted":true}'::jsonb WHERE organization_id = $1 AND id = $2`, [job.organizationId, job.id]);
+      });
+      mutationStarted = true;
+      await adapter.mutate(change, snapshot);
+    }
+    const result = await adapter.inspect(change, snapshot);
+    if (result === 'unchanged' && job.phase === 'reconcile' && mutationStarted) {
+      await pool.query(`UPDATE resource_ownership_changes SET status = 'failed', completed_at = clock_timestamp(),
+        error_message = 'Recovery verified that the isolated state did not change.'
+        WHERE organization_id = $1 AND id = $2 AND status = 'executing'`, [job.organizationId, job.id]);
+      return;
+    }
+    if (result !== 'complete' || !mutationStarted) throw new Error('The ownership mutation could not be verified.');
+    const finished = await ownershipTransaction(pool, async client => {
+      await currentEnvironment(client, change);
+      const row = await load(client, job, true);
+      if (row?.status !== 'executing') return false;
+      await finish(client, row);
+      return true;
+    });
+    if (claim && finished) await claimAudit(pool, change, claim, 'succeeded', { managedResourceId: change.managedResourceId });
+  } catch (error) {
+    const recovery = mutationStarted || job.phase === 'reconcile';
+    const message = recovery
+      ? 'The isolated state change needs administrator reconciliation.'
+      : error instanceof StaleOwnershipPreview || error instanceof ClaimRefused
+        ? error.message : 'The approved ownership change could not be executed.';
+    const updated = await pool.query(`UPDATE resource_ownership_changes SET status = $3, error_message = $4,
+      completed_at = CASE WHEN $3 = 'failed' THEN clock_timestamp() ELSE NULL END
+      WHERE organization_id = $1 AND id = $2 AND status = 'executing'`,
+    [job.organizationId, job.id, recovery ? 'recovery_required' : 'failed', message]);
+    if (claim && updated.rowCount) {
+      await claimAudit(pool, change, claim, error instanceof ClaimRefused && !recovery ? 'refused' : 'failed', {
+        reason: message, phase: job.phase, ...(recovery ? { recoveryRequired: true } : {}),
+        ...(error instanceof ClaimRefused && error.liveCheck ? { liveCheck: error.liveCheck } : {}),
+      });
+    }
+  }
+}
+
+/**
+ * `claimCheck`: the live-install check for claims ("This is mine"). Without it every claim is
+ * refused; ordinary adoption does not use it.
+ */
+export async function runResourceAdoptionWorker(pool: Pool, boss: Parameters<typeof ensureOwnershipQueue>[0], adapter: AdoptionExecutionPort,
+  claimCheck?: ClaimLiveCheckPort) {
+  await ensureOwnershipQueue(boss);
+  return boss.work<OwnershipJob>(OWNERSHIP_QUEUE, async jobs => {
+    for (const job of jobs) await processOwnershipJob(pool, adapter, job.data, claimCheck);
+  });
+}

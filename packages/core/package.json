@@ -1,0 +1,11 @@
+{
+  "name": "@soldeck/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./github-app": "./src/github-app.ts"
+  },
+  "scripts": {},
+  "dependencies": {}
+}

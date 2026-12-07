@@ -1,0 +1,89 @@
+import {
+  GCP_CAPABILITIES, requiredGcpApis,
+  type AccountAccessPort, type CloudExecutionPort, type CloudTarget, type GcpProjectAccess, type VerificationResult,
+} from '@soldeck/core';
+import { GcpAccountAccessAdapter } from './gcp-account-access';
+import { GcpApiError, GcpUserTokenProvider } from './gcp-ops-adapter';
+import { GcpCredentialsError } from './gcp-user-credentials';
+
+/** What each API Soldeck uses is for, as the note shown when it is off. */
+const API_PURPOSE: Readonly<Record<(typeof requiredGcpApis)[number], string>> = {
+  'serviceusage.googleapis.com': 'Service Usage API is off: needed to see and turn on APIs.',
+  'cloudresourcemanager.googleapis.com': 'Cloud Resource Manager API is off: needed to read the project and who can access it.',
+  'run.googleapis.com': 'Cloud Run API is off: needed to deploy services and jobs.',
+  'sqladmin.googleapis.com': 'Cloud SQL Admin API is off: needed for databases.',
+  'secretmanager.googleapis.com': 'Secret Manager API is off: needed for secrets.',
+  'storage.googleapis.com': 'Cloud Storage API is off: needed for buckets and for the private bucket where Soldeck keeps its records.',
+};
+
+type Tokens = Pick<GcpUserTokenProvider, 'requestJson'>;
+
+export interface GcpVerificationAdapterOptions {
+  access?: AccountAccessPort;
+  tokens?: Tokens;
+}
+
+/** One plain sentence about what the account can do in the project (also printed by `pnpm doctor --project`). */
+export function projectAccessSummary(projectId: string, access: GcpProjectAccess): string {
+  const labels = (ids: string[]) => ids.map(id => GCP_CAPABILITIES[id as keyof typeof GCP_CAPABILITIES].label).join(', ');
+  const full = access.capabilities.filter(entry => entry.level === 'full').map(entry => entry.id);
+  const limited = access.capabilities.filter(entry => entry.level === 'partial' || entry.level === 'view').map(entry => entry.id);
+  switch (access.level) {
+    case 'full': return `Your Google account has full control in ${projectId}.`;
+    case 'read_only': return `Your Google account can only look in ${projectId}. Soldeck shows everything, and controls that need more access are turned off.`;
+    default: return `Your Google account can change ${full.length ? labels(full) : 'some things'} in ${projectId}` +
+      `${limited.length ? `, and only look at ${labels(limited)}` : ''}.`;
+  }
+}
+
+/**
+ * The connection check (round 17): read-only. It answers two questions, as the signed-in Google
+ * account: can the account reach the project, and what can it do there. It never changes the
+ * project: no service account, no role, no API, no bucket. A project the account can only read is
+ * still connected (healthy). APIs that are off are reported as notes, not fixed.
+ */
+export class GcpVerificationAdapter implements CloudExecutionPort {
+  private readonly access: AccountAccessPort;
+  private readonly tokens: Tokens;
+
+  constructor(options: GcpVerificationAdapterOptions = {}) {
+    this.tokens = options.tokens ?? new GcpUserTokenProvider();
+    this.access = options.access ?? new GcpAccountAccessAdapter();
+  }
+
+  async verifyCloudTarget(target: CloudTarget): Promise<VerificationResult> {
+    const { projectId } = target;
+    const access = await this.access.checkProject(projectId);
+    if (access.error) return { status: 'failed', diagnostics: [access.error], access };
+    if (!access.granted.includes('resourcemanager.projects.get')) {
+      return {
+        status: 'failed', access,
+        diagnostics: [`Your Google account cannot see the project ${projectId} (it doesn't have resourcemanager.projects.get there). ` +
+          'Check the project ID, or sign in with a Google account that has access to it.'],
+      };
+    }
+
+    const notes = [projectAccessSummary(projectId, access)];
+    notes.push(...await this.apiNotes(projectId, access));
+    return { status: 'healthy', diagnostics: notes, access };
+  }
+
+  /** Which of the APIs Soldeck uses are off, as plain notes. Never turns anything on. */
+  private async apiNotes(projectId: string, access: GcpProjectAccess): Promise<string[]> {
+    if (!access.granted.includes('serviceusage.services.list')) {
+      return ["Soldeck could not see which Google Cloud APIs are on in this project (your Google account doesn't have serviceusage.services.list)."];
+    }
+    const names = requiredGcpApis.map(api => `names=${encodeURIComponent(`projects/${projectId}/services/${api}`)}`).join('&');
+    try {
+      const listed = await this.tokens.requestJson<{ services?: { name?: string; config?: { name?: string }; state?: string }[] }>(
+        projectId, `https://serviceusage.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/services:batchGet?${names}`);
+      const states = new Map((listed.services ?? []).map(service =>
+        [service.config?.name ?? service.name?.split('/').pop() ?? '', service.state]));
+      return requiredGcpApis.filter(api => states.get(api) !== 'ENABLED').map(api => API_PURPOSE[api]);
+    } catch (error) {
+      if (error instanceof GcpCredentialsError) return [error.message];
+      const detail = error instanceof GcpApiError ? ` ${error.message}` : '';
+      return [`Soldeck could not see which Google Cloud APIs are on in this project.${detail}`];
+    }
+  }
+}
