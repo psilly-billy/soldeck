@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import type { IamMutationResult } from '@soldeck/core';
 import { errorMessage, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
+import { SensitivePrincipal } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -190,7 +191,7 @@ export function IamBindingDialog({
 
             <div className="grid gap-2.5 rounded-lg border border-border bg-muted/20 p-3">
               <label className="grid gap-1 font-medium text-foreground">
-                <span>Type <code className="font-mono">{member.trim() || 'principal'}</code> to confirm principal</span>
+                <span>Type <code className="font-mono">{member.trim() ? <SensitivePrincipal principal={member.trim()} /> : 'principal'}</code> to confirm principal</span>
                 <Input
                   aria-label="Confirm principal"
                   value={confirmMember}

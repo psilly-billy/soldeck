@@ -8,6 +8,7 @@ import {
 import { cn } from 'cn';
 import type { ProjectServiceAccount } from '@soldeck/core';
 import { useProjectAccess } from '@/components/project-access';
+import { Sensitive, SensitivePrincipal, SensitiveServiceAccount, useSensitivePreferences, SensitiveText } from '@/components/sensitive';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
@@ -61,6 +62,7 @@ export function IamTab({
 }) {
   const { iam, loading, checking, loadError, checkError, reload, runCheck } = useIam();
   const { gate } = useProjectAccess();
+  const { hideSensitive } = useSensitivePreferences();
   const [query, setQuery] = useState('');
   const [notice, setNotice] = useState('');
   // The request's correlation id stays out of the visible notice: it is offered as a hover reference only.
@@ -170,7 +172,7 @@ export function IamTab({
                     return (
                       <li key={member} className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-foreground">
                         <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                          <span className="break-all">{member}</span>
+                          <span className="break-all"><SensitivePrincipal principal={member} /></span>
                           {system && <SystemBadge reason={system.reason} className="font-sans" />}
                         </span>
                         {!binding.condition && (
@@ -186,7 +188,9 @@ export function IamTab({
                               size="xs"
                               variant="ghost"
                               reason={mutateReason}
-                              aria-label={`Revoke ${binding.role} from ${member}`}
+                              aria-label={hideSensitive && member !== 'allUsers' && member !== 'allAuthenticatedUsers'
+                                ? `Revoke ${binding.role}`
+                                : `Revoke ${binding.role} from ${member}`}
                               onClick={() => setBindingDialog({ action: 'revoke', member, role: binding.role })}
                             >
                               <Trash2 className="size-3" aria-hidden="true" />
@@ -226,7 +230,7 @@ export function IamTab({
               {iam.warnings.map((w, idx) => (
                 <li key={`${w.code}-${idx}`} className="flex items-center gap-1.5">
                   <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
-                  {w.message}
+                  <SensitiveText text={w.message} />
                 </li>
               ))}
             </ul>
@@ -249,7 +253,7 @@ export function IamTab({
                 <li key={sa.email} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/20 p-3 text-xs" data-testid="project-service-account">
                   <div className="grid min-w-0 gap-0.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="break-all font-mono font-semibold text-foreground">{sa.email}</span>
+                      <span className="break-all font-mono font-semibold text-foreground"><SensitiveServiceAccount email={sa.email} /></span>
                       <StatusPill tone={sa.disabled ? 'warning' : 'success'}>
                         {sa.disabled ? 'Disabled' : 'Enabled'}
                       </StatusPill>
@@ -263,7 +267,9 @@ export function IamTab({
                     size="xs"
                     variant="outline"
                     reason={disconnectedReason}
-                    aria-label={`${sa.disabled ? 'Enable' : 'Disable'} ${sa.email}`}
+                    aria-label={hideSensitive
+                      ? `${sa.disabled ? 'Enable' : 'Disable'} service account`
+                      : `${sa.disabled ? 'Enable' : 'Disable'} ${sa.email}`}
                     onClick={() => setStateSaTarget(sa)}
                   >
                     {sa.disabled ? 'Enable' : 'Disable'}
@@ -337,7 +343,7 @@ export function IamTab({
         </h3>
         <p className="text-xs text-muted-foreground">
           {googleEmail
-            ? <>Signed in with Google as <span className="font-mono text-foreground">{googleEmail}</span>. Soldeck uses your own Google login and nothing more.</>
+            ? <>Signed in with Google as <span className="font-mono text-foreground"><Sensitive value={googleEmail} what="email address" /></span>. Soldeck uses your own Google login and nothing more.</>
             : 'Soldeck uses your own Google login and nothing more.'}
         </p>
         <AccountAccessStrip disconnected={disconnected} />

@@ -3,6 +3,7 @@
 import { useId, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import type { InstallIdentitySummary } from '@soldeck/core';
+import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { InlineAlert } from '@/components/workspace/primitives';
@@ -50,12 +51,12 @@ export function TakeOverCandidateList({ install, limit = 6 }: { install: Install
         return (
           <li key={candidate.installId} className="min-w-0 break-words text-[13px] leading-relaxed">
             <span className="font-medium text-foreground">{pluralEnvironments(candidate.environmentCount)}</span>
-            {' '}created by install <code className="font-mono text-foreground">{candidate.shortId}</code>:{' '}
+            {' '}created by install <code className="font-mono text-foreground"><Sensitive value={candidate.shortId} what="install ID" /></code>:{' '}
             {shown.map((environment, index) => (
               <span key={environment.environmentId}>
                 {index > 0 && ', '}
                 <span className="text-foreground">{environment.environmentName}</span>
-                <span className="text-muted-foreground"> in {environment.projectId}</span>
+                <span className="text-muted-foreground"> in <Sensitive value={environment.projectId} what="project ID" kind="project-id" /></span>
               </span>
             ))}
             {more > 0 && <span className="text-muted-foreground">{`, and ${more} more`}</span>}
@@ -109,7 +110,6 @@ export function InstallTakeOverChoice({ install, onChanged, place }: {
 
   const spinner = (kind: typeof pending) => pending === kind && <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />;
   const live = install.liveInstall;
-  const shortIds = install.takeOverCandidates.map(candidate => candidate.shortId).join(' or ');
 
   return (
     <div className="grid gap-3" data-install-choice={place}>
@@ -126,7 +126,18 @@ export function InstallTakeOverChoice({ install, onChanged, place }: {
             onSubmit={event => { event.preventDefault(); if (typed.trim()) void send('typed'); }}
           >
             <label htmlFor={inputId} className="text-xs font-medium text-muted-foreground">
-              <span>Type the previous install id (<span className="font-mono text-foreground">{shortIds}</span>) to confirm</span>
+              <span>
+                Type the previous install id (
+                <span className="font-mono text-foreground">
+                  {install.takeOverCandidates.map((candidate, index) => (
+                    <span key={candidate.installId}>
+                      {index > 0 && ' or '}
+                      <Sensitive value={candidate.shortId} what="install ID" />
+                    </span>
+                  ))}
+                </span>
+                ) to confirm
+              </span>
             </label>
             <div className="flex flex-wrap items-center gap-2">
               <Input id={inputId} value={typed} onChange={event => setTyped(event.target.value)} autoComplete="off"
@@ -158,7 +169,10 @@ export function InstallTakeOverChoice({ install, onChanged, place }: {
       {place === 'settings' && install.copyAnswer ? (
         <div className="grid gap-1.5">
           <p className="text-xs leading-relaxed text-muted-foreground">
-            {install.copyAnswer.actor} answered &ldquo;{TAKE_OVER_NO}&rdquo; (
+            {install.copyAnswer.actor.includes('@')
+              ? <Sensitive value={install.copyAnswer.actor} what="email address" />
+              : install.copyAnswer.actor}{' '}
+            answered &ldquo;{TAKE_OVER_NO}&rdquo; (
             <time dateTime={install.copyAnswer.answeredAt} title={formatExact(install.copyAnswer.answeredAt)}>
               {formatRelative(install.copyAnswer.answeredAt)}
             </time>

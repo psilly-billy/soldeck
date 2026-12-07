@@ -93,8 +93,14 @@ describe('the take-over prompt at the top of every page', () => {
     const prompt = await screen.findByTestId('install-prompt');
     expect(within(prompt).getByRole('heading', { name: TAKE_OVER_QUESTION })).toBeTruthy();
     expect(prompt.textContent).toContain('3 environments were created by an earlier install and are marked as copied until you decide. Until then, every change to them asks you to confirm first.');
-    expect(prompt.textContent).toContain('2 environments created by install aaaaaaaa: production in acme-prod, staging in acme-prod');
-    expect(prompt.textContent).toContain('1 environment created by install bbbbbbbb: preview in acme-dev');
+    const hiddenInstallIds = within(prompt).getAllByRole('button', { name: 'Hidden install ID. Press Enter to show.' });
+    expect(hiddenInstallIds).toHaveLength(2);
+    fireEvent.click(hiddenInstallIds[0]);
+    fireEvent.click(hiddenInstallIds[1]);
+    expect(within(prompt).getByText('aaaaaaaa')).toBeTruthy();
+    expect(within(prompt).getByText('bbbbbbbb')).toBeTruthy();
+    expect(prompt.textContent).toContain('production in acme-prod, staging in acme-prod');
+    expect(prompt.textContent).toContain('preview in acme-dev');
     expect(prompt.textContent).toContain('This install will manage these 3 environments again. Only do this if the original install is no longer running');
     expect(within(prompt).queryByRole('textbox')).toBeNull();
 

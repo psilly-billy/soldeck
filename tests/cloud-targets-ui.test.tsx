@@ -226,9 +226,11 @@ describe('AccountProjects (choose your projects)', () => {
     expect(await screen.findByTestId('access-summary')).toBeTruthy();
     expect(screen.getByTestId('access-summary').textContent).toBe('You can see 4 projects: full control in 1, partial in 1, read-only in 1.');
     expect(screen.getAllByText('Choosing a project changes nothing in Google Cloud.').length).toBeGreaterThan(0);
-    expect(screen.getByRole('region', { name: 'example.com' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Organisation' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'No organisation' })).toBeTruthy();
-    expect(screen.getByText('Shop / Prod')).toBeTruthy();
+    const folderToggles = screen.getAllByRole('button', { name: 'Hidden folder. Press Enter to show.' });
+    for (const toggle of folderToggles) fireEvent.click(toggle);
+    expect(folderToggles.some(toggle => toggle.textContent?.includes('Shop / Prod'))).toBe(true);
     // The managed project has no checkbox, a link instead.
     expect(screen.queryByRole('checkbox', { name: 'Manage Acme Production with Soldeck' })).toBeNull();
     expect(screen.getByRole('link', { name: 'Managed · Open' }).getAttribute('href')).toBe(`/projects/${connectedTarget.id}`);

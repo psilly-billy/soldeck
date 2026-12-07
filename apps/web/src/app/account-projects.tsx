@@ -16,6 +16,8 @@ import { Building2, CheckCircle2, Folder, LoaderCircle, RefreshCw, Search } from
 import type { DisconnectedProjectEnvironments } from '@soldeck/core';
 import type { GcpProjectAccess } from '../../../../packages/core/src/gcp-permissions';
 import { AccessLevelBadge, CapabilityChips } from '@/components/capability-chips';
+import { CreateProject } from '@/components/create-project-dialog';
+import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
@@ -135,6 +137,7 @@ interface AddResult {
 
 export function AccountProjects({ disconnected = [] }: { disconnected?: DisconnectedProjectEnvironments[] }) {
   const router = useRouter();
+  const { hideSensitive } = useSensitivePreferences();
   const [discovery, setDiscovery] = useState<AccountDiscovery | null>(null);
   const [loadError, setLoadError] = useState('');
   const [query, setQuery] = useState('');
@@ -163,6 +166,12 @@ export function AccountProjects({ disconnected = [] }: { disconnected?: Disconne
 
   // Opening the page checks every project not checked in the last 15 minutes.
   useEffect(() => { void check(false); }, [check]);
+
+  /** A project was created (or refused): read the list again and refresh the page's own data. */
+  const projectCreated = useCallback(() => {
+    void check(false);
+    router.refresh();
+  }, [check, router]);
 
   const running = Boolean(discovery?.check.running);
   useEffect(() => {
@@ -256,7 +265,7 @@ export function AccountProjects({ disconnected = [] }: { disconnected?: Disconne
         <span>
           <strong className="font-medium">Choosing a project changes nothing in Google Cloud.</strong>{' '}
           Soldeck only remembers it and reads what is there, as your Google account
-          {discovery ? <> (<span className="break-all">{discovery.account}</span>)</> : null}.
+          {discovery ? <> (<Sensitive value={discovery.account} what="email address" className="break-all" />)</> : null}.
         </span>
       </p>
 
@@ -321,25 +330,34 @@ export function AccountProjects({ disconnected = [] }: { disconnected?: Disconne
                 <option value="not_managed">Not managed yet</option>
               </NativeSelect>
             </label>
+            <CreateProject account={discovery.account} onCreated={projectCreated} buttonClassName="h-8" />
           </div>
 
           {discovery.projects.length === 0 && (
-            <p className="empty">Your Google account cannot see any Google Cloud project. Add one by its ID below, or sign in with another account.</p>
+            <p className="empty">Your Google account cannot see any Google Cloud project. Create one, add one by its ID below, or sign in with another account.</p>
           )}
           {discovery.projects.length > 0 && visible.length === 0 && (
             <p className="text-sm text-muted-foreground">No project matches.</p>
           )}
 
           {groups.map(group => (
-            <section key={group.key} aria-label={group.label} className="grid gap-2">
+            <section
+              key={group.key}
+              aria-label={group.kind === 'organization' && hideSensitive ? 'Organisation' : group.label}
+              className="grid gap-2"
+            >
               <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                <Building2 size={14} className="text-muted-foreground" aria-hidden="true" />{group.label}
+                <Building2 size={14} className="text-muted-foreground" aria-hidden="true" />
+                {group.kind === 'organization'
+                  ? <Sensitive value={group.label} what="organisation" />
+                  : group.label}
               </h2>
               {group.sections.map(section => (
                 <div key={section.path || 'root'} className="grid gap-1.5">
                   {section.path && (
                     <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <Folder size={12} aria-hidden="true" />{section.path}
+                      <Folder size={12} aria-hidden="true" />
+                      <Sensitive value={section.path} what="folder" />
                     </p>
                   )}
                   <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
@@ -376,7 +394,7 @@ export function AccountProjects({ disconnected = [] }: { disconnected?: Disconne
         <ul className="grid gap-1 text-xs" aria-live="polite" data-testid="add-results">
           {results.map(result => (
             <li key={result.projectId} className={result.ok ? 'text-foreground' : 'text-destructive'}>
-              <span className="font-mono">{result.projectId}</span>: {result.message}
+              <span className="font-mono"><Sensitive value={result.projectId} what="project ID" kind="project-id" /></span>: {result.message}
               {result.ok && result.cloudTargetId && (
                 <> <Link href={workspaceHref(result.cloudTargetId)} className="font-medium text-primary underline">Open</Link></>
               )}
@@ -427,7 +445,9 @@ function ProjectRow({ project, checking, selected, disconnected, disabled, onTog
   onToggle: () => void;
   onReconnect: (project: DisconnectedProjectEnvironments) => void;
 }) {
+  const { hideProjectIds } = useSensitivePreferences();
   const inputId = `project-${project.projectId}`;
+  const displayMatchesId = project.displayName === project.projectId;
   return (
     <li className="grid gap-2 px-3 py-2.5 sm:px-4" data-testid="discovered-project">
       <div className="flex min-w-0 items-start gap-2.5">
@@ -437,11 +457,17 @@ function ProjectRow({ project, checking, selected, disconnected, disabled, onTog
           <span className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         ) : (
           <input id={inputId} type="checkbox" className="mt-1 size-4 shrink-0" checked={selected} disabled={disabled}
-            onChange={onToggle} aria-label={`Manage ${project.displayName} with Soldeck`} />
+            onChange={onToggle} aria-label={hideProjectIds && displayMatchesId ? 'Manage project with Soldeck' : `Manage ${project.displayName} with Soldeck`} />
         )}
         <label htmlFor={project.managed || disconnected ? undefined : inputId} className="grid min-w-0 flex-1 gap-0.5">
-          <span className="break-words text-sm font-medium text-foreground">{project.displayName}</span>
-          <span className="break-all font-mono text-[11px] text-muted-foreground">{project.projectId}</span>
+          <span className="break-words text-sm font-medium text-foreground">
+            {displayMatchesId
+              ? <Sensitive value={project.displayName} what="project ID" kind="project-id" className="break-words" />
+              : project.displayName}
+          </span>
+          <span className="break-all font-mono text-[11px] text-muted-foreground">
+            <Sensitive value={project.projectId} what="project ID" kind="project-id" className="break-all" />
+          </span>
         </label>
         <span className="flex shrink-0 flex-col items-end gap-1">
           {checking ? (

@@ -4,6 +4,7 @@ import { notFound, redirect } from 'next/navigation';
 import { EnvironmentConflict, EnvironmentNotFound, type ActorContext, type Environment } from '@soldeck/core';
 import { AuthGate } from '@/components/auth-gate';
 import { formatProjectTitle, PLAIN_TITLE_METADATA } from '@/lib/page-titles';
+import { readServerSensitivePreferences } from '@/lib/sensitive-server';
 import {
   blueprintsHref, canonicalProjectAliasRedirect, withSearchParams, workspaceHref,
   type PageSearchParams,
@@ -64,14 +65,20 @@ export async function generateMetadata({ params, searchParams }: {
   try {
     const auth = await resolvePageAuth();
     if (auth.status !== 'authenticated') return PLAIN_TITLE_METADATA;
-    const [{ id }, query] = await Promise.all([params, searchParams]);
+    const [{ id }, query, prefs] = await Promise.all([params, searchParams, readServerSensitivePreferences()]);
     const resolved = await resolveProjectTarget(auth.actor, id);
     if (!resolved) return PLAIN_TITLE_METADATA;
     const projectLoc = parseProjectLocation(query);
     if (projectLoc) {
-      return { title: formatProjectTitle({ tab: projectLoc.tab, projectId: resolved.cloudTarget.projectId }) };
+      return {
+        title: formatProjectTitle({
+          tab: projectLoc.tab,
+          projectId: resolved.cloudTarget.projectId,
+          hideProjectId: prefs.hideProjectIds,
+        }),
+      };
     }
-    return { title: resolved.cloudTarget.projectId };
+    return prefs.hideProjectIds ? { title: 'Project' } : { title: resolved.cloudTarget.projectId };
   } catch {
     return PLAIN_TITLE_METADATA;
   }

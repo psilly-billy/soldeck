@@ -40,6 +40,7 @@ import { ResourceFormSheet } from '@/components/workspace/resource-form-sheet';
 import { Toaster } from '@/components/workspace/toaster';
 import { useWorkspace } from '@/components/workspace/workspace-context';
 import { RelativeTime } from '@/components/relative-time';
+import { Sensitive, SensitiveGitHubRepo, SensitiveServiceAccount } from '@/components/sensitive';
 import { StartedByText } from '@/components/started-by';
 import { ORIGIN_LABELS } from '@/lib/ui-labels';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -950,7 +951,7 @@ function ServiceDetailBody({
 
   const unavailable = disconnected ? (
     <InlineAlert tone="warning" title="Project disconnected">
-      Reconnect <span className="font-mono">{target.projectId}</span> before observing live Cloud Run state.
+      Reconnect <span className="font-mono"><Sensitive value={target.projectId} what="project ID" kind="project-id" /></span> before observing live Cloud Run state.
     </InlineAlert>
   ) : !provisioned ? (
     <DetailEmptyState
@@ -1041,7 +1042,7 @@ function ServiceDetailBody({
 
       {data && origin === 'external' && (
         <InlineAlert tone="info" title={`${ORIGIN_LABELS.external}: Cloud Run Service`}>
-          Found in <span className="font-mono">{target.projectId}</span> and not managed by Soldeck. Soldeck can't change its configuration; it shows the live GCP state and links to the GCP Console.
+          Found in <span className="font-mono"><Sensitive value={target.projectId} what="project ID" kind="project-id" /></span> and not managed by Soldeck. Soldeck can't change its configuration; it shows the live GCP state and links to the GCP Console.
         </InlineAlert>
       )}
 
@@ -1191,12 +1192,27 @@ function ServiceDetailBody({
         <Panel className="grid gap-4 p-5">
           <h2 className="text-sm font-semibold tracking-tight text-foreground">Runtime configuration (checked in GCP)</h2>
           <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-            {runtimeFacts.map(([label, value]) => (
-              <div key={label} className="min-w-0">
-                <dt className="text-[11px] text-muted-foreground">{label}</dt>
-                <dd className="mt-0.5 break-all font-mono text-xs text-foreground">{value}</dd>
-              </div>
-            ))}
+            {runtimeFacts.map(([label, value]) => {
+              let rendered: ReactNode = value;
+              if (label === 'Service account' && overview.serviceAccount) {
+                rendered = <SensitiveServiceAccount email={overview.serviceAccount} className="break-all" />;
+              } else if (label === 'Full resource name' && value.includes(target.projectId)) {
+                const idx = value.indexOf(target.projectId);
+                rendered = (
+                  <>
+                    {value.slice(0, idx)}
+                    <Sensitive value={target.projectId} what="project ID" kind="project-id" />
+                    {value.slice(idx + target.projectId.length)}
+                  </>
+                );
+              }
+              return (
+                <div key={label} className="min-w-0">
+                  <dt className="text-[11px] text-muted-foreground">{label}</dt>
+                  <dd className="mt-0.5 break-all font-mono text-xs text-foreground">{rendered}</dd>
+                </div>
+              );
+            })}
           </dl>
 
           {(overview.envVarNames?.length || overview.secretRefs?.length) ? (
@@ -1308,7 +1324,7 @@ function ServiceDetailBody({
                                 )}
                                 {deployment.startedBy
                                   ? <StartedByText startedBy={deployment.startedBy} />
-                                  : <span>by {deployment.actor}</span>}
+                                  : <span>by {deployment.actor.includes('@') ? <Sensitive value={deployment.actor} what="email address" /> : deployment.actor}</span>}
                               </>
                             )}
                           </p>
@@ -1494,7 +1510,7 @@ function ServiceDetailBody({
       status={serviceStatus}
       meta={(
         <>
-          <span className="font-mono">{target.projectId}</span>
+          <span className="font-mono"><Sensitive value={target.projectId} what="project ID" kind="project-id" /></span>
           <span aria-hidden="true">·</span>
           <span className="font-mono">{region}</span>
           <span aria-hidden="true">·</span>
@@ -1666,7 +1682,7 @@ function StageServiceRevision({
               <Input value={image} onChange={event => setImage(event.target.value)} required />
             </label>
           ) : action === 'stage_git' && gitSource ? (
-            <p>Stage the current branch tip of {gitSource.config.repo} @ {gitSource.config.branch} with 0% traffic.
+            <p>Stage the current branch tip of <SensitiveGitHubRepo repository={gitSource.config.repo} /> @ {gitSource.config.branch} with 0% traffic.
               {gitSource.config.preDeployMigrationJobId
                 ? ` The pre-deploy migration Job ${gitSource.migrationJobName ?? gitSource.config.preDeployMigrationJobId} will run before staging.`
                 : ' Pre-deploy migration Job is disabled.'}

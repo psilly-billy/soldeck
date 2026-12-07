@@ -14,6 +14,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { RotateCw } from 'lucide-react';
 import { secretEnvVarName } from '@soldeck/core';
 import { RelativeTime } from '@/components/relative-time';
+import { Sensitive } from '@/components/sensitive';
 import {
   DetailEmptyState, DetailErrorState, DetailLoadingState,
 } from '@/components/resource-detail/detail-states';
@@ -150,12 +151,28 @@ function SecretOverview({ resource, environment, observation, live }: {
         <Fact label="Environment variable">{envName}</Fact>
         {state ? (
           <>
-            <Fact label="Current version">{state.version ?? (state.hasValue ? 'Value set' : 'No value yet')}</Fact>
-            <Fact label="Version in use">{state.appliedVersion ?? (bound.length > 0 ? 'Not yet in use' : 'Not in use')}</Fact>
+            <Fact label="Current version">
+              {state.version
+                ? state.version.includes('projects/')
+                  ? <Sensitive value={state.version} what="secret version path" className="break-all" />
+                  : state.version
+                : (state.hasValue ? 'Value set' : 'No value yet')}
+            </Fact>
+            <Fact label="Version in use">
+              {state.appliedVersion
+                ? state.appliedVersion.includes('projects/')
+                  ? <Sensitive value={state.appliedVersion} what="secret version path" className="break-all" />
+                  : state.appliedVersion
+                : (bound.length > 0 ? 'Not yet in use' : 'Not in use')}
+            </Fact>
           </>
         ) : (
           <Fact label="Latest version">
-            {latest ? latest.label : live ? (observation.data ? 'None' : 'Reading from GCP…') : 'Unknown'}
+            {latest
+              ? latest.label.includes('projects/')
+                ? <Sensitive value={latest.label} what="secret version path" className="break-all" />
+                : latest.label
+              : live ? (observation.data ? 'None' : 'Reading from GCP…') : 'Unknown'}
           </Fact>
         )}
         {resource.region && <Fact label="Region">{resource.region}</Fact>}

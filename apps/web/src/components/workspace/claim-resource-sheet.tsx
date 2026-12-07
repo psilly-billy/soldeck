@@ -18,6 +18,7 @@ import {
   type ForeignInstallMarker, type InstallConflict, type OwnershipChange,
 } from '@soldeck/core';
 import { cn } from 'cn';
+import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
@@ -96,7 +97,9 @@ function KnownLabels({ marker, environments }: { marker: ForeignInstallMarker; e
           {unrecorded ? 'This Soldeck install' : 'Another Soldeck install'}
           {!unrecorded && (
             <span className="block text-muted-foreground">
-              {marker.installId ? `Install ${shortInstallId(marker.installId)}` : 'Made before Soldeck recorded install ids'}
+              {marker.installId ? (
+                <>Install <Sensitive value={shortInstallId(marker.installId)} what="install ID" /></>
+              ) : 'Made before Soldeck recorded install ids'}
             </span>
           )}
         </dd>

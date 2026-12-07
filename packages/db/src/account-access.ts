@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 import {
-  summarizeProjectAccess, type AccountAccessPort, type GcpProjectAccess, type GcpProjectAccessLevel,
+  EXTRA_CHECKED_PERMISSIONS, summarizeProjectAccess, type AccountAccessPort, type GcpProjectAccess, type GcpProjectAccessLevel,
 } from '../../core/src/gcp-permissions';
 
 /**
@@ -28,10 +28,23 @@ function normalizeAccount(account: string): string {
   return account.trim().toLowerCase();
 }
 
+/**
+ * The permissions asked about for one control only (`EXTRA_CHECKED_PERMISSIONS`) were added one by
+ * one, so a stored answer may be older than the question. Each stored answer therefore records
+ * which of them Google was asked about, as `asked:<permission>` entries next to the granted
+ * permissions (no schema change; `summarizeProjectAccess` drops them from `granted`). An answer
+ * without the entry does not say whether the account holds that permission: it is reported as
+ * `unknown` (never gated on) and the answer counts as stale, so Google is asked again.
+ */
+const ASKED_PREFIX = 'asked:';
+const askedMarkers = () => EXTRA_CHECKED_PERMISSIONS.map(permission => `${ASKED_PREFIX}${permission}`);
+
 /** Rebuilt from the stored permissions, so a change to the capability catalog applies at once. */
 function toAccess(row: AccessRow): GcpProjectAccess {
   const access = summarizeProjectAccess(row.project_id, row.granted, row.account, row.checked_at.toISOString());
-  return row.error ? { ...access, error: row.error } : access;
+  const unknown = EXTRA_CHECKED_PERMISSIONS.filter(permission =>
+    !row.granted.includes(permission) && !row.granted.includes(`${ASKED_PREFIX}${permission}`));
+  return { ...access, ...(row.error ? { error: row.error } : {}), ...(unknown.length ? { unknown } : {}) };
 }
 
 export async function readCachedProjectAccess(pool: Pool, account: string, projectId: string): Promise<GcpProjectAccess | null> {
@@ -51,7 +64,8 @@ export async function upsertProjectAccess(pool: Pool, access: GcpProjectAccess):
      ON CONFLICT (account, project_id) DO UPDATE SET granted = EXCLUDED.granted, level = EXCLUDED.level,
        error = EXCLUDED.error, checked_at = EXCLUDED.checked_at
      RETURNING *`,
-    [normalizeAccount(access.account), access.projectId, JSON.stringify(access.granted), access.level,
+    [normalizeAccount(access.account), access.projectId,
+      JSON.stringify([...access.granted.filter(permission => !permission.startsWith(ASKED_PREFIX)), ...askedMarkers()]), access.level,
       access.error ?? null, access.checkedAt],
   );
   return toAccess(rows[0]!);
@@ -72,7 +86,9 @@ export async function deleteProjectAccess(pool: Pool, account: string): Promise<
   return result.rowCount ?? 0;
 }
 
-export function isProjectAccessFresh(access: Pick<GcpProjectAccess, 'checkedAt' | 'error'>, now = Date.now()): boolean {
+export function isProjectAccessFresh(access: Pick<GcpProjectAccess, 'checkedAt' | 'error' | 'unknown'>, now = Date.now()): boolean {
+  // Stored before Soldeck asked about every permission it checks now: ask Google again.
+  if (access.unknown?.length) return false;
   const age = now - Date.parse(access.checkedAt);
   return Number.isFinite(age) && age >= 0 && age < (access.error ? PROJECT_ACCESS_ERROR_TTL_MS : PROJECT_ACCESS_TTL_MS);
 }

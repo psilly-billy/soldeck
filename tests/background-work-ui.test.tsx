@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://soldeck.example"}
 
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthGate, BackgroundWorkPausedBanner, type GoogleSessionSummary } from '../apps/web/src/components/auth-gate';
 
@@ -31,7 +31,7 @@ describe('the paused banner on the sign-in screen', () => {
     render(<AuthGate status="unauthenticated" message="Sign in." />);
     expect((await screen.findByTestId('background-work-paused')).textContent)
       .toBe('Background work is paused until you sign in. 2 queued items will then run as the account you sign in with.');
-    expect(screen.getByRole('button', { name: 'Continue as you@example.com' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Continue with your Google account' })).toBeTruthy();
   });
 
   it('on the account-confirm screen names the account the queued items will run as', async () => {
@@ -40,10 +40,12 @@ describe('the paused banner on the sign-in screen', () => {
       backgroundWork: { paused: true, reason: 'account_changed', waiting: 3 },
     });
     render(<AuthGate status="unauthenticated" message="Confirm the account." />);
-    expect((await screen.findByTestId('background-work-paused')).textContent)
-      .toBe('Background work is paused until you confirm this account. 3 queued items will then run as new@example.com.');
-    expect(screen.getByText('Google is now signed in as new@example.com on this computer, not old@example.com.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Continue as new@example.com' })).toBeTruthy();
+    const banner = await screen.findByTestId('background-work-paused');
+    expect(banner.textContent).toContain('Background work is paused until you confirm this account. 3 queued items will then run as ');
+    fireEvent.click(within(banner).getByRole('button', { name: 'Hidden email address. Press Enter to show.' }));
+    expect(within(banner).getByText('new@example.com')).toBeTruthy();
+    expect(screen.getByText(/Google is now signed in as/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Continue with your Google account' })).toBeTruthy();
   });
 
   it('uses the singular for one item and leaves the count out when nothing is queued', () => {
@@ -52,8 +54,10 @@ describe('the paused banner on the sign-in screen', () => {
       backgroundWork: { paused: true, reason: 'account_changed', waiting: 1 },
     };
     const { rerender } = render(<BackgroundWorkPausedBanner google={google} />);
-    expect(screen.getByTestId('background-work-paused').textContent)
-      .toBe('Background work is paused until you confirm this account. 1 queued item will then run as new@example.com.');
+    const banner = screen.getByTestId('background-work-paused');
+    expect(banner.textContent).toContain('Background work is paused until you confirm this account. 1 queued item will then run as ');
+    fireEvent.click(within(banner).getByRole('button', { name: 'Hidden email address. Press Enter to show.' }));
+    expect(within(banner).getByText('new@example.com')).toBeTruthy();
     rerender(<BackgroundWorkPausedBanner google={{ ...google, backgroundWork: { paused: true, reason: 'account_changed', waiting: 0 } }} />);
     expect(screen.getByTestId('background-work-paused').textContent).toBe('Background work is paused until you confirm this account.');
   });
@@ -80,7 +84,7 @@ describe('the paused banner on the sign-in screen', () => {
 
     stubSession({ gcloudAccount: 'you@example.com', sessionAccount: null });
     render(<AuthGate status="unauthenticated" message="Sign in." />);
-    await screen.findByRole('button', { name: 'Continue as you@example.com' });
+    await screen.findByRole('button', { name: 'Continue with your Google account' });
     expect(screen.queryByTestId('background-work-paused')).toBeNull();
   });
 });

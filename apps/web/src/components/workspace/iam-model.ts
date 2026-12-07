@@ -1,5 +1,6 @@
 import type { IamApiError, ProjectIamBinding } from '@soldeck/core';
 import { ApiError } from '@/lib/api';
+import { fetchWhenFree } from '@/lib/change-queue';
 import { isGoogleServiceAgent } from '../../../../../packages/core/src/iam';
 
 export { isGoogleServiceAgent };
@@ -18,7 +19,7 @@ export class IamClientError extends Error {
 }
 
 export async function iamRequestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
+  const response = await fetchWhenFree(url, {
     ...init,
     headers: {
       Accept: 'application/json',

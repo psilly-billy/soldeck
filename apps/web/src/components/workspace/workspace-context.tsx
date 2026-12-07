@@ -19,6 +19,7 @@ import type {
 } from '@soldeck/core';
 import { errorMessage, fetchJson, isAbortError, sendJson, sendWithOverrides } from '@/lib/api';
 import { ProjectAccessProvider } from '@/components/project-access';
+import { useSensitivePreferences } from '@/components/sensitive';
 import type { ActivityCategory } from '@/lib/audit-labels';
 import type { DatabaseDeletionBackup } from '../../../../../packages/core/src/database-deletion';
 import { formatDocumentTitle, formatProjectTitle, formatWorkspaceTitle } from '@/lib/page-titles';
@@ -578,20 +579,23 @@ export function WorkspaceProvider({
   }, [navigate, scope, standalone]);
 
   // Keep the browser tab title synchronized on client-side tab switches using the same formatters as server metadata.
+  const { hideProjectIds } = useSensitivePreferences();
   useEffect(() => {
     if (standalone || typeof document === 'undefined') return;
     const pageTitle = scope === 'project'
       ? formatProjectTitle({
           tab: isProjectTab(tab) ? tab : DEFAULT_PROJECT_TAB,
           projectId: target.projectId,
+          hideProjectId: hideProjectIds,
         })
       : formatWorkspaceTitle({
           tab,
           environmentName: environment.name,
           projectId: target.projectId,
+          hideProjectId: hideProjectIds,
         });
     document.title = formatDocumentTitle(pageTitle);
-  }, [environment.name, scope, standalone, tab, target.projectId]);
+  }, [environment.name, hideProjectIds, scope, standalone, tab, target.projectId]);
   const [form, setForm] = useState<ResourceFormState | null>(null);
   const [rotating, rotate] = useState<WorkspaceResource | null>(null);
   const [removing, askRemove] = useState<WorkspaceResource | null>(null);

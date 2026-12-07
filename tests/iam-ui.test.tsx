@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CloudTargetIam, ProjectIamBinding } from '../packages/core/src/iam';
@@ -119,7 +119,7 @@ describe('IamTab', () => {
     const grant = await screen.findByRole('button', { name: 'Grant role' });
     await waitFor(() => expect(gatedReason(grant)).toBe(deniedReason('resourcemanager.projects.setIamPolicy')));
     expect(blocked(grant)).toBe(true);
-    const revoke = screen.getByRole('button', { name: 'Revoke roles/owner from user:alice@example.com' });
+    const revoke = screen.getByRole('button', { name: 'Revoke roles/owner' });
     expect(gatedReason(revoke)).toBe(deniedReason('resourcemanager.projects.setIamPolicy'));
     const create = screen.getByRole('button', { name: 'Create service account' });
     expect(gatedReason(create)).toBe(deniedReason('iam.serviceAccounts.create'));
@@ -174,15 +174,10 @@ describe('IamTab', () => {
     ]));
     render(wrap(<IamTab googleEmail="alice@example.com" />));
 
-    const cloudServicesRevoke = await screen.findByRole<HTMLButtonElement>('button', {
-      name: 'Revoke roles/editor from serviceAccount:123456789012@cloudservices.gserviceaccount.com',
-    });
-    await waitFor(() => expect(blocked(cloudServicesRevoke)).toBe(false));
-    expect(blocked(screen.getByRole('button', {
-      name: 'Revoke roles/editor from serviceAccount:service-123456789012@gcp-sa-cloudsql.iam.gserviceaccount.com',
-    }))).toBe(false);
-    expect(blocked(screen.getByRole('button', { name: 'Revoke roles/editor from serviceAccount:app@soldeck-sandbox.iam.gserviceaccount.com' }))).toBe(false);
-    expect(blocked(screen.getByRole('button', { name: `Revoke roles/editor from serviceAccount:${SOLDECK_SA}` }))).toBe(false);
+    const revokes = await screen.findAllByRole<HTMLButtonElement>('button', { name: 'Revoke roles/editor' });
+    expect(revokes).toHaveLength(4);
+    await waitFor(() => expect(blocked(revokes[0])).toBe(false));
+    for (const button of revokes) expect(blocked(button)).toBe(false);
     expect(screen.getAllByText(GOOGLE_AGENT_CAUTION).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText(SOLDECK_REASON).length).toBeGreaterThanOrEqual(1);
   });
@@ -190,9 +185,9 @@ describe('IamTab', () => {
   it('lets you disable one of Soldeck\'s own service accounts, with the "Part of Soldeck" information kept', async () => {
     stubFetch(sampleIam);
     render(wrap(<IamTab googleEmail="alice@example.com" />));
-    const disable = await screen.findByRole('button', { name: `Disable ${SOLDECK_SA}` });
+    const row = (await screen.findAllByTestId('project-service-account')).find(item => item.querySelector('[data-system-badge]'))!;
+    const disable = within(row).getByRole('button', { name: 'Disable service account' });
     expect(blocked(disable)).toBe(false);
-    const row = disable.closest('[data-testid="project-service-account"]')!;
     expect(row.querySelector('[data-system-badge]')).toBeTruthy();
     expect(row.textContent).toContain(SOLDECK_REASON);
   });
@@ -210,7 +205,7 @@ describe('IamTab', () => {
       },
     });
     render(wrap(<IamTab googleEmail="alice@example.com" />));
-    const revoke = await screen.findByRole('button', { name: 'Revoke roles/owner from user:alice@example.com' });
+    const revoke = await screen.findByRole('button', { name: 'Revoke roles/owner' });
     await waitFor(() => expect(blocked(revoke)).toBe(false));
     fireEvent.click(revoke);
     fireEvent.change(await screen.findByLabelText('Confirm principal'), { target: { value: 'user:alice@example.com' } });

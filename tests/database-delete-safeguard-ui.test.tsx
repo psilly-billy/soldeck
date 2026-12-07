@@ -124,8 +124,12 @@ describe('tearing down an environment with databases', () => {
       managed: [{ id: 'db-1', name: 'orders-db', resourceType: 'database', consoleUrl: null }],
       teardowns: [], requestTeardown, notify: vi.fn(), refresh: vi.fn(),
     });
+    // The environment has a database Soldeck created, so the button waits for the account's access answer.
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(accessAnswer({ cloudTargetId: 't-1' }))));
     render(<AppRouterContext.Provider value={router}><DangerZone scope="environment" /></AppRouterContext.Provider>);
-    fireEvent.click(screen.getByRole('button', { name: 'Tear down all resources' }));
+    const open = () => screen.getByRole('button', { name: 'Tear down all resources' });
+    await waitFor(() => expect(gatedReason(open())).toBeNull());
+    fireEvent.click(open());
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/Teardown deletes orders-db/)).toBeTruthy();
     fireEvent.change(within(dialog).getByRole('textbox', { name: /to confirm/ }), { target: { value: 'staging' } });
@@ -136,6 +140,53 @@ describe('tearing down an environment with databases', () => {
     expect(submit.disabled).toBe(false);
     await act(async () => { fireEvent.click(submit); });
     expect(requestTeardown).toHaveBeenCalledWith({ mode: 'final_backup', retentionDays: 45, keepExistingBackups: false });
+  });
+});
+
+describe('teardown and the private service connection (compute.networks.removePeering)', () => {
+  const permission = 'compute.networks.removePeering';
+
+  function renderTeardown(managed: { id: string; name: string; resourceType: string; adoption?: unknown }[], granted?: string[]) {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(accessAnswer({ cloudTargetId: 't-1', granted }))));
+    useWorkspaceMock.mockReturnValue({
+      target: { id: 't-1', projectId: 'example-project', displayName: 'Project' },
+      environment: { id: 'env-1', name: 'staging', protectionTier: 'standard' },
+      environments: [], protectedEnvironment: false, locked: false, lockReason: null,
+      managed: managed.map(resource => ({ consoleUrl: null, ...resource })),
+      teardowns: [], requestTeardown: vi.fn(), notify: vi.fn(), refresh: vi.fn(),
+    });
+    render(<AppRouterContext.Provider value={router}><DangerZone scope="environment" /></AppRouterContext.Provider>);
+    return () => screen.getByRole('button', { name: 'Tear down all resources' });
+  }
+
+  const createdDatabase = { id: 'db-1', name: 'orders-db', resourceType: 'database' };
+
+  it('blocks teardown of an environment with a database Soldeck created when the account lacks it', async () => {
+    const button = renderTeardown([createdDatabase], allBut(permission));
+    await waitFor(() => expect(gatedReason(button())).toBe(deniedReason(permission)));
+    expect(button().getAttribute('aria-disabled') === 'true' || (button() as HTMLButtonElement).disabled).toBe(true);
+    expect(document.body.textContent).toContain(deniedReason(permission));
+    fireEvent.click(button());
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('allows it when the account has the permission', async () => {
+    const button = renderTeardown([createdDatabase]);
+    await waitFor(() => expect(gatedReason(button())).toBeNull());
+    fireEvent.click(button());
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('does not ask for it when the environment has no database Soldeck created', async () => {
+    const button = renderTeardown([
+      { id: 'svc-1', name: 'web', resourceType: 'service' },
+      { id: 'db-2', name: 'legacy-db', resourceType: 'database', adoption: { adoptedAt: '2026-12-01T00:00:00Z' } },
+    ], allBut(permission));
+    // Give the access answer time to arrive: the button must stay free.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    expect(gatedReason(button())).toBeNull();
+    fireEvent.click(button());
+    expect(await screen.findByRole('dialog')).toBeTruthy();
   });
 });
 

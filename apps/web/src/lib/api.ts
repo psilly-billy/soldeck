@@ -4,6 +4,7 @@ import {
 } from '../../../../packages/core/src/overrides';
 import { GCP_PERMISSION_DENIED_CODE } from '../../../../packages/core/src/gcp-permissions';
 import { requestOverrideConfirmation } from './override-confirmation';
+import { fetchWhenFree, WaitingStoppedError } from './change-queue';
 import { plainMessage } from './plain-messages';
 
 export class ApiError extends Error {
@@ -23,8 +24,13 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * While another change runs in the same project the request waits, with the reason shown, and is
+ * sent again by itself (see lib/change-queue.ts). It rejects with `WaitingStoppedError` when the
+ * user stops waiting.
+ */
 export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { cache: 'no-store', ...init });
+  const response = await fetchWhenFree(url, { cache: 'no-store', ...init });
   const data: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     // The server's `error` is passed through untouched (Google's reason included).
@@ -61,8 +67,9 @@ export class OverrideCancelledError extends Error {
   }
 }
 
+/** True for Cancel in "Are you sure?" and for "Stop waiting" behind another change: nothing was done either way. */
 export function isOverrideCancelled(error: unknown): error is OverrideCancelledError {
-  return error instanceof OverrideCancelledError;
+  return error instanceof OverrideCancelledError || error instanceof WaitingStoppedError;
 }
 
 /** The warnings of a 409 `confirmation_required` answer, or null for any other error. */

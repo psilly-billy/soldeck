@@ -15,6 +15,7 @@ import { systemResourceConfigFromEnv, type SystemResourceConfig } from '../../co
 import { activeBucketStatusesSql, bucketOperationTypesSql } from './migrations/036-bucket-operations';
 import { activeStateMoveStatusesSql } from './migrations/045-project-state-buckets';
 import { lockOperationLease } from './operation-provider-steps';
+import { requestTransaction } from './change-queue';
 
 type Queryable = Pool | PoolClient;
 type Enqueue = (client: PoolClient, boss: PgBoss, organizationId: string, operationId: string, startAfter?: Date) => Promise<void>;
@@ -345,7 +346,8 @@ export function stateLocations(pool: Pool, boss: PgBoss, actor: ActorContext, en
       // A generic client may send `confirmOverrides`; this request has no warnings, so it is ignored.
       const { requestId } = parseMoveRequest(splitConfirmOverrides(body).body);
       if (!isUuid(targetId)) throw new StateLocationRequestError('not_found', 'Project not found.', 404);
-      await transaction(pool, async client => {
+      // Answers `waiting_for_change` instead of blocking while a change holds the project row.
+      await requestTransaction(pool, { organizationId, cloudTargetId: targetId }, async client => {
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`state-move-request/${organizationId}/${requestId}`]);
         const { rows: [previous] } = await client.query<{ cloudTargetId: string }>(`SELECT cloud_target_id AS "cloudTargetId"
           FROM operations WHERE organization_id = $1 AND operation_type = '${STATE_BUCKET_MOVE_OPERATION}'

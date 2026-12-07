@@ -7,6 +7,7 @@ import {
   Maximize, Minus, Network, Plus, RadioTower, RefreshCw, Route, Search, Server, Shield, Waypoints, X, type LucideIcon,
 } from 'lucide-react';
 import { isApiNotEnabledCoverage, isArchitectureCoverageGap, isCompleteArchitectureCoverage, type OperationRecord, type ProjectArchitecture } from '@soldeck/core';
+import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { projectHref } from '@/lib/workspace-urls';
 import type { WorkspaceResource } from './model';
@@ -762,7 +763,7 @@ function ArchitectureSnapshot({
           {drawing.outside.map(position => shape(position, 'symbol'))}
           <section className="architecture-project-boundary" style={bounds(drawing.project)} aria-label="Google Cloud project">
             <div className="architecture-project-caption"><Cloud size={17} aria-hidden="true" />
-              <span>Google Cloud project<strong>{architecture.projectId}</strong></span>
+              <span>Google Cloud project<strong><Sensitive value={architecture.projectId} what="project ID" kind="project-id" interactive={false} /></strong></span>
             </div>
             {drawing.services.map(position => shape(position, 'symbol', drawing.project))}
             {drawing.networks.map(network => <section key={network.header.item.id} className="architecture-network-boundary"
@@ -818,7 +819,7 @@ export function ProjectArchitectureMap({
   const heading = useId();
   return <section className="architecture-map" aria-labelledby={heading}>
     <header className="architecture-heading">
-      <div><h2 id={heading}>Architecture map</h2>{!architecture && <p>{projectId}</p>}</div>
+      <div><h2 id={heading}>Architecture map</h2>{!architecture && <p><Sensitive value={projectId} what="project ID" kind="project-id" /></p>}</div>
       <div className="architecture-heading-actions">
         {showResources}
         {onSync && showSyncButton && <Button type="button" onClick={onSync} variant="outline" size="sm" disabled={syncing}>

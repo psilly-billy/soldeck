@@ -8,6 +8,7 @@
  * Cancel is the safe action and receives focus. Escape and the close button also cancel.
  */
 import { useEffect, useRef, useState } from 'react';
+import { SensitiveText } from '@/components/sensitive';
 import { TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
@@ -58,7 +59,7 @@ export function OverrideDialogHost() {
           <DialogTitle>Are you sure?</DialogTitle>
           <DialogDescription render={<div />}>
             {single
-              ? <p>{warnings[0]!.message}</p>
+              ? <p><SensitiveText text={warnings[0]!.message} /></p>
               : <p>Check {warnings.length} things before you continue.</p>}
           </DialogDescription>
         </DialogHeader>
@@ -67,7 +68,7 @@ export function OverrideDialogHost() {
             {warnings.map(warning => (
               <li key={warning.code} className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 text-[13px] leading-relaxed">
                 <TriangleAlert size={15} className="mt-0.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                <span>{warning.message}</span>
+                <span><SensitiveText text={warning.message} /></span>
               </li>
             ))}
           </ul>

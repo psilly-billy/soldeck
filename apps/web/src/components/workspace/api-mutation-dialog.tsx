@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Copy, Info, LoaderCircle, Power, PowerOff } from 'lucide-react';
 import type { ApiMutationResult } from '@soldeck/core';
 import { ApiError, errorMessage, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
+import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -126,12 +127,12 @@ export function ApiMutationDialog({
               {action === 'enable' ? (
                 <>
                   Enable <code className="font-mono text-foreground">{serviceName}</code> on GCP project{' '}
-                  <code className="font-mono text-foreground">{projectId}</code> as your Google account.
+                  <code className="font-mono text-foreground"><Sensitive value={projectId} what="project ID" kind="project-id" /></code> as your Google account.
                 </>
               ) : (
                 <>
                   Disable <code className="font-mono text-foreground">{serviceName}</code> on GCP project{' '}
-                  <code className="font-mono text-foreground">{projectId}</code>. Dependent APIs will not be force-disabled.
+                  <code className="font-mono text-foreground"><Sensitive value={projectId} what="project ID" kind="project-id" /></code>. Dependent APIs will not be force-disabled.
                 </>
               )}
             </DialogDescription>

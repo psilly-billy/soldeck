@@ -1,8 +1,10 @@
 'use client';
 
 import { useState } from 'react';
+import { Copy } from 'lucide-react';
 import type { DeploymentSourceConfig, GitDeploymentSourceSummary, GitWebhookDelivery } from '@soldeck/core';
 import { RelativeTime } from '@/components/relative-time';
+import { Sensitive, SensitiveGitHubRepo, useSensitivePreferences } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
@@ -55,6 +57,8 @@ export function ServiceGitDeployment({
 }) {
   const [setupMessage, setSetupMessage] = useState(() => githubSetupMessage(githubSetup));
   const [editing, setEditing] = useState(Boolean(setupMessage));
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const { hideSensitive } = useSensitivePreferences();
   const configureReason = permissionReason;
   const canConfigure = !configureReason;
   const config = source?.config;
@@ -98,7 +102,15 @@ export function ServiceGitDeployment({
           <h2 className="text-sm font-semibold text-foreground">Git deployments</h2>
           {config ? (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <a href={`https://github.com/${config.repo}`} target="_blank" rel="noreferrer" className="break-all font-mono text-primary hover:underline">{config.repo}</a>
+              <a
+                href={`https://github.com/${config.repo}`}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={hideSensitive ? `GitHub repository ${config.repo.split('/')[1] ?? ''}`.trim() : undefined}
+                className="break-all font-mono text-primary hover:underline"
+              >
+                <SensitiveGitHubRepo repository={config.repo} interactive={false} />
+              </a>
               <span className="break-all font-mono text-muted-foreground">{config.branch}</span>
               <StatusPill tone={
                 behavior === 'manual' ? 'neutral'
@@ -203,7 +215,30 @@ export function ServiceGitDeployment({
             {webhookUrl ? (
               <div className="mt-2 grid gap-2 text-muted-foreground">
                 <p>In <a className="text-primary hover:underline" href={`https://github.com/${config.repo}/settings/hooks`} target="_blank" rel="noreferrer">GitHub repository webhooks</a>, add a webhook with this payload URL.</p>
-                <Input aria-label="Webhook payload URL" readOnly value={webhookUrl} onFocus={event => event.target.select()} className="font-mono" />
+                <div
+                  role="group"
+                  aria-label="Webhook payload URL"
+                  className="flex items-start gap-2 rounded-md border border-border bg-background px-2.5 py-2"
+                >
+                  <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">
+                    <Sensitive value={webhookUrl} what="webhook URL" className="break-all" />
+                  </code>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    aria-label="Copy webhook payload URL"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(webhookUrl).then(() => {
+                        setCopiedWebhook(true);
+                        setTimeout(() => setCopiedWebhook(false), 1500);
+                      }, () => setCopiedWebhook(false));
+                    }}
+                  >
+                    <Copy size={12} aria-hidden="true" />
+                    {copiedWebhook ? 'Copied' : 'Copy'}
+                  </Button>
+                </div>
                 <p>Choose <code>application/json</code> and select the push event. Use the webhook signing secret you set up for Soldeck in the GitHub webhook form.</p>
                 {!delivery && <p>Push a commit to <code className="break-all">{config.branch}</code> to verify the connection.</p>}
               </div>

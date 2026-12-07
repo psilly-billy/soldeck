@@ -26,7 +26,7 @@ function pickerResponse(url: string) {
 }
 
 async function chooseRepository() {
-  await screen.findByRole('option', { name: 'octocat/Project_API (private)' });
+  await screen.findByRole('option', { name: '•••••••/Project_API (private)' });
   fireEvent.change(screen.getByRole('combobox', { name: 'GitHub repository' }), { target: { value: '51' } });
 }
 

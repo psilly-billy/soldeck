@@ -12,7 +12,7 @@ import type { ReactNode } from 'react';
 import { useProjectAccess } from '@/components/project-access';
 import { Button } from '@/components/ui/button';
 import { RESOURCE_KINDS, type ResourceKind, type WorkspaceResource } from '@/components/workspace/model';
-import { DELETE_PERMISSION, UPDATE_PERMISSION } from '@/components/workspace/resource-permissions';
+import { DELETE_PERMISSION, deletePermissions, UPDATE_PERMISSION } from '@/components/workspace/resource-permissions';
 import { useWorkspace } from '@/components/workspace/workspace-context';
 import type { ResourceDetailMenuItem } from './resource-detail-layout';
 
@@ -55,11 +55,17 @@ export function structuralActionReason(
   lockReason: string | null,
   gate: PermissionGate,
   action: 'edit' | 'delete' = 'edit',
+  /**
+   * Delete only: every Managed Resource of the environment. Removing the last database Soldeck
+   * created there also needs the network cleanup permission (see `deletePermissions`).
+   */
+  managed?: Parameters<typeof deletePermissions>[1],
 ): string | null {
   if (disconnected) return DISCONNECTED_REASON;
   const permission = action === 'edit' ? UPDATE_PERMISSION[resource.kind] : DELETE_PERMISSION[resource.kind];
   // A resource Soldeck did not create is deleted in Google Cloud directly: only the permission can block it.
   if (action === 'delete' && resource.origin !== 'managed') return gate(DELETE_PERMISSION[resource.kind]);
+  if (action === 'delete' && managed) return structuralReasonFor(resource, locked, lockReason) ?? gate(deletePermissions(resource, managed));
   return structuralReasonFor(resource, locked, lockReason) ?? (permission ? gate(permission) : null);
 }
 
@@ -76,7 +82,7 @@ export function useWorkspaceGate(): PermissionGate {
  * Soldeck did not create gets Delete only; an adopted Service gets neither.
  */
 export function useStructuralMenuItems(resource: WorkspaceResource, disconnected = false): ResourceDetailMenuItem[] {
-  const { locked, lockReason, openForm, askRemove } = useWorkspace();
+  const { locked, lockReason, openForm, askRemove, managed } = useWorkspace();
   const gate = useWorkspaceGate();
   if (!canDeleteResource(resource)) return [];
   const { label } = RESOURCE_KINDS[resource.kind];
@@ -88,7 +94,7 @@ export function useStructuralMenuItems(resource: WorkspaceResource, disconnected
     }];
   }
   const editReason = structuralActionReason(resource, disconnected, locked, lockReason, gate, 'edit');
-  const deleteReason = structuralActionReason(resource, disconnected, locked, lockReason, gate, 'delete');
+  const deleteReason = structuralActionReason(resource, disconnected, locked, lockReason, gate, 'delete', managed);
   return [
     {
       key: 'edit',
@@ -152,12 +158,12 @@ export function ResourceDeleteAction({ resource, disconnected = false }: {
   resource: WorkspaceResource;
   disconnected?: boolean;
 }) {
-  const { locked, lockReason, askRemove } = useWorkspace();
+  const { locked, lockReason, askRemove, managed } = useWorkspace();
   const gate = useWorkspaceGate();
   if (!canDeleteResource(resource)) return null;
   const { label } = RESOURCE_KINDS[resource.kind];
   const external = resource.origin !== 'managed';
-  const reason = structuralActionReason(resource, disconnected, locked, lockReason, gate, 'delete');
+  const reason = structuralActionReason(resource, disconnected, locked, lockReason, gate, 'delete', managed);
   return (
     <div className="grid gap-3 rounded-2xl border border-destructive/25 bg-destructive/[0.03] p-4 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">

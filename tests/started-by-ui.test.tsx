@@ -79,13 +79,18 @@ describe('started-by labels', () => {
     const { container, rerender } = render(<ViewerContext.Provider value="dev@example.com"><StartedByText startedBy={operator} /></ViewerContext.Provider>);
     expect(container.textContent).toBe('Started by you');
     rerender(<ViewerContext.Provider value="other@example.com"><StartedByText startedBy={operator} /></ViewerContext.Provider>);
-    expect(container.textContent).toBe('Started by dev@example.com');
+    expect(container.textContent).toContain('Started by ');
+    fireEvent.click(screen.getByRole('button', { name: 'Hidden email address. Press Enter to show.' }));
+    expect(screen.getByText('dev@example.com')).toBeTruthy();
     rerender(<StartedByText startedBy={null} />);
     expect(container.textContent).toBe('');
     rerender(<StartedByText startedBy={null} unknown="Unknown" />);
     expect(container.textContent).toBe('Unknown');
     rerender(<StartedByText startedBy={{ kind: 'github_push', login: 'octocat', repository: 'acme/web', branch: 'main' }} />);
-    expect(screen.getByText('GitHub push by octocat').getAttribute('title')).toBe('Push to acme/web @ main');
+    const pushNode = container.querySelector('[data-started-by="github_push"]') as HTMLElement;
+    expect(pushNode.getAttribute('title')).toBe('Push to ••••/web @ main');
+    fireEvent.click(within(pushNode).getByRole('button', { name: 'Hidden GitHub account. Press Enter to show.' }));
+    expect(within(pushNode).getByText('octocat')).toBeTruthy();
   });
 
   it('labels a branch-poll deployment as a GitHub branch update with the repository and branch', () => {
@@ -96,7 +101,7 @@ describe('started-by labels', () => {
     expect(startedByLabel(startedByFromActor('discovery scheduler'))).toBe('Scheduled sync');
     render(<StartedByText startedBy={polled} />);
     const label = screen.getByText('GitHub branch update');
-    expect(label.getAttribute('title')).toBe('acme/web @ main');
+    expect(label.getAttribute('title')).toBe('••••/web @ main');
     expect(label.getAttribute('data-started-by')).toBe('scheduled_sync');
   });
 });
@@ -127,13 +132,16 @@ describe('Activity timeline', () => {
           onRawChange={() => {}} onSelect={() => {}} />
       </ViewerContext.Provider>,
     );
-    const labels = [...document.querySelectorAll('[data-started-by]')].map(node => [node.getAttribute('data-started-by'), node.textContent]);
+    const labels = [...document.querySelectorAll('[data-started-by]')].map(node => [
+      node.getAttribute('data-started-by'),
+      node.querySelector('[data-sensitive-state="hidden"]') ? `${node.firstChild?.textContent?.trim() ?? ''} [hidden]` : node.textContent,
+    ]);
     expect(labels).toEqual([
       ['system', 'System'],
       ['scheduled_sync', 'Scheduled sync'],
-      ['github_push', 'GitHub push by octocat'],
+      ['github_push', 'GitHub push by [hidden]'],
       ['operator', 'Started by you'],
-      ['operator', 'Started by admin@example.com'],
+      ['operator', 'Started by [hidden]'],
     ]);
   });
 });
@@ -182,11 +190,16 @@ describe('Deployments tab and inspector', () => {
       String(input).startsWith('/api/deployments/') ? Response.json(deployment()) : Response.json({})));
     render(<><DeploymentsTab /><WorkspaceInspector /></>);
     const history = screen.getByRole('region', { name: 'History' });
-    expect(within(history).getByText('GitHub push by octocat')).toBeTruthy();
+    const historyPush = history.querySelector('[data-started-by="github_push"]') as HTMLElement;
+    expect(historyPush.textContent).toContain('GitHub push by ');
+    expect(historyPush.querySelector('[data-sensitive-state="hidden"]')).toBeTruthy();
     await act(async () => { fireEvent.click(within(history).getByRole('button', { name: 'Open deployment of web abcdef1' })); });
     const dialog = await screen.findByRole('dialog');
     await within(dialog).findByRole('heading', { name: 'Deploy web from commit abcdef1' });
-    expect(within(dialog).getByText('GitHub push by octocat').getAttribute('title')).toBe('Push to acme/web @ main');
+    const dialogPush = dialog.querySelector('[data-started-by="github_push"]') as HTMLElement;
+    expect(dialogPush.getAttribute('title')).toBe('Push to ••••/web @ main');
+    fireEvent.click(within(dialogPush).getByRole('button', { name: 'Hidden GitHub account. Press Enter to show.' }));
+    expect(within(dialogPush).getByText('octocat')).toBeTruthy();
   });
 
   it('keeps the recorded actor when the initiator is unknown', () => {
@@ -203,7 +216,7 @@ describe('Deployments tab and inspector', () => {
     ] };
     render(<ViewerContext.Provider value="local operator"><DeploymentsTab /></ViewerContext.Provider>);
     const history = screen.getByRole('region', { name: 'History' });
-    expect(within(history).getByText('GitHub branch update').getAttribute('title')).toBe('acme/web @ main');
+    expect(within(history).getByText('GitHub branch update').getAttribute('title')).toBe('••••/web @ main');
     expect(within(history).queryByText('Scheduled sync')).toBeNull();
     expect(within(history).getByText('Started by you')).toBeTruthy();
   });

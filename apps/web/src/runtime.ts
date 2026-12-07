@@ -27,6 +27,8 @@ import { retainedDatabaseBackups } from '../../../packages/db/src/retained-backu
 import type { ActorContext } from '../../../packages/core/src/actor';
 import { FakeAccountAccessAdapter, type AccountAccessPort } from '../../../packages/core/src/gcp-permissions';
 import { GcpAccountAccessAdapter } from '../../worker/src/gcp-account-access';
+import { FakeProjectCreationAdapter, type ProjectCreationPort } from '../../../packages/core/src/project-creation';
+import { GcpProjectCreationAdapter } from '../../worker/src/gcp-project-creation';
 import { deleteProjectAccess } from '../../../packages/db/src/account-access';
 import { clearSoldeckSession, readSoldeckSession, saveSoldeckSession } from '../../../packages/db/src/soldeck-session';
 import { countWaitingBackgroundWork } from '../../../packages/db/src/background-work';
@@ -61,6 +63,15 @@ const retainedBackupPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
 const accountAccessPort: AccountAccessPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
   ? new FakeAccountAccessAdapter()
   : new GcpAccountAccessAdapter();
+
+/** "Create project": Resource Manager and Cloud Billing, as the signed-in Google account. */
+const projectCreationPort: ProjectCreationPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
+  ? new FakeProjectCreationAdapter()
+  : new GcpProjectCreationAdapter();
+
+export function getProjectCreationPort(): ProjectCreationPort {
+  return projectCreationPort;
+}
 
 /** Where the signed-in account is read from (see google-session.ts): the database and gcloud ADC. */
 export function getGoogleSessionDependencies(): GoogleSessionDependencies {

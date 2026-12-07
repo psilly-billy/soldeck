@@ -243,6 +243,51 @@ describe('Delete application dialog', () => {
       .toBe('Something is still running in production. Wait for it to finish.');
   });
 
+  it('needs compute.networks.removePeering when an environment has a database Soldeck created, and only then', async () => {
+    const withCleanup: ApplicationDeletionPreview = {
+      ...preview,
+      environments: preview.environments.map(environment => environment.id === 'env-1'
+        ? { ...environment, requiredPermissions: [...environment.requiredPermissions, 'compute.networks.removePeering'] }
+        : environment),
+    };
+    const fill = (dialog: HTMLElement) => {
+      fireEvent.change(within(dialog).getByRole('textbox', { name: /to confirm/ }), { target: { value: 'shop' } });
+      fireEvent.click(within(dialog).getByRole('checkbox', { name: /Also delete the objects/ }));
+    };
+    const reason = deniedReason('compute.networks.removePeering');
+
+    // Missing: the button is blocked and says which permission.
+    stubFetch({ preview: withCleanup, granted: allBut('compute.networks.removePeering') });
+    renderRow();
+    const dialog = await openDialog();
+    await within(dialog).findByTestId('application-deletion-review');
+    fill(dialog);
+    await waitFor(() => expect(gatedReason(within(dialog).getByRole('button', { name: 'Delete application' }))).toBe(reason));
+    expect(isBlocked(within(dialog).getByRole('button', { name: 'Delete application' }))).toBe(true);
+    cleanup();
+    resetProjectAccessCache();
+
+    // Held: nothing blocks.
+    stubFetch({ preview: withCleanup });
+    renderRow();
+    const allowed = await openDialog();
+    await within(allowed).findByTestId('application-deletion-review');
+    fill(allowed);
+    await waitFor(() => expect(isBlocked(within(allowed).getByRole('button', { name: 'Delete application' }))).toBe(false));
+    expect(gatedReason(within(allowed).getByRole('button', { name: 'Delete application' }))).toBeNull();
+    cleanup();
+    resetProjectAccessCache();
+
+    // Missing, but no environment needs the cleanup (no database Soldeck created): not asked for.
+    stubFetch({ granted: allBut('compute.networks.removePeering') });
+    renderRow();
+    const unaffected = await openDialog();
+    await within(unaffected).findByTestId('application-deletion-review');
+    fill(unaffected);
+    await waitFor(() => expect(isBlocked(within(unaffected).getByRole('button', { name: 'Delete application' }))).toBe(false));
+    expect(gatedReason(within(unaffected).getByRole('button', { name: 'Delete application' }))).toBeNull();
+  });
+
   it('a deletion that stopped halfway is marked on the page and offers Retry and Cancel without typing again', async () => {
     const incomplete = runOf('incomplete', { api: 'deleted', web: 'deleted', 'orders-db': 'failed', 'shop-uploads': 'failed', 'legacy-api': 'deleted' });
     const calls = stubFetch({

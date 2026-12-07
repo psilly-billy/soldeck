@@ -7,6 +7,7 @@ import { ArrowLeft, Layers, Rocket } from 'lucide-react';
 import { BLUEPRINT_CATALOG, type BlueprintCategory, type BlueprintDefinition } from '@soldeck/core';
 import type { BlueprintTargetOptions } from '@/blueprint-targets';
 import { PageHeading } from '@/components/page-heading';
+import { Sensitive } from '@/components/sensitive';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { BlueprintLaunchSheet } from '@/components/workspace/blueprint-launch-sheet';
 import { BLUEPRINT_CATEGORY_LABELS, blueprintDescription } from '@/components/workspace/blueprints-model';
@@ -97,7 +98,7 @@ export function BlueprintsClient({
           <p className="text-muted-foreground">
             Launching into{' '}
             <span className="font-mono font-medium text-foreground">
-              {scopedTarget.projectId}
+              <Sensitive value={scopedTarget.projectId} what="project ID" kind="project-id" />
               {scopedEnvironment ? ` / ${scopedEnvironment.name}` : ''}
             </span>
           </p>

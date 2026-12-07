@@ -11,16 +11,18 @@ import { ArrowUpRight, Cloud, MapPin, Plus, RefreshCw } from 'lucide-react';
 import type { CloudTarget, DisconnectedProjectEnvironments } from '@soldeck/core';
 import { AccessLevelBadge, CapabilityChips } from '@/components/capability-chips';
 import { useProjectAccess } from '@/components/project-access';
+import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { errorMessage, fetchJson } from '@/lib/api';
+import { fetchWhenFree } from '@/lib/change-queue';
 import { workspaceHref } from '@/lib/workspace-urls';
 
 const endpoint = '/api/cloud-targets';
 
 /** Starts the read-only connection check of a managed project (202, no body). */
 export async function startConnectionCheck(targetId: string): Promise<void> {
-  const response = await fetch(`${endpoint}/${encodeURIComponent(targetId)}`, { method: 'POST', cache: 'no-store' });
+  const response = await fetchWhenFree(`${endpoint}/${encodeURIComponent(targetId)}`, { method: 'POST', cache: 'no-store' });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
     throw new Error(typeof body?.error === 'string' && body.error ? body.error : 'Could not start the check.');
@@ -50,6 +52,7 @@ function ProjectAccessSummary({ target }: { target: CloudTarget }) {
 }
 
 export function CloudTargets({ disconnectedProjects = [] }: { disconnectedProjects?: DisconnectedProjectEnvironments[] } = {}) {
+  const { hideProjectIds } = useSensitivePreferences();
   const [targets, setTargets] = useState<CloudTarget[] | null>(null);
   const [error, setError] = useState('');
   const [pending, setPending] = useState('');
@@ -116,15 +119,22 @@ export function CloudTargets({ disconnectedProjects = [] }: { disconnectedProjec
                     <h2 className="truncate text-base font-semibold tracking-tight">
                       <Link
                         href={workspaceHref(target.id)}
+                        aria-label={hideProjectIds && (!target.displayName || target.displayName === target.projectId) ? 'Open project' : undefined}
                         className="inline-flex max-w-full items-center gap-1.5 after:absolute after:inset-0 after:z-0 after:content-[''] hover:underline focus-visible:outline-none"
                       >
-                        <span className="truncate">{target.displayName || target.projectId}</span>
+                        <span className="truncate">
+                          {!target.displayName || target.displayName === target.projectId
+                            ? <Sensitive value={target.projectId} what="project ID" kind="project-id" interactive={false} className="truncate" />
+                            : target.displayName}
+                        </span>
                         <ArrowUpRight size={14} className="shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden="true" />
                       </Link>
                     </h2>
                     <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-2">
                       {target.displayName && target.displayName !== target.projectId && (
-                        <span className="meta-chip font-mono">{target.projectId}</span>
+                        <span className="meta-chip relative z-10 font-mono">
+                          <Sensitive value={target.projectId} what="project ID" kind="project-id" />
+                        </span>
                       )}
                       <span className="meta-chip"><MapPin size={12} className="shrink-0" aria-hidden="true" />{target.defaultRegion}</span>
                     </div>

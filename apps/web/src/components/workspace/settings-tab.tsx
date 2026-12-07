@@ -6,7 +6,9 @@ import { useRouter } from 'next/navigation';
 import { Cloud, LoaderCircle, Pencil, RefreshCw, Shield, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { cn } from 'cn';
 import type { ProtectionTier } from '@soldeck/core';
+import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
+import { fetchWhenFree } from '@/lib/change-queue';
 import { GatedButton } from '@/components/ui/gated-button';
 import {
   Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -124,6 +126,7 @@ export function SettingsTab({
 }) {
   const workspace = useWorkspace();
   const { environment, target, notify, locked, lockReason } = workspace;
+  const { hideProjectIds } = useSensitivePreferences();
   const scope: WorkspaceScope = explicitScope ?? workspace.scope ?? 'environment';
   const settingsFocus = workspace.settingsFocus ?? null;
   const sections = settingsSectionsFor(scope);
@@ -241,7 +244,7 @@ export function SettingsTab({
     setCheckingConnection(true);
     setConnectionError('');
     try {
-      const response = await fetch(`/api/cloud-targets/${encodeURIComponent(target.id)}`, {
+      const response = await fetchWhenFree(`/api/cloud-targets/${encodeURIComponent(target.id)}`, {
         method: 'POST',
         cache: 'no-store',
       });
@@ -291,7 +294,7 @@ export function SettingsTab({
                     <p className="text-[13px] font-medium text-foreground">Connection</p>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                       <span className="text-foreground">{target.displayName}</span>
-                      <span className="font-mono">{target.projectId}</span>
+                      <span className="font-mono"><Sensitive value={target.projectId} what="project ID" kind="project-id" /></span>
                       <StatusBadge status={connectionStatus} />
                     </div>
                     {target.diagnostics?.length > 0 && (
@@ -409,9 +412,10 @@ export function SettingsTab({
                 <Detail label="GCP project">
                   <Link
                     href={projectHref(target.id, { env: environment.id })}
+                    aria-label={hideProjectIds ? 'Open project' : undefined}
                     className="break-all font-mono underline underline-offset-2 hover:text-primary"
                   >
-                    {target.projectId}
+                    <Sensitive value={target.projectId} what="project ID" kind="project-id" interactive={false} className="break-all" />
                   </Link>
                 </Detail>
                 <Detail label="Default region"><span className="font-mono">{target.defaultRegion}</span></Detail>
@@ -491,7 +495,7 @@ export function SettingsTab({
               <DialogTitle>Rename environment</DialogTitle>
               <DialogDescription>
                 Rename <span className="font-mono text-foreground">{environment.name}</span> in{' '}
-                <span className="font-mono text-foreground">{target.projectId}</span>. Resources in GCP are not renamed.
+                <span className="font-mono text-foreground"><Sensitive value={target.projectId} what="project ID" kind="project-id" /></span>. Resources in GCP are not renamed.
               </DialogDescription>
             </DialogHeader>
 

@@ -4,6 +4,9 @@ import type { ReactNode } from 'react';
 import { DM_Sans, Geist_Mono } from 'next/font/google';
 import { AppShell } from '@/components/app-shell';
 import { OverrideDialogHost } from '@/components/override-dialog';
+import { ChangeWaitHost } from '@/components/change-wait';
+import { SensitiveProvider } from '@/components/sensitive';
+import { readServerSensitivePreferences } from '@/lib/sensitive-server';
 import './globals.css';
 
 const sans = DM_Sans({ subsets: ['latin'], variable: '--font-dm-sans' });
@@ -31,12 +34,16 @@ const themeInitScript = `
 })();
 `;
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const initialSensitivePreferences = await readServerSensitivePreferences();
   return <html lang="en" suppressHydrationWarning className={`${sans.variable} ${mono.variable}`}>
     <body>
       <Script id="soldeck-theme-init" strategy="beforeInteractive">{themeInitScript}</Script>
-      <AppShell>{children}</AppShell>
-      <OverrideDialogHost />
+      <SensitiveProvider initialPreferences={initialSensitivePreferences}>
+        <AppShell>{children}</AppShell>
+        <OverrideDialogHost />
+        <ChangeWaitHost />
+      </SensitiveProvider>
     </body>
   </html>;
 }

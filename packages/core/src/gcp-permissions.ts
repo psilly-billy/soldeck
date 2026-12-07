@@ -112,8 +112,18 @@ export const PROJECT_VISIBLE_PERMISSION = 'resourcemanager.projects.get';
  * - `cloudscheduler.jobs.delete`: "Delete from Google Cloud" on a schedule made outside Soldeck.
  *   Listing those schedules is not gated (Google's answer to the listing decides), so
  *   `cloudscheduler.jobs.list` is not asked about.
+ * - `compute.networks.removePeering` (`NETWORK_CLEANUP_PERMISSION`): after Soldeck deletes the last
+ *   database of an environment it removes the private service connection of the environment's
+ *   network as the signed-in account (apps/worker/src/service-networking-peering.ts). Asked for by
+ *   the controls that delete such a database: removing it, tearing down its environment, deleting
+ *   its application. It is valid in a project-level `testIamPermissions` call.
+ *
+ * A cached answer stored before a permission was added here does not say whether the account holds
+ * it. Such a permission is listed in `GcpProjectAccess.unknown` and is never gated on until Google
+ * has been asked again (packages/db/src/account-access.ts).
  */
-export const EXTRA_CHECKED_PERMISSIONS: readonly string[] = ['cloudscheduler.jobs.delete'];
+export const NETWORK_CLEANUP_PERMISSION = 'compute.networks.removePeering';
+export const EXTRA_CHECKED_PERMISSIONS: readonly string[] = ['cloudscheduler.jobs.delete', NETWORK_CLEANUP_PERMISSION];
 
 /** Every permission Soldeck asks Google about, de-duplicated, in a stable order. */
 export const ALL_CHECKED_PERMISSIONS: readonly string[] = [...new Set([
@@ -154,6 +164,11 @@ export interface GcpProjectAccess {
   level: GcpProjectAccessLevel;
   /** Set when Google could not be asked (network, API off, signed out). Then nothing is gated. */
   error?: string;
+  /**
+   * Permissions Soldeck checks now that Google was not asked about when this answer was stored (an
+   * answer cached by an older version). Not known to be missing: no control is disabled for them.
+   */
+  unknown?: string[];
 }
 
 export function capabilityAccess(capability: GcpCapability, granted: ReadonlySet<string>): GcpCapabilityAccess {
@@ -196,7 +211,7 @@ export function summarizeProjectAccess(
  * asked, and then nothing is disabled (Google decides when the action runs).
  */
 export function permissionGateReason(input: {
-  access: Pick<GcpProjectAccess, 'granted' | 'error'> | null | undefined;
+  access: Pick<GcpProjectAccess, 'granted' | 'error' | 'unknown'> | null | undefined;
   /** One permission, or several that are all needed. */
   permission: string | readonly string[];
   /** The project's display name (or id). */
@@ -206,7 +221,9 @@ export function permissionGateReason(input: {
   if (input.loading) return 'Checking what your Google account can do…';
   if (!input.access || input.access.error) return null;
   const needed = typeof input.permission === 'string' ? [input.permission] : input.permission;
-  const missing = needed.filter(permission => !input.access!.granted.includes(permission));
+  // A permission Google was never asked about is not known to be missing.
+  const unknown = input.access.unknown ?? [];
+  const missing = needed.filter(permission => !input.access!.granted.includes(permission) && !unknown.includes(permission));
   if (missing.length === 0) return null;
   return `Your Google account doesn't have ${missing.join(', ')} in ${input.project}.`;
 }

@@ -7,6 +7,7 @@ import { Menu as MenuPrimitive } from '@base-ui/react/menu';
 import { Check, ChevronDown, Layers, Plus, ShieldCheck } from 'lucide-react';
 import { cn } from 'cn';
 import type { ProjectEnvironment } from '@soldeck/core';
+import { Sensitive } from '@/components/sensitive';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -101,7 +102,9 @@ export function EnvironmentSwitcher({
           )}
         </DropdownMenuTrigger>
         <DropdownMenuContent align={isProjectScope ? 'end' : 'start'} className="w-72">
-          <DropdownMenuLabel>Environments in {target.projectId}</DropdownMenuLabel>
+          <DropdownMenuLabel>
+            Environments in <Sensitive value={target.projectId} what="project ID" kind="project-id" interactive={false} />
+          </DropdownMenuLabel>
           {environments.map(env => {
             const current = !isProjectScope && env.id === environment.id;
             const visited = isProjectScope && contextEnvParam === env.id;

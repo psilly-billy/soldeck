@@ -8,6 +8,8 @@ import {
   type ActorContext,
 } from '../../../packages/core/src/actor';
 import { CONFIRMATION_REQUIRED_CODE, isOverrideRequiredError, OverrideRequiredError } from '../../../packages/core/src/overrides';
+import { isWaitingForChangeError, WaitingForChangeError, WAITING_FOR_CHANGE_STATUS } from '../../../packages/core/src/waiting-for-change';
+import { waitingForChangeBody } from './lib/waiting-for-change';
 
 import { GoogleAccountChangedError, requireGoogleAccount } from './google-session';
 
@@ -179,9 +181,27 @@ export function overrideRequiredResponse(error: unknown): Response | null {
   }, { status: 409 });
 }
 
+/**
+ * A request that would have to wait for a running change (packages/db/src/change-queue.ts) as
+ * HTTP 409 `waiting_for_change`: the sentence, what it waits for (`waitingFor`, with a link) and
+ * when to send the same request again (`retryAfterSeconds`, also as `Retry-After`). Nothing was
+ * changed. A bare PostgreSQL lock timeout (55P03) from a request path that sets its own limit is
+ * answered the same way, without naming the change. Answered by `authErrorResponse`, so every
+ * route's error mapper handles it.
+ */
+export function waitingForChangeResponse(error: unknown): Response | null {
+  const waiting = isWaitingForChangeError(error) ? error
+    : (error as { code?: unknown } | null)?.code === '55P03' ? new WaitingForChangeError(null, null) : null;
+  if (!waiting) return null;
+  const body = waitingForChangeBody(waiting);
+  return jsonNoStore(body, { status: WAITING_FOR_CHANGE_STATUS, headers: { 'Retry-After': String(body.retryAfterSeconds) } });
+}
+
 export function authErrorResponse(error: unknown): Response | null {
   const installConflict = installConflictResponse(error);
   if (installConflict) return installConflict;
+  const waiting = waitingForChangeResponse(error);
+  if (waiting) return waiting;
   const override = overrideRequiredResponse(error);
   if (override) return override;
   if (error instanceof SignInRequiredError) {

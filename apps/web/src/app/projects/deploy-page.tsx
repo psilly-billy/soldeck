@@ -12,6 +12,7 @@ import { redirect } from 'next/navigation';
 import { AuthGate } from '@/components/auth-gate';
 import { Breadcrumbs } from '@/components/breadcrumbs';
 import { PageHeading } from '@/components/page-heading';
+import { Sensitive } from '@/components/sensitive';
 import { DeployFlow } from '@/components/services/deploy-flow';
 import { NEW_SERVICE_TARGET, NO_TRAFFIC_PARAM, deployTargetServices, type DeployTargetService } from '@/components/services/deploy-target';
 import { buttonVariants } from '@/components/ui/button';
@@ -90,7 +91,14 @@ export async function renderDeployPage({ params, searchParams, canonicalHref, de
           environment={{ id: environment.id, name: environment.name }}
           current="Deploy"
         />
-        <PageHeading title="Deploy" description={`${environment.name} · ${cloudTarget.projectId} · ${cloudTarget.defaultRegion}`}>
+        <PageHeading
+          title="Deploy"
+          description={(
+            <>
+              {environment.name} · <Sensitive value={cloudTarget.projectId} what="project ID" kind="project-id" /> · {cloudTarget.defaultRegion}
+            </>
+          )}
+        >
           <Link href={cancelHref} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
             {blocked ? 'Back' : 'Cancel'}
           </Link>

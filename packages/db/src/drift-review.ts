@@ -9,7 +9,7 @@ import {
 } from '../../core/src/drift-review';
 import { driftIdentityKey, readManagedDriftIdentities } from './discovery-snapshots';
 import { appendDiscoveryAudit } from './discovery-audit';
-import { discoveryTransaction } from './external-resources';
+import { discoveryTransaction, requestedDiscoveryTransaction } from './external-resources';
 
 export class DriftReviewConflict extends Error {}
 export class DriftReviewItemNotFound extends Error {}
@@ -127,7 +127,7 @@ export function driftReview(pool: Pool, { organizationId, actor }: ActorContext)
     },
 
     async updateSchedule(cloudTargetId: string, input: UpdateDiscoveryScheduleRequest): Promise<DiscoverySchedule> {
-      return discoveryTransaction(pool, async client => {
+      return requestedDiscoveryTransaction(pool, { organizationId, cloudTargetId }, async client => {
         const keys = [organizationId, cloudTargetId];
         const { rows: [target] } = await client.query<{ disconnected_at: Date | null }>(`
           SELECT disconnected_at FROM cloud_targets WHERE (organization_id, id) = ($1, $2) FOR UPDATE`, keys);
@@ -184,7 +184,10 @@ export function driftReview(pool: Pool, { organizationId, actor }: ActorContext)
 
     async transitionItem(id: string, status: Exclude<DriftReviewStatus, 'open'>,
       { expectedVersion, note }: DriftReviewTransitionRequest): Promise<DriftReviewItem> {
-      return discoveryTransaction(pool, async client => {
+      // Only to name the project when the request has to wait for a running change.
+      const { rows: [owner] } = await pool.query<{ cloudTargetId: string }>(`SELECT cloud_target_id AS "cloudTargetId"
+        FROM drift_review_items WHERE (organization_id, id) = ($1, $2)`, [organizationId, id]).catch(() => ({ rows: [] }));
+      return requestedDiscoveryTransaction(pool, { organizationId, cloudTargetId: owner?.cloudTargetId }, async client => {
         const keys = [organizationId, id];
         const { rows: [target] } = await client.query<{ disconnected_at: Date | null }>(`
           SELECT t.disconnected_at FROM cloud_targets t JOIN drift_review_items i

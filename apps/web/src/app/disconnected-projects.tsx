@@ -7,11 +7,13 @@ import { CloudOff, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { DisconnectedProjectEnvironments } from '@soldeck/core';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { RelativeTime } from '@/components/relative-time';
+import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
+import { fetchWhenFree } from '@/lib/change-queue';
 import { workspaceHref } from '@/lib/workspace-urls';
 
 async function reconnectCloudTarget(targetId: string) {
-  const response = await fetch(`/api/cloud-targets/${encodeURIComponent(targetId)}/reconnect`, {
+  const response = await fetchWhenFree(`/api/cloud-targets/${encodeURIComponent(targetId)}/reconnect`, {
     method: 'POST',
     cache: 'no-store',
   });
@@ -27,6 +29,7 @@ async function reconnectCloudTarget(targetId: string) {
  */
 export function DisconnectedProjects({ projects }: { projects: DisconnectedProjectEnvironments[] }) {
   const router = useRouter();
+  const { hideProjectIds } = useSensitivePreferences();
   const [confirmProject, setConfirmProject] = useState<DisconnectedProjectEnvironments | null>(null);
 
   if (projects.length === 0) return null;
@@ -44,7 +47,9 @@ export function DisconnectedProjects({ projects }: { projects: DisconnectedProje
       <ul className="mt-3 divide-y divide-border overflow-hidden rounded-xl border border-border bg-card text-[13px]">
         {projects.map(project => (
           <li key={project.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
-            <span className="min-w-0 break-all font-mono font-medium text-foreground">{project.projectId}</span>
+            <span className="min-w-0 break-all font-mono font-medium text-foreground">
+              <Sensitive value={project.projectId} what="project ID" kind="project-id" className="break-all" />
+            </span>
             <span className="text-xs text-muted-foreground">
               Disconnected <RelativeTime value={new Date(project.disconnectedAt).toISOString()} />
             </span>
@@ -65,7 +70,7 @@ export function DisconnectedProjects({ projects }: { projects: DisconnectedProje
                 type="button"
                 variant="outline"
                 size="xs"
-                aria-label={`Reconnect ${project.projectId}`}
+                aria-label={hideProjectIds ? 'Reconnect project' : `Reconnect ${project.projectId}`}
                 onClick={() => setConfirmProject(project)}
               >
                 <RefreshCw size={12} aria-hidden="true" />
@@ -78,7 +83,9 @@ export function DisconnectedProjects({ projects }: { projects: DisconnectedProje
       <ConfirmDialog
         open={confirmProject !== null}
         onOpenChange={open => { if (!open) setConfirmProject(null); }}
-        title={confirmProject ? `Reconnect ${confirmProject.projectId}?` : 'Reconnect project?'}
+        title={confirmProject
+          ? <>Reconnect <Sensitive value={confirmProject.projectId} what="project ID" kind="project-id" />?</>
+          : 'Reconnect project?'}
         description="Its environments and history come back, and Soldeck checks the connection."
         confirmLabel="Reconnect"
         pendingLabel="Reconnecting…"

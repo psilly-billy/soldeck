@@ -1,4 +1,5 @@
 import type { BillingApiError, BillingBudget, BillingPeriodTotal } from '@soldeck/core';
+import { fetchWhenFree } from '@/lib/change-queue';
 
 export class BillingClientError extends Error {
   constructor(
@@ -13,7 +14,7 @@ export class BillingClientError extends Error {
 }
 
 export async function billingRequestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
+  const response = await fetchWhenFree(url, {
     ...init,
     headers: {
       Accept: 'application/json',

@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import type { IamMutationResult, ProjectServiceAccount } from '@soldeck/core';
 import { errorMessage, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
+import { SensitiveServiceAccount } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -185,14 +186,14 @@ export function IamServiceAccountStateDialog({
               <DialogTitle>{action === 'disable' ? 'Disable' : 'Enable'} Service Account</DialogTitle>
               <DialogDescription>
                 {action === 'disable'
-                  ? `Disabling ${account.email} stops workloads using it from authenticating to GCP.`
-                  : `Re-enables ${account.email} for GCP authentication.`}
+                  ? <>Disabling <SensitiveServiceAccount email={account.email} /> stops workloads using it from authenticating to GCP.</>
+                  : <>Re-enables <SensitiveServiceAccount email={account.email} /> for GCP authentication.</>}
               </DialogDescription>
             </DialogHeader>
 
             <div className="grid gap-3 text-xs">
               <label className="grid gap-1 font-medium text-foreground">
-                <span>Type <code className="font-mono">{account.email}</code> to confirm</span>
+                <span>Type <code className="font-mono"><SensitiveServiceAccount email={account.email} /></code> to confirm</span>
                 <Input aria-label="Confirm service account email" value={confirmEmail} disabled={submitting} className="font-mono text-xs"
                   onChange={event => setConfirmEmail(event.target.value)} />
               </label>

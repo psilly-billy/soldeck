@@ -6,6 +6,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import { CloudTargetNotFound, isCompleteArchitectureCoverage, type CloudTarget, type ProjectArchitecture } from '@soldeck/core';
 import { lockBucketProject } from './buckets';
+import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from './change-queue';
 import { knownEnvironmentIds, managedScheduleNames } from './physical-ownership';
 import { installOwnershipContext, recordInstallConflict } from './install-identity';
 import { classifyResourceOwnership, SOLDECK_INSTALL_LABEL_KEY } from '../../core/src/install-identity';
@@ -156,6 +157,18 @@ export async function discoveryTransaction<T>(pool: Pool, run: (client: PoolClie
   }
 }
 
+/**
+ * `discoveryTransaction` for a transaction started by a request: it answers `waiting_for_change`
+ * for `scope` instead of blocking on a project row a running change holds (change-queue.ts).
+ */
+export function requestedDiscoveryTransaction<T>(pool: Pool, scope: ChangeQueueScope,
+  run: (client: PoolClient) => Promise<T>): Promise<T> {
+  return queuedBehindChanges(pool, scope, () => discoveryTransaction(pool, async client => {
+    await waitBrieflyForLocks(client);
+    return run(client);
+  }));
+}
+
 export { appendDiscoveryAudit };
 
 export async function ensureDiscoveryQueue(boss: PgBoss): Promise<void> {
@@ -281,7 +294,10 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
   return {
     async requestDiscovery(cloudTargetId: string): Promise<DiscoveryRequestResult> {
       await ensureDiscoveryQueue(boss);
-      return discoveryTransaction(pool, async client => {
+      // Asked for by a request (a signed-in actor): never blocks silently behind a running change.
+      const start = <T>(run: (client: PoolClient) => Promise<T>) => typeof scope === 'string'
+        ? discoveryTransaction(pool, run) : requestedDiscoveryTransaction(pool, { organizationId, cloudTargetId }, run);
+      return start(async client => {
         const { rows: [target] } = await client.query<CloudTargetRow>(
           `SELECT ${cloudTargetColumns} FROM cloud_targets
            WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL

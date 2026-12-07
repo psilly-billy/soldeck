@@ -137,9 +137,10 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
       ],
       addedFromGoogleCloud: { names: ['legacy-web'], note: 'Soldeck did not create it. It is deleted from Google Cloud too.' },
       // Round 19: the delete permission of the Job's schedule is asked about now, so it is listed too.
+      // Round 20: so is removing the private service connection of the database Soldeck created.
       requiredPermissions: [
         'run.services.delete', 'run.jobs.delete', 'cloudscheduler.jobs.delete', 'cloudsql.instances.delete',
-        'storage.buckets.delete', 'secretmanager.secrets.delete',
+        'storage.buckets.delete', 'secretmanager.secrets.delete', 'compute.networks.removePeering',
       ],
     });
     expect(devPreview.alsoDeleted).toEqual([

@@ -50,30 +50,34 @@ export function formatWorkspaceTitle(input: {
   tab?: WorkspaceTabId | null;
   environmentName?: string | null;
   projectId?: string | null;
+  hideProjectId?: boolean;
 }): string {
   const tabLabel = WORKSPACE_TAB_TITLES[input.tab ?? DEFAULT_WORKSPACE_TAB] ?? WORKSPACE_TAB_TITLES[DEFAULT_WORKSPACE_TAB];
-  return joinTitleParts([tabLabel, input.environmentName, input.projectId]);
+  return joinTitleParts([tabLabel, input.environmentName, input.hideProjectId ? null : input.projectId]);
 }
 
 export function formatProjectTitle(input: {
   tab?: ProjectTabId | null;
   projectId?: string | null;
+  hideProjectId?: boolean;
 }): string {
   const tabLabel = PROJECT_TAB_TITLES[input.tab ?? DEFAULT_PROJECT_TAB] ?? PROJECT_TAB_TITLES[DEFAULT_PROJECT_TAB];
-  return joinTitleParts([tabLabel, input.projectId]);
+  return joinTitleParts([tabLabel, input.hideProjectId ? null : input.projectId]);
 }
 
 export function formatDeployTitle(input: {
   environmentName?: string | null;
   projectId?: string | null;
+  hideProjectId?: boolean;
 }): string {
-  return joinTitleParts(['Deploy', input.environmentName, input.projectId]);
+  return joinTitleParts(['Deploy', input.environmentName, input.hideProjectId ? null : input.projectId]);
 }
 
 export function formatResourceTitle(input: {
   name?: string | null;
   environmentName?: string | null;
   projectId?: string | null;
+  hideProjectId?: boolean;
 }): string {
-  return joinTitleParts([input.name, input.environmentName, input.projectId]);
+  return joinTitleParts([input.name, input.environmentName, input.hideProjectId ? null : input.projectId]);
 }

@@ -8,6 +8,7 @@ import {
   type ProjectApis,
 } from '@soldeck/core';
 import { useProjectAccess } from '@/components/project-access';
+import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
@@ -216,7 +217,9 @@ export function ApisTab({
             )}
             {loadError.gcloudCommand && (
               <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-background/80 px-2.5 py-1.5 font-mono text-[11px]">
-                <span className="break-all">{loadError.gcloudCommand}</span>
+                <span className="break-all">
+                  <Sensitive value={loadError.gcloudCommand} what="gcloud command" kind="project-id" />
+                </span>
                 <Button type="button" size="xs" variant="ghost" onClick={() => void copyCommand(loadError.gcloudCommand!)}>
                   {copiedCmd ? <Check className="size-3" /> : <Copy className="size-3" />}
                 </Button>

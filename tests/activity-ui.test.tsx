@@ -233,7 +233,8 @@ describe('OrgActivity filters, labels, and links', () => {
     expect(window.location.search).toBe('?raw=1&inspect=activity:10');
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Run cost scan' })).toBeTruthy();
-    expect(within(dialog).getByText('Started by admin@example.com')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hidden email address. Press Enter to show.' }));
+    expect(within(dialog).getByText('admin@example.com')).toBeTruthy();
     expect(within(dialog).queryByText(/Application:/)).toBeNull();
     expect(within(dialog).getByRole('link', { name: /Project: alpha-prod/ }).getAttribute('href')).toBe('/projects/ct-1');
     expect(within(dialog).getByRole('link', { name: /Environment: default/ }).getAttribute('href')).toBe('/projects/ct-1/environments/env-1');

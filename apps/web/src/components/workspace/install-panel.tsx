@@ -6,6 +6,7 @@ import type { InstallIdentitySummary } from '@soldeck/core';
 import {
   InstallTakeOverChoice, installSummary, TakeOverCandidateList,
 } from '@/components/install/install-take-over-choice';
+import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { errorMessage, fetchJson } from '@/lib/api';
 import { formatExact, formatRelative } from '@/lib/time';
@@ -66,7 +67,9 @@ export function InstallPanel({ onChanged }: {
           </p>
           {install && (
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <code className="min-w-0 break-all font-mono text-xs text-foreground" data-testid="install-id">{install.installId}</code>
+              <code className="min-w-0 break-all font-mono text-xs text-foreground" data-testid="install-id">
+                <Sensitive value={install.installId} what="install ID" className="break-all" />
+              </code>
               <Button type="button" size="xs" variant="outline" onClick={() => void copy()} aria-label="Copy install id">
                 <Copy size={12} aria-hidden="true" />
                 {copied ? 'Copied' : 'Copy'}
@@ -112,7 +115,8 @@ export function InstallPanel({ onChanged }: {
             <ul className="mt-1 list-disc pl-4">
               {otherConflicts.map(conflict => (
                 <li key={conflict.environmentId}>
-                  {conflict.environmentName} in {conflict.projectId} (install {conflict.otherInstallShortId})
+                  {conflict.environmentName} in <Sensitive value={conflict.projectId} what="project ID" kind="project-id" /> (install{' '}
+                  <Sensitive value={conflict.otherInstallShortId} what="install ID" />)
                 </li>
               ))}
             </ul>
@@ -125,7 +129,7 @@ export function InstallPanel({ onChanged }: {
             <ul className="mt-1 grid gap-0.5">
               {install.history.map(entry => (
                 <li key={`${entry.installId}-${entry.until}`} className="break-all">
-                  <code className="font-mono">{entry.installId}</code>{' '}
+                  <code className="font-mono"><Sensitive value={entry.installId} what="install ID" className="break-all" /></code>{' '}
                   {entry.reason === 'database_copied' ? '(this database was copied from it' : '(given up in a take-over'},{' '}
                   <time dateTime={entry.until} title={formatExact(entry.until)}>{formatRelative(entry.until)}</time>)
                 </li>

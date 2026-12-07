@@ -21,6 +21,7 @@ import {
   CLAIM_UNSUPPORTED_TYPE_REFUSAL, FOREIGN_INSTALL_EXPLANATION, FOREIGN_INSTALL_LABEL, type ExternalResource, type ForeignInstallMarker, type SystemResource,
 } from '@soldeck/core';
 import { cn } from 'cn';
+import { SensitiveServiceAccount, useSensitivePreferences } from '@/components/sensitive';
 import { projectHref, resourceDetailHrefIfAny } from '@/lib/workspace-urls';
 import { ClaimResourceButton, type ClaimOptions } from './claim-resource-sheet';
 import { useOptionalIam } from './iam-context';
@@ -167,6 +168,7 @@ export function SystemResourcesGroup({ resources: setAside, environmentId, class
 }) {
   // Soldeck's own service accounts come from the access view, when one is loaded on this page.
   const iam = useOptionalIam()?.iam ?? null;
+  const { hideSensitive } = useSensitivePreferences();
   const accounts = iam?.systemServiceAccounts ?? [];
   const foreign = setAside.filter(resource => foreignInstallOf(resource) && !systemOf(resource));
   const resources = setAside.filter(resource => !foreign.includes(resource));
@@ -207,9 +209,10 @@ export function SystemResourcesGroup({ resources: setAside, environmentId, class
               <KeyRound size={15} className="shrink-0 text-muted-foreground" aria-hidden="true" />
               <Link
                 href={projectHref(iam.cloudTargetId, { tab: 'access', env: environmentId ?? undefined })}
+                aria-label={hideSensitive ? 'Open service account in Access & setup' : undefined}
                 className="min-w-0 break-all font-mono text-[13px] font-medium text-foreground hover:underline"
               >
-                {account.email}
+                <SensitiveServiceAccount email={account.email} interactive={false} />
               </Link>
               <span className="text-xs text-muted-foreground">Service account</span>
               <SystemBadge reason={account.reason} />

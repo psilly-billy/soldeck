@@ -7,6 +7,7 @@ import { JobDetailView } from '@/components/jobs/job-detail';
 import { loadResourceWorkspace } from '@/components/resource-detail/load-resource-workspace';
 import { ResourceWorkspace } from '@/components/resource-detail/resource-workspace';
 import { formatResourceTitle, PLAIN_TITLE_METADATA } from '@/lib/page-titles';
+import { readServerSensitivePreferences } from '@/lib/sensitive-server';
 import { workspaceHref } from '@/lib/workspace-urls';
 import { getJobsRuntime } from '../../../../runtime';
 import { resolvePageAuth } from '../../../../server-auth';
@@ -41,7 +42,7 @@ export async function generateMetadata({
   try {
     const auth = await resolvePageAuth();
     if (auth.status !== 'authenticated') return PLAIN_TITLE_METADATA;
-    const { origin, id } = await params;
+    const [{ origin, id }, prefs] = await Promise.all([params, readServerSensitivePreferences()]);
     if ((origin !== 'managed' && origin !== 'external') || !isUuid(id)) return PLAIN_TITLE_METADATA;
     const detail = await loadJobDetailCached(
       auth.actor.organizationId,
@@ -55,6 +56,7 @@ export async function generateMetadata({
         name: detail.jobName,
         environmentName: detail.environment?.name,
         projectId: detail.target.projectId,
+        hideProjectId: prefs.hideProjectIds,
       }),
     };
   } catch {

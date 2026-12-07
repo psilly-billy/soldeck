@@ -39,7 +39,7 @@ import {
   isActiveOwnershipChange, isManageableKind, RESOURCE_KINDS, secretNeedsValue, type ResourceKind, type ResourceOrigin, type WorkspaceResource,
 } from './model';
 import {
-  CREATE_PERMISSION, DATABASE_BACKUP_PERMISSION, DELETE_PERMISSION, SECRET_VERSION_PERMISSION, UPDATE_PERMISSION, gateOptional,
+  CREATE_PERMISSION, DATABASE_BACKUP_PERMISSION, deletePermissions, SECRET_VERSION_PERMISSION, UPDATE_PERMISSION, gateOptional,
 } from './resource-permissions';
 import { resourceDisplayStatus } from './resource-status';
 import {
@@ -248,7 +248,7 @@ const NAME_LINK_CLASS = cn(
 export function ResourceRow({ resource }: { resource: WorkspaceResource }) {
   const {
     target, environment, contextEnvParam, rotate, openForm, askRemove, openAdopt, openRelease, ownershipChanges,
-    runOperation, notify, openActivity, locked, lockReason, operations, liveDatabaseStates,
+    runOperation, notify, openActivity, locked, lockReason, operations, liveDatabaseStates, managed,
   } = useWorkspace();
   const [starting, setStarting] = useState(false);
   const [confirmingBackup, setConfirmingBackup] = useState(false);
@@ -302,7 +302,8 @@ export function ResourceRow({ resource }: { resource: WorkspaceResource }) {
     : locked ? (lockReason ?? 'Changes are paused.') : null;
   const structuralReason = gateOptional(gate, UPDATE_PERMISSION[resource.kind]) ?? stateReason;
   // A resource Soldeck did not create is deleted in Google Cloud directly: only a missing permission disables it.
-  const deleteReason = gate(DELETE_PERMISSION[resource.kind]) ?? (isManaged ? stateReason : null);
+  // Removing the last database Soldeck created here also needs the network cleanup permission.
+  const deleteReason = gate(deletePermissions(resource, managed)) ?? (isManaged ? stateReason : null);
 
   function onContextual() {
     if (!contextual) return;

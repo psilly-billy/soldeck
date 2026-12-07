@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArrowRightLeft, Database, LoaderCircle } from 'lucide-react';
 import type { CloudTargetStateLocation } from '@soldeck/core';
 import { useProjectAccess } from '@/components/project-access';
+import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { GatedButton } from '@/components/ui/gated-button';
@@ -103,7 +104,7 @@ export function StateLocationPanel({
             {location?.source === 'legacy' && (
               <p className="mt-1 text-xs text-muted-foreground">
                 This project still uses the shared bucket set by SOLDECK_STATE_BUCKET. Move its records into a private
-                bucket inside {projectId}. {ORIGINALS_KEPT_NOTE}
+                bucket inside <Sensitive value={projectId} what="project ID" kind="project-id" />. {ORIGINALS_KEPT_NOTE}
               </p>
             )}
             {location?.source === 'project' && location.previousBucket && (
@@ -155,7 +156,7 @@ export function StateLocationPanel({
             <DialogTitle>Move records to this project</DialogTitle>
             <DialogDescription>
               Copies Soldeck&apos;s records for this project, and any change previews waiting for approval, from the shared bucket into a private bucket inside{' '}
-              <code className="font-mono text-foreground">{projectId}</code>.
+              <code className="font-mono text-foreground"><Sensitive value={projectId} what="project ID" kind="project-id" /></code>.
             </DialogDescription>
           </DialogHeader>
           <ul className="grid list-disc gap-1.5 pl-4 text-xs text-muted-foreground">

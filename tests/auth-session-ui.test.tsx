@@ -42,8 +42,8 @@ describe('AppShell: the signed-in Google account', () => {
   it('shows the account (no role), the unified Activity nav, and System health in the footer', async () => {
     stubFetch(url => (url === '/api/auth/session' ? Response.json({ ...SESSION, role: 'admin' }) : Response.json({})));
     render(<AppShell><div>Body</div></AppShell>);
-    const trigger = await screen.findByRole('button', { name: 'Signed in as ada@example.com. Account menu' });
-    expect(trigger.textContent).toContain('ada@example.com');
+    const trigger = await screen.findByRole('button', { name: 'Account menu' });
+    expect(trigger.querySelector('[data-sensitive-state="hidden"]')).toBeTruthy();
     expect(screen.queryByText(/^admin$|administrator|operator|viewer/i)).toBeNull();
 
     const primaryNav = screen.getByRole('navigation', { name: 'Primary' });

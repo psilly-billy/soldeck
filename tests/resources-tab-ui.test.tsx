@@ -60,6 +60,7 @@ function setupWorkspace(options: {
     setResourceKind,
     ready: options.ready ?? true,
     operations: [],
+    managed: [],
     ownershipChanges: [],
     liveDatabaseStates: options.liveDatabaseStates ?? {},
     locked: options.locked ?? false,

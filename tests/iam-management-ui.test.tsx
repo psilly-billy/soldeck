@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CloudTargetIam } from '../packages/core/src/iam';
 import { IamProvider } from '../apps/web/src/components/workspace/iam-context';
@@ -155,7 +155,7 @@ describe('IAM admin mutation dialogs', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Confirm grant' }));
     });
 
-    expect(await screen.findByRole('button', { name: 'Revoke roles/viewer from user:carol@example.com' })).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Revoke roles/viewer' })).toHaveLength(2));
     expect(fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith('/iam') && !init?.method)).toHaveLength(2);
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/iam/check'))).toBe(false);
   });

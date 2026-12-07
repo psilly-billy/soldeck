@@ -11,6 +11,7 @@ import type {
 } from '@soldeck/core';
 import type { BlueprintTargetOption } from '@/blueprint-targets';
 import { useProjectAccess } from '@/components/project-access';
+import { maskValue, Sensitive, useSensitivePreferences } from '@/components/sensitive';
 import { ExposureChoice } from '@/components/services/exposure-choice';
 import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
@@ -41,6 +42,7 @@ export function BlueprintLaunchSheet({
   onOpenChange: (open: boolean) => void;
   onLaunched: (environmentId: string, response: BlueprintLaunchResponse, targetId: string) => void;
 }) {
+  const { hideProjectIds } = useSensitivePreferences();
   const [selectedTargetId, setSelectedTargetId] = useState<string>('');
   const [selectedEnvId, setSelectedEnvId] = useState<string>('');
   const [params, setParams] = useState<BlueprintParams>({ stackPrefix: '' });
@@ -282,7 +284,8 @@ export function BlueprintLaunchSheet({
                     >
                       {targets.map(target => (
                         <option key={target.id} value={target.id}>
-                          {target.projectId}{target.displayName && target.displayName !== target.projectId ? ` (${target.displayName})` : ''}
+                          {hideProjectIds ? maskValue(target.projectId) : target.projectId}
+                          {target.displayName && target.displayName !== target.projectId ? ` (${target.displayName})` : ''}
                         </option>
                       ))}
                     </select>
@@ -291,8 +294,12 @@ export function BlueprintLaunchSheet({
                   {selectedTarget && selectedTarget.environments.length === 0 ? (
                     <InlineAlert tone="warning" title="Project workspace Environment not initialized">
                       This project does not have an Environment yet.{' '}
-                      <Link href={workspaceHref(selectedTarget.id)} className="font-medium underline">
-                        Open {selectedTarget.projectId} workspace
+                      <Link
+                        href={workspaceHref(selectedTarget.id)}
+                        aria-label={hideProjectIds ? 'Open project workspace' : undefined}
+                        className="font-medium underline"
+                      >
+                        Open <Sensitive value={selectedTarget.projectId} what="project ID" kind="project-id" interactive={false} /> workspace
                       </Link>{' '}
                       to initialize its default Environment, then return to launch this Blueprint.
                     </InlineAlert>

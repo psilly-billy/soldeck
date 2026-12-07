@@ -12,6 +12,7 @@ import { activityEventFromLiveItem, mergeLiveAndHistory } from '@/components/act
 import { useActivityFeed } from '@/components/activity/use-activity-feed';
 import { inspectEvent } from '@/components/activity/use-inspector';
 import { RelativeTime } from '@/components/relative-time';
+import { Sensitive } from '@/components/sensitive';
 import { StartedByText } from '@/components/started-by';
 import { Button } from '@/components/ui/button';
 import { isLiveActive } from './model';
@@ -96,8 +97,10 @@ export function RecentActivity({ limit = RECENT_ACTIVITY_LIMIT }: { limit?: numb
                     <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
                       {(event.startedBy || event.actor) && <>
                         {event.startedBy
-                          ? <StartedByText startedBy={event.startedBy} className="truncate" />
-                          : <span className="truncate">{event.actor}</span>}
+                          ? <StartedByText startedBy={event.startedBy} interactive={false} className="truncate" />
+                          : event.actor?.includes('@')
+                            ? <Sensitive value={event.actor} what="email address" interactive={false} className="truncate" />
+                            : <span className="truncate">{event.actor}</span>}
                         <span aria-hidden="true">·</span>
                       </>}
                       {!event.environment && event.project && (

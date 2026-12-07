@@ -7,6 +7,7 @@ import {
   type ProjectBillingInfo,
 } from '../../core/src/billing';
 import { isUuid } from '../../core/src';
+import { isLockNotAvailable, queuedBehindChanges, waitBrieflyForLocks } from './change-queue';
 
 const TIER_ONE_TTL_MS = 15 * 60_000;
 const COOLDOWN_MS = 5 * 60_000;
@@ -60,10 +61,12 @@ export async function invalidateProjectBillingCache(db: Pool | PoolClient, proje
 export function billing(pool: Pool, actor: ActorContext, port: BillingPort, options: { now?: () => Date } = {}) {
   const clock = options.now ?? (() => new Date());
 
-  async function transaction<T>(run: (client: PoolClient) => Promise<T>): Promise<T> {
+  /** `brief`: gives up after a short wait for the project row instead of blocking behind a running change (change-queue.ts). */
+  async function transaction<T>(run: (client: PoolClient) => Promise<T>, brief = false): Promise<T> {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      if (brief) await waitBrieflyForLocks(client);
       const result = await run(client);
       await client.query('COMMIT');
       return result;
@@ -75,13 +78,14 @@ export function billing(pool: Pool, actor: ActorContext, port: BillingPort, opti
     }
   }
 
-  async function load(client: PoolClient, id: string) {
+  /** `lock: false` only reads (for showing the page while a change holds the project row). */
+  async function load(client: Pool | PoolClient, id: string, lock = true) {
     if (!isUuid(id)) throw new BillingError('not_found', 'Project was not found.', 404);
     const values = [actor.organizationId, id];
     // Every billing writer locks the target first. Disconnect takes the same row lock.
     const { rows: [target] } = await client.query<{ projectId: string; disconnected: boolean }>(
       `SELECT project_id AS "projectId", disconnected_at IS NOT NULL AS disconnected
-       FROM cloud_targets WHERE organization_id = $1 AND id = $2 FOR UPDATE`, values,
+       FROM cloud_targets WHERE organization_id = $1 AND id = $2 ${lock ? 'FOR UPDATE' : ''}`, values,
     );
     if (!target) throw new BillingError('not_found', 'Project was not found.', 404);
     const { rows: [config] } = await client.query<BillingExportConfig>(
@@ -162,6 +166,10 @@ export function billing(pool: Pool, actor: ActorContext, port: BillingPort, opti
     }
   }
 
+  /**
+   * Reading the page (`refresh` false) never waits for a running change: it shows what is stored.
+   * A refresh the user asked for answers `waiting_for_change` instead (see `refresh` below).
+   */
   async function observe(id: string, refresh: boolean): Promise<CloudTargetBilling> {
     const started = await transaction(async client => {
       const state = await load(client, id);
@@ -194,6 +202,9 @@ export function billing(pool: Pool, actor: ActorContext, port: BillingPort, opti
           refresh ? now : null, refresh ? new Date(now.getTime() + COOLDOWN_MS) : null],
       );
       return { state, token, now };
+    }, true).catch(async error => {
+      if (refresh || !isLockNotAvailable(error)) throw error;
+      return { state: await load(pool, id, false), token: undefined, now: undefined };
     });
 
     const { state: { target, view, values }, token, now } = started;
@@ -206,6 +217,18 @@ export function billing(pool: Pool, actor: ActorContext, port: BillingPort, opti
     return transaction(async client => {
       const current = await load(client, id);
       if (refresh) assertConnected(current.target);
+      return store(client, current);
+    }, true).catch(async error => {
+      if (!isLockNotAvailable(error)) throw error;
+      // A change started in the project meanwhile: give the refresh back (no lease, no cooldown).
+      await pool.query(`UPDATE billing_cost_snapshots SET refresh_token = NULL, refresh_expires_at = NULL,
+        next_refresh_at = CASE WHEN $4 THEN NULL ELSE next_refresh_at END WHERE ${key} AND refresh_token = $3`,
+      [...values, token, refresh]).catch(() => undefined);
+      if (refresh) throw error;
+      return (await load(pool, id, false)).view;
+    });
+
+    async function store(client: PoolClient, current: Awaited<ReturnType<typeof load>>) {
       if (current.target.disconnected || current.snapshot?.refresh_token !== token ||
           current.view.config?.revision !== view.config?.revision ||
           current.snapshot.config_revision !== (view.config?.revision ?? null)) {
@@ -223,7 +246,7 @@ export function billing(pool: Pool, actor: ActorContext, port: BillingPort, opti
         await audit(client, values, 'billing_refresh', details, failed ? 'failed' : 'succeeded');
       }
       return (await load(client, id)).view;
-    });
+    }
   }
 
   async function resolveEnableTargets(view: CloudTargetBilling): Promise<CloudTargetBilling> {
@@ -250,12 +273,16 @@ export function billing(pool: Pool, actor: ActorContext, port: BillingPort, opti
     return { ...view, connection: resolve(view.connection), budgets: resolve(view.budgets), costs: resolve(view.costs) };
   }
 
+  /** A change of billing settings that meets a running change in the project answers `waiting_for_change`. */
+  const queued = <T>(id: string, run: () => Promise<T>) =>
+    queuedBehindChanges(pool, { organizationId: actor.organizationId, cloudTargetId: id }, run);
+
   return {
     get: async (id: string) => resolveEnableTargets(await observe(id, false)),
 
     async saveConfig(id: string, input: unknown) {
       const config = parseBillingExportConfigInput(input);
-      return transaction(async client => {
+      return queued(id, () => transaction(async client => {
         const { target, values } = await load(client, id);
         assertConnected(target);
         const revision = randomUUID();
@@ -270,21 +297,21 @@ export function billing(pool: Pool, actor: ActorContext, port: BillingPort, opti
         await invalidateCosts(client, values, revision);
         await audit(client, values, 'billing_export_config_saved', { ...config, revision });
         return (await load(client, id)).view;
-      });
+      }, true));
     },
 
     async clearConfig(id: string) {
-      return transaction(async client => {
+      return queued(id, () => transaction(async client => {
         const { values, view } = await load(client, id);
         await client.query(`DELETE FROM billing_export_configs WHERE ${key}`, values);
         await invalidateCosts(client, values, null);
         await audit(client, values, 'billing_export_config_cleared', { revision: view.config?.revision ?? null });
         return (await load(client, id)).view;
-      });
+      }, true));
     },
 
     async refresh(id: string) {
-      return resolveEnableTargets(await observe(id, true));
+      return resolveEnableTargets(await queued(id, () => observe(id, true)));
     },
   };
 }

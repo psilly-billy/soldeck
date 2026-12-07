@@ -4,6 +4,7 @@ import {
 } from '../../../../../packages/core/src/overrides';
 import { OverrideCancelledError } from '@/lib/api';
 import { requestOverrideConfirmation } from '@/lib/override-confirmation';
+import { fetchWhenFree } from '@/lib/change-queue';
 
 export class JobApiError extends Error {
   constructor(
@@ -24,7 +25,7 @@ export function isAbortError(error: unknown): boolean {
 }
 
 export async function jobFetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
+  const response = await fetchWhenFree(url, {
     ...init,
     headers: {
       Accept: 'application/json',

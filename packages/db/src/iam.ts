@@ -15,6 +15,8 @@ import {
 import { requireOverrides, splitConfirmOverrides, type OverridableWarning } from '../../core/src/overrides';
 import { externalIdentityWarning } from '../../core/src/external-identity';
 import { bucketProjectEnvironments, lockBucketProject, protectedAliasesWarning } from './buckets';
+import { isLockNotAvailable, queuedBehindChanges, waitBrieflyForLocks } from './change-queue';
+import { WAITING_FOR_CHANGE_CODE } from '../../core/src/waiting-for-change';
 import {
   classifySystemResource, systemResourceConfigFromEnv, systemResourceWarning,
   type SystemResource, type SystemResourceConfig,
@@ -181,10 +183,15 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
     );
   }
 
-  async function transaction<T>(run: (client: PoolClient) => Promise<T>): Promise<T> {
+  /**
+   * `brief`: a transaction started by a request. It gives up after a short wait for the project
+   * row instead of blocking behind a running change (see change-queue.ts).
+   */
+  async function transaction<T>(run: (client: PoolClient) => Promise<T>, brief = false): Promise<T> {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      if (brief) await waitBrieflyForLocks(client);
       const result = await run(client);
       await client.query('COMMIT');
       return result;
@@ -284,7 +291,7 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
       observe<ProjectServiceAccount[]>(previous.serviceAccounts, () => port.listServiceAccounts(project, signal)),
     ]);
 
-    return transaction(async client => {
+    const store = transaction(async client => {
       const currentTarget = await target(client, id, true);
       const current = await snapshot(client, id);
       if (current?.refresh_token !== token || current.execution_principal !== principal ||
@@ -300,6 +307,15 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
         refresh_expires_at = NULL, invalidated_at = NULL WHERE ${snapshotKey}`,
       [...keys(id), apis, policy, accounts, observedAt, SNAPSHOT_FORMAT]);
       return view(id, currentTarget, await snapshot(client, id), await protectedEnvsForProject(client, currentTarget.project_id));
+    }, true);
+    return store.catch(async error => {
+      // A change started in the project while Google was read: give the check back (no lease, no
+      // cooldown), so the same check can be asked again once the change has finished.
+      if (isLockNotAvailable(error)) {
+        await pool.query(`UPDATE target_capability_checks SET refresh_token = NULL, refresh_expires_at = NULL, next_check_at = NULL
+          WHERE ${snapshotKey} AND refresh_token = $3`, [...keys(id), token]).catch(() => undefined);
+      }
+      throw error;
     });
   }
 
@@ -341,7 +357,7 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
       if (!needsFirstCheck(row, latest, now.getTime())) return { claimed: false as const, row, stored: latest };
       await claimLease(client, id, now, token);
       return { claimed: true as const, row, stored: await snapshot(client, id), previous: view(id, row, latest, []), token };
-    });
+    }, true);
   }
 
   async function get(id: string) {
@@ -351,7 +367,11 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
       protectedEnvsForProject(pool, row.project_id),
     ]);
     if (!needsFirstCheck(row, stored, clock().getTime())) return view(id, row, stored, protectedEnvironments);
-    const claim = await tryClaimFirstCheck(id);
+    // Reading the page never waits for a running change: the first check is then left for the next read.
+    const claim = await tryClaimFirstCheck(id).catch(error => {
+      if (isLockNotAvailable(error)) return { claimed: false as const, row, stored };
+      throw error;
+    });
     if (!claim.claimed) return view(id, claim.row, claim.stored, protectedEnvironments);
     const background = executeCheck(id, claim.row, claim.previous, claim.token)
       .then(() => undefined)
@@ -367,7 +387,11 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
     return view(id, claim.row, claim.stored, protectedEnvironments);
   }
 
-  async function check(id: string) {
+  function check(id: string) {
+    return queuedBehindChanges(pool, { organizationId: actor.organizationId, cloudTargetId: id }, () => checkNow(id));
+  }
+
+  async function checkNow(id: string) {
     const token = randomUUID();
     const { row, previous } = await transaction(async client => {
       const row = await target(client, id, true);
@@ -385,7 +409,7 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
       }
       await claimLease(client, id, now, token);
       return { row, previous: view(id, row, previous, []) };
-    });
+    }, true);
 
     return executeCheck(id, row, previous, token);
   }
@@ -403,8 +427,20 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
    * One guarded, audited, idempotent IAM change. Every warning of the request (`warn`, plus the
    * project's Protected Environments) is asked once, before the request is recorded, so a confirmed
    * retry with the same request id is a new attempt. The accepted warnings go into Activity.
+   *
+   * While another change runs in the project the request is not recorded and nothing is sent to
+   * Google: the caller gets `waiting_for_change` and sends the same request (same id) again.
    */
-  async function mutate(id: string, action: MutationAction, input: IamMutationGuard, confirmed: ReadonlySet<string>,
+  function mutate(id: string, action: MutationAction, input: IamMutationGuard, confirmed: ReadonlySet<string>,
+    warn: (project: string, signal: AbortSignal) => Promise<Warnings>,
+    prepare: (project: string, signal: AbortSignal) => Promise<MutationPlan>,
+    context: object = {},
+    afterWrite?: (client: PoolClient, result: IamMutationResult) => Promise<void>): Promise<IamMutationResult> {
+    return queuedBehindChanges(pool, { organizationId: actor.organizationId, cloudTargetId: id },
+      () => mutateNow(id, action, input, confirmed, warn, prepare, context, afterWrite));
+  }
+
+  async function mutateNow(id: string, action: MutationAction, input: IamMutationGuard, confirmed: ReadonlySet<string>,
     warn: (project: string, signal: AbortSignal) => Promise<Warnings>,
     prepare: (project: string, signal: AbortSignal) => Promise<MutationPlan>,
     context: object = {},
@@ -449,7 +485,7 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
         JSON.stringify(input.protectedEnvironmentConfirmations), correlationId, clock()]);
       await audit(client, id, action, 'requested', { ...input, ...auditContext, correlationId, account: principal });
       return { row: locked };
-    });
+    }, true);
     if ('result' in initial && initial.result) return initial.result;
     const row = initial.row!;
 
@@ -473,8 +509,18 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
           WHERE ${requestKey}`, [...idempotencyKey, result, clock()]);
         await audit(client, id, action, 'succeeded', { ...auditContext, ...result });
         return result;
-      });
+      }, true);
     } catch (error) {
+      if (!startedWrite && isLockNotAvailable(error)) {
+        // Another change took the project between the two steps. Nothing was sent to Google: the
+        // request is forgotten, so the same request id can be sent again when the change is done.
+        await transaction(async client => {
+          const removed = await client.query(`DELETE FROM iam_mutation_requests WHERE ${requestKey} AND status = 'requested'`,
+            idempotencyKey);
+          if (removed.rowCount) await audit(client, id, action, 'failed', { ...auditContext, correlationId, code: WAITING_FOR_CHANGE_CODE });
+        });
+        throw error;
+      }
       const failure = providerFailure(error);
       const unknown = startedWrite && (failure.status >= 500 || failure.status === 429);
       await transaction(async client => {

@@ -11,6 +11,7 @@ import type {
   OperationRecord,
 } from '@soldeck/core';
 import { ElapsedTime, RelativeTime } from '@/components/relative-time';
+import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { errorMessage, isAbortError } from '@/lib/api';
@@ -565,9 +566,12 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
       <InlineAlert tone="warning" title={sectionError.error}>
         <div className="grid gap-2 text-xs">
           <p>{sectionError.guidance?.message ?? fallbackMessage}</p>
-          {gcloudCommand && (
+          {gcloudCommand && enableApi && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background/80 px-2.5 py-1.5 font-mono text-[11px]">
-              <span className="break-all">{gcloudCommand}</span>
+              <span className="break-all">
+                gcloud services enable {enableApi.serviceName} --project=
+                <Sensitive value={enableApi.projectId} what="project ID" kind="project-id" />
+              </span>
               <Button
                 type="button"
                 size="xs"
@@ -666,7 +670,11 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
               {conn?.data && (
                 <p className="text-xs text-muted-foreground">
                   Billing account:{' '}
-                  <code className="font-mono text-foreground">{conn.data.billingAccountName ?? 'None linked'}</code>
+                  <code className="font-mono text-foreground">
+                    {conn.data.billingAccountName
+                      ? <Sensitive value={conn.data.billingAccountName} what="billing account" />
+                      : 'None linked'}
+                  </code>
                   {conn.observedAt && <> · Observed by Soldeck <RelativeTime value={conn.observedAt} /></>}
                 </p>
               )}
@@ -713,8 +721,13 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
                 </div>
               ) : !costs?.data ? (
                 <p className="text-xs text-muted-foreground">
-                  Export table configured (<code className="font-mono text-foreground">{billing.config.billingProjectId}.{billing.config.datasetId}.{billing.config.tableName}</code>).
-                  Click <strong>Refresh actual costs</strong> to run the bounded BigQuery cost query.
+                  Export table configured (
+                  <code className="font-mono text-foreground">
+                    <Sensitive value={billing.config.billingProjectId} what="billing export project ID" kind="project-id" />
+                    .{billing.config.datasetId}.
+                    <Sensitive value={billing.config.tableName} what="billing export table name" />
+                  </code>
+                  ). Click <strong>Refresh actual costs</strong> to run the bounded BigQuery cost query.
                 </p>
               ) : costs.data.currencies.length === 0 ? (
                 <p className="text-xs text-muted-foreground">

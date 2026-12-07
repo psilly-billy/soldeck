@@ -3,6 +3,7 @@
 import type { BucketObservation } from '@soldeck/core';
 import { locationTypeLabel, publicAccessPreventionLabel, storageClassLabel } from '@/lib/bucket-labels';
 import { RelativeTime } from '@/components/relative-time';
+import { Sensitive } from '@/components/sensitive';
 import { DetailErrorState, DetailLoadingState } from '@/components/resource-detail/detail-states';
 import { InlineAlert, Panel, StatusPill } from '@/components/workspace/primitives';
 
@@ -166,7 +167,9 @@ export function BucketObservationPanel({
             </div>
             <div>
               <dt>Project number</dt>
-              <dd className="mt-0.5 font-mono text-foreground">{observation.identity.projectNumber}</dd>
+              <dd className="mt-0.5 font-mono text-foreground">
+                <Sensitive value={observation.identity.projectNumber} what="project number" />
+              </dd>
             </div>
             <div>
               <dt>Files sampled</dt>

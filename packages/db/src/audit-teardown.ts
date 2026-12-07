@@ -2,6 +2,7 @@ import { soldeckArtifactRepository } from '../../core/src/system-resources';
 import { installConflictFromDatabaseError } from '../../core/src/install-identity';
 import { randomUUID } from 'node:crypto';
 import { hasActiveBucketOperationForEnvironment } from './buckets';
+import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from './change-queue';
 import { knownEnvironmentIds } from './physical-ownership';
 import { assertOwnershipEnvironmentAvailable } from './ownership-reservations';
 import {
@@ -320,7 +321,17 @@ export async function relabelForeignInstallItems(
     : item);
 }
 
-async function transaction<T>(pool: Pool, run: (client: PoolClient) => Promise<T>): Promise<T> {
+/**
+ * `queue`: a transaction started by a request. It answers `waiting_for_change` for that scope
+ * instead of blocking on a row a running change holds (change-queue.ts). Never set by the workers.
+ */
+async function transaction<T>(pool: Pool, run: (client: PoolClient) => Promise<T>, queue?: ChangeQueueScope): Promise<T> {
+  if (queue) {
+    return queuedBehindChanges(pool, queue, () => transaction(pool, async client => {
+      await waitBrieflyForLocks(client);
+      return run(client);
+    }));
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -556,6 +567,9 @@ export async function ensureAuditTeardownQueues(boss: PgBoss): Promise<void> {
 export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string | ActorContext) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
+  /** Requests (a signed-in actor) answer `waiting_for_change`; internal callers wait as before. */
+  const requestQueue = (ids: Omit<ChangeQueueScope, 'organizationId'>): ChangeQueueScope | undefined =>
+    typeof scope === 'string' ? undefined : { organizationId, ...ids };
   return {
     async requestCloudAudit(cloudTargetId: string): Promise<CloudAuditReport> {
       await ensureAuditTeardownQueues(boss);
@@ -585,7 +599,7 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
           { auditId: report.id, projectId: target.projectId },
         );
         return report;
-      });
+      }, requestQueue({ cloudTargetId }));
     },
 
     async listCloudAudits(cloudTargetId: string): Promise<CloudAuditReport[]> {
@@ -711,13 +725,14 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
 
         return teardown;
       };
-      return within?.client ? start(within.client) : transaction(pool, start);
+      return within?.client ? start(within.client) : transaction(pool, start, requestQueue({ environmentId }));
     },
 
     async confirmTeardown(teardownId: string, confirmationText: unknown, expectedPlanDigest?: unknown,
       confirmOverrides: ReadonlySet<string> = new Set()): Promise<EnvironmentTeardownRun> {
       if (!isUuid(teardownId)) throw new TeardownNotFound('Environment teardown Operation not found.');
       await ensureAuditTeardownQueues(boss);
+      const queue = requestQueue({});
       return transaction(pool, async client => {
         const { rows: [pending] } = await client.query<TeardownRow>(
           `SELECT ${teardownColumns}, confirmation_token AS "confirmationToken"
@@ -732,6 +747,7 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
         if (pending.status !== 'awaiting_confirmation' || !pending.confirmationToken) {
           throw new InvalidConfirmationError('This Environment teardown is no longer awaiting confirmation.');
         }
+        if (queue) queue.environmentId = pending.environmentId;
 
         const environment = await findEnvironment(client, organizationId, pending.environmentId, 'FOR UPDATE OF e');
         const accepted = await assertEnvironmentAvailableForTeardown(client, organizationId, environment.id, pending.id, confirmOverrides);
@@ -776,7 +792,7 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
         );
 
         return confirmed;
-      });
+      }, queue);
     },
 
     async reconcileEnvironmentTeardown(teardownId: string, input: TeardownRecoveryRequest): Promise<EnvironmentTeardownRun> {
@@ -785,6 +801,7 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
         throw new TeardownInvalidStateError('Select a valid teardown recovery action.');
       }
       await ensureAuditTeardownQueues(boss);
+      const queue = requestQueue({});
       return transaction(pool, async client => {
         const { rows: [pending] } = await client.query<EnvironmentTeardownRun & { workerActive: boolean }>(
           `SELECT ${teardownColumns}, coalesce(worker_lease_expires_at > clock_timestamp(), false) AS "workerActive"
@@ -796,6 +813,7 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
           throw new EnvironmentLockedError('This Environment teardown is unavailable for recovery.');
         }
         const { workerActive: _workerActive, ...teardown } = pending;
+        if (queue) queue.environmentId = teardown.environmentId;
         const environment = await findEnvironment(client, organizationId, teardown.environmentId, 'FOR UPDATE OF e');
         if (environment.disconnected) {
           throw new TeardownInvalidStateError('Connect the project before recovering Environment teardown.');
@@ -827,7 +845,7 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
         await appendTeardownAuditLog(client, environment, actorName, 'environment_teardown_recovery_requested',
           'queued', { teardownId, action: input.action, planDigest: teardown.planDigest });
         return result;
-      });
+      }, queue);
     },
 
     async listTeardowns(environmentId: string): Promise<EnvironmentTeardownRun[]> {

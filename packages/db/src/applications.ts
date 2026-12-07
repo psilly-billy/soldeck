@@ -1,6 +1,7 @@
 import { requireOverrides, type OverridableWarning } from '../../core/src/overrides';
 import type { Pool, PoolClient } from 'pg';
 import { activeStateMoveSql } from './state-location';
+import { queuedBehindChanges, waitBrieflyForLocks } from './change-queue';
 import { copiedDatabaseCheck, environmentInstallConflict, environmentInstallConflicts } from './install-identity';
 import type { ActorContext, CloudTarget } from '@soldeck/core';
 import {
@@ -97,6 +98,18 @@ export function applications(pool: Pool, scope: string | ActorContext) {
     } finally {
       client.release();
     }
+  }
+
+  /**
+   * A change to one Environment asked for by a request. While a change runs in that Environment it
+   * answers `waiting_for_change` instead of blocking on the Environment row (change-queue.ts).
+   */
+  function environmentTransaction<T>(environmentId: string, run: (client: PoolClient) => Promise<T>): Promise<T> {
+    if (typeof scope === 'string') return transaction(run);
+    return queuedBehindChanges(pool, { organizationId, environmentId }, () => transaction(async client => {
+      await waitBrieflyForLocks(client);
+      return run(client);
+    }));
   }
 
   async function appendAudit(client: PoolClient, applicationId: string, environment: Environment | null,
@@ -248,7 +261,7 @@ export function applications(pool: Pool, scope: string | ActorContext) {
 
     async setProtectionTier(id: string, value: unknown, confirmOverrides?: ReadonlySet<string>) {
       const protectionTier = parseProtectionTier(value);
-      return transaction(async client => {
+      return environmentTransaction(id, async client => {
         const previous = await findEnvironment(id, client, true);
         if (previous.protectionTier === protectionTier) return previous;
         const accepted = requireOverrides(confirmOverrides, [previous.protectionTier === 'protected' && {
@@ -326,7 +339,7 @@ export function applications(pool: Pool, scope: string | ActorContext) {
 
     async renameEnvironment(id: string, input: unknown): Promise<Environment> {
       const { name } = parseEnvironmentName(input);
-      return transaction(async client => {
+      return environmentTransaction(id, async client => {
         const previous = await findEnvironment(id, client, true);
         if (previous.name === name) return previous;
         const activeTeardown = await client.query(
@@ -352,7 +365,7 @@ export function applications(pool: Pool, scope: string | ActorContext) {
      */
     async deleteEnvironment(id: string, input: unknown, confirmOverrides?: ReadonlySet<string>): Promise<void> {
       const { confirmationText } = parseEnvironmentDeletion(input);
-      return transaction(async client => {
+      return environmentTransaction(id, async client => {
         const environment = await findEnvironment(id, client, true);
         if (confirmationText !== environment.name) {
           throw new InvalidEnvironment(`Type ${environment.name} to confirm deleting this environment.`);
@@ -407,7 +420,7 @@ export function applications(pool: Pool, scope: string | ActorContext) {
      */
     async forgetCopiedEnvironment(id: string, input: unknown): Promise<ForgottenEnvironment> {
       const { confirmationText } = parseEnvironmentDeletion(input);
-      return transaction(async client => {
+      return environmentTransaction(id, async client => {
         const environment = await findEnvironment(id, client, true);
         const conflict = await environmentInstallConflict(client, organizationId, environment.id);
         if (!conflict) {

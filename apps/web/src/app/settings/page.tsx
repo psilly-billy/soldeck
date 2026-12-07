@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Fingerprint, UserCheck } from 'lucide-react';
+import { EyeOff, Fingerprint, UserCheck } from 'lucide-react';
 import { AuthGate } from '@/components/auth-gate';
 import { PageHeading } from '@/components/page-heading';
 import { InstallPanel } from '@/components/workspace/install-panel';
@@ -8,6 +8,7 @@ import { describeCredentials, type CredentialsDescription } from '../../../../wo
 import { readGoogleSessionState } from '../../google-session';
 import { resolvePageAuth } from '../../server-auth';
 import { AccountSettings } from './account-settings';
+import { PrivacySettings } from './privacy-settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,6 +47,14 @@ export default async function SettingsPage() {
             credentialsPath={credentials?.path ?? null}
             credentialsSource={credentials?.source ?? null}
           />
+        </section>
+        <section id="privacy" className="grid gap-3 scroll-mt-6" aria-label="Privacy on screen">
+          <SectionHeader
+            title="Privacy on screen"
+            icon={<EyeOff size={15} className="text-muted-foreground" aria-hidden="true" />}
+            description="Blur personal and account details for screenshots and people looking at your screen. This is not a security feature."
+          />
+          <PrivacySettings />
         </section>
         <section id="install" className="grid gap-3 scroll-mt-6" aria-label="Install">
           <SectionHeader

@@ -7,6 +7,7 @@ import {
   ACCESS_PRESETS, ACCESS_PRESET_IDS, type AccessPresetId,
 } from '../../../../../packages/core/src/access-presets';
 import { errorMessage, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
+import { maskServiceAccountEmail, Sensitive, SensitiveServiceAccount, useSensitivePreferences } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -53,6 +54,7 @@ export function AccessMemberDialog({
   onEtagConflict: () => Promise<boolean>;
 }) {
   const open = state !== null;
+  const { hideSensitive } = useSensitivePreferences();
   const [requestId, setRequestId] = useState('');
   const [email, setEmail] = useState('');
   const [kind, setKind] = useState<AccessInputKind>('user');
@@ -84,6 +86,18 @@ export function AccessMemberDialog({
   const nothingToDo = Boolean(member) && diff.grant.length === 0 && diff.revoke.length === 0;
   const canSubmit = !submitting && Boolean(member) && Boolean(etag) && !nothingToDo;
   const displayName = member ? accessMemberName(member) : '';
+  const isPublicMember = member === 'allUsers' || member === 'allAuthenticatedUsers';
+  const isServiceAccountMember = Boolean(member && (member.startsWith('serviceAccount:') || member.startsWith('deleted:serviceAccount:')));
+  const renderedDisplayName = !displayName || isPublicMember
+    ? displayName
+    : isServiceAccountMember
+      ? <SensitiveServiceAccount email={displayName} />
+      : <Sensitive value={displayName} what="member identifier" />;
+  const summaryDisplayName = !hideSensitive || isPublicMember
+    ? displayName
+    : isServiceAccountMember
+      ? maskServiceAccountEmail(displayName)
+      : 'Member';
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -103,10 +117,10 @@ export function AccessMemberDialog({
           accessChangeBody({ requestId, member, change, diff, expectedEtag: etag }),
         );
       const summary = basicRole
-        ? `${displayName} now has GCP access: ${BASIC_ROLE_CHOICES[basicRole].label}`
+        ? `${summaryDisplayName} now has GCP access: ${BASIC_ROLE_CHOICES[basicRole].label}`
         : change.action === 'remove'
-          ? `Removed ${displayName}'s project access`
-          : `${displayName} now has GCP access: ${ACCESS_PRESETS[change.preset].label}`;
+          ? `Removed ${summaryDisplayName}'s project access`
+          : `${summaryDisplayName} now has GCP access: ${ACCESS_PRESETS[change.preset].label}`;
       onSuccess(result, summary);
       onClose();
     } catch (err) {
@@ -130,8 +144,8 @@ export function AccessMemberDialog({
   }
 
   const title = state?.mode === 'add' ? 'Add member'
-    : state?.mode === 'change' ? `Change access for ${displayName}`
-      : state?.mode === 'remove' ? `Remove ${displayName}` : '';
+    : state?.mode === 'change' ? <>Change access for {renderedDisplayName}</>
+      : state?.mode === 'remove' ? <>Remove {renderedDisplayName}</> : '';
   const confirmLabel = state?.mode === 'add' ? 'Add member' : state?.mode === 'change' ? 'Change access' : 'Remove member';
 
   return (
@@ -235,7 +249,7 @@ export function AccessMemberDialog({
               <div className="grid gap-1.5 rounded-lg border border-border bg-muted/20 p-3" data-testid="access-change-summary">
                 {nothingToDo ? (
                   <p className="text-muted-foreground">
-                    {state?.mode === 'remove' ? 'This member has no roles that can be removed here.' : `${displayName} already has exactly this access.`}
+                    {state?.mode === 'remove' ? 'This member has no roles that can be removed here.' : <>{renderedDisplayName} already has exactly this access.</>}
                   </p>
                 ) : (
                   <>

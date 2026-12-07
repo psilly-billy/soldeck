@@ -184,7 +184,8 @@ describe('GitHub source', () => {
     expect(screen.getByTestId('deploy-summary').textContent).toMatch(/^Creates a new authenticated service/);
     expect(screen.getByTestId('deploy-summary').textContent).not.toMatch(/public/);
 
-    await screen.findByRole('option', { name: 'octocat/api' });
+    // The owner part is hidden by default; the repository name stays readable.
+    await screen.findByRole('option', { name: '•••••••/api' });
     fireEvent.change(screen.getByRole('combobox', { name: 'GitHub repository' }), { target: { value: '51' } });
     fireEvent.click(radios.public);
     expect(screen.getByTestId('deploy-summary').textContent).toMatch(/^Creates a new public service api: reachable by anyone on the internet/);
@@ -203,7 +204,8 @@ describe('GitHub source', () => {
     render(<GitHubDeployForm environmentId="env-1" cloudTargetId="t-1" canInstall={false} />);
     expect(exposureRadios().public.disabled).toBe(true);
     expect(await within(exposureRadios().group).findByText(NO_PUBLIC_REASON)).toBeTruthy();
-    await screen.findByRole('option', { name: 'octocat/api' });
+    // The owner part is hidden by default; the repository name stays readable.
+    await screen.findByRole('option', { name: '•••••••/api' });
     fireEvent.change(screen.getByRole('combobox', { name: 'GitHub repository' }), { target: { value: '51' } });
     await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Deploy' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Deploy' }));

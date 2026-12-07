@@ -13,6 +13,7 @@
 import { useEffect, useState } from 'react';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { useProjectAccess } from '@/components/project-access';
+import { Sensitive, SensitiveServiceAccount } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { errorMessage, fetchJson, sendJson } from '@/lib/api';
@@ -150,7 +151,11 @@ export function LegacyOperatorNote({ cloudTargetId, projectId, project }: {
         open={confirming}
         onOpenChange={setConfirming}
         title={description.exists ? 'Remove the old service account?' : 'Remove the old access?'}
-        description={`Soldeck removes this for ${projectId}, as your Google account. Nothing else changes.`}
+        description={(
+          <>
+            Soldeck removes this for <Sensitive value={projectId} what="project ID" kind="project-id" />, as your Google account. Nothing else changes.
+          </>
+        )}
         confirmLabel="Remove it"
         pendingLabel="Removing…"
         destructive
@@ -179,7 +184,7 @@ export function LegacyOperatorNote({ cloudTargetId, projectId, project }: {
           )))}
           {description.exists && (
             <li>
-              The service account <code className="break-all font-mono">{description.email}</code> itself
+              The service account <code className="break-all font-mono"><SensitiveServiceAccount email={description.email} /></code> itself
               {description.canActAs && description.canActAs.length > 0
                 ? `, and with it the ${description.canActAs.length} grants that let others act as it`
                 : ''}

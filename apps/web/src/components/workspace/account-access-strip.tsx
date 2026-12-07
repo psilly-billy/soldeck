@@ -11,6 +11,7 @@ import {
 } from '../../../../../packages/core/src/gcp-permissions';
 import { useProjectAccess } from '@/components/project-access';
 import { RelativeTime } from '@/components/relative-time';
+import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import type { Tone } from './model';
 import { StatusPill } from './primitives';
@@ -39,6 +40,7 @@ export function capabilityChipTitle(entry: GcpCapabilityAccess): string {
 
 export function AccountAccessStrip({ disconnected = false }: { disconnected?: boolean }) {
   const { access, loading, error, refresh, project } = useProjectAccess();
+  const { hideProjectIds } = useSensitivePreferences();
 
   return (
     <div className="grid gap-2" role="region" aria-label="What your account can do here">
@@ -60,10 +62,10 @@ export function AccountAccessStrip({ disconnected = false }: { disconnected?: bo
         <p className="text-xs text-muted-foreground" role="status">Checking what your Google account can do…</p>
       ) : access?.error ? (
         <p className="text-xs text-muted-foreground">
-          Soldeck could not ask Google what your account can do in {project}: {access.error} Nothing is turned off here; Google decides when you act.
+          Soldeck could not ask Google what your account can do in <Sensitive value={project} what="project ID" kind="project-id" />: {access.error} Nothing is turned off here; Google decides when you act.
         </p>
       ) : access ? (
-        <ul className="flex flex-wrap gap-1.5" aria-label={`Your access in ${project}`}>
+        <ul className="flex flex-wrap gap-1.5" aria-label={hideProjectIds ? 'Your access in this project' : `Your access in ${project}`}>
           {access.capabilities.map(entry => (
             <li key={entry.id} data-testid={`capability-${entry.id}`}>
               <StatusPill tone={LEVEL_TONES[entry.level]} title={capabilityChipTitle(entry)}>

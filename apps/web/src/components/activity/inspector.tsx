@@ -23,6 +23,7 @@ import { ArrowUpRight, ChevronRight, LoaderCircle, SearchX, ShieldAlert } from '
 import { cn } from 'cn';
 import type { AuditLogEntry, Deployment, OperationRecord, OperationStatus } from '@soldeck/core';
 import { RelativeTime } from '@/components/relative-time';
+import { Sensitive } from '@/components/sensitive';
 import { StartedByText } from '@/components/started-by';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -249,7 +250,11 @@ function Header({ view, fallbackTitle, placeholder = 'Loading details…' }: {
         {view ? (
           <>
             {view.startedBy ? <StartedByText startedBy={view.startedBy} className="break-all" />
-              : view.actor ? <span className="break-all">{view.actor}</span> : <span>Started</span>}
+              : view.actor
+                ? view.actor.includes('@')
+                  ? <Sensitive value={view.actor} what="email address" className="break-all" />
+                  : <span className="break-all">{view.actor}</span>
+                : <span>Started</span>}
             {view.occurredAt && (
               <>
                 <span aria-hidden="true">·</span>

@@ -9,6 +9,7 @@ import { classifySystemResource, systemResourceWarning } from '../../core/src/sy
 import { requireOverrides, splitConfirmOverrides, type OverridableWarning } from '../../core/src/overrides';
 import { bucketLockKey, hasActiveBucketOperationForEnvironment, hasActiveBucketOperation } from './buckets';
 import { systemResourceConfig } from './state-location';
+import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from './change-queue';
 import { activeOwnershipStatuses, assertOwnershipEnvironmentAvailable } from './ownership-reservations';
 import {
   assertEnvironmentNotInConflict, getInstallIdentity, recordInstallConflict, unconfirmedInstallConflict,
@@ -74,7 +75,17 @@ const changeColumns = `id, organization_id AS "organizationId", environment_id A
   created_at::text AS "createdAt", completed_at::text AS "completedAt"`;
 const activeStatuses = "('planning', 'awaiting_confirmation', 'applying', 'recovery_required')";
 
-async function transaction<T>(pool: Pool, run: (client: PoolClient) => Promise<T>) {
+/**
+ * `queue`: a transaction started by a request. It answers `waiting_for_change` for that scope
+ * instead of blocking on a row a running change holds (change-queue.ts). Never set by the worker.
+ */
+async function transaction<T>(pool: Pool, run: (client: PoolClient) => Promise<T>, queue?: ChangeQueueScope): Promise<T> {
+  if (queue) {
+    return queuedBehindChanges(pool, queue, () => transaction(pool, async client => {
+      await waitBrieflyForLocks(client);
+      return run(client);
+    }));
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -329,6 +340,9 @@ function recoveryAuditDetails({ request }: StructuralRecoveryCommand) {
 export function managedResources(pool: Pool, boss: PgBoss, scope: string | ActorContext) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
+  /** Requests (a signed-in actor) answer `waiting_for_change`; internal callers (the workers) wait as before. */
+  const requestQueue = (environmentId: string): ChangeQueueScope | undefined =>
+    typeof scope === 'string' ? undefined : { organizationId, environmentId };
   async function withUnlockedEnvironment<T>(environmentId: string,
     run: (client: PoolClient, environment: TargetEnvironment) => Promise<T>,
     bypassAdminMutationId: string | undefined, confirmed: ReadonlySet<string> = new Set()) {
@@ -341,7 +355,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       // Inside the transaction that inserts the change, so an accepted copied-database warning is recorded on it.
       await assertUnlocked(client, organizationId, environmentId, bypassAdminMutationId, true, confirmed);
       return run(client, environment);
-    });
+    }, requestQueue(environmentId));
   }
 
   async function insertChange(client: PoolClient, environment: TargetEnvironment,
@@ -728,7 +742,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
           ...(acceptedOverrides.length ? { acceptedOverrides } : {}),
         });
         return { launchId, change, resources, replayed: false };
-      });
+      }, requestQueue(environmentId));
     },
     upsertResource,
     releasePreparedCutoverChange,
@@ -844,7 +858,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
           [organizationId, change.id, { requestId: id, name: spec.name, ingress: spec.ingress,
             ...(spec.allowUnauthenticated === true ? { allowUnauthenticated: true } : {}), config, requestedStrategy, commitSha, actor: actorName, protectedName }]);
         return { resourceId: resource.id };
-      });
+      }, requestQueue(environmentId));
     },
 
     upsertService(environmentId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
@@ -982,7 +996,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
           'queued', recoveryAuditDetails(recovery));
         await enqueue(client, boss, change, recovery);
         return { change, recoveryAction: request.action };
-      });
+      }, requestQueue(pending.environmentId));
     },
 
     async confirmChange(changeId: string, confirmationText: unknown, confirmOverrides: ReadonlySet<string> = new Set()) {
@@ -1027,7 +1041,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
           diffSummary: change.diffSummary, planOutput: change.planOutput,
         });
         return change;
-      });
+      }, requestQueue(pending.environmentId));
     },
   };
 }

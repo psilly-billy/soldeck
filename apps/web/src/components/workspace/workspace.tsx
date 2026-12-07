@@ -20,6 +20,8 @@ import { cn } from 'cn';
 import type { AuditLogEntry, CloudTarget, Environment, ExternalResource, ProjectEnvironment } from '@soldeck/core';
 import { Breadcrumbs } from '@/components/breadcrumbs';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
+import { fetchWhenFree } from '@/lib/change-queue';
 import { VERBS } from '@/lib/ui-labels';
 import { projectHref, workspaceHref, type WorkspaceScope } from '@/lib/workspace-urls';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -75,6 +77,7 @@ function WorkspaceHeader({
   scope: WorkspaceScope;
 }) {
   const { target, environment, environments, contextEnvParam, syncing, sync, activeItems, openActivity } = useWorkspace();
+  const { hideProjectIds } = useSensitivePreferences();
   // Small screens: the project facts and links fold behind one toggle so the tabs start near the top.
   const [detailsOpen, setDetailsOpen] = useState(false);
   const detailsId = useId();
@@ -106,16 +109,17 @@ function WorkspaceHeader({
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
               {isProject ? (
                 <h1 className="min-w-0 break-all font-mono text-lg font-semibold leading-tight tracking-tight md:text-[1.375rem]">
-                  {target.projectId}
+                  <Sensitive value={target.projectId} what="project ID" kind="project-id" className="break-all" />
                 </h1>
               ) : (
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                   <h1 className="min-w-0 break-all font-mono text-lg font-semibold leading-tight tracking-tight md:text-[1.375rem]">
                     <Link
                       href={projectHomeHref}
+                      aria-label={hideProjectIds ? 'Project' : undefined}
                       className="rounded transition-colors hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     >
-                      {target.projectId}
+                      <Sensitive value={target.projectId} what="project ID" kind="project-id" interactive={false} className="break-all" />
                     </Link>
                   </h1>
                   <span aria-hidden="true" className="text-lg leading-tight text-muted-foreground/60 md:text-[1.375rem]">/</span>
@@ -246,7 +250,12 @@ function ProjectApisTab({ disconnected }: { disconnected: boolean }) {
       <SectionHeader
         title="Google Cloud APIs"
         icon={<Cpu size={15} className="text-muted-foreground" aria-hidden="true" />}
-        description={`See which Google Cloud APIs are enabled on ${target.projectId}, enable new ones, or disable ones you no longer use.`}
+        description={(
+          <>
+            See which Google Cloud APIs are enabled on{' '}
+            <Sensitive value={target.projectId} what="project ID" kind="project-id" />, enable new ones, or disable ones you no longer use.
+          </>
+        )}
       />
       <ApisTab
         targetId={target.id}
@@ -438,12 +447,12 @@ function WorkspaceBody({
         <ConfirmDialog
           open={reconnectOpen}
           onOpenChange={setReconnectOpen}
-          title={`Reconnect ${target.projectId}?`}
+          title={<>Reconnect <Sensitive value={target.projectId} what="project ID" kind="project-id" />?</>}
           description="Its environments and history come back, and Soldeck checks the connection."
           confirmLabel="Reconnect"
           pendingLabel="Reconnecting…"
           onConfirm={async () => {
-            const response = await fetch(`/api/cloud-targets/${encodeURIComponent(target.id)}/reconnect`, {
+            const response = await fetchWhenFree(`/api/cloud-targets/${encodeURIComponent(target.id)}/reconnect`, {
               method: 'POST',
               cache: 'no-store',
             });

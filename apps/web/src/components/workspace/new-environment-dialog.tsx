@@ -4,6 +4,7 @@ import { useId, useState, type FormEvent } from 'react';
 import { Shield, ShieldCheck } from 'lucide-react';
 import { cn } from 'cn';
 import type { Environment, ProtectionTier } from '@soldeck/core';
+import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -77,7 +78,7 @@ export function NewEnvironmentDialog({ open, onOpenChange, targetId, projectId, 
           <DialogHeader>
             <DialogTitle>New environment</DialogTitle>
             <DialogDescription>
-              Adds an environment to <span className="font-mono text-foreground">{projectId}</span>. Resources you create in it
+              Adds an environment to <span className="font-mono text-foreground"><Sensitive value={projectId} what="project ID" kind="project-id" /></span>. Resources you create in it
               live in the same GCP project.
             </DialogDescription>
           </DialogHeader>

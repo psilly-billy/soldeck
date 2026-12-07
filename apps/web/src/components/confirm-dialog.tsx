@@ -21,7 +21,7 @@ export function ConfirmDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  title: string;
+  title: ReactNode;
   description?: ReactNode;
   /** Extra content between the description and the buttons. */
   children?: ReactNode;

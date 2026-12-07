@@ -8,6 +8,7 @@ import { loadResourceWorkspace } from '@/components/resource-detail/load-resourc
 import { ResourceDetailNoEnvironment } from '@/components/resource-detail/resource-detail-no-environment';
 import { ResourceWorkspace } from '@/components/resource-detail/resource-workspace';
 import { formatResourceTitle, PLAIN_TITLE_METADATA } from '@/lib/page-titles';
+import { readServerSensitivePreferences } from '@/lib/sensitive-server';
 import { workspaceHref, type PageSearchParams } from '@/lib/workspace-urls';
 import { resolvePageAuth } from '@/server-auth';
 
@@ -48,7 +49,7 @@ export async function generateMetadata({
   try {
     const auth = await resolvePageAuth();
     if (auth.status !== 'authenticated') return PLAIN_TITLE_METADATA;
-    const [{ origin, id }, query] = await Promise.all([params, searchParams]);
+    const [{ origin, id }, query, prefs] = await Promise.all([params, searchParams, readServerSensitivePreferences()]);
     if ((origin !== 'managed' && origin !== 'external') || !isUuid(id)) return PLAIN_TITLE_METADATA;
     const loaded = await loadDatabaseCached(
       auth.actor.organizationId,
@@ -60,13 +61,20 @@ export async function generateMetadata({
     );
     if (loaded.status === 'not_found') return PLAIN_TITLE_METADATA;
     if (loaded.status === 'no_environment') {
-      return { title: formatResourceTitle({ name: loaded.name, projectId: loaded.project.projectId }) };
+      return {
+        title: formatResourceTitle({
+          name: loaded.name,
+          projectId: loaded.project.projectId,
+          hideProjectId: prefs.hideProjectIds,
+        }),
+      };
     }
     return {
       title: formatResourceTitle({
         name: loaded.seed.managed?.name ?? loaded.seed.external?.nativeName,
         environmentName: loaded.environment?.name,
         projectId: loaded.project.projectId,
+        hideProjectId: prefs.hideProjectIds,
       }),
     };
   } catch {

@@ -4,7 +4,10 @@
  * appear here: an unchecked one would always read as missing. `null` means Soldeck can't tell in
  * advance (for example bucket settings, which Google decides per bucket), so nothing is disabled.
  */
+import { NETWORK_CLEANUP_PERMISSION } from '../../../../../packages/core/src/gcp-permissions';
 import type { ManageableKind, ResourceKind } from './model';
+
+export { NETWORK_CLEANUP_PERMISSION };
 
 export const CREATE_PERMISSION: Record<ManageableKind, string> = {
   service: 'run.services.create',
@@ -33,6 +36,35 @@ export const DELETE_PERMISSION: Record<ResourceKind, string> = {
   // A Cloud Scheduler job made outside Soldeck: listed, and deleted through "Delete from Google Cloud".
   schedule: 'cloudscheduler.jobs.delete',
 };
+
+/** What these helpers need to know about a Managed Resource of the environment. */
+type ManagedLike = { id: string; resourceType: string; adoption?: unknown };
+
+const createdDatabase = (resource: ManagedLike) => resource.resourceType === 'database' && !resource.adoption;
+
+/**
+ * What removing one resource needs. A database Soldeck created has a private address through a
+ * private service connection on the environment's network. When the last such database of the
+ * environment goes, Soldeck removes that connection as the signed-in account, which needs
+ * `compute.networks.removePeering` as well. `managed` is every Managed Resource of the environment.
+ */
+export function deletePermissions(
+  resource: { id: string; kind: ResourceKind; origin: string; adopted?: boolean },
+  managed: readonly ManagedLike[],
+): string | readonly string[] {
+  const base = DELETE_PERMISSION[resource.kind];
+  const lastCreatedDatabase = resource.kind === 'database' && resource.origin === 'managed' && !resource.adopted
+    && !managed.some(other => createdDatabase(other) && other.id !== resource.id);
+  return lastCreatedDatabase ? [base, NETWORK_CLEANUP_PERMISSION] : base;
+}
+
+/**
+ * What tearing down an environment needs that Soldeck can tell in advance: the network cleanup when
+ * the environment has a database Soldeck created. Everything else Google checks when the teardown runs.
+ */
+export function teardownPermissions(managed: readonly ManagedLike[]): readonly string[] {
+  return managed.some(createdDatabase) ? [NETWORK_CLEANUP_PERMISSION] : [];
+}
 
 /** Back up a database now. */
 export const DATABASE_BACKUP_PERMISSION = 'cloudsql.backupRuns.create';

@@ -25,6 +25,8 @@ import { getAccountAccessPort } from './google-session';
 
 /** How long the list of organisations, folders and projects is reused before Google is asked again. */
 export const HIERARCHY_TTL_MS = 5 * 60_000;
+/** How long a project created from Soldeck is listed even when Google's search does not show it yet. */
+export const CREATED_PROJECT_TTL_MS = 15 * 60_000;
 /** Projects checked at the same time in one pass. */
 export const DISCOVERY_CONCURRENCY = 4;
 
@@ -84,6 +86,8 @@ interface DiscoveryMemory {
   hierarchies: Map<string, { hierarchy: GcpAccountHierarchy; at: number }>;
   hierarchyLoads: Map<string, Promise<{ hierarchy: GcpAccountHierarchy; at: number }>>;
   passes: Map<string, Pass>;
+  /** Projects just created from Soldeck, per account: Google's search can take a while to list them. */
+  created?: Map<string, { project: GcpAccountProject; at: number }[]>;
 }
 
 // Kept across development reloads, like the runtime.
@@ -118,7 +122,32 @@ function accountKey(account: string) {
   return account.trim().toLowerCase();
 }
 
-async function loadHierarchy(deps: AccountDiscoveryDependencies, account: string, refresh: boolean) {
+/**
+ * A project Soldeck just created for the account (round 20). The cached list of projects is
+ * forgotten, and until Google's search lists the project it is added to the answer, so it is
+ * neither hidden nor shown as "Google no longer lists this project".
+ */
+export function noteCreatedProject(account: string, project: GcpAccountProject, now = Date.now()): void {
+  const key = accountKey(account);
+  const store = memory();
+  store.hierarchies.delete(key);
+  const created: NonNullable<DiscoveryMemory['created']> = store.created ??= new Map();
+  const recent = (created.get(key) ?? []).filter(entry => entry.project.projectId !== project.projectId && now - entry.at < CREATED_PROJECT_TTL_MS);
+  created.set(key, [...recent, { project: { ...project }, at: now }]);
+}
+
+function recentlyCreated(key: string, now: number): GcpAccountProject[] {
+  return (memory().created?.get(key) ?? []).filter(entry => now - entry.at < CREATED_PROJECT_TTL_MS).map(entry => entry.project);
+}
+
+/** The account's organisations, folders and projects, from the same short-lived cache as discovery. */
+export async function readAccountHierarchy(
+  deps: Pick<AccountDiscoveryDependencies, 'accounts' | 'now'>, account: string, options: { refresh?: boolean } = {},
+): Promise<GcpAccountHierarchy> {
+  return (await loadHierarchy(deps, account, options.refresh === true)).hierarchy;
+}
+
+async function loadHierarchy(deps: Pick<AccountDiscoveryDependencies, 'accounts' | 'now'>, account: string, refresh: boolean) {
   const key = accountKey(account);
   const now = deps.now?.() ?? Date.now();
   const store = memory();
@@ -169,6 +198,12 @@ export async function readAccountDiscovery(
     };
   };
   for (const project of hierarchy.projects) {
+    if (listed.has(project.projectId)) continue;
+    listed.add(project.projectId);
+    projects.push(describe(project));
+  }
+  // Created from Soldeck a moment ago and not in Google's search yet.
+  for (const project of recentlyCreated(key, deps.now?.() ?? Date.now())) {
     if (listed.has(project.projectId)) continue;
     listed.add(project.projectId);
     projects.push(describe(project));

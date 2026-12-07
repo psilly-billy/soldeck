@@ -3,6 +3,7 @@
 import type { ExternalResourceRevisionOrExecution } from '@soldeck/core';
 import { RotateCw } from 'lucide-react';
 import { RelativeTime } from '@/components/relative-time';
+import { Sensitive } from '@/components/sensitive';
 import { GatedButton } from '@/components/ui/gated-button';
 import { DetailEmptyState } from '@/components/resource-detail/detail-states';
 import { StatusBadge } from '@/components/workspace/primitives';
@@ -38,7 +39,11 @@ export function SecretVersionList({ versions, setValue }: {
           {versions.map(version => (
             <li key={version.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5">
               <div className="min-w-0 flex-1 basis-48">
-                <p className="break-all font-mono text-[12.5px] font-medium leading-5 text-foreground">{version.label}</p>
+                <p className="break-all font-mono text-[12.5px] font-medium leading-5 text-foreground">
+                  {version.label.includes('projects/')
+                    ? <Sensitive value={version.label} what="secret version path" className="break-all" />
+                    : version.label}
+                </p>
                 <p className="mt-0.5 text-xs text-muted-foreground">
                   <RelativeTime value={version.createdAt} prefix="Created" />
                 </p>

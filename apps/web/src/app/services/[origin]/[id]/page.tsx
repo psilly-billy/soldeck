@@ -7,6 +7,7 @@ import { loadResourceWorkspace } from '@/components/resource-detail/load-resourc
 import { ResourceWorkspace } from '@/components/resource-detail/resource-workspace';
 import { ServiceDetail, type ServiceDeploymentSummary } from '@/components/services/service-detail';
 import { formatResourceTitle, PLAIN_TITLE_METADATA } from '@/lib/page-titles';
+import { readServerSensitivePreferences } from '@/lib/sensitive-server';
 import { workspaceHref } from '@/lib/workspace-urls';
 import { DEPLOYMENT_STARTED_BY_SQL } from '@soldeck/db';
 import { getRuntime } from '../../../../runtime';
@@ -117,19 +118,28 @@ export async function generateMetadata({
   try {
     const auth = await resolvePageAuth();
     if (auth.status !== 'authenticated') return PLAIN_TITLE_METADATA;
-    const { origin, id } = await params;
+    const [{ origin, id }, prefs] = await Promise.all([params, readServerSensitivePreferences()]);
     if ((origin !== 'managed' && origin !== 'external') || !isUuid(id)) return PLAIN_TITLE_METADATA;
     if (origin === 'managed') {
       const row = await loadManagedServiceRow(auth.actor.organizationId, id);
       if (!row) return PLAIN_TITLE_METADATA;
       return {
-        title: formatResourceTitle({ name: row.name, environmentName: row.environmentName, projectId: row.projectId }),
+        title: formatResourceTitle({
+          name: row.name,
+          environmentName: row.environmentName,
+          projectId: row.projectId,
+          hideProjectId: prefs.hideProjectIds,
+        }),
       };
     }
     const row = await loadExternalServiceRow(auth.actor.organizationId, id);
     if (!row) return PLAIN_TITLE_METADATA;
     return {
-      title: formatResourceTitle({ name: row.nativeName, projectId: row.projectId }),
+      title: formatResourceTitle({
+        name: row.nativeName,
+        projectId: row.projectId,
+        hideProjectId: prefs.hideProjectIds,
+      }),
     };
   } catch {
     return PLAIN_TITLE_METADATA;

@@ -19,6 +19,7 @@ import type {
 import { deploymentWasStaged } from '../services/deployment-outcome';
 import { initialPushDetection, PushDetectionPicker } from '../services/push-detection-picker';
 import { ElapsedTime, RelativeTime } from '@/components/relative-time';
+import { Sensitive } from '@/components/sensitive';
 import { StartedByText } from '@/components/started-by';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
@@ -557,8 +558,10 @@ function DeploymentRow({ deployment, live, historyStatus, selected, onOpen }: {
           </span>
           <span className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
             {deployment.startedBy
-              ? <StartedByText startedBy={deployment.startedBy} className="max-w-[14rem] truncate" />
-              : <span className="max-w-[12rem] truncate">{deployment.actor}</span>}
+              ? <StartedByText startedBy={deployment.startedBy} interactive={false} className="max-w-[14rem] truncate" />
+              : deployment.actor?.includes('@')
+                ? <Sensitive value={deployment.actor} what="email address" interactive={false} className="max-w-[12rem] truncate" />
+                : <span className="max-w-[12rem] truncate">{deployment.actor}</span>}
             <Dot />
             <RelativeTime value={deployment.createdAt} />
             <Dot />

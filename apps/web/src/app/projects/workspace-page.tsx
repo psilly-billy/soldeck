@@ -14,6 +14,7 @@ import { getExternalResourcesService } from '@/external-resources-api';
 import { getAuditLogExplorer } from '@/audit-log-api';
 import { resolvePageAuth } from '@/server-auth';
 import { formatDeployTitle, formatProjectTitle, formatWorkspaceTitle, PLAIN_TITLE_METADATA } from '@/lib/page-titles';
+import { readServerSensitivePreferences } from '@/lib/sensitive-server';
 import {
   resolveProjectLocation, resolveWorkspaceLocation,
   type PageSearchParams, type ProjectLocation, type WorkspaceLocation, type WorkspaceScope,
@@ -103,7 +104,7 @@ export async function generateEnvironmentWorkspaceMetadata({
   try {
     const auth = await resolvePageAuth();
     if (auth.status !== 'authenticated') return PLAIN_TITLE_METADATA;
-    const [{ id, envId }, query] = await Promise.all([params, searchParams]);
+    const [{ id, envId }, query, prefs] = await Promise.all([params, searchParams, readServerSensitivePreferences()]);
     const found = await findEnvironment(auth.actor, envId);
     if (!found || found.cloudTarget.id !== id) return PLAIN_TITLE_METADATA;
     const location = parseInitialLocation(query);
@@ -112,6 +113,7 @@ export async function generateEnvironmentWorkspaceMetadata({
         tab: location?.tab,
         environmentName: found.environment.name,
         projectId: found.cloudTarget.projectId,
+        hideProjectId: prefs.hideProjectIds,
       }),
     };
   } catch {
@@ -128,13 +130,14 @@ export async function generateEnvironmentDeployMetadata({
   try {
     const auth = await resolvePageAuth();
     if (auth.status !== 'authenticated') return PLAIN_TITLE_METADATA;
-    const { id, envId } = await params;
+    const [{ id, envId }, prefs] = await Promise.all([params, readServerSensitivePreferences()]);
     const found = await findEnvironment(auth.actor, envId);
     if (!found || found.cloudTarget.id !== id) return PLAIN_TITLE_METADATA;
     return {
       title: formatDeployTitle({
         environmentName: found.environment.name,
         projectId: found.cloudTarget.projectId,
+        hideProjectId: prefs.hideProjectIds,
       }),
     };
   } catch {

@@ -26,6 +26,7 @@ import {
   type SecretRollout,
 } from '../../../../../packages/core/src/database-admin';
 import { BackupConfirmDialog, backupStoppedReason } from '@/components/databases/backup-confirm';
+import { Sensitive, SensitiveServiceAccount } from '@/components/sensitive';
 import { DetailErrorState, DetailLoadingState } from '@/components/resource-detail/detail-states';
 import { DATABASE_BACKUPS_TAB, DATABASE_CONNECTIONS_TAB } from '@/components/resource-detail/detail-tabs';
 import { RelativeTime } from '@/components/relative-time';
@@ -128,7 +129,9 @@ function Section({ title, children, status }: { title: string; children: ReactNo
   );
 }
 
-function CopyValue({ label, value }: { label: string; value: string }) {
+function CopyValue({ label, value, sensitive, serviceAccount }: {
+  label: string; value: string; sensitive?: string; serviceAccount?: boolean;
+}) {
   const [status, setStatus] = useState('');
   async function copy() {
     try {
@@ -142,7 +145,13 @@ function CopyValue({ label, value }: { label: string; value: string }) {
     <div className="grid gap-1.5">
       <span className="text-xs font-medium text-muted-foreground">{label}</span>
       <div className="flex items-start gap-2 rounded-md border border-border bg-background p-2">
-        <code className="flex-1 whitespace-pre-wrap break-all text-xs">{value}</code>
+        <code className="flex-1 whitespace-pre-wrap break-all text-xs">
+          {serviceAccount
+            ? <SensitiveServiceAccount email={value} className="break-all" />
+            : sensitive
+              ? <Sensitive value={value} what={sensitive} className="break-all" />
+              : value}
+        </code>
         <Button type="button" size="icon-sm" variant="ghost" aria-label={`Copy ${label}`} onClick={() => void copy()}><Copy size={14} /></Button>
       </div>
       {status && <span role="status" className="text-xs text-muted-foreground">{status}</span>}
@@ -289,10 +298,23 @@ export function DatabaseInstanceOverview({ resource, details, observed, queue, b
       </div>
     }>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
-        {info.map(([label, value]) => <div key={label} className="min-w-0">
-          <dt className="text-xs text-muted-foreground">{label}</dt>
-          <dd className="break-all font-mono text-xs">{value}</dd>
-        </div>)}
+        {info.map(([label, value]) => {
+          const sensitiveWhat = label === 'Private IP' && value !== 'None'
+            ? 'private IP address'
+            : label === 'Public IP' && value !== 'Disabled'
+              ? 'public IP address'
+              : label === 'Connection name'
+                ? 'connection name'
+                : null;
+          return (
+            <div key={label} className="min-w-0">
+              <dt className="text-xs text-muted-foreground">{label}</dt>
+              <dd className="break-all font-mono text-xs">
+                {sensitiveWhat ? <Sensitive value={value} what={sensitiveWhat} className="break-all" /> : value}
+              </dd>
+            </div>
+          );
+        })}
       </dl>
       {bound.length > 0 && <BoundWorkloadsFact resource={resource} />}
       {details && (
@@ -357,11 +379,11 @@ export function DatabaseInstanceOverview({ resource, details, observed, queue, b
 function Connect({ details }: { details: InstanceDetails }) {
   return (
     <Section title="Connection details">
-      {details.cloudSqlProxyCommand && <CopyValue label="Cloud SQL Auth Proxy command" value={details.cloudSqlProxyCommand} />}
-      {details.connectionName && <CopyValue label="Instance connection name" value={details.connectionName} />}
-      {details.connectionUrlTemplate && <CopyValue label="Cloud SQL Auth Proxy URL template" value={details.connectionUrlTemplate} />}
+      {details.cloudSqlProxyCommand && <CopyValue label="Cloud SQL Auth Proxy command" value={details.cloudSqlProxyCommand} sensitive="Cloud SQL Auth Proxy command" />}
+      {details.connectionName && <CopyValue label="Instance connection name" value={details.connectionName} sensitive="connection name" />}
+      {details.connectionUrlTemplate && <CopyValue label="Cloud SQL Auth Proxy URL template" value={details.connectionUrlTemplate} sensitive="connection URL" />}
       {details.directPrivateConnectionUrlTemplate ? (
-        <CopyValue label="Direct Private-VPC URL template" value={details.directPrivateConnectionUrlTemplate} />
+        <CopyValue label="Direct Private-VPC URL template" value={details.directPrivateConnectionUrlTemplate} sensitive="connection URL" />
       ) : (
         <p className="text-xs leading-relaxed text-muted-foreground">
           Direct Private-VPC URL template is unavailable because no private IP address is currently assigned to this instance.
@@ -576,7 +598,10 @@ function MutationRecoveryControls({
     <div className="grid gap-2">
       {item.cutoverPlanDigest && item.secretVersion && (
         <p className="text-[11px] text-muted-foreground">
-          The new password is saved as secret version {item.secretVersion}.
+          The new password is saved as secret version{' '}
+          {item.secretVersion.includes('projects/')
+            ? <Sensitive value={item.secretVersion} what="secret version path" className="break-all" />
+            : item.secretVersion}.
         </p>
       )}
       {item.cutoverPlanDiff && (
@@ -1169,7 +1194,11 @@ function Users({ url, data, environmentName, protectionTier, isManaged, busy, mu
       <ul className="divide-y divide-border">
         {data.map(user => <li key={`${user.name}/${user.type}/${user.host ?? ''}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
           <div className="min-w-0">
-            <p className="break-all font-mono">{user.name}</p>
+            <p className="break-all font-mono">
+              {user.type === 'CLOUD_IAM_SERVICE_ACCOUNT'
+                ? <SensitiveServiceAccount email={user.name} className="break-all" />
+                : <Sensitive value={user.name} what="database user" className="break-all" />}
+            </p>
             <p className="text-xs text-muted-foreground">{userTypes.find(([value]) => value === user.type)?.[1] ?? user.type}</p>
           </div>
           <div className="flex flex-wrap gap-1">
@@ -1188,7 +1217,14 @@ function Users({ url, data, environmentName, protectionTier, isManaged, busy, mu
       {grantRole && (
         <div className="grid gap-2.5 rounded-lg border border-border bg-muted/20 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-medium text-foreground">PostgreSQL permissions for <code className="font-mono">{grantRole}</code></p>
+            <p className="text-xs font-medium text-foreground">
+              PostgreSQL permissions for{' '}
+              <code className="font-mono">
+                {grantRole.includes('gserviceaccount.com')
+                  ? <SensitiveServiceAccount email={grantRole} />
+                  : <Sensitive value={grantRole} what="database user" />}
+              </code>
+            </p>
             <div className="flex items-center gap-1">
               <Button type="button" size="xs" variant={grantMode === 'app' ? 'secondary' : 'ghost'} onClick={() => setGrantMode('app')}>
                 App runtime
@@ -1202,12 +1238,12 @@ function Users({ url, data, environmentName, protectionTier, isManaged, busy, mu
           <p className="text-xs leading-relaxed text-muted-foreground">
             {isManaged
               ? <>When a Soldeck Service or Job is bound to this Managed Database with IAM auth enabled, Soldeck grants <code className="font-mono">roles/cloudsql.instanceUser</code> only to that bound workload&apos;s dedicated runtime Service Account. External workloads or human IAM users need <code className="font-mono">roles/cloudsql.instanceUser</code> granted separately in GCP IAM.</>
-              : <>This is an External Database. Ensure <code className="font-mono">{grantRole}</code> has <code className="font-mono">roles/cloudsql.instanceUser</code> in GCP IAM before connecting.</>}
+              : <>This is an External Database. Ensure <code className="font-mono">{grantRole.includes('gserviceaccount.com') ? <SensitiveServiceAccount email={grantRole} /> : <Sensitive value={grantRole} what="database user" />}</code> has <code className="font-mono">roles/cloudsql.instanceUser</code> in GCP IAM before connecting.</>}
           </p>
           <p className="text-xs leading-relaxed text-muted-foreground">
             Run these statements once in your target database as <code className="font-mono">postgres</code>. Note: <code className="font-mono">ALTER DEFAULT PRIVILEGES FOR ROLE</code> only applies to future tables created by that owner role — replace <code className="font-mono">&quot;postgres&quot;</code> if a separate migration role creates your tables.
           </p>
-          <CopyValue label={grantMode === 'migrations' ? 'SQL GRANT snippet (with schema CREATE)' : 'SQL GRANT snippet (least-privilege runtime)'} value={iamUserGrantSql(grantRole, grantMode)} />
+          <CopyValue label={grantMode === 'migrations' ? 'SQL GRANT snippet (with schema CREATE)' : 'SQL GRANT snippet (least-privilege runtime)'} value={iamUserGrantSql(grantRole, grantMode)} sensitive="SQL GRANT snippet" />
         </div>
       )}
       {deleting && <DeletePrompt key={`${deleting.name}/${deleting.type}/${deleting.host ?? ''}`} label={deleting.name} environmentName={deleteConfirmationEnvironment} busy={busy} cancel={() => setDeleting(null)}
@@ -1231,7 +1267,9 @@ function Users({ url, data, environmentName, protectionTier, isManaged, busy, mu
               </>
             ) : (
               <>
-                Saved as {savedSecret.version ? <>version <code className="font-mono">{savedSecret.version}</code> of </> : <>a new version of </>}
+                Saved as {savedSecret.version ? (
+                  <>version <code className="font-mono">{savedSecret.version.includes('projects/') ? <Sensitive value={savedSecret.version} what="secret version path" className="break-all" /> : savedSecret.version}</code> of </>
+                ) : <>a new version of </>}
                 <code className="font-mono">{savedSecret.secretId}</code> (never echoed in API responses).{' '}
                 {describeSecretRollout(savedSecret.rollout, savedSecret.rolloutChangeId, savedSecret.rolloutAppliedAt, savedSecret.rolloutChangeStatus) ?? ''}
               </>
@@ -1367,7 +1405,7 @@ function Transfer({ details, queue, busy, databases, buckets }: {
       {fileType === 'CSV' && <Field label="Table name" hint="Use schema.table when the table is outside the default schema.">
         <Input value={tableName} onChange={event => setTableName(event.target.value)} required />
       </Field>}
-      {details?.serviceAccountEmailAddress && <CopyValue label="Cloud SQL service account" value={details.serviceAccountEmailAddress} />}
+      {details?.serviceAccountEmailAddress && <CopyValue label="Cloud SQL service account" value={details.serviceAccountEmailAddress} serviceAccount />}
       <p className="text-xs text-muted-foreground">Soldeck grants the Cloud SQL service account a temporary conditional bucket binding (requiring uniform bucket-level access) and revokes it automatically once the transfer finishes.</p>
       {importing && <InlineAlert tone="warning">Import writes to the selected database. Check the file and destination before continuing.</InlineAlert>}
       <Button type="submit" size="sm" className="justify-self-start" disabled={busy}>{importing ? 'Start import' : 'Start export'}</Button>
@@ -1799,12 +1837,12 @@ function Replicas({
                     <StatusBadge status={statusFromCloudSqlState({ state: replica.state, provisioned: true })} />
                   </div>
                 </div>
-                {replica.connectionName && <CopyValue label="Read-only connection name" value={replica.connectionName} />}
+                {replica.connectionName && <CopyValue label="Read-only connection name" value={replica.connectionName} sensitive="connection name" />}
                 {replica.directPrivateConnectionUrlTemplate && (
-                  <CopyValue label="Read-only Direct Private-VPC URL template" value={replica.directPrivateConnectionUrlTemplate} />
+                  <CopyValue label="Read-only Direct Private-VPC URL template" value={replica.directPrivateConnectionUrlTemplate} sensitive="connection URL" />
                 )}
                 {replica.cloudSqlProxyCommand && (
-                  <CopyValue label="Read-only Auth Proxy command" value={replica.cloudSqlProxyCommand} />
+                  <CopyValue label="Read-only Auth Proxy command" value={replica.cloudSqlProxyCommand} sensitive="Cloud SQL Auth Proxy command" />
                 )}
               </li>
             ))}

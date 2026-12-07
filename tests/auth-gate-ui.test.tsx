@@ -36,7 +36,7 @@ describe('AuthGate', () => {
     render(<AuthGate status="unauthenticated" message="Confirm the Google account you@example.com to use Soldeck." />);
     expect(await screen.findByRole('heading', { name: 'Sign in with Google' })).toBeTruthy();
     expect(screen.getByText(/uses your own Google login and nothing more/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Continue as you@example.com' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue with your Google account' }));
     await vi.waitFor(() => expect(reload).toHaveBeenCalled());
     expect(posts).toEqual([{ action: 'continue', account: 'you@example.com' }]);
     expect(screen.queryByPlaceholderText(/token/i)).toBeNull();
@@ -51,8 +51,8 @@ describe('AuthGate', () => {
 
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ authenticated: true, signedIn: false, account: null, gcloudAccount: 'new@example.com', sessionAccount: 'old@example.com' })));
     render(<AuthGate status="unauthenticated" message="Google switched." />);
-    expect(await screen.findByText('Google is now signed in as new@example.com on this computer, not old@example.com.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Continue as new@example.com' })).toBeTruthy();
+    expect(await screen.findByText(/Google is now signed in as/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Continue with your Google account' })).toBeTruthy();
   });
 
   it('shows an accessible error when the sign-in check fails or is refused', async () => {
@@ -138,7 +138,8 @@ describe('AuthGate: Sign in with Google from the page', () => {
     const target1 = await screen.findByRole('button', { name: 'Sign in with Google' });
     await act(async () => { fireEvent.click(target1); });
     const done = await screen.findByTestId('sign-in-done', {}, { timeout: 3000 });
-    expect(done.textContent).toContain('Signed in as ada@example.com.');
+    fireEvent.click(within(done).getByRole('button', { name: 'Hidden email address. Press Enter to show.' }));
+    expect(done.textContent).toContain('Signed in as ada@example.com');
     expect(done.textContent).toContain('Only needed if you also use the gcloud command yourself.');
     expect(reload).not.toHaveBeenCalled();
 
@@ -181,7 +182,7 @@ describe('AuthGate: Sign in with Google from the page', () => {
   it('"Use a different account" starts the browser sign-in next to "Continue as"', async () => {
     const calls = stubLocal({ gcloudAccount: 'you@example.com', statuses: [flow('idle'), flow('waiting_for_browser')] });
     render(<AuthGate status="unauthenticated" message="Sign in." />);
-    expect(await screen.findByRole('button', { name: 'Continue as you@example.com' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Continue with your Google account' })).toBeTruthy();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Use a different account' })); });
     expect(await screen.findByText('Waiting for you to finish signing in in your browser…')).toBeTruthy();
     expect(calls.some(call => call.url === '/api/auth/google/start')).toBe(true);

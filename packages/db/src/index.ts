@@ -19,6 +19,7 @@ import { migrateBlueprints } from './migrations/039-blueprints';
 import { migrateIamCapabilities } from './migrations/038-iam-capabilities';
 import { migrateBillingCost } from './migrations/037-billing-cost';
 import { lockBucketProject } from './buckets';
+import { requestTransaction } from './change-queue';
 export { buckets } from './buckets';
 import { migrateWorkerHeartbeats } from './migrations/035-worker-heartbeats';
 import { migrateScheduledDriftReview } from './migrations/034-scheduled-drift-review';
@@ -263,6 +264,13 @@ async function appendAudit(
 export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorContext) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
+  /**
+   * A change to one project record. Asked for by a request (a signed-in actor), it answers
+   * `waiting_for_change` instead of blocking while a running change holds the project row.
+   */
+  const change = <T>(targetId: string, run: (client: PoolClient) => Promise<T>) => typeof scope === 'string'
+    ? transaction(pool, run)
+    : requestTransaction(pool, { organizationId, cloudTargetId: targetId }, run);
   return {
     async list({ readOnly = false } = {}) {
       const result = await pool.query<CloudTargetRow>(`SELECT ${columnsWithVerification} FROM cloud_targets
@@ -298,7 +306,7 @@ export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorCont
 
     /** Queues a read-only connection check (no-op while one is running). */
     async verify(targetId: string) {
-      await transaction(pool, async client => {
+      await change(targetId, async client => {
         const { rows: [row] } = await client.query<CloudTargetRow>(`SELECT ${columnsWithVerification} FROM cloud_targets
           WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL FOR UPDATE`, [organizationId, targetId]);
         if (!row) throw new CloudTargetNotFound('Project not found.');
@@ -323,7 +331,7 @@ export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorCont
      * Returns the project; a name that did not change is not recorded again.
      */
     async rename(targetId: string, displayName: string) {
-      return transaction(pool, async client => {
+      return change(targetId, async client => {
         const { rows: [before] } = await client.query<{ displayName: string }>(`SELECT display_name AS "displayName"
           FROM cloud_targets WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL FOR UPDATE`,
         [organizationId, targetId]);
@@ -340,7 +348,7 @@ export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorCont
     },
 
     async disconnect(targetId: string) {
-      await transaction(pool, async client => {
+      await change(targetId, async client => {
         const { rows: [target] } = await client.query<CloudTarget>(`UPDATE cloud_targets
           SET disconnected_at = clock_timestamp(), verification_id = NULL
           WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL RETURNING ${columns}`, [organizationId, targetId]);
@@ -351,7 +359,7 @@ export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorCont
 
     /** Reconnects a disconnected project record in place. */
     async reconnect(targetId: string) {
-      return transaction(pool, async client => {
+      return change(targetId, async client => {
         const { rows: [initial] } = await client.query<{ projectId: string }>(
           `SELECT project_id AS "projectId" FROM cloud_targets WHERE organization_id = $1 AND id = $2`,
           [organizationId, targetId],
@@ -507,6 +515,7 @@ export * from './jobs';
 export * from './iam';
 export * from './apis';
 export * from './state-location';
+export * from './change-queue';
 export * from './install-identity';
 export * from './background-work';
 export * from './soldeck-session';

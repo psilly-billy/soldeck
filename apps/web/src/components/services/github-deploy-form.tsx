@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowUpRight, Rocket } from 'lucide-react';
 import type { DeploymentSourceConfig } from '@soldeck/core';
 import { useProjectAccess } from '@/components/project-access';
+import { SensitiveGitHubRepo } from '@/components/sensitive';
 import { buttonVariants } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
@@ -163,7 +164,9 @@ export function GitHubDeployForm({ environmentId, cloudTargetId, protectedName, 
           <Panel className="grid gap-4 p-5">
             <p className="font-medium" data-testid="deploy-summary">
               {newServiceSummary({ name, exposure, minInstances: 0, maxInstances: 3, promote: !protectedName })}
-              {selection.repository && selection.branch && ` Builds ${selection.repository} (${selection.branch}) first.`}
+              {selection.repository && selection.branch && (
+                <> Builds <SensitiveGitHubRepo repository={selection.repository} /> ({selection.branch}) first.</>
+              )}
             </p>
             {exposure === 'public' && (
               <InlineAlert tone="warning" title="Public service">

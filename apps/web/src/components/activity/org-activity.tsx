@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ListFilter } from 'lucide-react';
 import type { AuditLogFilterOptions } from '@soldeck/core';
+import { maskValue, useSensitivePreferences } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
@@ -35,10 +36,11 @@ type ProjectOption = AuditLogFilterOptions['cloudTargets'][number];
  * A project that was disconnected and connected again has several records with the
  * same project ID. The disconnect date tells the old records apart.
  */
-export function projectOptionLabel(target: ProjectOption): string {
+export function projectOptionLabel(target: ProjectOption, hideProjectIds = false): string {
+  const idText = hideProjectIds ? maskValue(target.projectId) : target.projectId;
   const name = target.displayName && target.displayName !== target.projectId
-    ? `${target.projectId} (${target.displayName})`
-    : target.projectId;
+    ? `${idText} (${target.displayName})`
+    : idText;
   if (!target.disconnectedAt) return name;
   const when = new Date(target.disconnectedAt);
   return Number.isNaN(when.getTime())
@@ -106,6 +108,7 @@ export interface OrgActivityProps {
 }
 
 export function OrgActivity({ initialFilters, filterOptions, initialPage = null }: OrgActivityProps) {
+  const { hideProjectIds } = useSensitivePreferences();
   const start = useMemo<ActivityFilters>(() => {
     const merged = { ...EMPTY_ACTIVITY_FILTERS, ...initialFilters };
     return { ...merged, from: toLocalInput(merged.from), to: toLocalInput(merged.to) };
@@ -168,7 +171,10 @@ export function OrgActivity({ initialFilters, filterOptions, initialPage = null 
       if (draft.cloudTargetId && env.cloudTargetId !== draft.cloudTargetId) continue;
       if (byId.has(env.id)) continue;
       // The GCP project ID is unique; display names such as "Development" repeat across projects.
-      const projectLabel = env.projectId || env.projectName || (env.cloudTargetId ? projectLabelById.get(env.cloudTargetId) : undefined);
+      const rawProjectId = env.projectId || (env.cloudTargetId ? projectLabelById.get(env.cloudTargetId) : undefined);
+      const projectLabel = rawProjectId
+        ? (hideProjectIds ? (env.projectName && env.projectName !== rawProjectId ? env.projectName : maskValue(rawProjectId)) : rawProjectId)
+        : env.projectName;
       const disconnected = env.cloudTargetId ? disconnectedProjectIds.has(env.cloudTargetId) : false;
       byId.set(env.id, {
         id: env.id,
@@ -176,7 +182,7 @@ export function OrgActivity({ initialFilters, filterOptions, initialPage = null 
       });
     }
     return [...byId.values()];
-  }, [filterOptions.environments, draft.cloudTargetId, projectLabelById, disconnectedProjectIds]);
+  }, [filterOptions.environments, draft.cloudTargetId, projectLabelById, disconnectedProjectIds, hideProjectIds]);
 
   const sortedActions = useMemo(() => {
     const inCategory = draft.category === 'all' ? null : new Set(actionsForCategory(draft.category));
@@ -262,7 +268,7 @@ export function OrgActivity({ initialFilters, filterOptions, initialPage = null 
             <NativeSelect className="min-w-0 w-full" value={draft.cloudTargetId} onChange={event => handleProjectChange(event.target.value)}>
               <option value="">All projects</option>
               {uniqueProjects.map(target => (
-                <option key={target.id} value={target.id}>{projectOptionLabel(target)}</option>
+                <option key={target.id} value={target.id}>{projectOptionLabel(target, hideProjectIds)}</option>
               ))}
             </NativeSelect>
           </label>

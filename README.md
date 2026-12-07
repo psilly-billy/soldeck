@@ -52,6 +52,7 @@ Then open http://127.0.0.1:3000.
 1. **Sign in with Google.** The first screen has one button. Soldeck starts gcloud's sign-in (`gcloud auth application-default login`), which opens Google's sign-in page in your browser. Sign in and allow access. If gcloud on this computer is already signed in, Soldeck offers "Continue as <your email>" and "Use a different account". If the browser does not open, Soldeck shows the link and the command to run yourself.
 2. **See what you can reach.** Soldeck lists your organisations, folders and every project your account can see, and what your account can do in each (full control, partial or read-only). It only reads: it asks Google which permissions you hold, and changes nothing.
 3. **Choose the projects to manage.** Choosing a project changes nothing in Google Cloud. A project where you can only look can be chosen too; Soldeck then shows everything and turns off the controls that need more access.
+   Or **create a project**: give it a name and a project ID, choose where it goes (an organisation, a folder, or no organisation) and, if you want, a billing account. Soldeck shows what it will create, creates the project as you, and then manages it.
 4. **Deploy.** The first change in a project creates one private bucket there for Soldeck's records (see [What Soldeck changes in your projects](#what-soldeck-changes-in-your-projects)).
 
 The commands:
@@ -84,6 +85,7 @@ Everything Soldeck does in Google Cloud is done as you. Cloud Audit Logs show yo
 ### What Soldeck changes in your projects
 
 - **Choosing a project: nothing.** Soldeck only reads.
+- **Creating a project** creates the project and, if you chose a billing account, links it to the project. Nothing else: no bucket, and no APIs are turned on. Your account needs `resourcemanager.projects.create` where the project goes, and `billing.resourceAssociate` on the billing account. Most resources need billing, so without a billing account most things you deploy into the project fail until you link one.
 - **The first change in a project** creates a private bucket, `<project-id>-soldeck-state`, where Soldeck keeps its record of what it creates there. The operation's log says so. Your account needs `storage.buckets.create` for this.
 - **A deploy** turns on the Google Cloud APIs it needs (for example Cloud Run), and the operation's log names each one. It creates the resources you asked for, and a service account for each service or job, with only the access that workload needs.
 
@@ -93,7 +95,7 @@ Each change is done as you, so Google refuses what your account may not do. Sold
 
 ### Safety checks are confirmations
 
-Soldeck adds no restrictions on top of Google Cloud. Where an action is risky but allowed (deleting the bucket with Soldeck's records, changing a Protected Environment, turning off an API something still uses, granting Owner, giving access to an identity from outside Google), Soldeck asks "Are you sure?" and lists what could go wrong. You can continue anyway. Typing a name to confirm a delete stays as it is. A few checks protect Soldeck's own records and stay hard: only one change at a time per environment, and OpenTofu's state lock.
+Soldeck adds no restrictions on top of Google Cloud. Where an action is risky but allowed (deleting the bucket with Soldeck's records, changing a Protected Environment, turning off an API something still uses, granting Owner, giving access to an identity from outside Google), Soldeck asks "Are you sure?" and lists what could go wrong. You can continue anyway. Typing a name to confirm a delete stays as it is. A few checks protect Soldeck's own records and stay hard: only one change at a time per environment, and OpenTofu's state lock. When something you ask for has to wait for a change that is still running in the same project, Soldeck says so ("Waiting for the change that adds the database orders-db to finish in My project."), links to that change, and carries on by itself when it has finished. You can stop waiting; nothing has been changed until then. For API clients this is HTTP 409 with code `waiting_for_change`, a `Retry-After` header and a `waitingFor` object (`kind`, `id`, `label`, `href`): send the same request again.
 
 **Disconnect** removes a project from Soldeck's list. Its Activity history is kept. Nothing changes in Google Cloud.
 
@@ -105,6 +107,7 @@ All settings live in one file, `.env` in the repo root. The web app, the worker 
 - **Your own PostgreSQL.** Set `DATABASE_URL=postgres://user:password@host:port/db`. The user needs to be able to create tables. `pnpm setup:local` then skips Docker.
 - **Web port.** Set `SOLDECK_WEB_PORT=3001` for `pnpm start` (or run `pnpm start --port 3001`). With `pnpm dev`, use `pnpm dev --port 3001`.
 - **OpenTofu not on PATH.** Set `SOLDECK_TOFU_BIN` to the full path of the `tofu` binary.
+- **Privacy on screen.** Soldeck blurs personal and account details (email addresses, organisation, folder and billing account IDs, local file paths, database addresses and GitHub account names) by default so screenshots and screen recordings stay clean. Click any blurred value (or press Enter or Space) to show it. Use the account menu to switch hiding on or off at once, or open **Settings → Privacy on screen** to also hide GCP project IDs (including in browser tab titles). These choices stay in your browser only and are not a security feature.
 
 ### Running a second copy
 

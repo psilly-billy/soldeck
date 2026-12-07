@@ -15,7 +15,9 @@ import { cn } from 'cn';
 import type { EnvironmentTeardownRun } from '@soldeck/core';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { ElapsedTime, RelativeTime } from '@/components/relative-time';
+import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
+import { fetchWhenFree } from '@/lib/change-queue';
 import { GatedButton } from '@/components/ui/gated-button';
 import {
   Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -29,6 +31,8 @@ import { ErrorText, ProgressSteps } from './live-activity';
 import { RESOURCE_KINDS, humanizeStatus, toneForStatus, type ResourceKind } from './model';
 import { CodeBlock, InlineAlert, Panel, SectionHeader, StatusPill } from './primitives';
 import { useWorkspace } from './workspace-context';
+import { useProjectAccess } from '@/components/project-access';
+import { teardownPermissions } from './resource-permissions';
 import { backupFromChoice, DatabaseBackupChoice, INITIAL_BACKUP_CHOICE, type BackupChoiceState } from './database-backup-choice';
 import { DeleteApplications } from './delete-application';
 
@@ -193,7 +197,7 @@ function TeardownRow({ run }: { run: EnvironmentTeardownRun }) {
 
 /** Cloud Target disconnect goes through `DELETE /api/cloud-targets/{id}`. It only changes Soldeck's records. */
 async function disconnectCloudTarget(targetId: string) {
-  const response = await fetch(`/api/cloud-targets/${encodeURIComponent(targetId)}`, { method: 'DELETE', cache: 'no-store' });
+  const response = await fetchWhenFree(`/api/cloud-targets/${encodeURIComponent(targetId)}`, { method: 'DELETE', cache: 'no-store' });
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error || 'Could not disconnect the project. Try again.');
@@ -212,7 +216,7 @@ function DisconnectProject({ disconnected, bordered = true }: { disconnected: bo
       <div className="min-w-0 flex-1 basis-72">
         <p className="text-[13px] font-medium text-foreground">Disconnect project</p>
         <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
-          Removes <span className="font-mono text-foreground">{target.projectId}</span> from Soldeck. Resources in GCP stay
+          Removes <span className="font-mono text-foreground"><Sensitive value={target.projectId} what="project ID" kind="project-id" /></span> from Soldeck. Resources in GCP stay
           in place and keep running.
         </p>
         {reason && (
@@ -235,7 +239,7 @@ function DisconnectProject({ disconnected, bordered = true }: { disconnected: bo
       <ConfirmDialog
         open={open}
         onOpenChange={setOpen}
-        title={`Disconnect ${target.projectId}?`}
+        title={<>Disconnect <Sensitive value={target.projectId} what="project ID" kind="project-id" />?</>}
         description={(
           <>
             <p>Soldeck stops syncing, deploying, and changing resources in this GCP project.</p>
@@ -538,7 +542,8 @@ export function DangerZone({
   /** `environment` renders teardown + delete environment; `project` renders Disconnect project. */
   scope?: WorkspaceScope;
 }) {
-  const { environment, protectedEnvironment, locked, lockReason, managed, teardowns, requestTeardown } = useWorkspace();
+  const { target, environment, protectedEnvironment, locked, lockReason, managed, teardowns, requestTeardown } = useWorkspace();
+  const { gate } = useProjectAccess({ cloudTargetId: target.id, project: target.displayName || target.projectId });
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [pending, setPending] = useState(false);
@@ -569,7 +574,9 @@ export function DangerZone({
   // A teardown touches many kinds of resources: Google checks each one when it runs. An environment
   // from another install's database is a caution here and an "Are you sure?" from the server.
   const teardownReason = (disconnected ? 'Reconnect this GCP project from Projects to tear down this environment.' : null)
-    ?? (locked ? `${lockReason ?? 'Changes are paused.'} Teardown is available once it finishes.` : null);
+    ?? (locked ? `${lockReason ?? 'Changes are paused.'} Teardown is available once it finishes.` : null)
+    // The one permission known in advance: removing the private service connection of a database Soldeck created.
+    ?? (teardownPermissions(managed).length ? gate(teardownPermissions(managed)) : null);
   const teardownCaution = environment.installConflict?.reason ?? null;
   const databases = managed.filter(resource => resource.resourceType === 'database');
   const databaseBackup = databases.length ? backupFromChoice(backupChoice) : null;

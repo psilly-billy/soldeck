@@ -24,6 +24,7 @@ import {
 import { HOLDS_SOLDECK_STATE_REFUSAL } from '../../core/src/system-resources';
 import { bucketOperationTypesSql } from './migrations/036-bucket-operations';
 import { lockOperationLease } from './operation-provider-steps';
+import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from './change-queue';
 
 const SLICE_MS = 30_000;
 const DEADLINE_MS = 24 * 60 * 60 * 1000;
@@ -118,8 +119,15 @@ function validateTarget(bucket: BucketRecord, projectId: string, bucketName: str
  * once together; the accepted codes are stored in `authorization.confirmedOverrides` so the worker
  * re-checks against them.
  */
-export async function admitExternalBucketDelete(pool: Pool, boss: PgBoss, actor: ActorContext, port: BucketsPort,
+export function admitExternalBucketDelete(pool: Pool, boss: PgBoss, actor: ActorContext, port: BucketsPort,
   id: string, raw: unknown, enqueue: Enqueue, configured?: SystemResourceConfig) {
+  // While another change holds the project row the request answers `waiting_for_change` (change-queue.ts).
+  const queue: ChangeQueueScope = { organizationId: actor.organizationId };
+  return queuedBehindChanges(pool, queue, () => admitExternalBucketDeleteNow(pool, boss, actor, port, id, raw, enqueue, configured, queue));
+}
+
+async function admitExternalBucketDeleteNow(pool: Pool, boss: PgBoss, actor: ActorContext, port: BucketsPort,
+  id: string, raw: unknown, enqueue: Enqueue, configured: SystemResourceConfig | undefined, queue: ChangeQueueScope) {
   const { body, confirmed } = splitConfirmOverrides(raw);
   const input = parseExternalBucketDeleteRequest(body);
   if (!isUuid(id)) throw new BucketError('not_found', 'Bucket was not found.', 404);
@@ -128,6 +136,7 @@ export async function admitExternalBucketDelete(pool: Pool, boss: PgBoss, actor:
   try {
     const systemConfig = configured ?? await systemResourceConfig(client);
     return await transaction(client, async () => {
+      await waitBrieflyForLocks(client);
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
         [`bucket-request/${organizationId}/${input.requestId}`]);
       const { rows: [previous] } = await client.query<{ operationId: string; matches: boolean }>(`
@@ -143,6 +152,7 @@ export async function admitExternalBucketDelete(pool: Pool, boss: PgBoss, actor:
 
       const initial = await findBucket(client, organizationId, 'external', id);
       const { projectId, bucketName } = initial;
+      queue.projectId = projectId;
       parseManagedBucketDeleteRequest({ bucketNameConfirmation: input.bucketNameConfirmation }, bucketName);
       const { rows: [lock] } = await client.query<{ acquired: boolean }>(
         'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired', [bucketLockKey(bucketName)]);

@@ -10,6 +10,8 @@ import { requireOverrides, splitConfirmOverrides, type OverridableWarning, type 
 import { systemResourceConfigFromEnv, type SystemResourceConfig } from '../../core/src/system-resources';
 import { invalidateProjectBillingCache } from './billing';
 import { bucketProjectEnvironments, lockBucketProject } from './buckets';
+import { isLockNotAvailable, queuedBehindChanges, waitBrieflyForLocks } from './change-queue';
+import { WAITING_FOR_CHANGE_CODE } from '../../core/src/waiting-for-change';
 import { invalidateProjectIamCache, protectedEnvironmentWarning } from './iam';
 import { foreignInstallSql } from './physical-ownership';
 
@@ -146,10 +148,12 @@ export async function apiDisableLock(db: Pool | PoolClient, projectId: string, s
 }
 
 export function projectApis(pool: Pool, actor: ActorContext, port: ServiceUsagePort) {
-  async function transaction<T>(run: (client: PoolClient) => Promise<T>): Promise<T> {
+  /** `brief`: gives up after a short wait for the project row instead of blocking behind a running change (change-queue.ts). */
+  async function transaction<T>(run: (client: PoolClient) => Promise<T>, brief = false): Promise<T> {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      if (brief) await waitBrieflyForLocks(client);
       const result = await run(client);
       await client.query('COMMIT');
       return result;
@@ -185,7 +189,12 @@ export function projectApis(pool: Pool, actor: ActorContext, port: ServiceUsageP
     return { cloudTargetId, projectId, ...listed, protectedEnvironments, locks: projectApiLocks(usage) };
   }
 
-  async function mutate(id: string, action: 'enable' | 'disable', raw: unknown): Promise<ApiMutationResult> {
+  /** While another change runs in the project nothing is sent to Google: the caller gets `waiting_for_change`. */
+  function mutate(id: string, action: 'enable' | 'disable', raw: unknown): Promise<ApiMutationResult> {
+    return queuedBehindChanges(pool, { organizationId: actor.organizationId, cloudTargetId: id }, () => mutateNow(id, action, raw));
+  }
+
+  async function mutateNow(id: string, action: 'enable' | 'disable', raw: unknown): Promise<ApiMutationResult> {
     const { body, confirmed } = splitConfirmOverrides(raw);
     const { serviceName, protectedEnvironmentConfirmations = [] } =
       action === 'enable' ? parseEnableApiRequest(body) : parseDisableApiRequest(body);
@@ -221,7 +230,7 @@ export function projectApis(pool: Pool, actor: ActorContext, port: ServiceUsageP
     await transaction(async client => {
       await check(client);
       await audit(client, 'requested', { protectedEnvironmentConfirmations, confirmedWarnings: accepted });
-    });
+    }, true);
 
     let dispatched = false;
     try {
@@ -235,8 +244,13 @@ export function projectApis(pool: Pool, actor: ActorContext, port: ServiceUsageP
         await invalidateProjectBillingCache(client, projectId);
         await audit(client, result.status === 'pending' ? 'queued' : result.status, { ...result, confirmedWarnings: accepted });
         return { ...result, serviceName, correlationId };
-      });
+      }, true);
     } catch (error) {
+      if (!dispatched && isLockNotAvailable(error)) {
+        // Another change took the project between the two steps: nothing was sent to Google.
+        await audit(pool, 'failed', { code: WAITING_FOR_CHANGE_CODE });
+        throw error;
+      }
       if (dispatched && !(error instanceof ProjectApiError)) {
         await transaction(async client => {
           await lockBucketProject(client, projectId);

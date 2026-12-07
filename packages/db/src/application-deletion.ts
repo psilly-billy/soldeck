@@ -24,12 +24,13 @@ import {
   DatabaseDeleteRequestError, parseDatabaseDeletionBackup, type DatabaseDeletionBackup,
 } from '../../core/src/database-deletion';
 import { GoogleResourceDeletionError, type GoogleResourceDeletionPort } from '../../core/src/external-resources';
-import { ALL_CHECKED_PERMISSIONS } from '../../core/src/gcp-permissions';
+import { ALL_CHECKED_PERMISSIONS, NETWORK_CLEANUP_PERMISSION } from '../../core/src/gcp-permissions';
 import { isOverrideRequiredError, requireOverrides, type OverridableWarning } from '../../core/src/overrides';
 import { isGithubWebhookServiceName, systemResourceConfigFromEnv } from '../../core/src/system-resources';
 import { findEnvironmentBlockingWork } from './applications';
 import { cloudAuditsAndTeardown, ensureAuditTeardownQueues } from './audit-teardown';
 import { hasActiveBucketOperationForEnvironment } from './buckets';
+import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from './change-queue';
 import { copiedDatabaseCheck } from './install-identity';
 
 export const APPLICATION_DELETION_QUEUE = 'application-deletion';
@@ -285,8 +286,12 @@ function previewEnvironment(environment: ScopeEnvironment): ApplicationDeletionP
       ...(items.some(item => item.kind === 'database') ? ['The private network Soldeck created for its databases'] : []),
       `Soldeck's records of ${environment.name} in the project's records bucket`,
     ] : [],
-    requiredPermissions: [...new Set(all.map(item => APPLICATION_DELETION_PERMISSIONS[item.kind]))]
-      .filter(permission => ALL_CHECKED_PERMISSIONS.includes(permission)),
+    // Deleting a database Soldeck created also removes the private service connection of the
+    // environment's network, as the signed-in account (apps/worker/src/service-networking-peering.ts).
+    requiredPermissions: [...new Set([
+      ...all.map(item => APPLICATION_DELETION_PERMISSIONS[item.kind]),
+      ...(items.some(item => item.kind === 'database') ? [NETWORK_CLEANUP_PERMISSION] : []),
+    ])].filter(permission => ALL_CHECKED_PERMISSIONS.includes(permission)),
   };
 }
 
@@ -351,7 +356,17 @@ function countByKind(items: readonly Pick<ApplicationDeletionItem, 'kind'>[]) {
   return byKind;
 }
 
-async function transaction<T>(pool: Pool, run: (client: PoolClient) => Promise<T>): Promise<T> {
+/**
+ * `queue`: a transaction started by a request. It answers `waiting_for_change` for that scope
+ * instead of blocking on a row a running change holds (change-queue.ts). Never set by the worker.
+ */
+async function transaction<T>(pool: Pool, run: (client: PoolClient) => Promise<T>, queue?: ChangeQueueScope): Promise<T> {
+  if (queue) {
+    return queuedBehindChanges(pool, queue, () => transaction(pool, async client => {
+      await waitBrieflyForLocks(client);
+      return run(client);
+    }));
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -423,6 +438,9 @@ export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | A
   dependencies: ApplicationDeletionDependencies = {}) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
+  /** Requests (a signed-in actor) answer `waiting_for_change`; internal callers wait as before. */
+  const requestQueue = (applicationId: string): ChangeQueueScope | undefined =>
+    typeof scope === 'string' ? undefined : { organizationId, applicationId };
 
   async function probeBucket(target: { projectId: string; bucketName: string }) {
     if (!dependencies.bucketObjects) return null;
@@ -622,7 +640,7 @@ export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | A
         });
         await enqueue(boss, { organizationId, deletionId: row.id }, client);
         return { deleted: false as const, deletion: toRun(row) };
-      });
+      }, requestQueue(applicationId));
     },
 
     /** `GET /api/application-deletions/{id}`: the run, also after the Application's records are gone. */
@@ -669,7 +687,7 @@ export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | A
         });
         await enqueue(boss, { organizationId, deletionId: open.id }, client);
         return toRun(row);
-      });
+      }, requestQueue(applicationId));
     },
 
     /**

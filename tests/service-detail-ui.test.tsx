@@ -57,7 +57,7 @@ describe('ServiceDetail UI (PR 1)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Set up Git source' }));
     expect((await screen.findByRole('link', { name: /Connect another GitHub account/ })).getAttribute('href')).toContain('/api/github/app/start?serviceId=');
     fireEvent.click(await screen.findByRole('button', { name: 'Load more repositories' }));
-    await screen.findByRole('option', { name: 'octocat/build (private)' });
+    await screen.findByRole('option', { name: '•••••••/build (private)' });
     fireEvent.change(screen.getByLabelText('GitHub repository'), { target: { value: '51' } });
     await screen.findByRole('option', { name: 'release/app' });
     fireEvent.change(screen.getByLabelText('Branch'), { target: { value: 'release/app' } });
@@ -122,7 +122,9 @@ describe('ServiceDetail UI (PR 1)', () => {
     const source = { config: posted.source, authorized: true, migrationJobName: 'schema' };
     rerender(<ServiceGitDeployment {...props} source={source} />);
     expect(screen.getByText('Awaiting first delivery')).toBeTruthy();
-    expect((screen.getByLabelText('Webhook payload URL') as HTMLInputElement).value).toBe(props.webhookUrl);
+    const webhookToggle = screen.getByRole('button', { name: 'Hidden webhook URL. Press Enter to show.' });
+    fireEvent.click(webhookToggle);
+    expect(webhookToggle.textContent).toContain(props.webhookUrl);
 
     const commitSha = 'b'.repeat(40);
     const receivedAt = '2026-11-28T10:00:00.000Z';

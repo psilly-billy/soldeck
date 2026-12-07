@@ -163,7 +163,13 @@ describe('Legacy soldeck-operator note', () => {
     fireEvent.click(within(await screen.findByTestId('legacy-operator-note')).getByRole('button', { name: 'Remove it for me' }));
 
     const list = await screen.findByTestId('legacy-operator-removal-list');
-    const items = within(list).getAllByRole('listitem').map(item => item.textContent);
+    // The project part of the email is hidden by default: read each line without the blurred filler.
+    const items = within(list).getAllByRole('listitem').map(item => {
+      const copy = item.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll('[data-sensitive-decoy]').forEach(decoy => decoy.remove());
+      return copy.textContent;
+    });
+    expect(list.querySelector('[data-sensitive-decoy]')).not.toBeNull();
     expect(items).toEqual([
       'Its role roles/run.admin on the project',
       'Its role roles/viewer on the project',

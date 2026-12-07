@@ -1,7 +1,10 @@
+'use client';
+
 import { Fragment, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { cn } from 'cn';
+import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
 import { PROJECT_NOUN } from '@/lib/ui-labels';
 import { workspaceHref } from '@/lib/workspace-urls';
 
@@ -31,9 +34,10 @@ export function Breadcrumbs({ project, projectHref, environment, environmentSlot
   current?: string | null;
   className?: string;
 }) {
-  const crumbs: { key: string; label: string; href?: string; mono?: boolean; slot?: ReactNode }[] = [
+  const { hideProjectIds } = useSensitivePreferences();
+  const crumbs: { key: string; label: string; href?: string; mono?: boolean; sensitiveProjectId?: boolean; slot?: ReactNode }[] = [
     { key: 'projects', label: PROJECT_NOUN.plural, href: '/' },
-    { key: 'project', label: project.projectId, href: projectHref ?? workspaceHref(project.id), mono: true },
+    { key: 'project', label: project.projectId, href: projectHref ?? workspaceHref(project.id), mono: true, sensitiveProjectId: true },
   ];
   if (environmentSlot) {
     crumbs.push({ key: 'environment', label: '', slot: environmentSlot });
@@ -61,14 +65,26 @@ export function Breadcrumbs({ project, projectHref, environment, environmentSlot
               <li className="inline-flex min-w-0">
                 {crumb.slot ? crumb.slot : isCurrent ? (
                   <span aria-current="page" className={cn('min-w-0 break-all font-medium text-foreground', crumb.mono && 'font-mono')}>
-                    {crumb.label}
+                    {crumb.sensitiveProjectId
+                      ? <Sensitive value={crumb.label} what="project ID" kind="project-id" />
+                      : crumb.label}
                   </span>
                 ) : crumb.href ? (
-                  <Link href={crumb.href} className={cn('min-w-0 break-all rounded transition-colors hover:text-foreground', crumb.mono && 'font-mono')}>
-                    {crumb.label}
+                  <Link
+                    href={crumb.href}
+                    aria-label={crumb.sensitiveProjectId && hideProjectIds ? 'Project' : undefined}
+                    className={cn('min-w-0 break-all rounded transition-colors hover:text-foreground', crumb.mono && 'font-mono')}
+                  >
+                    {crumb.sensitiveProjectId
+                      ? <Sensitive value={crumb.label} what="project ID" kind="project-id" interactive={false} />
+                      : crumb.label}
                   </Link>
                 ) : (
-                  <span className={cn('min-w-0 break-all', crumb.mono && 'font-mono')}>{crumb.label}</span>
+                  <span className={cn('min-w-0 break-all', crumb.mono && 'font-mono')}>
+                    {crumb.sensitiveProjectId
+                      ? <Sensitive value={crumb.label} what="project ID" kind="project-id" />
+                      : crumb.label}
+                  </span>
                 )}
               </li>
             </Fragment>

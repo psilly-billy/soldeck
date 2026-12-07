@@ -2,6 +2,7 @@
 
 import type { JobObservation } from '@soldeck/core';
 import { RelativeTime } from '@/components/relative-time';
+import { SensitiveServiceAccount, useSensitivePreferences } from '@/components/sensitive';
 import { DetailErrorState, DetailLoadingState } from '@/components/resource-detail/detail-states';
 import { InlineAlert, Panel, StatusPill } from '@/components/workspace/primitives';
 
@@ -17,6 +18,7 @@ export function JobObservationPanel({
   /** Re-reads the Job after a failed read. */
   onRetry?: () => void;
 }) {
+  const { hideSensitive } = useSensitivePreferences();
   if (error && !observation) {
     return <DetailErrorState title="Could not observe job in GCP" cause={error} onRetry={onRetry} retrying={loading} />;
   }
@@ -63,8 +65,11 @@ export function JobObservationPanel({
         </div>
         <div className="col-span-2 sm:col-span-1">
           <dt className="text-muted-foreground">Service account</dt>
-          <dd className="mt-0.5 truncate font-mono text-foreground" title={observation.serviceAccount ?? 'Default'}>
-            {observation.serviceAccount ?? 'Default'}
+          <dd
+            className="mt-0.5 truncate font-mono text-foreground"
+            title={observation.serviceAccount ? (hideSensitive ? undefined : observation.serviceAccount) : 'Default'}
+          >
+            {observation.serviceAccount ? <SensitiveServiceAccount email={observation.serviceAccount} /> : 'Default'}
           </dd>
         </div>
       </dl>

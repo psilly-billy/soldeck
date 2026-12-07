@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased: create a project, privacy on screen, waiting explained (round 20)
+
+### Added
+
+- Create a Google Cloud project from Soldeck. **Add projects** on the start page now has **Create project**: a name, a project ID (suggested from the name, editable, checked against Google's rules; it cannot be changed later), where it goes (an organisation, a folder, or "No organisation") and an optional billing account ("None for now" by default; most resources need billing). Soldeck shows what it will create, creates the project as your Google account, links the billing account if you chose one, adds the project to Soldeck and opens it. It creates nothing else: no bucket, and no APIs are turned on. An organisation or folder cannot be chosen when your account lacks `resourcemanager.projects.create` there, and a billing account when it lacks `billing.resourceAssociate` on it. When Google refuses (the ID is taken, a project limit, an organisation policy, a missing permission), the dialog shows Google's reason and keeps what you entered. If the project is created but billing is not linked, the project stays and Soldeck says so. Activity records it as "Create project" with who started it. New API: `GET /api/account/project-creation/options`, `POST` and `GET /api/account/project-creation`. Deleting a project is not part of Soldeck.
+- Privacy on screen. Email addresses, the project part of service account emails, project numbers, billing account, organisation and folder IDs and names, the credentials file path, the install ID, database addresses, connection names and user names, webhook URLs and GitHub account names are blurred by default. Click a blurred value, or press Enter or Space on it, to show that one value; again to hide it. While hidden, the value is not painted, selectable, searchable or read out, and it is not in a tooltip or a link; a screen reader hears "Hidden email address. Press Enter to show." Copy buttons still copy the real value. **Settings → Privacy on screen** has **Hide sensitive details** (on by default) and **Also hide project IDs** (off by default; it also takes project IDs out of the browser tab title). The account menu switches hiding on and off at once. The choices are kept in your browser only. This is for screenshots and people looking at your screen, not a security feature: see [SECURITY.md](SECURITY.md).
+- Soldeck says why an action is waiting. A change to a project's access, APIs, billing or settings that has to wait for a change still running in the same project now says "Waiting for <that change> to finish in <project>." with a link to it, instead of a spinner with no reason. It goes ahead by itself when the other change has finished, still asks "Are you sure?" where it would have, and **Stop waiting** leaves everything as it was. For API clients this is HTTP 409 with `code: "waiting_for_change"`, `retryAfterSeconds` and `waitingFor`; nothing has been changed when it is returned.
+
+### Changed
+
+- `compute.networks.removePeering` is now one of the permissions Soldeck checks in each project. Removing the last database Soldeck created in an environment, tearing down an environment that has one, and deleting an application that has one are disabled, with the reason, when your account lacks it. Before, Google's refusal only showed up after the database was gone. A database made outside Soldeck is deleted without any network cleanup and needs no such permission.
+- `install.sh` is executable in git, so `./install.sh` works straight after a clone. A test fails if that is lost.
+
+### Fixed
+
+- The Settings page no longer scrolls sideways on a narrow screen (the "Sign out and revoke" button now wraps).
+
 ## Unreleased: schedules from outside, checks on every pull request (round 19)
 
 ### Added

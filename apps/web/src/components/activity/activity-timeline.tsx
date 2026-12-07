@@ -13,6 +13,7 @@ import Link from 'next/link';
 import { ArrowUpRight, History, LoaderCircle } from 'lucide-react';
 import { cn } from 'cn';
 import { RelativeTime, useNow } from '@/components/relative-time';
+import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
 import { StartedByText } from '@/components/started-by';
 import { Button } from '@/components/ui/button';
 import { projectLabel, removedSuffix, type ActivityEvent, type ActivityTone } from '@/lib/activity';
@@ -66,10 +67,18 @@ function groupByDay<T extends { occurredAt: string }>(events: readonly T[], now:
 
 const LINK = 'rounded text-foreground underline decoration-foreground/30 underline-offset-2 transition-colors hover:decoration-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring';
 
-function TimelineRow({ event, scope, last, selected, onSelect }: {
+function TimelineRow({ event, scope, last, selected, onSelect, projectIds }: {
   event: ActivityTimelineEvent; scope: 'org' | 'project'; last: boolean; selected: boolean; onSelect: () => void;
+  /** Every project ID on the page, to recognise a subject that is one. */
+  projectIds?: ReadonlySet<string>;
 }) {
+  const { hideProjectIds } = useSensitivePreferences();
   const project = projectLabel(event.project);
+  const projectIsId = Boolean(project && event.project?.projectId && project === event.project.projectId);
+  // An application is named after its project by default, so the subject can be the project ID.
+  const subjectIsProjectId = Boolean(event.subject
+    && (event.subject === event.project?.projectId || projectIds?.has(event.subject)));
+  const spokenSubject = event.subject && !(subjectIsProjectId && hideProjectIds) ? ` ${event.subject}` : '';
   const environmentDeleted = Boolean(event.environment && (event.environment.deleted || !event.environment.name));
   const environmentName = event.environment
     ? (environmentDeleted ? 'Deleted environment' : event.environment.name)
@@ -91,7 +100,7 @@ function TimelineRow({ event, scope, last, selected, onSelect }: {
           onClick={onSelect}
           aria-haspopup="dialog"
           aria-current={selected || undefined}
-          aria-label={`${event.title}${event.subject ? ` ${event.subject}` : ''}, ${event.statusLabel}. ${isOperation ? 'Open Operation' : 'Show details'}.`}
+          aria-label={`${event.title}${spokenSubject}, ${event.statusLabel}. ${isOperation ? 'Open Operation' : 'Show details'}.`}
           className={cn(
             '-mx-2 block w-[calc(100%+1rem)] rounded-lg px-2 py-1 text-left transition-colors hover:bg-muted/50',
             'focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-ring',
@@ -104,7 +113,11 @@ function TimelineRow({ event, scope, last, selected, onSelect }: {
               {event.subject && (
                 <>
                   {' '}
-                  <span className="break-all rounded-md bg-muted px-1 py-0.5 font-mono text-[11.5px] text-foreground/90">{event.subject}</span>
+                  <span className="break-all rounded-md bg-muted px-1 py-0.5 font-mono text-[11.5px] text-foreground/90">
+                    {subjectIsProjectId
+                      ? <Sensitive value={event.subject} what="project ID" kind="project-id" interactive={false} />
+                      : event.subject}
+                  </span>
                 </>
               )}
             </span>
@@ -117,8 +130,10 @@ function TimelineRow({ event, scope, last, selected, onSelect }: {
             {(event.startedBy || event.actor) && (
               <>
                 {event.startedBy
-                  ? <StartedByText startedBy={event.startedBy} className="break-all" />
-                  : <span className="break-all">{event.actor}</span>}
+                  ? <StartedByText startedBy={event.startedBy} interactive={false} className="break-all" />
+                  : event.actor?.includes('@')
+                    ? <Sensitive value={event.actor} what="email address" interactive={false} className="break-all" />
+                    : <span className="break-all">{event.actor}</span>}
                 <span aria-hidden="true" className="text-muted-foreground/50">·</span>
               </>
             )}
@@ -149,23 +164,41 @@ function TimelineRow({ event, scope, last, selected, onSelect }: {
               <span>
                 {project && event.href ? (
                   <>
-                    <Link href={event.href} className={LINK}>{project}</Link>
+                    <Link href={event.href} aria-label={projectIsId && hideProjectIds ? 'Project' : undefined} className={LINK}>
+                      {projectIsId ? <Sensitive value={project} what="project ID" kind="project-id" interactive={false} /> : project}
+                    </Link>
                     <span> / Deleted environment</span>
                   </>
                 ) : (
                   <>
-                    {project}{project && removedScope}
+                    {projectIsId && project
+                      ? <Sensitive value={project} what="project ID" kind="project-id" />
+                      : project}{project && removedScope}
                     {project ? ' / ' : ''}Deleted environment
                   </>
                 )}
               </span>
             ) : scope === 'org' && event.href && (project || environmentName) ? (
-              <Link href={event.href} className={LINK}>
-                {[project, environmentName].filter(Boolean).join(' / ')}
+              <Link
+                href={event.href}
+                aria-label={projectIsId && hideProjectIds ? (environmentName ? `Project / ${environmentName}` : 'Project') : undefined}
+                className={LINK}
+              >
+                {projectIsId && project ? (
+                  <>
+                    <Sensitive value={project} what="project ID" kind="project-id" interactive={false} />
+                    {environmentName ? ` / ${environmentName}` : ''}
+                  </>
+                ) : [project, environmentName].filter(Boolean).join(' / ')}
               </Link>
             ) : scope === 'org' && !event.href && (project || environmentName) ? (
               <span data-removed-link={removedScope ? '' : undefined}>
-                {[project, environmentName].filter(Boolean).join(' / ')}{removedScope}
+                {projectIsId && project ? (
+                  <>
+                    <Sensitive value={project} what="project ID" kind="project-id" />
+                    {environmentName ? ` / ${environmentName}` : ''}
+                  </>
+                ) : [project, environmentName].filter(Boolean).join(' / ')}{removedScope}
               </span>
             ) : null}
             {event.resourceHref && !isOperation && (
@@ -222,6 +255,7 @@ export function ActivityTimeline({
   const now = useNow(60000);
   const rawId = useId();
   const groups = groupByDay(events, now);
+  const projectIds = new Set(events.flatMap(event => event.project?.projectId ? [event.project.projectId] : []));
   const filtered = category !== 'all';
 
   return (
@@ -305,6 +339,7 @@ export function ActivityTimeline({
                       last={index === group.events.length - 1}
                       selected={selectedId === event.id}
                       onSelect={() => onSelect(event)}
+                      projectIds={projectIds}
                     />
                   ))}
                 </ol>

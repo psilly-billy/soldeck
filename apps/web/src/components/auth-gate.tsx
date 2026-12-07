@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ExternalLink, LoaderCircle, Lock, ShieldAlert } from 'lucide-react';
+import { Sensitive, SensitiveText, useSensitivePreferences } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { errorMessage, fetchJson, sendJson } from '@/lib/api';
 
@@ -195,7 +196,7 @@ export function BackgroundWorkPausedBanner({ google }: { google: GoogleSessionSu
       className="break-words rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs leading-relaxed text-foreground">
       {confirming ? 'Background work is paused until you confirm this account.' : 'Background work is paused until you sign in.'}
       {work.waiting > 0 && (confirming
-        ? ` ${queued} will then run as ${google.gcloudAccount}.`
+        ? <> {queued} will then run as <Sensitive value={google.gcloudAccount!} what="email address" />.</>
         : ` ${queued} will then run as the account you sign in with.`)}
       {work.githubWebhookQueue && ' GitHub pushes wait in Google Cloud meanwhile, for 7 days unless you set the queue up differently. After that they are lost.'}
     </p>
@@ -203,6 +204,7 @@ export function BackgroundWorkPausedBanner({ google }: { google: GoogleSessionSu
 }
 
 function GoogleAccountStep({ google }: { google: GoogleSessionSummary }) {
+  const { hideSensitive } = useSensitivePreferences();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [finished, setFinished] = useState<SignInFlow | null>(null);
@@ -233,9 +235,18 @@ function GoogleAccountStep({ google }: { google: GoogleSessionSummary }) {
   const shownError = error || flowError || (failed ? flow.message : '') || (flow?.state === 'cancelled' ? flow.message : '');
 
   if (finished) {
+    const accountIndex = finished.account ? finished.message.indexOf(finished.account) : -1;
     return (
       <div className="mt-5 grid gap-3" data-testid="sign-in-done">
-        <p className="break-words text-sm font-medium text-foreground">{finished.message}</p>
+        <p className="break-words text-sm font-medium text-foreground">
+          {finished.account && accountIndex >= 0 ? (
+            <>
+              {finished.message.slice(0, accountIndex)}
+              <Sensitive value={finished.account} what="email address" />
+              {finished.message.slice(accountIndex + finished.account.length)}
+            </>
+          ) : finished.message}
+        </p>
         {running && flow ? (
           <SignInProgress flow={flow} busy={busy} onCancel={() => void cancel()} />
         ) : (
@@ -265,15 +276,22 @@ function GoogleAccountStep({ google }: { google: GoogleSessionSummary }) {
         <>
           {switched && (
             <p className="break-words rounded-md border border-border bg-muted/40 px-3 py-2 text-xs leading-relaxed text-foreground">
-              Google is now signed in as {google.gcloudAccount} on this computer, not {google.sessionAccount}.
+              Google is now signed in as <Sensitive value={google.gcloudAccount!} what="email address" /> on this computer, not{' '}
+              <Sensitive value={google.sessionAccount!} what="email address" />.
             </p>
           )}
           {google.gcloudAccount ? (
             <>
               <Button type="button" size="sm" disabled={submitting || busy} aria-busy={submitting || undefined}
+                aria-label={submitting ? 'Signing in…' : hideSensitive ? 'Continue with your Google account' : undefined}
                 className="h-auto min-h-8 whitespace-normal break-all"
                 onClick={() => void continueAs(google.gcloudAccount!)}>
-                {submitting ? 'Signing in…' : `Continue as ${google.gcloudAccount}`}
+                {submitting ? 'Signing in…' : (
+                  <>
+                    Continue as{' '}
+                    <Sensitive value={google.gcloudAccount} what="email address" interactive={false} className="break-all" />
+                  </>
+                )}
               </Button>
               <Button type="button" size="sm" variant="outline" disabled={submitting || busy} onClick={() => void start()}>
                 Use a different account
@@ -370,7 +388,7 @@ export function AuthGate({
             <p className="break-words text-xs leading-relaxed text-muted-foreground">
               {showGoogleAccount
                 ? 'Soldeck uses your own Google login and nothing more. It can do exactly what your account can do in Google Cloud.'
-                : message}
+                : <SensitiveText text={message} />}
             </p>
           </div>
         </div>

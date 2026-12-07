@@ -5,6 +5,7 @@ import { ChevronDown, Info, Plus, Users } from 'lucide-react';
 import { cn } from 'cn';
 import type { CloudTargetIam, IamMutationResult } from '@soldeck/core';
 import { useProjectAccess } from '@/components/project-access';
+import { Sensitive, SensitiveServiceAccount, useSensitivePreferences } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { AccessMemberDialog, type AccessDialogMode } from './access-member-dialog';
@@ -46,6 +47,7 @@ export function AccessMembers({
   const policy = iam.policy.data;
   const bindings = useMemo(() => policy?.bindings ?? [], [policy]);
   const { gate } = useProjectAccess();
+  const { hideSensitive } = useSensitivePreferences();
   const rows = useMemo(() => buildAccessMembers(bindings, iam.systemServiceAccounts), [bindings, iam.systemServiceAccounts]);
   const readOnlyReason = disconnected
     ? 'This project is disconnected. Reconnect it to change access.'
@@ -53,14 +55,30 @@ export function AccessMembers({
       ? 'Check access to load the current policy before changing access.'
       : null);
 
+  function renderMemberName(row: AccessMemberRow) {
+    if (row.kind === 'public') return row.name;
+    if (row.kind === 'serviceAccount' || (row.kind === 'deleted' && row.member.startsWith('deleted:serviceAccount:'))) {
+      return <SensitiveServiceAccount email={row.name} />;
+    }
+    const what = row.kind === 'group'
+      ? 'group email'
+      : row.kind === 'domain'
+        ? 'domain'
+        : row.kind === 'federated'
+          ? 'external identity'
+          : 'email address';
+    return <Sensitive value={row.name} what={what} className="break-all" />;
+  }
+
   function renderRow(row: AccessMemberRow) {
     const open = Boolean(expanded[row.member]);
     const rolesId = `${reasonId}-roles-${row.member}`;
+    const ariaMember = !hideSensitive || row.kind === 'public' ? row.name : 'this member';
     return (
       <li key={row.member} className="grid gap-2 rounded-lg border border-border bg-muted/20 p-3 text-xs" data-testid="access-member">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="break-all font-medium text-foreground">{row.name}</span>
+            <span className="break-all font-medium text-foreground">{renderMemberName(row)}</span>
             <span className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{KIND_LABELS[row.kind]}</span>
             <span className="rounded-md border border-border bg-card px-1.5 py-0.5 text-[11px] font-medium text-foreground" data-testid="access-preset">
               {row.presetLabel}
@@ -76,7 +94,7 @@ export function AccessMembers({
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
               type="button" size="xs" variant="ghost" aria-expanded={open} aria-controls={rolesId}
-              aria-label={`${open ? 'Hide' : 'Show'} roles for ${row.name}`}
+              aria-label={`${open ? 'Hide' : 'Show'} roles for ${ariaMember}`}
               onClick={() => setExpanded(current => ({ ...current, [row.member]: !open }))}
             >
               <ChevronDown className={cn('size-3 transition-transform', open && 'rotate-180')} aria-hidden="true" />
@@ -86,7 +104,7 @@ export function AccessMembers({
             {!row.removeOnly && (
               <GatedButton
                 type="button" size="xs" variant="outline" reason={readOnlyReason}
-                aria-label={`Change access for ${row.name}`}
+                aria-label={`Change access for ${ariaMember}`}
                 onClick={() => setDialog({ mode: 'change', row })}
               >
                 Change access
@@ -94,7 +112,7 @@ export function AccessMembers({
             )}
             <GatedButton
               type="button" size="xs" variant="ghost" reason={readOnlyReason}
-              aria-label={`Remove ${row.name}`}
+              aria-label={`Remove ${ariaMember}`}
               onClick={() => setDialog({ mode: 'remove', row })}
             >
               Remove
@@ -104,7 +122,7 @@ export function AccessMembers({
         {open && (
           <div id={rolesId} className="grid gap-1">
             {row.roles.length > 0 ? (
-              <ul className="flex flex-wrap gap-1" aria-label={`Roles for ${row.name}`}>
+              <ul className="flex flex-wrap gap-1" aria-label={`Roles for ${ariaMember}`}>
                 {row.roles.filter(role => !row.extraRoles.includes(role)).map(role => (
                   <li key={role} className="rounded bg-card px-1.5 py-0.5 font-mono text-[11px] text-foreground">{role}</li>
                 ))}
@@ -115,7 +133,7 @@ export function AccessMembers({
                 <p className="text-muted-foreground">
                   Extra roles beyond {row.presetLabel}. Changing access keeps them; change them under Advanced.
                 </p>
-                <ul className="flex flex-wrap gap-1" aria-label={`Extra roles for ${row.name}`}>
+                <ul className="flex flex-wrap gap-1" aria-label={`Extra roles for ${ariaMember}`}>
                   {row.extraRoles.map(role => (
                     <li key={role} className="rounded border border-dashed border-border bg-card px-1.5 py-0.5 font-mono text-[11px] text-foreground">{role}</li>
                   ))}
@@ -123,7 +141,7 @@ export function AccessMembers({
               </div>
             )}
             {row.conditionalRoles.length > 0 && (
-              <ul className="flex flex-wrap gap-1" aria-label={`Conditional roles for ${row.name}`}>
+              <ul className="flex flex-wrap gap-1" aria-label={`Conditional roles for ${ariaMember}`}>
                 {row.conditionalRoles.map(item => (
                   <li key={`${item.role}-${item.title}`} className="rounded bg-card px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
                     {item.role} (condition: {item.title})

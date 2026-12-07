@@ -9,6 +9,7 @@ const ACTION_LABELS: Record<string, string> = {
   reconnected: 'Reconnect project',
   disconnected: 'Disconnect project',
   project_renamed: 'Rename project',
+  project_created: 'Create project',
   verification_requested: 'Check connection',
   verified: 'Check connection',
 
@@ -219,6 +220,8 @@ const ACTION_CATEGORIES: Record<string, ActivityEventCategory> = {
   reconnected: 'sync',
   disconnected: 'sync',
   project_renamed: 'sync',
+  // A new Google Cloud project, created from Soldeck
+  project_created: 'infrastructure',
   verification_requested: 'sync',
   verified: 'sync',
   install_id_rotated: 'access',

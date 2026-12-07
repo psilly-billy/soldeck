@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { GitHubRepository } from '@soldeck/core/github-app';
+import { maskGitHubRepository, maskValue, useSensitivePreferences } from '@/components/sensitive';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { InlineAlert } from '@/components/workspace/primitives';
@@ -86,6 +87,7 @@ export function GitHubSourcePicker({ selection, onChange, canInstall, ...scope }
   selection: GitHubSelection;
   onChange(selection: GitHubSelection): void;
 }) {
+  const { hideSensitive } = useSensitivePreferences();
   const { name, value } = scopeField(scope);
   const url = `${endpoint}/picker?${name}=${encodeURIComponent(value)}`;
   const [setupOrigin, setSetupOrigin] = useState<string>();
@@ -155,7 +157,7 @@ export function GitHubSourcePicker({ selection, onChange, canInstall, ...scope }
         })}>
           {installations.length > 1 && <NativeSelectOption value="">Choose an account</NativeSelectOption>}
           {installations.map(installation => <NativeSelectOption key={installation.id} value={installation.id}>
-            {installation.accountLogin}
+            {hideSensitive ? maskValue(installation.accountLogin) : installation.accountLogin}
           </NativeSelectOption>)}
         </NativeSelect>
       </label>
@@ -172,6 +174,7 @@ function RepositoryPicker({ url, selection, onChange }: {
   selection: GitHubSelection;
   onChange(selection: GitHubSelection): void;
 }) {
+  const { hideSensitive } = useSensitivePreferences();
   const repositories = usePages<GitHubRepository>(url);
   const selectedOnPage = repositories.items.some(repository => repository.id === selection.repositoryId);
   const options = Array.from(new Map(repositories.items.map(repository => [repository.id, repository])).values());
@@ -185,9 +188,13 @@ function RepositoryPicker({ url, selection, onChange }: {
               branch: repository?.defaultBranch ?? '' });
           }}>
             <NativeSelectOption value="">Choose a repository</NativeSelectOption>
-            {selection.repositoryId && !selectedOnPage && <NativeSelectOption value={selection.repositoryId}>{selection.repository}</NativeSelectOption>}
+            {selection.repositoryId && !selectedOnPage && (
+              <NativeSelectOption value={selection.repositoryId}>
+                {hideSensitive ? maskGitHubRepository(selection.repository) : selection.repository}
+              </NativeSelectOption>
+            )}
             {options.map(repository => <NativeSelectOption key={repository.id} value={repository.id}>
-              {repository.name}{repository.private ? ' (private)' : ''}
+              {hideSensitive ? maskGitHubRepository(repository.name) : repository.name}{repository.private ? ' (private)' : ''}
             </NativeSelectOption>)}
           </NativeSelect>
         </label>
