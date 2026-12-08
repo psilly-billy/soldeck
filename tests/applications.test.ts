@@ -8,7 +8,6 @@ import type { Application, Environment } from '../packages/core/src/applications
 import { applications } from '../packages/db/src/applications';
 import { applicationDeletions } from '../packages/db/src/application-deletion';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
-import { migrateApplications } from '../packages/db/src/migrations/002-applications-environments';
 import { createHarness } from './harness';
 
 /** A 409 "Are you sure?" answer naming exactly this warning (packages/core/src/overrides.ts). */
@@ -55,8 +54,6 @@ describe('Applications and Environments', () => {
   beforeAll(async () => {
     harness = await createHarness();
     await registerTarget('foundation-target');
-    await migrateApplications(harness.pool);
-    await migrateApplications(harness.pool);
     await harness.pool.query('INSERT INTO organizations (id, name) VALUES ($1, $2)', [otherOrganizationId, 'Other Organization']);
   });
 

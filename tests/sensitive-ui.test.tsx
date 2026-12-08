@@ -199,6 +199,57 @@ describe('Sensitive component', () => {
     expect(screen.getByRole('button', { name: 'ada@example.com' })).toBeTruthy();
   });
 
+  it('shows a value inside a button while Alt is held and the pointer is on it or the button has focus', () => {
+    const { container } = render(
+      <SensitiveProvider initialPreferences={{ hideSensitive: true, hideProjectIds: false }}>
+        <button type="button" aria-label="Account menu">
+          <Sensitive value="ada@example.com" what="email address" interactive={false} />
+        </button>
+        <button type="button" aria-label="Other">
+          <Sensitive value="grace@example.com" what="email address" interactive={false} />
+        </button>
+      </SensitiveProvider>,
+    );
+    const trigger = screen.getByRole('button', { name: 'Account menu' });
+    const other = screen.getByRole('button', { name: 'Other' });
+    const node = () => trigger.querySelector('[data-sensitive]') as HTMLElement;
+
+    // Alt alone, pointer elsewhere: nothing is shown.
+    fireEvent.keyDown(window, { key: 'Alt' });
+    expect(container.querySelectorAll('[data-sensitive-state="peek"]')).toHaveLength(0);
+    fireEvent.keyUp(window, { key: 'Alt' });
+
+    // Pointer on the value without Alt: still hidden.
+    fireEvent.pointerEnter(node());
+    expect(visibleTextOf(trigger)).not.toContain('ada@example.com');
+
+    // Pointer on the value with Alt: that value only.
+    fireEvent.keyDown(window, { key: 'Alt' });
+    expect(node().getAttribute('data-sensitive-state')).toBe('peek');
+    expect(visibleTextOf(trigger)).toContain('ada@example.com');
+    expect(visibleTextOf(other)).not.toContain('grace@example.com');
+
+    // Releasing Alt hides it again.
+    fireEvent.keyUp(window, { key: 'Alt' });
+    expect(node().getAttribute('data-sensitive-state')).toBe('hidden');
+    fireEvent.pointerLeave(node());
+
+    // Keyboard: focus on the button, then Alt.
+    other.focus();
+    fireEvent.keyDown(window, { key: 'Alt' });
+    expect(visibleTextOf(other)).toContain('grace@example.com');
+    expect(visibleTextOf(trigger)).not.toContain('ada@example.com');
+    fireEvent.keyUp(window, { key: 'Alt' });
+    expect(visibleTextOf(other)).not.toContain('grace@example.com');
+
+    // Leaving the window drops the peek.
+    fireEvent.pointerEnter(node());
+    fireEvent.keyDown(window, { key: 'Alt' });
+    expect(visibleTextOf(trigger)).toContain('ada@example.com');
+    fireEvent.blur(window);
+    expect(visibleTextOf(trigger)).not.toContain('ada@example.com');
+  });
+
   it('blurs project IDs only when hideProjectIds is on', () => {
     const { container, unmount } = render(
       <SensitiveProvider initialPreferences={{ hideSensitive: true, hideProjectIds: false }}>

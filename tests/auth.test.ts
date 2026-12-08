@@ -153,6 +153,7 @@ describe('A page on another site cannot act as the signed-in account', () => {
     for (const headers of [
       { origin: ORIGIN },
       { origin: 'http://localhost:3000' },
+      { origin: 'http://localhost:3000', host: 'localhost:3000' },
       { origin: ORIGIN, 'sec-fetch-site': 'same-origin' },
       { 'sec-fetch-site': 'none' },
       {},
@@ -161,10 +162,13 @@ describe('A page on another site cannot act as the signed-in account', () => {
     }
   });
 
-  test('reading is not a state change, so the check applies to mutations only', () => {
+  test('reading is not a state change, so the check applies to mutations only', async () => {
     for (const method of ['GET', 'HEAD', 'OPTIONS']) {
       expect(() => assertRequestIsNotCrossSite(mutation({ origin: 'https://attacker.example' }, method))).not.toThrow();
     }
+    // A cross-site read is still answered as the signed-in account: the browser hides the answer from that page.
+    const read = new Request(`${ORIGIN}/api/applications`, { headers: { origin: 'https://attacker.example', host: '127.0.0.1:3000' } });
+    await expect(authorizeRequest(read, LOCAL_ENV)).resolves.toMatchObject({ actor: SIGNED_IN });
   });
 
   test('the session routes refuse another site and a Host that is not this computer', async () => {

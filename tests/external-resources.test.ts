@@ -17,7 +17,6 @@ import {
   runDiscoveryWorker,
   type CloudTargetDiscoverySummary,
 } from '../packages/db/src/external-resources';
-import { migrateExternalResources } from '../packages/db/src/migrations/003-external-resources';
 import {
   getExternalResource,
   listExternalResources,
@@ -33,9 +32,6 @@ let discoveryAdapter: FakeExternalResourceDiscoveryAdapter;
 
 beforeAll(async () => {
   harness = await createHarness();
-  await migrateExternalResources(harness.pool);
-  // Verify migration is idempotent
-  await migrateExternalResources(harness.pool);
   discoveryAdapter = new FakeExternalResourceDiscoveryAdapter();
 }, 20_000);
 

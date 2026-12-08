@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
 import type { ReactElement } from 'react';
 import { act, cleanup, fireEvent, render as baseRender, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -70,7 +69,7 @@ function stubApi(initial: InstallIdentitySummary, after: Partial<InstallIdentity
     const method = init?.method ?? 'GET';
     calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
     if (url === '/api/auth/session') {
-      return Response.json({ mode: 'local', authMethod: 'local', actor: 'local operator', organizationId: 'org' });
+      return Response.json({ signedIn: true, account: 'ada@example.com', actor: 'ada@example.com', organizationId: 'org' });
     }
     if (method === 'POST' && failWith) return Response.json({ error: failWith.error }, { status: failWith.status });
     if (method === 'POST' && url.startsWith('/api/install/')) {
@@ -229,26 +228,7 @@ describe('Settings → Install', () => {
     expect(activeNavHref('/settings')).toBe('/settings');
     expect(screen.queryByText('Workspace')).toBeNull();
     expect(screen.getByRole('complementary', { name: 'Main navigation' })).toBeTruthy();
-    expect(readFileSync('apps/web/src/app/page.tsx', 'utf8')).not.toContain('eyebrow="Workspace"');
     await act(async () => {});
-  });
-});
-
-describe('390px top bar (N15)', () => {
-  const css = readFileSync('apps/web/src/app/globals.css', 'utf8');
-  const block = (query: string) => {
-    const start = css.indexOf(`@media (max-width: ${query})`);
-    expect(start).toBeGreaterThan(-1);
-    return css.slice(start, css.indexOf('\n}\n', start));
-  };
-  it('wraps the navigation onto its own full-width row, with System health named on the first', () => {
-    const phone = block('560px');
-    expect(phone).toMatch(/\.sidebar \{ flex-wrap: wrap;/);
-    expect(phone).toMatch(/\.sidebar nav \{ order: 3; flex: 1 1 100%;/);
-    expect(phone).toMatch(/\.sidebar-footer \.collapsible-label \{ position: static;/);
-    expect(block('420px')).toMatch(/\.sidebar nav \.nav-link > svg \{ display: none; \}/);
-    // No rule hides a destination or truncates its label.
-    expect(css).not.toMatch(/\.nav-link[^{]*\{[^}]*text-overflow/);
   });
 });
 

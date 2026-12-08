@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -223,6 +224,55 @@ export function useSensitivePreferences(): Pick<
   return { hideSensitive, hideProjectIds, setHideSensitive, setHideProjectIds };
 }
 
+// --- Peek: hold Alt to show a hidden value that sits inside a button or a link ---------------------
+// A value inside a button, link or menu item cannot have its own click (the click belongs to the
+// button). Holding Alt while pointing at it, or while its button has keyboard focus, shows it until
+// Alt is released.
+let altHeld = false;
+let altUsedForPeek = false;
+const altListeners = new Set<() => void>();
+let altListening = false;
+
+function setAltHeld(next: boolean) {
+  if (altHeld === next) return;
+  altHeld = next;
+  for (const listener of altListeners) listener();
+}
+
+function subscribeAlt(listener: () => void) {
+  altListeners.add(listener);
+  if (!altListening && typeof window !== 'undefined') {
+    altListening = true;
+    window.addEventListener('keydown', event => { if (event.key === 'Alt') setAltHeld(true); });
+    window.addEventListener('keyup', event => {
+      if (event.key !== 'Alt') return;
+      // Releasing Alt alone moves focus to the browser's menu on Windows. Not after a peek.
+      if (altUsedForPeek) event.preventDefault();
+      altUsedForPeek = false;
+      setAltHeld(false);
+    });
+    window.addEventListener('blur', () => { altUsedForPeek = false; setAltHeld(false); });
+  }
+  return () => { altListeners.delete(listener); };
+}
+
+function usePeek() {
+  const ref = useRef<HTMLSpanElement | null>(null);
+  const alt = useSyncExternalStore(subscribeAlt, () => altHeld, () => false);
+  const [hovered, setHovered] = useState(false);
+  const focused = alt && typeof document !== 'undefined' && !!ref.current
+    && !!document.activeElement && document.activeElement !== document.body
+    && document.activeElement.contains(ref.current);
+  const peeking = alt && (hovered || focused);
+  useEffect(() => { if (peeking) altUsedForPeek = true; }, [peeking]);
+  return {
+    ref,
+    peeking,
+    onPointerEnter: () => setHovered(true),
+    onPointerLeave: () => setHovered(false),
+  };
+}
+
 export type SensitiveKind = 'detail' | 'project-id';
 
 export interface SensitiveProps {
@@ -233,8 +283,9 @@ export interface SensitiveProps {
   /** `'detail'` follows "Hide sensitive details" (default on); `'project-id'` follows "Also hide project IDs" (default off). */
   kind?: SensitiveKind;
   /**
-   * When false, the value cannot be clicked or focused to reveal individually (use inside buttons,
-   * links, menu items, etc.). Follows the global preference only.
+   * When false, the value has no click of its own (use inside buttons, links, menu items, etc.,
+   * where the click belongs to the parent). It is shown while Alt is held and the pointer is on it,
+   * or while its button has keyboard focus.
    */
   interactive?: boolean;
   className?: string;
@@ -255,6 +306,7 @@ export function Sensitive({
   const { hideSensitive, hideProjectIds, resetVersion } = useContext(SensitiveContext);
   const shouldHide = kind === 'project-id' ? hideProjectIds : hideSensitive;
   const [revealed, setRevealed] = useState(false);
+  const peek = usePeek();
 
   useEffect(() => {
     setRevealed(false);
@@ -269,14 +321,33 @@ export function Sensitive({
   const decoy = decoyText(value);
 
   if (!interactive) {
+    if (peek.peeking) {
+      return (
+        <span
+          ref={peek.ref}
+          data-sensitive=""
+          data-sensitive-state="peek"
+          onPointerEnter={peek.onPointerEnter}
+          onPointerLeave={peek.onPointerLeave}
+          className={cn('relative inline-block max-w-full align-baseline', className)}
+        >
+          <span data-sensitive-value="">{value}</span>
+        </span>
+      );
+    }
     return (
       <span
+        ref={peek.ref}
         data-sensitive=""
         data-sensitive-state="hidden"
         aria-hidden="true"
+        title={`Hidden ${what}. Hold Alt and point here to show it.`}
+        onPointerEnter={peek.onPointerEnter}
+        onPointerLeave={peek.onPointerLeave}
         className={cn('relative inline-block max-w-full align-baseline', className)}
       >
         <span
+          aria-hidden="true"
           data-sensitive-sizer=""
           className="select-none"
           style={{ visibility: 'hidden', userSelect: 'none' }}
@@ -284,6 +355,7 @@ export function Sensitive({
           {value}
         </span>
         <span
+          aria-hidden="true"
           data-sensitive-decoy=""
           className="pointer-events-none absolute inset-0 overflow-hidden select-none"
           style={{ filter: 'blur(5px)', userSelect: 'none' }}

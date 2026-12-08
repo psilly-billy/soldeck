@@ -17,7 +17,11 @@
     "worker": "pnpm --filter @soldeck/worker start",
     "build": "pnpm typecheck && pnpm --filter @soldeck/web build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:ui": "vitest run --project ui",
+    "test:db": "vitest run --project database",
+    "test:coverage": "vitest run --coverage"
   },
   "devDependencies": {
     "@testing-library/react": "^16.3.3",
@@ -25,6 +29,7 @@
     "@types/pg": "^8",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@vitest/coverage-v8": "4.1.12",
     "jsdom": "^31.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

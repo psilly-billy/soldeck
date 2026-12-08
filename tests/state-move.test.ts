@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createStateLocationResolver } from '../apps/worker/src/state-location';
 import type { StructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
 import { classifySystemResource, StateLocationError, StateLocationRequestError, type ActorContext, type StateObjectMetadata, type StateStoragePort, EnvironmentLockedError } from '../packages/core/src';
-import { applications, DATABASE_SCHEMA_VERSION, DEFAULT_ORGANIZATION_ID } from '../packages/db/src';
+import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src';
 import { assertOwnershipEnvironmentAvailable } from '../packages/db/src/ownership-reservations';
 import {
   backfillLegacyStateBuckets, findTargetStateRow, runStateMoveOperation, stateLocations, systemResourceConfig,
@@ -437,8 +437,7 @@ describe('Move state to this project', () => {
 });
 
 describe('migration 045', () => {
-  it('is the schema version and guards the new columns and operation type', async () => {
-    expect(DATABASE_SCHEMA_VERSION).toBe(55);
+  it('is applied and guards the new columns and operation type', async () => {
     expect((await harness.pool.query('SELECT 1 FROM soldeck_migrations WHERE version = 45')).rowCount).toBe(1);
     const { id, projectId } = await target('migration', null);
     await expect(harness.pool.query(`UPDATE cloud_targets SET state_bucket = 'only-a-name' WHERE id = $1`, [id]))

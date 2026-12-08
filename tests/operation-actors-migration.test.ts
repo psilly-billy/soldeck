@@ -8,7 +8,6 @@ import { createHarness } from './harness';
 test('migration 046 adds who started each record and fills it in only where the data says who', async () => {
   const { pool, targets, close } = await createHarness();
   try {
-    expect(DATABASE_SCHEMA_VERSION).toBe(55);
     expect((await pool.query('SELECT version FROM soldeck_migrations WHERE version = 46')).rowCount).toBe(1);
     // Rewind to a version-45 database with rows written before the columns existed.
     await pool.query(`

@@ -40,13 +40,10 @@ test('scopes targets to the organization, has no role check, and asks before tur
     await harness.pool.query("INSERT INTO organizations (id, name) VALUES ($1,'Other')", [outsider]);
     const port = new FakeServiceUsageAdapter();
     const disable = vi.spyOn(port, 'disableService');
-    // `role` is deprecated and ignored: a former viewer enables an API like anyone else.
-    const former = projectApis(harness.pool, { ...actor }, port);
+    // Soldeck has no roles of its own: the signed-in account lists and enables.
     const service = projectApis(harness.pool, actor, port);
-    const listed = await former.list(target.id);
-    expect(listed).toMatchObject({ projectId, complete: true });
-    expect(listed).not.toHaveProperty('actorRole');
-    await expect(former.enable(target.id, input)).resolves.toMatchObject({ status: 'succeeded' });
+    await expect(service.list(target.id)).resolves.toMatchObject({ projectId, complete: true });
+    await expect(service.enable(target.id, input)).resolves.toMatchObject({ status: 'succeeded' });
     await expect(projectApis(harness.pool, { ...actor, organizationId: outsider }, port).list(target.id))
       .rejects.toMatchObject({ code: 'not_found' });
     for (const requiredApi of Object.keys(SOLDECK_REQUIRED_APIS)) {

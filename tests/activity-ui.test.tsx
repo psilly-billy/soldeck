@@ -7,7 +7,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AuditLogEntry, AuditLogFilterOptions } from '../packages/core/src/audit-log';
-import { buildActivityEvents, type ActivityPage } from '../apps/web/src/lib/activity';
+import {
+  activityEventFromEntries, activityMissingTargets, buildActivityEvents,
+  type ActivityEvent, type ActivityMissingTargetLists, type ActivityPage,
+} from '../apps/web/src/lib/activity';
+import { deploymentView, operationView } from '../apps/web/src/lib/inspector-model';
 import { liveItemFromOperation, type LiveItem } from '../apps/web/src/components/workspace/model';
 
 const { useWorkspaceMock } = vi.hoisted(() => ({ useWorkspaceMock: vi.fn() }));
@@ -15,6 +19,7 @@ vi.mock('@/components/workspace/workspace-context', () => ({ useWorkspace: useWo
 vi.mock('../apps/web/src/components/workspace/workspace-context', () => ({ useWorkspace: useWorkspaceMock }));
 
 import { OrgActivity, projectOptionLabel } from '../apps/web/src/components/activity/org-activity';
+import { ActivityTimeline } from '../apps/web/src/components/activity/activity-timeline';
 import { InspectorSheet } from '../apps/web/src/components/activity/inspector';
 import { resetInspectorForTests } from '../apps/web/src/components/activity/use-inspector';
 import { ActivityTab } from '../apps/web/src/components/workspace/activity-tab';
@@ -522,6 +527,112 @@ describe('LiveActivityBar', () => {
     render(<LiveActivityBar />);
     fireEvent.click(screen.getByRole('button', { name: /View all activity/ }));
     expect(openActivity).toHaveBeenCalledWith(undefined);
+  });
+});
+
+describe('links to removed pages & Activity filters', () => {
+  const SERVICE = '00000000-0000-4000-8000-00000000c0de';
+  const removedBase: AuditLogEntry = {
+    id: '40',
+    organizationId: 'org-1',
+    applicationId: 'app-1',
+    applicationName: 'Alpha',
+    environmentId: 'env-1',
+    environmentName: 'default',
+    cloudTargetId: 'ct-1',
+    cloudTargetName: 'Alpha Prod',
+    cloudTargetProjectId: 'alpha-prod',
+    actor: 'admin@example.com',
+    action: 'managed_service_upsert',
+    outcome: 'succeeded',
+    details: { resourceType: 'service', managedResourceId: SERVICE, resourceName: 'web', origin: 'managed' },
+    occurredAt: '2026-12-03T10:00:00.000Z',
+  };
+  const gone: ActivityMissingTargetLists = {
+    projects: { 'ct-gone': 'disconnected' }, environments: [], deployments: [], operations: [],
+    resources: [`service:managed:${SERVICE}`, `*:managed:${SERVICE}`],
+  };
+  const removedEvent = (entry: AuditLogEntry): ActivityEvent =>
+    activityEventFromEntries([entry], { missing: activityMissingTargets(gone) });
+  const minimalFilterOptions: AuditLogFilterOptions = {
+    actions: ['managed_service_upsert'], outcomes: ['succeeded'], applications: [], environments: [], cloudTargets: [],
+  };
+
+  it('shows a removed resource as plain text on an org row and in the inspector', async () => {
+    const removed = removedEvent(removedBase);
+    expect(removed).toMatchObject({ resourceHref: null, resourceRemoved: true });
+    const initialPage: ActivityPage = { events: [removed], nextCursor: null };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(String(url).includes('/api/audit-log/') ? removedBase : initialPage)));
+    render(<OrgActivity filterOptions={minimalFilterOptions} initialPage={initialPage} />);
+
+    const row = document.querySelector(`[data-event-id="${removed.id}"]`) as HTMLElement;
+    expect(within(row).getByText('web (removed)')).toBeTruthy();
+    expect(within(row).queryByRole('link', { name: /Open/ })).toBeNull();
+    expect(within(row).getByRole('link', { name: 'alpha-prod / default' }).getAttribute('href')).toBe('/projects/ct-1/environments/env-1');
+
+    await act(async () => { fireEvent.click(within(row).getByRole('button')); });
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('web (removed)')).toBeTruthy();
+    expect(within(dialog).getByText('Resource: web (removed)')).toBeTruthy();
+    for (const link of within(dialog).queryAllByRole('link')) {
+      expect(link.getAttribute('href')).not.toContain(SERVICE);
+    }
+  });
+
+  it('shows a disconnected project with nothing left as text, with no <a>', () => {
+    const lonely = removedEvent({
+      ...removedBase, id: '41', environmentId: null, environmentName: null, cloudTargetId: 'ct-gone', cloudTargetProjectId: 'gone-project',
+      action: 'gcp_api_enable', details: { serviceName: 'run.googleapis.com' },
+    });
+    expect(lonely).toMatchObject({ href: null, hrefRemoved: 'disconnected', resourceHref: null });
+    render(<OrgActivity filterOptions={minimalFilterOptions} initialPage={{ events: [lonely], nextCursor: null }} />);
+    const row = document.querySelector(`[data-event-id="${lonely.id}"]`) as HTMLElement;
+    expect(within(row).getByText('gone-project (disconnected)')).toBeTruthy();
+    expect(row.querySelector('a')).toBeNull();
+  });
+
+  it('renders no <a> for a removed resource in the timeline the environment Activity tab uses', () => {
+    const removed = removedEvent(removedBase);
+    render(
+      <ActivityTimeline
+        scope="project" events={[removed]} category="all" onCategoryChange={() => {}}
+        raw={false} onRawChange={() => {}} onSelect={() => {}}
+      />,
+    );
+    const row = document.querySelector(`[data-event-id="${removed.id}"]`) as HTMLElement;
+    expect(row.querySelector('a')).toBeNull();
+    expect(within(row).getByText('web (removed)')).toBeTruthy();
+  });
+
+  it('marks removed resources in the Operation and Deployment inspector views', () => {
+    const op = operationView({
+      id: 'op-1', organizationId: 'org-1', operationType: 'db_restore', ownership: 'managed', resourceId: 'db-1',
+      resourceName: 'orders-db', cloudTargetId: 'ct-1', applicationId: 'app-1', environmentId: 'env-1', targetEnvironmentName: 'prod',
+      status: 'succeeded', previewSummary: null, parameters: {}, logs: [], exitCode: 0, result: null, errorMessage: null,
+      confirmedAt: null, createdAt: '2026-12-03T10:00:00.000Z', completedAt: null,
+    } as never, { removedTargets: ['resource:database:managed:db-1'] });
+    expect(op.links[0]).toEqual({ label: 'orders-db', href: '', removed: 'removed' });
+
+    const dep = deploymentView({
+      id: 'dep-1', environmentId: 'env-1', managedResourceId: SERVICE, status: 'succeeded', commitSha: 'fe0822bcafe',
+    } as never, { resource: { name: 'web', kind: 'service' }, removedTargets: [`resource:*:managed:${SERVICE}`] });
+    expect(dep.links[0]).toEqual({ label: 'web', href: '', removed: 'removed' });
+  });
+
+  it('lists a request and its result as one Action option and has one intro (N16, N17)', () => {
+    const options: AuditLogFilterOptions = {
+      ...minimalFilterOptions,
+      actions: ['discovery_requested', 'discovered', 'cloud_audit_requested', 'cloud_audit_completed', 'gcp_api_disable', 'gcp_api_disable_requested'],
+    };
+    render(<OrgActivity filterOptions={options} initialPage={{ events: [], nextCursor: null }} />);
+    const select = screen.getByLabelText('Action') as HTMLSelectElement;
+    const labels = [...select.options].map(option => option.textContent);
+    expect(labels.filter(label => label === 'Sync project')).toHaveLength(1);
+    expect(labels).not.toContain('Request project sync');
+    expect(labels).not.toContain('Request cost scan');
+    expect(labels).not.toContain('GCP API disable requested');
+    expect(labels).toEqual(expect.arrayContaining(['Run cost scan', 'Disable API']));
+    expect(screen.queryByText(/across every project/)).toBeNull();
   });
 });
 

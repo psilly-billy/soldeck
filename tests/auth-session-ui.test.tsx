@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountMenu, AppShell, activeNavHref } from '../apps/web/src/components/app-shell';
+import { AccountSettings } from '../apps/web/src/app/settings/account-settings';
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/',
@@ -147,5 +148,29 @@ describe('activeNavHref', () => {
     expect(activeNavHref('/external-resources')).toBe('/external-resources');
     expect(activeNavHref('/settings/x')).toBe('/settings');
     expect(activeNavHref('/')).toBe('/');
+  });
+});
+
+describe('Settings: Google account', () => {
+  it('shows the account, where the sign-in is kept, and the account actions; no roles', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+    render(
+      <AccountSettings
+        account="ada@example.com"
+        signedInAt={new Date(Date.now() - 60_000).toISOString()}
+        credentialsPath="C:\\Users\\ada\\AppData\\Roaming\\gcloud\\application_default_credentials.json"
+        credentialsSource="gcloud_file"
+      />,
+    );
+    expect(screen.getByText('ada@example.com')).toBeTruthy();
+    expect(screen.getByText(/Soldeck stores no passwords or tokens\. It uses the Google sign-in kept by gcloud on this computer/)).toBeTruthy();
+    expect(screen.getByText(/application_default_credentials\.json/)).toBeTruthy();
+    const actions = screen.getByTestId('account-actions');
+    expect(within(actions).getByRole('button', { name: 'Sign out' })).toBeTruthy();
+    expect(within(actions).getByText(/Background work pauses until you sign in\s+again\. Jobs that are already running finish\./)).toBeTruthy();
+    expect(within(actions).getByRole('button', { name: 'Switch account' })).toBeTruthy();
+    expect(within(actions).getByRole('button', { name: 'Sign out and revoke Google access on this computer…' })).toBeTruthy();
+    expect(screen.queryByText(/admin|operator|viewer|role/i)).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

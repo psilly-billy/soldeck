@@ -5,11 +5,13 @@
  * Scope round: unassigned External Resources (A5) and client tab titles (A6), against the real
  * WorkspaceProvider with only `fetch` stubbed.
  */
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CloudTarget, Environment, ExternalResource, ManagedResource } from '../packages/core/src';
 import { useDetailResource } from '../apps/web/src/components/resource-detail/resource-workspace';
 import { MapTab } from '../apps/web/src/components/workspace/map-tab';
+import type { WorkspaceResource } from '../apps/web/src/components/workspace/model';
+import { resourceDisplayStatus } from '../apps/web/src/components/workspace/resource-status';
 import { ResourcesTab } from '../apps/web/src/components/workspace/resources-tab';
 import { WorkspaceKpis } from '../apps/web/src/components/workspace/workspace-kpis';
 import { WorkspaceProvider, useWorkspace, type WorkspaceTab } from '../apps/web/src/components/workspace/workspace-context';
@@ -61,9 +63,12 @@ const EXTERNAL = [
   external('loose-bucket', 'bucket', { labels: { 'soldeck-env': 'some-other-env' } }), // another environment's label
 ];
 
-function stubFetch(resources: ExternalResource[] = EXTERNAL) {
-  vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
+function stubFetch(resources: ExternalResource[] = EXTERNAL, extra?: (url: string, init?: RequestInit) => Response | undefined) {
+  const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
+    const custom = extra?.(url, init);
+    if (custom) return custom;
+    if (init?.method === 'DELETE') return Response.json({ deleted: false });
     if (url.startsWith('/api/external-resources')) {
       return Response.json({
         resources,
@@ -71,7 +76,6 @@ function stubFetch(resources: ExternalResource[] = EXTERNAL) {
         cloudTargets: [{ ...target, lastDiscoveredAt: '2026-12-02T09:00:00.000Z' }],
       });
     }
-    if (url === '/api/auth/session') return Response.json({ actor: { role: 'admin' } });
     if (url.startsWith('/api/audit-log')) return Response.json({ entries: [], nextCursor: null });
     if (url.startsWith('/api/operations')) return Response.json({ operations: [] });
     if (url.endsWith('/services')) return Response.json([managedWeb]);
@@ -79,7 +83,9 @@ function stubFetch(resources: ExternalResource[] = EXTERNAL) {
     if (url.endsWith('/ownership-changes')) return Response.json({ changes: [] });
     if (url.endsWith('/deployments')) return Response.json({ deployments: [], nextCursor: null, sources: [], protectionNames: {} });
     return Response.json({});
-  }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
 }
 
 function TabSwitcher({ tabs }: { tabs: WorkspaceTab[] }) {
@@ -275,5 +281,122 @@ describe('A6: document.title follows client-side tab switches with the server fo
     fireEvent.click(screen.getByRole('button', { name: 'Go resources' }));
     await settle();
     expect(document.title).toBe('orders · staging · example-project — Soldeck');
+  });
+});
+
+describe('WorkspaceProvider standalone vs workspace navigation', () => {
+  const secret: WorkspaceResource = {
+    key: 'managed:sec-1', id: 'sec-1', origin: 'managed', kind: 'secret', name: 'api-key', region: '', status: 'healthy',
+    tone: 'success', statusLabel: 'Live', consoleUrl: null, updatedAt: '2026-11-27T00:00:00.000Z', provisioned: true, busy: false, lastError: null,
+  };
+
+  function StandaloneProbe() {
+    const { tab, setTab, openActivity, activityFocus, removeResource } = useWorkspace();
+    return (
+      <div>
+        <span data-testid="tab">{tab}</span>
+        <span data-testid="focus">{activityFocus?.itemId ?? ''}</span>
+        <button type="button" onClick={() => setTab('deployments')}>Deployments</button>
+        <button type="button" onClick={() => openActivity({ itemId: 'operation:op-1' })}>Focus</button>
+        <button type="button" onClick={() => void removeResource(secret)}>Remove</button>
+      </div>
+    );
+  }
+
+  it('standalone: tab changes and openActivity leave the page URL alone; removal reports back', async () => {
+    window.history.replaceState(null, '', '/secrets/managed/sec-1?tab=versions');
+    const onResourceRemoved = vi.fn();
+    render(
+      <WorkspaceProvider
+        target={target}
+        environment={environment}
+        initialExternalResources={[]}
+        initialAuditEntries={[]}
+        standalone
+        onResourceRemoved={onResourceRemoved}
+      >
+        <StandaloneProbe />
+      </WorkspaceProvider>,
+    );
+    await act(async () => {});
+    expect(window.location.search).toBe('?tab=versions');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Deployments' }));
+    expect(window.location.search).toBe('?tab=versions');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Focus' }));
+    expect(screen.getByTestId('focus').textContent).toBe('operation:op-1');
+    expect(screen.getByTestId('tab').textContent).toBe('deployments');
+    expect(window.location.search).toBe('?tab=versions');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(onResourceRemoved).toHaveBeenCalledWith(secret));
+  });
+
+  it('workspace (default): tabs still mirror to ?tab= and openActivity switches to Activity', async () => {
+    window.history.replaceState(null, '', `/projects/${target.id}/environments/${environment.id}`);
+    render(
+      <WorkspaceProvider target={target} environment={environment} initialExternalResources={[]} initialAuditEntries={[]}>
+        <StandaloneProbe />
+      </WorkspaceProvider>,
+    );
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Deployments' }));
+    expect(window.location.search).toBe('?tab=deployments');
+    fireEvent.click(screen.getByRole('button', { name: 'Focus' }));
+    expect(screen.getByTestId('tab').textContent).toBe('activity');
+    expect(window.location.search).toBe('?tab=activity');
+    expect(screen.getByTestId('focus').textContent).toBe('operation:op-1');
+  });
+});
+
+describe('live Cloud SQL state polling', () => {
+  const legacyDb = {
+    ...external('legacy-db', 'database'),
+    status: 'RUNNABLE',
+  } as unknown as ExternalResource;
+  const DETAILS_URL = `/api/cloud-targets/${target.id}/database-states?ids=legacy-db`;
+
+  function DatabaseStatus() {
+    const { allResources, operations, liveDatabaseStates } = useWorkspace();
+    const db = (allResources ?? []).find(resource => resource.id === 'legacy-db');
+    return <output aria-label="legacy-db status">{db ? resourceDisplayStatus(db, operations, liveDatabaseStates).label : 'missing'}</output>;
+  }
+
+  function stubLiveDbFetch() {
+    return stubFetch([legacyDb], url => (url === DETAILS_URL
+      ? Response.json({ states: { 'legacy-db': { state: 'RUNNABLE', activationPolicy: 'NEVER', diskSizeGb: 10 } } })
+      : undefined));
+  }
+
+  it.each<[WorkspaceTab, 'environment' | 'project']>([
+    ['overview', 'environment'],
+    ['map', 'project'],
+    ['billing', 'project'],
+  ])('is polled on %s so the database status is current', async (tab, scope) => {
+    const fetchMock = stubLiveDbFetch();
+    render(
+      <WorkspaceProvider
+        scope={scope} contextEnvParam={scope === 'project' ? environment.id : undefined}
+        target={target} environment={environment} initialExternalResources={[legacyDb]} initialAuditEntries={[]} initialTab={tab}
+      >
+        <DatabaseStatus />
+      </WorkspaceProvider>,
+    );
+    await settle();
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url) === DETAILS_URL)).toBe(true));
+    await vi.waitFor(() => expect(screen.getByLabelText('legacy-db status').textContent).toBe('Stopped'));
+  });
+
+  it('is not polled on tabs that show no database status', async () => {
+    const fetchMock = stubLiveDbFetch();
+    render(
+      <WorkspaceProvider target={target} environment={environment} initialExternalResources={[legacyDb]} initialAuditEntries={[]} initialTab="activity">
+        <DatabaseStatus />
+      </WorkspaceProvider>,
+    );
+    await settle();
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === DETAILS_URL)).toBe(false);
+    expect(screen.getByLabelText('legacy-db status').textContent).toBe('Healthy');
   });
 });

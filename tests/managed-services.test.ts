@@ -14,7 +14,6 @@ import { reconcileDatabaseAdminMutations } from '../packages/db/src/database-adm
 import { applications } from '../packages/db/src/applications';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { ensureStructuralQueue, managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
-import { migrateManagedResources } from '../packages/db/src/migrations/004-managed-services-and-plans';
 import { createHarness } from './harness';
 
 const serviceSpec = {
@@ -162,8 +161,6 @@ describe('Managed Service provisioning', () => {
 
   beforeAll(async () => {
     harness = await createHarness();
-    await migrateManagedResources(harness.pool);
-    await migrateManagedResources(harness.pool);
     await ensureStructuralQueue(harness.boss);
     await runStructuralWorker(harness.pool, harness.boss, tofu);
     const target = await harness.targets.register({

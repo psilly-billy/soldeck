@@ -197,4 +197,23 @@ describe('ApisTab & ApiMutationDialog', () => {
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Disable API' })); });
     expect(await within(dialog).findByText("Your Google account doesn't have serviceusage.services.disable in Project.")).toBeTruthy();
   });
+
+  it('filters enabled APIs by name or service identifier', async () => {
+    stubFetch({
+      list: apisList({
+        services: [
+          { serviceName: 'run.googleapis.com', title: 'Cloud Run Admin API', state: 'ENABLED' },
+          { serviceName: 'serviceusage.googleapis.com', title: 'Service Usage API', state: 'ENABLED' },
+        ],
+      }),
+    });
+    renderTab();
+    expect(await screen.findByText('Cloud Run Admin API')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Filter enabled APIs'), { target: { value: 'serviceusage' } });
+    await waitFor(() => {
+      expect(screen.queryByText('Cloud Run Admin API')).toBeNull();
+      expect(screen.getByText('Service Usage API')).toBeTruthy();
+    });
+  });
 });

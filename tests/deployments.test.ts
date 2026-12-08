@@ -16,7 +16,6 @@ import { applications } from '../packages/db/src/applications';
 import { recordInstallConflict } from '../packages/db/src/install-identity';
 import { DEPLOYMENT_QUEUE, deployments, dispatchGitHubAppWebhook, runDeploymentWorker } from '../packages/db/src/deployments';
 import { DEFAULT_ORGANIZATION_ID, migrate } from '../packages/db/src/index';
-import { migrateDeployments } from '../packages/db/src/migrations/006-deployments';
 import { createHarness } from './harness';
 
 const source = { sourceType: 'git_cloud_build', repo: 'Example/Checkout', branch: 'release/main', buildStrategy: 'buildpacks' };
@@ -125,8 +124,6 @@ describe('Git-connected Deployments', () => {
 
   beforeAll(async () => {
     harness = await createHarness();
-    await migrateDeployments(harness.pool);
-    await migrateDeployments(harness.pool);
     await runDeploymentWorker(harness.pool, harness.boss, execution);
     await runOperationsWorker(harness.pool, harness.boss, adapter);
     await harness.pool.query('INSERT INTO organizations (id, name) VALUES ($1, $2)', [otherOrg, 'Other']);

@@ -1,6 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Pool } from 'pg';
-import { createDatabase, LOCAL_DATABASE_URL } from '../packages/db/src/index';
+import { createDatabase, LOCAL_DATABASE_URL, migrate, startQueue } from '../packages/db/src/index';
 import { ADMIN_APPLICATION_NAME, TEST_DATABASE_PREFIX } from './database-guard';
 
 /**
@@ -10,6 +12,12 @@ import { ADMIN_APPLICATION_NAME, TEST_DATABASE_PREFIX } from './database-guard';
  * migrate it. Each test creates its own `soldeck_test_<unix seconds>_<hex>` database through an admin
  * connection, uses it, and drops it. `tests/database-guard.ts` (a Vitest setup file) refuses any
  * other connection, so this is enforced rather than a convention.
+ *
+ * Migrating an empty database takes a second or two, and hundreds of tests need one. So the global
+ * setup migrates ONE database per run of the suite (`soldeck_test_template_<hash of the schema code>`)
+ * and `createTestDatabase({ template })` copies it, which takes a tenth of the time. The template is
+ * rebuilt whenever anything under packages/db/src or the lockfile changes. Tests that check the
+ * migrations themselves (tests/schema-upgrade.test.ts) still migrate for real.
  */
 
 export { ADMIN_APPLICATION_NAME, TEST_DATABASE_PREFIX };
@@ -41,6 +49,18 @@ export function isTestDatabaseName(name: string): boolean {
   return NAME_PATTERN.test(name) || LEGACY_NAME_PATTERN.test(name);
 }
 
+const TEMPLATE_NAME_PATTERN = /^soldeck_test_template_[0-9a-f]{16}$/;
+
+/** True for the migrated template databases the global setup keeps between runs. */
+export function isTemplateDatabaseName(name: string): boolean {
+  return TEMPLATE_NAME_PATTERN.test(name);
+}
+
+function quoteTemplate(name: string): string {
+  if (!isTemplateDatabaseName(name)) throw new Error(`Refusing to copy "${name}": not a test template database.`);
+  return `"${name}"`;
+}
+
 function quoteIdentifier(name: string): string {
   if (!isTestDatabaseName(name)) throw new Error(`Refusing to touch "${name}": not a throw-away test database.`);
   return `"${name}"`;
@@ -62,13 +82,27 @@ export interface TestDatabase {
   drop(): Promise<void>;
 }
 
-/** Creates an empty throw-away database. The caller migrates it if needed and must call `drop()`. */
-export async function createTestDatabase(): Promise<TestDatabase> {
+/**
+ * Creates a throw-away database; the caller must call `drop()`. Without `template` it is empty and the
+ * caller migrates it if needed. With `template` (the name the global setup provides) it is a copy of
+ * the migrated template; `migrated` says whether the copy worked. When it did not (the template is
+ * gone, or something is connected to it), the database is empty and the caller migrates it.
+ */
+export async function createTestDatabase(options: { template?: string | null } = {}): Promise<TestDatabase & { migrated: boolean }> {
   const server = adminDatabaseUrl();
   const admin = createAdminConnection(server);
   const name = testDatabaseName();
+  let migrated = false;
   try {
-    await admin.query(`CREATE DATABASE ${quoteIdentifier(name)}`);
+    if (options.template) {
+      try {
+        await admin.query(`CREATE DATABASE ${quoteIdentifier(name)} TEMPLATE ${quoteTemplate(options.template)}`);
+        migrated = true;
+      } catch {
+        // Fall through to an empty database.
+      }
+    }
+    if (!migrated) await admin.query(`CREATE DATABASE ${quoteIdentifier(name)}`);
   } catch (error) {
     await admin.end();
     throw error;
@@ -79,6 +113,7 @@ export async function createTestDatabase(): Promise<TestDatabase> {
   return {
     name,
     url: url.href,
+    migrated,
     async drop() {
       if (dropped) return;
       dropped = true;
@@ -126,4 +161,76 @@ export async function sweepStaleTestDatabases(admin: Pool, now = Date.now(), max
     }
   }
   return dropped;
+}
+
+function sourceFiles(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? sourceFiles(full) : [full];
+  }).sort();
+}
+
+/** Name of the template for the schema code in this checkout: it changes when a migration or the queue setup does. */
+export function templateDatabaseName(root: string): string {
+  const hash = createHash('sha256');
+  for (const file of sourceFiles(path.join(root, 'packages', 'db', 'src'))) hash.update(fs.readFileSync(file));
+  hash.update(fs.readFileSync(path.join(root, 'pnpm-lock.yaml')));
+  return `soldeck_test_template_${hash.digest('hex').slice(0, 16)}`;
+}
+
+/**
+ * Makes sure the migrated template database for this checkout exists and returns its name, or null
+ * when another run is building it right now (the caller then migrates its own databases). The
+ * template holds the migrations plus the job queues. One that a killed run left half built is
+ * dropped and built again. Templates of other schema versions that nobody is connected to are
+ * dropped. A failing migration fails here, loudly.
+ */
+export async function ensureTemplateDatabase(admin: Pool, root: string): Promise<string | null> {
+  const template = templateDatabaseName(root);
+  const existing = await admin.query<{ datname: string; connections: number }>(
+    `SELECT d.datname, (SELECT count(*)::int FROM pg_stat_activity a WHERE a.datname = d.datname) AS connections
+       FROM pg_database d WHERE d.datname LIKE 'soldeck%test%template%'`,
+  );
+  for (const { datname, connections } of existing.rows) {
+    if (datname === template || !isTemplateDatabaseName(datname) || connections > 0) continue;
+    await admin.query(`DROP DATABASE IF EXISTS ${quoteTemplate(datname)}`).catch(() => {});
+  }
+  const url = new URL(adminDatabaseUrl().href);
+  url.pathname = '/' + template;
+  const current = existing.rows.find(row => row.datname === template);
+  if (current) {
+    if (current.connections > 0) return null;
+    if (await templateIsComplete(url.href)) return template;
+    await admin.query(`DROP DATABASE IF EXISTS ${quoteTemplate(template)}`);
+  }
+  try {
+    await admin.query(`CREATE DATABASE ${quoteTemplate(template)}`);
+  } catch (error) {
+    // Another run started building the same template in the meantime.
+    if ((error as { code?: string }).code === '42P04') return null;
+    throw error;
+  }
+  const pool = createDatabase(url.href, { max: 2 });
+  try {
+    await migrate(pool);
+    const boss = await startQueue(url.href, 2);
+    await boss.stop({ close: true });
+    await pool.query('CREATE TABLE soldeck_test_template_complete ()');
+  } finally {
+    await pool.end();
+  }
+  return template;
+}
+
+/** The last step of building a template leaves a marker table; a template without it was interrupted. */
+async function templateIsComplete(url: string): Promise<boolean> {
+  const pool = createDatabase(url, { max: 1 });
+  try {
+    const { rows } = await pool.query<{ found: string | null }>(`SELECT to_regclass('public.soldeck_test_template_complete')::text AS found`);
+    return rows[0]?.found != null;
+  } catch {
+    return false;
+  } finally {
+    await pool.end();
+  }
 }

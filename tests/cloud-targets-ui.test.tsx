@@ -246,6 +246,7 @@ describe('AccountProjects (choose your projects)', () => {
   });
 
   it('fills in progressively while the check runs', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     let polls = 0;
     const running = discovery({
       projects: discovery().projects.map(project => ({ ...project, access: null })),
@@ -256,7 +257,8 @@ describe('AccountProjects (choose your projects)', () => {
     renderWithRouter(<AccountProjects />);
     expect(await screen.findByText('Checking what your account can do: 0 of 4')).toBeTruthy();
     expect(screen.getAllByText('Checking…').length).toBe(4);
-    await waitFor(() => expect(screen.getByTestId('access-summary').textContent).toContain('full control in 1'), { timeout: 4000 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    await waitFor(() => expect(screen.getByTestId('access-summary').textContent).toContain('full control in 1'));
     expect(screen.queryByText(/Checking what your account can do/)).toBeNull();
   });
 

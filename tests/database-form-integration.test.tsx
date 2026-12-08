@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { CloudTarget, Environment, ManagedResource } from '../packages/core/src/index';
+import type { ManagedResource } from '../packages/core/src/index';
 import type { WorkspaceValue } from '../apps/web/src/components/workspace/workspace-context';
 import type { WorkspaceResource } from '../apps/web/src/components/workspace/model';
+import { makeWorkspace as baseWorkspace } from './detail-workspace-fixtures';
 
 const workspaceState: { current: WorkspaceValue } = {
   current: null as unknown as WorkspaceValue,
@@ -16,93 +17,27 @@ vi.mock('../apps/web/src/components/workspace/workspace-context', () => ({
 import { ResourceFormSheet } from '../apps/web/src/components/workspace/resource-form-sheet';
 
 function makeWorkspace(overrides: Partial<WorkspaceValue> = {}): WorkspaceValue {
-  const target: CloudTarget = {
-    id: 'target-1',
-    organizationId: 'org-1',
-    projectId: 'soldeck-test-proj',
-    displayName: 'Test Project',
-    defaultRegion: 'us-central1',
-    status: 'healthy',
-    diagnostics: [],
-  };
-  const environment: Environment = {
-    id: 'env-1',
-    organizationId: 'org-1',
-    applicationId: 'app-1',
-    cloudTargetId: 'target-1',
-    name: 'prod',
-    protectionTier: 'standard',
-  };
-  return {
-    target,
-    environment,
-    protectedEnvironment: false,
-    ready: true,
-    loadError: '',
-    resources: [],
-    managed: [],
-    external: [],
-    architecture: null,
-    inventoryReady: true,
-    inventoryError: '',
-    refreshInventory: vi.fn(),
-    lastSyncedAt: null,
-    changes: [],
-    ownershipChanges: [],
-    adopting: null,
-    openAdopt: vi.fn(),
-    releasing: null,
-    openRelease: vi.fn(),
-    deployments: [],
-    deploymentSources: [],
-    teardowns: [],
-    operations: [],
-    audits: [],
-    auditEntries: [],
-    liveItems: [],
-    activeItems: [],
-    locked: false,
-    lockReason: null,
-    syncing: false,
-    auditing: false,
-    refresh: vi.fn(async () => {}),
-    sync: vi.fn(async () => {}),
-    runAudit: vi.fn(async () => {}),
-    saveResource: vi.fn(async () => {}),
-    removeResource: vi.fn(async () => {}),
-    afterResourceRemoved: vi.fn(),
-    runOperation: vi.fn(async () => {
-      throw new Error('not used');
-    }),
-    confirmLiveItem: vi.fn(async () => {}),
-    requestTeardown: vi.fn(async () => {}),
-    resourceName: () => undefined,
-    toasts: [],
-    notify: vi.fn(),
-    dismissToast: vi.fn(),
-    tab: 'resources',
-    setTab: vi.fn(),
-    resourceKind: 'all',
-    setResourceKind: vi.fn(),
-    mapView: 'diagram',
-    setMapView: vi.fn(),
-    settingsFocus: null,
-    openResources: vi.fn(),
-    openMap: vi.fn(),
-    openSettings: vi.fn(),
+  return baseWorkspace({
+    target: {
+      id: 'target-1',
+      organizationId: 'org-1',
+      projectId: 'soldeck-test-proj',
+      displayName: 'Test Project',
+      defaultRegion: 'us-central1',
+      status: 'healthy',
+      diagnostics: [],
+    },
+    environment: {
+      id: 'env-1',
+      organizationId: 'org-1',
+      applicationId: 'app-1',
+      cloudTargetId: 'target-1',
+      name: 'prod',
+      protectionTier: 'standard',
+    },
     form: { kind: 'database' },
-    openForm: vi.fn(),
-    closeForm: vi.fn(),
-    rotating: null,
-    rotate: vi.fn(),
-    removing: null,
-    askRemove: vi.fn(),
-    activityFocus: null,
-    openActivity: vi.fn(),
-    liveDatabaseStates: {},
-    reportDatabaseState: vi.fn(),
     ...overrides,
-  };
+  });
 }
 
 beforeEach(() => {

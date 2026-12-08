@@ -36,47 +36,47 @@ function request(path: string, method: string, body?: string, contentType = 'app
   });
 }
 
-type Route = [method: string, path: string, access: 'read' | 'mutate' | 'admin',
+type Route = [method: string, path: string,
   run: (req: Request, factory: () => Promise<never>) => Promise<Response>, body?: object];
 const database = '/api/databases/' + id;
 const environment = '/api/environments/' + id;
 const operation = '/api/operations/' + id;
 const confirmation = { confirmationText: 'prod' };
 const routes: Route[] = [
-  ['GET', database + '/details', 'read', (req, get) => databaseAdminHandler(id, 'details', req, get)],
-  ['GET', database + '/replicas', 'read', (req, get) => databaseAdminHandler(id, 'replicas', req, get)],
-  ['GET', database + '/logical-databases', 'read', (req, get) => databaseAdminHandler(id, 'logical-databases', req, get)],
-  ['POST', database + '/logical-databases', 'mutate', (req, get) => databaseAdminHandler(id, 'logical-databases', req, get), { name: 'db' }],
-  ['DELETE', database + '/logical-databases', 'mutate', (req, get) => databaseAdminHandler(id, 'logical-databases', req, get), { name: 'db' }],
-  ['GET', database + '/users', 'read', (req, get) => databaseAdminHandler(id, 'users', req, get)],
-  ['POST', database + '/users', 'mutate', (req, get) => databaseAdminHandler(id, 'users', req, get), { name: 'usr', password: secret }],
-  ['PATCH', database + '/users', 'mutate', (req, get) => databaseAdminHandler(id, 'users', req, get), { name: 'usr', password: secret }],
-  ['DELETE', database + '/users', 'mutate', (req, get) => databaseAdminHandler(id, 'users', req, get), { name: 'usr' }],
-  ['GET', database + '/backups', 'read', (req, get) => listDatabaseBackupsHandler(id, req, get)],
-  ['POST', database + '/backups', 'mutate', (req, get) => triggerDatabaseBackupHandler(id, req, get), {}],
-  ['GET', database + '/mutations', 'read', (req, get) => listDatabaseMutationsHandler(id, req, get)],
-  ['GET', database + '/mutations/' + otherId, 'read', (req, get) => getDatabaseMutationHandler(id, otherId, req, get)],
-  ['POST', database + '/mutations/' + otherId + '/reconcile', 'admin', (req, get) => reconcileDatabaseMutationHandler(id, otherId, req, get)],
-  ['GET', environment + '/databases', 'read', (req, get) => managedExtrasRoute('database', get).GET(req, contexts)],
-  ['POST', environment + '/databases', 'mutate', (req, get) => managedExtrasRoute('database', get).POST(req, contexts), {}],
-  ['DELETE', environment + '/databases', 'mutate', (req, get) => managedExtrasRoute('database', get).DELETE(req, contexts)],
-  ['GET', environment + '/changes', 'read', (req, get) => listStructuralChanges(id, get, req)],
-  ['POST', '/api/changes/' + id + '/confirm', 'mutate', (req, get) => confirmStructuralChange(id, req, get), confirmation],
-  ['GET', environment + '/teardown', 'read', (req, get) => listEnvironmentTeardowns(id, get, req)],
-  ['POST', environment + '/teardown', 'mutate', (req, get) => requestEnvironmentTeardown(id, get, req)],
-  ['POST', '/api/teardowns/' + id + '/confirm', 'mutate', (req, get) => confirmEnvironmentTeardown(id, req, get), confirmation],
-  ['GET', '/api/operations', 'read', (req, get) => listOperationsHandler(req, get)],
-  ['POST', '/api/operations', 'mutate', (req, get) => createOperationHandler(req, get), { operationType: 'db_stop', resourceId: id, ownership: 'managed' }],
-  ['GET', operation, 'read', (req, get) => getOperationHandler(id, get, req)],
-  ['POST', operation + '/confirm', 'mutate', (req, get) => confirmOperationHandler(id, req, get), confirmation],
-  ['GET', '/api/external-resources', 'read', (req, get) => listExternalResources(req, get)],
-  ['POST', '/api/cloud-targets/' + id + '/discover', 'mutate', (req, get) => triggerDiscovery(id, req, get)],
-  ['GET', '/api/external-resources/' + id + '/observe', 'read', (req, get) => observeExternalResource(id, get, {
+  ['GET', database + '/details', (req, get) => databaseAdminHandler(id, 'details', req, get)],
+  ['GET', database + '/replicas', (req, get) => databaseAdminHandler(id, 'replicas', req, get)],
+  ['GET', database + '/logical-databases', (req, get) => databaseAdminHandler(id, 'logical-databases', req, get)],
+  ['POST', database + '/logical-databases', (req, get) => databaseAdminHandler(id, 'logical-databases', req, get), { name: 'db' }],
+  ['DELETE', database + '/logical-databases', (req, get) => databaseAdminHandler(id, 'logical-databases', req, get), { name: 'db' }],
+  ['GET', database + '/users', (req, get) => databaseAdminHandler(id, 'users', req, get)],
+  ['POST', database + '/users', (req, get) => databaseAdminHandler(id, 'users', req, get), { name: 'usr', password: secret }],
+  ['PATCH', database + '/users', (req, get) => databaseAdminHandler(id, 'users', req, get), { name: 'usr', password: secret }],
+  ['DELETE', database + '/users', (req, get) => databaseAdminHandler(id, 'users', req, get), { name: 'usr' }],
+  ['GET', database + '/backups', (req, get) => listDatabaseBackupsHandler(id, req, get)],
+  ['POST', database + '/backups', (req, get) => triggerDatabaseBackupHandler(id, req, get), {}],
+  ['GET', database + '/mutations', (req, get) => listDatabaseMutationsHandler(id, req, get)],
+  ['GET', database + '/mutations/' + otherId, (req, get) => getDatabaseMutationHandler(id, otherId, req, get)],
+  ['POST', database + '/mutations/' + otherId + '/reconcile', (req, get) => reconcileDatabaseMutationHandler(id, otherId, req, get)],
+  ['GET', environment + '/databases', (req, get) => managedExtrasRoute('database', get).GET(req, contexts)],
+  ['POST', environment + '/databases', (req, get) => managedExtrasRoute('database', get).POST(req, contexts), {}],
+  ['DELETE', environment + '/databases', (req, get) => managedExtrasRoute('database', get).DELETE(req, contexts)],
+  ['GET', environment + '/changes', (req, get) => listStructuralChanges(id, get, req)],
+  ['POST', '/api/changes/' + id + '/confirm', (req, get) => confirmStructuralChange(id, req, get), confirmation],
+  ['GET', environment + '/teardown', (req, get) => listEnvironmentTeardowns(id, get, req)],
+  ['POST', environment + '/teardown', (req, get) => requestEnvironmentTeardown(id, get, req)],
+  ['POST', '/api/teardowns/' + id + '/confirm', (req, get) => confirmEnvironmentTeardown(id, req, get), confirmation],
+  ['GET', '/api/operations', (req, get) => listOperationsHandler(req, get)],
+  ['POST', '/api/operations', (req, get) => createOperationHandler(req, get), { operationType: 'db_stop', resourceId: id, ownership: 'managed' }],
+  ['GET', operation, (req, get) => getOperationHandler(id, get, req)],
+  ['POST', operation + '/confirm', (req, get) => confirmOperationHandler(id, req, get), confirmation],
+  ['GET', '/api/external-resources', (req, get) => listExternalResources(req, get)],
+  ['POST', '/api/cloud-targets/' + id + '/discover', (req, get) => triggerDiscovery(id, req, get)],
+  ['GET', '/api/external-resources/' + id + '/observe', (req, get) => observeExternalResource(id, get, {
     observeExternalResource: vi.fn(),
   } as unknown as ExternalResourceDiscoveryPort, req)],
 ];
 
-test.each(routes)('%s %s refuses a signed-out caller and emits no-store', async (method, path, _access, run, body) => {
+test.each(routes)('%s %s refuses a signed-out caller and emits no-store', async (method, path, run, body) => {
   for (const signedIn of [false, true]) {
     if (!signedIn) setGoogleSessionDependencies({ store: createMemoryGoogleSessionStore(null), accounts: new FakeAccountAccessAdapter() });
     const get = vi.fn(async (): Promise<never> => { throw new Error(secret); });

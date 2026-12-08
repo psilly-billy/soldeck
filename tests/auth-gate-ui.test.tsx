@@ -7,6 +7,7 @@ import { AuthGate } from '../apps/web/src/components/auth-gate';
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -105,6 +106,7 @@ function stubLocal(options: { gcloudAccount: string | null; start?: () => unknow
 
 describe('AuthGate: Sign in with Google from the page', () => {
   it('signs in through the browser: progress, the link, then done', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const reload = vi.fn();
     vi.stubGlobal('location', { ...window.location, reload });
     const link = 'https://accounts.google.com/o/oauth2/auth?client_id=x';
@@ -119,13 +121,16 @@ describe('AuthGate: Sign in with Google from the page', () => {
     expect(screen.getByText('Soldeck uses your own Google login and nothing more. It can do exactly what your account can do in Google Cloud.')).toBeTruthy();
     await act(async () => { fireEvent.click(button); });
     expect(await screen.findByText('Starting Google sign-in…')).toBeTruthy();
-    expect(await screen.findByText('Waiting for you to finish signing in in your browser…', {}, { timeout: 3000 })).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+    expect(await screen.findByText('Waiting for you to finish signing in in your browser…')).toBeTruthy();
     expect(screen.getByRole('link', { name: /open Google's sign-in page/ }).getAttribute('href')).toBe(link);
-    await waitFor(() => expect(reload).toHaveBeenCalled(), { timeout: 3000 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+    await waitFor(() => expect(reload).toHaveBeenCalled());
     expect(calls.find(call => call.url === '/api/auth/google/start')).toMatchObject({ method: 'POST', body: {} });
   });
 
   it('after signing in, offers the gcloud command sign-in without forcing it', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const reload = vi.fn();
     vi.stubGlobal('location', { ...window.location, reload });
     let starts = 0;
@@ -137,7 +142,8 @@ describe('AuthGate: Sign in with Google from the page', () => {
     render(<AuthGate status="unauthenticated" message="Sign in." />);
     const target1 = await screen.findByRole('button', { name: 'Sign in with Google' });
     await act(async () => { fireEvent.click(target1); });
-    const done = await screen.findByTestId('sign-in-done', {}, { timeout: 3000 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+    const done = await screen.findByTestId('sign-in-done');
     fireEvent.click(within(done).getByRole('button', { name: 'Hidden email address. Press Enter to show.' }));
     expect(done.textContent).toContain('Signed in as ada@example.com');
     expect(done.textContent).toContain('Only needed if you also use the gcloud command yourself.');

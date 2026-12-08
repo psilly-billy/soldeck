@@ -1,5 +1,4 @@
-// @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { resolvePageAuthMock, getCloudTargetsMock } = vi.hoisted(() => ({
@@ -31,7 +30,6 @@ const params = <T,>(value: T) => Promise.resolve(value);
 const redirectTo = (url: string) => ({ digest: `NEXT_REDIRECT;replace;${url};307;` });
 
 beforeEach(() => {
-  cleanup();
   vi.clearAllMocks();
   resolvePageAuthMock.mockResolvedValue({
     status: 'authenticated',
@@ -45,8 +43,9 @@ beforeEach(() => {
 describe('/external-resources redirect', () => {
   it('shows AuthGate instead of redirecting when unauthenticated', async () => {
     resolvePageAuthMock.mockResolvedValue({ status: 'unauthenticated', message: 'Sign in required' });
-    render(await ExternalResourcesPage({ searchParams: params({ cloudTargetId: targetA.id }) }));
-    expect(screen.getByTestId('auth-gate').textContent).toBe('unauthenticated:Sign in required');
+    const html = renderToStaticMarkup(await ExternalResourcesPage({ searchParams: params({ cloudTargetId: targetA.id }) }));
+    expect(html).toContain('data-testid="auth-gate"');
+    expect(html).toContain('unauthenticated:Sign in required');
     expect(getCloudTargetsMock).not.toHaveBeenCalled();
   });
 

@@ -11,7 +11,6 @@ import type { DatabaseAdminPort } from '../packages/core/src/database-admin';
 import { cloudAuditsAndTeardown } from '../packages/db/src/audit-teardown';
 import { databaseAdministration } from '../packages/db/src/database-admin';
 import { applications, DEFAULT_ORGANIZATION_ID as org, managedExtras } from '../packages/db/src/index';
-import { migrateDatabaseReplicaOperations } from '../packages/db/src/migrations/014-database-replica-operations';
 import { DAY2_OPERATION_QUEUE, day2Operations, runOperationsWorker } from '../packages/db/src/operations';
 import { createHarness } from './harness';
 
@@ -111,8 +110,6 @@ test('reserves planned and applied replica names across environments and active 
 
 test('blocks discovered managed replicas and confirms external promotion tied to a protected primary', async () => {
   const f = await fixture('replica-promotion');
-  await migrateDatabaseReplicaOperations(harness.pool);
-  await migrateDatabaseReplicaOperations(harness.pool);
   const managedReplica = await f.addExternal('managed-reader');
   const externalReplica = await f.addExternal('external-reader');
   await harness.pool.query(`

@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { DatabaseMetricsResponse } from '../packages/core/src/database-metrics';
+import type { DatabaseMetricSeries, DatabaseMetricsResponse } from '../packages/core/src/database-metrics';
 import type { WorkspaceValue } from '../apps/web/src/components/workspace/workspace-context';
 import {
   ENV_ID, PROJECT, confirmationItem, makeDbResource, makeJobResource, makeWorkspace, stubBrowserApis,
@@ -26,7 +26,10 @@ vi.mock('../apps/web/node_modules/next/navigation.js', () => ({
 import { DatabaseDetailView, resolveDatabaseTab } from '../apps/web/src/components/databases/database-detail';
 import { resetProjectAccessCache } from '../apps/web/src/components/project-access';
 import { ALL_CHECKED_PERMISSIONS, summarizeProjectAccess } from '../packages/core/src/gcp-permissions';
-import { DATABASE_TABS } from '../apps/web/src/components/workspace/database-manage-model';
+import {
+  DATABASE_METRIC_THRESHOLDS, DATABASE_TABS, databaseMetricLevel,
+} from '../apps/web/src/components/workspace/database-manage-model';
+import { DatabaseMetricsPanel } from '../apps/web/src/components/workspace/database-metrics-panel';
 import type { WorkspaceResource } from '../apps/web/src/components/workspace/model';
 
 const OTHER_ENV = '44444444-4444-4444-8444-444444444444';
@@ -944,5 +947,53 @@ describe('Database roles and Settings', () => {
     expect((screen.getByRole('button', { name: /Delete database/ }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByRole('button', { name: 'Back up orders-primary' }).getAttribute('aria-disabled')).not.toBe('true');
     expect(screen.queryByText(/Your Google account doesn't have/)).toBeNull();
+  });
+});
+
+describe('databaseMetricLevel & metric tiles (L14)', () => {
+  const metricSeries = (key: DatabaseMetricSeries['key'], current: number | null, extra: Partial<DatabaseMetricSeries> = {}): DatabaseMetricSeries => ({
+    key, unit: key === 'connections' ? 'count' : key === 'replicationLag' ? 'seconds' : 'ratio', status: 'ok',
+    points: current === null ? [] : [{ timestamp: '2026-12-05T10:00:00.000Z', value: current }],
+    current, currentAt: '2026-12-05T10:00:00.000Z', min: current, avg: current, max: current, ...extra,
+  });
+
+  test('uses the named thresholds, inclusive at each limit', () => {
+    for (const key of ['cpu', 'memory', 'disk'] as const) {
+      const { warning, critical } = DATABASE_METRIC_THRESHOLDS[key];
+      expect(warning).toBeLessThan(critical);
+      expect(databaseMetricLevel(metricSeries(key, warning - 0.01)).level).toBe('normal');
+      expect(databaseMetricLevel(metricSeries(key, warning))).toMatchObject({ level: 'warning', tone: 'warning', label: 'High' });
+      expect(databaseMetricLevel(metricSeries(key, critical))).toMatchObject({ level: 'critical', tone: 'danger', label: 'Very high' });
+    }
+  });
+
+  test('gives disk its own advice', () => {
+    expect(databaseMetricLevel(metricSeries('disk', 0.97)).hint).toBe('97.0% in use. Add storage before the disk fills up.');
+    expect(databaseMetricLevel(metricSeries('cpu', 0.97)).hint).toBe('97.0% in use. Consider a larger instance size.');
+  });
+
+  test('never flags other metrics or missing data', () => {
+    expect(databaseMetricLevel(metricSeries('connections', 5000)).level).toBe('normal');
+    expect(databaseMetricLevel(metricSeries('replicationLag', 999)).level).toBe('normal');
+    expect(databaseMetricLevel(metricSeries('cpu', null)).level).toBe('normal');
+    expect(databaseMetricLevel(metricSeries('cpu', 0.99, { status: 'error' })).level).toBe('normal');
+  });
+
+  test('shows High and Very high on the tiles that need it', async () => {
+    const response: DatabaseMetricsResponse = {
+      databaseId: 'db-1', window: '1h', startTime: '2026-12-05T09:00:00.000Z', endTime: '2026-12-05T10:00:00.000Z',
+      alignmentPeriodSeconds: 60, fetchedAt: '2026-12-05T10:00:00.000Z',
+      series: [metricSeries('cpu', 0.4), metricSeries('memory', 0.9), metricSeries('disk', 0.93), metricSeries('connections', 12)],
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(response)));
+    render(<DatabaseMetricsPanel databaseId="db-1" />);
+    await waitFor(() => expect(document.querySelector('[data-metric="disk"]')).toBeTruthy());
+    const tile = (key: string) => document.querySelector(`[data-metric="${key}"]`) as HTMLElement;
+    expect(tile('cpu').dataset.metricLevel).toBe('normal');
+    expect(tile('memory').dataset.metricLevel).toBe('warning');
+    expect(tile('disk').dataset.metricLevel).toBe('critical');
+    expect(screen.getByText('High')).toBeTruthy();
+    expect(screen.getByText('Very high')).toBeTruthy();
+    expect(tile('cpu').textContent).not.toMatch(/High/);
   });
 });

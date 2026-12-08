@@ -23,16 +23,25 @@ afterEach(() => {
   vi.resetModules();
 });
 
-test('a running version-29 runtime upgrades its existing pool before serving new code', async () => {
-  vi.stubEnv('NODE_ENV', 'development');
-  const cached = { pool: { end: vi.fn() }, boss: {}, schemaVersion: 29 };
-  (globalThis as Record<string, unknown>).__soldeckDevelopmentRuntime = Promise.resolve(cached);
-  const { getRuntime } = await import('../apps/web/src/runtime');
-  await Promise.all([getRuntime(), getRuntime()]);
-  expect(mocks.migrate).toHaveBeenCalledExactlyOnceWith(cached.pool);
-  expect(cached.schemaVersion).toBe(44);
-  expect(mocks.createDatabase).not.toHaveBeenCalled();
-});
+test.each([['an older schema version', 29], ['no schema version (cached before the field existed)', undefined]])(
+  'a running development runtime with %s upgrades its existing pool once before serving new code', async (_label, schemaVersion) => {
+    vi.stubEnv('NODE_ENV', 'development');
+    const cached: { pool: { end: () => void }; boss: object; schemaVersion?: number } = { pool: { end: vi.fn() }, boss: {} };
+    if (schemaVersion !== undefined) cached.schemaVersion = schemaVersion;
+    (globalThis as Record<string, unknown>).__soldeckDevelopmentRuntime = Promise.resolve(cached);
+    const runtimeMod = await import('../apps/web/src/runtime');
+    await Promise.all([runtimeMod.getRuntime(), runtimeMod.getRuntime()]);
+    expect(mocks.migrate).toHaveBeenCalledExactlyOnceWith(cached.pool);
+    expect(cached.schemaVersion).toBe(44);
+    expect(mocks.createDatabase).not.toHaveBeenCalled();
+
+    // Services are built on the upgraded pool, and a later call does not migrate again.
+    const actor = { actor: 'alice@example.com', organizationId: '11111111-1111-4111-8111-111111111111' };
+    await runtimeMod.getCloudTargets(actor);
+    expect(mocks.cloudTargets).toHaveBeenCalledWith(cached.pool, cached.boss, actor);
+    expect(mocks.migrate).toHaveBeenCalledTimes(1);
+    expect(mocks.createDatabase).not.toHaveBeenCalled();
+  });
 
 test('development module reloads reuse pools and queue workers', async () => {
   vi.stubEnv('NODE_ENV', 'development');
@@ -76,27 +85,4 @@ test('service factories are request-scoped by actor organizationId and do not ca
   expect(extA).toEqual({ orgId: actorA, kind: 'externalResources' });
   expect(extB).toEqual({ orgId: actorB, kind: 'externalResources' });
   expect(mocks.createDatabase).toHaveBeenCalledTimes(1);
-});
-
-test('stale cached development runtime missing schemaVersion is upgraded in-place', async () => {
-  vi.stubEnv('NODE_ENV', 'development');
-  const stalePool = { end: vi.fn() };
-  const staleBoss = {};
-  (globalThis as Record<string, unknown>).__soldeckDevelopmentRuntime = Promise.resolve({
-    pool: stalePool,
-    boss: staleBoss,
-  });
-
-  const runtimeMod = await import('../apps/web/src/runtime');
-  const actor = { actor: 'alice@example.com', organizationId: '11111111-1111-4111-8111-111111111111' };
-  await runtimeMod.getCloudTargets(actor);
-
-  expect(mocks.migrate).toHaveBeenCalledTimes(1);
-  expect(mocks.migrate).toHaveBeenCalledWith(stalePool);
-  expect(mocks.cloudTargets).toHaveBeenCalledWith(stalePool, staleBoss, actor);
-  expect(mocks.createDatabase).not.toHaveBeenCalled();
-
-  // Subsequent call does not re-run migrate
-  await runtimeMod.getCloudTargets(actor);
-  expect(mocks.migrate).toHaveBeenCalledTimes(1);
 });

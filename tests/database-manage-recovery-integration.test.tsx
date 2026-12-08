@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { AdminMutationBanner } from '../apps/web/src/components/workspace/database-manage';
-import { WorkspaceProvider, useWorkspace } from '../apps/web/src/components/workspace/workspace-context';
 import { ADMIN_RECOVERY_CODES, type AdminMutationRecord } from '../packages/core/src/database-admin';
 
 afterEach(() => {
@@ -264,69 +263,4 @@ test('cutover actions (confirm_cutover, retry_rollout, complete_manual_cutover) 
     verificationNote: 'Updated all manual clients and verified logins.',
     confirmation: 'prod',
   });
-});
-
-test('inside the workspace, recovery needs no session role lookup', async () => {
-  function Probe() {
-    const { environment } = useWorkspace();
-    return (
-      <AdminMutationBanner
-        mutations={[makeMutation()]}
-        reconcilingId={null}
-        onReconcile={vi.fn()}
-        projectId="proj-1"
-        environmentName={environment.name}
-        protectionTier="protected"
-      />
-    );
-  }
-
-  const target = {
-    id: 'target-1',
-    organizationId: 'org-1',
-    environmentId: 'env-1',
-    provider: 'gcp',
-    projectId: 'proj-1',
-    region: 'us-central1',
-    displayName: 'Primary GCP',
-    status: 'verified',
-    createdAt: '2026-11-27T00:00:00Z',
-    updatedAt: '2026-11-27T00:00:00Z',
-  } as const;
-  const environment = {
-    id: 'env-1',
-    organizationId: 'org-1',
-    projectId: 'soldeck-proj-1',
-    name: 'prod',
-    slug: 'prod',
-    protectionTier: 'protected',
-    createdAt: '2026-11-27T00:00:00Z',
-    updatedAt: '2026-11-27T00:00:00Z',
-  } as const;
-
-  const mockWorkspaceFetch = () => {
-    return vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
-      const url = String(input);
-      if (url.endsWith('/services') || url.endsWith('/jobs') || url.endsWith('/databases') || url.endsWith('/secrets') || url.endsWith('/buckets')) {
-        return Response.json([]);
-      }
-      if (url.endsWith('/changes') || url.endsWith('/teardown') || url.endsWith('/audit')) return Response.json([]);
-      if (url.endsWith('/ownership-changes')) return Response.json({ changes: [] });
-      if (url.endsWith('/deployments')) return Response.json({ deployments: [], sources: [] });
-      if (url.includes('/api/operations')) return Response.json({ operations: [] });
-      if (url.includes('/api/external-resources')) return Response.json({ resources: [], cloudTargets: [] });
-      if (url.includes('/api/audit-log')) return Response.json({ entries: [], nextCursor: null });
-      return Response.json({});
-    });
-  };
-
-  const fetchSpy = mockWorkspaceFetch();
-  render(
-    <WorkspaceProvider target={target as never} environment={environment as never} initialExternalResources={[]} initialAuditEntries={[]}>
-      <Probe />
-    </WorkspaceProvider>,
-  );
-  await waitFor(() => expect(screen.getByRole('button', { name: /Attach Cloud SQL operation/i })).toBeTruthy());
-  expect(screen.getByRole('button', { name: /Attach Cloud SQL operation/i }).getAttribute('aria-disabled')).toBeNull();
-  expect(fetchSpy.mock.calls.some(([input]) => String(input) === '/api/auth/session')).toBe(false);
 });

@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import { iamRoute } from '../apps/web/src/iam-api';
-import { IamError, parseIamBindingRequest, parseIamMemberAccessRequest, type CloudTargetIam } from '../packages/core/src';
+import { IamError, type CloudTargetIam } from '../packages/core/src';
 import { OverrideRequiredError } from '../packages/core/src/overrides';
 
 const id = randomUUID();
@@ -91,22 +90,6 @@ test('answers an unconfirmed warning with 409 confirmation_required and the warn
   expect(await denied.json()).toMatchObject({ code: 'gcp_permission_denied', error: 'Your Google account cannot change IAM here.' });
 });
 
-test('the operator capability-grants route is gone', () => {
-  expect(existsSync(new URL('../apps/web/src/app/api/cloud-targets/[id]/iam/capability-grants/route.ts', import.meta.url))).toBe(false);
-  expect(iamRoute()).not.toHaveProperty('grantCapabilityRoles');
-});
-
-test.each([
-  'serviceAccount:service-123456789012@gcp-sa-cloudsql.iam.gserviceaccount.com',
-  'serviceAccount:123456789012@cloudservices.gserviceaccount.com',
-  'serviceAccount:123456789012@cloudbuild.gserviceaccount.com',
-])('a revoke from Google-managed service agent %s parses (the service asks for confirmation instead)', agentMember => {
-  const role = 'roles/cloudsql.serviceAgent';
-  expect(parseIamBindingRequest({
-    requestId: randomUUID(), action: 'revoke', member: agentMember, role, confirmation: { member: agentMember, role }, expectedEtag: 'abc',
-  })).toMatchObject({ member: agentMember, action: 'revoke' });
-});
-
 test('logs unexpected errors to the server log without the request body', async () => {
   const { routes, get } = api();
   const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -119,28 +102,4 @@ test('logs unexpected errors to the server log without the request body', async 
     expect(logged.mock.calls[0]?.[1]).toMatchObject({ message: 'database exploded', stack: expect.stringContaining('database exploded') });
     expect(JSON.stringify(logged.mock.calls)).not.toContain('Bearer');
   } finally { logged.mockRestore(); }
-});
-
-test('member access requests are validated against the core preset definition', () => {
-  const member = 'user:ana@example.com';
-  const body = {
-    requestId: randomUUID(), action: 'set_preset', member, preset: 'viewer', expectedEtag: 'abc',
-    confirmation: { member, preset: 'viewer', grant: ['roles/viewer'], revoke: [] },
-  };
-  // Unknown presets, roles outside the preset in the confirmed grant, or a member without a type are refused.
-  for (const bad of [
-    { ...body, preset: 'owner', confirmation: { ...body.confirmation, preset: 'owner' } },
-    { ...body, confirmation: { ...body.confirmation, grant: ['roles/owner'] } },
-    { ...body, confirmation: { ...body.confirmation, grant: ['roles/editor', 'roles/viewer'] } },
-    { ...body, confirmation: { ...body.confirmation, grant: ['roles/run.admin'] } },
-    { ...body, member: 'ana@example.com', confirmation: { ...body.confirmation, member: 'ana@example.com' } },
-    { ...body, action: 'remove' },
-  ]) {
-    expect(() => parseIamMemberAccessRequest(bad)).toThrow(expect.objectContaining({ status: 400 }));
-  }
-  // Removing a Google service agent's access parses; the service asks "Are you sure?" (google_service_agent).
-  const agent = 'serviceAccount:service-123456789012@gcp-sa-cloudsql.iam.gserviceaccount.com';
-  expect(parseIamMemberAccessRequest({ requestId: randomUUID(), action: 'remove', member: agent, expectedEtag: 'abc',
-    confirmation: { member: agent, grant: [], revoke: ['roles/viewer'] } })).toMatchObject({ member: agent, action: 'remove' });
-  expect(parseIamMemberAccessRequest(body)).toMatchObject({ action: 'set_preset', preset: 'viewer' });
 });

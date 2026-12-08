@@ -89,7 +89,7 @@ test('planning floors disk size at live growth while preserving explicit increas
   expect(mixed[2]).toBe(brandNew);
 });
 
-test('live disk read uses the operator token, accepts new instances and numeric sizes, and rejects invalid reads', async () => {
+test('live disk read sends the given access token, accepts new instances and numeric sizes, and rejects invalid reads', async () => {
   const mock = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ settings: { dataDiskSizeGb: '40' } }))
     .mockResolvedValueOnce(Response.json({ settings: { dataDiskSizeGb: 64 } }))
@@ -100,14 +100,14 @@ test('live disk read uses the operator token, accepts new instances and numeric 
     .mockResolvedValueOnce(Response.json({ settings: { dataDiskSizeGb: '65537' } }));
   vi.stubGlobal('fetch', mock);
   try {
-    expect(await readDatabaseDiskSize('test-project', 'db', 'operator-token')).toBe(40);
-    expect(mock.mock.calls[0][1]?.headers).toEqual({ Authorization: 'Bearer operator-token' });
-    expect(await readDatabaseDiskSize('test-project', 'db', 'operator-token')).toBe(64);
-    expect(await readDatabaseDiskSize('test-project', 'new', 'operator-token')).toBeNull();
-    await expect(readDatabaseDiskSize('test-project', 'db', 'operator-token')).rejects.toThrow('HTTP 403');
-    await expect(readDatabaseDiskSize('test-project', 'db', 'operator-token')).rejects.toThrow('invalid disk size');
-    await expect(readDatabaseDiskSize('test-project', 'db', 'operator-token')).rejects.toThrow('invalid disk size');
-    await expect(readDatabaseDiskSize('test-project', 'db', 'operator-token')).rejects.toThrow('invalid disk size');
+    expect(await readDatabaseDiskSize('test-project', 'db', 'access-token')).toBe(40);
+    expect(mock.mock.calls[0][1]?.headers).toEqual({ Authorization: 'Bearer access-token' });
+    expect(await readDatabaseDiskSize('test-project', 'db', 'access-token')).toBe(64);
+    expect(await readDatabaseDiskSize('test-project', 'new', 'access-token')).toBeNull();
+    await expect(readDatabaseDiskSize('test-project', 'db', 'access-token')).rejects.toThrow('HTTP 403');
+    await expect(readDatabaseDiskSize('test-project', 'db', 'access-token')).rejects.toThrow('invalid disk size');
+    await expect(readDatabaseDiskSize('test-project', 'db', 'access-token')).rejects.toThrow('invalid disk size');
+    await expect(readDatabaseDiskSize('test-project', 'db', 'access-token')).rejects.toThrow('invalid disk size');
   } finally {
     vi.unstubAllGlobals();
   }
@@ -237,7 +237,7 @@ test('GcpOpenTofuStructuralAdapter reads live primary and replica disk sizes, pe
       stateBucket: 'soldeck-state',
       workDirectory: join(root, 'runs'),
       planDirectory: join(root, 'plans'),
-      accessToken: async () => 'operator-token',
+      accessToken: async () => 'access-token',
       readDatabaseDiskSize: readDisk,
       execute: async (args, { cwd }) => {
         if (args[0] === 'init') {
@@ -305,7 +305,7 @@ test('GcpOpenTofuStructuralAdapter reads live primary and replica disk sizes, pe
       stateBucket: 'soldeck-state',
       workDirectory: join(root, 'runs-fail'),
       planDirectory: join(root, 'plans-fail'),
-      accessToken: async () => 'operator-token',
+      accessToken: async () => 'access-token',
       readDatabaseDiskSize: async (_projectId, instanceName) => {
         if (instanceName === 'orders-read-existing') {
           throw new Error('Could not read the current Cloud SQL disk size (HTTP 503).');

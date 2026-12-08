@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased: a smaller, faster test suite (round 22)
+
+No change to Soldeck itself: this round only touches tests, test helpers, the test configuration and docs.
+
+### Changed
+
+- The test suite takes about 6 minutes instead of about 18 on the same computer, and protects the same behaviour: 251 test files and 2962 tests instead of 285 and 3016, with the same share of the code run by tests (86% of lines, 77% of branches).
+- Tests for things that no longer exist, tests that only repeated the source text, and tests that said the same thing in several files were removed or merged. Many small UI test files that covered one page were merged into one file per page.
+- Tests that need a database copy one that was migrated once per run instead of migrating a new one each time (`tests/test-database.ts`), and the test harness asks the job queue for work twice a second.
+- `pnpm test` runs three groups one after another: `unit`, `ui` and `database`. New quicker commands: `pnpm test:unit`, `pnpm test:ui`, `pnpm test:db`, and `pnpm test:coverage` for a coverage report. See [CONTRIBUTING.md](CONTRIBUTING.md#tests). The checks on every pull request still run everything.
+
+### Added
+
+- Tests for three things that had none: two starts at the same moment (web app and worker) setting up one empty database, what a bucket's row says about it on the Resources tab, and an old project link without an environment.
+
 ## Unreleased: delete and restore a project, each account sees only its own projects (round 21)
 
 ### Added

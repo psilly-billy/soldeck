@@ -1,9 +1,6 @@
 /**
- * One status model (lib/status.ts): the closed vocabulary, every source mapper, and a source scan
- * proving each surface that shows a resource or deployment status goes through the shared module.
+ * One status model (lib/status.ts): the closed vocabulary and every source mapper.
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ExternalResource, ManagedResource } from '../packages/core/src';
 import {
@@ -383,61 +380,5 @@ describe('splitResourcesByEnvironment (A5 membership rule)', () => {
   it('is evaluated per environment: a resource labelled for another environment belongs there', () => {
     const split = splitResourcesByEnvironment([], external, [], 'us-central1', 'env-b');
     expect(split.environment.map(row => row.id)).toEqual(['ext-other-env']);
-  });
-});
-
-/* ------------------------------------------------------------------ */
-/* Source scan: every status surface uses the shared module             */
-/* ------------------------------------------------------------------ */
-
-const SRC = join(__dirname, '../apps/web/src');
-const read = (path: string) => readFileSync(join(SRC, path), 'utf8');
-
-/** Surface → what it must use from the shared status module. */
-const SURFACES: Record<string, RegExp[]> = {
-  'components/workspace/resource-list.tsx': [/resourceDisplayStatus\(/, /<StatusBadge status=\{displayStatus\}/],
-  'components/workspace/resource-map-tab.tsx': [/resourceDisplayStatus\(/, /<StatusBadge status=\{nodeStatus\}/],
-  'components/workspace/resource-map-model.ts': [/resourceDisplayStatus\(/],
-  'components/workspace/project-architecture-map.tsx': [/statusFromArchitectureNode\(/, /resourceDisplayStatus\(/, /<StatusBadge/],
-  'components/workspace/deployments-tab.tsx': [/statusFromDeployment\(/, /<StatusBadge status=\{deploymentStatus\}/, /<StatusBadge status=\{latestStatus\}/],
-  'components/workspace/billing-tab.tsx': [/statusFromAuditItem\(/, /resourceDisplayStatus\(/, /<StatusBadge status=\{itemStatus\}/],
-  'components/workspace/danger-zone.tsx': [/<AuditItemRows[\s\S]*?resources=/],
-  'components/workspace/workspace-kpis.tsx': [/resourceDisplayStatus\(/, /state === 'failed'/, /state === 'needs_value'/],
-  'components/workspace/overview-model.ts': [/resourceDisplayStatus\(/, /displayStatus\.state !== 'failed'/, /\.state === 'needs_value'/],
-  'components/workspace/workspace.tsx': [/statusFromCloudTarget\(/, /<StatusBadge status=\{connectionStatus\}/],
-  'components/workspace/settings-tab.tsx': [/statusFromCloudTarget\(/, /<StatusBadge status=\{connectionStatus\}/],
-  'components/workspace/model.ts': [/statusFromStructuralResource\(/, /statusFromExternalResource\(/],
-  'components/workspace/database-manage.tsx': [/statusFromCloudSqlState\(/, /statusFromStructuralResource\(/],
-  'components/databases/database-status.ts': [/statusFromCloudSqlState\(/],
-  'components/resource-detail/resource-detail-layout.tsx': [/<StatusBadge status=\{status\} \/>/],
-  'components/services/service-detail.tsx': [/statusFromCloudRunConditions\(/, /status=\{serviceStatus\}/],
-  'components/databases/database-detail.tsx': [/databaseDisplayStatus\(|resourceDisplayStatus\(/],
-  'components/secrets/secret-detail.tsx': [/resourceDisplayStatus\(/],
-  'components/buckets/bucket-detail.tsx': [/status=\{statusFromBucket\(/],
-  'components/jobs/job-detail.tsx': [/status=\{statusFromJobRun\(/],
-};
-
-/** Old per-surface status words and helpers that must not come back on these surfaces. */
-const FORBIDDEN: RegExp[] = [
-  /StatusPill[^>]*>\s*\{?\s*['"]?(Live|Running|Ready|Active|Applied|Staged|Pending|Provisioning|Setup needed|Untracked or changed)['"]?\s*\}?\s*</,
-  /statusLabel:\s*['"](Live|Running|Ready|Active|Pending)['"]/,
-  /label:\s*['"](Live|Running|Ready|Active|Applied|Staged)['"]/,
-  /HISTORY_STATUS_LABEL|STATUS_LABEL\[status\]/,
-];
-
-describe('every status surface goes through lib/status.ts', () => {
-  it.each(Object.entries(SURFACES))('%s uses the shared mapper and badge', (path, required) => {
-    const source = read(path);
-    for (const pattern of required) expect(source).toMatch(pattern);
-    for (const pattern of FORBIDDEN) expect(source).not.toMatch(pattern);
-    // No surface may hand-build a resource status pill from the raw API string.
-    expect(source).not.toMatch(/<StatusPill tone=\{toneForStatus\((?!op\.status)/);
-  });
-
-  it('keeps StatusBadge as the only renderer of a canonical status (label, tone and explanation together)', () => {
-    const primitives = read('components/workspace/primitives.tsx');
-    expect(primitives).toMatch(/export function StatusBadge/);
-    expect(primitives).toMatch(/title=\{status\.explanation\}/);
-    expect(primitives).toMatch(/data-status-state=\{status\.state\}/);
   });
 });

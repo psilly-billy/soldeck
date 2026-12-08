@@ -103,6 +103,8 @@ describe('parseIamMemberAccessRequest', () => {
     ['member without prefix', { member: 'ana@example.com' }],
     ['unknown member kind', { member: 'projectOwner:my-project' }],
     ['a preset for a deleted account', { member: 'deleted:user:gone@example.com?uid=1' }],
+    ['editor next to a preset role in the grant', { confirmation: { member, preset: 'developer', grant: ['roles/editor', 'roles/viewer'], revoke: [] } }],
+    ['a removal that still names a preset', { action: 'remove' }],
     ['extra field', { roles: ['roles/owner'] }],
   ])('rejects %s', (_label, patch) => {
     expect(() => parseIamMemberAccessRequest({ ...base(), ...patch })).toThrow(expect.objectContaining({ status: 400 }));

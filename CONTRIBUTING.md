@@ -27,15 +27,22 @@ The web app is Next.js. Its version differs from what you may know: read `apps/w
 ## Tests
 
 ```sh
-pnpm test                               # the whole suite (vitest run)
+pnpm test                               # the whole suite (vitest run): all three groups below
+pnpm test:unit                          # plain logic only: no browser page, no database (under a minute)
+pnpm test:ui                            # React components and pages in jsdom
+pnpm test:db                            # everything that needs PostgreSQL
 pnpm vitest run tests/foo.test.ts       # one file
+pnpm test:coverage                      # the whole suite with a coverage report in coverage/
 pnpm typecheck                          # tsc --noEmit over the whole repo
 pnpm build                              # typecheck, then the production web build
 ```
 
-- Tests never use your dev database. Each test that needs PostgreSQL creates its own throw-away `soldeck_test_*` database (`tests/test-database.ts`; `createHarness()` in `tests/harness.ts` wraps it) and drops it afterwards. `tests/database-guard.ts` refuses any other connection. `TEST_DATABASE_URL` overrides the server used to create those databases.
+- The suite runs as three groups, one after another, quickest first: `unit`, `ui`, `database`. A test file is put in its group by what it contains (`vitest.config.ts`): the line `// @vitest-environment jsdom` makes it `ui`, an import of `tests/harness.ts` or `tests/test-database.ts` makes it `database`, anything else is `unit`. Nothing has to be registered. Run `pnpm test` before a pull request; the quicker commands are for while you work.
+- Tests never use your dev database. Each test that needs PostgreSQL gets its own throw-away `soldeck_test_*` database (`tests/test-database.ts`; `createHarness()` in `tests/harness.ts` wraps it) and drops it afterwards. `tests/database-guard.ts` refuses any other connection. `TEST_DATABASE_URL` overrides the server used to create those databases.
+- To keep that fast, the migrations run once per run of the suite, into a template database (`soldeck_test_template_<hash>`), and `createHarness()` copies it. The template is rebuilt by itself when anything under `packages/db/src` or the lockfile changes, and it is safe to drop by hand. Tests of the migrations themselves (`tests/schema-upgrade.test.ts` and the tests that rewind a migration) still migrate for real. The harness also asks the job queue for work twice a second instead of once, so worker tests wait less.
 - Integration tests use `FakeCloudExecutionAdapter` and never call Google Cloud.
-- UI tests run in jsdom: start the file with `// @vitest-environment jsdom`.
+- UI tests run in jsdom: start the file with `// @vitest-environment jsdom`. A test of a pure function, or of a server component rendered to a string, does not need it and starts faster without.
+- Keep the suite lean. One file per page or module, not one per fix. Before adding a test, look for the test that already covers the behaviour and extend it. Do not test by reading source files and matching text, and do not use real waits where fake timers or a poll on the result will do.
 
 ### Continuous integration
 

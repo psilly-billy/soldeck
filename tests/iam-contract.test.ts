@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
-import * as core from '../packages/core/src';
 import {
   iamMemberKind, isPublicIamMember,
   parseIamBindingRequest, parseIamMemberAccessRequest, parseIamServiceAccountCreateRequest, parseIamServiceAccountStateRequest,
@@ -38,6 +37,13 @@ test('takes every kind of member Google IAM takes, checked for syntax only', () 
         expectedEtag: 'abc=', requestId })).toMatchObject({ action, member });
     }
   }
+  // Google's own service agents parse like any service account; the service asks "Are you sure?" (google_service_agent).
+  for (const agent of ['serviceAccount:service-123456789012@gcp-sa-cloudsql.iam.gserviceaccount.com',
+    'serviceAccount:123456789012@cloudservices.gserviceaccount.com', 'serviceAccount:123456789012@cloudbuild.gserviceaccount.com']) {
+    const role = 'roles/cloudsql.serviceAgent';
+    expect(parseIamBindingRequest({ requestId, action: 'revoke', member: agent, role, confirmation: { member: agent, role },
+      expectedEtag: 'abc' })).toMatchObject({ member: agent, action: 'revoke' });
+  }
   expect(isPublicIamMember('allUsers')).toBe(true);
   expect(isPublicIamMember('domain:example.com')).toBe(false);
 
@@ -71,12 +77,4 @@ test('basic roles parse (the service asks for confirmation instead of refusing)'
   const member = 'user:bob@example.com';
   expect(() => parseIamMemberAccessRequest({ requestId: randomUUID(), action: 'set_preset', member, preset: 'viewer', expectedEtag: 'abc',
     confirmation: { member, preset: 'viewer', grant: ['roles/owner'], revoke: [] } })).toThrow();
-});
-
-test('the operator capability catalogue and grant commands are gone', () => {
-  for (const name of ['IAM_CAPABILITY_CATALOG', 'IAM_CAPABILITY_CATALOG_VERSION', 'OPTIONAL_CAPABILITY_GROUPS',
-    'buildIamCombinedGrantCommand', 'buildIamGrantCommands', 'isOptionalCapabilityGroup', 'parseIamCapabilityGrantRequest',
-    'operatorStateStorageRole']) {
-    expect(core, name).not.toHaveProperty(name);
-  }
 });

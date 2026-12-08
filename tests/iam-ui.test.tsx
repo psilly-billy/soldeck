@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CloudTargetIam, ProjectIamBinding } from '../packages/core/src/iam';
 import { IamProvider } from '../apps/web/src/components/workspace/iam-context';
 import { IamTab } from '../apps/web/src/components/workspace/iam-tab';
 import { GOOGLE_AGENT_CAUTION } from '../apps/web/src/components/workspace/iam-model';
+import { useAccessAdvancedUrl } from '../apps/web/src/components/workspace/use-access-advanced';
+import { applyProjectLocation, projectHref, resolveProjectLocation } from '../apps/web/src/lib/workspace-urls';
 import { OverrideDialogHost } from '../apps/web/src/components/override-dialog';
 import { ProjectAccessProvider, resetProjectAccessCache } from '../apps/web/src/components/project-access';
 import { accessAnswer, allBut, deniedReason, gatedReason, isBlocked as blocked } from './project-access-fixtures';
@@ -243,5 +245,201 @@ describe('IamTab', () => {
     render(wrap(<IamTab googleEmail="alice@example.com" />));
     const checkBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Checking access…' });
     expect(checkBtn.disabled).toBe(true);
+  });
+});
+
+describe('IAM mutation dialogs and reload', () => {
+  const adminIam: CloudTargetIam = {
+    cloudTargetId: 'target-1',
+    projectId: 'example-project',
+    onboardingRequired: false,
+    apis: { status: 'available', stale: false, observedAt: '2026-12-02T12:00:00.000Z', data: {} },
+    policy: {
+      status: 'available',
+      stale: false,
+      observedAt: '2026-12-02T12:00:00.000Z',
+      data: { version: 3, etag: 'etag-42', bindings: [{ role: 'roles/viewer', members: ['user:bob@example.com'] }] },
+    },
+    serviceAccounts: {
+      status: 'available',
+      stale: false,
+      observedAt: '2026-12-02T12:00:00.000Z',
+      data: [{ email: 'worker@example-project.iam.gserviceaccount.com', uniqueId: '9001', displayName: 'Worker', disabled: false }],
+    },
+    viewer: { directBindings: [], caveat: 'Direct bindings only.' },
+    protectedEnvironments: [],
+    warnings: [],
+    observedAt: '2026-12-02T12:00:00.000Z',
+    attemptedAt: '2026-12-02T12:00:00.000Z',
+    nextCheckAt: null,
+  };
+
+  it('requires exact member/role confirmations (no Protected names) and handles etag_conflict cleanly', async () => {
+    let grantCalls = 0;
+    const submitted: unknown[] = [];
+    stubFetch(adminIam, {
+      onPost: (url, body) => {
+        if (url.endsWith('/iam/bindings')) {
+          grantCalls += 1;
+          submitted.push(body);
+          if (grantCalls === 1) {
+            return Response.json({ error: 'Policy etag mismatch', code: 'etag_conflict' }, { status: 409 });
+          }
+          return Response.json({ status: 'succeeded', correlationId: 'corr-iam-1' });
+        }
+        return Response.json(adminIam);
+      },
+    });
+
+    render(wrap(<IamTab googleEmail="admin@example.com" />));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Grant role' }));
+    const confirmBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Confirm grant' });
+    expect(confirmBtn.disabled).toBe(true);
+
+    fireEvent.change(screen.getByLabelText('Principal member'), { target: { value: 'user:carol@example.com' } });
+    fireEvent.change(screen.getByLabelText('IAM role'), { target: { value: 'roles/viewer' } });
+    fireEvent.change(screen.getByLabelText('Confirm principal'), { target: { value: 'user:carol@example.com' } });
+    fireEvent.change(screen.getByLabelText('Confirm role'), { target: { value: 'roles/viewer' } });
+    expect(screen.queryByLabelText(/Protected Environment/)).toBeNull();
+    expect(confirmBtn.disabled).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(confirmBtn);
+    });
+
+    expect(await screen.findByText(/Soldeck loaded the new version: confirm again, then retry/)).toBeTruthy();
+    expect(submitted[0]).toMatchObject({
+      action: 'grant',
+      member: 'user:carol@example.com',
+      role: 'roles/viewer',
+      expectedEtag: 'etag-42',
+    });
+  });
+
+  it('does not claim policy refreshed on etag_conflict when check returns HTTP 200 with stale unavailable policy', async () => {
+    stubFetch(adminIam, {
+      onPost: url => {
+        if (url.endsWith('/iam/bindings')) {
+          return Response.json({ error: 'Policy etag mismatch', code: 'etag_conflict' }, { status: 409 });
+        }
+        if (url.endsWith('/iam/check')) {
+          return Response.json({
+            ...adminIam,
+            policy: { ...adminIam.policy, status: 'unavailable', stale: true },
+          });
+        }
+        return Response.json(adminIam);
+      },
+    });
+
+    render(wrap(<IamTab googleEmail="admin@example.com" />));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Grant role' }));
+    fireEvent.change(screen.getByLabelText('Principal member'), { target: { value: 'user:carol@example.com' } });
+    fireEvent.change(screen.getByLabelText('IAM role'), { target: { value: 'roles/viewer' } });
+    fireEvent.change(screen.getByLabelText('Confirm principal'), { target: { value: 'user:carol@example.com' } });
+    fireEvent.change(screen.getByLabelText('Confirm role'), { target: { value: 'roles/viewer' } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm grant' }));
+    });
+
+    expect(await screen.findByText(/could not be refreshed right now/i)).toBeTruthy();
+    expect(screen.queryByText(/Soldeck loaded the new version/)).toBeNull();
+  });
+
+  it('reloads the IAM view after a successful grant so the new binding is listed', async () => {
+    let granted = false;
+    const afterGrant: CloudTargetIam = {
+      ...adminIam,
+      policy: {
+        ...adminIam.policy,
+        data: { version: 3, etag: 'etag-43', bindings: [{ role: 'roles/viewer', members: ['user:bob@example.com', 'user:carol@example.com'] }] },
+      },
+    };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (/\/access(\?|$)/.test(url)) return Response.json(accessAnswer());
+      if (init?.method === 'POST' && url.endsWith('/iam/bindings')) {
+        granted = true;
+        return Response.json({ status: 'succeeded', correlationId: 'corr-iam-2', policy: afterGrant.policy.data });
+      }
+      return Response.json(granted ? afterGrant : adminIam);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(wrap(<IamTab googleEmail="admin@example.com" />));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Grant role' }));
+    fireEvent.change(screen.getByLabelText('Principal member'), { target: { value: 'user:carol@example.com' } });
+    fireEvent.change(screen.getByLabelText('IAM role'), { target: { value: 'roles/viewer' } });
+    fireEvent.change(screen.getByLabelText('Confirm principal'), { target: { value: 'user:carol@example.com' } });
+    fireEvent.change(screen.getByLabelText('Confirm role'), { target: { value: 'roles/viewer' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm grant' }));
+    });
+
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Revoke roles/viewer' })).toHaveLength(2));
+    expect(fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith('/iam') && !init?.method)).toHaveLength(2);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/iam/check'))).toBe(false);
+  });
+});
+
+describe('Access tab advanced section URL (L11)', () => {
+  function AdvancedProbe() {
+    const [open, setOpen] = useAccessAdvancedUrl();
+    return <button type="button" onClick={() => setOpen(!open)}>{open ? 'open' : 'closed'}</button>;
+  }
+
+  beforeEach(() => window.history.replaceState(null, '', '/projects/ct-1?tab=access'));
+
+  it('reads and keeps section=advanced on the Access tab only', () => {
+    const access = resolveProjectLocation({ tab: 'access', section: 'advanced' });
+    expect(access).toEqual({ tab: 'access', accessSection: 'advanced' });
+    const params = new URLSearchParams('tab=access&section=advanced');
+    applyProjectLocation(params, access!);
+    expect(params.get('section')).toBe('advanced');
+
+    const other = new URLSearchParams('tab=access&section=advanced');
+    applyProjectLocation(other, { tab: 'map' });
+    expect(other.get('section')).toBeNull();
+    expect(resolveProjectLocation({ tab: 'access', section: 'nope' })).toEqual({ tab: 'access' });
+  });
+
+  it('builds the advanced Access tab link', () => {
+    expect(projectHref('ct-1', { tab: 'access', accessSection: 'advanced' })).toBe('/projects/ct-1?tab=access&section=advanced');
+  });
+
+  it('opens from the URL on load', () => {
+    window.history.replaceState(null, '', '/projects/ct-1?tab=access&section=advanced');
+    render(<AdvancedProbe />);
+    expect(screen.getByRole('button').textContent).toBe('open');
+  });
+
+  it('adds a history entry per toggle and follows Back and Forward', async () => {
+    render(<AdvancedProbe />);
+    const button = screen.getByRole('button');
+    expect(button.textContent).toBe('closed');
+    const before = window.history.length;
+
+    fireEvent.click(button);
+    expect(button.textContent).toBe('open');
+    expect(window.location.search).toBe('?tab=access&section=advanced');
+    expect(window.history.length).toBe(before + 1);
+
+    await act(async () => {
+      window.history.replaceState(null, '', '/projects/ct-1?tab=access');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(button.textContent).toBe('closed');
+
+    await act(async () => {
+      window.history.replaceState(null, '', '/projects/ct-1?tab=access&section=advanced');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(button.textContent).toBe('open');
+
+    fireEvent.click(button);
+    expect(window.location.search).toBe('?tab=access');
   });
 });

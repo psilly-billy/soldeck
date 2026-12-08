@@ -42,6 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -225,6 +226,7 @@ describe('Create project: the form', () => {
 
 describe('Create project: summary, progress and result', () => {
   it('shows exactly what will be created, creates it once, shows progress and opens the new project', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const onCreated = vi.fn();
     const calls = stubApi({
       options: organisationOptions,
@@ -266,13 +268,15 @@ describe('Create project: summary, progress and result', () => {
 
     const steps = await within(dialog).findByTestId('creation-steps');
     expect(steps.textContent).toContain('Creating the project in Google Cloud');
-    await waitFor(() => expect(steps.textContent).toContain('Linking the billing account'), { timeout: 4000 });
-    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith(`/projects/${CLOUD_TARGET_ID}`), { timeout: 6000 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    await waitFor(() => expect(steps.textContent).toContain('Linking the billing account'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith(`/projects/${CLOUD_TARGET_ID}`));
     expect(steps.textContent).toContain('Billing account linked');
     expect(steps.textContent).toContain('Added to Soldeck');
     expect(onCreated).toHaveBeenCalledTimes(1);
     expect(calls.filter(call => call.method === 'POST')).toHaveLength(1);
-  }, 15_000);
+  });
 
   it('without billing the summary says so plainly', async () => {
     stubApi();
@@ -326,6 +330,7 @@ describe('Create project: summary, progress and result', () => {
   });
 
   it("a refusal Google sends later (for example the project limit) is shown in Google's words, back on the form", async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const reason = 'Google will not create another project for now: a project limit is reached. Google said: You have exceeded your allotted project quota.';
     stubApi({ polls: [creation({ status: 'failed', error: { message: reason, kind: 'quota', field: null } })] });
     renderWithRouter(<CreateProject />);
@@ -333,8 +338,9 @@ describe('Create project: summary, progress and result', () => {
     typeName(dialog, 'My shop');
     await toSummary(dialog);
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Create project' })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
     // The dialog goes back to the form by itself, with the reason and everything that was entered.
-    const nameField = await within(dialog).findByLabelText('Project name', {}, { timeout: 4000 }) as HTMLInputElement;
+    const nameField = await within(dialog).findByLabelText('Project name') as HTMLInputElement;
     expect(nameField.value).toBe('My shop');
     expect(within(dialog).getByText(reason)).toBeTruthy();
     expect(mockRouter.push).not.toHaveBeenCalled();
@@ -356,6 +362,7 @@ describe('Create project: summary, progress and result', () => {
   });
 
   it('created but billing not linked: says why, says billing can be linked later, and waits for the user', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const reason = "Your Google account doesn't have billing.resourceAssociate on billingAccounts/012345-6789AB-CDEF01.";
     stubApi({
       options: organisationOptions,
@@ -371,8 +378,9 @@ describe('Create project: summary, progress and result', () => {
     fireEvent.click(within(dialog).getByRole('radio', { name: /My billing account/ }));
     await toSummary(dialog);
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Create project' })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
 
-    expect(await within(dialog).findByText('Project created, billing not linked', {}, { timeout: 4000 })).toBeTruthy();
+    expect(await within(dialog).findByText('Project created, billing not linked')).toBeTruthy();
     expect(within(dialog).getByText(reason)).toBeTruthy();
     expect(within(dialog).getByText(/You can link a billing account to this project later\./)).toBeTruthy();
     expect(within(dialog).getByRole('link', { name: 'Open project' }).getAttribute('href')).toBe(`/projects/${CLOUD_TARGET_ID}`);
@@ -382,6 +390,7 @@ describe('Create project: summary, progress and result', () => {
 
 describe('Create project: a reload or a second tab', () => {
   it('picks up the creation that is running on the server and never starts a second one', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const calls = stubApi({
       current: creation(),
       polls: [creation({ status: 'succeeded', step: 'adding', cloudTargetId: CLOUD_TARGET_ID })],
@@ -396,7 +405,8 @@ describe('Create project: a reload or a second tab', () => {
     expect(within(dialog).getByText('Creating the project')).toBeTruthy();
     expect(within(dialog).getByTestId('creation-steps').textContent).toContain('Creating the project in Google Cloud');
 
-    expect(await within(dialog).findByText('Project created', {}, { timeout: 4000 })).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(await within(dialog).findByText('Project created')).toBeTruthy();
     expect(within(dialog).getByRole('link', { name: 'Open project' }).getAttribute('href')).toBe(`/projects/${CLOUD_TARGET_ID}`);
     expect(onCreated).toHaveBeenCalledTimes(1);
     // This tab did not start it, so it does not move the user away, and it sent no POST.
@@ -425,6 +435,7 @@ describe('Create project: a reload or a second tab', () => {
 
 describe('the start page', () => {
   it('offers "Create project" next to the list of projects, and reads the list again after a creation', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const full = summarizeProjectAccess('my-sandbox', ALL_CHECKED_PERMISSIONS, 'you@example.com');
     const discovery: AccountDiscovery = {
       account: 'you@example.com', organizations: [], folders: [], noOrganization: true, notes: [],
@@ -453,7 +464,8 @@ describe('the start page', () => {
     const summary = await toSummary(dialog);
     expect(summary.textContent).toContain('you@example.com');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Create project' })); });
-    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith(`/projects/${CLOUD_TARGET_ID}`), { timeout: 4000 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    await waitFor(() => expect(mockRouter.push).toHaveBeenCalledWith(`/projects/${CLOUD_TARGET_ID}`));
     // The list was read when the page opened and again once the project existed.
     expect(calls.filter(call => call.url === '/api/account/discovery/check')).toHaveLength(2);
     expect(mockRouter.refresh).toHaveBeenCalled();

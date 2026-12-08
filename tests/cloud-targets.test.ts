@@ -208,9 +208,15 @@ test('reconciles stuck verification after exhausted pg-boss retries and handles 
       defaultRegion: 'europe-west1',
     });
     await freshHarness.targets.verify(t2.id);
+    const { rows: [{ verification_id: t2JobId }] } = await freshHarness.pool.query<{ verification_id: string }>(
+      'SELECT verification_id FROM cloud_targets WHERE id = $1', [t2.id]);
     await freshHarness.targets.disconnect(t2.id);
 
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    // Wait until the worker has dealt with the queued check (or it is gone), instead of a fixed pause.
+    await expect.poll(async () => {
+      const state = (await freshHarness.boss.getJobById('verify-cloud-target', t2JobId))?.state;
+      return !state || ['completed', 'failed', 'cancelled'].includes(state);
+    }, { timeout: 8000, interval: 50 }).toBe(true);
     const t2Audit = (await freshHarness.targets.auditLog()).filter(e => e.cloudTargetId === t2.id);
     expect(t2Audit.map(e => [e.action, e.outcome])).toEqual([
       ['registered', 'succeeded'],
@@ -222,7 +228,7 @@ test('reconciles stuck verification after exhausted pg-boss retries and handles 
   }
 }, 25_000);
 
-test('reconnects a disconnected project in place with environments intact, handles conflicts, and enforces viewer 403', async () => {
+test('reconnects a disconnected project in place with environments intact, and handles conflicts', async () => {
   const freshHarness = await createHarness();
   try {
     const getFresh = async () => freshHarness.targets;

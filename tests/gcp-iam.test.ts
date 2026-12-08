@@ -3,10 +3,6 @@ import { GcpIamAdapter } from '../apps/worker/src/gcp-iam';
 
 const project = 'sample-project';
 
-test('never asks Google which permissions an operator account has', () => {
-  expect('testProjectPermissions' in GcpIamAdapter.prototype).toBe(false);
-});
-
 test("passes a Google 403 through as gcp_permission_denied with Google's reason", async () => {
   const denied = { error: { code: 403, status: 'PERMISSION_DENIED',
     message: "Permission 'resourcemanager.projects.setIamPolicy' denied on resource 'projects/sample-project'." } };

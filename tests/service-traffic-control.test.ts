@@ -13,7 +13,7 @@ import {
   trafficAllocationsMatch,
   type ServiceTrafficTarget,
 } from '../packages/core/src/operations';
-import { applications, DEFAULT_ORGANIZATION_ID, migrateServiceTrafficControl } from '../packages/db/src/index';
+import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { hasActiveServiceTrafficOperation } from '../packages/db/src/deployments';
 import { DAY2_OPERATION_QUEUE, day2Operations, runOperationsWorker } from '../packages/db/src/operations';
 import { createOperationHandler } from '../apps/web/src/operations-api';
@@ -107,7 +107,6 @@ test('recovers interrupted traffic submission, saves pinned previous traffic, an
   const harness = await createHarness();
   try {
     const { pool, boss } = harness;
-    await migrateServiceTrafficControl(pool);
     const organizationId = DEFAULT_ORGANIZATION_ID;
     const cloud = await harness.targets.register({ projectId: 'soldeck-traffic-test', displayName: 'Traffic', defaultRegion: 'europe-west1' });
     const id = randomUUID();

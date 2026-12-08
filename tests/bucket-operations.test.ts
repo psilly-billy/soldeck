@@ -252,3 +252,27 @@ test('reconciliation detects a replacement even when it shares the approved meta
   }
 }, 20_000);
 
+test('the database itself checks bucket delete parameters and allows one active delete per bucket and one per request', async () => {
+  const { pool } = harness;
+  const projectId = 'test-buckets-constraints';
+  const target = await harness.targets.register({ projectId, displayName: 'Buckets', defaultRegion: 'us-central1' });
+  const insert = (name: string, type: string, parameters: object, status = 'queued') => pool.query(
+    `INSERT INTO operations (organization_id, resource_id, resource_name, operation_type, ownership, cloud_target_id, status, parameters)
+     VALUES ($1, $2, $3, $4, 'external', $5, $6, $7)`,
+    [org, randomUUID(), name, type, target.id, status, parameters]);
+  const request = bucketDeleteRequest('test-bucket-constraints');
+  const input = { ...request, expectedIdentity: { ...request.expectedIdentity, projectId }, projectId };
+  const name = input.expectedIdentity.bucketName;
+  await expect(insert(name, 'bucket_delete', {})).rejects.toMatchObject({ constraint: 'bucket_operation_parameters_check' });
+  await expect(insert(name, 'bucket_delete', { ...input, expectedMetageneration: 1 }))
+    .rejects.toMatchObject({ constraint: 'bucket_operation_parameters_check' });
+  // Other operation types are not held to the bucket parameter shape. The failed status keeps the shared worker away from it.
+  await expect(insert(name, 'job_run', {}, 'failed')).resolves.toMatchObject({ rowCount: 1 });
+  await expect(insert(name, 'bucket_delete', input, 'awaiting_confirmation')).resolves.toMatchObject({ rowCount: 1 });
+  await expect(insert(name, 'bucket_empty_and_delete', { ...input, requestId: randomUUID(), emptyBeforeDelete: true }))
+    .rejects.toMatchObject({ constraint: 'operations_active_bucket_unique' });
+  await expect(insert(name, 'bucket_delete', input, 'failed'))
+    .rejects.toMatchObject({ constraint: 'operations_bucket_request_unique' });
+  await expect(insert(name, 'bucket_delete', { ...input, requestId: randomUUID() }, 'succeeded'))
+    .resolves.toMatchObject({ rowCount: 1 });
+});

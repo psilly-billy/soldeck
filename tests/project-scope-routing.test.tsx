@@ -203,6 +203,7 @@ describe('Project vs Environment scope routing and redirects', () => {
     expect(runtime.createProjectEnvironment).toHaveBeenCalledWith(target.id, { name: 'default', protectionTier: 'standard' });
     const noEnvProps = (noEnvEl as { props: { children: { props: Record<string, unknown> } } }).props.children.props;
     expect(noEnvProps.scope).toBe('project');
+    expect(noEnvProps.googleEmail).toBe('ada@example.com');
   });
 
   it('server-redirects /projects/{id}/environments/{envId} for moved project tabs and keeps env settings on the environment route', async () => {

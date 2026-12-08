@@ -16,6 +16,7 @@ vi.mock('@/components/workspace/workspace-context', () => ({ useWorkspace: () =>
 import { resetInspectorForTests } from '../apps/web/src/components/activity/use-inspector';
 import { resetServingRevisionsForTests } from '../apps/web/src/components/workspace/use-serving-revisions';
 import { DeploymentsTab } from '../apps/web/src/components/workspace/deployments-tab';
+import { DeploymentDiagnosticsPanel } from '../apps/web/src/components/workspace/deployment-diagnostics';
 import { WorkspaceInspector } from '../apps/web/src/components/workspace/workspace-inspector';
 import { ProjectAccessProvider, resetProjectAccessCache } from '../apps/web/src/components/project-access';
 import { accessAnswer, allBut, deniedReason } from './project-access-fixtures';
@@ -351,5 +352,21 @@ describe('Inspector history: Back closes it', () => {
     expect(window.location.search).toBe('?tab=overview');
     expect(window.history.length).toBe(before);
     back.mockRestore();
+  });
+});
+
+describe('DeploymentDiagnosticsPanel', () => {
+  it('loads provider output on demand and leaves the other phase idle', async () => {
+    const consoleUrl = 'https://console.cloud.google.com/cloud-build/builds/example?project=sandbox-project';
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ status: 'no_data', entries: [], consoleUrl }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<DeploymentDiagnosticsPanel deploymentId="a-deployment" />);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Load Cloud Build output' }));
+    expect((await screen.findByRole('link', { name: 'Open Cloud Build in Google Cloud' })).getAttribute('href')).toBe(consoleUrl);
+    expect(screen.getByText(/Cloud Build may store its logs in Cloud Storage/)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledWith('/api/deployments/a-deployment/diagnostics?phase=build', expect.anything());
+    expect(screen.getByRole('button', { name: 'Load Migration Job output' })).toBeTruthy();
   });
 });

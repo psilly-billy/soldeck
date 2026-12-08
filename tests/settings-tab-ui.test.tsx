@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AppRouterContext, type AppRouterInstance,
 } from '../apps/web/node_modules/next/dist/shared/lib/app-router-context.shared-runtime';
-import type { CloudTargetIam, EnvironmentTeardownRun } from '../packages/core/src';
+import type { CloudTargetIam, DiscoverySchedule, EnvironmentTeardownRun } from '../packages/core/src';
+import { DiscoveryScheduleControls } from '../apps/web/src/components/workspace/discovery-schedule-controls';
 import { IamProvider } from '../apps/web/src/components/workspace/iam-context';
+import { ProjectNameEditor, projectNameProblem } from '../apps/web/src/components/workspace/project-name-editor';
 import { SettingsTab } from '../apps/web/src/components/workspace/settings-tab';
 import type { SettingsFocus } from '../apps/web/src/components/workspace/workspace-context';
 
@@ -478,5 +480,118 @@ describe('DangerZone post-teardown leftovers display', () => {
     const stateRow = screen.getByText(stateRef).closest('li')!;
     expect(stateRow.textContent).toContain('Soldeck record file');
     expect(stateRow.textContent).not.toContain('Bucket');
+  });
+});
+
+describe('Project name in Soldeck (L9)', () => {
+  it('validates like the server', () => {
+    expect(projectNameProblem('')).toBe('Enter a name.');
+    expect(projectNameProblem('x'.repeat(81))).toMatch(/at most 80/);
+    expect(projectNameProblem('-bad')).toMatch(/Start with a letter/);
+    expect(projectNameProblem(' Shop (prod) ')).toBeNull();
+  });
+
+  it('renames through PATCH /api/cloud-targets/{id} and refreshes the page', async () => {
+    const fetchMock = vi.fn(async () => Response.json({ id: 'x', displayName: 'Shop prod' }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<AppRouterContext.Provider value={mockRouter}><ProjectNameEditor /></AppRouterContext.Provider>);
+    expect(screen.getByText('Sandbox')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Rename/ }));
+    const input = screen.getByLabelText('New name');
+    fireEvent.change(input, { target: { value: '' } });
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('Enter a name.')).toBeTruthy();
+    fireEvent.change(input, { target: { value: '  Shop prod ' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Save' })); });
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('/api/cloud-targets/target-1');
+    expect(init.method).toBe('PATCH');
+    expect(JSON.parse(String(init.body))).toEqual({ displayName: 'Shop prod' });
+    expect(refreshMock).toHaveBeenCalled();
+    expect(screen.getByText('Shop prod')).toBeTruthy();
+  });
+
+  it('never gates Rename (it changes only Soldeck records), except while the project is disconnected', () => {
+    render(<AppRouterContext.Provider value={mockRouter}><ProjectNameEditor /></AppRouterContext.Provider>);
+    expect(document.querySelector('[data-gated]')).toBeNull();
+    cleanup();
+    render(<AppRouterContext.Provider value={mockRouter}><ProjectNameEditor disconnected /></AppRouterContext.Provider>);
+    expect(document.querySelector('[data-gated]')?.getAttribute('title')).toBe('Reconnect this GCP project from Projects to rename it.');
+  });
+});
+
+describe('DiscoveryScheduleControls', () => {
+  function makeSchedule(overrides: Partial<DiscoverySchedule> = {}): DiscoverySchedule {
+    return {
+      cloudTargetId: 'target-1',
+      enabled: false,
+      intervalMinutes: 1440,
+      nextRunAt: null,
+      lastEnqueuedAt: null,
+      lastDiscoveryId: null,
+      updatedAt: '2026-12-02T15:00:00.000Z',
+      ...overrides,
+    };
+  }
+
+  it('loads schedule, enables it, and updates scan interval', async () => {
+    const patches: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_input, init) => {
+      if (init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body));
+        patches.push(body);
+        return Response.json(makeSchedule({
+          enabled: body.enabled ?? true,
+          intervalMinutes: body.intervalMinutes ?? 1440,
+          nextRunAt: '2026-12-02T16:00:00.000Z',
+        }));
+      }
+      return Response.json(makeSchedule());
+    }));
+
+    render(<DiscoveryScheduleControls />);
+    expect(await screen.findByText('Paused')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Enable schedule' }));
+    });
+    expect(patches[0]).toEqual({ enabled: true });
+    expect(screen.getByText('Enabled')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Sync interval'), { target: { value: '60' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save interval' }));
+    });
+    expect(patches[1]).toEqual({ intervalMinutes: 60 });
+  });
+
+  it('is never gated by a role (it only changes Soldeck records), only by a disconnected project', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(makeSchedule({ enabled: true, nextRunAt: '2026-12-02T16:00:00.000Z' }))));
+
+    const { rerender } = render(<DiscoveryScheduleControls />);
+    const pauseBtn = await screen.findByRole<HTMLButtonElement>('button', { name: 'Pause schedule' });
+    expect(pauseBtn.disabled).toBe(false);
+    expect(screen.queryByText(/Operators and administrators/)).toBeNull();
+
+    rerender(<DiscoveryScheduleControls disconnected />);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Pause schedule' }).disabled).toBe(true);
+    expect(screen.getByText(/Reconnect this project/)).toBeTruthy();
+  });
+
+  it('says since when and by whom it was paused, and names the last scheduled sync (N13)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(makeSchedule({
+      pausedAt: '2026-12-02T15:00:00.000Z', pausedBy: 'ada@example.com', lastEnqueuedAt: '2026-12-01T10:00:00.000Z',
+    }))));
+    render(<DiscoveryScheduleControls />);
+    expect(await screen.findByText('Paused')).toBeTruthy();
+    expect(screen.getByTestId('schedule-paused-at').textContent).toMatch(/^since .+\(ada@example\.com\)$/);
+    expect(screen.getByText(/Last scheduled sync/)).toBeTruthy();
+  });
+
+  it('says when no scheduled sync has run (N13)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(makeSchedule())));
+    render(<DiscoveryScheduleControls />);
+    expect(await screen.findByText(/No scheduled sync has run yet/)).toBeTruthy();
+    expect(screen.queryByTestId('schedule-paused-at')).toBeNull();
   });
 });

@@ -8,8 +8,6 @@ import {
 import { EnvironmentManagement, type ProjectEnvironmentItem } from '../apps/web/src/components/workspace/environment-management';
 import { DangerZone } from '../apps/web/src/components/workspace/danger-zone';
 import { setOverrideConfirmHandler } from '../apps/web/src/lib/override-confirmation';
-import { IamProvider } from '../apps/web/src/components/workspace/iam-context';
-import { SettingsTab } from '../apps/web/src/components/workspace/settings-tab';
 
 const { pushMock, refreshMock, notifyMock } = vi.hoisted(() => ({
   pushMock: vi.fn(),
@@ -265,46 +263,6 @@ describe('EnvironmentManagement', () => {
     expect(blocked(screen.getByRole('button', { name: 'Rename default' }))).toBe('A structural change is in progress.');
     expect(screen.getAllByText('A structural change is in progress.').length).toBeGreaterThanOrEqual(1);
   });
-
-  it('shows Environments as its own Project settings section, without redundant pointer links', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: string | URL) => {
-      const url = String(input);
-      if (url.endsWith('/environments')) return Response.json({ environments: [defaultEnv, prodEnv] });
-      if (url.endsWith('/discovery-schedule')) {
-        return Response.json({
-          cloudTargetId: 'target-1',
-          enabled: false,
-          intervalMinutes: 1440,
-          nextRunAt: null,
-          lastEnqueuedAt: null,
-          lastDiscoveryId: null,
-          updatedAt: '2026-12-03T10:00:00.000Z',
-        });
-      }
-      return Response.json({});
-    }));
-
-    (mockWorkspace as Record<string, unknown>).settingsFocus = { section: 'environments', nonce: 1 };
-    try {
-      const { container } = renderWithRouter(
-        <IamProvider targetId="target-1">
-          <SettingsTab scope="project" />
-        </IamProvider>,
-      );
-      expect(await screen.findByText('production')).toBeTruthy();
-
-      // One section at a time: Environments, reached from the Project settings sub-navigation.
-      const sectionIds = [...container.querySelectorAll('section[id]')].map(el => el.id);
-      expect(sectionIds).toEqual(['environments']);
-      const environmentsSection = container.querySelector('#environments')!;
-      expect(within(environmentsSection as HTMLElement).getByText('production')).toBeTruthy();
-      expect(within(screen.getByRole('navigation', { name: 'Project settings sections' }))
-        .getByRole('link', { name: 'Environments' }).getAttribute('aria-current')).toBe('page');
-      expect(screen.queryByRole('link', { name: 'Open Cost & Billing tab' })).toBeNull();
-    } finally {
-      delete (mockWorkspace as Record<string, unknown>).settingsFocus;
-    }
-  });
 });
 
 describe('Delete environment: only in the environment Settings danger zone, with every guard', () => {
@@ -452,12 +410,5 @@ describe('Delete environment: only in the environment Settings danger zone, with
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
     renderWithRouter(<DangerZone scope="environment" />);
     expect(deleteButton().disabled).toBe(false);
-  });
-
-  it('shows no Delete environment in the project-level danger zone', () => {
-    useEnvironments([defaultEnv, stagingEnv]);
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
-    renderWithRouter(<DangerZone scope="project" />);
-    expect(screen.queryByRole('button', { name: 'Delete environment' })).toBeNull();
   });
 });

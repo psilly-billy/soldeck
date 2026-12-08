@@ -10,7 +10,6 @@ import { applications } from '../packages/db/src/applications';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { managedExtras } from '../packages/db/src/managed-extras';
 import { managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
-import { migrateManagedResources } from '../packages/db/src/migrations/004-managed-services-and-plans';
 import { createHarness } from './harness';
 
 const secret = 'plaintext-' + randomUUID();
@@ -83,7 +82,6 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
 
   beforeAll(async () => {
     harness = await createHarness();
-    await migrateManagedResources(harness.pool);
     await runStructuralWorker(harness.pool, harness.boss, tofu);
     const target = await harness.targets.register({
       projectId: 'soldeck-extras', displayName: 'Managed extras', defaultRegion: 'us-central1',

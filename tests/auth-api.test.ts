@@ -6,7 +6,6 @@ import {
   createDatabase,
   DATABASE_SCHEMA_VERSION,
   DEFAULT_ORGANIZATION_ID,
-  externalResources,
   migrate,
 } from '../packages/db/src/index';
 import { createTestDatabase, type TestDatabase } from './test-database';
@@ -184,17 +183,6 @@ describe('Sign-in before service/provider execution (Soldeck has no roles)', () 
     }
     expect(factorySpy).not.toHaveBeenCalled();
     expect(portSpy).not.toHaveBeenCalled();
-  });
-
-  test('an old Authorization header is ignored: the request reaches the service as the signed-in Google account', async () => {
-    const factorySpy = vi.fn(async () => ({ createApplication: vi.fn(async () => ({ id: 'app' })) }) as never);
-    const response = await createApplication(new Request('http://127.0.0.1/api/applications', {
-      method: 'POST',
-      headers: { authorization: 'Bearer tok-viewer', 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'web' }),
-    }), factorySpy);
-    expect(response.status).toBe(201);
-    expect(factorySpy).toHaveBeenCalledWith({ actor: SIGNED_IN, googleEmail: SIGNED_IN, organizationId: ORG_A });
   });
 
   test('reconcile and pending admin mutations return 202 without false completion', async () => {
@@ -499,8 +487,6 @@ describe('Audit attribution and row isolation (PostgreSQL)', () => {
     expect(orgAMutationGet.status).toBe(200);
     expect((await orgAMutationGet.json()).id).toBe(mutationId);
 
-    // Unused helper import sanity check.
-    expect(typeof externalResources).toBe('function');
   });
 
   test('registerCloudTarget connects any project, ignores an old allowlist, and records the signed-in account', async () => {

@@ -3,8 +3,6 @@ import { cloudTargets, createDatabase, DEFAULT_ORGANIZATION_ID, migrate } from '
 import type { LegacyOperatorDescription, LegacyOperatorRemoval } from '../apps/worker/src/gcp-legacy-operator';
 import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
 import { legacyOperatorRoutes } from '../apps/web/src/legacy-operator-api';
-import { GET as describeRoute } from '../apps/web/src/app/api/cloud-targets/[id]/legacy-operator/route';
-import { POST as removeRoute } from '../apps/web/src/app/api/cloud-targets/[id]/legacy-operator/remove/route';
 import { createTestDatabase, type TestDatabase } from './test-database';
 
 let database: TestDatabase;
@@ -66,11 +64,6 @@ async function auditRows() {
 }
 
 describe('legacy soldeck-operator routes', () => {
-  test('the route files use the real handlers', () => {
-    expect(typeof describeRoute).toBe('function');
-    expect(typeof removeRoute).toBe('function');
-  });
-
   test('GET describes what the old account still holds, and only reads', async () => {
     const { GET, describeFn, removeFn } = routes();
     const response = await GET(new Request(`http://127.0.0.1/api/cloud-targets/${targetId}/legacy-operator`), context(targetId));

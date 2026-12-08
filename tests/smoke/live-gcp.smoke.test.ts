@@ -11,7 +11,7 @@
  *   2. Run:
  *        SOLDECK_LIVE_SMOKE_PROJECT_ID=<throwaway-project-id> \
  *        SOLDECK_LIVE_SMOKE_REGION=europe-west1 \
- *        pnpm vitest run tests/smoke/live-gcp.smoke.test.ts
+ *        pnpm exec vitest run --config vitest.live.config.ts tests/smoke/live-gcp.smoke.test.ts
  */
 import { describe, expect, test } from 'vitest';
 import {

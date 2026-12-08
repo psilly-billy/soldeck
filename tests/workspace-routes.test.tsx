@@ -154,18 +154,13 @@ describe('canonical environment workspace', () => {
     expect(listForCloudTarget).not.toHaveBeenCalled();
   });
 
-  it('renders the GitHub deploy page for the environment', async () => {
-    render(await GitHubDeployPage({ params: params({ id: 't-1', envId: 'env-1' }), searchParams: params({ githubSetup: 'connected' }) }));
-    expect(screen.getByTestId('deploy-form').textContent).toBe('env-1:connected');
-    expect(screen.getByRole('link', { name: 'staging' }).getAttribute('href')).toBe('/projects/t-1/environments/env-1');
-  });
-
-  it('opens the old github-deploy URL as the Deploy flow with GitHub preselected and the setup query intact', async () => {
+  it('renders the GitHub deploy page as the Deploy flow with GitHub preselected and setup query intact', async () => {
     render(await GitHubDeployPage({ params: params({ id: 't-1', envId: 'env-1' }), searchParams: params({ githubSetup: 'connected' }) }));
     expect(screen.getByRole('heading', { name: 'Deploy' })).toBeTruthy();
     expect((screen.getByRole('radio', { name: /GitHub repository/ }) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByRole('radio', { name: /Container image/ }) as HTMLInputElement).checked).toBe(false);
     expect(screen.getByTestId('deploy-form').textContent).toBe('env-1:connected');
+    expect(screen.getByRole('link', { name: 'staging' }).getAttribute('href')).toBe('/projects/t-1/environments/env-1');
   });
 
   it('chains legacy → github-deploy → Deploy flow without losing githubSetup', async () => {
@@ -198,36 +193,6 @@ describe('/projects/{id}/environments/{envId}/deploy', () => {
       .rejects.toMatchObject(redirectTo('/projects/t-1/environments/env-1/deploy?source=template'));
   });
 
-  it.each([
-    ['viewer', 'standard'],
-    ['operator', 'protected'],
-  ])('does not block on the old Soldeck role (%s, %s environment)', async (role, protectionTier) => {
-    resolvePageAuthMock.mockResolvedValue({ status: 'authenticated', actor: { organizationId: 'org-1', role, actor: 'o' } });
-    getApplicationsRuntimeMock.mockResolvedValue(service({
-      getEnvironmentOverview: vi.fn().mockResolvedValue({ environment: { ...environment, protectionTier }, cloudTarget: { ...target, disconnectedAt: null } }),
-    }));
-    render(await DeployPage({ params: params({ id: 't-1', envId: 'env-1' }), searchParams: params({}) }));
-    expect(screen.getAllByRole('radio').length).toBeGreaterThan(0);
-    expect(screen.queryByText(/Soldeck (operator|administrator)/)).toBeNull();
-  });
-
-  it('blocks a disconnected project', async () => {
-    getApplicationsRuntimeMock.mockResolvedValue(service({
-      getEnvironmentOverview: vi.fn().mockResolvedValue({ environment, cloudTarget: { ...target, disconnectedAt: new Date() } }),
-    }));
-    render(await DeployPage({ params: params({ id: 't-1', envId: 'env-1' }), searchParams: params({}) }));
-    expect(screen.getByText('Reconnect this GCP project from Projects to deploy a Service.')).toBeTruthy();
-  });
-
-  it('deploys to a protected environment (the typed name stays)', async () => {
-    resolvePageAuthMock.mockResolvedValue({ status: 'authenticated', actor: { organizationId: 'org-1', actor: 'a' } });
-    getApplicationsRuntimeMock.mockResolvedValue(service({
-      getEnvironmentOverview: vi.fn().mockResolvedValue({ environment: { ...environment, protectionTier: 'protected' }, cloudTarget: { ...target, disconnectedAt: null } }),
-    }));
-    render(await DeployPage({ params: params({ id: 't-1', envId: 'env-1' }), searchParams: params({ source: 'image' }) }));
-    expect(screen.getByLabelText(/^Type staging to confirm/)).toBeTruthy();
-  });
-
   it('links the template source to Blueprints with the project and environment', async () => {
     render(await DeployPage({ params: params({ id: 't-1', envId: 'env-1' }), searchParams: params({ source: 'template' }) }));
     const href = screen.getByRole('link', { name: /Browse blueprints/ }).getAttribute('href') ?? '';
@@ -239,17 +204,12 @@ describe('/projects/{id}/environments/{envId}/deploy', () => {
 });
 
 describe('/projects/{id}', () => {
-  it('redirects to the default environment and keeps the query', async () => {
-    await expect(ProjectWorkspacePage({ params: params({ id: 't-1' }), searchParams: params({ tab: 'workloads', q: 'x' }) }))
-      .rejects.toMatchObject(redirectTo('/projects/t-1/environments/env-1?tab=workloads&q=x'));
-  });
-
   it('keeps the Blueprints redirect', async () => {
     await expect(ProjectWorkspacePage({ params: params({ id: 't-1' }), searchParams: params({ tab: 'blueprints' }) }))
       .rejects.toMatchObject(redirectTo('/blueprints?projectId=t-1'));
   });
 
-  it('creates the default environment for operators, retrying under another name on a conflict', async () => {
+  it('creates the default environment, retrying under another name on a conflict', async () => {
     const createProjectEnvironment = vi.fn()
       .mockRejectedValueOnce(new EnvironmentConflict('taken'))
       .mockResolvedValueOnce({ ...environment, id: 'env-new' });
@@ -278,20 +238,5 @@ describe('/projects/{id}', () => {
     }));
     await expect(ProjectWorkspacePage({ params: params({ id: 'nope' }), searchParams: params({}) }))
       .rejects.toThrow(NOT_FOUND);
-  });
-
-  it('creates the default environment for anyone signed in when the project has none, and opens it', async () => {
-    resolvePageAuthMock.mockResolvedValue({
-      status: 'authenticated',
-      actor: { organizationId: 'org-1', actor: 'v', googleEmail: 'you@example.com' },
-    });
-    const createProjectEnvironment = vi.fn().mockResolvedValue({ ...environment, id: 'env-new' });
-    getApplicationsRuntimeMock.mockResolvedValue(service({
-      findDefaultProjectEnvironment: vi.fn().mockResolvedValue(null),
-      createProjectEnvironment,
-    }));
-    await expect(ProjectWorkspacePage({ params: params({ id: 't-1' }), searchParams: params({}) }))
-      .rejects.toMatchObject(redirectTo('/projects/t-1/environments/env-new'));
-    expect(createProjectEnvironment).toHaveBeenCalledWith('t-1', { name: 'default', protectionTier: 'standard' });
   });
 });

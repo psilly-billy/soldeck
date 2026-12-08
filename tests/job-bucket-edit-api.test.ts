@@ -19,7 +19,6 @@ import { applications } from '../packages/db/src/applications';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { managedExtras } from '../packages/db/src/managed-extras';
 import { managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
-import { migrateManagedResources } from '../packages/db/src/migrations/004-managed-services-and-plans';
 import { createHarness } from './harness';
 
 const organizationId = DEFAULT_ORGANIZATION_ID;
@@ -110,7 +109,6 @@ describe('Editing Managed Jobs and Buckets in place', () => {
 
   beforeAll(async () => {
     harness = await createHarness();
-    await migrateManagedResources(harness.pool);
     await runStructuralWorker(harness.pool, harness.boss, tofu);
   }, 30_000);
 

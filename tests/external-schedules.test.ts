@@ -27,7 +27,6 @@ import { projectApiUsage } from '../packages/db/src/apis';
 import { externalResources, runDiscoveryWorker } from '../packages/db/src/external-resources';
 import { getExternalResourceDeletion, runOperationsWorker } from '../packages/db/src/operations';
 import { managedJobScheduleName, managedScheduleNames } from '../packages/db/src/physical-ownership';
-import { DATABASE_SCHEMA_VERSION } from '../packages/db/src/schema-version';
 import { createHarness } from './harness';
 
 const org = DEFAULT_ORGANIZATION_ID;
@@ -377,7 +376,6 @@ describe('deleting a schedule made outside Soldeck', () => {
 });
 
 test('migration 054: the database accepts the new kind and still refuses what it refused before', async () => {
-  expect(DATABASE_SCHEMA_VERSION).toBe(55);
   expect((await harness.pool.query('SELECT 1 FROM soldeck_migrations WHERE version = 54')).rowCount).toBe(1);
   const target = await project('migration');
   const resource = (type: string) => harness.pool.query(`

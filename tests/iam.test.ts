@@ -160,16 +160,6 @@ test('stores the written policy so the list and the next change use it without a
   } finally { await harness.close(); }
 }, 30_000);
 
-test('has no Soldeck role check: any signed-in actor can change IAM; Google decides', async () => {
-  const harness = await setup();
-  const { id, pool, port } = harness;
-  try {
-    // `role` is deprecated and ignored: a former "viewer" changes IAM like anyone else.
-    await expect(iam(pool, { ...actor }, port).mutateBinding(id, binding()))
-      .resolves.toMatchObject({ status: 'succeeded' });
-  } finally { await harness.close(); }
-}, 30_000);
-
 test('basic roles, the last Owner and the own account are warnings: 409 first, done when confirmed', async () => {
   const harness = await setup();
   const { id, pool, port } = harness;

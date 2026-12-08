@@ -5,7 +5,7 @@
  * the Settings gates of the Resources tab row menu.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { WorkspaceValue } from '../apps/web/src/components/workspace/workspace-context';
 import { ENV_ID, PROJECT, makeSecretResource, makeWorkspace, stubBrowserApis } from './detail-workspace-fixtures';
 
@@ -90,6 +90,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -305,13 +306,19 @@ describe('Deleting a secret Soldeck did not create from its page', () => {
     renderPage(external, { environment: null, contextEnvironmentId: ENV_ID, workspace: { removing: external, afterResourceRemoved } });
     await screen.findByTestId('external-delete-warnings');
     fireEvent.change(await screen.findByLabelText('Type legacy-token to confirm'), { target: { value: 'legacy-token' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Delete secret' }));
-    await screen.findByText('Deleting legacy-token…');
+    vi.useFakeTimers();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Delete secret' }));
+    });
+    expect(screen.getByText('Deleting legacy-token…')).toBeTruthy();
     // Accepted is not deleted yet: the page stays until Google finished.
     expect(afterResourceRemoved).not.toHaveBeenCalled();
-    await waitFor(() => expect(afterResourceRemoved).toHaveBeenCalledWith(external), { timeout: 6000 });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2600);
+    });
+    expect(afterResourceRemoved).toHaveBeenCalledWith(external);
     expect(posted).toEqual([{ nameConfirmation: 'legacy-token', confirmOverrides: ['not_created_by_soldeck'] }]);
-  }, 15_000);
+  });
 });
 
 describe('Secret Settings', () => {

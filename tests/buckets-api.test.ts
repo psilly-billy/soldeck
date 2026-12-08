@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { afterEach, expect, test, vi } from 'vitest';
 import { bucketsRoute } from '../apps/web/src/buckets-api';
 import { BucketError } from '../packages/core/src';
@@ -52,12 +51,4 @@ test('returns stable error envelopes for bucket errors', async () => {
   const conflict = await route.observe(request(), context('external'));
   expect(conflict.status).toBe(409);
   expect(await conflict.json()).toEqual({ code: 'target_disconnected', error: 'Connect the project first.' });
-});
-
-test('a bucket Soldeck did not create is deleted only through the shared delete path', () => {
-  // The older bucket-only route counted its own tick as the "Soldeck did not create this" answer.
-  // It is gone: `POST /api/external-resources/{id}/delete` asks every warning in one confirmation.
-  expect(bucketsRoute()).not.toHaveProperty('deleteExternal');
-  expect(existsSync('apps/web/src/app/api/buckets/external')).toBe(false);
-  expect(existsSync('apps/web/src/app/api/external-resources/[id]/delete/route.ts')).toBe(true);
 });

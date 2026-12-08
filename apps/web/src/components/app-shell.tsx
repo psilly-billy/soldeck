@@ -128,7 +128,7 @@ export function AccountMenu({ session, variant = 'menu' }: {
         <DropdownMenuContent className="w-72 max-w-[calc(100vw-2rem)]">
           <DropdownMenuLabel className="break-all">
             Signed in with Google as{' '}
-            <Sensitive value={session.actor} what="email address" interactive={false} />
+            <Sensitive value={session.actor} what="email address" />
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuItem onClick={() => setHideSensitive(!hideSensitive)}>

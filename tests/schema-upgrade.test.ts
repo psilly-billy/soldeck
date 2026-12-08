@@ -207,3 +207,21 @@ test('an empty database is set up from scratch', async () => {
       .toMatchObject({ rows: [{ v: DATABASE_SCHEMA_VERSION }] });
   });
 }, 60000);
+
+test('the web app and the worker may start together: two migrations of one empty database apply each step once', async () => {
+  await withEmptyDatabase(async pool => {
+    pool.options.max = 4;
+    await Promise.all([migrate(pool), migrate(pool)]);
+    const { rows: [ledger] } = await pool.query<{ newest: number; steps: number; distinct_steps: number }>(
+      'SELECT max(version) AS newest, count(*)::int AS steps, count(DISTINCT version)::int AS distinct_steps FROM soldeck_migrations',
+    );
+    expect(ledger.newest).toBe(DATABASE_SCHEMA_VERSION);
+    expect(ledger.steps).toBe(ledger.distinct_steps);
+    await expect(pool.query('SELECT count(*)::int AS installs FROM soldeck_install')).resolves
+      .toMatchObject({ rows: [{ installs: 1 }] });
+    // And a third start changes nothing.
+    await migrate(pool);
+    await expect(pool.query('SELECT count(*)::int AS steps FROM soldeck_migrations')).resolves
+      .toMatchObject({ rows: [{ steps: ledger.steps }] });
+  });
+}, 60000);

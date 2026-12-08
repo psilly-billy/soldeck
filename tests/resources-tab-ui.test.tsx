@@ -417,3 +417,83 @@ describe('Secret without a value', () => {
     expect(within(setRow).getByRole('button', { name: 'Rotate db-url' })).toBeTruthy();
   });
 });
+
+describe('ResourcesTab row actions menu, buckets, and jobs', () => {
+  async function openMenu(name: string) {
+    const trigger = screen.getByRole('button', { name: `More actions for ${name}` });
+    await act(async () => {
+      fireEvent.click(trigger);
+    });
+    return screen.findByRole('menu');
+  }
+
+  it('a bucket row says its storage class, or what kind of thing it is when nothing more is known', () => {
+    const managed = (name: string, spec: Record<string, unknown>) => ({
+      id: `bucket-${name}`, kind: 'bucket', name, status: 'active', spec, updatedAt: '2026-12-03T12:00:00.000Z',
+    }) as never;
+    const nearline: WorkspaceResource = { ...makeResource('bucket', 'archive-bkt'), managed: managed('archive-bkt', { storageClass: 'NEARLINE' }) };
+    const plain: WorkspaceResource = { ...makeResource('bucket', 'plain-bkt'), managed: managed('plain-bkt', { location: 'US' }) };
+    setupWorkspace({ resources: [nearline, plain], resourceKind: 'all' });
+    render(<ResourcesTab />);
+
+    const nearlineRow = screen.getByRole('link', { name: 'archive-bkt' }).closest('li')!;
+    expect(within(nearlineRow).getByText('Nearline storage')).toBeTruthy();
+    expect(within(nearlineRow).queryByText('Cloud Storage bucket')).toBeNull();
+    const plainRow = screen.getByRole('link', { name: 'plain-bkt' }).closest('li')!;
+    expect(within(plainRow).getByText('Cloud Storage bucket')).toBeTruthy();
+  });
+
+  it('links managed/external buckets and jobs and disables Run on unprovisioned jobs', () => {
+    const managedBucket = makeResource('bucket', 'managed-bucket-1', 'managed');
+    const externalBucket = makeResource('bucket', 'external-bucket-2', 'external');
+    const managedJob = makeResource('job', 'nightly-etl', 'managed');
+    const unprovisionedJob: WorkspaceResource = {
+      ...makeResource('job', 'pending-job', 'external'),
+      provisioned: false,
+      status: 'provisioning',
+      statusLabel: 'Provisioning',
+      tone: 'progress',
+    };
+    setupWorkspace({ resources: [managedBucket, externalBucket, managedJob, unprovisionedJob], resourceKind: 'all' });
+    render(<ResourcesTab />);
+
+    expect(screen.getByRole('link', { name: 'managed-bucket-1' }).getAttribute('href')).toBe('/buckets/managed/bucket-managed-bucket-1');
+    expect(screen.getByRole('link', { name: 'external-bucket-2' }).getAttribute('href')).toBe('/buckets/external/bucket-external-bucket-2?env=env-1');
+    expect(screen.queryByRole('button', { name: 'Edit managed-bucket-1' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Delete managed-bucket-1' })).toBeNull();
+
+    expect(screen.getByRole('link', { name: 'nightly-etl' }).getAttribute('href')).toBe('/jobs/managed/job-nightly-etl');
+    expect(screen.getByRole('link', { name: 'Run nightly-etl' }).getAttribute('href')).toBe('/jobs/managed/job-nightly-etl?action=run');
+    expect(screen.getByRole('link', { name: 'pending-job' }).getAttribute('href')).toBe('/jobs/external/job-pending-job?env=env-1');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Run pending-job' }).disabled).toBe(true);
+  });
+
+  it('offers labelled Edit and Delete items in the row menu that open the sheet and dialog', async () => {
+    const managedBucket = makeResource('bucket', 'managed-bucket-1', 'managed');
+    const ws = setupWorkspace({ resources: [managedBucket], resourceKind: 'data' });
+    render(<ResourcesTab />);
+
+    await openMenu('managed-bucket-1');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }));
+    });
+    expect(ws.openForm).toHaveBeenCalledWith('bucket', managedBucket);
+
+    await openMenu('managed-bucket-1');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    });
+    expect(ws.askRemove).toHaveBeenCalledWith(managedBucket);
+  });
+
+  it('disables Edit and Delete in the row menu and shows the lock reason while structural changes are paused', async () => {
+    const managedBucket = makeResource('bucket', 'managed-bucket-1', 'managed');
+    setupWorkspace({ resources: [managedBucket], resourceKind: 'data', locked: true, lockReason: 'A structural change is applying.' });
+    render(<ResourcesTab />);
+
+    const menu = await openMenu('managed-bucket-1');
+    expect(menu.textContent).toContain('A structural change is applying.');
+    expect(screen.getByRole('menuitem', { name: 'Edit' }).getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByRole('menuitem', { name: 'Delete' }).getAttribute('aria-disabled')).toBe('true');
+  });
+});

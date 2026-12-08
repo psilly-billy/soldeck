@@ -199,6 +199,8 @@ describe('projectHref, workspaceHref, redirects, and applyLocation', () => {
       .toBe('/projects/t-1?tab=map&view=changes&env=env-1&extra=2');
     expect(canonicalProjectAliasRedirect('t-1', { tab: 'iam', env: 'env-1' }))
       .toBe('/projects/t-1?tab=access&env=env-1');
+    // An old link without an environment still lands on the right tab.
+    expect(canonicalProjectAliasRedirect('t-1', { tab: 'iam' })).toBe('/projects/t-1?tab=access');
     expect(canonicalProjectAliasRedirect('t-1', { tab: 'apis' })).toBeNull();
     expect(canonicalProjectAliasRedirect('t-1', { tab: 'billing' })).toBeNull();
   });

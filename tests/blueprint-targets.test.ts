@@ -4,7 +4,7 @@ import { loadBlueprintTargetOptions, selectDefaultEnvironment } from '../apps/we
 const runtime = vi.hoisted(() => ({ getCloudTargets: vi.fn(), getApplicationsRuntime: vi.fn() }));
 vi.mock('../apps/web/src/runtime', () => runtime);
 
-const actor = { actor: 'viewer', organizationId: 'org' };
+const actor = { actor: 'you@example.com', organizationId: 'org' };
 const apps = ['other', 'project-one'].map(name => ({ id: name, name, organizationId: 'org' }));
 function env(applicationId: string, cloudTargetId: string, name: string) {
   return { id: [applicationId, cloudTargetId, name].join('/'), organizationId: 'org', applicationId, cloudTargetId,
@@ -27,7 +27,7 @@ test('prefers the project app default, then its first match, then an alias app d
   expect(selectDefaultEnvironment('project-one', apps, environments, 'three')).toBeNull();
 });
 
-test('loads each app once for a viewer and only returns environments for connected targets', async () => {
+test('loads each app once, read-only, and only returns environments for connected targets', async () => {
   const list = vi.fn(async () => ['one', 'two', 'three', 'four'].map(id => ({
     id, projectId: `project-${id}`, displayName: id, status: id === 'four' ? 'disconnected' : 'healthy',
   })));

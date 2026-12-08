@@ -167,9 +167,7 @@ test('each recovery action requires matching durable evidence', async () => {
     VALUES ($1,$2,$3,'database','main-db','{}','{}','healthy')`, [org, env.id, id]);
   const verify = vi.fn().mockResolvedValue(undefined);
   const port = Object.assign(new FakeDatabaseAdminAdapter(), { verifyMutationOperation: verify });
-  const service = (role: 'viewer' | 'operator' | 'admin') =>
-    databaseAdministration(harness.pool, { actor: role, organizationId: org }, port);
-  const admin = service('admin');
+  const admin = databaseAdministration(harness.pool, { actor: 'you@example.com', organizationId: org }, port);
   const completed = (await admin.createDatabase(id, { name: 'completed_db' })).mutation;
   const submit = vi.spyOn(port, 'submitMutation').mockImplementationOnce(async (t, input) => {
     if (input.kind === 'create_database') await port.createDatabase(t, input.name);

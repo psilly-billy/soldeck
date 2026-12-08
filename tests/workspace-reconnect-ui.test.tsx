@@ -78,10 +78,7 @@ function stubWorkspaceFetch(options: {
       return Response.json({
         cloudTargetId: target.id,
         projectId: target.projectId,
-        executionPrincipal: 'sa',
-        catalogVersion: 1,
-        onboardingRequired: true,
-        capabilities: { status: 'unavailable', data: null, stale: true, observedAt: null },
+        onboardingRequired: false,
         apis: { status: 'unavailable', data: null, stale: true, observedAt: null },
         policy: { status: 'unavailable', data: null, stale: true, observedAt: null },
         serviceAccounts: { status: 'unavailable', data: null, stale: true, observedAt: null },
@@ -129,6 +126,7 @@ describe('Workspace disconnected banner reconnect', () => {
     await waitFor(() => {
       expect((reconnectButton as HTMLButtonElement).disabled).toBe(false);
     });
+    expect(screen.queryByText(/Only operators and administrators/)).toBeNull();
 
     fireEvent.click(reconnectButton);
 
@@ -173,6 +171,7 @@ describe('Workspace disconnected banner reconnect', () => {
     await waitFor(() => {
       expect((reconnectButton as HTMLButtonElement).disabled).toBe(false);
     });
+    expect(screen.queryByText(/Only operators and administrators/)).toBeNull();
     fireEvent.click(reconnectButton);
 
     const dialog = await screen.findByRole('dialog');
@@ -183,26 +182,6 @@ describe('Workspace disconnected banner reconnect', () => {
     expect(await within(dialog).findByRole('alert')).toBeTruthy();
     expect(within(dialog).getByText('This GCP project is already connected as a separate project record. Disconnect that one first.')).toBeTruthy();
     expect(mockRouter.refresh).not.toHaveBeenCalled();
-  });
-
-  it('offers Reconnect to everyone: Soldeck has no roles and reconnecting changes nothing in Google Cloud', async () => {
-    stubWorkspaceFetch();
-
-    render(
-      <AppRouterContext.Provider value={mockRouter}>
-        <Workspace
-          target={target}
-          environment={environment}
-          initialExternalResources={[]}
-          initialAuditEntries={[]}
-          disconnected
-        />
-      </AppRouterContext.Provider>,
-    );
-
-    const reconnectButton = await screen.findByRole('button', { name: 'Reconnect' }) as HTMLButtonElement;
-    expect(reconnectButton.disabled).toBe(false);
-    expect(screen.queryByText(/Only operators and administrators/)).toBeNull();
   });
 
   it('explains in the Disconnect dialog that environments and history are kept and can be reconnected from Projects', async () => {
