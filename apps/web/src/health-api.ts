@@ -2,6 +2,7 @@ import {
   createDatabase, DATABASE_SCHEMA_VERSION, DEFAULT_ORGANIZATION_ID, workerHeartbeatDetails,
   LOCAL_DATABASE_URL, WORKER_FRESHNESS_THRESHOLD_SECONDS,
 } from '@soldeck/db';
+import { respond } from './api-route';
 import { assertLocalOnlyConfiguration, jsonNoStore } from './auth';
 import { readGoogleSessionState } from './google-session';
 
@@ -75,9 +76,11 @@ export async function checkHealth(
 }
 
 export function getHealth() {
-  pool ??= createDatabase(process.env.DATABASE_URL ?? LOCAL_DATABASE_URL, {
-    max: 2, connectionTimeoutMillis: 2000, statement_timeout: 2000, query_timeout: 3000,
-    idleTimeoutMillis: 10_000, allowExitOnIdle: true,
-  });
-  return checkHealth(pool);
+  return respond(() => {
+    pool ??= createDatabase(process.env.DATABASE_URL ?? LOCAL_DATABASE_URL, {
+      max: 2, connectionTimeoutMillis: 2000, statement_timeout: 2000, query_timeout: 3000,
+      idleTimeoutMillis: 10_000, allowExitOnIdle: true,
+    });
+    return checkHealth(pool);
+  }, { failure: 'Soldeck could not check its own health. Try again.' });
 }

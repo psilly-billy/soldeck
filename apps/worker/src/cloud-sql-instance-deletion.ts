@@ -119,6 +119,8 @@ export function fetchCloudSqlHttp(token: string, fetcher: typeof fetch = (...arg
         headers: { authorization: `Bearer ${token}`, ...(init.body === undefined ? {} : { 'content-type': 'application/json' }) },
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
         ...(init.signal ? { signal: init.signal } : {}),
+        // The token goes to the address asked for only: a redirect is an error, never followed.
+        redirect: 'error',
       });
       const text = await response.text();
       let parsed: unknown = undefined;

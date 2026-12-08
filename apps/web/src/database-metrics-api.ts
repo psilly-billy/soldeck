@@ -8,6 +8,7 @@ import {
 } from '../../../packages/core/src/database-metrics';
 import { databaseMetrics } from '../../../packages/db/src/database-metrics';
 import { FakeDatabaseMetricsAdapter, GcpDatabaseMetricsAdapter } from '../../worker/src/gcp-database-metrics';
+import { unexpectedErrorResponse } from './api-route';
 import { authErrorResponse, authorizeRequest } from './auth';
 import { getRuntime } from './runtime';
 
@@ -57,9 +58,7 @@ export async function getDatabaseMetricsHandler(
     if (error instanceof DatabaseMetricsError) {
       return Response.json({ error: error.message, code: error.code }, { status: error.status, headers: NO_STORE });
     }
-    return Response.json(
-      { error: 'Cloud SQL metrics could not be loaded right now.' },
-      { status: 502, headers: NO_STORE },
-    );
+    // Nearly always Google not answering: 502, logged with the request id like every unforeseen failure.
+    return unexpectedErrorResponse(error, 'Cloud SQL metrics could not be loaded right now.', undefined, 502);
   }
 }

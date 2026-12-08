@@ -8,7 +8,9 @@ import { ApplicationDeletionError } from '../../../packages/core/src/application
 import { TeardownInvalidStateError } from '../../../packages/core/src/audit-teardown';
 import { EnvironmentLockedError } from '../../../packages/core/src/managed-resources';
 import type { ActorContext } from '../../../packages/core/src/actor';
-import { authErrorResponse, authorizeRequest } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
+import { requestJson } from './json-body';
 import { getApplicationDeletionsRuntime, getApplicationsRuntime } from './runtime';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
 
@@ -28,70 +30,53 @@ export function getApplicationDeletions(actor: ActorContext) {
 /** The refusals of an Application deletion that carry their own status and `code`. */
 function deletionErrorResponse(error: unknown): Response | null {
   if (error instanceof ApplicationDeletionError) {
-    return Response.json({ error: error.message, code: error.code }, { status: error.status });
+    return jsonNoStore({ error: error.message, code: error.code }, { status: error.status });
   }
   // One operation at a time, and Google's own deletion protection: the teardown's hard refusals.
   if (error instanceof EnvironmentLockedError || error instanceof TeardownInvalidStateError) {
-    return Response.json({ error: error.message, code: 'deletion_blocked' }, { status: 409 });
+    return jsonNoStore({ error: error.message, code: 'deletion_blocked' }, { status: 409 });
   }
   return null;
 }
 
-async function respond(run: () => Promise<unknown>, status = 200) {
-  try {
-    return Response.json(await run(), { status });
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-    if (error instanceof SyntaxError) return Response.json({ error: 'Invalid JSON body.' }, { status: 400 });
-    const deletionResponse = deletionErrorResponse(error);
-    if (deletionResponse) return deletionResponse;
-    if (error instanceof InvalidApplication || error instanceof InvalidEnvironment) {
-      return Response.json({ error: error.message }, { status: 400 });
-    }
-    if (error instanceof ApplicationNotFound || error instanceof EnvironmentNotFound) {
-      return Response.json({ error: error.message }, { status: 404 });
-    }
-    if (error instanceof ApplicationConflict || error instanceof EnvironmentConflict) {
-      return Response.json({ error: error.message }, { status: 409 });
-    }
-    return Response.json({ error: 'Environment request failed. Try again.' }, { status: 500 });
+function applicationError(error: unknown): Response | null {
+  const deletionResponse = deletionErrorResponse(error);
+  if (deletionResponse) return deletionResponse;
+  if (error instanceof InvalidApplication || error instanceof InvalidEnvironment) {
+    return jsonNoStore({ error: error.message }, { status: 400 });
   }
+  if (error instanceof ApplicationNotFound || error instanceof EnvironmentNotFound) {
+    return jsonNoStore({ error: error.message }, { status: 404 });
+  }
+  if (error instanceof ApplicationConflict || error instanceof EnvironmentConflict) {
+    return jsonNoStore({ error: error.message }, { status: 409 });
+  }
+  return null;
 }
 
-async function respondWrite(
+const answer = (run: () => Promise<unknown>, status = 200) => respond(run, {
+  failure: 'Environment request failed. Try again.',
+  status,
+  errors: applicationError,
+});
+
+function respondWrite(
   request: Request,
   run: (actor: ActorContext, input: unknown, confirmed: ReadonlySet<string>) => Promise<unknown>,
   status = 200,
 ) {
-  try {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
-      return Response.json({ error: 'Send an application/json request body.' }, { status: 415 });
+      return jsonNoStore({ error: 'Send an application/json request body.' }, { status: 415 });
     }
-    const { body, confirmed } = splitConfirmOverrides<unknown>(await request.json());
-    return Response.json(await run(actor, body, confirmed), { status });
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-    if (error instanceof SyntaxError) return Response.json({ error: 'Invalid JSON body.' }, { status: 400 });
-    const deletionResponse = deletionErrorResponse(error);
-    if (deletionResponse) return deletionResponse;
-    if (error instanceof InvalidApplication || error instanceof InvalidEnvironment) {
-      return Response.json({ error: error.message }, { status: 400 });
-    }
-    if (error instanceof ApplicationNotFound || error instanceof EnvironmentNotFound) {
-      return Response.json({ error: error.message }, { status: 404 });
-    }
-    if (error instanceof ApplicationConflict || error instanceof EnvironmentConflict) {
-      return Response.json({ error: error.message }, { status: 409 });
-    }
-    return Response.json({ error: 'Environment request failed. Try again.' }, { status: 500 });
-  }
+    const { body, confirmed } = splitConfirmOverrides<unknown>(await requestJson(request));
+    return run(actor, body, confirmed);
+  }, status);
 }
 
 export function listApplications(get: GetApplications = getApplications, request?: Request) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return (await get(actor)).listApplications();
   });
@@ -102,7 +87,7 @@ export function createApplication(request: Request, get: GetApplications = getAp
 }
 
 export function viewApplication(id: string, get: GetApplications = getApplications, request?: Request) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return (await get(actor)).getApplication(id);
   });
@@ -117,7 +102,7 @@ export function renameApplication(id: string, request: Request, get: GetApplicat
  * Environment and type, with what is kept, what blocks it and the warnings to confirm. Read-only.
  */
 export function previewApplicationDeletion(id: string, get: GetApplicationDeletions = getApplicationDeletions, request?: Request) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     // `?view=status`: only the deletion in progress, for the page that marks the Application.
     if (request && new URL(request.url).searchParams.get('view') === 'status') return (await get(actor)).status(id);
@@ -137,7 +122,7 @@ export function requestApplicationDeletion(id: string, request: Request, get: Ge
 
 /** `POST /api/applications/{id}/deletion/retry`: continues a deletion that stopped, with what remains. */
 export function retryApplicationDeletion(id: string, request: Request, get: GetApplicationDeletions = getApplicationDeletions) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return (await get(actor)).retry(id);
   }, 202);
@@ -145,7 +130,7 @@ export function retryApplicationDeletion(id: string, request: Request, get: GetA
 
 /** `POST /api/applications/{id}/deletion/cancel`: stops the remaining work. Records stay for what remains. */
 export function cancelApplicationDeletion(id: string, request: Request, get: GetApplicationDeletions = getApplicationDeletions) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return (await get(actor)).cancel(id);
   });
@@ -153,14 +138,14 @@ export function cancelApplicationDeletion(id: string, request: Request, get: Get
 
 /** `GET /api/application-deletions/{id}`: the run and its per-resource progress. */
 export function viewApplicationDeletion(id: string, get: GetApplicationDeletions = getApplicationDeletions, request?: Request) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return (await get(actor)).get(id);
   });
 }
 
 export function listEnvironments(id: string, get: GetApplications = getApplications, request?: Request) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return (await get(actor)).listEnvironments(id);
   });
@@ -171,7 +156,7 @@ export function createEnvironment(id: string, request: Request, get: GetApplicat
 }
 
 export function viewEnvironment(id: string, get: GetApplications = getApplications, request?: Request) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return (await get(actor)).getEnvironmentOverview(id);
   });
@@ -207,7 +192,7 @@ export function forgetCopiedEnvironment(id: string, request: Request, get: GetAp
 
 /** `GET /api/cloud-targets/{id}/environments`: every environment of the project, default first. */
 export function listProjectEnvironments(cloudTargetId: string, get: GetApplications = getApplications, request?: Request) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return { environments: await (await get(actor)).listProjectEnvironments(cloudTargetId) };
   });

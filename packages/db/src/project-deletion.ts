@@ -11,7 +11,7 @@
  * - `restoreFromGoogle` asks Google to restore it and connects it again.
  * - `markDeletedOutside` is for a project Soldeck finds deleted during a check or a sync.
  */
-import { hiddenTargetsOf } from './project-reach';
+import { deletionPlanCloudTargetsSql, hiddenTargetsOf } from './project-reach';
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
@@ -140,8 +140,7 @@ export async function projectDeletionBlockers(db: Queryable, organizationId: str
         AND status NOT IN ('succeeded', 'failed', 'cancelled', 'expired')
       UNION ALL
       SELECT NULL::uuid FROM application_deletions ad WHERE ad.organization_id = $1 AND ad.status IN ('running', 'incomplete')
-        AND EXISTS (SELECT 1 FROM environments e WHERE e.organization_id = ad.organization_id
-          AND e.cloud_target_id = $2 AND e.application_id = ad.application_id)
+        AND EXISTS (SELECT 1 FROM LATERAL (${deletionPlanCloudTargetsSql('ad')}) dp WHERE dp.cloud_target_id = $2)
       UNION ALL
       SELECT NULL::uuid FROM iam_mutation_requests WHERE organization_id = $1 AND cloud_target_id = $2
         AND status = 'requested' AND created_at > clock_timestamp() - interval '2 minutes'
@@ -188,7 +187,7 @@ export function projectDeletions(pool: Pool, boss: PgBoss, scope: string | Actor
 
   /** A change to one project record asked for by a request: it answers `waiting_for_change` while a running change holds the row. */
   const change = <T>(targetId: string, run: (client: PoolClient) => Promise<T>) =>
-    requestTransaction(pool, { organizationId, cloudTargetId: targetId }, run);
+    requestTransaction(pool, { organizationId, cloudTargetId: targetId, hiddenCloudTargetIds: hiddenTargetsOf(scope) }, run);
 
   async function findRow(db: Queryable, targetId: string, lock = ''): Promise<TargetRow> {
     if (!isUuid(targetId)) throw new CloudTargetNotFound('Project not found.');

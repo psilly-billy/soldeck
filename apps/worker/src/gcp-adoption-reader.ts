@@ -4,6 +4,7 @@ import type { AdoptionDependency, AdoptionLimitation, ServiceNativeIdentity } fr
 import { adoptedServiceProviderId } from './adoption-plan';
 import { FOREIGN_INSTALL_REFUSAL, hasSoldeckOwnershipLabels } from '../../../packages/core/src/external-resources';
 import { CLAIM_LABELS_CHANGED_REFUSAL, type ResourceClaimRecord } from '../../../packages/core/src/resource-claim';
+import { GoogleCallError, googleRefusalMessage } from './gcp-denied';
 import { getUserAccessToken } from './gcp-user-credentials';
 
 interface LiveService {
@@ -52,14 +53,29 @@ const preservationBoundaries = [
 /** A recorded claim ("This is mine") lets adoption accept these exact Soldeck labels, and only these. */
 type ClaimLabels = Pick<ResourceClaimRecord, 'labelEnvironmentId' | 'labelInstallId'>;
 
-export async function readCloudRunService(identity: ServiceNativeIdentity, readDependencies = false, claim?: ClaimLabels | null) {
-  const token = await getUserAccessToken();
-  const response = await fetch(`https://run.googleapis.com/v2/${adoptedServiceProviderId(identity)}`, {
+/**
+ * The one way this reader calls Google, as the signed-in account: the token goes to the address
+ * asked for and nowhere else (a redirect is an error), and no quota project is sent.
+ */
+function readGoogle(url: string, token: string, timeoutMs: number): Promise<Response> {
+  return fetch(url, {
     headers: { Authorization: `Bearer ${token}` },
     redirect: 'error',
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!response.ok) throw new Error('The Cloud Run service configuration could not be read.');
+}
+
+export async function readCloudRunService(identity: ServiceNativeIdentity, readDependencies = false, claim?: ClaimLabels | null) {
+  const token = await getUserAccessToken();
+  const what = `Soldeck could not read the Cloud Run service ${identity.nativeName} in ${identity.region}.`;
+  const response = await readGoogle(`https://run.googleapis.com/v2/${adoptedServiceProviderId(identity)}`, token, 15_000).catch(error => {
+    throw new GoogleCallError(`${what} Cloud Run did not answer. Check the internet connection and try again.`, 503, { cause: error });
+  });
+  if (!response.ok) {
+    // What Google said: the missing permission, the API that is off, the service that does not exist.
+    const payload: unknown = await response.json().catch(() => null);
+    throw new GoogleCallError(`${what} ${googleRefusalMessage(response.status, payload)}`, response.status);
+  }
   const live = describeLiveService(identity, await response.json() as LiveService, claim);
   if (!readDependencies) return live;
   await Promise.all(live.dependencies.map(async dependency => {
@@ -69,11 +85,7 @@ export async function readCloudRunService(identity: ServiceNativeIdentity, readD
       ? 'https://secretmanager.googleapis.com/v1/' + dependency.nativeName.split('/').map(encodeURIComponent).join('/')
       : `https://sqladmin.googleapis.com/sql/v1beta4/projects/${encodeURIComponent(project)}/instances/${encodeURIComponent(instance)}`;
     try {
-      const metadata = await fetch(url, {
-        headers: { Authorization: `Bearer ${token}` },
-        redirect: 'error',
-        signal: AbortSignal.timeout(8_000),
-      });
+      const metadata = await readGoogle(url, token, 8_000);
       if (metadata.ok) dependency.resolution = 'resolved';
       else if (metadata.status === 404) dependency.resolution = 'missing';
       await metadata.body?.cancel();

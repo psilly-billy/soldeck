@@ -15,6 +15,7 @@ import { ExternalLink, LoaderCircle, Lock, ShieldAlert } from 'lucide-react';
 import { Sensitive, SensitiveText, useSensitivePreferences } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { errorMessage, fetchJson, sendJson } from '@/lib/api';
+import { ACCESS_LINK_REQUIRED_CODE, reloadForAccessLink } from '@/lib/change-queue';
 
 /** `GET /api/auth/session`: answered whether or not a Google account is signed in. */
 export interface GoogleSessionSummary {
@@ -350,6 +351,11 @@ export function AuthGate({
       .then(async res => ({ ok: res.ok, body: await readJson(res) }))
       .then(result => {
         if (controller.signal.aborted) return;
+        // The browser is not linked to Soldeck (any more): the server shows what to do.
+        if ((result.body as { code?: unknown } | null)?.code === ACCESS_LINK_REQUIRED_CODE) {
+          reloadForAccessLink();
+          return;
+        }
         const session = result.ok ? result.body as Partial<GoogleSessionSummary> | null : null;
         if (session && typeof session.signedIn === 'boolean') {
           setGoogle({

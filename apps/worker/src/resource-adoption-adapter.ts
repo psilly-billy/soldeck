@@ -1,17 +1,19 @@
-import { execFile } from 'node:child_process';
-import { copyFile, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import type { OwnershipChange, OwnershipPreview } from '../../../packages/core/src/resource-adoption';
 import { adoptedServiceAddress, adoptedServiceProviderId, adoptedServiceStatePrefix, verifyAdoptionPlan } from './adoption-plan';
 import { describeLiveService, readCloudRunService } from './gcp-adoption-reader';
-import { getUserAccessToken } from './gcp-user-credentials';
+import { GoogleCallError } from './gcp-denied';
 import { artifactDigest, readArtifact, writtenGeneration, type StructuralArtifactStore } from './structural-artifact-store';
 import { fixedStateLocation, type StateLocationResolver } from './state-location';
+import {
+  copyPrivateFile, createPrivateWorkFolder, initTofuSession, redactSensitiveText, removeWorkFolder, TOFU_ERROR_MESSAGE_LIMIT,
+  writePrivateFile,
+} from './tofu-command';
 
-const exec = promisify(execFile);
+const ADOPTION_COMMAND_TIMEOUT_MS = 5 * 60_000;
 
 export interface OwnershipSnapshot {
   fingerprint: string;
@@ -27,6 +29,39 @@ export interface AdoptionExecutionPort {
 }
 
 export class StaleOwnershipPreview extends Error {}
+
+/**
+ * An ownership command failed for a reason the user can act on. `message` is written for the
+ * user: what Google said when Google gave a reason (the missing permission, the API that is off,
+ * the service that does not exist), with no token, no signed URL and no local path, and never
+ * longer than `TOFU_ERROR_MESSAGE_LIMIT`. The worker stores and shows it as it is.
+ */
+export class OwnershipFailure extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(redactSensitiveText(message).slice(0, TOFU_ERROR_MESSAGE_LIMIT), options);
+    this.name = 'OwnershipFailure';
+  }
+}
+
+/** Every failure of an OpenTofu command or of the sign-in is one the user can act on. */
+function commandFailure(error: unknown): never {
+  if (error instanceof StaleOwnershipPreview || error instanceof OwnershipFailure) throw error;
+  throw new OwnershipFailure(error instanceof Error && error.message ? error.message : 'OpenTofu could not run.', { cause: error });
+}
+
+/** A failed read or write of the records bucket. The store's message names the HTTP status and nothing secret. */
+function recordsFailure(error: unknown): never {
+  if (error instanceof StaleOwnershipPreview || error instanceof OwnershipFailure) throw error;
+  throw new OwnershipFailure(`Soldeck could not use its records bucket for this service. ${error instanceof Error ? error.message : ''}`.trim(), { cause: error });
+}
+
+/** A refused Google call and a sign-in problem are shown; anything else stays an unforeseen error. */
+function shownFailure(error: unknown): never {
+  if (error instanceof GoogleCallError || (error instanceof Error && (error.name === 'GcpCredentialsError' || error.name === 'StateLocationError'))) {
+    throw new OwnershipFailure(error.message, { cause: error });
+  }
+  throw error;
+}
 
 type State = { version: string | null; exactBinding: boolean };
 
@@ -69,7 +104,7 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
 
   private async state(change: OwnershipChange): Promise<State> {
     const { store } = await this.location(change);
-    const object = await readArtifact(store, `${statePrefix(change)}/default.tfstate`);
+    const object = await readArtifact(store, `${statePrefix(change)}/default.tfstate`).catch(recordsFailure);
     if (!object) return { version: null, exactBinding: false };
     const state = JSON.parse(object.bytes.toString()) as {
       version?: number; lineage?: string; serial?: number;
@@ -91,33 +126,31 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
 
   private async withTofu<T>(change: OwnershipChange, run: (cwd: string, tofu: (args: string[]) => Promise<string>) => Promise<T>) {
     const { bucket } = await this.location(change);
-    const cwd = await mkdtemp(join(tmpdir(), 'soldeck-adopted-service-'));
+    const cwd = await createPrivateWorkFolder(tmpdir(), 'soldeck-adopted-service-');
     try {
-      await copyFile(fileURLToPath(new URL('../../../infra/opentofu/adopted-service/main.tf', import.meta.url)), join(cwd, 'main.tf'));
-      const token = await getUserAccessToken();
-      const env = {
-        ...process.env, TF_IN_AUTOMATION: '1', GOOGLE_OAUTH_ACCESS_TOKEN: token,
-        TF_VAR_project_id: change.identity.projectId, TF_VAR_region: change.identity.region,
-        TF_VAR_service_name: change.identity.nativeName,
-      };
-      const tofu = async (args: string[]) => {
-        try {
-          return (await exec(process.env.SOLDECK_TOFU_BIN ?? 'tofu', args, {
-            cwd, env, windowsHide: true, timeout: 5 * 60_000, maxBuffer: 32 * 1024 * 1024,
-          })).stdout;
-        } catch {
-          throw new Error('OpenTofu could not complete the isolated ownership command.');
-        }
-      };
-      await tofu(['init', '-input=false', '-no-color', '-backend-config=bucket=' + bucket,
-        '-backend-config=prefix=' + statePrefix(change), '-backend-config=access_token=']);
-      return await run(cwd, tofu);
+      await copyPrivateFile(fileURLToPath(new URL('../../../infra/opentofu/adopted-service/main.tf', import.meta.url)), join(cwd, 'main.tf'));
+      const session = await initTofuSession({
+        cwd,
+        bucket,
+        prefix: statePrefix(change),
+        extraEnv: {
+          TF_VAR_project_id: change.identity.projectId,
+          TF_VAR_region: change.identity.region,
+          TF_VAR_service_name: change.identity.nativeName,
+        },
+        timeout: ADOPTION_COMMAND_TIMEOUT_MS,
+      }).catch(commandFailure);
+      return await run(cwd, args => session(args).catch(commandFailure));
     } finally {
-      await rm(cwd, { force: true, recursive: true });
+      await removeWorkFolder(cwd);
     }
   }
 
-  async plan(change: OwnershipChange) {
+  plan(change: OwnershipChange) {
+    return this.planChange(change).catch(shownFailure);
+  }
+
+  private async planChange(change: OwnershipChange) {
     const live = await readCloudRunService(change.identity, change.action === 'adopt', change.claim);
     if (change.action === 'release' && !live.identityVerified) {
       throw new StaleOwnershipPreview('Cloud Run did not return the exact adopted service identity.');
@@ -136,7 +169,9 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
         await tofu(['plan', '-input=false', '-no-color', '-lock-timeout=60s', '-out=adopt.tfplan']);
         verifyAdoptionPlan(JSON.parse(await tofu(['show', '-json', 'adopt.tfplan'])), change.identity);
         const plan = await readFile(join(cwd, 'adopt.tfplan'));
-        writtenGeneration(await (await this.location(change)).store.putImmutable(planKey(change), plan));
+        const { store } = await this.location(change);
+        // A refused write comes back as a result, not as a rejection: both end as a records failure.
+        await store.putImmutable(planKey(change), plan).then(writtenGeneration).catch(recordsFailure);
         return artifactDigest(plan);
       });
       const planned = await this.state(change);
@@ -151,7 +186,11 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
     return { preview, snapshot };
   }
 
-  async verify(change: OwnershipChange, snapshot: OwnershipSnapshot) {
+  verify(change: OwnershipChange, snapshot: OwnershipSnapshot) {
+    return this.verifyChange(change, snapshot).catch(shownFailure);
+  }
+
+  private async verifyChange(change: OwnershipChange, snapshot: OwnershipSnapshot) {
     const [live, state] = await Promise.all([readCloudRunService(change.identity), this.state(change)]);
     if (!live.identityVerified || live.fingerprint !== snapshot.fingerprint || state.version !== snapshot.stateVersion ||
         state.exactBinding !== (change.action === 'release')) {
@@ -161,18 +200,22 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
   }
 
   private async savedPlan(change: OwnershipChange, snapshot: OwnershipSnapshot) {
-    const artifact = await readArtifact((await this.location(change)).store, planKey(change));
+    const artifact = await readArtifact((await this.location(change)).store, planKey(change)).catch(recordsFailure);
     if (!artifact || artifactDigest(artifact.bytes) !== snapshot.bundleDigest) {
       throw new StaleOwnershipPreview('The approved saved plan is unavailable or has changed.');
     }
     return artifact.bytes;
   }
 
-  async mutate(change: OwnershipChange, snapshot: OwnershipSnapshot) {
+  mutate(change: OwnershipChange, snapshot: OwnershipSnapshot) {
+    return this.mutateChange(change, snapshot).catch(shownFailure);
+  }
+
+  private async mutateChange(change: OwnershipChange, snapshot: OwnershipSnapshot) {
     await this.withTofu(change, async (cwd, tofu) => {
-      await this.verify(change, snapshot);
+      await this.verifyChange(change, snapshot);
       if (change.action === 'adopt') {
-        await writeFile(join(cwd, 'adopt.tfplan'), await this.savedPlan(change, snapshot), { mode: 0o600 });
+        await writePrivateFile(join(cwd, 'adopt.tfplan'), await this.savedPlan(change, snapshot));
         verifyAdoptionPlan(JSON.parse(await tofu(['show', '-json', 'adopt.tfplan'])), change.identity);
         await tofu(['apply', '-input=false', '-no-color', '-lock-timeout=60s', 'adopt.tfplan']);
       } else {
@@ -181,7 +224,11 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
     });
   }
 
-  async inspect(change: OwnershipChange, snapshot: OwnershipSnapshot) {
+  inspect(change: OwnershipChange, snapshot: OwnershipSnapshot) {
+    return this.inspectChange(change, snapshot).catch(shownFailure);
+  }
+
+  private async inspectChange(change: OwnershipChange, snapshot: OwnershipSnapshot): Promise<'complete' | 'unchanged' | 'unknown'> {
     const state = await this.state(change);
     if (state.version === snapshot.stateVersion) return 'unchanged';
     if (state.version && snapshot.stateVersion) {

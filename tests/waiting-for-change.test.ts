@@ -200,12 +200,12 @@ test('the lock wait limit is local to its transaction and never leaks to the poo
   const { pool, targetId } = context;
   try {
     pool.options.max = 1;
-    await requestTransaction(pool, { cloudTargetId: targetId }, async client => {
+    await requestTransaction(pool, { cloudTargetId: targetId, hiddenCloudTargetIds: null }, async client => {
       expect((await client.query('SHOW lock_timeout')).rows[0].lock_timeout).toBe('1500ms');
     });
     // The same connection, after COMMIT and after a ROLLBACK.
     expect((await pool.query('SHOW lock_timeout')).rows[0].lock_timeout).toBe('0');
-    await requestTransaction(pool, { cloudTargetId: targetId }, async client => {
+    await requestTransaction(pool, { cloudTargetId: targetId, hiddenCloudTargetIds: null }, async client => {
       await waitBrieflyForLocks(client, 250);
       throw new Error('stop');
     }).catch(() => undefined);
@@ -221,7 +221,7 @@ test('a busy row without a running change says "another change"; other errors pa
   try {
     await context.finishChange();
     await context.hold();
-    const error = await requestTransaction(pool, { organizationId: DEFAULT_ORGANIZATION_ID, cloudTargetId: targetId }, client =>
+    const error = await requestTransaction(pool, { organizationId: DEFAULT_ORGANIZATION_ID, cloudTargetId: targetId, hiddenCloudTargetIds: null }, client =>
       client.query('SELECT 1 FROM cloud_targets WHERE id = $1 FOR UPDATE', [targetId])).then(() => null, failure => failure as WaitingForChangeError);
     expect(isWaitingForChangeError(error)).toBe(true);
     expect(error!.running).toBeNull();
@@ -230,10 +230,10 @@ test('a busy row without a running change says "another change"; other errors pa
       error: 'Waiting for another change to finish in Shop.', code: 'waiting_for_change',
       retryAfterSeconds: 3, projectName: 'Shop', waitingFor: null,
     });
-    await expect(queuedBehindChanges(pool, { cloudTargetId: targetId }, async () => { throw new Error('other'); })).rejects.toThrow('other');
+    await expect(queuedBehindChanges(pool, { cloudTargetId: targetId, hiddenCloudTargetIds: null }, async () => { throw new Error('other'); })).rejects.toThrow('other');
     // Unknown or malformed ids never fail the lookup.
-    await expect(findRunningChange(pool, { cloudTargetId: 'not-a-uuid' })).resolves.toEqual({ project: null, running: null });
-    await expect(findRunningChange(pool, { cloudTargetId: randomUUID() })).resolves.toEqual({ project: null, running: null });
+    await expect(findRunningChange(pool, { cloudTargetId: 'not-a-uuid', hiddenCloudTargetIds: null })).resolves.toEqual({ project: null, running: null });
+    await expect(findRunningChange(pool, { cloudTargetId: randomUUID(), hiddenCloudTargetIds: null })).resolves.toEqual({ project: null, running: null });
   } finally {
     await context.release();
     await context.close();
@@ -244,7 +244,7 @@ test('finds what is running in the project: kinds, labels and links', async () =
   const context = await setup();
   const { pool, targetId, environmentId, changeId } = context;
   try {
-    const byProject = await findRunningChange(pool, { projectId });
+    const byProject = await findRunningChange(pool, { projectId, hiddenCloudTargetIds: null });
     expect(byProject.running).toMatchObject({ kind: 'change', id: changeId });
     expect(runningChangeHref(byProject.running!)).toBe(`/projects/${targetId}/environments/${environmentId}?tab=activity`);
 
@@ -252,13 +252,13 @@ test('finds what is running in the project: kinds, labels and links', async () =
     const { rows: [entry] } = await pool.query<{ id: string }>(`INSERT INTO audit_log (organization_id, environment_id, cloud_target_id, actor, action, outcome, details)
       VALUES ($1, $2, $3, 'Alice', 'structural_change_confirmed', 'applying', $4) RETURNING id::text`,
     [DEFAULT_ORGANIZATION_ID, environmentId, targetId, { changeId }]);
-    const withEntry = (await findRunningChange(pool, { environmentId })).running!;
+    const withEntry = (await findRunningChange(pool, { environmentId, hiddenCloudTargetIds: null })).running!;
     expect(withEntry.auditEntryId).toBe(entry.id);
     expect(runningChangeHref(withEntry)).toBe(`/projects/${targetId}/environments/${environmentId}?tab=activity&inspect=activity:${entry.id}`);
 
     // A change that only waits for the user's confirmation holds nothing and is not named.
     await pool.query("UPDATE structural_changes SET status = 'awaiting_confirmation' WHERE id = $1", [changeId]);
-    expect((await findRunningChange(pool, { cloudTargetId: targetId })).running).toBeNull();
+    expect((await findRunningChange(pool, { cloudTargetId: targetId, hiddenCloudTargetIds: null })).running).toBeNull();
 
     // An operation that is running.
     const operationId = randomUUID();
@@ -266,7 +266,7 @@ test('finds what is running in the project: kinds, labels and links', async () =
         environment_id, status, parameters)
       SELECT $1, $2, 'db_backup', 'managed', mr.id, mr.name, $3, mr.environment_id, 'running', '{}'
       FROM managed_resources mr WHERE mr.environment_id = $4`, [DEFAULT_ORGANIZATION_ID, operationId, targetId, environmentId]);
-    const operation = (await findRunningChange(pool, { cloudTargetId: targetId })).running!;
+    const operation = (await findRunningChange(pool, { cloudTargetId: targetId, hiddenCloudTargetIds: null })).running!;
     expect(operation).toMatchObject({ kind: 'operation', id: operationId, operationType: 'db_backup', resourceName: 'orders-db' });
     expect(runningChangeLabel(operation)).toBe('"Back up Database" on orders-db');
     expect(runningChangeHref(operation)).toBe(`/projects/${targetId}/environments/${environmentId}?tab=activity&inspect=operation:${operationId}`);

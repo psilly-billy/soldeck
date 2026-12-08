@@ -3,7 +3,6 @@
  * `/projects/{id}` (redirects to the default environment), `/projects/{id}/environments/{envId}`
  * and the legacy `/environments/{envId}` redirects.
  */
-import { cache } from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { EnvironmentNotFound, type ActorContext, type CloudTarget, type Environment } from '@soldeck/core';
@@ -13,6 +12,7 @@ import { getApplicationsRuntime } from '@/runtime';
 import { getExternalResourcesService } from '@/external-resources-api';
 import { getAuditLogExplorer } from '@/audit-log-api';
 import { resolvePageAuth } from '@/server-auth';
+import { cacheForActor } from '@/lib/cached-actor';
 import { formatDeployTitle, formatProjectTitle, formatWorkspaceTitle, PLAIN_TITLE_METADATA } from '@/lib/page-titles';
 import { readServerSensitivePreferences } from '@/lib/sensitive-server';
 import {
@@ -56,20 +56,14 @@ export type WorkspaceCloudTarget = CloudTarget & {
   googleDeletedAt?: Date | string | null;
 };
 
-const loadEnvironmentCached = cache(async (
-  organizationId: string,
-  actorName: string,
-  googleEmail: string,
+const loadEnvironmentCached = cacheForActor(async (
+  actor: ActorContext,
   environmentId: string,
 ): Promise<{ environment: Environment; cloudTarget: WorkspaceCloudTarget } | null> => {
-  const actor: ActorContext = {
-    organizationId,
-    actor: actorName,
-    ...(googleEmail ? { googleEmail } : {}),
-  };
   const service = await getApplicationsRuntime(actor);
   try {
     const { environment, cloudTarget } = await service.getEnvironmentOverview(environmentId);
+    if (actor.hiddenCloudTargetIds?.includes(cloudTarget.id)) return null;
     return { environment, cloudTarget: cloudTarget as WorkspaceCloudTarget };
   } catch (error: unknown) {
     if (error instanceof EnvironmentNotFound) return null;
@@ -79,12 +73,7 @@ const loadEnvironmentCached = cache(async (
 
 /** Loads one environment with its project, returning `null` when not found (deduped per request). */
 export async function findEnvironment(actor: ActorContext, environmentId: string) {
-  return loadEnvironmentCached(
-    actor.organizationId,
-    actor.actor,
-    actor.googleEmail ?? '',
-    environmentId,
-  );
+  return loadEnvironmentCached(actor, environmentId);
 }
 
 /**

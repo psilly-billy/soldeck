@@ -14,9 +14,10 @@ import {
 } from 'lucide-react';
 import { cn } from 'cn';
 import type {
-  Deployment, DeploymentSourceConfig, ManagedResource,
+  Deployment, DeploymentSourceConfig, GitHubConnectionOwner, ManagedResource,
 } from '@soldeck/core';
 import { deploymentWasStaged } from '../services/deployment-outcome';
+import { githubConnectionReason } from '../services/github-source-picker';
 import { initialPushDetection, PushDetectionPicker } from '../services/push-detection-picker';
 import { ElapsedTime, RelativeTime } from '@/components/relative-time';
 import { Sensitive } from '@/components/sensitive';
@@ -296,10 +297,12 @@ function SourceForm({ resource, config, protectedName, onDone }: {
 /* Sources                                                             */
 /* ------------------------------------------------------------------ */
 
-function SourceRow({ resource, config, authorized, protectedName, latest, serving, onConfigure }: {
+function SourceRow({ resource, config, authorized, githubConnection, protectedName, latest, serving, onConfigure }: {
   resource: ManagedResource;
   config: DeploymentSourceConfig | undefined;
   authorized: boolean;
+  /** Whose GitHub connection the source uses. `other`: it keeps deploying, and this account cannot change it. */
+  githubConnection?: GitHubConnectionOwner | null;
   protectedName: string | undefined;
   latest: Deployment | undefined;
   /** Observed serving revisions, so a promoted staged Deployment reads Live. */
@@ -326,12 +329,18 @@ function SourceRow({ resource, config, authorized, protectedName, latest, servin
   const promoteReason = gate('run.services.update');
   const notProvisioned = resource.status !== 'healthy';
   const requiresReview = protectedName && !config?.automaticDeploy;
+  // Authorizing saves the source, which needs this account's own GitHub connection.
+  const authorizeSteps = githubConnection === 'other'
+    ? 'connect GitHub with this account in its source settings, then type the environment name there'
+    : 'open its source settings and type the environment name';
   // A Job deploy updates the Job, a Service deploy the Service.
   const reason = gate(resource.resourceType === 'job' ? 'run.jobs.update' : DEPLOY_PERMISSION) ?? (notProvisioned
     ? `Deploy is available once this ${kind.label} is provisioned in GCP.`
     : inFlight ? `A Deployment of this ${kind.label} is already in progress.`
-      : protectedName && !authorized ? 'Authorize this Git source for the protected environment first: open its source settings and type the environment name.' : null);
+      : protectedName && !authorized ? `Authorize this Git source for the protected environment first: ${authorizeSteps}.` : null);
   const migrationJob = config?.preDeployMigrationJobId ? resourceName(config.preDeployMigrationJobId)?.name : undefined;
+  // Deploy stays available: only changing the source needs this account's own GitHub connection.
+  const connectionReason = githubConnectionReason(githubConnection);
 
   async function deploy() {
     setStarting(true);
@@ -445,10 +454,11 @@ function SourceRow({ resource, config, authorized, protectedName, latest, servin
               </GatedButton>
             )}
             {onConfigure ? (
-              <Button
+              <GatedButton
                 type="button"
                 variant="outline"
                 size="sm"
+                reason={connectionReason}
                 aria-label={config ? `Configure source for ${resource.name}` : `Connect repository to ${resource.name}`}
                 onClick={onConfigure}
               >
@@ -456,7 +466,7 @@ function SourceRow({ resource, config, authorized, protectedName, latest, servin
                   ? <Settings2 className="size-3.5" aria-hidden="true" />
                   : <GitBranch className="size-3.5" aria-hidden="true" />}
                 {config ? 'Configure' : 'Connect repository'}
-              </Button>
+              </GatedButton>
             ) : (
               <Link
                 href={resourceDetailHref({ kind: resource.resourceType, origin: 'managed', id: resource.id }, { tab: 'settings' })}
@@ -471,8 +481,11 @@ function SourceRow({ resource, config, authorized, protectedName, latest, servin
         </div>
       </div>
 
+      {connectionReason && (
+        <p className="mt-2 pl-[23px] text-xs text-muted-foreground" data-testid="github-connection-notice">{connectionReason}</p>
+      )}
       {protectedName && config && !authorized && (
-        <p className="mt-2 text-xs text-muted-foreground">Authorize this Git source for the protected environment: open its source settings and type the environment name.</p>
+        <p className="mt-2 text-xs text-muted-foreground">Authorize this Git source for the protected environment: {authorizeSteps}.</p>
       )}
       {review && config && (
         <form className="mt-2 grid gap-2 text-xs" onSubmit={event => { event.preventDefault(); void deploy(); }}>
@@ -637,8 +650,10 @@ export function DeploymentsTab() {
     .filter(resource => resource.resourceType === 'service' || resource.resourceType === 'job')
     .sort((a, b) => a.name.localeCompare(b.name));
   const protectionFor = (resourceId: string) => deploymentProtectionNames?.[resourceId] ?? (protectedEnvironment ? environment.name : undefined);
-  const sourceFor = (resourceId: string) =>
-    deploymentSources.find(source => source.managedResourceId === resourceId)?.config;
+  // Each source arrives with `githubConnection` from the deployments API (the database layer computes it).
+  const summaryFor = (resourceId: string): ((typeof deploymentSources)[number] & { githubConnection?: GitHubConnectionOwner | null }) | undefined =>
+    deploymentSources.find(source => source.managedResourceId === resourceId);
+  const sourceFor = (resourceId: string) => summaryFor(resourceId)?.config;
   const liveFor = (deployment: Deployment) => liveItems.find(item => item.id === 'deployment:' + deployment.id);
 
   // Include older pages when filtering history.
@@ -710,7 +725,8 @@ export function DeploymentsTab() {
                   resource={resource}
                   config={sourceFor(resource.id)}
                   protectedName={protectionFor(resource.id)}
-                  authorized={Boolean(deploymentSources.find(source => source.managedResourceId === resource.id)?.authorized)}
+                  authorized={Boolean(summaryFor(resource.id)?.authorized)}
+                  githubConnection={summaryFor(resource.id)?.githubConnection}
                   latest={deployments.find(deployment => deployment.managedResourceId === resource.id)}
                   serving={serving}
                   onConfigure={resource.resourceType === 'job' ? () => setConfiguring(resource) : undefined}

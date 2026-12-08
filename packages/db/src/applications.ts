@@ -1,5 +1,5 @@
 import { requireOverrides, type OverridableWarning } from '../../core/src/overrides';
-import { hiddenTargetsOf } from './project-reach';
+import { hiddenTargetsOf, visibleApplicationSql } from './project-reach';
 import type { Pool, PoolClient } from 'pg';
 import { activeStateMoveSql } from './state-location';
 import { queuedBehindChanges, waitBrieflyForLocks } from './change-queue';
@@ -109,7 +109,7 @@ export function applications(pool: Pool, scope: string | ActorContext) {
    */
   function environmentTransaction<T>(environmentId: string, run: (client: PoolClient) => Promise<T>): Promise<T> {
     if (typeof scope === 'string') return transaction(run);
-    return queuedBehindChanges(pool, { organizationId, environmentId }, () => transaction(async client => {
+    return queuedBehindChanges(pool, { organizationId, environmentId, hiddenCloudTargetIds: hidden }, () => transaction(async client => {
       await waitBrieflyForLocks(client);
       return run(client);
     }));
@@ -124,8 +124,13 @@ export function applications(pool: Pool, scope: string | ActorContext) {
 
   async function findApplication(id: string, client: Pool | PoolClient, lock = false) {
     if (!isUuid(id)) throw new ApplicationNotFound('Application not found.');
-    const { rows: [application] } = await client.query<Application>(`SELECT ${applicationColumns}
-      FROM applications WHERE organization_id = $1 AND id = $2 ${lock ? 'FOR UPDATE' : ''}`, [organizationId, id]);
+    const { rows: [application] } = await client.query<Application>(
+      `SELECT ${applicationColumns} FROM applications a
+       WHERE a.organization_id = $1 AND a.id = $2
+         ${hidden.length ? `AND ${visibleApplicationSql('a', '$3')}` : ''}
+       ${lock ? 'FOR UPDATE OF a' : ''}`,
+      hidden.length ? [organizationId, id, hidden] : [organizationId, id],
+    );
     if (!application) throw new ApplicationNotFound('Application not found.');
     return application;
   }
@@ -166,10 +171,14 @@ export function applications(pool: Pool, scope: string | ActorContext) {
 
   async function assertNameAvailable(client: PoolClient, environment: { cloudTargetId: string; applicationId: string },
     name: string, exceptId: string | null) {
-    const taken = await client.query(`SELECT 1 FROM environments WHERE organization_id = $1
-      AND (cloud_target_id = $2 OR application_id = $3) AND name = $4 AND ($5::uuid IS NULL OR id <> $5::uuid) LIMIT 1`,
+    const { rows: [taken] } = await client.query<{ here: boolean }>(`SELECT bool_or(cloud_target_id = $2) AS here
+      FROM environments WHERE organization_id = $1
+      AND (cloud_target_id = $2 OR application_id = $3) AND name = $4 AND ($5::uuid IS NULL OR id <> $5::uuid)
+      HAVING count(*) > 0`,
     [organizationId, environment.cloudTargetId, environment.applicationId, name, exceptId]);
-    if (taken.rowCount) throw new EnvironmentConflict(`An environment named "${name}" already exists in this project.`);
+    // The name can also be taken by an Environment of the same grouping in another project, which
+    // the account may not see. Say where only when it is this project.
+    if (taken) throw new EnvironmentConflict(`An environment named "${name}" already exists${taken.here ? ' in this project' : ''}.`);
   }
 
   async function projectEnvironments(client: Pool | PoolClient, project: ProjectRow): Promise<ProjectEnvironment[]> {
@@ -189,15 +198,11 @@ export function applications(pool: Pool, scope: string | ActorContext) {
   return {
     async listApplications() {
       // Left out: a grouping whose Environments are all in projects the signed-in account cannot
-      // reach, and an empty grouping named after such a project.
+      // reach, and an empty grouping named after such a project (shared rule in project-reach.ts).
       const { rows } = await pool.query<Application>(`SELECT ${applicationColumns}
-        FROM applications WHERE organization_id = $1
-          AND (EXISTS (SELECT 1 FROM environments e WHERE e.organization_id = applications.organization_id
-                 AND e.application_id = applications.id AND NOT (e.cloud_target_id = ANY($2::uuid[])))
-            OR NOT (EXISTS (SELECT 1 FROM environments e WHERE e.organization_id = applications.organization_id
-                 AND e.application_id = applications.id)
-              OR applications.name IN (SELECT h.project_id FROM cloud_targets h WHERE h.id = ANY($2::uuid[]))))
-        ORDER BY name, id`, [organizationId, hidden]);
+        FROM applications a WHERE a.organization_id = $1
+          AND ${visibleApplicationSql('a', '$2')}
+        ORDER BY a.name, a.id`, [organizationId, hidden]);
       return rows;
     },
 

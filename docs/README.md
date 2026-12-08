@@ -67,6 +67,7 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0004](adr/0004-typescript-monorepo-and-postgres-queue.md) | One TypeScript repository, with the queue in PostgreSQL |
 | [ADR 0005](adr/0005-act-as-the-signed-in-google-account.md) | Soldeck acts as the signed-in Google account |
 | [ADR 0006](adr/0006-show-only-reachable-projects.md) | Show only the projects the signed-in account can reach |
+| [ADR 0007](adr/0007-github-connections-belong-to-a-google-account.md) | A GitHub connection belongs to the Google account that made it |
 
 ## Project pages
 

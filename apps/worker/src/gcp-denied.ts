@@ -43,6 +43,17 @@ export interface GoogleRefusal {
   message: string;
 }
 
+/**
+ * A Google call failed. `message` is what Google said, in plain words (`googleRefusalMessage`),
+ * so it can be stored and shown to the user as it is.
+ */
+export class GoogleCallError extends Error {
+  constructor(message: string, readonly status: number, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'GoogleCallError';
+  }
+}
+
 const ERROR_INFO = 'type.googleapis.com/google.rpc.ErrorInfo';
 const PRECONDITION_FAILURE = 'type.googleapis.com/google.rpc.PreconditionFailure';
 

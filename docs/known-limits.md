@@ -32,6 +32,7 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 - **The web app runs as a development server.** `pnpm start` starts Next.js in development mode. Soldeck refuses to work when started as a production build.
 - **Node.js 22 only.** The supported range is 22.13 or later, below 23. The setup check fails on any other version.
 - **No container image of Soldeck.** You run it from a clone of the repository. Only the optional webhook receiver has a Dockerfile.
+- **OpenTofu reaches the records bucket with your sign-in file's quota project.** gcloud writes a `quota_project_id` into its application sign-in file. Soldeck's own Google calls and the Google provider do not send it, but OpenTofu sends it with every read and write of a project's records bucket. If your account may not use that project for quota, or the project is gone, changes fail at the records bucket with Google's message about the quota project. `gcloud auth application-default set-quota-project <project>` picks another one.
 - **Every change sets OpenTofu up from scratch.** Each preview and each apply runs `tofu init` in a new, empty working directory. Because of this, OpenTofu fetches the Google provider each time. This adds time to every change and needs a network connection.
 - **Soldeck must be running.** Changes, deploys from pushes and other background work run only while the web app and worker are running on your computer. You must also be signed in.
 
@@ -60,8 +61,10 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 
 ## Local access
 
-- **No password.** Soldeck has no login of its own. Every program and user on the computer that can reach its port can use it as you.
-- **This computer only.** The web server listens on `127.0.0.1` and accepts only `127.0.0.1` and `localhost` as host names. There is no hosted version and no supported way to reach it from another machine.
+- **No password, one access key.** Soldeck has no login of its own. A request must carry an access key that only your user account on this computer can read; a browser gets it once, through the link `pnpm start` prints. It keeps out other users of the computer. It does not keep out software running as you.
+- **The key is a cookie for `127.0.0.1`, whatever the port.** Browsers send cookies to every port of a host, and the cookie is the key itself. A web server that another user or program of this computer runs on a local port receives the key if you open its address in the same browser, and can then act as you against Soldeck. That includes Soldeck's own port while Soldeck is stopped. This is not closed yet. Do not open local addresses you did not start yourself in the browser you use for Soldeck; `pnpm access-link --reset` replaces the key.
+- **Every browser is linked once.** Another browser, a private window, or `localhost` when you linked `127.0.0.1`, needs its own link.
+- **This computer only.** The web server listens on `127.0.0.1` and accepts only `127.0.0.1`, `localhost` and `[::1]` as host names, written exactly so. There is no hosted version and no supported way to reach it from another machine.
 - **Hiding values on screen is not protection.** The page still loads blurred values.
 
 See [Signing in](signing-in.md).
@@ -69,7 +72,9 @@ See [Signing in](signing-in.md).
 ## More than one Google account on the same computer
 
 - **Hiding projects is not a security boundary.** Each account sees only the projects it can reach, but all accounts share one local database. See [SECURITY.md](../SECURITY.md#what-another-google-account-sees-on-the-same-computer).
-- **GitHub connections are shared.** A connected GitHub account belongs to the install, not to the Google account that connected it.
+- **Names are unique across accounts.** A grouping name is unique in the whole install, and an Environment name within its grouping. A name taken by something in a project you cannot see is refused with "already exists", without saying where.
+- **A guessed project ID can be confirmed.** A request that names the Google Cloud project ID of a stored project you cannot reach answers `404 Not found.`; an ID Soldeck never stored does not. Soldeck's own ids cannot be guessed.
+- **A GitHub connection belongs to the Google account that made it.** Another Google account on the same install does not see it and connects GitHub itself. Services that are already set up keep deploying; only an account with its own connection changes their Git source. There is no way yet to remove one account's connection in Soldeck. See [Connect a GitHub App](github-app.md#a-github-connection-belongs-to-your-google-account).
 
 ## GitHub
 

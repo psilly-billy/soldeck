@@ -9,9 +9,9 @@ import {
   type OpenTofuEnvironment, type PlannedResource, type StructuralRecoveryCommand,
 } from '../packages/core/src/managed-resources';
 import {
-  apisTurnedOnNote, buildOpenTofuVariables, checkRequiredGcpApis, GcpOpenTofuStructuralAdapter,
-  hasIamAuthDatabaseBinding, parseOpenTofuPlan, reconcileRuntimeCloudSqlIamUser, requiredApisForResources,
-  runtimeServiceAccountEmail,
+  apisTurnedOnNote, buildOpenTofuVariables, checkRequiredGcpApis, fetchGoogleApi, GcpOpenTofuStructuralAdapter,
+  hasIamAuthDatabaseBinding, inspectExternalDatabase, parseOpenTofuPlan, readDatabaseDiskSize,
+  reconcileRuntimeCloudSqlIamUser, requiredApisForResources, runtimeServiceAccountEmail,
 } from '../apps/worker/src/opentofu-runner';
 
 import { artifactDigest, artifactJson, InMemoryStructuralArtifactStore, readArtifact, structuralPlanKey } from '../apps/worker/src/structural-artifact-store';
@@ -688,7 +688,7 @@ describe('OpenTofu structural adapter', () => {
   it('isolates GCS state and applies the saved plan once across worker instances', async () => {
     const root = await mkdtemp(join(dirname(fileURLToPath(import.meta.url)), '.tofu-test-'));
     let plannedVariables: string | undefined;
-    const calls: { args: readonly string[]; cwd: string; env: NodeJS.ProcessEnv }[] = [];
+    const calls: { args: readonly string[]; cwd: string; env: Readonly<Record<string, string>> }[] = [];
     vi.stubEnv('GOOGLE_APPLICATION_CREDENTIALS', 'must-not-be-used.json');
     vi.stubEnv('GOOGLE_CREDENTIALS', 'must-not-be-used');
     vi.stubEnv('TF_CLI_ARGS_apply', '-lock=false');
@@ -698,17 +698,18 @@ describe('OpenTofu structural adapter', () => {
         workDirectory: join(root, 'runs'),
         planDirectory: join(root, 'plans'),
         accessToken: vi.fn(async () => 'user-access-token'),
-        execute: async (args: readonly string[], { cwd, env }: { cwd: string; env: NodeJS.ProcessEnv }) => {
+        describeCredentials: async () => ({ path: '/example/signed-in.json' }),
+        execute: async (args: readonly string[], { cwd, env }: { cwd: string; env: Readonly<Record<string, string>> }) => {
           calls.push({ args, cwd, env });
-          expect(env.GOOGLE_APPLICATION_CREDENTIALS).toBeUndefined();
-          expect(env.GOOGLE_CREDENTIALS).toBeUndefined();
-          expect(env.TF_CLI_ARGS_apply).toBeUndefined();
+          // The runner hands over only what Soldeck sets on purpose: the sign-in file for the records
+          // bucket on every command, and the access token after init. Nothing of the worker's own environment.
           if (args[0] === 'init') {
-            expect(env.GOOGLE_OAUTH_ACCESS_TOKEN).toBeUndefined();
+            expect(env).toEqual({ GOOGLE_BACKEND_CREDENTIALS: '/example/signed-in.json' });
+            expect(args).toContain('-backend-config=access_token=');
             await writeFile(join(cwd, '.terraform.lock.hcl'), 'pinned provider');
             return '';
           }
-          expect(env.GOOGLE_OAUTH_ACCESS_TOKEN).toBe('user-access-token');
+          expect(env).toEqual({ GOOGLE_BACKEND_CREDENTIALS: '/example/signed-in.json', GOOGLE_OAUTH_ACCESS_TOKEN: 'user-access-token' });
           if (args[0] === 'plan') {
             expect(args).toContain('-json');
             const variables = await readFile(join(cwd, 'terraform.tfvars.json'), 'utf8');
@@ -1013,17 +1014,16 @@ describe('OpenTofu structural adapter', () => {
     const root = await mkdtemp(join(dirname(fileURLToPath(import.meta.url)), '.tofu-test-'));
     try {
       execFile.mockImplementation((_file, args, _options, callback) => {
-        if (args[0] === 'init') return callback(null, { stdout: '' });
-        if (args[0] === 'show') return callback(null, { stdout: '{}' });
-        callback(Object.assign(new Error('CLI failed'), {
-          stderr: '\u001b[31mError: Provider rejected the input\u001b[0m\n' +
-            'ya29.test-token Bearer other-token GOOGLE_OAUTH_ACCESS_TOKEN="debug-token" supplied-token',
-          stdout: 'Unrelated stdout',
-        }));
+        if (args[0] === 'init') return callback(null, '', '');
+        if (args[0] === 'show') return callback(null, '{}', '');
+        callback(Object.assign(new Error('CLI failed'), { code: 1 }), 'Unrelated stdout',
+          '\u001b[31mError: Provider rejected the input\u001b[0m\n' +
+            'ya29.test-token Bearer other-token GOOGLE_OAUTH_ACCESS_TOKEN="debug-token" supplied-token');
       });
       const adapter = new GcpOpenTofuStructuralAdapter({
         stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root, planDirectory: join(root, 'plans'),
         accessToken: async () => 'supplied-token',
+        describeCredentials: async () => ({ path: '/example/adc.json' }),
         checkApis: async () => {},
         readDatabaseDiskSize: async () => null,
       });
@@ -1051,15 +1051,14 @@ describe('OpenTofu structural adapter', () => {
     const root = await mkdtemp(join(dirname(fileURLToPath(import.meta.url)), '.tofu-test-'));
     try {
       execFile.mockImplementation((_file, args, _options, callback) => {
-        if (args[0] === 'init') return callback(null, { stdout: '' });
-        if (args[0] === 'show') return callback(null, { stdout: '{}' });
-        callback(Object.assign(new Error('CLI failed'), {
-          stderr: `\u001b[31m${stderr}\u001b[0m\nBearer leaked-token supplied-token`,
-        }));
+        if (args[0] === 'init') return callback(null, '', '');
+        if (args[0] === 'show') return callback(null, '{}', '');
+        callback(Object.assign(new Error('CLI failed'), { code: 1 }), '', `\u001b[31m${stderr}\u001b[0m\nBearer leaked-token supplied-token`);
       });
       const adapter = new GcpOpenTofuStructuralAdapter({
         stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root, planDirectory: join(root, 'plans'),
         accessToken: async () => 'supplied-token',
+        describeCredentials: async () => ({ path: '/example/adc.json' }),
         reconcileIamUser: async () => {},
       });
       const operation = adapter.destroyEnvironment({
@@ -1255,5 +1254,76 @@ describe('OpenTofu structural adapter', () => {
 
     await reconcileRuntimeCloudSqlIamUser(environment, false, { fetchImpl: iamFetch, resolveToken: async () => 'owner-token' });
     expect(bindings).toEqual([]);
+  });
+
+  it('pins fetchGoogleApi headers to Authorization (and optional Content-Type) with no quota-project header', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(input), init });
+      const url = String(input);
+      if (url.includes(':batchGet')) {
+        return new Response(JSON.stringify({ services: [{ config: { name: 'run.googleapis.com' }, state: 'DISABLED' }] }), { status: 200 });
+      }
+      if (url.includes(':batchEnable')) {
+        return new Response(JSON.stringify({ name: 'operations/op-1', done: false }), { status: 200 });
+      }
+      if (url.endsWith('/operations/op-1')) {
+        return new Response(JSON.stringify({ name: 'operations/op-1', done: true }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ settings: { dataDiskSizeGb: '20' } }), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    await fetchGoogleApi('https://sqladmin.googleapis.com/v1/projects/example-project/instances/db', 'tok-get', {
+      timeoutMs: 15_000,
+      fetchImpl: mockFetch,
+    });
+    await fetchGoogleApi('https://serviceusage.googleapis.com/v1/projects/example-project/services:batchEnable', 'tok-post', {
+      method: 'POST',
+      contentType: 'application/json',
+      body: JSON.stringify({ serviceIds: ['run.googleapis.com'] }),
+      timeoutMs: 15_000,
+      fetchImpl: mockFetch,
+    });
+
+    expect(calls[0].init).toMatchObject({
+      headers: { Authorization: 'Bearer tok-get' },
+      redirect: 'error',
+      signal: expect.any(AbortSignal),
+    });
+    expect(Object.keys(calls[0].init?.headers as Record<string, string>)).toEqual(['Authorization']);
+
+    expect(calls[1].init).toMatchObject({
+      method: 'POST',
+      headers: { Authorization: 'Bearer tok-post', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serviceIds: ['run.googleapis.com'] }),
+      redirect: 'error',
+      signal: expect.any(AbortSignal),
+    });
+    expect(Object.keys(calls[1].init?.headers as Record<string, string>).sort()).toEqual(['Authorization', 'Content-Type']);
+
+    // Verify checkRequiredGcpApis (batchGet, batchEnable, poll), readDatabaseDiskSize, and
+    // inspectExternalDatabase all send Authorization with redirect: 'error' and no x-goog-user-project.
+    calls.length = 0;
+    await checkRequiredGcpApis('example-project', ['run.googleapis.com'], 'tok-apis', {
+      fetchImpl: mockFetch,
+      pollIntervalMs: 0,
+    });
+    vi.stubGlobal('fetch', mockFetch);
+    try {
+      await readDatabaseDiskSize('example-project', 'db', 'tok-disk');
+      await inspectExternalDatabase(
+        { id: 'ext-db-1', projectId: 'example-project', region: 'us-central1', instanceName: 'db' },
+        'tok-inspect',
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(calls).toHaveLength(5);
+    for (const call of calls) {
+      const headerNames = Object.keys((call.init?.headers as Record<string, string>) ?? {}).map(k => k.toLowerCase());
+      expect(headerNames).toContain('authorization');
+      expect(headerNames).not.toContain('x-goog-user-project');
+      expect(call.init?.redirect).toBe('error');
+    }
   });
 });

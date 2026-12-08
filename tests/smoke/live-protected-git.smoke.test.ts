@@ -6,11 +6,11 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
-import { handleGitHubWebhook, postDeployment } from '../../apps/web/src/deployments-api';
+import { postDeployment } from '../../apps/web/src/deployments-api';
 import { confirmOperationHandler, createOperationHandler } from '../../apps/web/src/operations-api';
 import { GcpApiError, GcpDay2OperationsAdapter, GcpDeploymentExecutionAdapter, GcpUserTokenProvider } from '../../apps/worker/src/gcp-ops-adapter';
 import type { ActorContext } from '../../packages/core/src/actor';
-import { GitHubProviderAdapter, type Deployment, type DeploymentSourceConfig } from '../../packages/core/src/deployments';
+import { GitHubProviderAdapter, WebhookVerificationError, type Deployment, type DeploymentSourceConfig } from '../../packages/core/src/deployments';
 import { applications, DEFAULT_ORGANIZATION_ID, LOCAL_DATABASE_URL } from '../../packages/db/src/index';
 import { deployments, runDeploymentWorker } from '../../packages/db/src/deployments';
 import { day2Operations, runOperationsWorker } from '../../packages/db/src/operations';
@@ -119,15 +119,15 @@ test.skipIf(!enabled)('stages, approves, and automatically deploys protected Git
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       });
       const post = (role: keyof typeof tokens, body: object) => postDeployment(environment.id, request(role, { managedResourceId: resourceId, ...body }), get, git);
-      const deliver = (eventHeaders: Headers) => handleGitHubWebhook(new Request('http://127.0.0.1/api/webhooks/github', {
-        method: 'POST', headers: eventHeaders, body: new Uint8Array(rawBody),
-      }), get, git);
+      // A push reaches the store the way the worker's Pub/Sub receiver hands it over: headers and the raw body.
+      const webhookStore = deployments(pool, boss, { actor: 'github-webhook', organizationId: org });
+      const deliver = (eventHeaders: Headers) => webhookStore.handleGitWebhook(eventHeaders, new Uint8Array(rawBody), git);
       const source: DeploymentSourceConfig = { sourceType: 'git_cloud_build', repo, branch, buildStrategy: 'dockerfile',
         automaticDeploy: true, preDeployMigrationJobId: jobId };
       const configuration = { action: 'configure', source, confirmationText: name };
       expect((await post('operator', configuration)).status).toBe(403);
       expect((await post('admin', { ...configuration, confirmationText: 'wrong-name' })).status).toBe(400);
-      expect(await (await deliver(headers)).json()).toEqual({ deployments: [] });
+      expect(await deliver(headers)).toEqual([]);
       const configured = await post('admin', configuration);
       expect(configured.status).toBe(202);
       const reviewedSource = await configured.json();
@@ -187,13 +187,11 @@ test.skipIf(!enabled)('stages, approves, and automatically deploys protected Git
 
       const invalidHeaders = new Headers(headers);
       invalidHeaders.set('x-hub-signature-256', 'sha256=' + '0'.repeat(64));
-      expect((await deliver(invalidHeaders)).status).toBe(401);
-      const webhook = await deliver(headers);
-      expect(webhook.status).toBe(202);
-      const received = await webhook.json();
-      expect(received.deployments).toEqual([expect.objectContaining({ actor: push!.actor, commitSha: push!.commitSha })]);
-      expect(await (await deliver(headers)).json()).toEqual({ deployments: [] });
-      const automatic = await finished(received.deployments[0]);
+      await expect(deliver(invalidHeaders)).rejects.toBeInstanceOf(WebhookVerificationError);
+      const received = await deliver(headers);
+      expect(received).toEqual([expect.objectContaining({ actor: push!.actor, commitSha: push!.commitSha })]);
+      expect(await deliver(headers)).toEqual([]);
+      const automatic = await finished(received[0]);
       expect(automatic).toMatchObject({ mode: 'automatic', rolloutOutcome: 'promoted', active: true });
       expect(await liveRevision()).toEqual([{ revision: automatic.revisionName, percent: 100 }]);
       console.info('Verified signed GitHub delivery and replay rejection', { delivery: headers.get('x-github-delivery'), revision: automatic.revisionName });

@@ -14,7 +14,9 @@
 import { SignInRequiredError } from '../../../packages/core/src/actor';
 import { FakeAccountAccessAdapter, type AccountAccessPort } from '../../../packages/core/src/gcp-permissions';
 import type { SoldeckSession } from '../../../packages/db/src/soldeck-session';
-import { backgroundWorkState, githubWebhookQueueConfigured, type BackgroundWorkSummary } from '../../../packages/db/src/background-work';
+import {
+  backgroundWorkState, githubWebhookQueueConfigured, type BackgroundWorkSummary, type HiddenBackgroundWorkScope,
+} from '../../../packages/db/src/background-work';
 
 /** Short on purpose: an account switched in gcloud, outside Soldeck, is noticed within this time. The lookup itself is a local file check. */
 export const GOOGLE_SESSION_CACHE_MS = 2_000;
@@ -26,8 +28,11 @@ export interface GoogleSessionStore {
   clear(): Promise<string | null>;
   /** Forgets what Soldeck cached about the account (project access). Called on sign-out. */
   forgetAccount(account: string): Promise<void>;
-  /** Queued background jobs that have not started. Without it the count is 0. */
-  countWaitingWork?(): Promise<number>;
+  /**
+   * Queued background jobs that have not started. Without it the count is 0. With `hidden`, jobs
+   * that belong only to projects the signed-in account cannot reach are left out.
+   */
+  countWaitingWork?(hidden?: HiddenBackgroundWorkScope | null): Promise<number>;
 }
 
 export interface GoogleSessionDependencies {
@@ -52,11 +57,14 @@ export function createMemoryGoogleSessionStore(initialAccount: string | null = n
   session: SoldeckSession | null;
   forgotten: string[];
   waitingWork: number;
+  /** What `countWaitingWork` was last asked to leave out. */
+  waitingWorkScope: HiddenBackgroundWorkScope | null | undefined;
 } {
   const store = {
     session: initialAccount ? { account: initialAccount, signedInAt: new Date().toISOString() } : null as SoldeckSession | null,
     forgotten: [] as string[],
     waitingWork: 0,
+    waitingWorkScope: undefined as HiddenBackgroundWorkScope | null | undefined,
     async read() {
       return store.session ? { ...store.session } : null;
     },
@@ -72,7 +80,8 @@ export function createMemoryGoogleSessionStore(initialAccount: string | null = n
     async forgetAccount(account: string) {
       store.forgotten.push(account);
     },
-    async countWaitingWork() {
+    async countWaitingWork(hidden?: HiddenBackgroundWorkScope | null) {
+      store.waitingWorkScope = hidden;
       return store.waitingWork;
     },
   };
@@ -178,10 +187,15 @@ export async function readGoogleSessionState(options: { fresh?: boolean; now?: n
 /**
  * Whether the worker starts new work (round 18). It does only while somebody is signed in: the
  * same rule the worker applies (packages/db/src/background-work.ts), from the same two accounts.
+ *
+ * `hidden` names the projects the signed-in account cannot reach: jobs that belong only to them
+ * are not counted, so the number says nothing about a project the account cannot see.
  */
-export async function readBackgroundWork(state: GoogleSessionState): Promise<BackgroundWorkSummary> {
+export async function readBackgroundWork(
+  state: GoogleSessionState, hidden?: HiddenBackgroundWorkScope | null,
+): Promise<BackgroundWorkSummary> {
   const { store } = await dependencies();
-  const waiting = await store.countWaitingWork?.().catch(() => 0) ?? 0;
+  const waiting = await store.countWaitingWork?.(hidden).catch(() => 0) ?? 0;
   return {
     ...backgroundWorkState(state.sessionAccount, state.gcloudAccount), waiting,
     ...(githubWebhookQueueConfigured() ? { githubWebhookQueue: true } : {}),

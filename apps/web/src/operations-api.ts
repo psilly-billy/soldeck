@@ -23,7 +23,8 @@ import { migrateDatabaseAdminMutations } from '../../../packages/db/src/migratio
 import { migrateOperationTransferGrants } from '../../../packages/db/src/migrations/013-operation-transfer-grants';
 import { day2Operations } from '../../../packages/db/src/operations';
 import { GcpDay2OperationsAdapter } from '../../worker/src/gcp-ops-adapter';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
 import { getRuntime } from './runtime';
 
 export type OperationsService = ReturnType<typeof day2Operations>;
@@ -76,13 +77,16 @@ function validateFields(body: Record<string, unknown>, allowed: readonly string[
   }
 }
 
-// A 64 KiB secret can expand up to six times when JSON-escaped.
-const operationBodyLimit = 512 * 1024;
+/**
+ * The body limit of a new Operation: a 64 KiB secret can expand up to six times when JSON-escaped.
+ * The route that creates Operations passes this to `apiRoute`; every other route keeps the default.
+ */
+export const OPERATION_BODY_LIMIT_BYTES = 512 * 1024;
 
 /** The body without `confirmOverrides`, and the warnings it accepted. */
 async function parseJsonBody(request: Request): Promise<{ body: Record<string, unknown>; confirmed: ReadonlySet<string> }> {
   let raw: unknown;
-  try { raw = await readJsonBody(request, operationBodyLimit); }
+  try { raw = await readJsonBody(request, OPERATION_BODY_LIMIT_BYTES); }
   catch (error) {
     if (error instanceof JsonBodyTooLarge) throw error;
     throw new InvalidOperationError('Invalid JSON body.');
@@ -107,13 +111,9 @@ function requireReviewedServiceEtag(body: Record<string, unknown>): string {
   return etag;
 }
 
-async function respond(run: () => Promise<Response>): Promise<Response> {
-  try {
-    return await run();
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-    if (error instanceof JsonBodyTooLarge) return jsonNoStore({ error: error.message }, { status: 413 });
+const answer = (run: () => Promise<Response>) => respond(run, {
+  failure: 'Day-2 Operation request failed. Check the Soldeck configuration and try again.',
+  errors: error => {
     if (error instanceof JobError) {
       return jsonNoStore({ error: error.message, code: error.code }, { status: error.status });
     }
@@ -127,18 +127,15 @@ async function respond(run: () => Promise<Response>): Promise<Response> {
     if (error instanceof OperationNotFound) {
       return jsonNoStore({ error: error.message }, { status: 404 });
     }
-    return jsonNoStore(
-      { error: 'Day-2 Operation request failed. Check the Soldeck configuration and try again.' },
-      { status: 500 },
-    );
-  }
-}
+    return null;
+  },
+});
 
 export function listOperationsHandler(
   request: Request,
   get: GetOperationsService = getOperationsService,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     const url = new URL(request.url, 'http://localhost');
     const service = await get(actor);
@@ -177,7 +174,7 @@ export function createOperationHandler(
   get: GetOperationsService = getOperationsService,
   getPort: GetOperationsPort = getOperationsPort,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (!isJsonRequest(request)) {
       return jsonNoStore({ error: 'Send an application/json request body.' }, { status: 415 });
@@ -329,7 +326,7 @@ export function getOperationHandler(
   get: GetOperationsService = getOperationsService,
   request?: Request,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     const service = await get(actor);
     const operation = await service.getOperation(operationId);
@@ -342,7 +339,7 @@ export function confirmOperationHandler(
   request: Request,
   get: GetOperationsService = getOperationsService,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (!isJsonRequest(request)) {
       return jsonNoStore({ error: 'Send an application/json request body.' }, { status: 415 });
@@ -361,7 +358,7 @@ export function listDatabaseBackupsHandler(
   request: Request,
   get: GetOperationsService = getOperationsService,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     const url = new URL(request.url, 'http://localhost');
     const ownership = url.searchParams.get('ownership') ?? 'managed';
@@ -391,7 +388,7 @@ export function triggerDatabaseBackupHandler(
   request: Request,
   get: GetOperationsService = getOperationsService,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (!isJsonRequest(request)) {
       return jsonNoStore({ error: 'Send an application/json request body.' }, { status: 415 });

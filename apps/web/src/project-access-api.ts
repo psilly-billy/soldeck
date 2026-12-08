@@ -7,7 +7,8 @@ import type { Pool } from 'pg';
 import type { ActorContext } from '../../../packages/core/src/actor';
 import type { AccountAccessPort, GcpProjectAccess } from '../../../packages/core/src/gcp-permissions';
 import { findAccessProject, resolveProjectAccess, type AccessProject } from '../../../packages/db/src/account-access';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
 import { getAccountAccessPort } from './google-session';
 
 export interface ProjectAccessAnswer {
@@ -57,19 +58,18 @@ type Context = { params: Promise<{ id: string }> };
 
 export function projectAccessRoute(dependencies?: () => Promise<ProjectAccessDependencies>) {
   return {
-    async GET(request: Request, { params }: Context) {
-      try {
+    GET(request: Request, { params }: Context) {
+      return respond(async () => {
         const actor = await authorizeRequest(request);
         const refresh = ['1', 'true'].includes(new URL(request.url).searchParams.get('refresh') ?? '');
-        return jsonNoStore(await getProjectAccess(actor, (await params).id, {
+        return getProjectAccess(actor, (await params).id, {
           refresh, dependencies: dependencies ? await dependencies() : undefined,
-        }));
-      } catch (error) {
-        const mapped = authErrorResponse(error);
-        if (mapped) return mapped;
-        if (error instanceof ProjectAccessNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
-        return jsonNoStore({ error: 'Soldeck could not check what your Google account can do in this project. Try again.' }, { status: 500 });
-      }
+        });
+      }, {
+        failure: 'Soldeck could not check what your Google account can do in this project. Try again.',
+        errors: error => error instanceof ProjectAccessNotFound
+          ? jsonNoStore({ error: error.message }, { status: 404 }) : null,
+      });
     },
   };
 }

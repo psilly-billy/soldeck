@@ -11,6 +11,9 @@
  *
  * `fetchJson`, `sendJson` and `sendWithOverrides` (lib/api.ts) go through it, so most pages need
  * nothing. A page with its own `fetch` call uses `fetchWhenFree` in its place.
+ *
+ * It is also where an open page learns that the browser is no longer linked to Soldeck (HTTP 401
+ * `access_link_required`): the page is loaded again, and the server shows what to do.
  */
 import {
   parseWaitingForChangeBody, WAITING_FOR_CHANGE_STATUS, type WaitingForChangeBody,
@@ -62,6 +65,46 @@ export async function waitingForChangeIn(response: Response): Promise<WaitingFor
   }
 }
 
+/** `code` of the 401 a request without the access key gets (apps/web/src/local-access.ts). */
+export const ACCESS_LINK_REQUIRED_CODE = 'access_link_required';
+
+/**
+ * True when the server answered that this browser is not linked to Soldeck (its cookies were
+ * cleared, or the key was replaced with `pnpm access-link --reset`). The response stays readable.
+ */
+export async function accessLinkRequiredIn(response: Response): Promise<boolean> {
+  if (response.status !== 401) return false;
+  try {
+    return (await response.clone().json() as { code?: unknown } | null)?.code === ACCESS_LINK_REQUIRED_CODE;
+  } catch {
+    return false;
+  }
+}
+
+let reloadPage = () => window.location.reload();
+let reloadAsked = false;
+
+/** Tests: what "load the page again" does. Returns the function that restores the default. */
+export function setPageReload(reload: () => void): () => void {
+  const before = reloadPage;
+  reloadPage = reload;
+  reloadAsked = false;
+  return () => {
+    reloadPage = before;
+    reloadAsked = false;
+  };
+}
+
+/**
+ * Loads the page again, once: the server then answers with the "not linked" page, which says what
+ * to do. An open page cannot go on without the key, and it cannot get the key by itself.
+ */
+export function reloadForAccessLink(): void {
+  if (reloadAsked || typeof window === 'undefined') return;
+  reloadAsked = true;
+  reloadPage();
+}
+
 function abortError() {
   return new DOMException('The request was aborted.', 'AbortError');
 }
@@ -94,6 +137,10 @@ export async function fetchWhenFree(input: RequestInfo | URL, init?: RequestInit
   try {
     for (;;) {
       const response = await fetch(input, init);
+      if (await accessLinkRequiredIn(response)) {
+        reloadForAccessLink();
+        return response;
+      }
       const waiting = await waitingForChangeIn(response);
       if (!waiting || !host) return response;
       session ??= host();

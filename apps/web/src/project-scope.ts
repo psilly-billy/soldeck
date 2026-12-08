@@ -8,8 +8,8 @@
  *    in Google Cloud right now (packages/db/src/project-reach.ts, remembered per account for 15
  *    minutes). The answer travels with the actor as `hiddenCloudTargetIds`, and the lists filter by it.
  * 2. `assertRequestVisible` looks at every id the request names (in its path, its query and its
- *    JSON body). When one of them belongs only to hidden projects, the request is answered
- *    `404 Not found.`, the same for every route, before the handler runs.
+ *    body, read as JSON, as a form and as text). When one of them belongs only to hidden projects,
+ *    the request is answered `404 Not found.`, the same for every route.
  *
  * Nothing stored is deleted: the project is there again when an account that can reach it signs in.
  */
@@ -18,6 +18,7 @@ import { NotVisibleToAccountError, type ActorContext } from '../../../packages/c
 import {
   collectStrings, collectUuids, hiddenEntityIds, resolveProjectReach, type ProjectReach, type ProjectReachProbe,
 } from '../../../packages/db/src/project-reach';
+import { currentRequestContext, MAX_BODY_LIMIT_BYTES, readStreamWithLimit, RequestBodyTooLarge } from './json-body';
 
 export interface ProjectScopeDependencies {
   pool: Pool;
@@ -58,14 +59,96 @@ export async function refreshProjectReach(actor: ActorContext): Promise<ProjectR
   return resolveProjectReach(deps.pool, deps.probe, actor.organizationId, actor.googleEmail ?? actor.actor, { refresh: true });
 }
 
-async function bodyOf(request: Request): Promise<unknown> {
-  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase()) || request.bodyUsed || !request.body) return null;
-  if (!(request.headers.get('content-type') ?? '').toLowerCase().includes('json')) return null;
-  try {
-    return await request.clone().json();
-  } catch {
-    return null;
+/** What a request names: its strings (to look for a hidden project's own id) and the Soldeck ids in them. */
+interface RequestNames {
+  strings: Set<string>;
+  ids: Set<string>;
+}
+
+/**
+ * The bytes of the request body, or null when the request has none.
+ *
+ * Inside `apiRoute` they are the bytes the wrapper read and kept for this request, so the guard
+ * sees the body whatever its content type and whether or not the handler has read it. Outside it
+ * (a unit test calling a module function, a route not yet wrapped) the request is cloned and read,
+ * up to the largest body any route may accept. A body that is there but cannot be read is refused,
+ * never skipped.
+ */
+async function bodyBytes(request: Request): Promise<Uint8Array | null> {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase())) return null;
+  const kept = currentRequestContext();
+  if (kept) return kept.body.byteLength ? kept.body : null;
+  if (!request.body) return null;
+  if (request.bodyUsed) {
+    throw new Error('The request body was read before the account check. Export the route with apiRoute, or check the account first.');
   }
+  if (Number(request.headers.get('content-length')) > MAX_BODY_LIMIT_BYTES) throw new RequestBodyTooLarge(MAX_BODY_LIMIT_BYTES);
+  return readStreamWithLimit(request.clone().body, MAX_BODY_LIMIT_BYTES);
+}
+
+/**
+ * Adds everything a body names, read in every way a handler could read it: as JSON (whatever the
+ * `Content-Type` says), as URL-encoded form fields, as multipart form fields (names, values, file
+ * names and file contents), and as plain text.
+ */
+async function collectFromBody(bytes: Uint8Array, contentType: string | null, names: RequestNames): Promise<void> {
+  const add = (value: unknown) => {
+    collectStrings(value, names.strings);
+    collectUuids(value, names.ids);
+  };
+  const text = new TextDecoder().decode(bytes);
+  add(text);
+  try {
+    const parsed: unknown = JSON.parse(text);
+    add(parsed);
+    // Object keys can be ids too.
+    collectUuids(parsed, names.ids);
+  } catch {
+    // Not JSON.
+  }
+  for (const [key, value] of new URLSearchParams(text)) add([key, value]);
+  if ((contentType ?? '').toLowerCase().includes('multipart/form-data')) {
+    try {
+      const form = await new Response(bytes as Uint8Array<ArrayBuffer>, { headers: { 'Content-Type': contentType! } }).formData();
+      for (const [key, value] of form) {
+        add(key);
+        add(typeof value === 'string' ? value : [value.name, await value.text()]);
+      }
+    } catch {
+      // Not a form a handler could read either; the text above was still looked at.
+    }
+  }
+}
+
+/** Everything the request names in its path, its query and its body. */
+async function namesOf(request: Request): Promise<RequestNames> {
+  const url = new URL(request.url);
+  let path = url.pathname;
+  try {
+    path = decodeURIComponent(url.pathname);
+  } catch {
+    // An undecodable path names nothing.
+  }
+  const query = [...url.searchParams.entries()].flat();
+  const names: RequestNames = { strings: new Set([...path.split('/'), ...query]), ids: collectUuids([path, ...query]) };
+  const bytes = await bodyBytes(request);
+  if (bytes) await collectFromBody(bytes, request.headers.get('content-type'), names);
+  return names;
+}
+
+/**
+ * True when `text` holds `projectId` as a whole word: `prod` is in `projects/prod/secrets/x` and in
+ * `{"projectId":"prod"}`, not in `production` or `example-prod`.
+ */
+export function mentionsProjectId(text: string, projectId: string): boolean {
+  const id = projectId.trim().toLowerCase();
+  if (!id) return false;
+  const lower = text.toLowerCase();
+  const isWordCharacter = (character: string | undefined) => character !== undefined && /[a-z0-9_-]/.test(character);
+  for (let at = lower.indexOf(id); at !== -1; at = lower.indexOf(id, at + 1)) {
+    if (!isWordCharacter(lower[at - 1]) && !isWordCharacter(lower[at + id.length])) return true;
+  }
+  return false;
 }
 
 /** Hidden things are asked about again at most this often when a request names one. */
@@ -74,17 +157,19 @@ const lastRecheck = new Map<string, number>();
 
 /** True when the request names something that belongs only to the hidden projects of `reach`. */
 async function namesHidden(deps: ProjectScopeDependencies, organizationId: string, reach: ProjectReach,
-  strings: ReadonlySet<string>, ids: ReadonlySet<string>): Promise<boolean> {
-  const hiddenProjects = new Set(reach.hiddenProjectIds);
-  for (const value of strings) if (hiddenProjects.has(value.trim())) return true;
-  if (!ids.size) return false;
-  return (await hiddenEntityIds(deps.pool, organizationId, [...ids], reach.hiddenCloudTargetIds)).length > 0;
+  names: RequestNames): Promise<boolean> {
+  for (const projectId of reach.hiddenProjectIds) {
+    for (const value of names.strings) if (mentionsProjectId(value, projectId)) return true;
+  }
+  if (!names.ids.size) return false;
+  return (await hiddenEntityIds(deps.pool, organizationId, [...names.ids], reach.hiddenCloudTargetIds)).length > 0;
 }
 
 /**
  * Throws `NotVisibleToAccountError` (HTTP 404 "Not found.") when the request names something that
  * belongs only to projects the account cannot reach: a Soldeck id anywhere in the path, the query
- * or the JSON body, or the GCP project id of a hidden project.
+ * or the body, or the GCP project id of a hidden project. No body type and no reading order skips
+ * the body: see `bodyBytes` and `collectFromBody`.
  *
  * Before it refuses, Google is asked once more (at most once a minute per account), so an account
  * that was just given access to a project does not wait 15 minutes for it. Answers the reach to
@@ -93,23 +178,13 @@ async function namesHidden(deps: ProjectScopeDependencies, organizationId: strin
 export async function assertRequestVisible(request: Request, organizationId: string, reach: ProjectReach): Promise<ProjectReach> {
   const deps = await dependencies();
   if (!deps) return reach;
-  const url = new URL(request.url);
-  const body = await bodyOf(request);
-  let path = url.pathname;
-  try {
-    path = decodeURIComponent(url.pathname);
-  } catch {
-    // An undecodable path names nothing.
-  }
-  const query = [...url.searchParams.values()];
-  const strings = collectStrings(body, new Set([...path.split('/'), ...query]));
-  const ids = collectUuids(body, collectUuids([path, ...query]));
-  if (!(await namesHidden(deps, organizationId, reach, strings, ids))) return reach;
+  const names = await namesOf(request);
+  if (!(await namesHidden(deps, organizationId, reach, names))) return reach;
   const now = Date.now();
   if (now - (lastRecheck.get(reach.account) ?? 0) >= RECHECK_AFTER_MS) {
     lastRecheck.set(reach.account, now);
     const again = await resolveProjectReach(deps.pool, deps.probe, organizationId, reach.account, { refresh: true });
-    if (!(await namesHidden(deps, organizationId, again, strings, ids))) return again;
+    if (!(await namesHidden(deps, organizationId, again, names))) return again;
   }
   throw new NotVisibleToAccountError();
 }

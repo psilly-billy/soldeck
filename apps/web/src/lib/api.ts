@@ -13,6 +13,8 @@ export class ApiError extends Error {
   readonly code?: string;
   /** The parsed JSON error body, or null. */
   readonly body: unknown;
+  /** The id of the failed request, when the server answered an error it did not foresee (HTTP 500). */
+  readonly requestId?: string;
 
   constructor(message: string, status: number, body: unknown = null) {
     super(message);
@@ -21,6 +23,8 @@ export class ApiError extends Error {
     this.body = body;
     const code = body && typeof body === 'object' ? (body as { code?: unknown }).code : undefined;
     if (typeof code === 'string') this.code = code;
+    const requestId = body && typeof body === 'object' ? (body as { requestId?: unknown }).requestId : undefined;
+    if (typeof requestId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(requestId)) this.requestId = requestId;
   }
 }
 
@@ -153,5 +157,9 @@ export function deniedMessage(error: unknown): string | null {
 export function errorMessage(error: unknown, fallback: string): string {
   const denied = deniedMessage(error);
   if (denied) return denied;
-  return error instanceof Error && error.message ? plainMessage(error.message) : fallback;
+  const message = error instanceof Error && error.message ? plainMessage(error.message) : fallback;
+  // An error the server did not foresee: its cause is in the terminal, next to this id.
+  return error instanceof ApiError && error.requestId
+    ? `${message} The terminal where Soldeck runs shows why (request ${error.requestId}).`
+    : message;
 }

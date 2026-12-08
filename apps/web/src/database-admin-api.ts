@@ -10,7 +10,9 @@ import { FakeDatabaseAdminAdapter, GcpDatabaseAdminAdapter } from '../../worker/
 import { GcsStructuralArtifactStore } from '../../worker/src/structural-artifact-store';
 import { verifySavedPlanBundle } from '../../worker/src/structural-plan-bundle';
 import { getUserAccessToken, invalidateUserCredentials } from '../../worker/src/gcp-user-credentials';
-import { authErrorResponse, authorizeRequest } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest } from './auth';
+import { requestJson } from './json-body';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
 import { getRuntime } from './runtime';
 
@@ -75,12 +77,10 @@ function jsonResponse(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: NO_STORE });
 }
 
-function mapAdminError(error: unknown): Response {
-  const authResponse = authErrorResponse(error);
-  if (authResponse) return authResponse;
-  if (error instanceof DatabaseAdminError) return jsonResponse({ error: error.message }, error.status);
-  return jsonResponse({ error: 'Database administration request failed.' }, 500);
-}
+const answer = (run: () => Promise<Response>) => respond(run, {
+  failure: 'Database administration request failed.',
+  errors: error => error instanceof DatabaseAdminError ? jsonResponse({ error: error.message }, error.status) : null,
+});
 
 function respondMutationResult(result: AdminMutationResult, completedStatus: 200 | 201): Response {
   if (result.mutation.status === 'running') {
@@ -98,13 +98,13 @@ function respondMutationResult(result: AdminMutationResult, completedStatus: 200
   return jsonResponse(result, completedStatus);
 }
 
-export async function databaseAdminHandler(
+export function databaseAdminHandler(
   id: string,
   section: Section,
   request: Request,
   get: GetService = getDatabaseAdministration,
 ) {
-  try {
+  return answer(async () => {
     if (request.method === 'GET') {
       const actor = await authorizeRequest(request);
       const service = await get(actor);
@@ -117,12 +117,7 @@ export async function databaseAdminHandler(
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return jsonResponse({ error: 'Send an application/json request body.' }, 415);
     }
-    let raw: unknown;
-    try {
-      raw = await request.json();
-    } catch {
-      return jsonResponse({ error: 'Invalid JSON body.' }, 400);
-    }
+    const raw = await requestJson(request);
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw new DatabaseAdminError('Provide a JSON object body.');
     }
@@ -138,49 +133,43 @@ export async function databaseAdminHandler(
       if (request.method === 'DELETE') return respondMutationResult(await service.deleteUser(id, fields, confirmed), 200);
     }
     return jsonResponse({ error: 'Method not allowed.' }, 405);
-  } catch (error) {
-    return mapAdminError(error);
-  }
+  });
 }
 
-export async function listDatabaseMutationsHandler(
+export function listDatabaseMutationsHandler(
   databaseId: string,
   request: Request,
   get: GetService = getDatabaseAdministration,
 ): Promise<Response> {
-  try {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     const service = await get(actor);
     const mutations = await service.listMutations(databaseId);
     return jsonResponse({ mutations }, 200);
-  } catch (error) {
-    return mapAdminError(error);
-  }
+  });
 }
 
-export async function getDatabaseMutationHandler(
+export function getDatabaseMutationHandler(
   databaseId: string,
   mutationId: string,
   request: Request,
   get: GetService = getDatabaseAdministration,
 ): Promise<Response> {
-  try {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     const service = await get(actor);
     const mutation = await service.getMutation(databaseId, mutationId);
     return jsonResponse(mutation, 200);
-  } catch (error) {
-    return mapAdminError(error);
-  }
+  });
 }
 
-export async function reconcileDatabaseMutationHandler(
+export function reconcileDatabaseMutationHandler(
   databaseId: string,
   mutationId: string,
   request: Request,
   get: GetService = getDatabaseAdministration,
 ): Promise<Response> {
-  try {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     let fields: Record<string, unknown> = {};
     const raw = (await request.text()).trim();
@@ -202,7 +191,5 @@ export async function reconcileDatabaseMutationHandler(
     const service = await get(actor);
     const mutation = await service.reconcileMutation(databaseId, mutationId, fields);
     return jsonResponse(mutation, mutation.status === 'running' ? 202 : 200);
-  } catch (error) {
-    return mapAdminError(error);
-  }
+  });
 }

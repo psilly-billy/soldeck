@@ -1,16 +1,18 @@
+import { apiRoute } from '../../../api-route';
 import {
   createOperationHandler,
   getOperationsPort,
   getOperationsService,
   listOperationsHandler,
+  OPERATION_BODY_LIMIT_BYTES,
 } from '../../../operations-api';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(request: Request) {
+export const GET = apiRoute(async (request: Request) => {
   return listOperationsHandler(request, getOperationsService);
-}
+});
 
-export async function POST(request: Request) {
+export const POST = apiRoute(async (request: Request) => {
   return createOperationHandler(request, getOperationsService, getOperationsPort);
-}
+}, { maxBodyBytes: OPERATION_BODY_LIMIT_BYTES });

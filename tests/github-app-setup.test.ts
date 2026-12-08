@@ -11,7 +11,7 @@ import { GitHubAppClient } from '../packages/core/src/github-app';
 const { query } = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock('../apps/web/src/runtime', () => ({ getRuntime: async () => ({ pool: { query } }) }));
 
-const origin = 'https://soldeck.example';
+const origin = 'http://127.0.0.1:3000';
 const serviceId = 'a6af0df3-d6e9-458f-a506-da26f0fc7bf6';
 const environmentId = '57280f26-6199-40ee-a1ec-fe9c9fd705af';
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -48,7 +48,8 @@ describe('GitHub App installation and selection', () => {
     vi.stubEnv('SOLDECK_GITHUB_APP_CLIENT_ID', 'Iv1.client');
     vi.stubEnv('SOLDECK_GITHUB_APP_CLIENT_SECRET', 'app-client-secret');
     vi.stubEnv('SOLDECK_GITHUB_APP_PRIVATE_KEY', pem);
-    query.mockReset().mockResolvedValue({ rowCount: 1 });
+    // Every lookup finds its row, in a project the signed-in account can reach.
+    query.mockReset().mockResolvedValue({ rows: [{ cloudTargetId: null }], rowCount: 1 });
   });
 
   afterEach(() => {
@@ -76,7 +77,7 @@ describe('GitHub App installation and selection', () => {
       throw new Error('Unexpected GitHub request');
     });
 
-    const page = githubAppSetupPage(new Request(`${origin}/api/github/app/start?serviceId=${serviceId}`));
+    const page = await githubAppSetupPage(new Request(`${origin}/api/github/app/start?serviceId=${serviceId}`));
     expect(await page.text()).toContain('method="post" action="/api/github/app/start"');
     expect(page.headers.get('set-cookie')).toBeNull();
     expect((await startGitHubAppSetup(startRequest('https://other.example'))).status).toBe(403);
@@ -92,15 +93,24 @@ describe('GitHub App installation and selection', () => {
     expect(verified.headers.get('location')).toBe(`${origin}/services/managed/${serviceId}?githubSetup=connected`);
     expect(verified.headers.get('set-cookie')).toContain('Max-Age=0');
     expect(query.mock.calls.find(([sql]) => sql.includes('INSERT INTO github_app_installations'))?.[1])
-      .toEqual(['42', DEFAULT_ORGANIZATION_ID, '99', 'octocat', 'you@example.com', 'octocat']);
+      .toEqual(['42', DEFAULT_ORGANIZATION_ID, '99', 'octocat', 'you@example.com', 'octocat', 'you@example.com']);
+    // The same statement gives the signed-in Google account its own connection to the installation.
+    expect(query.mock.calls.find(([sql]) => sql.includes('INSERT INTO github_app_installations'))?.[0])
+      .toContain('INSERT INTO github_app_connections');
   });
 
-  it('shows desktop setup instructions when a phone opens setup against a loopback configuration', async () => {
+  it('shows the setup instructions only on this computer, and never repeats a name the request brought', async () => {
     const loopback = 'http://127.0.0.1:3000';
     const phone = 'https://soldeck.tailnet.ts.net:10000';
     vi.stubEnv('SOLDECK_GITHUB_APP_BASE_URL', loopback);
-    const response = githubAppSetupPage(new Request(`${loopback}/api/github/app/start?serviceId=${serviceId}`, {
+    // Another site's name pointed at this computer is refused like on every other route.
+    const foreign = await githubAppSetupPage(new Request(`${loopback}/api/github/app/start?serviceId=${serviceId}`, {
       headers: { host: 'untrusted.example', 'x-forwarded-host': 'untrusted.example' },
+    }));
+    expect(foreign.status).toBe(403);
+    expect(await foreign.text()).not.toContain('untrusted.example');
+    const response = await githubAppSetupPage(new Request(`${loopback}/api/github/app/start?serviceId=${serviceId}`, {
+      headers: { host: '127.0.0.1:3000', 'x-forwarded-host': 'untrusted.example' },
     }));
     expect(response.status).toBe(200);
     expect(response.headers.get('location')).toBeNull();
@@ -155,13 +165,16 @@ describe('GitHub App installation and selection', () => {
     expect(query.mock.calls.some(([sql]) => sql.includes('INSERT INTO github_app_installations'))).toBe(false);
   });
 
-  it('does not query GitHub for an installation outside the Service tenant', async () => {
+  it('does not query GitHub for an installation the signed-in account has no connection to', async () => {
     const github = vi.spyOn(globalThis, 'fetch');
-    query.mockResolvedValueOnce({ rowCount: 1 }).mockResolvedValueOnce({ rowCount: 0 });
+    query.mockResolvedValueOnce({ rows: [{ cloudTargetId: null }], rowCount: 1 }).mockResolvedValueOnce({ rows: [], rowCount: 0 });
     const response = await githubAppPicker(new Request(`${origin}/api/github/app/picker?serviceId=${serviceId}&installationId=42`));
     expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: 'GitHub App installation not found.' });
     expect(github).not.toHaveBeenCalled();
-    expect(query.mock.lastCall?.[1]).toEqual([DEFAULT_ORGANIZATION_ID, '42']);
+    // The lookup is by organization, installation and the signed-in Google account.
+    expect(query.mock.lastCall?.[0]).toContain('FROM github_app_connections');
+    expect(query.mock.lastCall?.[1]).toEqual([DEFAULT_ORGANIZATION_ID, '42', 'you@example.com']);
   });
 
   it('returns to repository import after GitHub setup when no Service exists', async () => {
@@ -172,10 +185,10 @@ describe('GitHub App installation and selection', () => {
       return Response.json({ installations: [installation] });
     });
     query.mockImplementation(async (sql: string) => sql.includes('FROM environments')
-      ? { rows: [{ protectionTier: 'standard' }], rowCount: 1 }
+      ? { rows: [{ cloudTargetId: null }], rowCount: 1 }
       : { rowCount: 1 });
 
-    const entry = githubAppSetupPage(new Request(`${origin}/api/github/app/start?environmentId=${environmentId}`));
+    const entry = await githubAppSetupPage(new Request(`${origin}/api/github/app/start?environmentId=${environmentId}`));
     expect(await entry.text()).toContain(`name="environmentId" value="${environmentId}"`);
 
     const started = await startGitHubAppSetup(new Request(`${origin}/api/github/app/start`, {
@@ -186,7 +199,8 @@ describe('GitHub App installation and selection', () => {
     expect(result.headers.get('location')).toBe(`${origin}/environments/${environmentId}/github-deploy?githubSetup=connected`);
     expect(github).toHaveBeenCalled();
     expect(query.mock.calls.filter(([sql]) => sql.includes('FROM environments')).map(([, params]) => params))
-      .toEqual(Array(2).fill([DEFAULT_ORGANIZATION_ID, environmentId]));
+      // Each of the four steps (the page, the start, GitHub's two returns) checks the Environment before it answers.
+      .toEqual(Array(4).fill([DEFAULT_ORGANIZATION_ID, environmentId]));
     expect(query.mock.calls.some(([sql]) => sql.includes('FROM managed_resources'))).toBe(false);
   });
 

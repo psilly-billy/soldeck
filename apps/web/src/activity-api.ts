@@ -20,7 +20,8 @@ import {
   type AuditLogFilter,
   type AuditLogPage,
 } from '../../../packages/core/src/audit-log';
-import { authErrorResponse, authorizeRequest } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
 import { getAuditLogExplorer } from './audit-log-api';
 import {
   activityEventFromEntries, activityGroupId, activityRefOf, categoryAuditFilter, entryMatchesFilter, lookupMissingTargets,
@@ -211,18 +212,14 @@ export function queryActivity(
   request: Request,
   get: GetActivityAuditSource = getAuditLogExplorer,
 ): Promise<Response> {
-  return (async () => {
-    try {
-      const actor = await authorizeRequest(request);
-      const query = parseActivityQuery(new URL(request.url).searchParams);
-      return Response.json(await loadActivityPage(await get(actor), query));
-    } catch (error) {
-      const authResponse = authErrorResponse(error);
-      if (authResponse) return authResponse;
-      if (error instanceof InvalidAuditLogFilter) {
-        return Response.json({ error: error.message }, { status: 400 });
-      }
-      return Response.json({ error: 'Activity request failed. Try again.' }, { status: 500 });
-    }
-  })();
+  return respond(async () => {
+    const actor = await authorizeRequest(request);
+    const query = parseActivityQuery(new URL(request.url).searchParams);
+    return loadActivityPage(await get(actor), query);
+  }, {
+    failure: 'Activity request failed. Try again.',
+    errors: error => error instanceof InvalidAuditLogFilter
+      ? jsonNoStore({ error: error.message }, { status: 400 })
+      : null,
+  });
 }

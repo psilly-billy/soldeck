@@ -34,8 +34,9 @@ import { resolveProjectAccess, upsertProjectAccess } from '../../../packages/db/
 import { recordProjectCreation, type ProjectCreationOutcome } from '../../../packages/db/src/project-creation';
 import { isSignInRequiredError } from '../../worker/src/gcp-user-credentials';
 import { noteCreatedProject, readAccountHierarchy } from './account-discovery-api';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
-import { JsonBodyTooLarge, readJsonBody } from './json-body';
+import { respond, type FailureStatus } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
+import { readJsonBody } from './json-body';
 
 /** A finished creation is still answered by `GET /api/account/project-creation` for this long. */
 export const RECENT_CREATION_MS = 15 * 60_000;
@@ -258,12 +259,44 @@ function prune(now: number) {
   }
 }
 
+function isHiddenRun(
+  run: Pick<StoredRun, 'cloudTargetId' | 'projectId'>,
+  actor: Pick<ActorContext, 'hiddenCloudTargetIds'>,
+  hiddenProjectIds?: ReadonlySet<string>,
+): boolean {
+  if (run.cloudTargetId && actor.hiddenCloudTargetIds?.includes(run.cloudTargetId)) return true;
+  if (hiddenProjectIds?.has(run.projectId)) return true;
+  return false;
+}
+
+/** GCP project ids of stored targets this account cannot reach (only when no visible row shares the project id). */
+async function hiddenProjectIdsOf(pool: Pool, actor: ActorContext): Promise<string[]> {
+  const hidden = actor.hiddenCloudTargetIds;
+  if (!hidden?.length) return [];
+  const { rows } = await pool.query<{ projectId: string }>(
+    `SELECT DISTINCT project_id AS "projectId" FROM cloud_targets
+     WHERE organization_id = $1 AND id = ANY($2::uuid[])
+       AND project_id NOT IN (
+         SELECT project_id FROM cloud_targets
+         WHERE organization_id = $1 AND NOT (id = ANY($2::uuid[]))
+       )`,
+    [actor.organizationId, [...hidden]],
+  );
+  return rows.map(row => row.projectId);
+}
+
 /** The account's running creation, else its latest one finished in the last 15 minutes; `id` names one. */
-export function readProjectCreation(actor: ActorContext, options: { id?: string | null; now?: number } = {}): ProjectCreationRun | null {
+export function readProjectCreation(
+  actor: ActorContext,
+  options: { id?: string | null; now?: number; hiddenProjectIds?: readonly string[] } = {},
+): ProjectCreationRun | null {
   const account = accountKey(actor.googleEmail ?? actor.actor);
   const now = options.now ?? Date.now();
   prune(now);
-  const mine = [...memory().runs.values()].filter(run => run.account === account);
+  const hiddenProjects = options.hiddenProjectIds?.length ? new Set(options.hiddenProjectIds) : undefined;
+  const mine = [...memory().runs.values()].filter(
+    run => run.account === account && !isHiddenRun(run, actor, hiddenProjects),
+  );
   if (options.id) {
     const run = mine.find(entry => entry.id === options.id);
     return run ? publicRun(run) : null;
@@ -446,7 +479,12 @@ export async function startProjectCreation(
   prune(now);
   const existing = store.runs.get(key);
   if (existing && existing.status !== 'failed') {
-    return { run: publicRun(existing), started: false, refusal: null, signInRequired: null };
+    const hiddenProjects = actor.hiddenCloudTargetIds?.length
+      ? new Set(await hiddenProjectIdsOf(deps.pool, actor))
+      : undefined;
+    if (!isHiddenRun(existing, actor, hiddenProjects)) {
+      return { run: publicRun(existing), started: false, refusal: null, signInRequired: null };
+    }
   }
 
   // Registered before anything is awaited, so a double click or a repeated POST finds it.
@@ -507,22 +545,18 @@ function refusalCode(error: ProjectCreationError): string {
   return PROJECT_CREATION_REFUSED_CODE;
 }
 
-async function respond(run: () => Promise<Response>, failure: { message: string; status: number }) {
-  try {
-    return await run();
-  } catch (error) {
-    const mapped = authErrorResponse(error);
-    if (mapped) return mapped;
-    if (isSignInRequiredError(error)) {
-      return jsonNoStore({ error: (error as Error).message, code: 'sign_in_required' }, { status: 401 });
-    }
-    if (error instanceof InvalidProjectCreation) {
-      return jsonNoStore({ error: error.message, ...(error.field ? { field: error.field } : {}) }, { status: 400 });
-    }
-    if (error instanceof JsonBodyTooLarge) return jsonNoStore({ error: error.message }, { status: 413 });
-    if (error instanceof SyntaxError) return jsonNoStore({ error: 'Invalid JSON body.' }, { status: 400 });
-    return jsonNoStore({ error: failure.message }, { status: failure.status });
+function projectCreationErrors(error: unknown): Response | null {
+  if (isSignInRequiredError(error)) {
+    return jsonNoStore({ error: (error as Error).message, code: 'sign_in_required' }, { status: 401 });
   }
+  if (error instanceof InvalidProjectCreation) {
+    return jsonNoStore({ error: error.message, ...(error.field ? { field: error.field } : {}) }, { status: 400 });
+  }
+  return null;
+}
+
+function answer(run: () => Promise<Response>, failure: string, failureStatus?: FailureStatus) {
+  return respond(run, { failure, failureStatus, errors: projectCreationErrors });
 }
 
 export function projectCreationRoutes(load?: () => Promise<ProjectCreationDependencies>) {
@@ -530,27 +564,32 @@ export function projectCreationRoutes(load?: () => Promise<ProjectCreationDepend
   return {
     /** `GET /api/account/project-creation/options` */
     OPTIONS_GET(request: Request) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         return jsonNoStore(await readProjectCreationOptions(actor, await dependencies()));
-      }, { message: 'Soldeck could not ask Google Cloud where a project can be created. Try again in a minute.', status: 503 });
+      }, 'Soldeck could not ask Google Cloud where a project can be created. Try again in a minute.', 503);
     },
     /** `GET /api/account/project-creation` (`?id=` one creation) */
     GET(request: Request) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         const id = new URL(request.url).searchParams.get('id');
         if (id !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
           return jsonNoStore({ error: 'Creation not found.' }, { status: 404 });
         }
-        const creation = readProjectCreation(actor, { id });
+        let hiddenProjectIds: string[] | undefined;
+        if (actor.hiddenCloudTargetIds?.length) {
+          const pool = load ? (await load()).pool : (await (await import('./runtime')).getRuntime()).pool;
+          hiddenProjectIds = await hiddenProjectIdsOf(pool, actor);
+        }
+        const creation = readProjectCreation(actor, { id, hiddenProjectIds });
         if (id !== null && !creation) return jsonNoStore({ error: 'Creation not found.' }, { status: 404 });
         return jsonNoStore({ creation });
-      }, { message: 'Soldeck could not read the project creation. Try again.', status: 500 });
+      }, 'Soldeck could not read the project creation. Try again.');
     },
     /** `POST /api/account/project-creation` */
     POST(request: Request) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
           return jsonNoStore({ error: 'Send the new project as JSON.' }, { status: 415 });
@@ -570,7 +609,7 @@ export function projectCreationRoutes(load?: () => Promise<ProjectCreationDepend
           }, { status: refusalStatus(started.refusal) });
         }
         return jsonNoStore({ creation: started.run }, { status: started.started ? 202 : 200 });
-      }, { message: 'Soldeck could not start creating the project. Check your project list before you try again.', status: 500 });
+      }, 'Soldeck could not start creating the project. Check your project list before you try again.');
     },
   };
 }

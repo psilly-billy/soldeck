@@ -14,7 +14,9 @@ import {
 } from '../../../packages/core/src/managed-resources';
 import { cloudAuditsAndTeardown } from '../../../packages/db/src/audit-teardown';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
+import { requestJson } from './json-body';
 import { getRuntime } from './runtime';
 
 export type AuditTeardownService = ReturnType<typeof cloudAuditsAndTeardown>;
@@ -25,17 +27,12 @@ export async function getAuditTeardown(actor: ActorContext): Promise<AuditTeardo
   return cloudAuditsAndTeardown(pool, boss, actor);
 }
 
-async function respond(run: () => Promise<unknown>, status = 200): Promise<Response> {
-  try {
-    return jsonNoStore(await run(), { status });
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
+const answer = (run: () => Promise<unknown>, status = 200): Promise<Response> => respond(run, {
+  failure: 'Audit or teardown Operation failed. Try again.',
+  status,
+  errors: error => {
     if (error instanceof UnsupportedTeardownBodyError) {
       return jsonNoStore({ error: 'Send an application/json request body.' }, { status: 415 });
-    }
-    if (error instanceof SyntaxError) {
-      return jsonNoStore({ error: 'Invalid JSON body.' }, { status: 400 });
     }
     if (error instanceof TeardownInvalidPlanConfirmationError) {
       return jsonNoStore({ error: error.message }, { status: 409 });
@@ -54,16 +51,16 @@ async function respond(run: () => Promise<unknown>, status = 200): Promise<Respo
     if (error instanceof EnvironmentLockedError) {
       return jsonNoStore({ error: error.message }, { status: 409 });
     }
-    return jsonNoStore({ error: 'Audit or teardown Operation failed. Try again.' }, { status: 500 });
-  }
-}
+    return null;
+  },
+});
 
 export function listCloudTargetAudits(
   cloudTargetId: string,
   get: GetAuditTeardown = getAuditTeardown,
   request?: Request,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return (await get(actor)).listCloudAudits(cloudTargetId);
   });
@@ -74,7 +71,7 @@ export function requestCloudTargetAudit(
   get: GetAuditTeardown = getAuditTeardown,
   request?: Request,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return (await get(actor)).requestCloudAudit(cloudTargetId);
   }, 202);
@@ -86,7 +83,7 @@ export function viewCloudTargetAudit(
   get: GetAuditTeardown = getAuditTeardown,
   request?: Request,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     const report = await (await get(actor)).getCloudAudit(auditId);
     if (report.cloudTargetId !== cloudTargetId) {
@@ -101,7 +98,7 @@ export function listEnvironmentTeardowns(
   get: GetAuditTeardown = getAuditTeardown,
   request?: Request,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return (await get(actor)).listTeardowns(environmentId);
   });
@@ -112,10 +109,10 @@ export function requestEnvironmentTeardown(
   get: GetAuditTeardown = getAuditTeardown,
   request?: Request,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     // An environment with databases needs `{ databaseBackup }`: what happens to their data.
-    const raw: unknown = request && hasJsonBody(request) ? await request.json() : undefined;
+    const raw: unknown = request && hasJsonBody(request) ? await requestJson(request) : undefined;
     const { body: input, confirmed } = splitConfirmOverrides(raw);
     return (await get(actor)).requestTeardown(environmentId, input, confirmed);
   }, 202);
@@ -130,10 +127,10 @@ export function confirmEnvironmentTeardown(
   request: Request,
   get: GetAuditTeardown = getAuditTeardown,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (!hasJsonBody(request)) throw new UnsupportedTeardownBodyError();
-    const { body, confirmed } = splitConfirmOverrides((await request.json()) as { confirmationText?: unknown; planDigest?: unknown } | null);
+    const { body, confirmed } = splitConfirmOverrides((await requestJson(request)) as { confirmationText?: unknown; planDigest?: unknown } | null);
     return (await get(actor)).confirmTeardown(teardownId, body?.confirmationText, body?.planDigest, confirmed);
   }, 202);
 }
@@ -143,10 +140,10 @@ export function reconcileEnvironmentTeardown(
   request: Request,
   get: GetAuditTeardown = getAuditTeardown,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (!hasJsonBody(request)) throw new UnsupportedTeardownBodyError();
-    const { body: input, confirmed } = splitConfirmOverrides((await request.json()) as TeardownRecoveryRequest);
+    const { body: input, confirmed } = splitConfirmOverrides((await requestJson(request)) as TeardownRecoveryRequest);
     return (await get(actor)).reconcileEnvironmentTeardown(teardownId, { ...input, confirmOverrides: confirmed });
   }, 202);
 }

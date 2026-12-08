@@ -65,6 +65,12 @@ export interface SystemResourceConfig {
    * the old bucket is still another project's current bucket, so it cannot be called "previous" outright.
    */
   movedStateBuckets?: Readonly<Record<string, { from: string; to: string }>>;
+  /**
+   * Buckets the account can already see (a project it reaches moved away from them, or they live in
+   * a project it reaches) that a project it cannot reach still keeps its records in. They are
+   * described as in use, without naming who uses them. Empty when the account reaches everything.
+   */
+  stateBucketsStillInUse?: readonly string[];
   /** `SOLDECK_GITHUB_APP_SOURCE_BUCKET`, when a shared or per-project override is configured. */
   githubSourceBucket: string | null;
   /** `SOLDECK_ARTIFACT_REPOSITORY`, default `soldeck`. */
@@ -153,7 +159,7 @@ export const FORMER_STATE_BUCKET_LABEL = 'Previous records location (kept)';
 
 /** One plain sentence for a state bucket Soldeck moved away from. */
 export function formerStateBucketReason(movedTo: string | null): string {
-  return `Soldeck kept its records in this bucket before it moved them to ${movedTo ?? 'a new bucket'}. `
+  return `Soldeck kept its records in this bucket before it moved them${movedTo ? ` to ${movedTo}` : ''}. `
     + 'It keeps a copy, and Soldeck no longer writes here. Deleting it loses that copy.';
 }
 
@@ -161,6 +167,16 @@ export function formerStateBucketReason(movedTo: string | null): string {
 export function sharedFormerStateBucketReason(movedTo: string): string {
   return `Soldeck's records for this project moved to ${movedTo}. Other projects connected to Soldeck still keep their records in this bucket, `
     + 'so deleting or emptying it would break Soldeck for them.';
+}
+
+/**
+ * A bucket Soldeck still keeps records in for a project the account cannot see. Says that it is in
+ * use and nothing about who uses it. `movedTo`: where this project's own records went, when it
+ * moved away from the bucket.
+ */
+export function stateBucketStillInUseReason(movedTo: string | null): string {
+  return `${movedTo ? `Soldeck's records for this project moved to ${movedTo}. ` : ''}`
+    + 'Soldeck still keeps records in this bucket, so deleting or emptying it would break Soldeck.';
 }
 
 /** The account older Soldeck versions worked through. Recognised so the Access page can say what it is. */
@@ -224,6 +240,11 @@ export function classifySystemResource(subject: SystemResourceSubject, config: S
       // This project moved away, but other projects still keep their state here.
       if (moved?.from === name) return { ...system('state_bucket'), reason: sharedFormerStateBucketReason(moved.to) };
       return system('state_bucket');
+    }
+    // Checked before "moved away from": a bucket still written to is never called a kept copy.
+    if (config.stateBucketsStillInUse?.includes(name)) {
+      const moved = config.movedStateBuckets?.[projectId];
+      return { ...system('state_bucket'), reason: stateBucketStillInUseReason(moved?.from === name ? moved.to : null) };
     }
     const former = config.formerStateBuckets;
     if (former && Object.prototype.hasOwnProperty.call(former, name)) return formerStateBucket(former[name] ?? null);

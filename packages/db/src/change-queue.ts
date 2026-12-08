@@ -28,6 +28,7 @@ import { isUuid } from '../../core/src/applications';
 import {
   WaitingForChangeError, isWaitingForChangeError, type RunningChange, type WaitingProject,
 } from '../../core/src/waiting-for-change';
+import { deletionPlanCloudTargetsSql } from './project-reach';
 
 type Queryable = Pick<Pool | PoolClient, 'query'>;
 
@@ -56,6 +57,12 @@ export interface ChangeQueueScope {
   applicationId?: string | null;
   /** The GCP project ID. */
   projectId?: string | null;
+  /**
+   * Cloud Targets the signed-in account cannot reach (`hiddenTargetsOf(actor)`): work in them, and a
+   * run that also covers one of them, is never named in the answer. Required, so that no request can
+   * forget it; `null` only where nobody is signed in (a worker).
+   */
+  hiddenCloudTargetIds: readonly string[] | null;
 }
 
 interface RunningRow extends RunningChange {
@@ -78,23 +85,27 @@ Promise<{ project: WaitingProject | null; running: RunningChange | null }> {
   const environmentId = uuidOrNull(scope.environmentId);
   const applicationId = uuidOrNull(scope.applicationId);
   const projectId = scope.projectId?.trim() || null;
+  const hidden = (scope.hiddenCloudTargetIds ?? []).filter(isUuid);
   if (!cloudTargetId && !environmentId && !applicationId && !projectId) return { project: null, running: null };
-  const values = [organizationId, cloudTargetId, environmentId, applicationId, projectId];
+  const values = [organizationId, cloudTargetId, environmentId, applicationId, projectId, hidden];
   const named = `
     WITH named AS (
       SELECT ct.organization_id, ct.id, ct.project_id, ct.display_name,
         (ct.id = $2::uuid OR EXISTS (SELECT 1 FROM environments e
           WHERE (e.organization_id, e.cloud_target_id) = (ct.organization_id, ct.id) AND e.id = $3::uuid)) AS exact
       FROM cloud_targets ct
-      WHERE ($1::uuid IS NULL OR ct.organization_id = $1::uuid) AND (
-        ct.id = $2::uuid OR ct.project_id = $5::text OR EXISTS (SELECT 1 FROM environments e
-          WHERE (e.organization_id, e.cloud_target_id) = (ct.organization_id, ct.id)
-            AND (e.id = $3::uuid OR e.application_id = $4::uuid)))
+      WHERE ($1::uuid IS NULL OR ct.organization_id = $1::uuid)
+        AND NOT (ct.id = ANY($6::uuid[]))
+        AND (
+          ct.id = $2::uuid OR ct.project_id = $5::text OR EXISTS (SELECT 1 FROM environments e
+            WHERE (e.organization_id, e.cloud_target_id) = (ct.organization_id, ct.id)
+              AND (e.id = $3::uuid OR e.application_id = $4::uuid)))
     )`;
   const targets = `${named}, targets AS (
       SELECT ct.organization_id, ct.id, ct.project_id, ct.display_name
       FROM cloud_targets ct
       WHERE ($1::uuid IS NULL OR ct.organization_id = $1::uuid)
+        AND NOT (ct.id = ANY($6::uuid[]))
         AND ct.project_id IN (SELECT project_id FROM named)
     )`;
   const { rows: [running] } = await db.query<RunningRow>(`${targets}
@@ -122,9 +133,14 @@ Promise<{ project: WaitingProject | null; running: RunningChange | null }> {
       SELECT 'application_deletion', ad.id::text, ad.organization_id, t.id, t.project_id, t.display_name, NULL, NULL,
         NULL, 'application', ad.application_name, NULL, NULL, ad.updated_at, 1
       FROM application_deletions ad
-      JOIN targets t ON t.organization_id = ad.organization_id AND EXISTS (SELECT 1 FROM environments e
-        WHERE (e.organization_id, e.cloud_target_id) = (t.organization_id, t.id) AND e.application_id = ad.application_id)
+      JOIN targets t ON t.organization_id = ad.organization_id AND (
+        EXISTS (SELECT 1 FROM LATERAL (${deletionPlanCloudTargetsSql('ad')}) dp WHERE dp.cloud_target_id = t.id)
+        OR ((jsonb_typeof(ad.plan->'environments') IS DISTINCT FROM 'array' OR jsonb_array_length(ad.plan->'environments') = 0)
+          AND EXISTS (SELECT 1 FROM environments e
+            WHERE (e.organization_id, e.cloud_target_id) = (t.organization_id, t.id) AND e.application_id = ad.application_id))
+      )
       WHERE ad.status = 'running'
+        AND NOT EXISTS (SELECT 1 FROM LATERAL (${deletionPlanCloudTargetsSql('ad')}) dp WHERE dp.cloud_target_id = ANY($6::uuid[]))
       UNION ALL
       SELECT 'deployment', d.id::text, d.organization_id, t.id, t.project_id, t.display_name, e.id, e.name,
         NULL, mr.resource_type, mr.name, NULL, NULL, d.created_at, 2

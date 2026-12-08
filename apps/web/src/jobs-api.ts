@@ -1,6 +1,7 @@
 import type { ActorContext } from '../../../packages/core/src/actor';
 import { JobError, type JobErrorResponse, type JobOrigin } from '../../../packages/core/src/jobs';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond as apiRespond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
 import { getJobsRuntime } from './runtime';
 
 export type JobsService = Awaited<ReturnType<typeof getJobsRuntime>>;
@@ -41,30 +42,35 @@ async function readBody(request: Request): Promise<unknown> {
   }
 }
 
+async function normalizeAuthResponse(response: Response): Promise<Response> {
+  if (response.status !== 401 && response.status !== 403 && response.status !== 503) return response;
+  const body = await response.clone().json().catch(() => null) as { error?: unknown; code?: string } | null;
+  if (!body || typeof body.error !== 'string' || body.code !== undefined) return response;
+  // Keep a specific code from the shared mapper (sign_in_required, confirmation_required, install_conflict).
+  const code = response.status === 401 ? 'unauthenticated' : response.status === 403 ? 'forbidden' : 'auth_unavailable';
+  return jsonNoStore({ ...body, error: body.error, code } satisfies JobErrorResponse, { status: response.status, headers: response.headers });
+}
+
 async function respond(request: Request, params: JobRoute, get: GetJobsService,
   mutationStatus: 200 | 202 | undefined,
   run: (service: JobsService, origin: JobOrigin, body: unknown) => Promise<unknown>) {
-  try {
+  const response = await apiRespond(async () => {
     const actor = await authorizeRequest(request);
     const { origin } = params;
     if (origin !== 'managed' && origin !== 'external') throw new JobError('not_found', 'Job was not found.', 404);
     const body = mutationStatus ? await readBody(request) : undefined;
-    return jsonNoStore(await run(await get(actor), origin, body), { status: mutationStatus ?? 200 });
-  } catch (error) {
-    const auth = authErrorResponse(error);
-    if (auth) {
-      // Something in a project the account cannot reach: the same answer on every route.
-      if (auth.status === 404) return auth;
-      const body = await auth.json() as { error: string; code?: string };
-      // Keep a specific code from the shared mapper (sign_in_required, confirmation_required, install_conflict).
-      const code = body.code ?? (auth.status === 401 ? 'unauthenticated' : auth.status === 403 ? 'forbidden' : 'auth_unavailable');
-      return jsonNoStore({ ...body, code } satisfies JobErrorResponse, { status: auth.status, headers: auth.headers });
-    }
-    const failure = error instanceof JobError ? error : new JobError('internal_error', 'The Job request failed.', 500);
-    return jsonNoStore({
-      error: failure.message, code: failure.code, correlationId: failure.correlationId,
-    } satisfies JobErrorResponse, { status: failure.status });
-  }
+    return run(await get(actor), origin, body);
+  }, {
+    failure: 'The Job request failed.',
+    code: 'internal_error',
+    status: mutationStatus ?? 200,
+    errors: error => error instanceof JobError
+      ? jsonNoStore({
+          error: error.message, code: error.code, correlationId: error.correlationId,
+        } satisfies JobErrorResponse, { status: error.status })
+      : null,
+  });
+  return normalizeAuthResponse(response);
 }
 
 export function jobDetailHandler(request: Request, params: JobRoute, get = getJobsRuntime) {

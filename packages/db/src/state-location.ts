@@ -16,6 +16,7 @@ import { activeBucketStatusesSql, bucketOperationTypesSql } from './migrations/0
 import { activeStateMoveStatusesSql } from './migrations/045-project-state-buckets';
 import { lockOperationLease } from './operation-provider-steps';
 import { requestTransaction } from './change-queue';
+import { hiddenTargetsOf } from './project-reach';
 
 type Queryable = Pool | PoolClient;
 type Enqueue = (client: PoolClient, boss: PgBoss, organizationId: string, operationId: string, startAfter?: Date) => Promise<void>;
@@ -211,30 +212,103 @@ export async function backfillLegacyStateBuckets(pool: Pool, legacyBucket: strin
   });
 }
 
+export interface SystemResourceConfigOptions {
+  /**
+   * Projects the signed-in account cannot reach (`hiddenTargetsOf(actor)`).
+   * Pass `null` when no account is acting (worker, startup checks).
+   */
+  hiddenCloudTargetIds: readonly string[] | null;
+  env?: Record<string, string | undefined>;
+}
+
+/**
+ * True when the bucket named by `column` is listed (found in Google, or managed by Soldeck) in a
+ * project the account reaches. `$1` is the hidden Cloud Target ids.
+ */
+function bucketInVisibleProjectSql(column: string): string {
+  return `(${column} IS NOT NULL AND (
+        EXISTS (
+          SELECT 1 FROM external_resources er
+          WHERE er.resource_type = 'bucket' AND er.native_name = ${column}
+            AND NOT (er.cloud_target_id = ANY($1::uuid[]))
+        )
+        OR EXISTS (
+          SELECT 1 FROM managed_resources mr
+          JOIN environments e ON (e.organization_id, e.id) = (mr.organization_id, mr.environment_id)
+          WHERE mr.resource_type = 'bucket' AND mr.name = ${column}
+            AND mr.released_at IS NULL
+            -- Created or adopted, so it exists in Google: a name merely asked for proves nothing.
+            AND (mr.applied_spec IS NOT NULL OR mr.adoption IS NOT NULL)
+            AND NOT (e.cloud_target_id = ANY($1::uuid[]))
+        )
+      ))`;
+}
+
 /**
  * Soldeck system resource configuration from the environment plus every state bucket recorded in
- * the database: each target's current bucket, and each bucket a target moved away from (with where
- * it moved to). Exact names only.
+ * the database for projects visible to the caller: each visible target's current bucket, and each
+ * bucket moved away from (with where it moved to when that target is visible). A bucket in a
+ * visible project that a hidden project moved away from stays protected without naming the hidden
+ * project or its destination bucket. A bucket the account can see that a hidden project still keeps
+ * its records in is listed as still in use (`stateBucketsStillInUse`), again without naming the
+ * project, so it is never described as a copy Soldeck no longer writes to. Exact names only.
  */
-export async function systemResourceConfig(db: Queryable, env: Record<string, string | undefined> = process.env):
+export async function systemResourceConfig(db: Queryable, options: SystemResourceConfigOptions):
 Promise<SystemResourceConfig> {
-  const { rows } = await db.query<{ current: string | null; previous: string | null; projectId: string }>(`
-    SELECT state_bucket AS current, state_bucket_previous AS previous, project_id AS "projectId" FROM cloud_targets
-    WHERE state_bucket IS NOT NULL OR state_bucket_previous IS NOT NULL
-    ORDER BY disconnected_at IS NULL, id`);
-  const current = new Set(rows.flatMap(row => row.current ? [row.current] : []));
+  const env = options.env ?? process.env;
+  const hidden = options.hiddenCloudTargetIds ? [...options.hiddenCloudTargetIds] : [];
+  const { rows } = await db.query<{
+    current: string | null;
+    previous: string | null;
+    projectId: string;
+    hidden: boolean;
+    previousInVisibleProject: boolean;
+    currentInVisibleProject: boolean;
+  }>(`
+    SELECT ct.state_bucket AS current, ct.state_bucket_previous AS previous, ct.project_id AS "projectId",
+      (ct.id = ANY($1::uuid[])) AS hidden,
+      ${bucketInVisibleProjectSql('ct.state_bucket_previous')} AS "previousInVisibleProject",
+      ${bucketInVisibleProjectSql('ct.state_bucket')} AS "currentInVisibleProject"
+    FROM cloud_targets ct
+    WHERE ct.state_bucket IS NOT NULL OR ct.state_bucket_previous IS NOT NULL
+    ORDER BY ct.disconnected_at IS NULL, ct.id`, [hidden]);
+  const visibleRows = rows.filter(row => !row.hidden);
+  const current = new Set(visibleRows.flatMap(row => row.current ? [row.current] : []));
+  // Buckets a hidden project still keeps its records in. Only the ones the account can see anyway
+  // are reported, as "still in use": never as a copy Soldeck no longer writes to.
+  const usedByHidden = new Set(rows.flatMap(row => row.hidden && row.current ? [row.current] : []));
+  const stillInUse = new Set<string>();
+  for (const row of rows) {
+    if (row.hidden && row.current && row.currentInVisibleProject && !current.has(row.current)) stillInUse.add(row.current);
+  }
   const former: Record<string, string | null> = {};
-  for (const { current: movedTo, previous } of rows) {
+  for (const { current: movedTo, previous } of visibleRows) {
     if (!previous || current.has(previous)) continue;
+    if (usedByHidden.has(previous)) {
+      stillInUse.add(previous);
+      continue;
+    }
     // Moved to different buckets by different targets: no single "moved to" name.
     former[previous] = Object.prototype.hasOwnProperty.call(former, previous) && former[previous] !== movedTo ? null : movedTo;
   }
+  for (const row of rows) {
+    if (!row.hidden || !row.previous || !row.previousInVisibleProject) continue;
+    if (current.has(row.previous) || stillInUse.has(row.previous)) continue;
+    if (Object.prototype.hasOwnProperty.call(former, row.previous)) continue;
+    former[row.previous] = null;
+  }
   // Connected targets come last in the query, so they win when a project id appears more than once.
   const moved: Record<string, { from: string; to: string }> = {};
-  for (const { current: to, previous: from, projectId } of rows) {
+  for (const { current: to, previous: from, projectId } of visibleRows) {
     if (from && to && from !== to) moved[projectId] = { from, to };
   }
-  return { ...systemResourceConfigFromEnv(env), stateBuckets: [...current].sort(), formerStateBuckets: former, movedStateBuckets: moved };
+  return {
+    ...systemResourceConfigFromEnv(env),
+    stateBuckets: [...current].sort(),
+    formerStateBuckets: former,
+    movedStateBuckets: moved,
+    stateBucketsStillInUse: [...stillInUse].sort(),
+  };
 }
 
 /**
@@ -347,13 +421,13 @@ export function stateLocations(pool: Pool, boss: PgBoss, actor: ActorContext, en
       const { requestId } = parseMoveRequest(splitConfirmOverrides(body).body);
       if (!isUuid(targetId)) throw new StateLocationRequestError('not_found', 'Project not found.', 404);
       // Answers `waiting_for_change` instead of blocking while a change holds the project row.
-      await requestTransaction(pool, { organizationId, cloudTargetId: targetId }, async client => {
+      await requestTransaction(pool, { organizationId, cloudTargetId: targetId, hiddenCloudTargetIds: hiddenTargetsOf(actor) }, async client => {
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`state-move-request/${organizationId}/${requestId}`]);
         const { rows: [previous] } = await client.query<{ cloudTargetId: string }>(`SELECT cloud_target_id AS "cloudTargetId"
           FROM operations WHERE organization_id = $1 AND operation_type = '${STATE_BUCKET_MOVE_OPERATION}'
             AND parameters->>'requestId' = $2`, [organizationId, requestId]);
         if (previous) {
-          if (previous.cloudTargetId !== targetId) {
+          if (previous.cloudTargetId.toLowerCase() !== targetId.toLowerCase()) {
             throw new StateLocationRequestError('request_conflict', 'This request ID was already used for another project.');
           }
           return;

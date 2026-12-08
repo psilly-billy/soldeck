@@ -36,8 +36,8 @@ it('detects a root Dockerfile at the resolved commit and falls back only on a mi
 describe('Deploy from GitHub', () => {
   let harness: Awaited<ReturnType<typeof createHarness>>;
   const organizationId = DEFAULT_ORGANIZATION_ID;
-  const admin: ActorContext = { organizationId, actor: 'admin' };
-  const operator: ActorContext = { ...admin, actor: 'operator' };
+  const admin: ActorContext = { organizationId, actor: 'admin@example.com', googleEmail: 'admin@example.com' };
+  const operator: ActorContext = { organizationId, actor: 'operator@example.com', googleEmail: 'operator@example.com' };
   const commitSha = 'a'.repeat(40);
   const resolveBranch = vi.fn(async () => ({ commitSha, buildStrategy: 'buildpacks' as const }));
 
@@ -47,7 +47,10 @@ describe('Deploy from GitHub', () => {
 
   beforeAll(async () => {
     harness = await createHarness();
-    await githubAppInstallations(harness.pool, admin).bind({ id: '419', accountId: '509', accountLogin: 'octocat', installer: 'octocat' });
+    // Two Google accounts use the installation: each connected it itself (a connection belongs to one account).
+    for (const account of [admin, operator]) {
+      await githubAppInstallations(harness.pool, account).bind({ id: '419', accountId: '509', accountLogin: 'octocat', installer: 'octocat' });
+    }
     await runStructuralWorker(harness.pool, harness.boss, tofu, prepare);
     await runDeploymentWorker(harness.pool, harness.boss, cloud);
   });
@@ -138,8 +141,8 @@ describe('Deploy from GitHub', () => {
 
     const deploy = deployments(harness.pool, harness.boss, operator);
     await expect.poll(async () => (await deploy.listDeployments(env.id, first.resourceId))[0]?.status, { timeout: 8000 }).toBe('succeeded');
-    await expect(deploy.listDeployments(env.id, first.resourceId)).resolves.toMatchObject([{ commitSha, actor: 'operator', active: true,
-      startedBy: { kind: 'operator', name: 'operator' } }]);
+    await expect(deploy.listDeployments(env.id, first.resourceId)).resolves.toMatchObject([{ commitSha, actor: 'operator@example.com', active: true,
+      startedBy: { kind: 'operator', name: 'operator@example.com' } }]);
     await expect(deploy.listSources(env.id, first.resourceId)).resolves.toMatchObject([{ config: { repo: 'octocat/example',
       branch: 'release/main', githubRepositoryId: '52', githubInstallationId: '419', automaticDeploy: false, buildStrategy: 'buildpacks' } }]);
     await expect(store(operator).listForEnvironment(env.id)).resolves.toMatchObject([{ name: 'checkout', spec: { minInstances: 0 } }]);
@@ -213,7 +216,7 @@ describe('Deploy from GitHub', () => {
   it('backs off a rate-limited installation while polling another installation', async () => {
     const env = await fixture('poll-rate-limit', 'standard');
     const deploy = deployments(harness.pool, harness.boss, operator);
-    await githubAppInstallations(harness.pool, admin).bind({ id: '427', accountId: '510', accountLogin: 'other', installer: 'other' });
+    await githubAppInstallations(harness.pool, operator).bind({ id: '427', accountId: '510', accountLogin: 'other', installer: 'other' });
     const create = (name: string, installationId: string) => store(operator).createServiceFromGitHub(env.id, {
       ...input(name), installationId, automaticDeploy: true, pushDetection: 'poll',
     }, resolveBranch);

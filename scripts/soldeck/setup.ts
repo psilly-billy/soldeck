@@ -7,7 +7,7 @@ import { copyFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadRootEnv } from './env.mjs';
 import {
-  checkComposeProject, checkDatabase, checkDatabasePort, checkDocker, checkGcloud, checkGoogleSignIn, checkNode, checkPnpm, checkTofu, checkWebPort,
+  checkAccessKey, checkComposeProject, checkDatabase, checkDatabasePort, checkDocker, checkGcloud, checkGoogleSignIn, checkNode, checkPnpm, checkTofu, checkWebPort,
   formatResult, formatSummary, inspectDocker, inspectGcloud, inspectGoogleSignIn, rootDirFrom, usesComposeDatabase, webPort,
   type CheckResult,
 } from './checks';
@@ -41,6 +41,10 @@ const webEnvLocal = join(rootDir, 'apps/web/.env.local');
 if (existsSync(webEnvLocal)) {
   console.log('Note: apps/web/.env.local exists. The web app reads it first, then .env; keep shared values in .env.');
 }
+
+heading('Access key');
+// The secret that makes a request to Soldeck's local port a request from you (docs/adr/0008).
+show(checkAccessKey(env));
 
 heading('Starting the local database');
 const composeDb = usesComposeDatabase(env);
@@ -80,6 +84,6 @@ if (failed.length) {
 }
 const url = `http://127.0.0.1:${webPort(env)}`;
 console.log(web.running
-  ? `Soldeck is already running. Open ${url}`
-  : `Next: run \`pnpm start\` (web app + worker), then open ${url}`);
+  ? `Soldeck is already running. Open ${url} (a browser that was never linked to it needs the link from \`pnpm access-link\` once)`
+  : 'Next: run `pnpm start` (web app + worker), then open the link it prints');
 if (results.some(r => r.status === 'warn')) console.log('Warnings above can wait until the step they mention. `pnpm doctor` re-checks everything.');

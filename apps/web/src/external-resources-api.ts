@@ -15,8 +15,10 @@ import type { ActorContext } from '../../../packages/core/src/actor';
 import { BucketError } from '../../../packages/core/src/buckets';
 import { DatabaseDeleteRequestError } from '../../../packages/core/src/database-deletion';
 import { GcpExternalResourceDiscoveryAdapter } from '../../worker/src/gcp-ops-adapter';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
 import { gcpRefusalResponse } from './gcp-refusal-response';
+import { InvalidJsonBody } from './json-body';
 import {
   getExternalResourceDeletionRuntime, getExternalResourcesRuntime as getScopedExternalResourcesRuntime,
 } from './runtime';
@@ -30,12 +32,9 @@ function isValidUuid(value: string): boolean {
   return uuidPattern.test(value);
 }
 
-async function respond(run: () => Promise<Response>): Promise<Response> {
-  try {
-    return await run();
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
+const answer = (run: () => Promise<Response>): Promise<Response> => respond(run, {
+  failure: 'External Resource request failed. Check the Soldeck configuration and try again.',
+  errors: error => {
     if (error instanceof ExternalResourceMutationForbidden) {
       return jsonNoStore(
         {
@@ -53,30 +52,24 @@ async function respond(run: () => Promise<Response>): Promise<Response> {
     if (error instanceof ExternalResourceDeleteError || error instanceof BucketError || error instanceof DatabaseDeleteRequestError) {
       return jsonNoStore({ error: error.message, code: error.code }, { status: error.status });
     }
-    if (error instanceof InvalidCloudTarget || error instanceof SyntaxError) {
-      return jsonNoStore(
-        { error: error instanceof SyntaxError ? 'Invalid JSON body.' : error.message },
-        { status: 400 },
-      );
+    if (error instanceof InvalidCloudTarget) {
+      return jsonNoStore({ error: error.message }, { status: 400 });
     }
     const refused = gcpRefusalResponse(error);
     if (refused) return refused;
     if (error instanceof Error && (error.name === 'GcpCredentialsError' || error.name === 'GcpApiError')) {
       return jsonNoStore({ error: error.message }, { status: 502 });
     }
-    return jsonNoStore(
-      { error: 'External Resource request failed. Check the Soldeck configuration and try again.' },
-      { status: 500 },
-    );
-  }
-}
+    return null;
+  },
+});
 
 export function triggerDiscovery(
   cloudTargetId: string,
   request: Request,
   get: GetExternalResources,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if ((await request.text()).trim().length > 0) {
       throw new InvalidCloudTarget('Discovery trigger does not accept a request body.');
@@ -90,31 +83,29 @@ export function triggerDiscovery(
   });
 }
 
-export async function getDiscoveryStatus(
+export function getDiscoveryStatus(
   cloudTargetId: string,
   discoveryId: string,
   request: Request,
   get: GetExternalResources,
 ): Promise<Response> {
   const notFound = () => jsonNoStore({ error: 'Discovery run not found.' }, { status: 404 });
-  try {
+  return respond(async () => {
     const actor = await authorizeRequest(request);
     if (!isValidUuid(cloudTargetId) || !isValidUuid(discoveryId)) return notFound();
     const service = await get(actor);
     return jsonNoStore(await service.readDiscoveryRun(cloudTargetId, discoveryId));
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-    if (error instanceof CloudTargetNotFound) return notFound();
-    return jsonNoStore({ error: 'Discovery status could not be loaded.' }, { status: 500 });
-  }
+  }, {
+    failure: 'Discovery status could not be loaded.',
+    errors: error => error instanceof CloudTargetNotFound ? notFound() : null,
+  });
 }
 
 export function listExternalResources(
   request: Request,
   get: GetExternalResources,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     const url = new URL(request.url, 'http://localhost');
     const cloudTargetId = url.searchParams.get('cloudTargetId');
@@ -149,7 +140,7 @@ export function getExternalResource(
   get: GetExternalResources,
   request?: Request,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (!isValidUuid(resourceId)) {
       throw new ExternalResourceNotFound('External Resource not found.');
@@ -198,7 +189,7 @@ export function observeExternalResource(
   discoveryPort: ExternalResourceDiscoveryPort,
   request?: Request,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (!isValidUuid(resourceId)) {
       throw new ExternalResourceNotFound('External Resource not found.');
@@ -231,7 +222,7 @@ export function rejectExternalResourceMutation(
   get: GetExternalResources,
   request?: Request,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (!isValidUuid(resourceId)) {
       throw new ExternalResourceNotFound('External Resource not found.');
@@ -251,7 +242,7 @@ export function previewExternalResourceDelete(
   request: Request,
   get: GetExternalResourceDeletion = getExternalResourceDeletionRuntime,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (!isValidUuid(resourceId)) throw new ExternalResourceNotFound('External Resource not found.');
     return jsonNoStore(await (await get(actor)).preview(resourceId));
@@ -269,13 +260,20 @@ export function deleteExternalResource(
   request: Request,
   get: GetExternalResourceDeletion = getExternalResourceDeletionRuntime,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (!isValidUuid(resourceId)) throw new ExternalResourceNotFound('External Resource not found.');
     // A bare request (no body) is allowed: it is answered with the warnings.
     const text = await request.text();
     if (text.length > 64 * 1024) return jsonNoStore({ error: 'The request body is too large.' }, { status: 413 });
-    const body: unknown = text.trim() ? JSON.parse(text) : undefined;
+    let body: unknown;
+    if (text.trim()) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        throw new InvalidJsonBody();
+      }
+    }
     return jsonNoStore(await (await get(actor)).request(resourceId, body), { status: 202 });
   });
 }

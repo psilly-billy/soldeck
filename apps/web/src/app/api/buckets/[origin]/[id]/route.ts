@@ -1,5 +1,6 @@
-﻿import { bucketsRoute } from '@/buckets-api';
+﻿import { apiRoute } from '../../../../../api-route';
+import { bucketsRoute } from '@/buckets-api';
 
 export const runtime = 'nodejs';
-export const GET = bucketsRoute().detail;
+export const GET = apiRoute(bucketsRoute().detail);
 

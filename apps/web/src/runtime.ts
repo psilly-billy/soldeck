@@ -100,7 +100,7 @@ export function getGoogleSessionDependencies(): GoogleSessionDependencies {
         // Google is asked again which projects the account can reach at its next sign-in.
         await expireProjectReach(pool, account);
       },
-      countWaitingWork: async () => countWaitingBackgroundWork((await getRuntime()).pool),
+      countWaitingWork: async hidden => countWaitingBackgroundWork((await getRuntime()).pool, hidden),
     },
   };
 }

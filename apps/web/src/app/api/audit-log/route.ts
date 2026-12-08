@@ -1,23 +1,24 @@
+import { apiRoute } from '../../../api-route';
 import { queryAuditLog, rejectAuditLogMutation } from '../../../audit-log-api';
 
 export const dynamic = 'force-dynamic';
 
-export function GET(request: Request) {
+export const GET = apiRoute((request: Request) => {
   return queryAuditLog(request);
-}
+});
 
-export function POST(request?: Request) {
+export const POST = apiRoute((request: Request) => {
   return rejectAuditLogMutation(request);
-}
+});
 
-export function PUT(request?: Request) {
+export const PUT = apiRoute((request: Request) => {
   return rejectAuditLogMutation(request);
-}
+});
 
-export function PATCH(request?: Request) {
+export const PATCH = apiRoute((request: Request) => {
   return rejectAuditLogMutation(request);
-}
+});
 
-export function DELETE(request?: Request) {
+export const DELETE = apiRoute((request: Request) => {
   return rejectAuditLogMutation(request);
-}
+});

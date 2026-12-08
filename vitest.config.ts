@@ -93,6 +93,8 @@ export default defineConfig({
       GOOGLE_APPLICATION_CREDENTIALS: '',
       CLOUDSDK_CONFIG: path.join(rootDir, '.scratch', 'no-gcloud-config-for-tests'),
       GCE_METADATA_HOST: '127.0.0.1:9',
+      // Tests never read or write the developer's real access key (packages/core/src/local-access-key.ts).
+      SOLDECK_ACCESS_DIR: path.join(rootDir, '.scratch', 'access-key-for-tests'),
     },
   },
 });

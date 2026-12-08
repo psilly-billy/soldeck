@@ -8,9 +8,11 @@ import { checkBlueprintResources, isBlueprintMember, lockBlueprintResources } fr
 import { classifySystemResource, systemResourceWarning } from '../../core/src/system-resources';
 import { requireOverrides, splitConfirmOverrides, type OverridableWarning } from '../../core/src/overrides';
 import { bucketLockKey, hasActiveBucketOperationForEnvironment, hasActiveBucketOperation } from './buckets';
+import { hiddenTargetsOf } from './project-reach';
 import { systemResourceConfig } from './state-location';
 import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from './change-queue';
 import { activeOwnershipStatuses, assertOwnershipEnvironmentAvailable } from './ownership-reservations';
+import { adoptionSummaryForReader } from './resource-adoption';
 import {
   assertEnvironmentNotInConflict, getInstallIdentity, recordInstallConflict, unconfirmedInstallConflict,
 } from './install-identity';
@@ -18,8 +20,9 @@ import { isInstallConflictError } from '../../core/src/install-identity';
 import { resolveExternalDatabaseIdentities } from './external-database-bindings';
 import { isDeepStrictEqual } from 'node:util';
 import { hasActiveServiceTrafficOperation, queueProvisionedGitHubDeployment, reconcileOrphanedRollbacks } from './deployments';
+import { githubConnectionAccount, requireGitHubConnection } from './github-app-installations';
 import { AuthorizationError, type ActorContext } from '../../core/src/actor';
-import { DeploymentConflict, DeploymentNotFound, InvalidDeploymentConfig, isGitHubId, parseCommitSha, parseDeploymentSource, type DeploymentSourceConfig } from '../../core/src/deployments';
+import { DeploymentConflict, InvalidDeploymentConfig, isGitHubId, parseCommitSha, parseDeploymentSource, type DeploymentSourceConfig } from '../../core/src/deployments';
 import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import { isUuid, type Environment } from '../../core/src/applications';
@@ -342,7 +345,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
   const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
   /** Requests (a signed-in actor) answer `waiting_for_change`; internal callers (the workers) wait as before. */
   const requestQueue = (environmentId: string): ChangeQueueScope | undefined =>
-    typeof scope === 'string' ? undefined : { organizationId, environmentId };
+    typeof scope === 'string' ? undefined : { organizationId, environmentId, hiddenCloudTargetIds: hiddenTargetsOf(scope) };
   async function withUnlockedEnvironment<T>(environmentId: string,
     run: (client: PoolClient, environment: TargetEnvironment) => Promise<T>,
     bypassAdminMutationId: string | undefined, confirmed: ReadonlySet<string> = new Set()) {
@@ -453,7 +456,10 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
     return requestChange(environmentId, 'plan_apply', async (client, environment) => {
       const warnings: (OverridableWarning | null)[] = [];
       if (resourceType === 'bucket') {
-        const system = classifySystemResource({ projectId: environment.projectId, kind: 'bucket', name }, await systemResourceConfig(client));
+        const system = classifySystemResource(
+          { projectId: environment.projectId, kind: 'bucket', name },
+          await systemResourceConfig(client, { hiddenCloudTargetIds: hiddenTargetsOf(scope) }),
+        );
         if (system) warnings.push(systemResourceWarning(system, 'manage this bucket as a Managed Bucket', environment.name));
         const { rows: [lock] } = await client.query<{ acquired: boolean }>(
           'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired', [bucketLockKey(name)]);
@@ -806,12 +812,13 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
 
       const initial = await findEnvironment(pool, organizationId, environmentId);
       confirmProtection(initial);
+      // Before anything is answered and before GitHub is asked anything: the signed-in Google
+      // account needs its own connection to the installation. One another account connected is
+      // answered like one that does not exist, also when the request repeats an earlier one.
+      await requireGitHubConnection(pool, organizationId, installationId, githubConnectionAccount(scope));
       const existing = await previousRequest(pool);
       if (existing) return existing;
       assertConnected(initial);
-      const installation = await pool.query('SELECT 1 FROM github_app_installations WHERE organization_id = $1 AND id = $2',
-        [organizationId, installationId]);
-      if (!installation.rowCount) throw new DeploymentNotFound('GitHub App installation not found.');
       const resolved = await resolveBranch(installationId, repositoryId, selection.repo, selection.branch, requestedStrategy);
       const commitSha = parseCommitSha(resolved.commitSha);
       const config = parseDeploymentSource({ ...selection,
@@ -948,6 +955,9 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         )) END AS "appliedTopology" FROM managed_resources
         WHERE organization_id = $1 AND environment_id = $2 AND released_at IS NULL AND (status <> 'healthy' OR applied_spec IS NOT NULL)
         ORDER BY resource_type, name, id`, [organizationId, environmentId]);
+      // A stored summary can name a dependency in a project this account cannot reach.
+      const hidden = typeof scope === 'string' ? [] : hiddenTargetsOf(scope);
+      for (const row of rows) row.adoption = await adoptionSummaryForReader(pool, organizationId, hidden, row.adoption);
       return rows.map(({ adoption, ...resource }): ManagedResource => adoption ? {
         ...resource,
         adoption,

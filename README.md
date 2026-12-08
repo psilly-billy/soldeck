@@ -65,7 +65,7 @@ Everything in this list works today. Each line links to its guide.
 ## Why you might like it
 
 - **It acts as your own Google account.** Soldeck has no service account and no roles of its own. Google Cloud IAM (Google's permission system) decides what is allowed, and Google's audit logs show your account. Soldeck stores no tokens and no passwords. [More](docs/signing-in.md#how-soldeck-uses-your-google-login)
-- **It runs only on your computer.** The web app listens on `127.0.0.1`, so another computer cannot connect to it. It also refuses requests that another website tries to send to it. There is no hosted service. [More](docs/signing-in.md)
+- **It runs only on your computer, and only for you.** The web app listens on `127.0.0.1`, so another computer cannot connect to it. It refuses requests that another website tries to send to it, and requests from other users of the same computer: your browser is linked to it once, through a link `pnpm start` prints. There is no hosted service. [More](docs/signing-in.md#only-this-computer-and-only-you-can-reach-soldeck)
 - **It warns before a risky change.** Risky actions include granting Owner, making something public, turning off an API in use, or deleting a database without a final backup. Soldeck explains what could go wrong and asks first. You can still go ahead. [More](docs/safety-and-permissions.md#warnings-you-can-confirm)
 
   ![The warning before granting Owner: "Are you sure? Owner can do everything in this project, including deleting it and changing who has access."](docs/images/warning-owner.png)
@@ -97,7 +97,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 pnpm start
 ```
 
-Wait for "Soldeck is ready", open http://127.0.0.1:3000 and click **Sign in with Google**. Nothing changes in Google Cloud until you ask for it: choosing a project only reads.
+Wait for "Soldeck is ready", open the link it prints and click **Sign in with Google**. The link connects your browser to your Soldeck once; after that http://127.0.0.1:3000 is enough. Nothing changes in Google Cloud until you ask for it: choosing a project only reads.
 
 [Getting started](docs/getting-started.md) walks through the install, signing in, your first project and your first service.
 

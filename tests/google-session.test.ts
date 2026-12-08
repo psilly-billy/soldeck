@@ -7,6 +7,7 @@ import {
   requireGoogleAccount, setGoogleSessionDependencies, signOutGoogleAccount,
 } from '../apps/web/src/google-session';
 import * as sessionRoute from '../apps/web/src/app/api/auth/session/route';
+import { accessCookie, linkedRequest } from './access-cookie';
 
 afterEach(() => {
   setGoogleSessionDependencies(null);
@@ -23,7 +24,7 @@ function install(gcloudAccount: string | null, sessionAccount: string | null) {
 
 function jsonRequest(method: string, body: unknown, headers: Record<string, string> = {}) {
   return new Request('http://127.0.0.1:3000/api/auth/session', {
-    method, headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
+    method, headers: { 'content-type': 'application/json', cookie: accessCookie(), ...headers }, body: JSON.stringify(body),
   });
 }
 
@@ -103,7 +104,7 @@ test('sign-out forgets the session and the account access cache; gcloud stays si
 
 test('GET /api/auth/session reports the state without requiring the Google sign-in', async () => {
   install('you@example.com', null);
-  const response = await sessionRoute.GET(new Request('http://127.0.0.1:3000/api/auth/session'));
+  const response = await sessionRoute.GET(linkedRequest('http://127.0.0.1:3000/api/auth/session'));
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({
     authenticated: true, signedIn: false, account: null, gcloudAccount: 'you@example.com', sessionAccount: null,
@@ -127,10 +128,10 @@ test('POST {action: continue} signs in as the gcloud account; DELETE signs out',
   for (const body of [{ action: 'other' }, { action: 'continue', extra: 1 }, { action: 'continue', account: 7 }]) {
     expect((await sessionRoute.POST(jsonRequest('POST', body))).status).toBe(400);
   }
-  const plain = new Request('http://127.0.0.1:3000/api/auth/session', { method: 'POST', body: '{"action":"continue"}' });
+  const plain = linkedRequest('http://127.0.0.1:3000/api/auth/session', { method: 'POST', body: '{"action":"continue"}' });
   expect((await sessionRoute.POST(plain)).status).toBe(415);
 
-  const signedOut = await sessionRoute.DELETE(new Request('http://127.0.0.1:3000/api/auth/session', { method: 'DELETE' }));
+  const signedOut = await sessionRoute.DELETE(linkedRequest('http://127.0.0.1:3000/api/auth/session', { method: 'DELETE' }));
   expect(signedOut.status).toBe(200);
   expect(await signedOut.json()).toMatchObject({ signedIn: false, gcloudAccount: 'you@example.com' });
   expect(store.session).toBeNull();

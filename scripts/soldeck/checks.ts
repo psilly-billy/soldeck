@@ -2,10 +2,18 @@
 // Every check here is read-only. Pure helpers (version parsing, formatting) are unit tested in tests/local-tooling.test.ts.
 import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
+import { Agent, request as httpRequest } from 'node:http';
 import { createRequire } from 'node:module';
-import { createConnection, createServer } from 'node:net';
+import { createConnection, createServer, type Socket } from 'node:net';
 import { delimiter, isAbsolute, join, posix, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  ACCESS_LINK_PATH, ACCESS_PROOF_PARAM, accessCookieHeader, accessDirectory, accessLinkUrl, accessProofMatches, createAccessLinkTicket,
+  newAccessProofChallenge, readOrCreateAccessKey,
+} from '../../packages/core/src/local-access-key';
+import {
+  resolveTofuBinary, TofuBinaryError, tofuStartFailureMessage, type TofuBinary,
+} from '../../packages/core/src/tofu-binary';
 import { localDatabasePort, parsePort } from '../../packages/db/src/local-database-url';
 import { DATABASE_SCHEMA_VERSION } from '../../packages/db/src/schema-version';
 
@@ -184,18 +192,99 @@ export interface HealthBody {
   authentication?: { status?: string };
 }
 
-/** GET /api/health on the local web port. null when nothing Soldeck-like answers. */
-export async function fetchHealth(port: number, timeoutMs = 3_000): Promise<HealthBody | null> {
+interface LocalAnswer { status: number; body: string; socket: Socket }
+
+class ConnectionChanged extends Error {}
+
+/**
+ * One `GET` to 127.0.0.1:`port` through `agent`. Nothing is sent before the connection is known:
+ * the request leaves with `end()`, which is called only once the connection is the one in
+ * `onlyOn` (when given). The answer is read up to 1 MiB.
+ */
+function localGet(
+  agent: Agent, port: number, path: string, timeoutMs: number, options: { cookie?: string; onlyOn?: Socket } = {},
+): Promise<LocalAnswer> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({
+      host: '127.0.0.1', port, path, method: 'GET', agent,
+      headers: { Accept: 'application/json', ...(options.cookie ? { Cookie: options.cookie } : {}) },
+    });
+    const timer = setTimeout(() => request.destroy(new Error('No answer in time.')), timeoutMs);
+    const fail = (error: Error) => {
+      clearTimeout(timer);
+      reject(error);
+    };
+    request.once('error', fail);
+    request.once('response', response => {
+      const chunks: Buffer[] = [];
+      let length = 0;
+      response.on('data', (chunk: Buffer) => {
+        length += chunk.length;
+        if (length > 1024 * 1024) request.destroy(new Error('The answer is too long.'));
+        else chunks.push(chunk);
+      });
+      response.once('error', fail);
+      response.once('end', () => {
+        clearTimeout(timer);
+        resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8'), socket: response.socket });
+      });
+    });
+    request.once('socket', socket => {
+      if (options.onlyOn && socket !== options.onlyOn) request.destroy(new ConnectionChanged('The connection changed.'));
+      else request.end();
+    });
+  });
+}
+
+/** A fresh one-time link that links a browser to the Soldeck on `port`. Throws `AccessKeyError` when the key folder cannot be used. */
+export function newAccessLink(port: number, env: Env = process.env): string {
+  return accessLinkUrl(`http://127.0.0.1:${port}`, createAccessLinkTicket(accessDirectory(env)).ticket);
+}
+
+/**
+ * GET /api/health on the local web port, as this user. null when what answers there is not this
+ * user's Soldeck (or nothing answers).
+ *
+ * Health needs the access key, and any program may be listening on the port: one of another user,
+ * waiting for exactly this request. So the key is sent only after the program there has proved
+ * that it holds the same key (`accessProof`: an answer that only the key can make, tied to this
+ * port, that does not disclose the key), and only on the very connection the proof arrived on.
+ * `env` is the environment the web app runs with, so both look for the key in the same folder.
+ */
+export async function fetchHealth(port: number, timeoutMs = 3_000, env: Env = process.env): Promise<HealthBody | null> {
+  let key: string;
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(timeoutMs) });
-    const body = await response.json() as HealthBody;
-    return typeof body?.status === 'string' ? body : null;
+    key = readOrCreateAccessKey(accessDirectory(env));
   } catch {
     return null;
   }
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  try {
+    // A second try only when the server closed the connection between the two requests.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const challenge = newAccessProofChallenge();
+        const proof = await localGet(agent, port, `${ACCESS_LINK_PATH}?${ACCESS_PROOF_PARAM}=${challenge}`, timeoutMs);
+        if (proof.status !== 200) return null;
+        const answer = (JSON.parse(proof.body) as { proof?: unknown } | null)?.proof;
+        if (!accessProofMatches(answer, key, challenge, port)) return null;
+        const health = await localGet(agent, port, '/api/health', timeoutMs, { cookie: accessCookieHeader(key), onlyOn: proof.socket });
+        const body = JSON.parse(health.body) as HealthBody;
+        return typeof body?.status === 'string' ? body : null;
+      } catch (error) {
+        if (!(error instanceof ConnectionChanged)) return null;
+      }
+    }
+    return null;
+  } finally {
+    agent.destroy();
+  }
 }
 
-/** HTTP status of GET /api/health, or null when nothing answers HTTP on the port. */
+/**
+ * HTTP status of GET /api/health, or null when nothing answers HTTP on the port. Sent without the
+ * access key: this asks an unknown program what it is.
+ */
 export async function probeHttp(port: number, timeoutMs = 3_000): Promise<number | null> {
   try {
     const response = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(timeoutMs) });
@@ -203,6 +292,21 @@ export async function probeHttp(port: number, timeoutMs = 3_000): Promise<number
     return response.status;
   } catch {
     return null;
+  }
+}
+
+/** Setup and doctor: the access key exists and this user can read it. Creates it when it is missing. */
+export function checkAccessKey(env: Env = process.env): CheckResult {
+  const folder = accessDirectory(env);
+  try {
+    readOrCreateAccessKey(folder);
+    return { title: 'Access key', status: 'pass', detail: `in ${folder} (only your user account can read it)` };
+  } catch {
+    return {
+      title: 'Access key', status: 'fail', need: 'now',
+      detail: `Soldeck cannot read or create its access key in ${folder}, so it refuses every request`,
+      fix: ['Check that your user account can write to that folder', 'Or set SOLDECK_ACCESS_DIR in .env to a folder only you can read'],
+    };
   }
 }
 
@@ -347,22 +451,56 @@ export function checkGoogleSignIn(state: GoogleSignInState): CheckResult {
   return { title, status: 'pass', detail: `signed in as ${state.account ?? 'an account Google did not name'}${where}` };
 }
 
-export async function checkTofu(env: Env = process.env): Promise<CheckResult> {
-  const configured = env.SOLDECK_TOFU_BIN?.trim();
-  const name = configured || 'tofu';
+export interface TofuStartResult {
+  ok: boolean;
+  stdout: string;
+  /** The system's error code when the program could not be started (ENOENT, EACCES, EINVAL...). */
+  startError?: string;
+}
+
+/** Starts the OpenTofu program the way the worker does: directly, never through a shell. */
+export function startTofuDirectly(file: string, args: string[], timeoutMs = 20_000): Promise<TofuStartResult> {
+  return new Promise(resolve => {
+    execFile(file, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      resolve({
+        ok: !error,
+        stdout: String(stdout ?? '').trim(),
+        ...(typeof code === 'string' && /^(E[A-Z0-9]+|UNKNOWN)$/.test(code) ? { startError: code } : {}),
+      });
+    });
+  });
+}
+
+/**
+ * Checks the OpenTofu program the worker will run. It asks the same function as the worker which
+ * program that is (`resolveTofuBinary`) and starts it the same way, so it cannot pass for a
+ * program the worker then fails to start.
+ */
+export async function checkTofu(
+  env: Env = process.env,
+  start: (file: string, args: string[]) => Promise<TofuStartResult> = startTofuDirectly,
+): Promise<CheckResult> {
   const fix = [
     'Install OpenTofu: https://opentofu.org/docs/intro/install/ (Windows: `winget install OpenTofu.Tofu`; macOS: `brew install opentofu`; Linux: the .deb/.rpm repository or `snap install --classic opentofu`, see the guide)',
-    'or set SOLDECK_TOFU_BIN in .env to the full path of the tofu binary',
+    'or set SOLDECK_TOFU_BIN in .env to the full path of the tofu program',
   ];
-  const tofu = findExecutable(name, env);
-  if (!tofu) {
-    return { title: 'OpenTofu', status: 'warn', need: 'deploy', detail: configured ? `SOLDECK_TOFU_BIN=${configured} was not found` : '`tofu` is not on PATH', fix };
+  const warn = (detail: string): CheckResult => ({ title: 'OpenTofu', status: 'warn', need: 'deploy', detail, fix });
+  let binary: TofuBinary;
+  try {
+    binary = resolveTofuBinary(env);
+  } catch (error) {
+    if (error instanceof TofuBinaryError) return warn(error.message);
+    throw error;
   }
-  const result = await runCommand(tofu, ['version'], 20_000);
+  const result = await start(binary.file, ['version']);
+  if (result.startError) {
+    return warn(!binary.configured && result.startError === 'ENOENT' ? '`tofu` is not on PATH' : tofuStartFailureMessage(binary, result.startError));
+  }
   const version = parseVersion(result.stdout);
   return result.ok && version
-    ? { title: 'OpenTofu', status: 'pass', detail: `${formatVersion(version)}${configured ? ` (SOLDECK_TOFU_BIN)` : ''}` }
-    : { title: 'OpenTofu', status: 'warn', need: 'deploy', detail: `${tofu} did not report a version`, fix };
+    ? { title: 'OpenTofu', status: 'pass', detail: `${formatVersion(version)}${binary.configured ? ` (SOLDECK_TOFU_BIN)` : ''}` }
+    : warn(`${binary.file} did not report a version`);
 }
 
 export async function checkDatabasePort(env: Env, docker: DockerState, composeDir: string): Promise<CheckResult> {
@@ -414,9 +552,9 @@ export async function checkWebPort(env: Env): Promise<{ result: CheckResult; run
   const port = webPort(env);
   const title = `Web port ${port}`;
   if (!await portInUse(port)) return { result: { title, status: 'pass', detail: 'free' }, running: null };
-  const health = await fetchHealth(port);
+  const health = await fetchHealth(port, 3_000, env);
   if (health) return { result: { title, status: 'pass', detail: 'Soldeck is already running here' }, running: health };
-  const httpStatus = await probeHttp(port);
+  const httpStatus = await probeHttp(port, 3_000);
   if (httpStatus !== null) {
     return {
       result: {
@@ -424,6 +562,7 @@ export async function checkWebPort(env: Env): Promise<{ result: CheckResult; run
         detail: `in use; GET /api/health answered HTTP ${httpStatus} without Soldeck's health JSON`,
         fix: [
           'If this is Soldeck, look at its terminal for a build or runtime error',
+          ...(httpStatus === 401 ? ['HTTP 401 can be a Soldeck that uses another access key: started by another user of this computer, or with another SOLDECK_ACCESS_DIR'] : []),
           `Otherwise add SOLDECK_WEB_PORT=${port === DEFAULT_WEB_PORT ? 3001 : port + 1} to .env (used by pnpm start), or run pnpm dev --port <free port>`,
         ],
       },

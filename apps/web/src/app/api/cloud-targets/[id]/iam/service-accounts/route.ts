@@ -1,3 +1,4 @@
+import { apiRoute } from '../../../../../../api-route';
 import { iamRoute } from '../../../../../../iam-api';
 
-export const POST = iamRoute().createServiceAccount;
+export const POST = apiRoute(iamRoute().createServiceAccount);

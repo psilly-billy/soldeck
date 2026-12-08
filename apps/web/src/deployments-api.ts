@@ -1,19 +1,19 @@
-import { JsonBodyTooLarge, readJsonBody } from './json-body';
+import { readJsonBody } from './json-body';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
 import { isUuid } from '../../../packages/core/src/applications';
 import { GcpDeploymentExecutionAdapter } from '../../worker/src/gcp-ops-adapter';
 import { InvalidCandidateHealthPath, parseCandidateHealthPath, type CandidateHealthResult, type CandidateHealthTarget } from '../../../packages/core/src/candidate-health';
 import { GcpCandidateHealthAdapter } from '../../worker/src/gcp-candidate-health';
 import {
-  DeploymentConflict, DeploymentNotFound, GitHubProviderAdapter, InvalidDeploymentConfig, WebhookVerificationError,
+  DeploymentConflict, DeploymentNotFound, GitHubProviderAdapter, InvalidDeploymentConfig,
   type GitProviderPort,
 } from '../../../packages/core/src/deployments';
 import { InvalidOperationError, OperationNotFound, parseServiceTrafficTargets, pinnedTrafficMapsMatch } from '../../../packages/core/src/operations';
 import type { ActorContext } from '../../../packages/core/src/actor';
 import { deployments } from '../../../packages/db/src/deployments';
-import { DEFAULT_ORGANIZATION_ID } from '@soldeck/db';
 import { GitHubAppError, githubAppClientFromEnv } from '@soldeck/core/github-app';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
 import { getOperationsService, type GetOperationsService } from './operations-api';
 import { getRuntime } from './runtime';
 import { githubAppSetupAvailable } from './github-app-api';
@@ -25,27 +25,30 @@ export async function getDeployments(actor: ActorContext) {
   return deployments(pool, boss, actor);
 }
 
+/**
+ * Reads the tip of a configured branch for a deploy started here. Pushes never arrive at the web
+ * app (it listens on this computer only): the worker receives them through Pub/Sub or by polling.
+ */
 function github() {
   let app;
-  try { app = githubAppClientFromEnv(); } catch { /* Existing repository webhooks can still use legacy credentials. */ }
-  return new GitHubProviderAdapter(process.env.SOLDECK_GITHUB_WEBHOOK_SECRET ?? '', process.env.SOLDECK_GITHUB_TOKEN, app);
+  try { app = githubAppClientFromEnv(); } catch { /* A repository connected without the GitHub App is read with the token. */ }
+  return new GitHubProviderAdapter('', process.env.SOLDECK_GITHUB_TOKEN, app);
 }
 
-async function respond(run: () => Promise<unknown>, status = 200) {
-  try {
-    return jsonNoStore(await run(), { status });
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-    if (error instanceof JsonBodyTooLarge) return jsonNoStore({ error: error.message }, { status: 413 });
-    if (error instanceof SyntaxError) return jsonNoStore({ error: 'Invalid JSON body.' }, { status: 400 });
-    const code = error instanceof InvalidDeploymentConfig ? 400
-      : error instanceof WebhookVerificationError ? 401
-      : error instanceof DeploymentNotFound ? 404
-      : error instanceof DeploymentConflict ? 409 : 500;
-    return jsonNoStore({ error: code === 500 ? 'Deployment request failed. Try again.' : (error as Error).message }, { status: code });
-  }
+function baseDeploymentError(error: unknown): Response | null {
+  if (error instanceof InvalidDeploymentConfig) return jsonNoStore({ error: error.message }, { status: 400 });
+  if (error instanceof DeploymentNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
+  if (error instanceof DeploymentConflict) return jsonNoStore({ error: error.message }, { status: 409 });
+  return null;
 }
+
+const answer = (
+  run: () => Promise<unknown>,
+  extraErrors?: (error: unknown) => Response | null,
+) => respond(run, {
+  failure: 'Deployment request failed. Try again.',
+  errors: error => extraErrors?.(error) ?? baseDeploymentError(error),
+});
 
 const candidateHealth = new GcpCandidateHealthAdapter();
 const migrationVerifier = process.env.SOLDECK_USE_FAKE_CLOUD === 'true' ? undefined : new GcpDeploymentExecutionAdapter();
@@ -67,7 +70,7 @@ function unsupportedMediaType() {
 }
 
 export function listDeployments(environmentId: string, request: Request, get: GetDeployments = getDeployments) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (!isUuid(environmentId)) throw new DeploymentNotFound('Environment not found.');
     const store = await get(actor);
@@ -97,7 +100,7 @@ export function listDeployments(environmentId: string, request: Request, get: Ge
   });
 }
 
-export async function postDeployment(
+export function postDeployment(
   environmentId: string,
   request: Request,
   get: GetDeployments = getDeployments,
@@ -105,7 +108,7 @@ export async function postDeployment(
   candidateProbe = checkCandidate,
   getOperations: GetOperationsService = getOperationsService,
 ) {
-  try {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (!isUuid(environmentId)) throw new DeploymentNotFound('Environment not found.');
     if (!acceptsJson(request)) return unsupportedMediaType();
@@ -147,34 +150,31 @@ export async function postDeployment(
     }
     if (body.action !== 'deploy') throw new InvalidDeploymentConfig('Choose a deployment action.');
     return jsonNoStore(await store.triggerDeployment(body.managedResourceId, { commitSha: body.commitSha, actor: actor.actor, mode: body.mode, confirmationText: body.confirmationText, reviewedSource: body.reviewedSource, confirmOverrides: confirmed }, git, environmentId), { status: 202 });
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-    if (error instanceof JsonBodyTooLarge) return jsonNoStore({ error: error.message }, { status: 413 });
-    if (error instanceof SyntaxError) return jsonNoStore({ error: 'Invalid JSON body.' }, { status: 400 });
-    const code = error instanceof GitHubAppError ? error.status
-      : error instanceof InvalidDeploymentConfig || error instanceof InvalidOperationError || error instanceof InvalidCandidateHealthPath ? 400
-      : error instanceof WebhookVerificationError ? 401
-      : error instanceof DeploymentNotFound ? 404
-      : error instanceof DeploymentConflict ? 409 : 500;
-    return jsonNoStore({ error: code === 500 ? 'Deployment request failed. Try again.' : (error as Error).message }, { status: code });
-  }
+  }, error => {
+    if (error instanceof GitHubAppError && error.status !== 500) {
+      return jsonNoStore({ error: error.message }, { status: error.status });
+    }
+    if (error instanceof InvalidOperationError || error instanceof InvalidCandidateHealthPath) {
+      return jsonNoStore({ error: error.message }, { status: 400 });
+    }
+    return null;
+  });
 }
 
 export function viewDeployment(id: string, get: GetDeployments = getDeployments, request?: Request) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return (await get(actor)).getDeployment(id);
   });
 }
 
-export async function rollbackDeployment(
+export function rollbackDeployment(
   id: string,
   request: Request,
   get: GetDeployments = getDeployments,
   getOperations: GetOperationsService = getOperationsService,
 ) {
-  try {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (!acceptsJson(request)) return unsupportedMediaType();
     const { body, confirmed } = splitConfirmOverrides(await readJsonBody(request));
@@ -195,78 +195,9 @@ export async function rollbackDeployment(
       expectedTraffic: body?.expectedTraffic,
       expectedEtag: body?.expectedEtag,
     }), { status: 202 });
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-    if (error instanceof JsonBodyTooLarge) return jsonNoStore({ error: error.message }, { status: 413 });
-    if (error instanceof SyntaxError) return jsonNoStore({ error: 'Invalid JSON body.' }, { status: 400 });
-    const code = error instanceof InvalidDeploymentConfig || error instanceof InvalidOperationError ? 400
-      : error instanceof WebhookVerificationError ? 401
-      : error instanceof DeploymentNotFound || error instanceof OperationNotFound ? 404
-      : error instanceof DeploymentConflict ? 409 : 500;
-    return jsonNoStore({ error: code === 500 ? 'Deployment request failed. Try again.' : (error as Error).message }, { status: code });
-  }
-}
-
-const legacyWebhookBodyLimit = 1_048_576;
-
-function webhookBodyTooLarge() {
-  return jsonNoStore({ error: 'GitHub webhook body exceeds 1 MiB.' }, { status: 413 });
-}
-
-async function readLegacyWebhookBody(body: ReadableStream<Uint8Array> | null): Promise<Uint8Array | null> {
-  if (!body) return new Uint8Array();
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > legacyWebhookBodyLimit) {
-        void reader.cancel().catch(() => undefined);
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-}
-
-export async function handleGitHubWebhook(
-  request: Request,
-  get: GetDeployments = getDeployments,
-  git: GitProviderPort = github(),
-) {
-  if (!acceptsJson(request)) return unsupportedMediaType();
-  if (!/^sha256=[a-fA-F0-9]{64}$/.test(request.headers.get('x-hub-signature-256') ?? '')) {
-    return jsonNoStore({ error: 'Missing or invalid GitHub webhook signature.' }, { status: 401 });
-  }
-  if (!request.headers.get('x-github-event')?.trim()) {
-    return jsonNoStore({ error: 'Missing GitHub webhook event.' }, { status: 400 });
-  }
-  if (Number(request.headers.get('content-length')) > legacyWebhookBodyLimit) return webhookBodyTooLarge();
-  let rawBody: Uint8Array | null;
-  try {
-    rawBody = await readLegacyWebhookBody(request.body);
-  } catch {
-    return jsonNoStore({ error: 'GitHub webhook body could not be read.' }, { status: 400 });
-  }
-  if (!rawBody) return webhookBodyTooLarge();
-  const webhookActor: ActorContext = {
-    actor: 'github-webhook',
-    organizationId: DEFAULT_ORGANIZATION_ID,
-  };
-  return respond(async () => {
-    return { deployments: await (await get(webhookActor)).handleGitWebhook(request.headers, rawBody, git) };
-  }, 202);
+  }, error => {
+    if (error instanceof InvalidOperationError) return jsonNoStore({ error: error.message }, { status: 400 });
+    if (error instanceof OperationNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
+    return null;
+  });
 }

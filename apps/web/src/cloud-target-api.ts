@@ -1,28 +1,27 @@
 import { CloudTargetConflict, CloudTargetNotFound, InvalidCloudTarget, parseCloudTarget, parseProjectRename } from '@soldeck/core';
 import type { cloudTargets } from '@soldeck/db';
 import type { ActorContext } from '../../../packages/core/src/actor';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
+import { requestJson } from './json-body';
 
 type CloudTargets = ReturnType<typeof cloudTargets>;
 type GetCloudTargets = (actor: ActorContext) => Promise<CloudTargets>;
 
-async function respond(run: () => Promise<Response>) {
-  try {
-    return await run();
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-    if (error instanceof InvalidCloudTarget || error instanceof SyntaxError) {
-      return jsonNoStore({ error: error instanceof SyntaxError ? 'Invalid JSON body.' : error.message }, { status: 400 });
+const answer = (run: () => Promise<Response>) => respond(run, {
+  failure: 'Project request failed. Check the Soldeck configuration and try again.',
+  errors: error => {
+    if (error instanceof InvalidCloudTarget) {
+      return jsonNoStore({ error: error.message }, { status: 400 });
     }
     if (error instanceof CloudTargetConflict) return jsonNoStore({ error: error.message }, { status: 409 });
     if (error instanceof CloudTargetNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
-    return jsonNoStore({ error: 'Project request failed. Check the Soldeck configuration and try again.' }, { status: 500 });
-  }
-}
+    return null;
+  },
+});
 
 export function listCloudTargets(get: GetCloudTargets, request?: Request) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return jsonNoStore(await (await get(actor)).list());
   });
@@ -37,12 +36,12 @@ export function registerCloudTarget(
   get: GetCloudTargets,
   env: NodeJS.ProcessEnv = process.env,
 ) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request, env);
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return jsonNoStore({ error: 'Send JSON fields only. Service Account JSON key uploads are prohibited.' }, { status: 415 });
     }
-    const input = parseCloudTarget(await request.json());
+    const input = parseCloudTarget(await requestJson(request));
     return jsonNoStore(await (await get(actor)).register(input), { status: 201 });
   });
 }
@@ -52,7 +51,7 @@ export function registerCloudTarget(
  * read-only: it asks Google what the signed-in account can do in the project and changes nothing.
  */
 export function changeCloudTarget(id: string, action: 'verify' | 'disconnect', request: Request, get: GetCloudTargets) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if ((await request.text()).trim().length > 0) {
       throw new InvalidCloudTarget('This action does not accept a request body.');
@@ -72,7 +71,7 @@ export function changeCloudTarget(id: string, action: 'verify' | 'disconnect', r
  * The name is stored by Soldeck and never sent to GCP.
  */
 export function renameCloudTarget(id: string, request: Request, get: GetCloudTargets, env: NodeJS.ProcessEnv = process.env) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request, env);
     if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id)) {
       throw new CloudTargetNotFound('Project not found.');
@@ -80,7 +79,7 @@ export function renameCloudTarget(id: string, request: Request, get: GetCloudTar
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return jsonNoStore({ error: 'Send the new name as JSON.' }, { status: 415 });
     }
-    const { displayName } = parseProjectRename(await request.json());
+    const { displayName } = parseProjectRename(await requestJson(request));
     return jsonNoStore(await (await get(actor)).rename(id, displayName));
   });
 }
@@ -91,7 +90,7 @@ export function reconnectCloudTarget(
   get: GetCloudTargets,
   env: NodeJS.ProcessEnv = process.env,
 ) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request, env);
     if ((await request.text()).trim().length > 0) {
       throw new InvalidCloudTarget('This action does not accept a request body.');

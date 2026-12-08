@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { GITHUB_CONNECTION_REQUIRED_MESSAGE, type GitHubConnectionOwner } from '@soldeck/core';
 import type { GitHubRepository } from '@soldeck/core/github-app';
 import { maskGitHubRepository, maskValue, useSensitivePreferences } from '@/components/sensitive';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -21,6 +22,38 @@ const setupMessages: Record<string, string> = {
 
 export function githubSetupMessage(status?: string) {
   return status && Object.hasOwn(setupMessages, status) ? setupMessages[status] : undefined;
+}
+
+/**
+ * Why the signed-in Google account cannot change a Git source, or null when it can: the source
+ * uses a GitHub connection this account did not make. The server refuses with the same sentence.
+ */
+export function githubConnectionReason(connection: GitHubConnectionOwner | null | undefined): string | null {
+  return connection === 'other' ? GITHUB_CONNECTION_REQUIRED_MESSAGE : null;
+}
+
+/**
+ * The notice shown next to a Git source whose GitHub connection the signed-in Google account did
+ * not make, with the way out: connecting GitHub with this account. Renders nothing otherwise.
+ */
+export function GitHubConnectionNotice({ connection, canConnect, className, ...scope }: GitHubScope & {
+  connection: GitHubConnectionOwner | null | undefined;
+  /** False when GitHub App setup is not configured on this install: the notice comes without the link. */
+  canConnect?: boolean;
+  className?: string;
+}) {
+  const reason = githubConnectionReason(connection);
+  if (!reason) return null;
+  const { name, value } = scopeField(scope);
+  return (
+    <InlineAlert tone="warning" title="GitHub connection of another Google account" className={className}>
+      <p data-testid="github-connection-notice">{reason}</p>
+      {canConnect && <a className={buttonVariants({ size: 'sm', variant: 'outline', className: 'mt-2 w-fit' })}
+        href={`${endpoint}/start?${name}=${encodeURIComponent(value)}`} target="_blank" rel="noopener noreferrer">
+        Connect GitHub<span className="sr-only"> (opens in a new tab)</span>
+      </a>}
+    </InlineAlert>
+  );
 }
 
 export type GitHubSelection = {

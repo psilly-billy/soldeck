@@ -1,4 +1,3 @@
-import { cache } from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { BucketError, isUuid, type ActorContext } from '@soldeck/core';
@@ -6,6 +5,7 @@ import { AuthGate } from '@/components/auth-gate';
 import { BucketDetailView } from '@/components/buckets/bucket-detail';
 import { loadResourceWorkspace } from '@/components/resource-detail/load-resource-workspace';
 import { ResourceWorkspace } from '@/components/resource-detail/resource-workspace';
+import { cacheForActor } from '@/lib/cached-actor';
 import { formatResourceTitle, PLAIN_TITLE_METADATA } from '@/lib/page-titles';
 import { readServerSensitivePreferences } from '@/lib/sensitive-server';
 import { workspaceHref } from '@/lib/workspace-urls';
@@ -18,18 +18,11 @@ function firstParam(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-const loadBucketDetailCached = cache(async (
-  organizationId: string,
-  actorName: string,
-  googleEmail: string,
+const loadBucketDetailCached = cacheForActor(async (
+  actor: ActorContext,
   origin: 'managed' | 'external',
   id: string,
 ) => {
-  const actor: ActorContext = {
-    organizationId,
-    actor: actorName,
-    ...(googleEmail ? { googleEmail } : {}),
-  };
   const runtime = await getBucketsRuntime(actor);
   return runtime.detail(origin, id);
 });
@@ -44,13 +37,7 @@ export async function generateMetadata({
     if (auth.status !== 'authenticated') return PLAIN_TITLE_METADATA;
     const [{ origin, id }, prefs] = await Promise.all([params, readServerSensitivePreferences()]);
     if ((origin !== 'managed' && origin !== 'external') || !isUuid(id)) return PLAIN_TITLE_METADATA;
-    const detail = await loadBucketDetailCached(
-      auth.actor.organizationId,
-      auth.actor.actor,
-      auth.actor.googleEmail ?? '',
-      origin,
-      id,
-    );
+    const detail = await loadBucketDetailCached(auth.actor, origin, id);
     return {
       title: formatResourceTitle({
         name: detail.bucketName,
@@ -83,13 +70,7 @@ export default async function BucketDetailPage({
 
   const query = await searchParams;
   try {
-    const detail = await loadBucketDetailCached(
-      auth.actor.organizationId,
-      auth.actor.actor,
-      auth.actor.googleEmail ?? '',
-      origin,
-      id,
-    );
+    const detail = await loadBucketDetailCached(auth.actor, origin, id);
     // A Managed Bucket is edited in place, like a Managed
     // Service: the page mounts the workspace provider so Settings use the workspace resource form.
     const loaded = origin === 'managed' && detail.environment

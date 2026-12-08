@@ -21,7 +21,8 @@ import {
 } from '../../worker/src/gcp-legacy-operator';
 import { GcpApiError } from '../../worker/src/gcp-ops-adapter';
 import { GcpCredentialsError } from '../../worker/src/gcp-user-credentials';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
 
 export interface LegacyOperatorDependencies {
   pool: Pool;
@@ -85,16 +86,14 @@ function googleFailure(error: unknown): Response | null {
   return null;
 }
 
-async function respond(run: () => Promise<Response>, fallback: string) {
-  try {
-    return await run();
-  } catch (error) {
-    const mapped = authErrorResponse(error);
-    if (mapped) return mapped;
-    if (error instanceof NotFound) return jsonNoStore({ error: 'Project not found.' }, { status: 404 });
-    if (error instanceof BadRequest) return jsonNoStore({ error: error.message }, { status: error.status });
-    return googleFailure(error) ?? jsonNoStore({ error: fallback }, { status: 500 });
-  }
+function legacyOperatorErrors(error: unknown): Response | null {
+  if (error instanceof NotFound) return jsonNoStore({ error: 'Project not found.' }, { status: 404 });
+  if (error instanceof BadRequest) return jsonNoStore({ error: error.message }, { status: error.status });
+  return googleFailure(error);
+}
+
+function answer(run: () => Promise<Response>, failure: string) {
+  return respond(run, { failure, errors: legacyOperatorErrors });
 }
 
 type Context = { params: Promise<{ id: string }> };
@@ -103,7 +102,7 @@ export function legacyOperatorRoutes(load: () => Promise<LegacyOperatorDependenc
   return {
     /** Read-only: what the old account still holds in the project. */
     GET(request: Request, { params }: Context) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         const deps = await load();
         const project = await connectedProject(deps.pool, actor, (await params).id);
@@ -115,7 +114,7 @@ export function legacyOperatorRoutes(load: () => Promise<LegacyOperatorDependenc
 
     /** Removes the old account, only with `{ "confirm": true }`. */
     REMOVE(request: Request, { params }: Context) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
           throw new BadRequest('Send {"confirm": true} as JSON.', 415);

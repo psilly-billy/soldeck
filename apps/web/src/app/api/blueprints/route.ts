@@ -1,8 +1,9 @@
+import { apiRoute } from '../../../api-route';
 import { listBlueprints } from '../../../blueprints-api';
 
 export const dynamic = 'force-dynamic';
 
-export function GET(request: Request) {
+export const GET = apiRoute((request: Request) => {
   return listBlueprints(request);
-}
+});
 

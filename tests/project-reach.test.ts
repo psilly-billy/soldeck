@@ -13,7 +13,8 @@ import {
 } from '../packages/db/src/index';
 import { auditLogExplorer } from '../packages/db/src/audit-log';
 import {
-  cloudTargetsOfEntities, collectUuids, expireProjectReach, hiddenEntityIds, PROJECT_REACH_TTL_MS, resolveProjectReach,
+  cloudTargetsOfEntities, collectStrings, collectUuids, expireProjectReach, hiddenEntityIds, PROJECT_REACH_TTL_MS, PROJECT_SCOPED_ID_TABLES,
+  resolveProjectReach,
 } from '../packages/db/src/project-reach';
 import { FakeProjectLifecycleAdapter } from '../packages/core/src/project-deletion';
 import { forgetAccountLocalState } from '../apps/web/src/lib/account-local-state';
@@ -199,10 +200,118 @@ describe('what the lists show', () => {
     const unknown = randomUUID();
     expect([...collectUuids({ a: [`x/${onlyA.id}/y`], b: { c: onlyB.environmentId.toUpperCase() }, d: 7 })].sort())
       .toEqual([onlyA.id, onlyB.environmentId].sort());
+    // Every spelling PostgreSQL reads as the same id is found, and answered in the usual spelling.
+    const id = onlyA.environmentId;
+    const digits = id.replace(/-/g, '');
+    const everyFour = digits.match(/.{4}/g)!.join('-');
+    const spellings = [
+      digits, digits.toUpperCase(), everyFour, `{${id}}`, `{${digits}}`, `${digits.slice(0, 12)}-${digits.slice(12)}`,
+      `x=${digits}&y`, `"${everyFour.toUpperCase()}"`,
+    ];
+    for (const spelling of spellings) {
+      expect([...collectUuids(spelling)], spelling).toEqual([id]);
+      expect([...collectUuids({ nested: [{ deep: spelling }] })], spelling).toEqual([id]);
+      // PostgreSQL agrees that it is the same id (the reason the guard must find it).
+      const bare = spelling.replace(/^x=|&y$|"/g, '');
+      const { rows: [row] } = await harness.pool.query<{ same: boolean }>('SELECT $1::uuid = $2::uuid AS same', [bare, id]);
+      expect(row.same, spelling).toBe(true);
+    }
+    // A longer run of hexadecimal digits is not an id: a commit SHA, a SHA-256.
+    expect([...collectUuids(`${digits}abcdef12`)]).toEqual([]);
+    expect([...collectUuids('a'.repeat(64))]).toEqual([]);
+    expect([...collectUuids(digits.slice(0, 31))]).toEqual([]);
     const targets = await cloudTargetsOfEntities(harness.pool, ORG, [onlyA.environmentId, onlyA.applicationId, unknown]);
     expect(targets.get(onlyA.environmentId)).toEqual([onlyA.id]);
     expect(targets.get(onlyA.applicationId)).toEqual([onlyA.id]);
     expect(targets.has(unknown)).toBe(false);
+  });
+
+  test('an id of every kind of row that belongs to a project is traced to that project', async () => {
+    const pool = harness.pool;
+    const one = async (sql: string, values: unknown[]) => String((await pool.query<{ id: string }>(sql, values)).rows[0]!.id);
+    /** One row in every table the guard looks ids up in, all belonging to `project`. Table name → id. */
+    const seed = async (project: Project): Promise<Record<string, string>> => {
+      const tag = randomUUID().slice(0, 8);
+      const resource = await one(`INSERT INTO managed_resources (organization_id, environment_id, resource_type, name, spec, status)
+        VALUES ($1, $2, 'service', $3, '{}'::jsonb, 'healthy') RETURNING id`, [ORG, project.environmentId, `svc-${tag}`]);
+      const operation = await one(`INSERT INTO operations
+          (organization_id, operation_type, ownership, resource_id, resource_name, cloud_target_id, environment_id, status)
+        VALUES ($1, 'db_backup', 'managed', $2, $3, $4, $5, 'succeeded') RETURNING id`,
+      [ORG, resource, `svc-${tag}`, project.id, project.environmentId]);
+      const change = await one(`INSERT INTO structural_changes (organization_id, environment_id, resource_id, action, status)
+        VALUES ($1, $2, $3, 'plan_apply', 'succeeded') RETURNING id`, [ORG, project.environmentId, resource]);
+      const discovery = randomUUID();
+      await pool.query(`INSERT INTO discovery_runs (organization_id, cloud_target_id, discovery_id, inventory, architecture)
+        VALUES ($1, $2, $3, '{}'::jsonb, '{}'::jsonb)`, [ORG, project.id, discovery]);
+      await pool.query(`INSERT INTO discovery_snapshots (organization_id, cloud_target_id, discovery_id, project_id, requested_at,
+          completed_at, inventory_status, coverage, resources, correlations)
+        VALUES ($1, $2, $3, $4, clock_timestamp(), clock_timestamp(), 'succeeded', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb)`,
+      [ORG, project.id, discovery, project.projectId]);
+      await pool.query(`INSERT INTO discovery_comparisons (organization_id, cloud_target_id, discovery_id, scope_results, changes)
+        VALUES ($1, $2, $3, '[]'::jsonb, '[]'::jsonb)`, [ORG, project.id, discovery]);
+      return {
+        cloud_targets: project.id,
+        environments: project.environmentId,
+        applications: project.applicationId,
+        managed_resources: resource,
+        operations: operation,
+        structural_changes: change,
+        discovery_runs: discovery,
+        external_resources: await one(`INSERT INTO external_resources (organization_id, cloud_target_id, resource_type, native_name, region)
+          VALUES ($1, $2, 'service', $3, 'europe-west1') RETURNING id`, [ORG, project.id, `ext-${tag}`]),
+        operation_transfer_grants: await one(`INSERT INTO operation_transfer_grants
+            (organization_id, operation_id, id, project_id, bucket, member, role, added_by_soldeck, state)
+          VALUES ($1, $2, gen_random_uuid(), $3, 'a-bucket', 'user:someone@example.com', 'roles/storage.objectViewer', false, 'cleaned')
+          RETURNING id`, [ORG, operation, project.projectId]),
+        deployments: await one(`INSERT INTO deployments (organization_id, environment_id, managed_resource_id, source_config, commit_sha, actor, status)
+          VALUES ($1, $2, $3, '{}'::jsonb, 'abc1234', 'someone@example.com', 'succeeded') RETURNING id`,
+        [ORG, project.environmentId, resource]),
+        environment_teardowns: await one(`INSERT INTO environment_teardowns (organization_id, environment_id, status)
+          VALUES ($1, $2, 'failed') RETURNING id`, [ORG, project.environmentId]),
+        blueprint_launches: await one(`INSERT INTO blueprint_launches
+            (organization_id, environment_id, blueprint_id, blueprint_version, request_id, params_hash, structural_change_id, actor)
+          VALUES ($1, $2, 'web-app', 1, gen_random_uuid(), 'hash', $3, 'someone@example.com') RETURNING id`,
+        [ORG, project.environmentId, change]),
+        resource_ownership_changes: await one(`INSERT INTO resource_ownership_changes
+            (organization_id, cloud_target_id, actor, request_id, request_digest, action, status, project_id, region, native_name, managed_resource_id)
+          VALUES ($1, $2, 'someone@example.com', $3, 'digest', 'adopt', 'failed', $4, 'europe-west1', $5, $6) RETURNING id`,
+        [ORG, project.id, randomUUID(), project.projectId, `ext-${tag}`, randomUUID()]),
+        database_admin_mutations: await one(`INSERT INTO database_admin_mutations
+            (organization_id, id, database_id, cloud_target_id, project_id, instance_name, region, kind, object_name,
+             requested_by, requested_role, status, stage)
+          VALUES ($1, gen_random_uuid(), gen_random_uuid(), $2, $3, 'db', 'europe-west1', 'user', 'app',
+            'someone@example.com', 'owner', 'failed', 'complete') RETURNING id`, [ORG, project.id, project.projectId]),
+        database_backups: await one(`INSERT INTO database_backups
+            (organization_id, ownership, database_id, database_name, cloud_target_id, external_backup_id, status)
+          VALUES ($1, 'managed', gen_random_uuid(), 'db', $2, $3, 'succeeded') RETURNING id`, [ORG, project.id, `backup-${tag}`]),
+        drift_review_items: await one(`INSERT INTO drift_review_items
+            (organization_id, cloud_target_id, discovery_id, change_key, resource_type, scope, region, native_name, kind, classification, observed_at)
+          VALUES ($1, $2, $3, $4, 'service', 'region', 'europe-west1', 'svc', 'added', 'out_of_band', clock_timestamp()) RETURNING id`,
+        [ORG, project.id, discovery, `key-${tag}`]),
+        cloud_audits: await one(`INSERT INTO cloud_audits (organization_id, cloud_target_id, status)
+          VALUES ($1, $2, 'succeeded') RETURNING id`, [ORG, project.id]),
+        iam_mutation_requests: await one(`INSERT INTO iam_mutation_requests
+            (id, organization_id, cloud_target_id, request_id, payload_hash, action, status, actor, execution_principal,
+             protected_confirmations, correlation_id, created_at)
+          VALUES (gen_random_uuid(), $1, $2, gen_random_uuid(), 'hash', 'grant', 'failed', 'someone@example.com', 'someone@example.com',
+            '[]'::jsonb, gen_random_uuid(), clock_timestamp()) RETURNING id`, [ORG, project.id]),
+      };
+    };
+    const inHidden = await seed(onlyA);
+    const inVisible = await seed(shared);
+    const { hiddenCloudTargetIds } = await actorOf(B);
+    for (const [table, id] of Object.entries(inHidden)) {
+      expect((await cloudTargetsOfEntities(pool, ORG, [id])).get(id), table).toEqual([onlyA.id]);
+      expect(await hiddenEntityIds(pool, ORG, [id], hiddenCloudTargetIds!), table).toEqual([id]);
+    }
+    for (const [table, id] of Object.entries(inVisible)) {
+      expect(await hiddenEntityIds(pool, ORG, [id], hiddenCloudTargetIds!), table).toEqual([]);
+    }
+    // Every table the guard is said to know has a row above. Left out: deletion runs (their own
+    // tests in project-visibility-applications), and the two tables keyed by a sync's id, which
+    // `discovery_runs` answers for.
+    expect(PROJECT_SCOPED_ID_TABLES.filter(table => !(table in inHidden)))
+      .toEqual(['application_deletions', 'discovery_snapshots', 'discovery_comparisons']);
   });
 });
 
@@ -301,5 +410,46 @@ describe('the browser', () => {
     expect([...data.keys()].sort()).toEqual(['soldeck-default-region', 'soldeck-sensitive', 'soldeck-theme']);
     // Storage that throws (private mode) is not an error.
     expect(() => forgetAccountLocalState({ get length(): number { throw new Error('blocked'); }, key: () => null, removeItem: () => {} })).not.toThrow();
+  });
+});
+
+describe('what is read out of a request body or a job', () => {
+  const id = '0b5c2f4e-7a1d-4c3b-9e8f-1a2b3c4d5e6f';
+  /** `value` inside `levels` containers, objects and lists in turn. */
+  const nested = (value: unknown, levels: number): unknown => {
+    let out = value;
+    for (let level = 0; level < levels; level++) out = level % 2 ? { inner: out } : [out];
+    return out;
+  };
+
+  test('an id that is an object key is found, at the top and inside', () => {
+    expect([...collectUuids({ [id]: true })]).toEqual([id]);
+    expect([...collectUuids({ list: [{ [id.toUpperCase()]: { x: 1 } }] })]).toEqual([id]);
+    expect([...collectUuids({ [`env/${id.replaceAll('-', '')}`]: 1 })]).toEqual([id]);
+  });
+
+  test('an id is found however deep it lies, as a value and as a key', () => {
+    for (const levels of [1, 7, 8, 9, 10, 20, 60]) {
+      expect([...collectUuids(nested(`x ${id} y`, levels))], `value at ${levels}`).toEqual([id]);
+      expect([...collectUuids(nested({ [id]: 1 }, levels))], `key at ${levels}`).toEqual([id]);
+    }
+  });
+
+  test('a name is found however deep it lies, as a value and as a key', () => {
+    const named = (strings: Set<string>) => [...strings].some(text => /(^|[^a-z0-9_-])example-hidden-project($|[^a-z0-9_-])/.test(text));
+    for (const levels of [1, 7, 8, 9, 10, 20, 60]) {
+      expect(named(collectStrings(nested('example-hidden-project', levels))), `value at ${levels}`).toBe(true);
+      expect(named(collectStrings(nested({ 'example-hidden-project': 1 }, levels))), `key at ${levels}`).toBe(true);
+      expect(named(collectStrings(nested({ other: 'example-hidden-projects' }, levels))), `another name at ${levels}`).toBe(false);
+    }
+    // A key of a plain object counts; the positions of a list do not become names.
+    expect([...collectStrings({ staging: { a: ['x', 'y'] } })].sort()).toEqual(['a', 'staging', 'x', 'y']);
+  });
+
+  test('a value that cannot be written out is read as far as it can be walked', () => {
+    const loop: Record<string, unknown> = { name: `outer ${id}` };
+    loop.self = loop;
+    expect([...collectUuids(loop)]).toEqual([id]);
+    expect(collectStrings(loop).has(`outer ${id}`)).toBe(true);
   });
 });

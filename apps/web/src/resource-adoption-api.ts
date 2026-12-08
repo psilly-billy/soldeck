@@ -1,15 +1,17 @@
 import { OwnershipRequestError, type resourceAdoption } from '@soldeck/db';
 import type { ActorContext } from '@soldeck/core';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
+import { requestJson } from './json-body';
 import { getOwnershipRuntime } from './runtime';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
 
 type Endpoint = 'adopt' | 'claim' | 'release' | 'read' | 'list' | 'confirm' | 'cancel' | 'reconcile';
 type GetService = (actor: ActorContext) => Promise<ReturnType<typeof resourceAdoption>>;
 
-export async function handleOwnershipRequest(endpoint: Endpoint, id: string, request: Request,
+export function handleOwnershipRequest(endpoint: Endpoint, id: string, request: Request,
   getService: GetService = getOwnershipRuntime): Promise<Response> {
-  try {
+  return respond(async () => {
     const read = endpoint === 'read' || endpoint === 'list';
     const actor = await authorizeRequest(request);
     let body: Record<string, unknown> = {};
@@ -18,7 +20,7 @@ export async function handleOwnershipRequest(endpoint: Endpoint, id: string, req
       if (request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
         return jsonNoStore({ error: 'Use application/json.' }, { status: 415 });
       }
-      const parsed: unknown = await request.json();
+      const parsed: unknown = await requestJson(request);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new OwnershipRequestError('Provide a JSON object.', 400);
       }
@@ -61,13 +63,13 @@ export async function handleOwnershipRequest(endpoint: Endpoint, id: string, req
       }), { status: 202 });
     }
     return jsonNoStore(await service.transition(id, endpoint), { status: endpoint === 'cancel' ? 200 : 202 });
-  } catch (error) {
-    const auth = authErrorResponse(error);
-    if (auth) return auth;
-    if (error instanceof OwnershipRequestError) {
-      return jsonNoStore({ error: error.message, ...(error.code ? { code: error.code } : {}) }, { status: error.status });
-    }
-    if (error instanceof SyntaxError) return jsonNoStore({ error: 'Invalid JSON body.' }, { status: 400 });
-    return jsonNoStore({ error: 'The ownership change request failed.' }, { status: 500 });
-  }
+  }, {
+    failure: 'The ownership change request failed.',
+    errors: error => {
+      if (error instanceof OwnershipRequestError) {
+        return jsonNoStore({ error: error.message, ...(error.code ? { code: error.code } : {}) }, { status: error.status });
+      }
+      return null;
+    },
+  });
 }

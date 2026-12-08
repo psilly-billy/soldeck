@@ -4,7 +4,9 @@ import {
   InvalidManagedResource, ManagedResourceNotFound, StructuralRecoveryConflictError,
 } from '../../../packages/core/src/managed-resources';
 import { managedResources } from '../../../packages/db/src/managed-resources';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
+import { requestJson } from './json-body';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
 import { getRuntime } from './runtime';
 
@@ -15,48 +17,36 @@ export async function getManagedResources(actor: ActorContext) {
   return managedResources(pool, boss, actor);
 }
 
-async function respond(run: () => Promise<unknown>, status = 200) {
-  try {
-    return jsonNoStore(await run(), { status });
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-    if (error instanceof SyntaxError) return jsonNoStore({ error: 'Invalid JSON body.' }, { status: 400 });
+const answer = (run: () => Promise<unknown>, status = 200) => respond(run, {
+  failure: 'Managed Resource request failed. Try again.',
+  status,
+  errors: error => {
     if (error instanceof InvalidManagedResource || error instanceof InvalidConfirmationError ||
         error instanceof ConfirmationRequiredError) {
       return jsonNoStore({ error: error.message }, { status: 400 });
     }
     if (error instanceof ManagedResourceNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
-    if (error instanceof EnvironmentLockedError || error instanceof StructuralRecoveryConflictError) return jsonNoStore({ error: error.message }, { status: 409 });
-    return jsonNoStore({ error: 'Managed Resource request failed. Try again.' }, { status: 500 });
-  }
-}
+    if (error instanceof EnvironmentLockedError || error instanceof StructuralRecoveryConflictError) {
+      return jsonNoStore({ error: error.message }, { status: 409 });
+    }
+    return null;
+  },
+});
 
-async function write(request: Request,
+function write(request: Request,
   run: (actor: ActorContext, input: unknown, confirmed: ReadonlySet<string>) => Promise<unknown>) {
-  try {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return jsonNoStore({ error: 'Send an application/json request body.' }, { status: 415 });
     }
-    const { body, confirmed } = splitConfirmOverrides<unknown>(await request.json());
-    return jsonNoStore(await run(actor, body, confirmed), { status: 202 });
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-    if (error instanceof SyntaxError) return jsonNoStore({ error: 'Invalid JSON body.' }, { status: 400 });
-    if (error instanceof InvalidManagedResource || error instanceof InvalidConfirmationError ||
-        error instanceof ConfirmationRequiredError) {
-      return jsonNoStore({ error: error.message }, { status: 400 });
-    }
-    if (error instanceof ManagedResourceNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
-    if (error instanceof EnvironmentLockedError) return jsonNoStore({ error: error.message }, { status: 409 });
-    return jsonNoStore({ error: 'Managed Resource request failed. Try again.' }, { status: 500 });
-  }
+    const { body, confirmed } = splitConfirmOverrides<unknown>(await requestJson(request));
+    return run(actor, body, confirmed);
+  }, 202);
 }
 
 export function listServices(environmentId: string, get: GetResources = getManagedResources, request?: Request) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return (await (await get(actor)).listForEnvironment(environmentId))
       .filter(resource => resource.resourceType === 'service');
@@ -68,7 +58,7 @@ export function upsertService(environmentId: string, request: Request, get: GetR
 }
 
 export function listStructuralChanges(environmentId: string, get: GetResources = getManagedResources, request?: Request) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     return (await get(actor)).listChangesForEnvironment(environmentId);
   });
@@ -80,7 +70,7 @@ export function viewStructuralChange(
   get: GetResources = getManagedResources,
   request?: Request,
 ) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     const change = await (await get(actor)).getChange(changeId);
     if (change.environmentId !== environmentId) throw new ManagedResourceNotFound('Resource change not found.');
@@ -96,12 +86,12 @@ export function confirmStructuralChange(changeId: string, request: Request, get:
 type GetRecoveryService = (actor: ActorContext) => Promise<Pick<Awaited<ReturnType<GetResources>>, 'reconcileChange'>>;
 
 export function reconcileStructuralChange(changeId: string, request: Request, get: GetRecoveryService = getManagedResources) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       throw new InvalidManagedResource('Send an application/json request body.');
     }
-    const input: unknown = await request.json();
+    const input: unknown = await requestJson(request);
     if (!input || typeof input !== 'object' || Array.isArray(input)) {
       throw new InvalidManagedResource('Send a JSON object for structural recovery.');
     }

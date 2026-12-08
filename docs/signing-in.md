@@ -7,7 +7,8 @@ Soldeck has one way in: your Google account. There are no Soldeck accounts, pass
 - You sign in with your Google account through gcloud, and Soldeck acts with your exact Google Cloud permissions.
 - Soldeck keeps short-lived access tokens in memory only and never writes them to disk or its database.
 - Each signed-in account sees only the Google Cloud projects it can reach.
-- The web server listens on your computer only, with no password of its own, so never expose it through a proxy or tunnel.
+- The web server listens on your computer only, and answers only a browser or program that carries your access key. A browser gets the key once, by opening the link `pnpm start` prints.
+- Never expose Soldeck through a proxy or tunnel.
 
 ## Sign in with Google
 
@@ -15,7 +16,7 @@ The first page shows **Sign in with Google**. Clicking it starts gcloud's browse
 
 From then on, Soldeck acts as that account. It can do exactly what that account can do in Google Cloud, and nothing else. Both Activity and Cloud Audit Logs record that account.
 
-Until you sign in, every API request answers `401` with `code: "sign_in_required"`.
+Until you sign in, every API request answers `401` with `code: "sign_in_required"`. (A request without the access key is refused earlier, with `code: "access_link_required"`: see [Link your browser once](#link-your-browser-once).)
 
 The account menu offers three options:
 
@@ -49,16 +50,30 @@ Nothing is deleted when a project is hidden. Soldeck keeps its records, and the 
 
 This follows what Google shows each account. It is not protection against someone who can use this computer; see [SECURITY.md](../SECURITY.md#what-another-google-account-sees-on-the-same-computer).
 
-## Only this computer can reach Soldeck
+## Only this computer, and only you, can reach Soldeck
 
-Anyone who can send requests to Soldeck's port acts as you. Because of this, Soldeck serves only the computer it runs on, and no setting changes this.
+A request Soldeck accepts acts as you. Because of this, Soldeck serves only the computer it runs on, and on that computer only your own user account. No setting changes this.
 
 - The web server listens on `127.0.0.1`.
-- Soldeck refuses (`403`) any request whose `Host` is not `127.0.0.1`, `localhost` or `::1`. This also stops another site's name pointing at 127.0.0.1. It ignores `X-Forwarded-*` headers.
-- Soldeck refuses (`403`) any request that changes something (`POST`, `PUT`, `PATCH`, `DELETE`) if another site's page sent it. That covers an `Origin` other than Soldeck's own address, or `Sec-Fetch-Site: cross-site` or `same-site`. Command-line clients on this computer send neither header and are accepted.
-- Soldeck refuses to work at all (`503`) if started as a production build (`NODE_ENV=production`) or if `SOLDECK_LOCAL_BIND_ADDRESS` is set to an address that is not loopback. Start it with `pnpm start`.
+- Soldeck refuses (`403`) any request whose `Host` is not exactly `127.0.0.1`, `localhost` or `[::1]`, with or without a port. This also stops another site's name pointing at 127.0.0.1. A request with no `Host` at all is refused with `400`. It ignores `X-Forwarded-*` headers.
+- Soldeck refuses any request that a page other than its own started, even one that carries your key and only reads: a page on another site, and a page on another port of this computer. That covers an `Origin` other than Soldeck's own address, or `Sec-Fetch-Site: cross-site` or `same-site`. A link to a Soldeck page from elsewhere lands on the "not linked" page, where **Continue** goes on; anything else gets `403`. Command-line clients on this computer send neither header and are judged by the key.
+- Soldeck refuses (`401`) any request that does not carry your access key (next section).
+- Soldeck refuses to work at all (`503`) if started as a production build (`NODE_ENV=production`), if `SOLDECK_LOCAL_BIND_ADDRESS` is set to an address that is not loopback, or if it was started without its request check. Start it with `pnpm start`.
 
-Soldeck has no password of its own. Every program and user on this computer that can reach `127.0.0.1:<port>` can use it as you. Do not run it on a computer you share with people you do not trust. Do not put a reverse proxy or tunnel in front of it for other people.
+Do not put a reverse proxy or tunnel in front of it for other people.
+
+## Link your browser once
+
+Other users and programs on your computer can also reach `127.0.0.1`. So Soldeck keeps an access key: a random secret in a file only your user account can read. Every request must carry it.
+
+- **The first time,** `pnpm start` prints a link when Soldeck is ready. Open it. It gives your browser the key as a cookie and takes you to the start page. The link works once, for 10 minutes. After that, `http://127.0.0.1:3000` is enough, also after restarts and updates.
+- **"This browser is not linked to Soldeck yet."** You see this page in a browser that has no key: another browser or profile, a private window, after clearing cookies, or under the other name (`localhost` and `127.0.0.1` count as two sites). Soldeck prints a fresh link in its terminal when this happens. You can also run `pnpm access-link` to print one.
+- **Scripts and command-line clients** send the key as a cookie: `curl -H "Cookie: $(pnpm --silent access-link --cookie)" http://127.0.0.1:3000/api/health`. `pnpm start` and `pnpm doctor` do this by themselves, and only after the server on that port proved it is your Soldeck. Send the cookie only to a port where your Soldeck runs: whatever listens there receives the key.
+- **A new key.** `pnpm access-link --reset` replaces the key. Every browser then needs a new link.
+
+The key is one per user account, shared by every Soldeck you run, so a second Soldeck on another port needs no second link. It lives in your settings folder (`%LOCALAPPDATA%\Soldeck` on Windows, `~/Library/Application Support/Soldeck` on macOS, `~/.config/soldeck` elsewhere; `SOLDECK_ACCESS_DIR` moves it). It is not a password you choose and there is nothing to remember.
+
+What it protects against, and what not, is in [SECURITY.md](../SECURITY.md#who-can-reach-soldeck). In short: it keeps out other users and their programs. It does not keep out software running as you, and you should not open local web pages you did not start yourself in the same browser, because browsers send cookies to every port of `127.0.0.1`.
 
 ## Settings that no longer exist
 

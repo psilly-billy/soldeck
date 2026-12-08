@@ -13,17 +13,23 @@ import { isWaitingForChangeError, WaitingForChangeError, WAITING_FOR_CHANGE_STAT
 import { waitingForChangeBody } from './lib/waiting-for-change';
 
 import { GoogleAccountChangedError, requireGoogleAccount } from './google-session';
+import { RequestBodyTooLarge } from './json-body';
+import { AuthConfigurationError, assertLocalRequest, assertRequestIsNotCrossSite } from './local-access';
 import { assertRequestVisible, resolveHiddenProjects } from './project-scope';
+
+export { AuthConfigurationError, assertLocalOnlyConfiguration, assertLocalRequest, assertRequestIsNotCrossSite } from './local-access';
 
 /**
  * Who may use this Soldeck, and as whom.
  *
  * Soldeck runs on your own computer and has one way in: the Google account. Every request passes
- * two checks:
+ * three checks:
  * 1. It comes from this computer. Soldeck listens on 127.0.0.1 only, and refuses a request whose
  *    `Host` is not a loopback name or that another site's page sent (see `assertLocalRequest` and
- *    `assertRequestIsNotCrossSite`). No setting opens Soldeck to another machine.
- * 2. The Google account: Soldeck acts as the Google account gcloud is signed in as on this
+ *    `assertRequestIsNotCrossSite` in local-access.ts). No setting opens Soldeck to another machine.
+ * 2. It comes from this user of the computer: it carries the access key (local-access.ts). The
+ *    proxy, `apiRoute` and `resolvePageAuth` check this before any code here runs.
+ * 3. The Google account: Soldeck acts as the Google account gcloud is signed in as on this
  *    computer, once the user confirmed it (see google-session.ts). That account is the actor
  *    recorded in audit entries, and Google alone decides what it may do.
  *
@@ -36,90 +42,6 @@ import { assertRequestVisible, resolveHiddenProjects } from './project-scope';
 export type SignedInActor = ActorContext & {
   googleEmail: string;
 };
-
-export class AuthConfigurationError extends Error {
-  readonly status = 503;
-
-  constructor(message: string) {
-    super(message);
-    this.name = 'AuthConfigurationError';
-  }
-}
-
-const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
-
-/**
- * Refuses (HTTP 503) a way of running Soldeck that could reach beyond this computer: a production
- * build, or a declared bind address that is not loopback. Reads server settings only, never
- * caller-controlled request headers (Host, X-Forwarded-*). Nothing here can widen access.
- */
-export function assertLocalOnlyConfiguration(env: NodeJS.ProcessEnv = process.env): void {
-  const nodeEnv = (env.NODE_ENV ?? '').trim().toLowerCase();
-  if (nodeEnv !== '' && nodeEnv !== 'development' && nodeEnv !== 'test') {
-    throw new AuthConfigurationError('Soldeck runs on your own computer only. Start it with pnpm start.');
-  }
-  const bindAddress = env.SOLDECK_LOCAL_BIND_ADDRESS?.trim() || '127.0.0.1';
-  if (!LOOPBACK_HOSTNAMES.has(bindAddress.toLowerCase())) {
-    throw new AuthConfigurationError(
-      'SOLDECK_LOCAL_BIND_ADDRESS must be a loopback address (127.0.0.1, ::1, or localhost).',
-    );
-  }
-}
-
-function hostnameOf(value: string): string | null {
-  try {
-    return new URL(value.includes('://') ? value : `http://${value}`).hostname.toLowerCase();
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The first check, for every request: Soldeck is set up to serve this computer only (503
- * otherwise), and the `Host` is a loopback name (403 otherwise: another site's name pointed at
- * 127.0.0.1, DNS rebinding). Does not look at the Google account.
- */
-export function assertLocalRequest(request: Request, env: NodeJS.ProcessEnv = process.env): void {
-  assertLocalOnlyConfiguration(env);
-  const host = request.headers.get('host')?.trim();
-  if (!host) return;
-  const hostname = hostnameOf(host);
-  if (!hostname || !LOOPBACK_HOSTNAMES.has(hostname)) {
-    throw new AuthorizationError('Open Soldeck at http://127.0.0.1 or http://localhost on this computer.', 403);
-  }
-}
-
-/**
- * Whoever reaches the loopback port acts as the signed-in Google account, and a web page open in
- * the same browser can reach that port too. So a state-changing request is refused (403) when it
- * carries what only a page on another site would send: an `Origin` that is not this server's own
- * loopback origin, or `Sec-Fetch-Site: cross-site` / `same-site` (a form or fetch from another
- * page). Command-line clients send neither header and are unaffected.
- */
-export function assertRequestIsNotCrossSite(request: Request): void {
-  if (['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase())) return;
-  const fetchSite = request.headers.get('sec-fetch-site')?.trim().toLowerCase();
-  if (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none') {
-    throw new AuthorizationError('Cross-site request rejected.', 403);
-  }
-  const origin = request.headers.get('origin')?.trim();
-  if (origin) {
-    const originHost = hostnameOf(origin);
-    let sameOrigin = false;
-    try {
-      // The port must match too; the name may differ only between loopback names (127.0.0.1 and localhost).
-      const expected = new URL(request.url);
-      const actual = new URL(origin);
-      sameOrigin = actual.protocol === expected.protocol &&
-        (actual.port || (actual.protocol === 'https:' ? '443' : '80')) === (expected.port || (expected.protocol === 'https:' ? '443' : '80'));
-    } catch {
-      sameOrigin = false;
-    }
-    if (!originHost || !LOOPBACK_HOSTNAMES.has(originHost) || !sameOrigin) {
-      throw new AuthorizationError('Cross-site request rejected.', 403);
-    }
-  }
-}
 
 /**
  * The request comes from this computer, and Soldeck is signed in: answers the signed-in Google
@@ -145,7 +67,7 @@ export async function authenticateRequest(
 
 /**
  * The one call every API handler makes: `const actor = await authorizeRequest(request);`.
- * `authenticateRequest`, and a state-changing request must not come from another site's page.
+ * `authenticateRequest`, and the request must not come from another page (`startedByAnotherPage`).
  * Soldeck has no roles, so there is no access level: Google decides what the account may do.
  * Without a request (server-side page code) it checks as a GET.
  */
@@ -231,6 +153,10 @@ export function authErrorResponse(error: unknown): Response | null {
   }
   if (error instanceof AuthorizationError) {
     return jsonNoStore({ error: error.message }, { status: error.status });
+  }
+  // A body over the limit of its route (see `apiRoute` and json-body.ts).
+  if (error instanceof RequestBodyTooLarge) {
+    return jsonNoStore({ error: error.message }, { status: 413 });
   }
   return null;
 }

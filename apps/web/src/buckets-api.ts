@@ -1,6 +1,7 @@
 import type { ActorContext } from '../../../packages/core/src/actor';
 import { BucketError } from '../../../packages/core/src/buckets';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
 import { getBucketsRuntime } from './runtime';
 
 type Context = { params: Promise<{ origin: string; id: string }> };
@@ -11,30 +12,26 @@ function resolveOrigin(origin: string) {
   throw new BucketError('not_found', 'Bucket was not found.', 404);
 }
 
-async function respond(run: () => Promise<unknown>) {
-  try {
-    return jsonNoStore(await run());
-  } catch (error) {
-    const auth = authErrorResponse(error);
-    if (auth) {
-      // Something in a project the account cannot reach: the same answer on every route.
-      if (auth.status === 404) return auth;
-      const body: { error: string; code?: string } = await auth.json();
-      // Keep a specific code from the shared mapper (sign_in_required, confirmation_required, install_conflict).
-      const code = body.code ?? (auth.status === 401 ? 'authentication_required' : auth.status === 403 ? 'forbidden' : 'auth_unavailable');
-      return jsonNoStore({ ...body, code }, { status: auth.status, headers: auth.headers });
-    }
-    if (error instanceof BucketError) {
-      return jsonNoStore({ error: error.message, code: error.code }, { status: error.status });
-    }
-    return jsonNoStore({ error: 'Bucket request failed. Try again.', code: 'internal_error' }, { status: 500 });
-  }
+async function withAuthCode(response: Response): Promise<Response> {
+  if (response.status !== 401 && response.status !== 403 && response.status !== 503) return response;
+  const body = await response.clone().json() as { error: string; code?: string };
+  if (body.code) return response;
+  const code = response.status === 401 ? 'authentication_required' : response.status === 403 ? 'forbidden' : 'auth_unavailable';
+  return jsonNoStore({ ...body, code }, { status: response.status, headers: response.headers });
 }
+
+const answer = async (run: () => Promise<unknown>) => withAuthCode(await respond(run, {
+  failure: 'Bucket request failed. Try again.',
+  code: 'internal_error',
+  errors: error => error instanceof BucketError
+    ? jsonNoStore({ error: error.message, code: error.code }, { status: error.status })
+    : null,
+}));
 
 export function bucketsRoute(get: GetBuckets = getBucketsRuntime) {
   return {
     detail(request: Request, { params }: Context) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         const { origin, id } = await params;
         const bucketOrigin = resolveOrigin(origin);
@@ -42,7 +39,7 @@ export function bucketsRoute(get: GetBuckets = getBucketsRuntime) {
       });
     },
     observe(request: Request, { params }: Context) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         const { origin, id } = await params;
         const bucketOrigin = resolveOrigin(origin);

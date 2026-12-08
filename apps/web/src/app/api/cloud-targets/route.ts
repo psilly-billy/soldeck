@@ -1,12 +1,13 @@
+import { apiRoute } from '../../../api-route';
 import { listCloudTargets, registerCloudTarget } from '../../../cloud-target-api';
 import { getCloudTargets } from '../../../runtime';
 
 export const dynamic = 'force-dynamic';
 
-export function GET(request: Request) {
+export const GET = apiRoute((request: Request) => {
   return listCloudTargets(getCloudTargets, request);
-}
+});
 
-export function POST(request: Request) {
+export const POST = apiRoute((request: Request) => {
   return registerCloudTarget(request, getCloudTargets);
-}
+});

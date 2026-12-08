@@ -59,7 +59,10 @@ test('reports independent durable phases and scopes status to the organization a
       throw new Error('private database details');
     });
     expect(failure.status).toBe(500);
-    expect(await failure.json()).toEqual({ error: 'Discovery status could not be loaded.' });
+    expect(await failure.json()).toMatchObject({
+      error: 'Discovery status could not be loaded.',
+      requestId: expect.any(String),
+    });
   } finally {
     releaseArchitecture();
     await harness.close();

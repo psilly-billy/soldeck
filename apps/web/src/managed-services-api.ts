@@ -1,12 +1,13 @@
 import {
   EnvironmentLockedError, InvalidManagedResource, ManagedResourceNotFound,
 } from '../../../packages/core/src/managed-resources';
-import { authErrorResponse, authorizeRequest } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest } from './auth';
 import { getManagedResources } from './managed-resources-api';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
 
-export async function deleteService(environmentId: string, request: Request, get = getManagedResources) {
-  try {
+export function deleteService(environmentId: string, request: Request, get = getManagedResources) {
+  return respond(async () => {
     const actor = await authorizeRequest(request);
     let serviceId: unknown = new URL(request.url).searchParams.get('serviceId');
     let confirmed: ReadonlySet<string> = new Set();
@@ -26,13 +27,13 @@ export async function deleteService(environmentId: string, request: Request, get
     }
     const result = await (await get(actor)).removeService(environmentId, serviceId, confirmed);
     return Response.json(result, { status: 'deleted' in result ? 200 : 202 });
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-    if (error instanceof SyntaxError) return Response.json({ error: 'Invalid JSON body.' }, { status: 400 });
-    if (error instanceof InvalidManagedResource) return Response.json({ error: error.message }, { status: 400 });
-    if (error instanceof ManagedResourceNotFound) return Response.json({ error: error.message }, { status: 404 });
-    if (error instanceof EnvironmentLockedError) return Response.json({ error: error.message }, { status: 409 });
-    return Response.json({ error: 'Managed Service deletion failed. Try again.' }, { status: 500 });
-  }
+  }, {
+    failure: 'Managed Service deletion failed. Try again.',
+    errors: error => {
+      if (error instanceof InvalidManagedResource) return Response.json({ error: error.message }, { status: 400 });
+      if (error instanceof ManagedResourceNotFound) return Response.json({ error: error.message }, { status: 404 });
+      if (error instanceof EnvironmentLockedError) return Response.json({ error: error.message }, { status: 409 });
+      return null;
+    },
+  });
 }

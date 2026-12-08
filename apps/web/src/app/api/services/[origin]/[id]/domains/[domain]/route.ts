@@ -1,4 +1,6 @@
+import { apiRoute } from '../../../../../../../api-route';
 import { createServiceDomainHandlers } from '../../../../../../../service-domains-api';
 
 export const dynamic = 'force-dynamic';
-export const { DELETE } = createServiceDomainHandlers();
+const handlers = createServiceDomainHandlers();
+export const DELETE = apiRoute(handlers.DELETE);

@@ -1,7 +1,8 @@
+import { apiRoute } from '../../../api-route';
 import { getExternalResourcesService, listExternalResources } from '../../../external-resources-api';
 
 export const dynamic = 'force-dynamic';
 
-export function GET(request: Request) {
+export const GET = apiRoute((request: Request) => {
   return listExternalResources(request, getExternalResourcesService);
-}
+});

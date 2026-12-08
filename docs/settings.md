@@ -33,7 +33,7 @@ Because of this, a value in `apps/web/.env.local` wins over the root `.env` for 
 | `SOLDECK_DB_PORT` | `5439` | Host port for the bundled PostgreSQL container. After changing it, run `pnpm setup:local` again to recreate the container on the new port. |
 | `DATABASE_URL` | `postgres://soldeck:soldeck@127.0.0.1:<SOLDECK_DB_PORT>/soldeck` | Connect to your own PostgreSQL: `postgres://user:password@host:port/db`. That user must be able to create tables. When set, `pnpm setup:local` does not start Docker and ignores `SOLDECK_DB_PORT`. |
 | `SOLDECK_WEB_PORT` | `3000` | Port for the web app under `pnpm start`. Both `pnpm setup:local` and `pnpm doctor` check this port. With `pnpm dev`, pass `pnpm dev --port <port>` instead. |
-| `SOLDECK_TOFU_BIN` | `tofu` on `PATH` | Full path to the OpenTofu binary when `tofu` is not on `PATH`. |
+| `SOLDECK_TOFU_BIN` | `tofu` on `PATH` | Full path to the OpenTofu program when `tofu` is not on `PATH`. Quotes around the value are fine. A relative path is read from the Soldeck folder. It must be the program itself (`tofu.exe` on Windows): a `.cmd` or `.bat` file is refused, because Soldeck starts OpenTofu directly, without a shell. `pnpm doctor` and the worker read it the same way. |
 | `COMPOSE_PROJECT_NAME` | the folder name | Docker Compose project name, which names the database container and its volume. Set it for a second copy, or when you move Soldeck to a folder with another name. |
 | `NO_COLOR` | unset | Any non-empty value turns off terminal colours in `pnpm start`, `pnpm setup:local` and `pnpm doctor`. |
 
@@ -69,10 +69,11 @@ You only need these for deploys from GitHub. See [GitHub App](github-app.md) and
 | `SOLDECK_GITHUB_WEBHOOK_PROJECT` | read from the webhook settings | Comma-separated project IDs that host the webhook receiver. |
 | `SOLDECK_SYSTEM_SERVICE_ACCOUNTS` | empty | Extra comma-separated service account ids to list as "Soldeck system". |
 | `SOLDECK_LOCAL_BIND_ADDRESS` | `127.0.0.1` | Only `127.0.0.1`, `::1` or `localhost` are accepted. Any other value makes Soldeck answer every request with HTTP 503. It does not open Soldeck to another machine. |
+| `SOLDECK_ACCESS_DIR` | your user account's settings folder | Folder that holds Soldeck's access key and unused one-time links. Set it only to keep the key somewhere else; the folder must be readable by you alone. On Linux and macOS Soldeck makes it so or refuses to work; on Windows it relies on the folder's own permissions. See [Link your browser once](signing-in.md#link-your-browser-once). |
 
 Resources listed as "Soldeck system" belong to Soldeck itself. Soldeck asks you to confirm before deleting, emptying, adopting or revoking them. This always includes every records bucket, the GitHub source bucket, and the service account that earlier versions acted through.
 
-Soldeck also refuses to work (HTTP 503) when `NODE_ENV` is anything other than unset, `development` or `test`. Always start it with `pnpm start`.
+Soldeck also refuses to work (HTTP 503) when `NODE_ENV` is anything other than unset, `development` or `test`, and when the web app was started without `pnpm start` or `pnpm dev` (for example with `next dev` by hand), because its request check is then not in place. Always start it with `pnpm start`.
 
 For settings from earlier versions that are now ignored, see [Signing in](signing-in.md#settings-that-no-longer-exist) and [Upgrading](upgrading.md).
 
@@ -92,11 +93,12 @@ Run these commands in the repository root.
 | Command | What it does |
 |---|---|
 | `pnpm setup:local` | Checks your tools and prints the fix for anything missing. Creates `.env` from `.env.example` when there is none. Starts PostgreSQL in Docker (`docker compose up -d --wait`) unless `DATABASE_URL` points to your own database. Safe to run again. It is not called `pnpm setup` because pnpm already has a command with that name. |
-| `pnpm start` | Runs the web app and worker in one terminal, with lines prefixed `[web]` and `[worker]`. Prints "Soldeck is ready" when up. Press Ctrl-C to stop both and wait until they exit; press Ctrl-C again to force it. If one exits, the other stops too. |
+| `pnpm start` | Runs the web app and worker in one terminal, with lines prefixed `[web]` and `[worker]`. Prints "Soldeck is ready" when up, with a one-time link that opens Soldeck and links your browser to it. Press Ctrl-C to stop both and wait until they exit; press Ctrl-C again to force it. If one exits, the other stops too. |
 | `pnpm start --port <port>` | Starts Soldeck on another web port. Overrides `SOLDECK_WEB_PORT`. |
 | `pnpm doctor` | Checks tools, Google sign-in, database and schema version, install id, and whether the web app and worker are running. Changes nothing, and exits with an error if a check fails. |
 | `pnpm doctor --project <project-id>` | Also checks what your Google account can do in that project. Read-only. |
 | `pnpm doctor --take-over` | After restoring or copying a database, makes this install replace the original. Asks first; `--yes` skips that question. If another install worked on those environments recently, you must type the previous install id in a terminal, even with `--yes`. Changes only the database. See [Multiple installs](multiple-installs.md). |
+| `pnpm access-link` | Prints a new one-time link that links a browser to your Soldeck (works once, for 10 minutes). `--port <port>` for another web port. `--cookie` prints the `Cookie` header for scripts and command-line clients. `--reset` replaces the access key, after which every browser needs a new link. See [Link your browser once](signing-in.md#link-your-browser-once). |
 | `pnpm backup` | Writes a backup of Soldeck's database to `backups/` and prints how to restore it. Read-only. See [Backup and restore](backup-and-restore.md). |
 | `pnpm dev` | Runs the web app only. Pass `pnpm dev --port <port>` to change the port. |
 | `pnpm worker` | Runs the worker only. |

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { ActorContext } from '../../core/src/actor';
 import {
@@ -10,6 +11,7 @@ import {
   OverrideRequiredError, requireOverrides, splitConfirmOverrides, type OverridableWarning,
 } from '../../core/src/overrides';
 import { INSTALL_CONFLICT_OVERRIDE_SETTING } from './migrations/050-install-conflict-override';
+import { hiddenTargetsOf } from './project-reach';
 
 type Queryable = Pool | PoolClient;
 
@@ -256,7 +258,7 @@ export async function recordInstallConflict(db: Queryable, input: {
 
 /** Environments created under another install id (the copied-database case), grouped by that id, most environments first. */
 async function takeOverCandidates(
-  db: Queryable, organizationId: string, own: readonly string[],
+  db: Queryable, organizationId: string, own: readonly string[], hiddenCloudTargetIds: readonly string[] = [],
 ): Promise<InstallTakeOverCandidate[]> {
   const { rows } = await db.query<{
     installId: string; environmentId: string; environmentName: string; cloudTargetId: string; projectId: string;
@@ -265,7 +267,8 @@ async function takeOverCandidates(
     FROM environments e
     JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
     WHERE e.organization_id = $1 AND e.install_id IS NOT NULL AND NOT (e.install_id::text = ANY ($2::text[]))
-    ORDER BY ct.project_id, e.name, e.id`, [organizationId, [...own]]);
+      AND NOT (e.cloud_target_id = ANY ($3::uuid[]))
+    ORDER BY ct.project_id, e.name, e.id`, [organizationId, [...own], [...hiddenCloudTargetIds]]);
   const byId = new Map<string, InstallTakeOverCandidate>();
   for (const { installId, ...environment } of rows) {
     const candidate = byId.get(installId) ?? { installId, shortId: shortInstallId(installId), environmentCount: 0, environments: [] };
@@ -283,6 +286,7 @@ async function takeOverCandidates(
  */
 async function liveInstallEvidence(
   db: Queryable, organizationId: string, candidateIds: readonly string[], own: readonly string[],
+  hiddenCloudTargetIds: readonly string[] = [],
 ): Promise<InstallIdentitySummary['liveInstall']> {
   if (!candidateIds.length) return null;
   const { rows: [row] } = await db.query<{ lastSeenAt: Date | null; environmentCount: number }>(`SELECT
@@ -291,8 +295,9 @@ async function liveInstallEvidence(
     JOIN environments e ON (e.organization_id, e.id) = (c.organization_id, c.environment_id)
     WHERE c.organization_id = $1 AND e.install_id::text = ANY ($2::text[])
       AND NOT (c.other_install_id = ANY ($3::text[]))
-      AND c.last_detected_at > clock_timestamp() - make_interval(hours => $4::int)`,
-  [organizationId, [...candidateIds], [...own], LIVE_INSTALL_WINDOW_HOURS]);
+      AND NOT (e.cloud_target_id = ANY ($4::uuid[]))
+      AND c.last_detected_at > clock_timestamp() - make_interval(hours => $5::int)`,
+  [organizationId, [...candidateIds], [...own], [...hiddenCloudTargetIds], LIVE_INSTALL_WINDOW_HOURS]);
   if (!row?.lastSeenAt || !row.environmentCount) return null;
   return { lastSeenAt: row.lastSeenAt.toISOString(), environmentCount: row.environmentCount, windowHours: LIVE_INSTALL_WINDOW_HOURS };
 }
@@ -301,17 +306,87 @@ async function liveInstallEvidence(
 export const INSTALL_COPY_ANSWER_ACTIONS = ['install_copy_confirmed', 'install_copy_answer_cleared'] as const;
 
 /**
- * The latest "No, this is a copy" answer (install-wide), or null when it was cleared or never
- * given. The audit log is append-only, so the answer and its history are the same rows.
+ * One-way token identifying one (install id, environment) pair in a copy-answer audit entry, so
+ * answering for reachable environments never answers for hidden environments and never writes
+ * environment or project identifiers into an organisation-wide audit row.
  */
-async function latestCopyAnswer(db: Queryable) {
-  const { rows: [row] } = await db.query<{ action: string; actor: string; occurredAt: Date; details: { installIds?: unknown } }>(
+function copyScopeToken(installId: string, environmentId: string): string {
+  return createHash('sha256').update(`${installId}:${environmentId}`).digest('hex').slice(0, 24);
+}
+
+function candidateScopeTokens(candidates: readonly InstallTakeOverCandidate[]): string[] {
+  return candidates.flatMap(candidate => candidate.environments.map(env => copyScopeToken(candidate.installId, env.environmentId)));
+}
+
+function singleCloudTargetId(candidates: readonly InstallTakeOverCandidate[]): string | null {
+  const targets = new Set(candidates.flatMap(candidate => candidate.environments.map(env => env.cloudTargetId)));
+  return targets.size === 1 ? [...targets][0] : null;
+}
+
+/**
+ * Resolves whether every visible candidate environment is covered by a recorded "No, this is a
+ * copy" answer that has not been cleared since. Answers written before environment-scoped tokens
+ * existed fall back to matching `installIds`.
+ */
+async function activeCopyAnswer(
+  db: Queryable, organizationId: string, candidates: readonly InstallTakeOverCandidate[],
+): Promise<{ answeredAt: string; actor: string } | null> {
+  if (!candidates.length) return null;
+  const { rows } = await db.query<{
+    action: string; actor: string; occurredAt: Date; details: { installIds?: unknown; environmentScope?: unknown };
+  }>(
     `SELECT action, actor, occurred_at AS "occurredAt", details FROM audit_log
-     WHERE action = ANY ($1::text[]) ORDER BY occurred_at DESC LIMIT 1`, [[...INSTALL_COPY_ANSWER_ACTIONS]]);
-  if (!row || row.action !== 'install_copy_confirmed') return null;
-  const installIds = Array.isArray(row.details?.installIds)
-    ? row.details.installIds.filter((id): id is string => typeof id === 'string') : [];
-  return { actor: row.actor, answeredAt: row.occurredAt.toISOString(), installIds };
+     WHERE organization_id = $1 AND action = ANY ($2::text[])
+     ORDER BY occurred_at ASC, id ASC`,
+    [organizationId, [...INSTALL_COPY_ANSWER_ACTIONS]],
+  );
+  if (!rows.length) return null;
+  type RecordEntry = { actor: string; answeredAt: string; order: number };
+  const coveredTokens = new Map<string, RecordEntry>();
+  const legacyInstallIds = new Map<string, RecordEntry>();
+  const clearedTokens = new Set<string>();
+
+  rows.forEach((row, order) => {
+    const scope = Array.isArray(row.details?.environmentScope)
+      ? row.details.environmentScope.filter((token): token is string => typeof token === 'string')
+      : null;
+    if (row.action === 'install_copy_confirmed') {
+      const entry: RecordEntry = { actor: row.actor, answeredAt: row.occurredAt.toISOString(), order };
+      if (scope !== null) {
+        for (const token of scope) {
+          coveredTokens.set(token, entry);
+          clearedTokens.delete(token);
+        }
+      } else {
+        const installIds = Array.isArray(row.details?.installIds)
+          ? row.details.installIds.filter((id): id is string => typeof id === 'string') : [];
+        for (const id of installIds) legacyInstallIds.set(id, entry);
+        clearedTokens.clear();
+      }
+    } else if (row.action === 'install_copy_answer_cleared') {
+      if (scope !== null) {
+        for (const token of scope) {
+          coveredTokens.delete(token);
+          clearedTokens.add(token);
+        }
+      } else {
+        coveredTokens.clear();
+        legacyInstallIds.clear();
+        clearedTokens.clear();
+      }
+    }
+  });
+
+  let latest: RecordEntry | null = null;
+  for (const candidate of candidates) {
+    for (const environment of candidate.environments) {
+      const token = copyScopeToken(candidate.installId, environment.environmentId);
+      const match = coveredTokens.get(token) ?? (!clearedTokens.has(token) ? legacyInstallIds.get(candidate.installId) : undefined);
+      if (!match) return null;
+      if (!latest || match.order > latest.order) latest = match;
+    }
+  }
+  return latest ? { answeredAt: latest.answeredAt, actor: latest.actor } : null;
 }
 
 /** `hiddenCloudTargetIds`: projects the signed-in account cannot reach; their conflicts are left out. */
@@ -330,16 +405,9 @@ export async function installIdentitySummary(
     WHERE e.organization_id = $1 AND NOT (e.cloud_target_id = ANY($2::uuid[]))
     ORDER BY ct.project_id, e.name, e.id`, [organizationId, [...hiddenCloudTargetIds]]);
   const own = [identity.installId, ...identity.ownPreviousInstallIds];
-  const hiddenTargets = new Set(hiddenCloudTargetIds);
-  // The other install's Environments are named only in projects the signed-in account can reach
-  // (the count stays: it names nothing).
-  const candidates = (await takeOverCandidates(db, organizationId, own)).map(candidate => ({
-    ...candidate, environments: candidate.environments.filter(environment => !hiddenTargets.has(environment.cloudTargetId)),
-  }));
-  const liveInstall = await liveInstallEvidence(db, organizationId, candidates.map(c => c.installId), own);
-  const answer = candidates.length ? await latestCopyAnswer(db) : null;
-  const copyAnswer = answer && candidates.every(candidate => answer.installIds.includes(candidate.installId))
-    ? { answeredAt: answer.answeredAt, actor: answer.actor } : null;
+  const candidates = await takeOverCandidates(db, organizationId, own, hiddenCloudTargetIds);
+  const liveInstall = await liveInstallEvidence(db, organizationId, candidates.map(c => c.installId), own, hiddenCloudTargetIds);
+  const copyAnswer = await activeCopyAnswer(db, organizationId, candidates);
   return {
     installId: identity.installId,
     shortId: shortInstallId(identity.installId),
@@ -369,6 +437,11 @@ export function liveInstallWarning(live: NonNullable<InstallIdentitySummary['liv
   return `Another Soldeck install was seen working on ${environments} in the last ${live.windowHours} hours, so it may still be running. ` +
     'If it is, both installs may change the same resources. Continue only if it has stopped for good.';
 }
+
+/** The same warning when the other install was seen only on Environments the account cannot be told about. */
+export const LIVE_INSTALL_ELSEWHERE_WARNING =
+  `Another Soldeck install was seen working with this previous install id in the last ${LIVE_INSTALL_WINDOW_HOURS} hours, so it may still be running. ` +
+  'If it is, both installs may change the same resources. Continue only if it has stopped for good.';
 
 /**
  * How to take over:
@@ -405,32 +478,46 @@ function parseTakeOverRequest(input: unknown):
  * id, so the environments created under it are this install's again. The id it gives up stays its
  * own (environments and resources made since keep working) and is kept in the history. When several
  * previous ids are taken over at once, the one most recently copied from becomes the install id and
- * the others count as this install's own earlier ids. Every take-over is recorded in Activity.
+ * the others count as this install's own earlier ids.
+ *
+ * A take-over is a statement about this install, not about a project: the install id is what the
+ * marker in each Environment's state bucket and the labels on its resources name, so it cannot be
+ * taken over for some Environments of an id and not for others. What the account's reach decides
+ * (`actor.hiddenCloudTargetIds`) is which ids it may take over and what it is told: only an id that
+ * has an Environment in a project the account can reach, and the answer, the question asked first
+ * and the Activity entry count and name only those. An id whose Environments are all out of reach
+ * is not offered and cannot be taken over (409, as if there were none). Environments of a taken id
+ * in a project out of reach are this install's again as well, unnamed and uncounted.
  */
 export async function takeOverInstall(pool: Pool, actor: ActorContext, raw: InstallTakeOverRequest | unknown) {
   const { body: input, confirmed } = splitConfirmOverrides(raw);
   const request = parseTakeOverRequest(input);
   if (request.mode === 'typed' && !request.typed) throw new InstallTakeOverError('Type the previous install id shown on screen to confirm.');
+  const hidden = hiddenTargetsOf(actor);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(64532147)');
     const identity = (await readIdentity(client, 'FOR UPDATE'))!;
     const own = [identity.installId, ...identity.ownPreviousInstallIds];
-    const candidates = await takeOverCandidates(client, actor.organizationId, own);
+    const candidates = await takeOverCandidates(client, actor.organizationId, own, hidden);
     if (!candidates.length) {
       throw new InstallTakeOverError('No environment here came from another install\'s database, so there is nothing to take over.', 409);
     }
     const candidateIds = candidates.map(candidate => candidate.installId);
-    const live = await liveInstallEvidence(client, actor.organizationId, candidateIds, own);
+    const live = await liveInstallEvidence(client, actor.organizationId, candidateIds, own, hidden);
     let taken: string[];
     let overridden = false;
     if (request.mode === 'all') {
       if (request.expected && (request.expected.length !== candidateIds.length || !candidateIds.every(id => request.expected!.includes(id)))) {
         throw new InstallTakeOverError('The environments to take over changed since this page loaded. Reload the page and check again.', 409);
       }
-      if (live) {
-        requireOverrides(confirmed, [{ code: 'copied_database', message: liveInstallWarning(live) }]);
+      // Asked when another install was seen recently on any Environment of these ids, also one in a
+      // project the account cannot reach: the take-over covers it too. The sentence then names no
+      // number, and the summary and the Activity entry stay with what the account can see.
+      const liveAnywhere = live ?? (hidden.length ? await liveInstallEvidence(client, actor.organizationId, candidateIds, own) : null);
+      if (liveAnywhere) {
+        requireOverrides(confirmed, [{ code: 'copied_database', message: live ? liveInstallWarning(live) : LIVE_INSTALL_ELSEWHERE_WARNING }]);
         overridden = true;
       }
       taken = candidateIds;
@@ -447,17 +534,23 @@ export async function takeOverInstall(pool: Pool, actor: ActorContext, raw: Inst
       .find(entry => entry.reason === 'database_copied' && taken.includes(entry.installId))?.installId;
     const target = copiedFrom ?? taken[0];
     const alsoOwn = taken.filter(id => id !== target);
-    const environmentCount = candidates.filter(candidate => taken.includes(candidate.installId))
-      .reduce((sum, candidate) => sum + candidate.environmentCount, 0);
+    const takenCandidates = candidates.filter(candidate => taken.includes(candidate.installId));
+    const environmentCount = takenCandidates.reduce((sum, candidate) => sum + candidate.environmentCount, 0);
     const entry = { installId: identity.installId, reason: 'take_over', until: new Date().toISOString(), replacedBy: target,
       ...(alsoOwn.length ? { alsoTakenOver: alsoOwn } : {}) };
     await client.query(`UPDATE soldeck_install SET install_id = $1::uuid,
         own_previous_install_ids = own_previous_install_ids || install_id || $3::uuid[],
         previous_install_ids = previous_install_ids || jsonb_build_array($2::jsonb), updated_at = clock_timestamp()
       WHERE singleton`, [target, JSON.stringify(entry), alsoOwn]);
-    await client.query(`INSERT INTO audit_log (organization_id, actor, action, outcome, details)
-      VALUES ($1, $2, 'install_take_over', 'succeeded', $3::jsonb)`,
-    [actor.organizationId, actor.actor, JSON.stringify({
+    // The entry belongs to one project only when every Environment of the ids taken over is in it,
+    // counting the ones the account cannot reach: otherwise an account that reaches only those
+    // would find no record of a take-over that covered its Environments.
+    const { rows: projects } = await client.query<{ cloudTargetId: string }>(
+      `SELECT DISTINCT e.cloud_target_id::text AS "cloudTargetId" FROM environments e
+       WHERE e.organization_id = $1 AND e.install_id::text = ANY ($2::text[])`, [actor.organizationId, taken]);
+    await client.query(`INSERT INTO audit_log (organization_id, cloud_target_id, actor, action, outcome, details)
+      VALUES ($1, $2, $3, 'install_take_over', 'succeeded', $4::jsonb)`,
+    [actor.organizationId, projects.length === 1 ? projects[0].cloudTargetId : null, actor.actor, JSON.stringify({
       label: INSTALL_TAKE_OVER_LABEL, confirmation: request.mode === 'all' ? 'one_click' : 'typed_install_id',
       ...(overridden ? { confirmedWarnings: ['copied_database'] } : {}),
       installId: target, installIds: taken, previousInstallId: identity.installId, environmentCount,
@@ -470,34 +563,41 @@ export async function takeOverInstall(pool: Pool, actor: ActorContext, raw: Inst
   } finally {
     client.release();
   }
-  return installIdentitySummary(pool, actor.organizationId);
+  // The answer names projects and environments: leave out those the account cannot reach.
+  return installIdentitySummary(pool, actor.organizationId, hidden);
 }
 
 /**
  * The answer "No, this is a copy" (`answer: 'copy'`): work on those environments keeps asking
  * first (`copied_database`) and the question is no longer shown on every page. `answer:
- * 'ask_again'` clears it. Install-wide, recorded in Activity. Taking over later stays possible.
+ * 'ask_again'` clears it. Recorded in Activity for reachable environments only, so an account
+ * cannot answer for or clear answers on environments in projects it cannot reach.
  */
 export async function answerInstallCopy(pool: Pool, actor: ActorContext, input: unknown) {
   const answer = (input && typeof input === 'object' ? input as { answer?: unknown } : {}).answer;
   if (answer !== 'copy' && answer !== 'ask_again') {
     throw new InstallTakeOverError('Send answer "copy" or "ask_again".');
   }
+  const hidden = hiddenTargetsOf(actor);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query('SELECT pg_advisory_xact_lock(64532147)');
     const identity = (await readIdentity(client, 'FOR UPDATE'))!;
-    const candidates = await takeOverCandidates(client, actor.organizationId, [identity.installId, ...identity.ownPreviousInstallIds]);
+    const candidates = await takeOverCandidates(
+      client, actor.organizationId, [identity.installId, ...identity.ownPreviousInstallIds], hidden,
+    );
     if (answer === 'copy' && !candidates.length) {
       throw new InstallTakeOverError('No environment here came from another install\'s database, so there is nothing to answer.', 409);
     }
-    await client.query(`INSERT INTO audit_log (organization_id, actor, action, outcome, details)
-      VALUES ($1, $2, $3, 'succeeded', $4::jsonb)`,
-    [actor.organizationId, actor.actor, answer === 'copy' ? 'install_copy_confirmed' : 'install_copy_answer_cleared', JSON.stringify({
-      label: INSTALL_COPY_ANSWER_LABEL, installIds: candidates.map(candidate => candidate.installId),
-      environmentCount: candidates.reduce((sum, candidate) => sum + candidate.environmentCount, 0),
-    })]);
+    await client.query(`INSERT INTO audit_log (organization_id, cloud_target_id, actor, action, outcome, details)
+      VALUES ($1, $2, $3, $4, 'succeeded', $5::jsonb)`,
+    [actor.organizationId, singleCloudTargetId(candidates), actor.actor,
+      answer === 'copy' ? 'install_copy_confirmed' : 'install_copy_answer_cleared', JSON.stringify({
+        label: INSTALL_COPY_ANSWER_LABEL, installIds: candidates.map(candidate => candidate.installId),
+        environmentCount: candidates.reduce((sum, candidate) => sum + candidate.environmentCount, 0),
+        environmentScope: candidateScopeTokens(candidates),
+      })]);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => {});
@@ -505,7 +605,8 @@ export async function answerInstallCopy(pool: Pool, actor: ActorContext, input: 
   } finally {
     client.release();
   }
-  return installIdentitySummary(pool, actor.organizationId);
+  // The answer names projects and environments: leave out those the account cannot reach.
+  return installIdentitySummary(pool, actor.organizationId, hidden);
 }
 
 function isUuidLike(value: string) {

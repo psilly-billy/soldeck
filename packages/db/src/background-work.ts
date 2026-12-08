@@ -133,18 +133,55 @@ export function createBackgroundWorkGate(dependencies: BackgroundWorkGateDepende
   };
 }
 
-/** The jobs among `jobs` that name something only in projects the signed-in account cannot reach. */
-async function unreachableJobs(pool: Pool, gate: BackgroundWorkGate, jobs: { id: string; data?: unknown }[]): Promise<string[]> {
-  const reach = await gate.hidden?.();
-  if (!reach?.hiddenCloudTargetIds.length) return [];
-  const hiddenProjects = new Set(reach.hiddenProjectIds);
+export interface HiddenBackgroundWorkScope {
+  organizationId: string;
+  hiddenCloudTargetIds: readonly string[];
+  /** Their GCP project ids. Looked up from `cloud_targets` when omitted. */
+  hiddenProjectIds?: readonly string[];
+}
+
+/**
+ * Ids of jobs among `jobs` that name something only in hidden projects (either a hidden GCP
+ * project id in any string field, or a Soldeck UUID belonging only to hidden Cloud Targets).
+ * Shared by `gateBackgroundWork` and `countWaitingBackgroundWork` so the count matches what the
+ * worker would hold back.
+ */
+async function unreachableJobIds(
+  pool: Pool,
+  scope: HiddenBackgroundWorkScope | null | undefined,
+  jobs: readonly { id: string; data?: unknown }[],
+): Promise<string[]> {
+  if (!scope?.hiddenCloudTargetIds.length || !jobs.length) return [];
+  const hiddenProjectList = scope.hiddenProjectIds ?? (
+    await pool.query<{ projectId: string }>(
+      `SELECT DISTINCT project_id AS "projectId" FROM cloud_targets
+       WHERE organization_id = $1 AND id = ANY($2::uuid[])
+         AND project_id NOT IN (
+           SELECT project_id FROM cloud_targets
+           WHERE organization_id = $1 AND NOT (id = ANY($2::uuid[]))
+         )`,
+      [scope.organizationId, [...scope.hiddenCloudTargetIds]],
+    )
+  ).rows.map(row => row.projectId);
+  const hiddenProjects = new Set(hiddenProjectList);
   const waiting: string[] = [];
   for (const job of jobs) {
     const named = [...collectStrings(job.data)].some(value => hiddenProjects.has(value));
+    if (named) {
+      waiting.push(job.id);
+      continue;
+    }
     const ids = [...collectUuids(job.data)];
-    if (named || (await hiddenEntityIds(pool, reach.organizationId, ids, reach.hiddenCloudTargetIds)).length) waiting.push(job.id);
+    if (ids.length && (await hiddenEntityIds(pool, scope.organizationId, ids, scope.hiddenCloudTargetIds)).length) {
+      waiting.push(job.id);
+    }
   }
   return waiting;
+}
+
+/** The jobs among `jobs` that name something only in projects the signed-in account cannot reach. */
+async function unreachableJobs(pool: Pool, gate: BackgroundWorkGate, jobs: { id: string; data?: unknown }[]): Promise<string[]> {
+  return unreachableJobIds(pool, await gate.hidden?.(), jobs);
 }
 
 type Work = (name: string, ...args: unknown[]) => Promise<string>;
@@ -243,15 +280,25 @@ export async function runBackgroundSweep(boss: PgBoss, queue: string, sweep: () 
 
 /**
  * Queued jobs that have not started: waiting, or waiting for a retry. Recurring sweeps and
- * pg-boss's own queues are left out. Best effort: 0 when the queue tables do not exist yet.
+ * pg-boss's own queues are left out. With `hidden`, jobs `gateBackgroundWork` would hold back for
+ * that account are left out too. Best effort: 0 when the queue tables do not exist yet.
  */
-export async function countWaitingBackgroundWork(pool: Pool): Promise<number> {
+export async function countWaitingBackgroundWork(pool: Pool, hidden?: HiddenBackgroundWorkScope | null): Promise<number> {
   try {
-    const { rows: [row] } = await pool.query<{ waiting: number }>(`
-      SELECT count(*)::int AS waiting FROM pgboss.job j
+    if (!hidden?.hiddenCloudTargetIds.length) {
+      const { rows: [row] } = await pool.query<{ waiting: number }>(`
+        SELECT count(*)::int AS waiting FROM pgboss.job j
+        WHERE j.state IN ('created', 'retry') AND left(j.name, 10) <> '__pgboss__'
+          AND NOT EXISTS (SELECT 1 FROM pgboss.schedule s WHERE s.name = j.name)`);
+      return row?.waiting ?? 0;
+    }
+    const { rows } = await pool.query<{ id: string; data: unknown }>(`
+      SELECT j.id, j.data FROM pgboss.job j
       WHERE j.state IN ('created', 'retry') AND left(j.name, 10) <> '__pgboss__'
         AND NOT EXISTS (SELECT 1 FROM pgboss.schedule s WHERE s.name = j.name)`);
-    return row?.waiting ?? 0;
+    if (!rows.length) return 0;
+    const heldBack = await unreachableJobIds(pool, hidden, rows);
+    return rows.length - heldBack.length;
   } catch {
     return 0;
   }

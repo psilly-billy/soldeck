@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
 import { isAbortError } from '@/lib/api';
+import { fetchWhenFree } from '@/lib/change-queue';
 import { ApiMutationDialog } from './api-mutation-dialog';
 import { InlineAlert, Panel, StatusPill } from './primitives';
 
@@ -86,7 +87,7 @@ export function ApisTab({
     setLoading(true);
     setLoadError(null);
     try {
-      const response = await fetch(`/api/cloud-targets/${encodeURIComponent(targetId)}/apis`, {
+      const response = await fetchWhenFree(`/api/cloud-targets/${encodeURIComponent(targetId)}/apis`, {
         headers: { Accept: 'application/json' },
         signal: controller.signal,
       });

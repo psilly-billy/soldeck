@@ -98,13 +98,16 @@ export async function loadResourceWorkspace(actor: ActorContext, input: {
 }): Promise<LoadedResourceWorkspace> {
   const { pool } = await getRuntime();
   const organizationId = actor.organizationId;
+  const hidden = [...(actor.hiddenCloudTargetIds ?? [])];
 
   if (input.origin === 'managed') {
     const { rows: [row] } = await pool.query<{ environmentId: string }>(
       `SELECT mr.environment_id AS "environmentId"
        FROM managed_resources mr
-       WHERE mr.organization_id = $1 AND mr.id = $2 AND mr.resource_type = $3 AND mr.released_at IS NULL`,
-      [organizationId, input.id, input.kind],
+       ${hidden.length ? 'JOIN environments e ON (e.organization_id, e.id) = (mr.organization_id, mr.environment_id)' : ''}
+       WHERE mr.organization_id = $1 AND mr.id = $2 AND mr.resource_type = $3 AND mr.released_at IS NULL
+         ${hidden.length ? 'AND NOT (e.cloud_target_id = ANY($4::uuid[]))' : ''}`,
+      hidden.length ? [organizationId, input.id, input.kind, hidden] : [organizationId, input.id, input.kind],
     );
     if (!row) return { status: 'not_found' };
     const { environment, cloudTarget } = await loadEnvironment(actor, row.environmentId);
@@ -147,8 +150,9 @@ export async function loadResourceWorkspace(actor: ActorContext, input: {
       er.last_synced_at AS "lastSyncedAt"
     FROM external_resources er
     JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (er.organization_id, er.cloud_target_id)
-    WHERE er.organization_id = $1 AND er.id = $2 AND er.resource_type = $3`,
-    [organizationId, input.id, input.kind],
+    WHERE er.organization_id = $1 AND er.id = $2 AND er.resource_type = $3
+      ${hidden.length ? 'AND NOT (er.cloud_target_id = ANY($4::uuid[]))' : ''}`,
+    hidden.length ? [organizationId, input.id, input.kind, hidden] : [organizationId, input.id, input.kind],
   );
   if (!row) return { status: 'not_found' };
   const external: ExternalResource = {

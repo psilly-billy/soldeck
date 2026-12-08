@@ -58,9 +58,32 @@ export interface GitBranchPoll {
   retryAt: string | null;
 }
 
+/**
+ * Whose GitHub connection a Git source uses. A GitHub connection belongs to the Google account
+ * that made it (docs/adr/0007-github-connections-belong-to-a-google-account.md):
+ * - `yours`: the signed-in Google account connected the source's GitHub App installation itself.
+ * - `other`: another Google account did, or it was connected before Soldeck signed in with Google.
+ *   The source keeps deploying, and this account cannot change it.
+ */
+export type GitHubConnectionOwner = 'yours' | 'other';
+
+/**
+ * What an account without its own connection is told, as the refusal and as the notice next to the
+ * source. It never names the account that made the connection.
+ */
+export const GITHUB_CONNECTION_REQUIRED_MESSAGE = 'This GitHub connection was made by another Google account, or before ' +
+  'Soldeck signed in with Google. Connect GitHub with this account to change the source. Deployments from it keep working.';
+
+/** Deploying a commit the Service never deployed, through a GitHub connection the signed-in account did not make. */
+export const GITHUB_CONNECTION_REQUIRED_FOR_COMMIT_MESSAGE = 'This GitHub connection was made by another Google account, or before ' +
+  'Soldeck signed in with Google. You can deploy the configured branch or a commit this service deployed before. ' +
+  'Connect GitHub with this account to deploy another commit.';
+
 export interface GitDeploymentSourceSummary {
   config: DeploymentSourceConfig;
   authorized: boolean;
+  /** Set when the source uses a GitHub App installation; null or absent for a repository webhook source. */
+  githubConnection?: GitHubConnectionOwner | null;
   migrationJobName?: string | null;
   lastWebhookDelivery?: GitWebhookDelivery | null;
   lastBranchPoll?: GitBranchPoll | null;
@@ -211,6 +234,17 @@ export class InvalidDeploymentConfig extends Error {}
 export class DeploymentNotFound extends Error {}
 export class WebhookVerificationError extends Error {}
 export class DeploymentConflict extends Error {}
+
+/**
+ * The signed-in Google account tried to change a Git source whose GitHub connection it did not
+ * make. Answered like every `DeploymentConflict` (HTTP 409), with `GITHUB_CONNECTION_REQUIRED_MESSAGE`.
+ */
+export class GitHubConnectionRequired extends DeploymentConflict {
+  constructor() {
+    super(GITHUB_CONNECTION_REQUIRED_MESSAGE);
+    this.name = 'GitHubConnectionRequired';
+  }
+}
 
 export function parseDeploymentSource(input: unknown): DeploymentSourceConfig {
   const { sourceType, repo, branch, buildStrategy, preDeployMigrationJobId, automaticDeploy, webhookMode,

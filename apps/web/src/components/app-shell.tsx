@@ -17,6 +17,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { errorMessage, sendJson } from '@/lib/api';
+import { fetchWhenFree } from '@/lib/change-queue';
 import { isResourceDetailPath } from '@/lib/workspace-urls';
 import { SignInFallback, SignInProgress, useGoogleSignInFlow } from './auth-gate';
 import { ConfirmDialog } from './confirm-dialog';
@@ -67,7 +68,7 @@ export function AccountMenu({ session, variant = 'menu' }: {
     setBusy(true);
     setError('');
     try {
-      const res = await fetch('/api/auth/session', { method: 'DELETE', cache: 'no-store' });
+      const res = await fetchWhenFree('/api/auth/session', { method: 'DELETE', cache: 'no-store' });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null;
         setError(body?.error || 'Could not sign out. Try again.');
@@ -241,7 +242,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetch('/api/auth/session', { cache: 'no-store', signal: controller.signal })
+    void fetchWhenFree('/api/auth/session', { cache: 'no-store', signal: controller.signal })
       .then(async res => {
         if (!res.ok) return;
         const data = (await res.json()) as SessionSummary;

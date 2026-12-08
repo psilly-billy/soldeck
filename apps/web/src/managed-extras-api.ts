@@ -8,7 +8,9 @@ import {
 } from '../../../packages/core/src/managed-resources';
 import { managedExtras } from '../../../packages/db/src/managed-extras';
 import { GcpDay2OperationsAdapter } from '../../worker/src/gcp-ops-adapter';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
+import { requestJson } from './json-body';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
 import { getRuntime } from './runtime';
 
@@ -23,21 +25,27 @@ export async function getManagedExtras(actor: ActorContext) {
 
 type GetExtras = (actor: ActorContext) => Promise<ReturnType<typeof managedExtras>>;
 
-async function respond(run: () => Promise<unknown>, status = 200) {
-  try {
-    return jsonNoStore(await run(), { status });
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-    if (error instanceof BucketError) return jsonNoStore({ error: error.message, code: error.code }, { status: error.status });
-    if (error instanceof DatabaseDeleteRequestError) return jsonNoStore({ error: error.message, code: error.code }, { status: error.status });
-    if (error instanceof SyntaxError) return jsonNoStore({ error: 'Invalid JSON body.' }, { status: 400 });
-    if (error instanceof InvalidManagedResource) return jsonNoStore({ error: error.message }, { status: 400 });
-    if (error instanceof ManagedResourceNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
-    if (error instanceof EnvironmentLockedError) return jsonNoStore({ error: error.message }, { status: 409 });
-    return jsonNoStore({ error: 'Managed Resource request failed. Try again.' }, { status: 500 });
+function managedExtrasErrors(error: unknown): Response | null {
+  if (error instanceof BucketError) return jsonNoStore({ error: error.message, code: error.code }, { status: error.status });
+  if (error instanceof DatabaseDeleteRequestError) return jsonNoStore({ error: error.message, code: error.code }, { status: error.status });
+  // A risky Job or Bucket edit sent without its confirmations: the missing risk ids let the form ask for them.
+  if (error instanceof EditConfirmationRequiredError) {
+    return jsonNoStore({ error: error.message, code: 'confirmation_required', risks: error.risks }, { status: 400 });
   }
+  if (error instanceof InvalidManagedResource || error instanceof ConfirmationRequiredError ||
+      error instanceof InvalidConfirmationError) {
+    return jsonNoStore({ error: error.message }, { status: 400 });
+  }
+  if (error instanceof ManagedResourceNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
+  if (error instanceof EnvironmentLockedError) return jsonNoStore({ error: error.message }, { status: 409 });
+  return null;
 }
+
+const answer = (run: () => Promise<unknown>, status = 200) => respond(run, {
+  failure: 'Managed Resource request failed. Try again.',
+  errors: managedExtrasErrors,
+  status,
+});
 
 const upsertMethods = {
   database: 'upsertDatabase', secret: 'upsertSecret', bucket: 'upsertBucket', job: 'upsertJob',
@@ -49,43 +57,28 @@ export function managedExtrasRoute(type: ManagedExtraType, get: GetExtras = getM
   return {
     async GET(request: Request, { params }: Context) {
       const { id } = await params;
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         return (await get(actor)).listForEnvironment(id, type);
       });
     },
 
-    async POST(request: Request, { params }: Context) {
-      try {
+    POST(request: Request, { params }: Context) {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
           return jsonNoStore({ error: 'Send an application/json request body.' }, { status: 415 });
         }
         const { id } = await params;
-        const { body, confirmed } = splitConfirmOverrides<unknown>(await request.json());
-        return jsonNoStore(await (await get(actor))[upsertMethods[type]](id, body, confirmed), { status: 202 });
-      } catch (error) {
-        const authResponse = authErrorResponse(error);
-        if (authResponse) return authResponse;
-        if (error instanceof SyntaxError) return jsonNoStore({ error: 'Invalid JSON body.' }, { status: 400 });
-        // A risky Job or Bucket edit sent without its confirmations: the missing risk ids let the form ask for them.
-        if (error instanceof EditConfirmationRequiredError) {
-          return jsonNoStore({ error: error.message, code: 'confirmation_required', risks: error.risks }, { status: 400 });
-        }
-        if (error instanceof InvalidManagedResource || error instanceof ConfirmationRequiredError ||
-            error instanceof InvalidConfirmationError) {
-          return jsonNoStore({ error: error.message }, { status: 400 });
-        }
-        if (error instanceof ManagedResourceNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
-        if (error instanceof EnvironmentLockedError) return jsonNoStore({ error: error.message }, { status: 409 });
-        return jsonNoStore({ error: 'Managed Resource request failed. Try again.' }, { status: 500 });
-      }
+        const { body, confirmed } = splitConfirmOverrides<unknown>(await requestJson(request));
+        return (await get(actor))[upsertMethods[type]](id, body, confirmed);
+      }, 202);
     },
 
     async DELETE(request: Request, { params }: Context) {
       const { id } = await params;
       const resourceId = new URL(request.url).searchParams.get('resourceId') ?? '';
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         const extras = await get(actor);
         const raw: unknown = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/json'

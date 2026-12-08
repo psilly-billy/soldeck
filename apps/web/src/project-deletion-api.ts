@@ -28,8 +28,9 @@ import {
 } from '../../../packages/core/src/project-deletion';
 import type { DeletedProjectRecord, projectDeletions } from '../../../packages/db/src/project-deletion';
 import { isSignInRequiredError } from '../../worker/src/gcp-user-credentials';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
-import { JsonBodyTooLarge, readJsonBody } from './json-body';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
+import { readJsonBody } from './json-body';
 
 type ProjectDeletions = ReturnType<typeof projectDeletions>;
 
@@ -79,27 +80,24 @@ function refusalResponse(error: unknown, code: string): Response | null {
   }, { status: error.status });
 }
 
-async function respond(run: () => Promise<Response>, refusedCode: string, failure: string) {
-  try {
-    return await run();
-  } catch (error) {
-    const mapped = authErrorResponse(error);
-    if (mapped) return mapped;
-    if (isSignInRequiredError(error)) {
-      return jsonNoStore({ error: (error as Error).message, code: 'sign_in_required' }, { status: 401 });
-    }
-    if (isProjectNotEmptyError(error)) {
-      return jsonNoStore({ error: error.message, code: PROJECT_NOT_EMPTY_CODE, blockers: error.blockers }, { status: 409 });
-    }
-    const refused = refusalResponse(error, refusedCode);
-    if (refused) return refused;
-    if (error instanceof InvalidProjectDeletion) return jsonNoStore({ error: error.message }, { status: 400 });
-    if (error instanceof JsonBodyTooLarge) return jsonNoStore({ error: error.message }, { status: 413 });
-    if (error instanceof SyntaxError) return jsonNoStore({ error: 'Invalid JSON body.' }, { status: 400 });
-    if (error instanceof CloudTargetNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
-    if (error instanceof CloudTargetConflict) return jsonNoStore({ error: error.message }, { status: 409 });
-    return jsonNoStore({ error: failure }, { status: 500 });
-  }
+function answer(run: () => Promise<Response>, refusedCode: string, failure: string) {
+  return respond(run, {
+    failure,
+    errors: error => {
+      if (isSignInRequiredError(error)) {
+        return jsonNoStore({ error: (error as Error).message, code: 'sign_in_required' }, { status: 401 });
+      }
+      if (isProjectNotEmptyError(error)) {
+        return jsonNoStore({ error: error.message, code: PROJECT_NOT_EMPTY_CODE, blockers: error.blockers }, { status: 409 });
+      }
+      const refused = refusalResponse(error, refusedCode);
+      if (refused) return refused;
+      if (error instanceof InvalidProjectDeletion) return jsonNoStore({ error: error.message }, { status: 400 });
+      if (error instanceof CloudTargetNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
+      if (error instanceof CloudTargetConflict) return jsonNoStore({ error: error.message }, { status: 409 });
+      return null;
+    },
+  });
 }
 
 function requireId(id: string): string {
@@ -116,7 +114,7 @@ export function projectDeletionRoutes(load?: () => Promise<ProjectDeletionApiDep
   return {
     /** `GET /api/cloud-targets/{id}/deletion` */
     PREVIEW(request: Request, id: string) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         const deps = await dependencies();
         return jsonNoStore(await (await deps.deletions(actor)).preview(requireId(id)));
@@ -124,7 +122,7 @@ export function projectDeletionRoutes(load?: () => Promise<ProjectDeletionApiDep
     },
     /** `POST /api/cloud-targets/{id}/deletion` */
     DELETE_PROJECT(request: Request, id: string) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         requireId(id);
         if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
@@ -140,7 +138,7 @@ export function projectDeletionRoutes(load?: () => Promise<ProjectDeletionApiDep
     },
     /** `GET /api/deleted-projects` */
     LIST(request: Request) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         const deps = await dependencies();
         const deletions = await deps.deletions(actor);
@@ -152,7 +150,7 @@ export function projectDeletionRoutes(load?: () => Promise<ProjectDeletionApiDep
     },
     /** `POST /api/cloud-targets/{id}/deletion/restore` */
     RESTORE(request: Request, id: string) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         requireId(id);
         await requireNoBody(request);
@@ -163,7 +161,7 @@ export function projectDeletionRoutes(load?: () => Promise<ProjectDeletionApiDep
     },
     /** `POST /api/cloud-targets/{id}/deletion/dismiss` */
     DISMISS(request: Request, id: string) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         requireId(id);
         await requireNoBody(request);

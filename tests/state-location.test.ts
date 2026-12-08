@@ -101,7 +101,7 @@ describe('system resource classification of state buckets', () => {
     expect(classifySystemResource({ projectId, kind: 'bucket', name: `${projectId}-soldeck-state` }, moved))
       .toMatchObject({ role: 'state_bucket', reason: expect.stringMatching(/holds Soldeck's records of every resource/) });
     expect(classifySystemResource({ projectId, kind: 'bucket', name: 'split-legacy' }, moved)?.reason)
-      .toMatch(/before it moved them to a new bucket\./);
+      .toMatch(/before it moved them\./);
     // A bucket some project still uses is never described as the previous location.
     expect(classifySystemResource({ projectId, kind: 'bucket', name: `${projectId}-soldeck-state` },
       { ...moved, formerStateBuckets: { [`${projectId}-soldeck-state`]: 'x' } })?.role).toBe('state_bucket');

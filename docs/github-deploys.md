@@ -16,7 +16,7 @@ Soldeck can build a branch of a GitHub repository and deploy it to a service. Th
 - A repository that builds into a container listening on port 8080. Soldeck uses a `Dockerfile` in the repository root if there is one, and otherwise uses Google's Buildpacks builder.
 - A Google account that can create services and start builds in the project (`run.services.create` and `cloudbuild.builds.create`). Point at a disabled button, or focus it, to see what is missing.
 
-A GitHub connection belongs to the Soldeck install, not to one Google account. One GitHub App installation can be connected once per install.
+A GitHub connection belongs to the Google account that made it. If you sign in to Soldeck with another Google account, that account does not see the connection or its repositories until it connects GitHub itself. Services that are already set up keep deploying. See [A GitHub connection belongs to your Google account](github-app.md#a-github-connection-belongs-to-your-google-account).
 
 ## Deploy a repository as a new service
 
@@ -43,6 +43,8 @@ On the service page, open the **Settings** tab and choose **Set up Git source** 
 | **Manual deploys only** | Nothing. You start each deploy yourself. |
 
 In a Protected environment, the second choice reads **Preauthorize deploys (without traffic)**. A push is built and deployed without asking, and it still takes no traffic until you promote it. Deploys from Git to a Protected environment always arrive as candidates.
+
+If the Git source was set up through a GitHub connection that another Google account made, **Configure Git source** is disabled and a notice says why. Deploying and rolling back still work. To change the source, choose **Connect GitHub** in the notice and connect GitHub with the account you are signed in as.
 
 ## What a build creates in your project
 
@@ -77,6 +79,7 @@ Either way, a push is deployed only while Soldeck is running and you are signed 
 ## Limits
 
 - GitHub only. Other Git hosts are not supported.
+- Only the Google account that connected GitHub can choose repositories from that connection or change a Git source that uses it.
 - One branch per service.
 - The container must listen on port 8080 when the service is created this way.
 - The repository archive must be 100 MiB or smaller.

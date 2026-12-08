@@ -297,7 +297,7 @@ describe('state location resolver', () => {
   });
 
   it('lists every recorded bucket by exact name for system resource protection', async () => {
-    const config = await systemResourceConfig(harness.pool, {});
+    const config = await systemResourceConfig(harness.pool, { hiddenCloudTargetIds: null, env: {} });
     expect(config.stateBuckets).toEqual(expect.arrayContaining(['already-here', 'backfill-bucket']));
   });
 });
@@ -343,7 +343,7 @@ describe('Move state to this project', () => {
     expect(audit.map(row => row.outcome)).toEqual(['requested', 'succeeded']);
     // The previous bucket stays protected as a Soldeck system resource, described as the previous
     // location (kept) unless another project still keeps its state there.
-    const config = await systemResourceConfig(harness.pool, {});
+    const config = await systemResourceConfig(harness.pool, { hiddenCloudTargetIds: null, env: {} });
     expect(config.stateBuckets).toEqual(expect.arrayContaining([`${projectId}-soldeck-state`]));
     expect(classifySystemResource({ projectId, kind: 'bucket', name: `${projectId}-soldeck-state` }, config))
       .toMatchObject({ role: 'state_bucket' });

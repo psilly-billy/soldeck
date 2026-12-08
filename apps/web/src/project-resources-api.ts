@@ -11,6 +11,7 @@
 import type { ActorContext } from '../../../packages/core/src/actor';
 import { EnvironmentNotFound, isUuid } from '../../../packages/core/src/applications';
 import type { ManagedResource } from '../../../packages/core/src/managed-resources';
+import { respond } from './api-route';
 import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
 import { getDatabaseAdministration } from './database-admin-api';
 import { getManagedResources } from './managed-resources-api';
@@ -35,17 +36,14 @@ const defaultDeps: ProjectResourcesDeps = {
 
 class InvalidRequest extends Error {}
 
-async function respond(run: () => Promise<unknown>) {
-  try {
-    return jsonNoStore(await run());
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
+const answer = (run: () => Promise<unknown>) => respond(run, {
+  failure: 'Project resources request failed. Try again.',
+  errors: error => {
     if (error instanceof InvalidRequest) return jsonNoStore({ error: error.message }, { status: 400 });
     if (error instanceof EnvironmentNotFound) return jsonNoStore({ error: 'Project not found.' }, { status: 404 });
-    return jsonNoStore({ error: 'Project resources request failed. Try again.' }, { status: 500 });
-  }
-}
+    return null;
+  },
+});
 
 /** An Environment whose Managed Resources could not be read; the rest of the response is complete. */
 export interface FailedEnvironment {
@@ -68,7 +66,7 @@ function environmentError(error: unknown) {
  * Environment in the project, or of the listed ones (to retry the ones that failed).
  */
 export function listProjectManagedResources(cloudTargetId: string, request: Request, deps: ProjectResourcesDeps = defaultDeps) {
-  return respond(async (): Promise<ProjectManagedResources> => {
+  return answer(async (): Promise<ProjectManagedResources> => {
     const actor = await authorizeRequest(request);
     const raw = new URL(request.url).searchParams.get('environments');
     const only = raw === null ? null : new Set(raw.split(',').map(id => id.trim()).filter(Boolean));
@@ -99,7 +97,7 @@ export function listProjectManagedResources(cloudTargetId: string, request: Requ
  * (managed or existing). Scoped to the actor's organization like the per-database read it replaces.
  */
 export function listProjectDatabaseStates(_cloudTargetId: string, request: Request, deps: ProjectResourcesDeps = defaultDeps) {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     const raw = new URL(request.url).searchParams.get('ids') ?? '';
     const ids = [...new Set(raw.split(',').map(id => id.trim()).filter(Boolean))];

@@ -12,7 +12,8 @@ import type { ActorContext } from '../../../packages/core/src/actor';
 import {
   answerInstallCopy, installIdentitySummary, InstallTakeOverError, takeOverInstall,
 } from '../../../packages/db/src/install-identity';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
 import { getRuntime } from './runtime';
 
 export interface InstallService {
@@ -32,18 +33,11 @@ export async function getInstallService(actor: ActorContext): Promise<InstallSer
   };
 }
 
-async function respond(run: () => Promise<unknown>) {
-  try {
-    return jsonNoStore(await run());
-  } catch (error) {
-    const auth = authErrorResponse(error);
-    if (auth) return auth;
-    if (error instanceof InstallTakeOverError) {
-      return jsonNoStore({ error: error.message, code: error.code }, { status: error.status });
-    }
-    return jsonNoStore({ error: 'Install request failed. Try again.', code: 'internal_error' }, { status: 500 });
-  }
-}
+const answer = (run: () => Promise<unknown>) => respond(run, {
+  failure: 'Install request failed. Try again.', code: 'internal_error',
+  errors: error => error instanceof InstallTakeOverError
+    ? jsonNoStore({ error: error.message, code: error.code }, { status: error.status }) : null,
+});
 
 async function jsonBody(request: Request): Promise<Record<string, unknown> | null> {
   if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
@@ -60,10 +54,10 @@ async function jsonBody(request: Request): Promise<Record<string, unknown> | nul
 export function installRoute(get: GetInstallService = getInstallService) {
   return {
     detail(request: Request) {
-      return respond(async () => (await get(await authorizeRequest(request))).summary());
+      return answer(async () => (await get(await authorizeRequest(request))).summary());
     },
     takeOver(request: Request) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         const body = await jsonBody(request);
         const takeOver = {
@@ -76,7 +70,7 @@ export function installRoute(get: GetInstallService = getInstallService) {
       });
     },
     copyAnswer(request: Request) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         return (await get(actor)).answerCopy(await jsonBody(request));
       });

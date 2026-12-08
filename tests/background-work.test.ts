@@ -12,6 +12,7 @@ import { consumeGitHubWebhookSubscription } from '../apps/worker/src/github-webh
 import { createMemoryGoogleSessionStore, setGoogleSessionDependencies } from '../apps/web/src/google-session';
 import * as sessionRoute from '../apps/web/src/app/api/auth/session/route';
 import { createHarness } from './harness';
+import { linkedRequest } from './access-cookie';
 
 const A = 'a@example.com';
 const B = 'b@example.com';
@@ -330,7 +331,7 @@ describe('GET /api/auth/session', () => {
     setGoogleSessionDependencies({ accounts, store });
     return store;
   }
-  const read = async () => (await (await sessionRoute.GET(new Request('http://127.0.0.1:3000/api/auth/session'))).json()).backgroundWork;
+  const read = async () => (await (await sessionRoute.GET(linkedRequest('http://127.0.0.1:3000/api/auth/session'))).json()).backgroundWork;
 
   test('reports backgroundWork: running, signed out, and account changed, with the waiting count', async () => {
     install(A, A, 2);
@@ -343,11 +344,11 @@ describe('GET /api/auth/session', () => {
     expect(await read()).toEqual({ paused: true, reason: 'account_changed', waiting: 4 });
 
     // Confirming the new account resumes work; signing out pauses it again.
-    const confirmed = await sessionRoute.POST(new Request('http://127.0.0.1:3000/api/auth/session', {
+    const confirmed = await sessionRoute.POST(linkedRequest('http://127.0.0.1:3000/api/auth/session', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'continue', account: B }),
     }));
     expect((await confirmed.json()).backgroundWork).toEqual({ paused: false, reason: null, waiting: 4 });
-    expect((await sessionRoute.DELETE(new Request('http://127.0.0.1:3000/api/auth/session', { method: 'DELETE' }))).status).toBe(200);
+    expect((await sessionRoute.DELETE(linkedRequest('http://127.0.0.1:3000/api/auth/session', { method: 'DELETE' }))).status).toBe(200);
     expect(await read()).toEqual({ paused: true, reason: 'signed_out', waiting: 4 });
   });
 

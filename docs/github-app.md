@@ -11,6 +11,7 @@ You can connect a GitHub account before you create your first service. On GitHub
 - Background checks pause while you are signed out, and resume when you sign back in.
 - Soldeck builds and deploys using your Google account's permissions.
 - Register and connect the GitHub App from a browser on the same computer where Soldeck runs.
+- A GitHub connection belongs to the Google account that made it. Another Google account on the same install connects GitHub itself.
 
 Before applying your first service, Soldeck sets up the build APIs, regional Docker repository, private source storage and build access. Later builds check those dependencies again so any deleted resource can be recreated. If Google refuses a step, Soldeck names the step and shows Google's reason, which is usually a permission your Google account lacks.
 
@@ -57,6 +58,20 @@ Soldeck builds and deploys using your Google account. Browsing repositories need
 Your account and the project's Cloud Build account also need access to upload and read private source archives, as described in the [source storage setup](../infra/github-webhook/README.md). The Owner role covers all of these permissions. Otherwise, ask whoever manages access in that project to grant them.
 
 One GitHub App installation connects to one Soldeck install. GitHub repository permissions apply when loading choices, saving the source and resolving commits. New deployments can be blocked if a repository is removed from the installation, the installation is suspended, or the branch no longer exists. If access changes, review the installation's repository selection on GitHub.
+
+## A GitHub connection belongs to your Google account
+
+When you finish **Connect a GitHub account**, GitHub confirms that you may use the installation, and Soldeck records the connection for the Google account you are signed in as. Only that account sees the installation in the repository picker, lists its repositories and branches, and chooses or changes a Git source that uses it.
+
+If you sign in to Soldeck with another Google account:
+
+- The picker does not list the other account's GitHub connections. Choose **Connect a GitHub account** and finish the steps on GitHub. If GitHub confirms that you may use the same installation, this Google account gets its own connection to it. The first account keeps its own.
+- Services that are already set up keep deploying: pushes are picked up, and you can deploy the configured branch and roll back, as long as your account can reach the project in Google Cloud. The account that made the connection decided that this repository deploys to this project, and what is deployed is visible to every account that can reach the project.
+- You cannot change the Git source of such a service (repository, branch, deployment behavior or detection). The service page shows "This GitHub connection was made by another Google account, or before Soldeck signed in with Google. Connect GitHub with this account to change the source. Deployments from it keep working." and **Configure Git source** is disabled. Choose **Connect GitHub** in the notice; after that you can change the source.
+
+A connection made before Soldeck signed in with Google belongs to no account, because Soldeck cannot know whose it was. Its deployments keep working. To choose repositories from it again, or to change a source that uses it, connect GitHub once with your Google account.
+
+This rule decides what Soldeck shows and lets an account do. It is not protection against somebody with access to the computer: the GitHub App's private key is a setting of the whole install, and the database holds every connection. See [ADR 0007](adr/0007-github-connections-belong-to-a-google-account.md).
 
 ## Register the GitHub App for your installation
 

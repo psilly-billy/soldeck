@@ -1,7 +1,9 @@
 import { GitHubAppError, githubAppClientFromEnv } from '@soldeck/core/github-app';
 import { DeploymentConflict, DeploymentNotFound, InvalidDeploymentConfig, type DeploymentSourceConfig } from '../../../packages/core/src/deployments';
 import { EnvironmentLockedError, InvalidConfirmationError, InvalidManagedResource, ManagedResourceNotFound } from '../../../packages/core/src/managed-resources';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
+import { requestJson } from './json-body';
 import { getManagedResources } from './managed-resources-api';
 
 async function resolveBranch(installationId: string, repositoryId: string, repository: string, branch: string,
@@ -11,22 +13,30 @@ async function resolveBranch(installationId: string, repositoryId: string, repos
   return app.deploymentBranch(installationId, repositoryId, repository, branch, buildStrategy);
 }
 
-export async function postGitHubDeploy(environmentId: string, request: Request, get = getManagedResources, resolve = resolveBranch) {
-  try {
+export function postGitHubDeploy(environmentId: string, request: Request, get = getManagedResources, resolve = resolveBranch) {
+  return respond(async () => {
     const actor = await authorizeRequest(request);
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return jsonNoStore({ error: 'Send an application/json request body.' }, { status: 415 });
     }
-    const input: unknown = await request.json();
+    const input: unknown = await requestJson(request);
     return jsonNoStore(await (await get(actor)).createServiceFromGitHub(environmentId, input, resolve), { status: 202 });
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-    if (error instanceof SyntaxError) return jsonNoStore({ error: 'Invalid JSON body.' }, { status: 400 });
-    const status = error instanceof GitHubAppError ? error.status
-      : error instanceof InvalidDeploymentConfig || error instanceof InvalidConfirmationError || error instanceof InvalidManagedResource ? 400
-      : error instanceof DeploymentNotFound || error instanceof ManagedResourceNotFound ? 404
-      : error instanceof DeploymentConflict || error instanceof EnvironmentLockedError ? 409 : 500;
-    return jsonNoStore({ error: status === 500 ? 'GitHub deployment request failed. Try again.' : (error as Error).message }, { status });
-  }
+  }, {
+    failure: 'GitHub deployment request failed. Try again.',
+    errors: error => {
+      if (error instanceof GitHubAppError && error.status !== 500) {
+        return jsonNoStore({ error: error.message }, { status: error.status });
+      }
+      if (error instanceof InvalidDeploymentConfig || error instanceof InvalidConfirmationError || error instanceof InvalidManagedResource) {
+        return jsonNoStore({ error: error.message }, { status: 400 });
+      }
+      if (error instanceof DeploymentNotFound || error instanceof ManagedResourceNotFound) {
+        return jsonNoStore({ error: error.message }, { status: 404 });
+      }
+      if (error instanceof DeploymentConflict || error instanceof EnvironmentLockedError) {
+        return jsonNoStore({ error: error.message }, { status: 409 });
+      }
+      return null;
+    },
+  });
 }

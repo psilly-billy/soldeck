@@ -13,6 +13,7 @@ import { hasSoldeckOwnershipLabels } from '../../core/src/external-resources';
 import type { OverridableWarning } from '../../core/src/overrides';
 import { foreignInstallSql } from './physical-ownership';
 import { activeBucketStatusesSql, bucketOperationTypesSql } from './migrations/036-bucket-operations';
+import { hiddenTargetsOf } from './project-reach';
 import { hasActiveStateMoveForProject, systemResourceConfig } from './state-location';
 
 export const bucketLockKey = (bucketName: string) => `physical-bucket/${bucketName}`;
@@ -253,7 +254,7 @@ export function buckets(pool: Pool, actor: ActorContext, port: BucketsPort,
   configured?: SystemResourceConfig) {
   return {
     async detail(origin: BucketOrigin, id: string): Promise<BucketDetail> {
-      const systemConfig = configured ?? await systemResourceConfig(pool);
+      const systemConfig = configured ?? await systemResourceConfig(pool, { hiddenCloudTargetIds: hiddenTargetsOf(actor) });
       const bucket = await findBucket(pool, actor.organizationId, origin, id);
       const environment = bucket.environmentId ? {
         id: bucket.environmentId, name: bucket.environmentName!, protectionTier: bucket.protectionTier!, applicationName: bucket.applicationName!,

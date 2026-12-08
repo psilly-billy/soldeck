@@ -1,23 +1,19 @@
 import { ProjectApiError, parseDisableApiRequest, parseEnableApiRequest } from '../../../packages/core/src/apis';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
 import { JsonBodyTooLarge, readJsonBody } from './json-body';
 import { getProjectApisRuntime } from './runtime';
 
 type Context = { params: Promise<{ id: string }> };
 
-async function respond(run: () => Promise<Response>) {
-  try {
-    return await run();
-  } catch (error) {
-    const auth = authErrorResponse(error);
-    if (auth) return auth;
-    if (error instanceof ProjectApiError) {
-      return jsonNoStore({ error: error.message, code: error.code, details: error.details }, { status: error.status });
-    }
-    return jsonNoStore({ error: 'Google Cloud did not answer the request to list or change APIs. Try again.', code: 'provider_error' }, { status: 500 });
-  }
-}
+const answer = (run: () => Promise<Response>) => respond(run, {
+  failure: 'Google Cloud did not answer the request to list or change APIs. Try again.',
+  code: 'provider_error',
+  errors: error => error instanceof ProjectApiError
+    ? jsonNoStore({ error: error.message, code: error.code, details: error.details }, { status: error.status })
+    : null,
+});
 
 async function parseBody(request: Request) {
   if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
@@ -33,7 +29,7 @@ async function parseBody(request: Request) {
 
 export function apisRoute(getApis = getProjectApisRuntime) {
   function mutate(action: 'enable' | 'disable') {
-    return (request: Request, { params }: Context) => respond(async () => {
+    return (request: Request, { params }: Context) => answer(async () => {
       const actor = await authorizeRequest(request);
       const body = await parseBody(request);
       // Invalid input is refused before the runtime loads; the service validates again and reads `confirmOverrides`.
@@ -46,7 +42,7 @@ export function apisRoute(getApis = getProjectApisRuntime) {
   }
 
   return {
-    list: (request: Request, { params }: Context) => respond(async () => {
+    list: (request: Request, { params }: Context) => answer(async () => {
       const actor = await authorizeRequest(request);
       return jsonNoStore(await (await getApis(actor)).list((await params).id));
     }),

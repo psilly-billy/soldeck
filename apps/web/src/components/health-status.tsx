@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { PageHeading } from '@/components/page-heading';
 import { InlineAlert, Panel, SectionHeader, StatusPill } from '@/components/workspace/primitives';
 import type { Tone } from '@/components/workspace/model';
+import { fetchWhenFree } from '@/lib/change-queue';
 
 const POLL_INTERVAL_MS = 30_000;
 
@@ -40,7 +41,7 @@ export function HealthStatus() {
     setLoading(true);
     setNetworkError('');
     try {
-      const response = await fetch('/api/health', { cache: 'no-store', signal });
+      const response = await fetchWhenFree('/api/health', { cache: 'no-store', signal });
       const body = (await response.json().catch(() => null)) as HealthReport | null;
       if (signal?.aborted) return;
       setHttpStatus(response.status);

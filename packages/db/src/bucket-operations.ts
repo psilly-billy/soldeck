@@ -15,6 +15,7 @@ import {
   CONFIRMATION_REQUIRED_CODE, OVERRIDE_CODES, requireOverrides, splitConfirmOverrides, type OverridableWarning, type OverrideCode,
 } from '../../core/src/overrides';
 import type { SystemResourceConfig } from '../../core/src/system-resources';
+import { hiddenTargetsOf } from './project-reach';
 import { systemResourceConfig } from './state-location';
 import {
   MANAGED_BUCKET_ALIAS_WARNING, bucketLockKey, bucketProjectEnvironments, findBucket, foreignInstallBucketWarning,
@@ -122,7 +123,7 @@ function validateTarget(bucket: BucketRecord, projectId: string, bucketName: str
 export function admitExternalBucketDelete(pool: Pool, boss: PgBoss, actor: ActorContext, port: BucketsPort,
   id: string, raw: unknown, enqueue: Enqueue, configured?: SystemResourceConfig) {
   // While another change holds the project row the request answers `waiting_for_change` (change-queue.ts).
-  const queue: ChangeQueueScope = { organizationId: actor.organizationId };
+  const queue: ChangeQueueScope = { organizationId: actor.organizationId, hiddenCloudTargetIds: hiddenTargetsOf(actor) };
   return queuedBehindChanges(pool, queue, () => admitExternalBucketDeleteNow(pool, boss, actor, port, id, raw, enqueue, configured, queue));
 }
 
@@ -134,7 +135,7 @@ async function admitExternalBucketDeleteNow(pool: Pool, boss: PgBoss, actor: Act
   const { organizationId } = actor;
   const client = await pool.connect();
   try {
-    const systemConfig = configured ?? await systemResourceConfig(client);
+    const systemConfig = configured ?? await systemResourceConfig(client, { hiddenCloudTargetIds: hiddenTargetsOf(actor) });
     return await transaction(client, async () => {
       await waitBrieflyForLocks(client);
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
@@ -226,7 +227,7 @@ const blockedObject = (item: BucketObjectVersion) => {
 export async function runBucketOperation(pool: Pool, boss: PgBoss, port: BucketsPort | undefined,
   operation: BucketOperation, leaseToken: string, enqueue: Enqueue,
   configured?: SystemResourceConfig) {
-  const systemConfig = configured ?? await systemResourceConfig(pool);
+  const systemConfig = configured ?? await systemResourceConfig(pool, { hiddenCloudTargetIds: null });
   const { organizationId, id, resourceId, resourceName: bucketName, cloudTargetId, operationType } = operation;
   const { authorization: rawAuthorization, projectId: storedProject, ...payload } = operation.parameters;
   const input = payload as unknown as ExternalBucketDeleteRequest;

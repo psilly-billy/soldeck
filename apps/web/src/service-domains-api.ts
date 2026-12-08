@@ -3,7 +3,8 @@ import { isUuid } from '../../../packages/core/src/applications';
 import { ServiceDomainError, type ServiceDomainOrigin } from '../../../packages/core/src/service-domains';
 import { serviceDomains } from '../../../packages/db/src/service-domains';
 import { FakeServiceDomainsAdapter, GcpServiceDomainsAdapter } from '../../worker/src/gcp-service-domains';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
 import { getRuntime } from './runtime';
 
@@ -51,26 +52,20 @@ function readConfirmation(fields: Record<string, unknown>): string | undefined {
   return value;
 }
 
-async function respond(action: () => Promise<Response>): Promise<Response> {
-  try {
-    return await action();
-  } catch (error) {
-    const auth = authErrorResponse(error);
-    if (auth) return auth;
-    if (error instanceof ServiceDomainError) {
-      return jsonNoStore(
+const answer = (action: () => Promise<Response>) => respond(action, {
+  failure: 'The service domain request could not be completed.',
+  errors: error => error instanceof ServiceDomainError
+    ? jsonNoStore(
         { error: error.message, code: error.code, correlationId: error.correlationId },
         { status: error.status },
-      );
-    }
-    return jsonNoStore({ error: 'The service domain request could not be completed.' }, { status: 500 });
-  }
-}
+      )
+    : null,
+});
 
 export function createServiceDomainHandlers(getService: GetServiceDomains = getServiceDomains) {
   return {
     GET(request: Request, { params }: { params: Promise<Params> }) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         const target = parseService(await params);
         const service = await getService(actor);
@@ -78,7 +73,7 @@ export function createServiceDomainHandlers(getService: GetServiceDomains = getS
       });
     },
     POST(request: Request, { params }: { params: Promise<Params> }) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         const { fields, confirmed } = await parseBody(request, ['domain', 'confirmed', 'confirmationText']);
         const target = parseService(await params);
@@ -94,7 +89,7 @@ export function createServiceDomainHandlers(getService: GetServiceDomains = getS
       });
     },
     DELETE(request: Request, { params }: { params: Promise<DomainParams> }) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await authorizeRequest(request);
         const { fields, confirmed } = await parseBody(request, ['expectedUid', 'domainConfirmation', 'confirmationText']);
         const resolved = await params;

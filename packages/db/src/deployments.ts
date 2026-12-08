@@ -15,7 +15,10 @@ import { startedByDetails, startedByOperator, type StartedBy } from '../../core/
 import { isUuid } from '../../core/src/applications';
 import { GitHubAppError } from '../../core/src/github-app';
 import {
-  BuildPending, BuildRejected, MigrationRejected, DeploymentConflict, DeploymentNotFound, InvalidDeploymentConfig,
+  githubConnectionAccount, githubConnectionExistsSql, hasGitHubConnection, requireGitHubConnection,
+} from './github-app-installations';
+import {
+  BuildPending, BuildRejected, MigrationRejected, DeploymentConflict, DeploymentNotFound, GitHubConnectionRequired, GITHUB_CONNECTION_REQUIRED_FOR_COMMIT_MESSAGE, InvalidDeploymentConfig,
   parseApprovedImageDigest, parseCommitSha, parseDeploymentSource, rolloutModeFor, ServiceRolloutPending, ServiceRolloutRejected,
   JobRolloutPending, JobRolloutRejected, type JobRolloutCheckpoint,
   type Deployment, type DeploymentMode, type RolloutReason, type DeploymentSource, type ServiceRolloutCheckpoint, type DeploymentExecution, type DeploymentExecutionPort, type DeploymentSourceConfig, type GitProviderPort,
@@ -432,6 +435,8 @@ export async function queueProvisionedGitHubDeployment(client: PoolClient, boss:
   const currentProtectedName = environment.protectionTier === 'protected' ? environment.name
     : await protectedServiceEnvironment(client, organizationId, environment, resource.name);
   const authorized = Boolean(protectedName && protectedName === currentProtectedName);
+  // The account that asked for this Service had its own connection to the installation then
+  // (createServiceFromGitHub). Provisioning finishes for no account, so only the installation is checked.
   const { rows: [installation] } = await client.query(`SELECT 1 FROM github_app_installations
     WHERE organization_id = $1 AND id = $2 FOR KEY SHARE`, [organizationId, config.githubInstallationId]);
   if (installation) {
@@ -462,6 +467,20 @@ export async function queueProvisionedGitHubDeployment(client: PoolClient, boss:
 export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorContext) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const defaultActor = typeof scope === 'string' ? 'local operator' : scope.actor;
+  // The Google account whose GitHub connections count for a change to a Git source. Null for work
+  // that runs for no account (pushes, polling): it changes no source.
+  const connectionAccount = githubConnectionAccount(scope);
+
+  /**
+   * A Git source that uses a GitHub App installation is changed only by a Google account with its
+   * own connection to that installation. Deploying what is configured does not come through here.
+   */
+  async function assertOwnsSourceConnection(db: Database, current: { config: DeploymentSourceConfig } | undefined) {
+    const installationId = current?.config.githubInstallationId;
+    if (installationId && !(await hasGitHubConnection(db, organizationId, installationId, connectionAccount))) {
+      throw new GitHubConnectionRequired();
+    }
+  }
 
   async function protectionName(client: PoolClient, environment: EnvironmentTarget, resource: Awaited<ReturnType<typeof findResource>>) {
     return environment.protectionTier === 'protected' ? environment.name
@@ -486,13 +505,14 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
     }
     let verifiedTip: string | void = undefined;
     const { githubInstallationId, githubRepositoryId } = config;
+    // Both checks come before GitHub is asked anything: the installation the source uses now, and
+    // the one being chosen, each need this account's own connection.
+    await assertOwnsSourceConnection(pool, await readSource(pool, resource));
     if (githubInstallationId && githubRepositoryId) {
       if (resource.type !== 'service' || !verifyGitHubSource) {
         throw new InvalidDeploymentConfig('Choose a GitHub App repository and branch for a Managed Service.');
       }
-      const installation = await pool.query('SELECT 1 FROM github_app_installations WHERE organization_id = $1 AND id = $2',
-        [organizationId, githubInstallationId]);
-      if (!installation.rowCount) throw new DeploymentNotFound('GitHub App installation not found.');
+      await requireGitHubConnection(pool, organizationId, githubInstallationId, connectionAccount);
       verifiedTip = await verifyGitHubSource({ ...config, githubInstallationId, githubRepositoryId });
     }
     return withClient(pool, client => transaction(client, async () => {
@@ -508,6 +528,8 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
         await findMigrationJob(client, organizationId, resource.environmentId, config.preDeployMigrationJobId);
       }
       const current = await readSource(client, resource);
+      // Checked again under the lock: the source may have been changed since the check above.
+      await assertOwnsSourceConnection(client, current);
       if (githubInstallationId && !config.pushDetection && (config.automaticDeploy || config.webhookMode)) {
         const saved = current?.config;
         const alreadyDetecting = saved?.githubInstallationId && (saved.automaticDeploy !== false || saved.webhookMode);
@@ -595,11 +617,28 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
   }, gitPort?: GitProviderPort, environmentId?: string) {
     const resource = await findResource(pool, organizationId, managedResourceId, environmentId);
     if (mode !== 'automatic' && mode !== 'candidate') throw new InvalidDeploymentConfig('Choose a deployment mode.');
+    // Deploying the source as it is configured needs no GitHub connection of the signed-in account:
+    // whoever made the connection decided that this repository deploys to this project.
     const source = await readSource(pool, resource);
     if (!source) throw new DeploymentConflict('Connect a Git source before deploying.');
     if (commitSha === undefined && !gitPort) throw new DeploymentConflict('Configure a Git provider to resolve the branch.');
     const resolve = () => gitPort?.resolveCommit(source.config.repo, source.config.branch, source.config);
     const sha = parseCommitSha(commitSha === undefined ? await resolve() : commitSha);
+    // A commit named by the caller is new use of the installation unless this Service built it
+    // before from the same repository through the same installation. An account without its own
+    // connection deploys the configured branch or an earlier build again, not any commit of the
+    // repository. An earlier deployment counts only when it produced an image (the code is then
+    // already in the project): a row that failed before the build, or one made while the Service
+    // had another source, proves nothing about this repository.
+    const installationId = source.config.githubInstallationId;
+    if (commitSha !== undefined && installationId &&
+        !(await hasGitHubConnection(pool, organizationId, installationId, connectionAccount))) {
+      const { rowCount } = await pool.query(
+        `SELECT 1 FROM deployments WHERE organization_id = $1 AND managed_resource_id = $2 AND commit_sha = $3
+           AND image IS NOT NULL AND source_config->>'githubInstallationId' = $4 AND source_config->>'githubRepositoryId' = $5
+         LIMIT 1`, [organizationId, resource.id, sha, installationId, source.config.githubRepositoryId ?? null]);
+      if (!rowCount) throw new DeploymentConflict(GITHUB_CONNECTION_REQUIRED_FOR_COMMIT_MESSAGE);
+    }
     return withClient(pool, client => transaction(client, async () => {
       const environment = await lockDeploymentEnvironment(client, resource);
       const current = await readSource(client, resource);
@@ -1108,12 +1147,16 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
               'errorCode', NULL, 'errorMessage', NULL) || ds.last_branch_poll ||
             jsonb_build_object('retryAt', GREATEST(ds.branch_poll_after, i.branch_poll_after))
           END AS "lastBranchPoll",
-          COALESCE(ds.config = ds.protected_authorization, false) AS authorized FROM deployment_sources ds
+          COALESCE(ds.config = ds.protected_authorization, false) AS authorized,
+          CASE WHEN ds.github_installation_id IS NULL THEN NULL
+            WHEN ${githubConnectionExistsSql('ds.organization_id', 'ds.github_installation_id', '$4::text')} THEN 'yours'
+            ELSE 'other' END AS "githubConnection"
+        FROM deployment_sources ds
         LEFT JOIN github_app_installations i ON (i.organization_id, i.id) = (ds.organization_id, ds.github_installation_id)
         LEFT JOIN managed_resources job ON (job.organization_id, job.environment_id) = (ds.organization_id, ds.environment_id)
           AND job.id::text = ds.config->>'preDeployMigrationJobId' AND job.resource_type = 'job'
         WHERE ds.organization_id = $1 AND ds.environment_id = $2 AND ($3::uuid IS NULL OR ds.managed_resource_id = $3)`,
-        [organizationId, environmentId, managedResourceId ?? null]);
+        [organizationId, environmentId, managedResourceId ?? null, connectionAccount]);
       return rows;
     },
     async listMigrationJobs(environmentId: string) {
@@ -1300,6 +1343,8 @@ export async function runDeploymentWorker(pool: Pool, boss: PgBoss, deployPort: 
             if (deployment.source.sourceType !== 'git_cloud_build') return;
             const { githubInstallationId, githubRepositoryId } = deployment.source;
             if (githubInstallationId || githubRepositoryId) {
+              // The installation must still be there. Which Google account connected it is not asked:
+              // a source that is set up keeps deploying whoever is signed in.
               const installation = await client.query('SELECT 1 FROM github_app_installations WHERE id = $1 AND organization_id = $2',
                 [githubInstallationId, organizationId]);
               if (!installation.rowCount || !githubRepositoryId) {

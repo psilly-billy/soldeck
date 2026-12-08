@@ -1,15 +1,15 @@
-import { cache } from 'react';
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { gcpConsoleUrl, isUuid, type OwnershipChange, type ServiceAdoptionSummary } from '@soldeck/core';
+import { gcpConsoleUrl, isUuid, type ActorContext, type OwnershipChange, type ServiceAdoptionSummary } from '@soldeck/core';
 import { AuthGate } from '@/components/auth-gate';
 import { loadResourceWorkspace } from '@/components/resource-detail/load-resource-workspace';
 import { ResourceWorkspace } from '@/components/resource-detail/resource-workspace';
 import { ServiceDetail, type ServiceDeploymentSummary } from '@/components/services/service-detail';
+import { cacheForActor } from '@/lib/cached-actor';
 import { formatResourceTitle, PLAIN_TITLE_METADATA } from '@/lib/page-titles';
 import { readServerSensitivePreferences } from '@/lib/sensitive-server';
 import { workspaceHref } from '@/lib/workspace-urls';
-import { DEPLOYMENT_STARTED_BY_SQL } from '@soldeck/db';
+import { adoptionSummaryForReader, dependenciesForReader, DEPLOYMENT_STARTED_BY_SQL } from '@soldeck/db';
 import { getRuntime } from '../../../../runtime';
 import { resolvePageAuth } from '../../../../server-auth';
 
@@ -51,8 +51,9 @@ function firstParam(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-const loadManagedServiceRow = cache(async (organizationId: string, id: string): Promise<ManagedServiceRow | null> => {
+const loadManagedServiceRow = cacheForActor(async (actor: ActorContext, id: string): Promise<ManagedServiceRow | null> => {
   const { pool } = await getRuntime();
+  const hidden = [...(actor.hiddenCloudTargetIds ?? [])];
   const { rows: [row] } = await pool.query<ManagedServiceRow>(
     `SELECT
       mr.id,
@@ -78,14 +79,18 @@ const loadManagedServiceRow = cache(async (organizationId: string, id: string): 
     WHERE mr.organization_id = $1
       AND mr.id = $2
       AND mr.resource_type = 'service'
-      AND mr.released_at IS NULL`,
-    [organizationId, id],
+      AND mr.released_at IS NULL
+      AND NOT (e.cloud_target_id = ANY($3::uuid[]))`,
+    [actor.organizationId, id, hidden],
   );
-  return row ?? null;
+  if (!row) return null;
+  // A stored summary can name a dependency in a project this account cannot reach.
+  return { ...row, adoption: await adoptionSummaryForReader(pool, actor.organizationId, hidden, row.adoption) };
 });
 
-const loadExternalServiceRow = cache(async (organizationId: string, id: string): Promise<ExternalServiceRow | null> => {
+const loadExternalServiceRow = cacheForActor(async (actor: ActorContext, id: string): Promise<ExternalServiceRow | null> => {
   const { pool } = await getRuntime();
+  const hidden = [...(actor.hiddenCloudTargetIds ?? [])];
   const { rows: [row] } = await pool.query<ExternalServiceRow>(
     `SELECT
       er.id,
@@ -104,8 +109,9 @@ const loadExternalServiceRow = cache(async (organizationId: string, id: string):
       ON (ct.organization_id, ct.id) = (er.organization_id, er.cloud_target_id)
     WHERE er.organization_id = $1
       AND er.id = $2
-      AND er.resource_type = 'service'`,
-    [organizationId, id],
+      AND er.resource_type = 'service'
+      AND NOT (er.cloud_target_id = ANY($3::uuid[]))`,
+    [actor.organizationId, id, hidden],
   );
   return row ?? null;
 });
@@ -121,7 +127,7 @@ export async function generateMetadata({
     const [{ origin, id }, prefs] = await Promise.all([params, readServerSensitivePreferences()]);
     if ((origin !== 'managed' && origin !== 'external') || !isUuid(id)) return PLAIN_TITLE_METADATA;
     if (origin === 'managed') {
-      const row = await loadManagedServiceRow(auth.actor.organizationId, id);
+      const row = await loadManagedServiceRow(auth.actor, id);
       if (!row) return PLAIN_TITLE_METADATA;
       return {
         title: formatResourceTitle({
@@ -132,7 +138,7 @@ export async function generateMetadata({
         }),
       };
     }
-    const row = await loadExternalServiceRow(auth.actor.organizationId, id);
+    const row = await loadExternalServiceRow(auth.actor, id);
     if (!row) return PLAIN_TITLE_METADATA;
     return {
       title: formatResourceTitle({
@@ -203,11 +209,15 @@ export default async function ServiceDetailPage({
       LIMIT 1`,
       [auth.actor.organizationId, projectId, region, nativeName],
     );
-    return change ?? null;
+    if (!change?.preview?.dependencies?.length) return change ?? null;
+    // The stored preview can name a secret or database in a project this account cannot reach.
+    const hidden = [...(auth.actor.hiddenCloudTargetIds ?? [])];
+    const dependencies = await dependenciesForReader(pool, auth.actor.organizationId, hidden, change.preview.dependencies);
+    return dependencies === change.preview.dependencies ? change : { ...change, preview: { ...change.preview, dependencies: [...dependencies] } };
   };
 
   if (origin === 'managed') {
-    const row = await loadManagedServiceRow(auth.actor.organizationId, id);
+    const row = await loadManagedServiceRow(auth.actor, id);
     if (!row) notFound();
 
     const { rows: deployments } = await pool.query<ServiceDeploymentSummary>(
@@ -287,7 +297,7 @@ export default async function ServiceDetailPage({
     );
   }
 
-  const row = await loadExternalServiceRow(auth.actor.organizationId, id);
+  const row = await loadExternalServiceRow(auth.actor, id);
   if (!row) notFound();
 
   const { rows: availableEnvironments } = await pool.query<{

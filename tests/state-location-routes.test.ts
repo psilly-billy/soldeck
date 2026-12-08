@@ -9,6 +9,7 @@ import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
 import { applications, DEFAULT_ORGANIZATION_ID as org } from '../packages/db/src';
 import { stateLocations } from '../packages/db/src/state-location';
 import { createHarness } from './harness';
+import { linkedRequest } from './access-cookie';
 
 /**
  * Route level: GET /api/cloud-targets/[id]/state-location and POST .../move. Reading and moving need
@@ -23,7 +24,7 @@ beforeEach(() => { enqueue.mockClear(); });
 afterEach(() => setGoogleSessionDependencies(null));
 
 function request(id: string, body?: object) {
-  return new Request(`http://localhost/api/cloud-targets/${id}/state-location${body ? '/move' : ''}`, {
+  return linkedRequest(`http://localhost/api/cloud-targets/${id}/state-location${body ? '/move' : ''}`, {
     method: body ? 'POST' : 'GET',
     body: body && JSON.stringify(body),
     headers: body ? { 'content-type': 'application/json' } : {},

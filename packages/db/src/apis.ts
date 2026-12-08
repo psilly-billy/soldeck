@@ -11,6 +11,7 @@ import { systemResourceConfigFromEnv, type SystemResourceConfig } from '../../co
 import { invalidateProjectBillingCache } from './billing';
 import { bucketProjectEnvironments, lockBucketProject } from './buckets';
 import { isLockNotAvailable, queuedBehindChanges, waitBrieflyForLocks } from './change-queue';
+import { hiddenTargetsOf } from './project-reach';
 import { WAITING_FOR_CHANGE_CODE } from '../../core/src/waiting-for-change';
 import { invalidateProjectIamCache, protectedEnvironmentWarning } from './iam';
 import { foreignInstallSql } from './physical-ownership';
@@ -191,7 +192,8 @@ export function projectApis(pool: Pool, actor: ActorContext, port: ServiceUsageP
 
   /** While another change runs in the project nothing is sent to Google: the caller gets `waiting_for_change`. */
   function mutate(id: string, action: 'enable' | 'disable', raw: unknown): Promise<ApiMutationResult> {
-    return queuedBehindChanges(pool, { organizationId: actor.organizationId, cloudTargetId: id }, () => mutateNow(id, action, raw));
+    return queuedBehindChanges(pool, { organizationId: actor.organizationId, cloudTargetId: id, hiddenCloudTargetIds: hiddenTargetsOf(actor) },
+      () => mutateNow(id, action, raw));
   }
 
   async function mutateNow(id: string, action: 'enable' | 'disable', raw: unknown): Promise<ApiMutationResult> {

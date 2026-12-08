@@ -17,7 +17,8 @@ import {
   GcloudSignIn, SignInRunningError, type GcloudSignInDependencies, type SignInFlowStatus, type SignInKind,
 } from '../../worker/src/gcloud-sign-in';
 import { invalidateUserCredentials } from '../../worker/src/gcp-user-credentials';
-import { assertLocalRequest, assertRequestIsNotCrossSite, authErrorResponse, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { assertLocalRequest, assertRequestIsNotCrossSite, jsonNoStore } from './auth';
 import {
   confirmGoogleAccount, getAccountAccessPort, invalidateGoogleSessionCache, readGoogleSessionState, signOutGoogleAccount,
 } from './google-session';
@@ -82,24 +83,18 @@ async function readJsonObject(request: Request): Promise<Record<string, unknown>
   return parsed as Record<string, unknown>;
 }
 
-async function respond(run: () => Promise<Response>): Promise<Response> {
-  try {
-    return await run();
-  } catch (error) {
-    const mapped = authErrorResponse(error);
-    if (mapped) return mapped;
-    if (error instanceof BadRequest) return jsonNoStore({ error: error.message }, { status: error.status });
-    if (error instanceof SignInRunningError) return jsonNoStore({ error: error.message, code: error.code }, { status: 409 });
-    return jsonNoStore({ error: 'Soldeck could not run gcloud. Try again.' }, { status: 500 });
-  }
-}
+const answer = (run: () => Promise<Response>) => respond(run, {
+  failure: 'Soldeck could not run gcloud. Try again.',
+  errors: error => error instanceof BadRequest ? jsonNoStore({ error: error.message }, { status: error.status })
+    : error instanceof SignInRunningError ? jsonNoStore({ error: error.message, code: error.code }, { status: 409 }) : null,
+});
 
 export function signInStatusBody(status: SignInFlowStatus) {
   return { flow: status };
 }
 
 export function startGoogleSignIn(request: Request, flow: () => GcloudSignIn = getGoogleSignInFlow) {
-  return respond(async () => {
+  return answer(async () => {
     assertLocalSignInRequest(request);
     const body = await readJsonObject(request);
     if (Object.keys(body).some(key => key !== 'kind') ||
@@ -112,14 +107,14 @@ export function startGoogleSignIn(request: Request, flow: () => GcloudSignIn = g
 }
 
 export function googleSignInStatus(request: Request, flow: () => GcloudSignIn = getGoogleSignInFlow) {
-  return respond(async () => {
+  return answer(async () => {
     assertLocalSignInRequest(request);
     return jsonNoStore(signInStatusBody(flow().status()));
   });
 }
 
 export function cancelGoogleSignIn(request: Request, flow: () => GcloudSignIn = getGoogleSignInFlow) {
-  return respond(async () => {
+  return answer(async () => {
     assertLocalSignInRequest(request);
     await readJsonObject(request);
     return jsonNoStore(signInStatusBody(flow().cancel()));
@@ -131,7 +126,7 @@ export function cancelGoogleSignIn(request: Request, flow: () => GcloudSignIn = 
  * other tools that use it), and Soldeck forgets the session. Needs `{ "confirm": true }`.
  */
 export function revokeGoogleSignIn(request: Request, flow: () => GcloudSignIn = getGoogleSignInFlow) {
-  return respond(async () => {
+  return answer(async () => {
     assertLocalSignInRequest(request);
     const body = await readJsonObject(request);
     if (Object.keys(body).some(key => key !== 'confirm') || body.confirm !== true) {

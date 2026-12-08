@@ -4,6 +4,7 @@ import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
 import { createMemoryGoogleSessionStore, setGoogleSessionDependencies } from '../apps/web/src/google-session';
 import { GET as observeManaged } from '../apps/web/src/app/api/environments/[id]/observe/route';
 import { GET as observeExternal } from '../apps/web/src/app/api/external-resources/[id]/observe/route';
+import { linkedRequest } from './access-cookie';
 
 const environmentId = '10000000-0000-4000-8000-000000000002';
 const resourceId = '10000000-0000-4000-8000-000000000003';
@@ -28,7 +29,7 @@ const endpoints = {
 };
 
 function request(queryString: string, signal?: AbortSignal) {
-  return new Request(`http://127.0.0.1/api/observe?resourceId=${resourceId}&${queryString}`, { signal });
+  return linkedRequest(`http://127.0.0.1/api/observe?resourceId=${resourceId}&${queryString}`, { signal });
 }
 
 beforeEach(() => {

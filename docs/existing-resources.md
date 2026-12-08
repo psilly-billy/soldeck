@@ -76,6 +76,10 @@ If the other Soldeck install is gone for good, you can take over an orphaned Clo
 
 Claiming imports the service into Soldeck the same way Adopt does and changes nothing in Google Cloud.
 
+When **Add to an Environment** or **This is mine** fails, the message says what Google or OpenTofu said: the permission your account is missing and on which resource, the API that is off, or that the service no longer exists. It never contains a token or a path on your computer. If the failure happened after the import had started, the message begins "The isolated state change needs administrator reconciliation." and the reason follows.
+
+A service can use a secret or a database of another project. The preview lists it by the name Cloud Run gives it. If that project is in Soldeck but your account cannot reach it, the preview shows it like any resource Soldeck does not know: no link into Soldeck, and no word on whether it exists.
+
 ## Soldeck system resources
 
 Resources Soldeck itself uses in a project appear in their own **Soldeck system** group under **Map → Not in any environment**. They are never mixed with **Existing in GCP** or an environment's resources.

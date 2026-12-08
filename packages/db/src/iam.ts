@@ -16,6 +16,7 @@ import { requireOverrides, splitConfirmOverrides, type OverridableWarning } from
 import { externalIdentityWarning } from '../../core/src/external-identity';
 import { bucketProjectEnvironments, lockBucketProject, protectedAliasesWarning } from './buckets';
 import { isLockNotAvailable, queuedBehindChanges, waitBrieflyForLocks } from './change-queue';
+import { hiddenTargetsOf } from './project-reach';
 import { WAITING_FOR_CHANGE_CODE } from '../../core/src/waiting-for-change';
 import {
   classifySystemResource, systemResourceConfigFromEnv, systemResourceWarning,
@@ -72,6 +73,7 @@ interface Snapshot {
   invalidated_at: Date | null;
 }
 interface MutationReceipt {
+  cloud_target_id: string;
   payload_hash: string;
   status: 'requested' | 'succeeded' | 'failed' | 'unknown';
   correlation_id: string;
@@ -388,7 +390,8 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
   }
 
   function check(id: string) {
-    return queuedBehindChanges(pool, { organizationId: actor.organizationId, cloudTargetId: id }, () => checkNow(id));
+    return queuedBehindChanges(pool, { organizationId: actor.organizationId, cloudTargetId: id, hiddenCloudTargetIds: hiddenTargetsOf(actor) },
+      () => checkNow(id));
   }
 
   async function checkNow(id: string) {
@@ -436,7 +439,7 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
     prepare: (project: string, signal: AbortSignal) => Promise<MutationPlan>,
     context: object = {},
     afterWrite?: (client: PoolClient, result: IamMutationResult) => Promise<void>): Promise<IamMutationResult> {
-    return queuedBehindChanges(pool, { organizationId: actor.organizationId, cloudTargetId: id },
+    return queuedBehindChanges(pool, { organizationId: actor.organizationId, cloudTargetId: id, hiddenCloudTargetIds: hiddenTargetsOf(actor) },
       () => mutateNow(id, action, input, confirmed, warn, prepare, context, afterWrite));
   }
 
@@ -459,6 +462,9 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
       const { rows: [prior] } = await client.query<MutationReceipt>(
         `SELECT * FROM iam_mutation_requests WHERE ${requestKey}`, idempotencyKey);
       if (prior) {
+        if (prior.cloud_target_id.toLowerCase() !== id.toLowerCase()) {
+          throw new IamError('request_conflict', 'Request ID is already in use.', 409);
+        }
         const details = { correlationId: prior.correlation_id };
         if (prior.payload_hash !== hash) throw new IamError('request_conflict', 'Request ID is already in use.', 409, details);
         if (prior.result) return { result: prior.result };

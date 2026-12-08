@@ -12,7 +12,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { loadRootEnv } from './env.mjs';
-import { describeDatabaseUrl, fetchHealth, portInUse, rootDirFrom, usesComposeDatabase, webPort } from './checks';
+import { describeDatabaseUrl, fetchHealth, newAccessLink, portInUse, rootDirFrom, usesComposeDatabase, webPort } from './checks';
 import { startCommands } from './start-commands';
 import { databaseUrlFromEnv, localDatabasePort, parsePort } from '../../packages/db/src/local-database-url';
 
@@ -36,7 +36,7 @@ const url = `http://127.0.0.1:${port}`;
 
 // Fail fast with a fix instead of two screens of connection errors.
 if (await portInUse(port)) {
-  console.error((await fetchHealth(port))
+  console.error((await fetchHealth(port, 3_000, env))
     ? `Soldeck is already running at ${url}.`
     : `Port ${port} is already in use. Set SOLDECK_WEB_PORT to a free port in .env, or run pnpm start --port <free port>.`);
   process.exit(1);
@@ -189,20 +189,33 @@ console.log(`Starting Soldeck: web ${url}, worker; database ${describeDatabaseUr
 const colors = { web: '36', worker: '35' } as const;
 for (const command of startCommands(rootDir, port)) run(command.name, colors[command.name], command.cwd, command.args);
 
+/**
+ * Where to open Soldeck: a one-time link that also links the browser (packages/core/src/local-access-key.ts).
+ * It works whether or not the browser was linked before.
+ */
+const openLines = (): string => {
+  try {
+    return `open ${newAccessLink(port, env)}\n`
+      + `That link works once, for 10 minutes: it links your browser to this Soldeck. After that, ${url} is enough.`;
+  } catch (error) {
+    return `open ${url}\n${error instanceof Error ? error.message : 'Soldeck could not make a link for your browser.'}`;
+  }
+}
+
 // Tell the user when the app is actually up (the worker needs a few seconds to report in).
 const started = Date.now();
 let firstAnswer = 0;
 const announce = setInterval(async () => {
   if (stopping) return clearInterval(announce);
-  const health = await fetchHealth(port, 2_000);
+  const health = await fetchHealth(port, 2_000, env);
   if (stopping) return;
   if (health) firstAnswer ||= Date.now();
   if (health?.status === 'ready') {
     clearInterval(announce);
-    console.log(`\nSoldeck is ready: open ${url}\n`);
+    console.log(`\nSoldeck is ready: ${openLines()}\n`);
   } else if (health && Date.now() - firstAnswer > 60_000) {
     clearInterval(announce);
-    console.log(`\nSoldeck is up at ${url} but reports "${health.status}". Run pnpm doctor to see why.\n`);
+    console.log(`\nSoldeck is up but reports "${health.status}". Run pnpm doctor to see why. To look at it: ${openLines()}\n`);
   } else if (Date.now() - started > 240_000) {
     clearInterval(announce);
   }

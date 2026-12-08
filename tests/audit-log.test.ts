@@ -16,6 +16,7 @@ import {
 import { applications } from '../packages/db/src/applications';
 import { auditLogExplorer } from '../packages/db/src/audit-log';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
+import { linkedRequest } from './access-cookie';
 import { createHarness } from './harness';
 
 function getRequest(query = '') {
@@ -322,10 +323,10 @@ describe('Audit Log Explorer (Ticket 09)', () => {
   it('enforces immutability via HTTP 405, read-only query service, and PostgreSQL trigger', async () => {
     // Route handlers reject all mutation HTTP verbs with 405 Method Not Allowed
     const collectionResponses = [
-      auditLogRoute.POST(),
-      auditLogRoute.PUT(),
-      auditLogRoute.PATCH(),
-      auditLogRoute.DELETE(),
+      auditLogRoute.POST(linkedRequest('http://127.0.0.1:3000/api/audit-log', { method: 'POST' })),
+      auditLogRoute.PUT(linkedRequest('http://127.0.0.1:3000/api/audit-log', { method: 'PUT' })),
+      auditLogRoute.PATCH(linkedRequest('http://127.0.0.1:3000/api/audit-log', { method: 'PATCH' })),
+      auditLogRoute.DELETE(linkedRequest('http://127.0.0.1:3000/api/audit-log', { method: 'DELETE' })),
     ];
     for (const res of await Promise.all(collectionResponses)) {
       expect(res.status).toBe(405);
@@ -333,9 +334,9 @@ describe('Audit Log Explorer (Ticket 09)', () => {
     }
 
     const itemResponses = [
-      auditLogEntryRoute.PUT(),
-      auditLogEntryRoute.PATCH(),
-      auditLogEntryRoute.DELETE(),
+      auditLogEntryRoute.PUT(linkedRequest('http://127.0.0.1:3000/api/audit-log/1', { method: 'PUT' })),
+      auditLogEntryRoute.PATCH(linkedRequest('http://127.0.0.1:3000/api/audit-log/1', { method: 'PATCH' })),
+      auditLogEntryRoute.DELETE(linkedRequest('http://127.0.0.1:3000/api/audit-log/1', { method: 'DELETE' })),
       rejectAuditLogMutation(),
     ];
     for (const res of await Promise.all(itemResponses)) {

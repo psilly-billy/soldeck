@@ -32,6 +32,7 @@ import { cloudAuditsAndTeardown, ensureAuditTeardownQueues } from './audit-teard
 import { hasActiveBucketOperationForEnvironment } from './buckets';
 import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from './change-queue';
 import { copiedDatabaseCheck } from './install-identity';
+import { hiddenTargetsOf, visibleApplicationSql } from './project-reach';
 
 export const APPLICATION_DELETION_QUEUE = 'application-deletion';
 
@@ -84,6 +85,12 @@ interface StoredEnvironment extends ApplicationDeletionEnvironment {
 
 interface StoredPlan {
   environments: StoredEnvironment[];
+  /**
+   * The projects the account that asked for the deletion could not see then. Environments of the
+   * Application in these projects are not part of the run: it neither deletes them nor counts them
+   * as "something new". Kept for the worker only, never part of an answer (`toRun` leaves it out).
+   */
+  outOfScopeCloudTargetIds?: string[];
 }
 
 interface DeletionRow {
@@ -164,7 +171,18 @@ function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-async function loadScope(db: Pool | PoolClient, organizationId: string, applicationId: string, lock = false): Promise<ScopeEnvironment[]> {
+async function loadScope(
+  db: Pool | PoolClient,
+  organizationId: string,
+  applicationId: string,
+  options: { lock?: boolean; hidden?: readonly string[] } = {},
+): Promise<ScopeEnvironment[]> {
+  const conditions = ['e.organization_id = $1', 'e.application_id = $2'];
+  const values: unknown[] = [organizationId, applicationId];
+  if (options.hidden?.length) {
+    values.push([...options.hidden]);
+    conditions.push(`NOT (e.cloud_target_id = ANY($${values.length}::uuid[]))`);
+  }
   const { rows: environments } = await db.query<Omit<ScopeEnvironment, 'resources'>>(`SELECT
       e.id, e.name, e.protection_tier AS "protectionTier", e.cloud_target_id AS "cloudTargetId",
       ct.project_id AS "projectId", ct.display_name AS "projectName", ct.default_region AS region,
@@ -177,8 +195,8 @@ async function loadScope(db: Pool | PoolClient, organizationId: string, applicat
             ORDER BY t.created_at DESC, t.id LIMIT 1), 'destroyed') <> 'destroyed') AS "hasCloudResources"
     FROM environments e
     JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
-    WHERE e.organization_id = $1 AND e.application_id = $2
-    ORDER BY e.name, e.id ${lock ? 'FOR UPDATE OF e' : ''}`, [organizationId, applicationId]);
+    WHERE ${conditions.join(' AND ')}
+    ORDER BY e.name, e.id ${options.lock ? 'FOR UPDATE OF e' : ''}`, values);
   if (!environments.length) return [];
   const { rows: resources } = await db.query<ScopeResource & { environmentId: string }>(`SELECT
       mr.id, mr.environment_id AS "environmentId", mr.resource_type AS "resourceType", mr.name,
@@ -196,12 +214,26 @@ async function loadScope(db: Pool | PoolClient, organizationId: string, applicat
   }));
 }
 
-async function findApplication(db: Pool | PoolClient, organizationId: string, id: string, lock = false) {
+async function findApplication(db: Pool | PoolClient, organizationId: string, id: string,
+  hidden: readonly string[] = [], lock = false) {
   if (!isUuid(id)) throw new ApplicationNotFound('Application not found.');
-  const { rows: [application] } = await db.query<{ id: string; name: string }>(`SELECT id, name FROM applications
-    WHERE organization_id = $1 AND id = $2 ${lock ? 'FOR UPDATE' : ''}`, [organizationId, id]);
+  const { rows: [application] } = await db.query<{ id: string; name: string }>(
+    `SELECT a.id, a.name FROM applications a
+     WHERE a.organization_id = $1 AND a.id = $2
+       ${hidden.length ? `AND ${visibleApplicationSql('a', '$3')}` : ''}
+     ${lock ? 'FOR UPDATE OF a' : ''}`,
+    hidden.length ? [organizationId, id, [...hidden]] : [organizationId, id],
+  );
   if (!application) throw new ApplicationNotFound('Application not found.');
   return application;
+}
+
+/** True when any Environment in the deletion plan belongs to a project the account cannot reach. */
+function deletionTouchesHidden(row: Pick<DeletionRow, 'plan'>, hidden: readonly string[]): boolean {
+  if (!hidden.length) return false;
+  const planned = Array.isArray(row.plan?.environments) ? row.plan.environments : [];
+  const hiddenSet = new Set(hidden);
+  return planned.some(environment => hiddenSet.has(environment.cloudTargetId));
 }
 
 async function findOpenDeletion(db: Pool | PoolClient, organizationId: string, applicationId: string, lock = false) {
@@ -427,6 +459,16 @@ async function removeEnvironmentRecords(client: PoolClient, organizationId: stri
   await client.query(`DELETE FROM environments WHERE organization_id = $1 AND id = ANY($2::uuid[])`, [organizationId, environmentIds]);
 }
 
+/** Removes the Application record only when no Environment remains in it. */
+async function removeApplicationIfEmpty(client: PoolClient, organizationId: string, applicationId: string) {
+  await client.query(
+    `DELETE FROM applications a
+     WHERE a.organization_id = $1 AND a.id = $2
+       AND NOT EXISTS (SELECT 1 FROM environments e WHERE e.organization_id = a.organization_id AND e.application_id = a.id)`,
+    [organizationId, applicationId],
+  );
+}
+
 function itemOutcomes(environment: Pick<ApplicationDeletionEnvironment, 'items'>) {
   return environment.items.map(item => ({
     kind: item.kind, name: item.name, outcome: item.state,
@@ -437,10 +479,16 @@ function itemOutcomes(environment: Pick<ApplicationDeletionEnvironment, 'items'>
 export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | ActorContext,
   dependencies: ApplicationDeletionDependencies = {}) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
+  const hidden = hiddenTargetsOf(scope);
   const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
   /** Requests (a signed-in actor) answer `waiting_for_change`; internal callers wait as before. */
   const requestQueue = (applicationId: string): ChangeQueueScope | undefined =>
-    typeof scope === 'string' ? undefined : { organizationId, applicationId };
+    typeof scope === 'string' ? undefined : { organizationId, applicationId, hiddenCloudTargetIds: hidden };
+
+  async function findVisibleOpenDeletion(db: Pool | PoolClient, applicationId: string, lock = false) {
+    const open = await findOpenDeletion(db, organizationId, applicationId, lock);
+    return open && !deletionTouchesHidden(open, hidden) ? open : null;
+  }
 
   async function probeBucket(target: { projectId: string; bucketName: string }) {
     if (!dependencies.bucketObjects) return null;
@@ -487,7 +535,7 @@ export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | A
     const databases = environments.flatMap(environment => environment.resources
       .filter(resource => resource.resourceType === 'database' && !resource.adopted)
       .map(resource => ({ name: resource.name, environmentName: environment.name })));
-    const open = await findOpenDeletion(db, organizationId, application.id);
+    const open = await findVisibleOpenDeletion(db, application.id);
     return {
       application: { id: application.id, name: application.name },
       digest: scopeDigest(application, environments, buckets),
@@ -511,8 +559,8 @@ export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | A
   return {
     /** `GET /api/applications/{id}/deletion`: exactly what a delete would remove. Read-only. */
     async preview(applicationId: string): Promise<ApplicationDeletionPreview> {
-      const application = await findApplication(pool, organizationId, applicationId);
-      const environments = await loadScope(pool, organizationId, applicationId);
+      const application = await findApplication(pool, organizationId, applicationId, hidden);
+      const environments = await loadScope(pool, organizationId, applicationId, { hidden });
       return buildPreview(pool, application, environments, await readBuckets(environments));
     },
 
@@ -521,8 +569,8 @@ export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | A
      * for Retry / Cancel, without looking at Google Cloud. Null when there is none.
      */
     async status(applicationId: string): Promise<{ deletion: ApplicationDeletionRun | null }> {
-      await findApplication(pool, organizationId, applicationId);
-      const open = await findOpenDeletion(pool, organizationId, applicationId);
+      await findApplication(pool, organizationId, applicationId, hidden);
+      const open = await findVisibleOpenDeletion(pool, applicationId);
       return { deletion: open ? toRun(open) : null };
     },
 
@@ -535,20 +583,20 @@ export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | A
     async request(applicationId: string, raw: unknown, confirmOverrides: ReadonlySet<string> = new Set()):
       Promise<{ deleted: true; deletion: null } | { deleted: false; deletion: ApplicationDeletionRun }> {
       const input = parseApplicationDeletionRequest(raw);
-      await findApplication(pool, organizationId, applicationId);
+      await findApplication(pool, organizationId, applicationId, hidden);
       // Buckets are looked at before the transaction: a slow Google answer must not hold row locks.
-      const looked = await readBuckets(await loadScope(pool, organizationId, applicationId));
+      const looked = await readBuckets(await loadScope(pool, organizationId, applicationId, { hidden }));
       await ensureAuditTeardownQueues(boss);
       await ensureApplicationDeletionQueue(boss);
       return transaction(pool, async client => {
-        const application = await findApplication(client, organizationId, applicationId, true);
-        const open = await findOpenDeletion(client, organizationId, applicationId);
+        const application = await findApplication(client, organizationId, applicationId, hidden, true);
+        const open = await findVisibleOpenDeletion(client, applicationId);
         if (open) {
           throw new ApplicationDeletionError('deletion_active', 409, open.status === 'running'
             ? `${application.name} is already being deleted.`
             : `An earlier deletion of ${application.name} did not finish. Retry or cancel it first.`);
         }
-        const environments = await loadScope(client, organizationId, applicationId, true);
+        const environments = await loadScope(client, organizationId, applicationId, { lock: true, hidden });
         if (input.applicationName !== null && input.applicationName !== application.name) {
           throw new ApplicationDeletionError('application_name_required', 400, `Type ${application.name} to confirm deleting this application.`);
         }
@@ -571,7 +619,7 @@ export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | A
 
         if (preview.empty) {
           await removeEnvironmentRecords(client, organizationId, environments.map(environment => environment.id));
-          await client.query(`DELETE FROM applications WHERE organization_id = $1 AND id = $2`, [organizationId, applicationId]);
+          await removeApplicationIfEmpty(client, organizationId, applicationId);
           await appendAudit(client, {
             organizationId, applicationId, actor: actorName, action: 'application_deletion_completed', outcome: 'succeeded',
             details: {
@@ -601,6 +649,7 @@ export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | A
         }
 
         const plan: StoredPlan = {
+          ...(hidden.length ? { outOfScopeCloudTargetIds: [...hidden] } : {}),
           environments: environments.map(environment => ({
             id: environment.id, name: environment.name, protectionTier: environment.protectionTier,
             cloudTargetId: environment.cloudTargetId, projectId: environment.projectId, projectName: environment.projectName,
@@ -647,7 +696,9 @@ export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | A
     async get(deletionId: string): Promise<ApplicationDeletionRun> {
       const { rows: [row] } = isUuid(deletionId) ? await pool.query<DeletionRow>(`SELECT ${deletionColumns}
         FROM application_deletions WHERE organization_id = $1 AND id = $2`, [organizationId, deletionId]) : { rows: [] };
-      if (!row) throw new ApplicationDeletionError('deletion_not_found', 404, 'Application deletion not found.');
+      if (!row || deletionTouchesHidden(row, hidden)) {
+        throw new ApplicationDeletionError('deletion_not_found', 404, 'Application deletion not found.');
+      }
       return toRun(row);
     },
 
@@ -658,14 +709,17 @@ export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | A
     async retry(applicationId: string): Promise<ApplicationDeletionRun> {
       await ensureApplicationDeletionQueue(boss);
       return transaction(pool, async client => {
-        const application = await findApplication(client, organizationId, applicationId, true);
-        const open = await findOpenDeletion(client, organizationId, applicationId, true);
+        const application = await findApplication(client, organizationId, applicationId, hidden, true);
+        const open = await findVisibleOpenDeletion(client, applicationId, true);
         if (!open) throw new ApplicationDeletionError('deletion_not_found', 404, `${application.name} has no deletion to retry.`);
         if (open.status !== 'incomplete') {
           throw new ApplicationDeletionError('deletion_not_retryable', 409, `${application.name} is being deleted right now.`);
         }
         const confirmed = new Map(open.plan.environments.map(environment => [environment.id, new Set(environment.items.map(item => item.id))]));
-        const current = await loadScope(client, organizationId, applicationId, true);
+        // What was confirmed is the reach of the account that asked for the deletion. An account that
+        // reaches more continues that run as it was confirmed: what the run left out is not "new".
+        const outOfScope = [...new Set([...hidden, ...(open.plan.outOfScopeCloudTargetIds ?? [])])];
+        const current = await loadScope(client, organizationId, applicationId, { lock: true, hidden: outOfScope });
         const changed = current.some(environment => {
           const items = confirmed.get(environment.id);
           return !items || itemsOf(environment).some(item => !items.has(item.id));
@@ -697,8 +751,8 @@ export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | A
      */
     async cancel(applicationId: string): Promise<ApplicationDeletionRun> {
       return transaction(pool, async client => {
-        const application = await findApplication(client, organizationId, applicationId, true);
-        const open = await findOpenDeletion(client, organizationId, applicationId, true);
+        const application = await findApplication(client, organizationId, applicationId, hidden, true);
+        const open = await findVisibleOpenDeletion(client, applicationId, true);
         if (!open) throw new ApplicationDeletionError('deletion_not_found', 404, `${application.name} has no deletion to cancel.`);
         const plan = open.plan;
         const stopped = 'Cancelled with the deletion of the application. Nothing was deleted.';
@@ -1004,18 +1058,23 @@ export async function advanceApplicationDeletion(pool: Pool, boss: PgBoss, audit
 
   const failed = plan.environments.filter(environment => environment.state === 'failed');
   if (!failed.length) {
-    // Every Environment with something in Google Cloud is gone: remove what is left of the records.
+    // Every Environment with something in Google Cloud is gone: remove the remaining planned
+    // records, and remove the Application itself only if no Environment is left in it.
     const done = await transaction(pool, async client => {
       const { rowCount: exists } = await client.query(`SELECT 1 FROM applications WHERE organization_id = $1 AND id = $2 FOR UPDATE`,
         [organizationId, run.applicationId]);
-      const current = exists ? await loadScope(client, organizationId, run.applicationId, true) : [];
+      // Environments in projects the account that asked could not see are not this run's: it
+      // leaves them alone. Anything else that is not in the plan was added since it was confirmed.
+      const current = exists
+        ? await loadScope(client, organizationId, run.applicationId, { lock: true, hidden: plan.outOfScopeCloudTargetIds })
+        : [];
       const planned = new Map(plan.environments.map(environment => [environment.id, environment]));
       const added = current.filter(environment => !planned.has(environment.id) || environment.hasCloudResources);
       if (added.length || (current.length && await findEnvironmentBlockingWork(client, organizationId, current.map(environment => environment.id)))) {
         return false;
       }
       await removeEnvironmentRecords(client, organizationId, current.map(environment => environment.id));
-      if (exists) await client.query(`DELETE FROM applications WHERE organization_id = $1 AND id = $2`, [organizationId, run.applicationId]);
+      if (exists) await removeApplicationIfEmpty(client, organizationId, run.applicationId);
       for (const environment of plan.environments) {
         environment.state = 'deleted';
         environment.recordsRemoved = true;

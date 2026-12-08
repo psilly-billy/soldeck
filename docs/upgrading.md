@@ -97,7 +97,7 @@ pnpm install
 pnpm doctor
 ```
 
-`pnpm doctor` checks Node, pnpm, Docker and other requirements against what the new version needs. Before you start the new version for the first time, it reports the database as `schema version 54; this checkout expects 55` with the fix "Restart the worker or web app (pnpm start); they apply migrations at startup". That message is expected.
+`pnpm doctor` checks Node, pnpm, Docker and other requirements against what the new version needs. Before you start the new version for the first time, it reports the database as `schema version 55; this checkout expects 56` with the fix "Restart the worker or web app (pnpm start); they apply migrations at startup". That message is expected.
 
 ## 5. Start
 
@@ -112,13 +112,17 @@ Each step runs in order, inside its own transaction, and is recorded in the data
 Check the schema version with `pnpm doctor`:
 
 ```text
-[ ok ] Database: 127.0.0.1:5439/soldeck, schema version 55 (current)
+[ ok ] Database: 127.0.0.1:5439/soldeck, schema version 56 (current)
 ```
 
-You can also check the web app's health endpoint at `http://127.0.0.1:3000/api/health`:
+You can also check the web app's health endpoint at `http://127.0.0.1:3000/api/health`, in a browser that is linked to your Soldeck, or from a terminal with the access key:
+
+```sh
+curl -H "Cookie: $(pnpm --silent access-link --cookie)" http://127.0.0.1:3000/api/health
+```
 
 ```json
-{ "status": "ready", "schema": { "status": "current", "expectedVersion": 55, "actualVersion": 55 }, ... }
+{ "status": "ready", "schema": { "status": "current", "expectedVersion": 56, "actualVersion": 56 }, ... }
 ```
 
 Older databases upgrade the same way because every migration since the first is still in the code. Upgrades were tested from schema versions 29, 43, 44, 46 and 47.
@@ -144,12 +148,12 @@ upgraded database**.
 
 From this version on, Soldeck checks the database before changing anything and refuses to run on a database from a newer version. The worker stops at startup (which also stops `pnpm start`), and the web app's pages fail. Both print this message in the terminal:
 
-> This database was last used by a newer version of Soldeck (database schema version 55; this version
-> of Soldeck knows versions up to 54). An older Soldeck cannot run on a newer database. Update this
+> This database was last used by a newer version of Soldeck (database schema version 56; this version
+> of Soldeck knows versions up to 55). An older Soldeck cannot run on a newer database. Update this
 > copy of Soldeck (git pull, then pnpm install), or restore the backup you took before upgrading and
 > run the version that made it. See docs/upgrading.md.
 
-`pnpm doctor` reports the same problem as `schema version 55 is newer than this checkout (54)`. Earlier versions of Soldeck do not check this: they start and run on the newer database without warning.
+`pnpm doctor` reports the same problem as `schema version 56 is newer than this checkout (55)`. Earlier versions of Soldeck do not check this: they start and run on the newer database without warning.
 
 To roll back to your previous version:
 

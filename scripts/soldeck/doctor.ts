@@ -4,7 +4,7 @@
 // the original" (database only). Asks y/N first; see docs/multiple-installs.md.
 import { loadRootEnv } from './env.mjs';
 import {
-  checkDatabase, checkDatabasePort, checkDocker, checkInstall, checkGcloud, checkGoogleSignIn, checkNode, checkPnpm,
+  checkAccessKey, checkDatabase, checkDatabasePort, checkDocker, checkInstall, checkGcloud, checkGoogleSignIn, checkNode, checkPnpm,
   checkProjectAccess, checkRunningApp, checkTofu, checkWebPort, fetchHealth, formatResult, formatSummary, inspectDocker,
   inspectGcloud, inspectGoogleSignIn, rootDirFrom, takeOverFromTerminal, usesComposeDatabase, webPort, type CheckResult,
 } from './checks';
@@ -73,7 +73,8 @@ if (database.status !== 'fail') for (const result of await checkInstall(database
 
 heading('Web app and worker');
 const port = webPort(env);
-const health = await fetchHealth(port);
+show(checkAccessKey(env));
+const health = await fetchHealth(port, 3_000, env);
 if (health) {
   for (const result of checkRunningApp(port, health)) show(result);
 } else {

@@ -9,7 +9,7 @@ it('enforces installation ownership and protected source approval in Postgres', 
   try {
     const organizationId = DEFAULT_ORGANIZATION_ID;
     const otherOrganizationId = randomUUID();
-    const admin: ActorContext = { organizationId, actor: 'admin' };
+    const admin: ActorContext = { organizationId, actor: 'admin@example.com', googleEmail: 'admin@example.com' };
     const operator: ActorContext = { ...admin };
     const other: ActorContext = { ...admin, organizationId: otherOrganizationId };
     const installation = { id: '419', accountId: '509', accountLogin: 'octocat', installer: 'octocat' };
@@ -19,6 +19,17 @@ it('enforces installation ownership and protected source approval in Postgres', 
     await githubAppInstallations(harness.pool, operator).bind(installation);
     await expect(githubAppInstallations(harness.pool, other).bind(installation)).rejects.toBeInstanceOf(DeploymentConflict);
     await expect(githubAppInstallations(harness.pool, other).list()).resolves.toEqual([]);
+    // One installation belongs to one GitHub account id: the same id arriving for another GitHub
+    // account is refused, also for another Google account of this organization, and gives no connection.
+    const second: ActorContext = { organizationId, actor: 'second@example.com', googleEmail: 'second@example.com' };
+    await expect(githubAppInstallations(harness.pool, second).bind({ ...installation, accountId: '510', accountLogin: 'impostor' }))
+      .rejects.toBeInstanceOf(DeploymentConflict);
+    await expect(githubAppInstallations(harness.pool, second).list()).resolves.toEqual([]);
+    const { rows: stored } = await harness.pool.query(
+      `SELECT account_id AS "accountId", account_login AS "accountLogin" FROM github_app_installations WHERE id = '419'`);
+    expect(stored).toEqual([{ accountId: '509', accountLogin: 'octocat' }]);
+    expect((await harness.pool.query(`SELECT google_account FROM github_app_connections WHERE installation_id = '419'`)).rows)
+      .toEqual([{ google_account: 'admin@example.com' }]);
     await expect(githubAppInstallations(harness.pool, other).requireInstallation(installation.id)).rejects.toBeInstanceOf(DeploymentNotFound);
 
     const target = await harness.targets.register({ projectId: 'github-app-test', displayName: 'App target', defaultRegion: 'us-central1' });

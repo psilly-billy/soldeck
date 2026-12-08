@@ -149,51 +149,113 @@ export async function expireProjectReach(pool: Pool, account: string): Promise<v
   await pool.query(`UPDATE account_project_reach SET checked_at = 'epoch' WHERE account = $1`, [normalizeAccount(account)]);
 }
 
+const PLAN_UUID_REGEX = `^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`;
+
 /**
- * The Cloud Targets behind ids a request or a queued job names. Each id is looked up in every
- * table whose rows belong to a project; an Application belongs to the projects of its Environments.
- * Ids that name nothing are absent from the answer.
+ * SQL SELECT yielding the `cloud_target_id`s an Application belongs to right now: the projects of
+ * its Environments, or — when it has no Environments — any stored project whose GCP `project_id`
+ * equals the Application's name. Shared by the central guard, Application lists, and Activity so
+ * the rule cannot drift.
  */
-export async function cloudTargetsOfEntities(pool: Pool, organizationId: string, ids: readonly string[]): Promise<Map<string, string[]>> {
-  const found = new Map<string, string[]>();
+export function applicationCloudTargetsSql(orgExpr: string, appIdExpr: string): string {
+  return `SELECT e.cloud_target_id FROM environments e
+      WHERE e.organization_id = ${orgExpr} AND e.application_id = ${appIdExpr}
+    UNION ALL
+    SELECT ct.id AS cloud_target_id FROM applications app_row
+    JOIN cloud_targets ct ON ct.organization_id = app_row.organization_id AND ct.project_id = app_row.name
+    WHERE app_row.organization_id = ${orgExpr} AND app_row.id = ${appIdExpr}
+      AND NOT EXISTS (SELECT 1 FROM environments e
+        WHERE e.organization_id = app_row.organization_id AND e.application_id = app_row.id)`;
+}
+
+/**
+ * SQL predicate that is true when the Application row `appAlias` is visible to an account whose
+ * hidden Cloud Target ids are in `hiddenParam` (a `uuid[]` parameter). An Application is hidden
+ * only when it belongs to at least one project and every project it belongs to is hidden.
+ */
+export function visibleApplicationSql(appAlias: string, hiddenParam: string): string {
+  return `NOT COALESCE((SELECT bool_and(act.cloud_target_id = ANY(${hiddenParam}::uuid[]))
+    FROM (${applicationCloudTargetsSql(`${appAlias}.organization_id`, `${appAlias}.id`)}) act), false)`;
+}
+
+/**
+ * SQL SELECT yielding the `cloud_target_id`s named in an `application_deletions` row's stored plan
+ * (`plan->'environments'`), ignoring malformed or non-UUID entries.
+ */
+export function deletionPlanCloudTargetsSql(deletionAlias: string): string {
+  return `SELECT (env->>'cloudTargetId')::uuid AS cloud_target_id
+    FROM jsonb_array_elements(
+      CASE WHEN jsonb_typeof(${deletionAlias}.plan->'environments') = 'array'
+        THEN ${deletionAlias}.plan->'environments' ELSE '[]'::jsonb END
+    ) env
+    WHERE env->>'cloudTargetId' ~* '${PLAN_UUID_REGEX}'`;
+}
+
+interface EntityTargets {
+  targets: string[];
+  /** True for runs that are all-or-nothing for the reader (hidden if any project in them is hidden). */
+  hideIfAny: boolean;
+}
+
+async function resolveEntityTargets(pool: Pool, organizationId: string, ids: readonly string[]): Promise<Map<string, EntityTargets>> {
+  const found = new Map<string, EntityTargets>();
   if (!ids.length) return found;
-  const { rows } = await pool.query<{ id: string; cloud_target_id: string }>(
+  const { rows } = await pool.query<{ id: string; cloud_target_id: string; hide_if_any: boolean }>(
     `WITH wanted AS (SELECT DISTINCT unnest($2::uuid[]) AS id)
-     SELECT w.id, x.cloud_target_id FROM wanted w JOIN LATERAL (
-       SELECT t.id AS cloud_target_id FROM cloud_targets t WHERE t.id = w.id AND t.organization_id = $1
-       UNION ALL SELECT e.cloud_target_id FROM environments e WHERE e.id = w.id AND e.organization_id = $1
-       UNION ALL SELECT e.cloud_target_id FROM environments e WHERE e.application_id = w.id AND e.organization_id = $1
-       UNION ALL SELECT e.cloud_target_id FROM application_deletions d JOIN environments e ON e.application_id = d.application_id
+     SELECT w.id, x.cloud_target_id, x.hide_if_any FROM wanted w JOIN LATERAL (
+       SELECT t.id AS cloud_target_id, FALSE AS hide_if_any FROM cloud_targets t WHERE t.id = w.id AND t.organization_id = $1
+       UNION ALL SELECT e.cloud_target_id, FALSE FROM environments e WHERE e.id = w.id AND e.organization_id = $1
+       UNION ALL SELECT act.cloud_target_id, FALSE FROM (${applicationCloudTargetsSql('$1', 'w.id')}) act
+       UNION ALL SELECT dp.cloud_target_id, TRUE FROM application_deletions d
+         CROSS JOIN LATERAL (${deletionPlanCloudTargetsSql('d')}) dp
          WHERE d.id = w.id AND d.organization_id = $1
-       UNION ALL SELECT e.cloud_target_id FROM managed_resources m JOIN environments e ON e.id = m.environment_id
+       UNION ALL SELECT e.cloud_target_id, TRUE FROM application_deletions d
+         JOIN environments e ON e.organization_id = d.organization_id AND e.application_id = d.application_id
+         WHERE d.id = w.id AND d.organization_id = $1
+           AND (jsonb_typeof(d.plan->'environments') IS DISTINCT FROM 'array' OR jsonb_array_length(d.plan->'environments') = 0)
+       UNION ALL SELECT e.cloud_target_id, FALSE FROM managed_resources m JOIN environments e ON e.id = m.environment_id
          WHERE m.id = w.id AND m.organization_id = $1
-       UNION ALL SELECT x.cloud_target_id FROM external_resources x WHERE x.id = w.id AND x.organization_id = $1
-       UNION ALL SELECT o.cloud_target_id FROM operations o WHERE o.id = w.id AND o.organization_id = $1
-       UNION ALL SELECT o.cloud_target_id FROM operation_transfer_grants g JOIN operations o ON o.id = g.operation_id
+       UNION ALL SELECT x.cloud_target_id, FALSE FROM external_resources x WHERE x.id = w.id AND x.organization_id = $1
+       UNION ALL SELECT o.cloud_target_id, FALSE FROM operations o WHERE o.id = w.id AND o.organization_id = $1
+       UNION ALL SELECT o.cloud_target_id, FALSE FROM operation_transfer_grants g JOIN operations o ON o.id = g.operation_id
          WHERE g.id = w.id AND g.organization_id = $1
-       UNION ALL SELECT e.cloud_target_id FROM deployments d JOIN environments e ON e.id = d.environment_id
+       UNION ALL SELECT e.cloud_target_id, FALSE FROM deployments d JOIN environments e ON e.id = d.environment_id
          WHERE d.id = w.id AND d.organization_id = $1
-       UNION ALL SELECT e.cloud_target_id FROM structural_changes c JOIN environments e ON e.id = c.environment_id
+       UNION ALL SELECT e.cloud_target_id, FALSE FROM structural_changes c JOIN environments e ON e.id = c.environment_id
          WHERE c.id = w.id AND c.organization_id = $1
-       UNION ALL SELECT e.cloud_target_id FROM environment_teardowns d JOIN environments e ON e.id = d.environment_id
+       UNION ALL SELECT e.cloud_target_id, FALSE FROM environment_teardowns d JOIN environments e ON e.id = d.environment_id
          WHERE d.id = w.id AND d.organization_id = $1
-       UNION ALL SELECT e.cloud_target_id FROM blueprint_launches b JOIN environments e ON e.id = b.environment_id
+       UNION ALL SELECT e.cloud_target_id, FALSE FROM blueprint_launches b JOIN environments e ON e.id = b.environment_id
          WHERE b.id = w.id AND b.organization_id = $1
-       UNION ALL SELECT c.cloud_target_id FROM resource_ownership_changes c WHERE c.id = w.id AND c.organization_id = $1
-       UNION ALL SELECT m.cloud_target_id FROM database_admin_mutations m WHERE m.id = w.id AND m.organization_id = $1
-       UNION ALL SELECT b.cloud_target_id FROM database_backups b WHERE b.id = w.id AND b.organization_id = $1
-       UNION ALL SELECT d.cloud_target_id FROM drift_review_items d WHERE d.id = w.id AND d.organization_id = $1
-       UNION ALL SELECT d.cloud_target_id FROM discovery_runs d WHERE d.discovery_id = w.id AND d.organization_id = $1
-       UNION ALL SELECT a.cloud_target_id FROM cloud_audits a WHERE a.id = w.id AND a.organization_id = $1
-       UNION ALL SELECT i.cloud_target_id FROM iam_mutation_requests i WHERE i.id = w.id AND i.organization_id = $1
+       UNION ALL SELECT c.cloud_target_id, FALSE FROM resource_ownership_changes c WHERE c.id = w.id AND c.organization_id = $1
+       UNION ALL SELECT m.cloud_target_id, FALSE FROM database_admin_mutations m WHERE m.id = w.id AND m.organization_id = $1
+       UNION ALL SELECT b.cloud_target_id, FALSE FROM database_backups b WHERE b.id = w.id AND b.organization_id = $1
+       UNION ALL SELECT d.cloud_target_id, FALSE FROM drift_review_items d WHERE d.id = w.id AND d.organization_id = $1
+       UNION ALL SELECT d.cloud_target_id, FALSE FROM discovery_runs d WHERE d.discovery_id = w.id AND d.organization_id = $1
+       UNION ALL SELECT a.cloud_target_id, FALSE FROM cloud_audits a WHERE a.id = w.id AND a.organization_id = $1
+       UNION ALL SELECT i.cloud_target_id, FALSE FROM iam_mutation_requests i WHERE i.id = w.id AND i.organization_id = $1
      ) x ON true`,
     [organizationId, [...new Set(ids)]],
   );
   for (const row of rows) {
-    const targets = found.get(row.id) ?? [];
-    if (!targets.includes(row.cloud_target_id)) targets.push(row.cloud_target_id);
-    found.set(row.id, targets);
+    const entry = found.get(row.id) ?? { targets: [], hideIfAny: false };
+    if (!entry.targets.includes(row.cloud_target_id)) entry.targets.push(row.cloud_target_id);
+    if (row.hide_if_any) entry.hideIfAny = true;
+    found.set(row.id, entry);
   }
+  return found;
+}
+
+/**
+ * The Cloud Targets behind ids a request or a queued job names. Each id is looked up in every
+ * table whose rows belong to a project; an Application belongs to the projects of its Environments
+ * (or, when empty, any stored project whose project id equals its name), and an Application
+ * deletion belongs to the projects in its stored plan. Ids that name nothing are absent from the answer.
+ */
+export async function cloudTargetsOfEntities(pool: Pool, organizationId: string, ids: readonly string[]): Promise<Map<string, string[]>> {
+  const resolved = await resolveEntityTargets(pool, organizationId, ids);
+  const found = new Map<string, string[]>();
+  for (const [id, entry] of resolved) found.set(id, entry.targets);
   return found;
 }
 
@@ -207,13 +269,50 @@ export const PROJECT_SCOPED_ID_TABLES = [
   'discovery_snapshots', 'discovery_comparisons',
 ] as const;
 
+/** A UUID in its usual spelling, anywhere in a text. */
 const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+/**
+ * A UUID in every other spelling PostgreSQL reads as the same id: with the hyphens left out, or
+ * with a hyphen after any group of four digits (upper case and braces are covered by both
+ * patterns). Only as a whole run of digits, so a longer hexadecimal value, such as a commit SHA,
+ * is not cut into ids.
+ */
+const LOOSE_UUID_PATTERN = /(?<![0-9a-f])[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}(?![0-9a-f])/gi;
 
-/** Every UUID inside the strings of a value (a parsed request body, a job's data), at any depth. */
+/** The usual spelling of a UUID written in any spelling PostgreSQL accepts. */
+export function canonicalUuid(text: string): string {
+  const digits = text.replace(/[^0-9a-f]/gi, '').toLowerCase();
+  return `${digits.slice(0, 8)}-${digits.slice(8, 12)}-${digits.slice(12, 16)}-${digits.slice(16, 20)}-${digits.slice(20, 32)}`;
+}
+
+/** How deep a value is walked container by container. What lies deeper is read as one text. */
+const WALK_DEPTH = 8;
+
+/**
+ * Everything below the walked depth as one text in which every string, key and value, stands as
+ * it was meant (JSON written out again holds no escaped letters or digits). Empty when the value
+ * cannot be written as JSON.
+ */
+function deepText(value: object): string {
+  try {
+    return JSON.stringify(value) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Every UUID inside the strings of a value (a parsed request body, a job's data), keys and values,
+ * at any depth, in its usual spelling. An id written another way names the same row in the
+ * database, so it is found here too.
+ */
 export function collectUuids(value: unknown, into = new Set<string>(), depth = 0): Set<string> {
   if (typeof value === 'string') {
-    for (const match of value.match(UUID_PATTERN) ?? []) into.add(match.toLowerCase());
-  } else if (value && typeof value === 'object' && depth < 8) {
+    for (const pattern of [UUID_PATTERN, LOOSE_UUID_PATTERN]) {
+      for (const match of value.match(pattern) ?? []) into.add(canonicalUuid(match));
+    }
+  } else if (value && typeof value === 'object') {
+    if (depth >= WALK_DEPTH) return collectUuids(deepText(value), into, depth);
     for (const [key, entry] of Object.entries(value)) {
       collectUuids(key, into, depth + 1);
       collectUuids(entry, into, depth + 1);
@@ -222,25 +321,36 @@ export function collectUuids(value: unknown, into = new Set<string>(), depth = 0
   return into;
 }
 
-/** Every string inside a value, at any depth (to find a hidden project's id in a request). */
+/** Every string inside a value, keys and values, at any depth (to find a hidden project's id in a request). */
 export function collectStrings(value: unknown, into = new Set<string>(), depth = 0): Set<string> {
   if (typeof value === 'string') into.add(value);
-  else if (value && typeof value === 'object' && depth < 8) {
-    for (const entry of Object.values(value)) collectStrings(entry, into, depth + 1);
+  else if (value && typeof value === 'object') {
+    if (depth >= WALK_DEPTH) {
+      into.add(deepText(value));
+      return into;
+    }
+    for (const [key, entry] of Object.entries(value)) {
+      if (!Array.isArray(value)) into.add(key);
+      collectStrings(entry, into, depth + 1);
+    }
   }
   return into;
 }
 
 /**
- * The ids among `ids` that name something only in hidden projects: every project the thing
- * belongs to is one of `hiddenCloudTargetIds`. An Application with an Environment in a reachable
- * project is not hidden (its hidden Environments are).
+ * The ids among `ids` that are hidden from an account that cannot reach `hiddenCloudTargetIds`.
+ * An Application with an Environment in a reachable project stays visible (its hidden Environments
+ * do not); an Application deletion run is all or nothing and is hidden if any Environment in its
+ * plan is in a hidden project.
  */
 export async function hiddenEntityIds(
   pool: Pool, organizationId: string, ids: readonly string[], hiddenCloudTargetIds: readonly string[],
 ): Promise<string[]> {
   if (!ids.length || !hiddenCloudTargetIds.length) return [];
   const hidden = new Set(hiddenCloudTargetIds);
-  const targets = await cloudTargetsOfEntities(pool, organizationId, ids);
-  return [...targets].filter(([, of]) => of.length > 0 && of.every(target => hidden.has(target))).map(([id]) => id);
+  const resolved = await resolveEntityTargets(pool, organizationId, ids);
+  return [...resolved]
+    .filter(([, entry]) => entry.targets.length > 0
+      && (entry.hideIfAny ? entry.targets.some(target => hidden.has(target)) : entry.targets.every(target => hidden.has(target))))
+    .map(([id]) => id);
 }

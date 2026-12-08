@@ -8,6 +8,7 @@ import {
 } from '../../core/src/billing';
 import { isUuid } from '../../core/src';
 import { isLockNotAvailable, queuedBehindChanges, waitBrieflyForLocks } from './change-queue';
+import { hiddenTargetsOf } from './project-reach';
 
 const TIER_ONE_TTL_MS = 15 * 60_000;
 const COOLDOWN_MS = 5 * 60_000;
@@ -250,6 +251,7 @@ export function billing(pool: Pool, actor: ActorContext, port: BillingPort, opti
   }
 
   async function resolveEnableTargets(view: CloudTargetBilling): Promise<CloudTargetBilling> {
+    const hidden = hiddenTargetsOf(actor);
     const sections = [view.connection, view.budgets, view.costs];
     const projects = [...new Set(sections.flatMap(section => {
       const projectId = section.error?.guidance?.enableApi?.projectId;
@@ -258,8 +260,9 @@ export function billing(pool: Pool, actor: ActorContext, port: BillingPort, opti
     if (!projects.length) return view;
     const { rows } = await pool.query<{ id: string; projectId: string }>(
       `SELECT id, project_id AS "projectId" FROM cloud_targets
-       WHERE organization_id = $1 AND project_id = ANY($2::text[]) AND disconnected_at IS NULL`,
-      [actor.organizationId, projects],
+       WHERE organization_id = $1 AND project_id = ANY($2::text[]) AND disconnected_at IS NULL
+         AND NOT (id = ANY($3::uuid[]))`,
+      [actor.organizationId, projects, hidden],
     );
     const connected = new Map(rows.map(row => [row.projectId, row.id]));
     function resolve<T>(section: BillingSection<T>): BillingSection<T> {
@@ -275,7 +278,7 @@ export function billing(pool: Pool, actor: ActorContext, port: BillingPort, opti
 
   /** A change of billing settings that meets a running change in the project answers `waiting_for_change`. */
   const queued = <T>(id: string, run: () => Promise<T>) =>
-    queuedBehindChanges(pool, { organizationId: actor.organizationId, cloudTargetId: id }, run);
+    queuedBehindChanges(pool, { organizationId: actor.organizationId, cloudTargetId: id, hiddenCloudTargetIds: hiddenTargetsOf(actor) }, run);
 
   return {
     get: async (id: string) => resolveEnableTargets(await observe(id, false)),

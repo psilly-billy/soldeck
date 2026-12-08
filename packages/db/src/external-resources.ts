@@ -301,7 +301,7 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
       await ensureDiscoveryQueue(boss);
       // Asked for by a request (a signed-in actor): never blocks silently behind a running change.
       const start = <T>(run: (client: PoolClient) => Promise<T>) => typeof scope === 'string'
-        ? discoveryTransaction(pool, run) : requestedDiscoveryTransaction(pool, { organizationId, cloudTargetId }, run);
+        ? discoveryTransaction(pool, run) : requestedDiscoveryTransaction(pool, { organizationId, cloudTargetId, hiddenCloudTargetIds: hidden }, run);
       return start(async client => {
         const { rows: [target] } = await client.query<CloudTargetRow>(
           `SELECT ${cloudTargetColumns} FROM cloud_targets
@@ -358,7 +358,7 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
       const architecture = await readProjectArchitecture(pool, organizationId, cloudTargetId);
       if (!architecture) return architecture;
       // Mark Soldeck's own buckets and Cloud Run services at read time; the snapshot itself is not changed.
-      const config = await systemResourceConfig(pool);
+      const config = await systemResourceConfig(pool, { hiddenCloudTargetIds: hidden });
       return {
         ...architecture,
         nodes: architecture.nodes.map(node => {
@@ -388,7 +388,7 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
          ORDER BY er.resource_type, er.native_name, er.id`,
         [organizationId, cloudTargetId],
       );
-      const config = await systemResourceConfig(pool);
+      const config = await systemResourceConfig(pool, { hiddenCloudTargetIds: hidden });
       return rows.map(row => toExternalResource(row, config));
     },
 
@@ -401,7 +401,7 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
          ORDER BY ct.display_name, er.resource_type, er.native_name, er.id`,
         [organizationId, hidden],
       );
-      const config = await systemResourceConfig(pool);
+      const config = await systemResourceConfig(pool, { hiddenCloudTargetIds: hidden });
       return rows.map(row => toExternalResource(row, config));
     },
 
@@ -434,7 +434,7 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
       if (!row) {
         throw new ExternalResourceNotFound('External Resource not found.');
       }
-      return toExternalResource(row, await systemResourceConfig(pool));
+      return toExternalResource(row, await systemResourceConfig(pool, { hiddenCloudTargetIds: hidden }));
     },
 
     async observe(
@@ -452,7 +452,7 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
       if (!row) {
         throw new ExternalResourceNotFound('External Resource not found.');
       }
-      const resource = toExternalResource(row, await systemResourceConfig(pool));
+      const resource = toExternalResource(row, await systemResourceConfig(pool, { hiddenCloudTargetIds: hidden }));
 
       const { rows: [target] } = await pool.query<CloudTargetRow>(
         `SELECT ${cloudTargetColumns} FROM cloud_targets

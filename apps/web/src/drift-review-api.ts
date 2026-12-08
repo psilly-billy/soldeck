@@ -4,7 +4,8 @@ import type { ActorContext } from '../../../packages/core/src/actor';
 import type {
   DriftReviewStatus, DriftReviewTransitionRequest, UpdateDiscoveryScheduleRequest,
 } from '../../../packages/core/src/drift-review';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
 import { getDriftReviewRuntime } from './runtime';
 
 export type DriftReviewService = ReturnType<typeof driftReview>;
@@ -13,24 +14,25 @@ export const getDriftReviewService: GetDriftReview = getDriftReviewRuntime;
 
 class InvalidDriftReviewRequest extends Error {}
 
-async function respond(request: Request, id: string,
+const answer = (
+  request: Request,
+  id: string,
   run: (actor: ActorContext) => Promise<unknown>,
-) {
-  try {
-    const actor = await authorizeRequest(request);
-    if (!isUuid(id)) return jsonNoStore({ error: 'Resource not found.' }, { status: 404 });
-    return jsonNoStore(await run(actor));
-  } catch (error) {
-    const auth = authErrorResponse(error);
-    if (auth) return auth;
+) => respond(async () => {
+  const actor = await authorizeRequest(request);
+  if (!isUuid(id)) return jsonNoStore({ error: 'Resource not found.' }, { status: 404 });
+  return run(actor);
+}, {
+  failure: 'Outside-change review request failed. Try again.',
+  errors: error => {
     if (error instanceof CloudTargetNotFound || error instanceof DriftReviewItemNotFound) {
       return jsonNoStore({ error: error.message }, { status: 404 });
     }
     if (error instanceof DriftReviewConflict) return jsonNoStore({ error: error.message }, { status: 409 });
     if (error instanceof InvalidDriftReviewRequest) return jsonNoStore({ error: error.message }, { status: 400 });
-    return jsonNoStore({ error: 'Outside-change review request failed. Try again.' }, { status: 500 });
-  }
-}
+    return null;
+  },
+});
 
 async function objectBody(request: Request): Promise<Record<string, unknown>> {
   const value: unknown = await request.json().catch(() => null);
@@ -41,11 +43,11 @@ async function objectBody(request: Request): Promise<Record<string, unknown>> {
 }
 
 export function getDiscoverySchedule(id: string, request: Request, get: GetDriftReview) {
-  return respond(request, id, async actor => (await get(actor)).readSchedule(id));
+  return answer(request, id, async actor => (await get(actor)).readSchedule(id));
 }
 
 export function updateDiscoverySchedule(id: string, request: Request, get: GetDriftReview) {
-  return respond(request, id, async actor => {
+  return answer(request, id, async actor => {
     const body = await objectBody(request);
     const { enabled, intervalMinutes } = body;
     if (!Object.keys(body).length || Object.keys(body).some(key => key !== 'enabled' && key !== 'intervalMinutes')
@@ -75,7 +77,7 @@ function parseCursor(cursor: string): NonNullable<DriftReviewListOptions['cursor
 }
 
 export function listDriftReviewItems(id: string, request: Request, get: GetDriftReview) {
-  return respond(request, id, async actor => {
+  return answer(request, id, async actor => {
     const query = new URL(request.url).searchParams;
     const status = query.get('status');
     if (status !== null && status !== 'open' && status !== 'acknowledged' && status !== 'investigating' && status !== 'resolved') {
@@ -95,7 +97,7 @@ export function listDriftReviewItems(id: string, request: Request, get: GetDrift
 export function transitionDriftReviewItem(id: string, request: Request, get: GetDriftReview,
   status: Exclude<DriftReviewStatus, 'open'>,
 ) {
-  return respond(request, id, async actor => {
+  return answer(request, id, async actor => {
     const { expectedVersion, note } = await objectBody(request);
     if (typeof expectedVersion !== 'number' || !Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
       throw new InvalidDriftReviewRequest('expectedVersion must be a positive integer.');

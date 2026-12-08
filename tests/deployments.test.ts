@@ -2,12 +2,12 @@ import { candidateHealthTag } from '../packages/core/src/candidate-health';
 import { createHmac, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
-  handleGitHubWebhook, listDeployments, postDeployment, rollbackDeployment, viewDeployment,
+  listDeployments, postDeployment, rollbackDeployment, viewDeployment,
 } from '../apps/web/src/deployments-api';
 import { GcpDeploymentExecutionAdapter } from '../apps/worker/src/gcp-ops-adapter';
 import type { ActorContext } from '../packages/core/src/actor';
 import {
-  JobRolloutPending, BuildPending, DeploymentConflict, FakeDeploymentExecutionAdapter, type BuildHooks, FakeGitProviderAdapter, GitHubProviderAdapter, type Deployment, type DeploymentExecution, type DeploymentLog,
+  JobRolloutPending, BuildPending, DeploymentConflict, FakeDeploymentExecutionAdapter, type BuildHooks, FakeGitProviderAdapter, GitHubProviderAdapter, WebhookVerificationError, type Deployment, type DeploymentExecution, type DeploymentLog,
 } from '../packages/core/src/deployments';
 import type { ObservedServiceTrafficAllocation } from '../packages/core/src/external-resources';
 import { FakeDay2OperationsAdapter, type OperationRecord } from '../packages/core/src/operations';
@@ -100,6 +100,12 @@ describe('Git-connected Deployments', () => {
 
   const get = async () => deployments(harness.pool, harness.boss, DEFAULT_ORGANIZATION_ID);
   const other = async () => deployments(harness.pool, harness.boss, otherOrg);
+  // Choosing a GitHub App source needs a signed-in Google account with its own connection to the installation.
+  const appAccount = 'operator@example.com';
+  const withConnection = (scope: string) => deployments(harness.pool, harness.boss, { organizationId: scope, actor: appAccount, googleEmail: appAccount });
+  const connect = (scope: string, installationId: string) => harness.pool.query(
+    `INSERT INTO github_app_connections (organization_id, installation_id, google_account, github_installer) VALUES ($1, $2, $3, 'installer')`,
+    [scope, installationId, appAccount]);
   const adapter = new FakeDay2OperationsAdapter();
   const getOperations = async (actor: ActorContext) => day2Operations(harness.pool, harness.boss, actor);
 
@@ -185,15 +191,15 @@ describe('Git-connected Deployments', () => {
     });
 
     const delivery = randomUUID();
-    expect((await handleGitHubWebhook(webhook(pushCommit, delivery, 'wrong-secret'), get, git)).status).toBe(401);
-    expect(await (await handleGitHubWebhook(webhook(pushCommit, delivery, webhookSecret, 'refs/heads/other'), get, git)).json())
-      .toEqual({ deployments: [] });
-    const verified = await handleGitHubWebhook(webhook(pushCommit, delivery), get, git);
-    expect(verified.status).toBe(202);
-    const { deployments: [push] } = await verified.json();
+    // A push reaches the store the way the worker's receiver hands it over: headers and the raw body.
+    const deliverPush = async (request: Request) =>
+      (await get()).handleGitWebhook(request.headers, new Uint8Array(await request.arrayBuffer()), git);
+    await expect(deliverPush(webhook(pushCommit, delivery, 'wrong-secret'))).rejects.toBeInstanceOf(WebhookVerificationError);
+    expect(await deliverPush(webhook(pushCommit, delivery, webhookSecret, 'refs/heads/other'))).toEqual([]);
+    const [push] = await deliverPush(webhook(pushCommit, delivery));
     expect(push).toMatchObject({ id: expect.any(String), managedResourceId: resourceId, actor: 'github:engineer', commitSha: pushCommit,
       startedBy: { kind: 'github_push', login: 'engineer', repository: 'example/checkout', branch: 'release/main' } });
-    expect(await (await handleGitHubWebhook(webhook(pushCommit, randomUUID()), get, git)).json()).toEqual({ deployments: [] });
+    expect(await deliverPush(webhook(pushCommit, randomUUID()))).toEqual([]);
     const pushed = await waitFor(push.id, 'succeeded');
     // A verified push into a Protected environment also deploys without traffic.
     expect(push).toMatchObject({ mode: 'candidate' });
@@ -1234,12 +1240,14 @@ describe('Git-connected Deployments', () => {
     await harness.pool.query(`INSERT INTO github_app_installations (id, organization_id, account_id, account_login, connected_by, github_installer)
       VALUES ('101', $1, '1001', 'first', 'operator', 'installer'), ('102', $2, '1002', 'second', 'operator', 'installer')`,
     [organizationId, otherOrg]);
+    await connect(organizationId, '101');
+    await connect(otherOrg, '102');
     const setup = async () => {};
-    await (await get()).configureGitSource(first.resourceId, { ...source, automaticDeploy: false, webhookMode: 'candidate', pushDetection: 'webhook',
+    await withConnection(organizationId).configureGitSource(first.resourceId, { ...source, automaticDeploy: false, webhookMode: 'candidate', pushDetection: 'webhook',
       githubInstallationId: '101', githubRepositoryId: '201' }, first.environmentId, undefined, setup);
-    await (await get()).configureGitSource(second.resourceId, { ...source, githubInstallationId: '101', githubRepositoryId: '202' },
+    await withConnection(organizationId).configureGitSource(second.resourceId, { ...source, githubInstallationId: '101', githubRepositoryId: '202' },
       second.environmentId, undefined, setup);
-    await (await other()).configureGitSource(outsider.resourceId, { ...source, githubInstallationId: '102', githubRepositoryId: '201' },
+    await withConnection(otherOrg).configureGitSource(outsider.resourceId, { ...source, githubInstallationId: '102', githubRepositoryId: '201' },
       outsider.environmentId, undefined, setup);
     await (await get()).configureGitSource(legacy.resourceId, source, legacy.environmentId);
 
@@ -1275,11 +1283,13 @@ describe('Git-connected Deployments', () => {
     const env = await fixture(organizationId, 'revoked-app', 'standard');
     await harness.pool.query(`INSERT INTO github_app_installations (id, organization_id, account_id, account_login, connected_by, github_installer)
       VALUES ('303', $1, '3003', 'owner', 'operator', 'installer')`, [organizationId]);
+    await connect(organizationId, '303');
     const config = { ...source, githubInstallationId: '303', githubRepositoryId: '404', preDeployMigrationJobId: env.jobId };
+    // The account that connected GitHub saves the source and names the commit; everything after it runs for no account.
     const store = await get();
-    await store.configureGitSource(env.resourceId, config, env.environmentId, undefined, async () => {});
+    await withConnection(organizationId).configureGitSource(env.resourceId, config, env.environmentId, undefined, async () => {});
     buildGate = new Promise<void>(resolve => { releaseBuild = resolve; });
-    const queued = await store.triggerDeployment(env.resourceId, { commitSha: commit }, undefined, env.environmentId);
+    const queued = await withConnection(organizationId).triggerDeployment(env.resourceId, { commitSha: commit }, undefined, env.environmentId);
     try {
       await expect.poll(async () => (await store.getDeployment(queued.id)).buildLogs, { timeout: 8000 }).toContain(`Built ${commit}`);
       execution.revokedGitEnvironments.add(env.environmentId);

@@ -1,8 +1,8 @@
-import { cache } from 'react';
 import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
 import { EnvironmentConflict, EnvironmentNotFound, type ActorContext, type Environment } from '@soldeck/core';
 import { AuthGate } from '@/components/auth-gate';
+import { cacheForActor } from '@/lib/cached-actor';
 import { formatProjectTitle, PLAIN_TITLE_METADATA } from '@/lib/page-titles';
 import { readServerSensitivePreferences } from '@/lib/sensitive-server';
 import {
@@ -18,17 +18,7 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-const findTargetCached = cache(async (
-  organizationId: string,
-  actorName: string,
-  googleEmail: string,
-  id: string,
-) => {
-  const actor: ActorContext = {
-    organizationId,
-    actor: actorName,
-    ...(googleEmail ? { googleEmail } : {}),
-  };
+const findTargetCached = cacheForActor(async (actor: ActorContext, id: string) => {
   const targetsService = await getCloudTargets(actor);
   return (await targetsService.list()).find(t => t.id === id) ?? null;
 });
@@ -37,12 +27,7 @@ async function resolveProjectTarget(actor: ActorContext, id: string): Promise<{
   cloudTarget: WorkspaceCloudTarget;
   fallbackEnvironment: Environment | null;
 } | null> {
-  const connected = await findTargetCached(
-    actor.organizationId,
-    actor.actor,
-    actor.googleEmail ?? '',
-    id,
-  );
+  const connected = await findTargetCached(actor, id);
   if (connected) {
     return { cloudTarget: { ...connected, disconnectedAt: null }, fallbackEnvironment: null };
   }
@@ -120,12 +105,7 @@ export default async function ProjectWorkspacePage({ params, searchParams }: {
   }
 
   const [{ id }, query] = await Promise.all([params, searchParams]);
-  const connected = await findTargetCached(
-    auth.actor.organizationId,
-    auth.actor.actor,
-    auth.actor.googleEmail ?? '',
-    id,
-  );
+  const connected = await findTargetCached(auth.actor, id);
 
   const projectLoc = parseProjectLocation(query);
   const aliasRedirect = connected ? canonicalProjectAliasRedirect(connected.id, query) : null;

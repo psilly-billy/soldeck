@@ -70,10 +70,13 @@ pnpm start
 This starts the web app and the worker in one terminal. Wait for this line:
 
 ```text
-Soldeck is ready: open http://127.0.0.1:3000
+Soldeck is ready: open http://127.0.0.1:3000/api/access?link=…
+That link works once, for 10 minutes: it links your browser to this Soldeck. After that, http://127.0.0.1:3000 is enough.
 ```
 
-Open http://127.0.0.1:3000 in a browser on the same computer. The worker creates the database tables when it starts. Press Ctrl-C to stop both processes. To use another port, see [Settings](settings.md).
+Open the link in a browser on the same computer. It links that browser to your Soldeck, so that other users and programs on the computer cannot use it as you, and takes you to the start page. You do this once per browser; from then on http://127.0.0.1:3000 is enough. If you see "This browser is not linked to Soldeck yet", run `pnpm access-link` for a new link (see [Link your browser once](signing-in.md#link-your-browser-once)).
+
+The worker creates the database tables when it starts. Press Ctrl-C to stop both processes. To use another port, see [Settings](settings.md).
 
 ## Sign in
 

@@ -62,7 +62,9 @@ const RESOURCE_DETAIL_SEGMENTS: Record<string, string> = {
   secret: 'secrets',
 };
 
-export function driftReview(pool: Pool, { organizationId, actor }: ActorContext) {
+export function driftReview(pool: Pool, { organizationId, actor, hiddenCloudTargetIds }: ActorContext) {
+  /** Keeps a running change the account cannot see out of the `waiting_for_change` answer. */
+  const hidden = hiddenCloudTargetIds ?? [];
   async function linksForRows(db: Pool | PoolClient, cloudTargetId: string, rows: ItemRow[]): Promise<DriftReviewItem[]> {
     if (!rows.length) return [];
     const managed = await readManagedDriftIdentities(db, organizationId, cloudTargetId);
@@ -127,7 +129,7 @@ export function driftReview(pool: Pool, { organizationId, actor }: ActorContext)
     },
 
     async updateSchedule(cloudTargetId: string, input: UpdateDiscoveryScheduleRequest): Promise<DiscoverySchedule> {
-      return requestedDiscoveryTransaction(pool, { organizationId, cloudTargetId }, async client => {
+      return requestedDiscoveryTransaction(pool, { organizationId, cloudTargetId, hiddenCloudTargetIds: hidden }, async client => {
         const keys = [organizationId, cloudTargetId];
         const { rows: [target] } = await client.query<{ disconnected_at: Date | null }>(`
           SELECT disconnected_at FROM cloud_targets WHERE (organization_id, id) = ($1, $2) FOR UPDATE`, keys);
@@ -187,7 +189,7 @@ export function driftReview(pool: Pool, { organizationId, actor }: ActorContext)
       // Only to name the project when the request has to wait for a running change.
       const { rows: [owner] } = await pool.query<{ cloudTargetId: string }>(`SELECT cloud_target_id AS "cloudTargetId"
         FROM drift_review_items WHERE (organization_id, id) = ($1, $2)`, [organizationId, id]).catch(() => ({ rows: [] }));
-      return requestedDiscoveryTransaction(pool, { organizationId, cloudTargetId: owner?.cloudTargetId }, async client => {
+      return requestedDiscoveryTransaction(pool, { organizationId, cloudTargetId: owner?.cloudTargetId, hiddenCloudTargetIds: hidden }, async client => {
         const keys = [organizationId, id];
         const { rows: [target] } = await client.query<{ disconnected_at: Date | null }>(`
           SELECT t.disconnected_at FROM cloud_targets t JOIN drift_review_items i

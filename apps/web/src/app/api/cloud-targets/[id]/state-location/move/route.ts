@@ -1,3 +1,4 @@
+import { apiRoute } from '../../../../../../api-route';
 import { stateLocationRoute } from '../../../../../../state-location-api';
 
-export const POST = stateLocationRoute().move;
+export const POST = apiRoute(stateLocationRoute().move);

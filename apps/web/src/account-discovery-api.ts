@@ -20,7 +20,8 @@ import {
 import { isProjectAccessFresh, listProjectAccess, upsertProjectAccess } from '../../../packages/db/src/account-access';
 import { checkProjects } from '../../worker/src/gcp-account-access';
 import { isSignInRequiredError } from '../../worker/src/gcp-user-credentials';
-import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
 import { getAccountAccessPort } from './google-session';
 import { refreshProjectReach } from './project-scope';
 
@@ -141,6 +142,22 @@ function recentlyCreated(key: string, now: number): GcpAccountProject[] {
   return (memory().created?.get(key) ?? []).filter(entry => now - entry.at < CREATED_PROJECT_TTL_MS).map(entry => entry.project);
 }
 
+/** GCP project ids of stored targets this account cannot reach (only when no visible row shares the project id). */
+async function hiddenProjectIdsOf(pool: Pool, actor: ActorContext): Promise<Set<string>> {
+  const hidden = actor.hiddenCloudTargetIds;
+  if (!hidden?.length) return new Set();
+  const { rows } = await pool.query<{ projectId: string }>(
+    `SELECT DISTINCT project_id AS "projectId" FROM cloud_targets
+     WHERE organization_id = $1 AND id = ANY($2::uuid[])
+       AND project_id NOT IN (
+         SELECT project_id FROM cloud_targets
+         WHERE organization_id = $1 AND NOT (id = ANY($2::uuid[]))
+       )`,
+    [actor.organizationId, [...hidden]],
+  );
+  return new Set(rows.map(row => row.projectId));
+}
+
 /** The account's organisations, folders and projects, from the same short-lived cache as discovery. */
 export async function readAccountHierarchy(
   deps: Pick<AccountDiscoveryDependencies, 'accounts' | 'now'>, account: string, options: { refresh?: boolean } = {},
@@ -179,10 +196,11 @@ export async function readAccountDiscovery(
 ): Promise<AccountDiscovery> {
   const account = actor.googleEmail ?? actor.actor;
   const key = accountKey(account);
-  const [{ hierarchy, at }, cachedAccess, targets] = await Promise.all([
+  const [{ hierarchy, at }, cachedAccess, targets, hiddenProjects] = await Promise.all([
     loadHierarchy(deps, account, options.refresh === true),
     listProjectAccess(deps.pool, account),
     deps.listTargets(actor),
+    hiddenProjectIdsOf(deps.pool, actor),
   ]);
   const managedByProject = new Map(targets.map(target => [target.projectId, target]));
   const accessByProject = new Map(cachedAccess.map(access => [access.projectId, access]));
@@ -199,18 +217,18 @@ export async function readAccountDiscovery(
     };
   };
   for (const project of hierarchy.projects) {
-    if (listed.has(project.projectId)) continue;
+    if (hiddenProjects.has(project.projectId) || listed.has(project.projectId)) continue;
     listed.add(project.projectId);
     projects.push(describe(project));
   }
   // Created from Soldeck a moment ago and not in Google's search yet.
   for (const project of recentlyCreated(key, deps.now?.() ?? Date.now())) {
-    if (listed.has(project.projectId)) continue;
+    if (hiddenProjects.has(project.projectId) || listed.has(project.projectId)) continue;
     listed.add(project.projectId);
     projects.push(describe(project));
   }
   for (const target of targets) {
-    if (listed.has(target.projectId)) continue;
+    if (hiddenProjects.has(target.projectId) || listed.has(target.projectId)) continue;
     listed.add(target.projectId);
     projects.push(describe({ projectId: target.projectId, projectNumber: null, displayName: target.displayName || target.projectId, parent: null }, true));
   }
@@ -308,30 +326,31 @@ async function withFreshReach<T extends ActorContext>(actor: T, refresh: boolean
   return (reach.hiddenCloudTargetIds.length ? { ...rest, hiddenCloudTargetIds: reach.hiddenCloudTargetIds } : rest) as T;
 }
 
-async function respond(run: () => Promise<Response>) {
-  try {
-    return await run();
-  } catch (error) {
-    const mapped = authErrorResponse(error);
-    if (mapped) return mapped;
+const DISCOVERY_FAILURE = 'Soldeck could not list your Google Cloud projects. Try again in a minute.';
+
+const answer = (run: () => Promise<Response>) => respond(run, {
+  failure: DISCOVERY_FAILURE,
+  // Nearly always Google not answering: 503, logged with a request id like every unforeseen failure.
+  failureStatus: 503,
+  errors: error => {
     if (isSignInRequiredError(error)) {
       return jsonNoStore({ error: (error as Error).message, code: 'sign_in_required' }, { status: 401 });
     }
-    return jsonNoStore({ error: 'Soldeck could not list your Google Cloud projects. Try again in a minute.' }, { status: 503 });
-  }
-}
+    return null;
+  },
+});
 
 export function accountDiscoveryRoutes(load?: () => Promise<AccountDiscoveryDependencies>) {
   const dependencies = () => (load ?? overrideDependencies ?? defaultDependencies)();
   return {
     GET(request: Request) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await withFreshReach(await authorizeRequest(request), wantsRefresh(request));
         return jsonNoStore(await readAccountDiscovery(actor, await dependencies(), { refresh: wantsRefresh(request) }));
       });
     },
     POST(request: Request) {
-      return respond(async () => {
+      return answer(async () => {
         const actor = await withFreshReach(await authorizeRequest(request), wantsRefresh(request));
         return jsonNoStore(await startDiscoveryCheck(actor, await dependencies(), { refresh: wantsRefresh(request) }), { status: 202 });
       });

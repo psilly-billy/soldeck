@@ -1,3 +1,4 @@
+import { apiRoute } from '../../../../../../api-route';
 import { apisRoute } from '../../../../../../apis-api';
 
-export const POST = apisRoute().enable;
+export const POST = apiRoute(apisRoute().enable);

@@ -11,6 +11,7 @@ import {
 } from '../apps/web/src/google-sign-in-api';
 import { POST as startRoute } from '../apps/web/src/app/api/auth/google/start/route';
 import { GET as statusRoute } from '../apps/web/src/app/api/auth/google/status/route';
+import { accessCookie, linkedRequest } from './access-cookie';
 
 class FakeChild extends EventEmitter implements ChildLike {
   readonly pid = 1234;
@@ -46,7 +47,7 @@ function harness(options: { revokeCode?: number } = {}) {
 function post(path: string, body?: unknown, headers: Record<string, string> = {}) {
   return new Request(`${BASE}${path}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...headers },
+    headers: { 'content-type': 'application/json', cookie: accessCookie(), ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
@@ -74,7 +75,7 @@ describe('/api/auth/google: starting the sign-in from the page', () => {
     expect(second.status).toBe(202);
     expect(spawn.mock.calls.filter(([, args]) => args.includes('login'))).toHaveLength(1);
 
-    const status = await statusRoute(new Request(`${BASE}/api/auth/google/status`));
+    const status = await statusRoute(linkedRequest(`${BASE}/api/auth/google/status`));
     expect(status.status).toBe(200);
     expect(status.headers.get('cache-control')).toContain('no-store');
     expect((await status.json()).flow.state).toBe('starting');

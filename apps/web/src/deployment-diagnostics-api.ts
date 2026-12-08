@@ -1,5 +1,6 @@
 import { gcpConsoleUrl, isUuid, soldeckArtifactRepository, type ExternalResourceLogEntry } from '@soldeck/core';
 import { fetchCloudLogPage, GcpApiError, GcpCredentialsError, GcpUserTokenProvider } from '../../worker/src/gcp-ops-adapter';
+import { unexpectedErrorResponse } from './api-route';
 import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
 import { getRuntime } from './runtime';
 
@@ -165,6 +166,7 @@ export async function getDeploymentDiagnostics(
     const authResponse = authErrorResponse(error);
     if (authResponse) return authResponse;
     if (request.signal.aborted) return jsonNoStore({ error: 'Deployment diagnostics were cancelled.' }, { status: 499 });
-    return jsonNoStore({ error: 'Could not load Deployment diagnostics.' }, { status: 502 });
+    // Nearly always Google not answering: 502, logged with the request id like every unforeseen failure.
+    return unexpectedErrorResponse(error, 'Could not load Deployment diagnostics.', undefined, 502);
   }
 }

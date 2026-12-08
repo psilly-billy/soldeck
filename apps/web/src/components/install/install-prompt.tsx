@@ -6,6 +6,7 @@ import { DatabaseBackup, X } from 'lucide-react';
 import type { InstallIdentitySummary } from '@soldeck/core';
 import { Button } from '@/components/ui/button';
 import { InlineAlert } from '@/components/workspace/primitives';
+import { fetchWhenFree } from '@/lib/change-queue';
 import {
   candidateEnvironmentCount, InstallTakeOverChoice, installSummary, TakeOverCandidateList, TAKE_OVER_QUESTION,
 } from './install-take-over-choice';
@@ -21,7 +22,7 @@ export function InstallPrompt({ pathname }: { pathname: string }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetch('/api/install', { cache: 'no-store', signal: controller.signal })
+    void fetchWhenFree('/api/install', { cache: 'no-store', signal: controller.signal })
       .then(async response => (response.ok ? installSummary(await response.json()) : null))
       .then(summary => { if (!controller.signal.aborted) setInstall(summary); })
       .catch(() => {});

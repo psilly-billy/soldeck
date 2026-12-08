@@ -18,6 +18,7 @@ import { cloudAuditsAndTeardown } from '../packages/db/src/audit-teardown';
 import { managedExtras } from '../packages/db/src/managed-extras';
 import { managedResources } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
+import { linkedRequest } from './access-cookie';
 
 const id = randomUUID();
 const otherId = randomUUID();
@@ -30,7 +31,7 @@ afterEach(() => {
 });
 
 function request(path: string, method: string, body?: string, contentType = 'application/json') {
-  return new Request('http://localhost' + path, {
+  return linkedRequest('http://localhost' + path, {
     method, body,
     headers: body === undefined ? {} : { 'content-type': contentType },
   });
@@ -209,7 +210,7 @@ test.each([
   [{ 'sec-fetch-site': 'same-site' }, 403],
 ])('refuses a mutation another site sent %j', async (headers, status) => {
   const get = vi.fn(async (): Promise<never> => { throw new Error(secret); });
-  const req = new Request('http://localhost/api/operations', {
+  const req = linkedRequest('http://localhost/api/operations', {
     method: 'POST',
     headers: { ...headers, 'content-type': 'application/json' } as HeadersInit,
     body: JSON.stringify({ operationType: 'db_stop', resourceId: id, ownership: 'managed' }),

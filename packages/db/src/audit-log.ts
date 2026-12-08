@@ -10,6 +10,7 @@ import {
   type AuditLogFilterOptions,
   type AuditLogPage,
 } from '../../core/src/audit-log';
+import { deletionPlanCloudTargetsSql, visibleApplicationSql } from './project-reach';
 
 /** Pages an Activity row can link to, collected for one page of events. */
 export interface AuditLinkTargets {
@@ -54,12 +55,16 @@ interface AuditLogRow {
   occurredAt: Date | string;
 }
 
-const SELECT_AUDIT_ENTRY = `
+/**
+ * `applicationName`: the grouping's current name, SQL over the joined row `a`. An account that
+ * cannot see the grouping any more gets no name, exactly as for a grouping that was deleted.
+ */
+const selectAuditEntry = (applicationName: string) => `
   SELECT
     al.id::text AS id,
     al.organization_id AS "organizationId",
     al.application_id AS "applicationId",
-    a.name AS "applicationName",
+    ${applicationName} AS "applicationName",
     al.environment_id AS "environmentId",
     e.name AS "environmentName",
     al.cloud_target_id AS "cloudTargetId",
@@ -78,6 +83,16 @@ const SELECT_AUDIT_ENTRY = `
   LEFT JOIN cloud_targets ct
     ON ct.organization_id = al.organization_id AND ct.id = al.cloud_target_id
 `;
+
+/**
+ * SQL that is true when `text` names the project id `projectId` as a whole word: not as part of a
+ * longer id such as `<id>-prod`. The same reading as `mentionsProjectId` in the request guard
+ * (letters, digits, `_` and `-` continue a word; case is ignored).
+ */
+export function mentionsProjectIdSql(text: string, projectId: string): string {
+  return `(position(lower(${projectId}) in lower(${text})) > 0 AND lower(${text}) ~ (
+    '(^|[^a-z0-9_-])' || regexp_replace(lower(${projectId}), '([^a-z0-9_-])', '\\\\\\1', 'g') || '($|[^a-z0-9_-])'))`;
+}
 
 function toAuditLogEntry(row: AuditLogRow): AuditLogEntry {
   return {
@@ -101,21 +116,83 @@ function toAuditLogEntry(row: AuditLogRow): AuditLogEntry {
 /**
  * `hiddenCloudTargetIds`: projects the signed-in account cannot reach (project-reach.ts). Their
  * entries are left out everywhere: entries of the project, of its Environments, of a grouping
- * that has Environments only in such projects, and entries whose details name the project's id.
+ * tied only to hidden projects, of deletion runs whose plan touches a hidden project, and entries
+ * whose details name a hidden project's id (as a whole word, as the request guard reads it).
+ *
+ * A grouping is tied only to hidden projects when every Environment it has now is in one. One that
+ * has no Environment (deleted, or empty) is judged by what is known about it: other audit entries,
+ * deletion plans, or its name matching a stored project id. A grouping the account deleted its part
+ * of, which lives on for a project it cannot see, reads like a deleted one: its entries stay up to
+ * the last one that ties it to a project the account reaches (the end of that deletion), later
+ * ones are left out, and none carries its current name.
  */
 export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloudTargetIds: readonly string[] = []) {
   const hidden = [...hiddenCloudTargetIds];
+  const SELECT_AUDIT_ENTRY = selectAuditEntry('a.name');
+  /** `$n` is the hidden Cloud Target ids. */
+  const selectVisibleEntry = (n: number) => hidden.length === 0 ? SELECT_AUDIT_ENTRY
+    : selectAuditEntry(`CASE WHEN ${visibleApplicationSql('a', `$${n}`)} THEN a.name END`);
+  /**
+   * Computes the deletion runs whose plan names a hidden project and the Applications tied only to
+   * hidden projects once per query, rather than once per audit_log row. `visible_until` is the id
+   * of the last entry that ties a grouping to a project the account reaches; NULL when nothing
+   * does. `$n` is the hidden Cloud Target ids (`uuid[]`).
+   */
+  const visibilityCte = (n: number) => hidden.length === 0 ? '' : `WITH
+    hidden_deletions AS MATERIALIZED (
+      SELECT DISTINCT ad.id::text AS deletion_id
+      FROM application_deletions ad
+      CROSS JOIN LATERAL (${deletionPlanCloudTargetsSql('ad')}) dp
+      WHERE ad.organization_id = $1 AND dp.cloud_target_id = ANY($${n}::uuid[])
+    ),
+    hidden_apps AS MATERIALIZED (
+      SELECT a.id AS application_id, (
+        SELECT max(al2.id) FROM audit_log al2
+        WHERE al2.organization_id = a.organization_id AND al2.application_id = a.id
+          AND ((al2.cloud_target_id IS NOT NULL AND NOT (al2.cloud_target_id = ANY($${n}::uuid[])))
+            OR (al2.details ? 'deletionId'
+              AND NOT ((al2.details->>'deletionId') IN (SELECT deletion_id FROM hidden_deletions))))
+      ) AS visible_until
+      FROM applications a
+      WHERE a.organization_id = $1
+        AND EXISTS (SELECT 1 FROM environments e
+          WHERE e.organization_id = a.organization_id AND e.application_id = a.id)
+        AND NOT EXISTS (SELECT 1 FROM environments e
+          WHERE e.organization_id = a.organization_id AND e.application_id = a.id
+            AND NOT (e.cloud_target_id = ANY($${n}::uuid[])))
+      UNION ALL
+      SELECT application_id, NULL::bigint AS visible_until FROM (
+        SELECT a.id AS application_id, ct.id AS cloud_target_id
+        FROM applications a
+        JOIN cloud_targets ct ON ct.organization_id = a.organization_id AND ct.project_id = a.name
+        WHERE a.organization_id = $1
+        UNION ALL
+        SELECT al2.application_id, al2.cloud_target_id
+        FROM audit_log al2
+        WHERE al2.organization_id = $1 AND al2.application_id IS NOT NULL AND al2.cloud_target_id IS NOT NULL
+        UNION ALL
+        SELECT ad.application_id, dp.cloud_target_id
+        FROM application_deletions ad
+        CROSS JOIN LATERAL (${deletionPlanCloudTargetsSql('ad')}) dp
+        WHERE ad.organization_id = $1
+      ) app_targets
+      WHERE NOT EXISTS (SELECT 1 FROM environments e
+        WHERE e.organization_id = $1 AND e.application_id = app_targets.application_id)
+      GROUP BY application_id
+      HAVING bool_and(cloud_target_id = ANY($${n}::uuid[]))
+    )`;
   /** `$n` is the hidden Cloud Target ids. True for an entry the account may see. */
   const visibleEntry = (n: number) => hidden.length === 0 ? 'TRUE' : `(
     (al.cloud_target_id IS NULL OR NOT (al.cloud_target_id = ANY($${n}::uuid[])))
     AND NOT EXISTS (SELECT 1 FROM environments he WHERE he.organization_id = al.organization_id
       AND he.id = al.environment_id AND he.cloud_target_id = ANY($${n}::uuid[]))
     AND NOT (al.application_id IS NOT NULL AND al.cloud_target_id IS NULL AND al.environment_id IS NULL
-      AND EXISTS (SELECT 1 FROM environments he WHERE he.organization_id = al.organization_id AND he.application_id = al.application_id)
-      AND NOT EXISTS (SELECT 1 FROM environments he WHERE he.organization_id = al.organization_id
-        AND he.application_id = al.application_id AND NOT (he.cloud_target_id = ANY($${n}::uuid[]))))
+      AND EXISTS (SELECT 1 FROM hidden_apps ha WHERE ha.application_id = al.application_id
+        AND (ha.visible_until IS NULL OR al.id > ha.visible_until)))
+    AND (NOT (al.details ? 'deletionId')
+      OR NOT ((al.details->>'deletionId') IN (SELECT deletion_id FROM hidden_deletions)))
     AND NOT EXISTS (SELECT 1 FROM cloud_targets hp WHERE hp.organization_id = al.organization_id
-      AND hp.id = ANY($${n}::uuid[]) AND position(hp.project_id in al.details::text) > 0))`;
+      AND hp.id = ANY($${n}::uuid[]) AND ${mentionsProjectIdSql('al.details::text', 'hp.project_id')}))`;
   return {
     async query(rawFilter: AuditLogFilter | Record<string, unknown> | URLSearchParams = {}): Promise<AuditLogPage> {
       const filter = parseAuditLogFilter(rawFilter);
@@ -123,9 +200,11 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
 
       const conditions: string[] = ['al.organization_id = $1'];
       const values: unknown[] = [organizationId];
+      let hiddenParam: number | null = null;
       if (hidden.length) {
         values.push(hidden);
-        conditions.push(visibleEntry(values.length));
+        hiddenParam = values.length;
+        conditions.push(visibleEntry(hiddenParam));
       }
 
       if (filter.applicationId) {
@@ -186,7 +265,8 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
       }
 
       values.push(limit + 1);
-      const sql = `${SELECT_AUDIT_ENTRY}
+      const sql = `${hiddenParam ? visibilityCte(hiddenParam) : ''}
+        ${hiddenParam ? selectVisibleEntry(hiddenParam) : SELECT_AUDIT_ENTRY}
         WHERE ${conditions.join(' AND ')}
         ORDER BY al.id DESC
         LIMIT $${values.length}`;
@@ -205,7 +285,8 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
         throw new AuditLogEntryNotFound('Audit Log entry not found.');
       }
       const { rows: [row] } = await pool.query<AuditLogRow>(
-        `${SELECT_AUDIT_ENTRY}
+        `${visibilityCte(3)}
+         ${selectVisibleEntry(3)}
          WHERE al.organization_id = $1 AND al.id = $2::bigint AND ${visibleEntry(3)}`,
         hidden.length ? [organizationId, id, hidden] : [organizationId, id],
       );
@@ -234,28 +315,35 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
                SELECT 1 FROM environments e WHERE e.organization_id = ct.organization_id AND e.cloud_target_id = ct.id
              ) THEN 'ok' ELSE 'disconnected' END AS state
            FROM cloud_targets ct WHERE ct.organization_id = $1 AND ct.id = ANY($2::uuid[])
+             AND NOT (ct.id = ANY($8::uuid[]))
            UNION ALL
            SELECT 'environment', e.id::text, 'ok' FROM environments e
            WHERE e.organization_id = $1 AND e.id = ANY($3::uuid[])
+             AND NOT (e.cloud_target_id = ANY($8::uuid[]))
            UNION ALL
            SELECT 'deployment', d.id::text, 'ok' FROM deployments d
+           JOIN environments e ON e.organization_id = d.organization_id AND e.id = d.environment_id
            WHERE d.organization_id = $1 AND d.id = ANY($4::uuid[])
+             AND NOT (e.cloud_target_id = ANY($8::uuid[]))
            UNION ALL
            SELECT 'operation', o.id::text, 'ok' FROM operations o
            WHERE o.organization_id = $1 AND o.id = ANY($5::uuid[])
+             AND NOT (o.cloud_target_id = ANY($8::uuid[]))
            UNION ALL
            SELECT 'resource', kinds.kind || ':managed:' || mr.id::text, 'ok' FROM managed_resources mr
            JOIN environments e ON e.organization_id = mr.organization_id AND e.id = mr.environment_id
            CROSS JOIN LATERAL (VALUES (mr.resource_type), ('*')) AS kinds(kind)
            WHERE mr.organization_id = $1 AND mr.id = ANY($6::uuid[]) AND mr.released_at IS NULL
+             AND NOT (e.cloud_target_id = ANY($8::uuid[]))
              -- A removed Job, Database, Secret or Bucket keeps its row (healthy, nothing applied) but its
              -- page 404s, as it is no longer listed. The Service page still opens such a row.
              AND (mr.resource_type = 'service' OR mr.status <> 'healthy' OR mr.applied_spec IS NOT NULL)
            UNION ALL
            SELECT 'resource', er.resource_type || ':external:' || er.id::text, 'ok' FROM external_resources er
            JOIN cloud_targets ct ON ct.organization_id = er.organization_id AND ct.id = er.cloud_target_id
-           WHERE er.organization_id = $1 AND er.id = ANY($7::uuid[])`,
-          [organizationId, projects, environments, deployments, operations, managed, external],
+           WHERE er.organization_id = $1 AND er.id = ANY($7::uuid[])
+             AND NOT (ct.id = ANY($8::uuid[]))`,
+          [organizationId, projects, environments, deployments, operations, managed, external, hidden],
         );
         for (const row of rows) found.set(`${row.kind}:${row.key.toLowerCase()}`, row.state);
       }
@@ -277,21 +365,27 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
     },
 
     async listFilterOptions(): Promise<AuditLogFilterOptions> {
+      const visibleParams = hidden.length ? [organizationId, hidden] : [organizationId];
       const [actionsRes, outcomesRes, appsRes, envsRes, targetsRes] = await Promise.all([
         pool.query<{ action: string }>(
-          'SELECT DISTINCT action FROM audit_log WHERE organization_id = $1 ORDER BY action ASC',
-          [organizationId],
+          `${visibilityCte(2)}
+           SELECT DISTINCT al.action
+           FROM audit_log al
+           WHERE al.organization_id = $1 AND ${visibleEntry(2)}
+           ORDER BY al.action ASC`,
+          visibleParams,
         ),
         pool.query<{ outcome: string }>(
-          'SELECT DISTINCT outcome FROM audit_log WHERE organization_id = $1 ORDER BY outcome ASC',
-          [organizationId],
+          `${visibilityCte(2)}
+           SELECT DISTINCT al.outcome
+           FROM audit_log al
+           WHERE al.organization_id = $1 AND ${visibleEntry(2)}
+           ORDER BY al.outcome ASC`,
+          visibleParams,
         ),
         pool.query<{ id: string; name: string }>(
           `SELECT a.id, a.name FROM applications a WHERE a.organization_id = $1
-             AND (EXISTS (SELECT 1 FROM environments e WHERE e.organization_id = a.organization_id
-                    AND e.application_id = a.id AND NOT (e.cloud_target_id = ANY($2::uuid[])))
-               OR NOT (EXISTS (SELECT 1 FROM environments e WHERE e.organization_id = a.organization_id AND e.application_id = a.id)
-                 OR a.name IN (SELECT h.project_id FROM cloud_targets h WHERE h.id = ANY($2::uuid[]))))
+             AND ${visibleApplicationSql('a', '$2')}
            ORDER BY a.name ASC, a.id ASC`,
           [organizationId, hidden],
         ),

@@ -5,6 +5,7 @@ import {
 import { GcpApiError, GcpCredentialsError } from '../../worker/src/gcp-ops-adapter';
 import { gcpRefusalResponse } from './gcp-refusal-response';
 import { GcpServiceObservability } from '../../worker/src/gcp-service-observability';
+import { unexpectedErrorResponse } from './api-route';
 import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
 import { getRuntime } from './runtime';
 
@@ -100,6 +101,7 @@ export async function getServiceObservability(request: Request, origin: string, 
     if (error instanceof GcpCredentialsError) {
       return jsonNoStore({ error: error.message }, { status: 502 });
     }
-    return jsonNoStore({ error: 'Could not read Service telemetry from GCP.' }, { status: 502 });
+    // Nearly always Google not answering: 502, logged with the request id like every unforeseen failure.
+    return unexpectedErrorResponse(error, 'Could not read Service telemetry from GCP.', undefined, 502);
   }
 }

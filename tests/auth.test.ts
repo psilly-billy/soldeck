@@ -12,6 +12,7 @@ import {
 } from '../apps/web/src/auth';
 import * as sessionRoute from '../apps/web/src/app/api/auth/session/route';
 import { createMemoryGoogleSessionStore, setGoogleSessionDependencies } from '../apps/web/src/google-session';
+import { accessCookie, pretendFrontCheck } from './access-cookie';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -90,8 +91,15 @@ describe('Soldeck serves this computer only', () => {
       expect(error).toBeInstanceOf(AuthConfigurationError);
       expect(authErrorResponse(error)?.status).toBe(503);
     }
-    for (const env of [{}, { NODE_ENV: 'development' }, { NODE_ENV: 'test', SOLDECK_LOCAL_BIND_ADDRESS: '::1' }, { SOLDECK_LOCAL_BIND_ADDRESS: 'localhost' }] as NodeJS.ProcessEnv[]) {
-      expect(() => assertLocalOnlyConfiguration(env)).not.toThrow();
+    // A development server counts as this computer only when the check in front of it is in place (tests/front-check.test.ts).
+    expect(() => assertLocalOnlyConfiguration({ NODE_ENV: 'development' } as NodeJS.ProcessEnv)).toThrow(AuthConfigurationError);
+    const undo = pretendFrontCheck();
+    try {
+      for (const env of [{}, { NODE_ENV: 'development' }, { NODE_ENV: 'test', SOLDECK_LOCAL_BIND_ADDRESS: '::1' }, { SOLDECK_LOCAL_BIND_ADDRESS: 'localhost' }] as NodeJS.ProcessEnv[]) {
+        expect(() => assertLocalOnlyConfiguration(env)).not.toThrow();
+      }
+    } finally {
+      undo();
     }
   });
 
@@ -129,8 +137,8 @@ describe('A page on another site cannot act as the signed-in account', () => {
   const mutation = (headers: Record<string, string>, method = 'POST') =>
     new Request(`${ORIGIN}/api/applications`, { method, headers: { host: '127.0.0.1:3000', ...headers } });
 
-  test('a state-changing request from another origin is refused', async () => {
-    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+  test('a request from another origin is refused, whatever its method', async () => {
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'GET', 'HEAD', 'OPTIONS']) {
       for (const headers of [
         { origin: 'https://attacker.example' },
         { origin: 'http://attacker.example:3000' },
@@ -138,6 +146,13 @@ describe('A page on another site cannot act as the signed-in account', () => {
         // Another program on this computer, served from another port.
         { origin: 'http://127.0.0.1:8080' },
         { origin: 'http://localhost:5173' },
+        // The same port under the other loopback name is another origin: another program may answer there.
+        { origin: 'http://localhost:3000' },
+        { origin: 'http://127.0.0.1:3000/' },
+        { origin: 'http://127.0.0.1:3000/path' },
+        { origin: 'http://user@127.0.0.1:3000' },
+        { origin: 'http://127.0.0.1' },
+        { origin: 'file://' },
         { origin: 'https://127.0.0.1:3000' },
         { 'sec-fetch-site': 'cross-site' },
         { 'sec-fetch-site': 'same-site' },
@@ -149,10 +164,10 @@ describe('A page on another site cannot act as the signed-in account', () => {
     }
   });
 
-  test('the same origin, the other loopback name, and command-line clients are accepted', async () => {
+  test('the same origin and command-line clients are accepted', async () => {
     for (const headers of [
       { origin: ORIGIN },
-      { origin: 'http://localhost:3000' },
+      { origin: 'HTTP://127.0.0.1:3000' },
       { origin: 'http://localhost:3000', host: 'localhost:3000' },
       { origin: ORIGIN, 'sec-fetch-site': 'same-origin' },
       { 'sec-fetch-site': 'none' },
@@ -162,28 +177,31 @@ describe('A page on another site cannot act as the signed-in account', () => {
     }
   });
 
-  test('reading is not a state change, so the check applies to mutations only', async () => {
+  test('a read another page started is refused too: nothing is done as the signed-in account for another page', async () => {
     for (const method of ['GET', 'HEAD', 'OPTIONS']) {
-      expect(() => assertRequestIsNotCrossSite(mutation({ origin: 'https://attacker.example' }, method))).not.toThrow();
+      expect(() => assertRequestIsNotCrossSite(mutation({ origin: 'https://attacker.example' }, method))).toThrow('Cross-site request rejected.');
+      expect(() => assertRequestIsNotCrossSite(mutation({ 'sec-fetch-site': 'same-site' }, method))).toThrow('Cross-site request rejected.');
+      expect(() => assertRequestIsNotCrossSite(mutation({ origin: ORIGIN, 'sec-fetch-site': 'same-origin' }, method))).not.toThrow();
+      expect(() => assertRequestIsNotCrossSite(mutation({}, method))).not.toThrow();
     }
-    // A cross-site read is still answered as the signed-in account: the browser hides the answer from that page.
     const read = new Request(`${ORIGIN}/api/applications`, { headers: { origin: 'https://attacker.example', host: '127.0.0.1:3000' } });
-    await expect(authorizeRequest(read, LOCAL_ENV)).resolves.toMatchObject({ actor: SIGNED_IN });
+    await expect(authorizeRequest(read, LOCAL_ENV)).rejects.toMatchObject({ name: 'AuthorizationError', status: 403 });
   });
 
   test('the session routes refuse another site and a Host that is not this computer', async () => {
     const crossSignOut = await sessionRoute.DELETE(new Request(`${ORIGIN}/api/auth/session`, {
-      method: 'DELETE', headers: { host: '127.0.0.1:3000', origin: 'https://attacker.example' },
+      method: 'DELETE', headers: { host: '127.0.0.1:3000', origin: 'https://attacker.example', cookie: accessCookie() },
     }));
     expect(crossSignOut.status).toBe(403);
 
     const crossContinue = await sessionRoute.POST(new Request(`${ORIGIN}/api/auth/session`, {
       method: 'POST',
-      headers: { host: '127.0.0.1:3000', origin: 'https://attacker.example', 'content-type': 'application/json' },
+      headers: { host: '127.0.0.1:3000', origin: 'https://attacker.example', 'content-type': 'application/json', cookie: accessCookie() },
       body: JSON.stringify({ action: 'continue' }),
     }));
     expect(crossContinue.status).toBe(403);
 
+    // The Host is checked before the access key: these requests carry no cookie.
     for (const handler of [sessionRoute.GET, sessionRoute.DELETE]) {
       const response = await handler(new Request('http://soldeck.example.com/api/auth/session', {
         method: handler === sessionRoute.GET ? 'GET' : 'DELETE', headers: { host: 'soldeck.example.com' },
@@ -196,7 +214,7 @@ describe('A page on another site cannot act as the signed-in account', () => {
   test('the session route no longer accepts an operator token', async () => {
     const response = await sessionRoute.POST(new Request(`${ORIGIN}/api/auth/session`, {
       method: 'POST',
-      headers: { host: '127.0.0.1:3000', origin: ORIGIN, 'content-type': 'application/json' },
+      headers: { host: '127.0.0.1:3000', origin: ORIGIN, 'content-type': 'application/json', cookie: accessCookie() },
       body: JSON.stringify({ token: 'tok-anything' }),
     }));
     expect(response.status).toBe(400);
@@ -214,7 +232,7 @@ describe('A page on another site cannot act as the signed-in account', () => {
       cancel,
     });
     const request = new Request('http://localhost/api/auth/session', {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body, duplex: 'half',
+      method: 'POST', headers: { 'content-type': 'application/json', cookie: accessCookie() }, body, duplex: 'half',
     } as RequestInit & { duplex: 'half' });
     expect(request.headers.has('content-length')).toBe(false);
     expect((await sessionRoute.POST(request)).status).toBe(413);

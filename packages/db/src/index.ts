@@ -10,6 +10,7 @@ import { migrateExternalResourceDelete } from './migrations/052-external-resourc
 import { migrateApplicationDeletions } from './migrations/053-application-deletions';
 import { migrateExternalSchedules } from './migrations/054-external-schedules';
 import { migrateProjectDeletion } from './migrations/055-project-deletion';
+import { migrateGitHubConnections } from './migrations/056-github-connections';
 import { ensureInstallIdentity } from './install-identity';
 import { migrateSavedPlanTeardown } from './migrations/043-saved-plan-teardown';
 import { migrateHardeningPr3 } from './migrations/042-hardening-pr3';
@@ -228,6 +229,7 @@ export async function migrate(pool: Pool) {
   await migrateApplicationDeletions(pool);
   await migrateExternalSchedules(pool);
   await migrateProjectDeletion(pool);
+  await migrateGitHubConnections(pool);
   // Every start (web and worker): create the install id once, and take a new one when this
   // database turns out to be a copy or restore of another install's (see ensureInstallIdentity).
   await ensureInstallIdentity(pool);
@@ -276,7 +278,7 @@ export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorCont
    */
   const change = <T>(targetId: string, run: (client: PoolClient) => Promise<T>) => typeof scope === 'string'
     ? transaction(pool, run)
-    : requestTransaction(pool, { organizationId, cloudTargetId: targetId }, run);
+    : requestTransaction(pool, { organizationId, cloudTargetId: targetId, hiddenCloudTargetIds: hidden }, run);
   return {
     async list({ readOnly = false } = {}) {
       const result = await pool.query<CloudTargetRow>(`SELECT ${columnsWithVerification} FROM cloud_targets
@@ -537,4 +539,5 @@ export * from './background-work';
 export * from './project-deletion';
 export * from './project-reach';
 export { migrateProjectDeletion } from './migrations/055-project-deletion';
+export { migrateGitHubConnections } from './migrations/056-github-connections';
 export * from './soldeck-session';

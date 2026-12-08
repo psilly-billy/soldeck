@@ -15,7 +15,9 @@ import { plainMessage } from '@/lib/plain-messages';
 import { PROTECTED_GIT_NO_TRAFFIC_NOTE } from './container-image-deploy-model';
 import { deploymentWasStaged, rolloutReasonLabel } from './deployment-outcome';
 import type { ServiceDeploymentSummary } from './service-detail';
-import { GitHubSourcePicker, githubSetupMessage, type GitHubSelection } from './github-source-picker';
+import {
+  GitHubConnectionNotice, githubConnectionReason, GitHubSourcePicker, githubSetupMessage, type GitHubSelection,
+} from './github-source-picker';
 import { initialPushDetection, PushDetectionPicker } from './push-detection-picker';
 
 type PushBehavior = 'manual' | 'candidate' | 'automatic';
@@ -59,7 +61,8 @@ export function ServiceGitDeployment({
   const [editing, setEditing] = useState(Boolean(setupMessage));
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const { hideSensitive } = useSensitivePreferences();
-  const configureReason = permissionReason;
+  // The source keeps deploying, but only the Google account that made its GitHub connection changes it.
+  const configureReason = permissionReason ?? githubConnectionReason(source?.githubConnection);
   const canConfigure = !configureReason;
   const config = source?.config;
   const behavior = pushBehavior(config);
@@ -127,12 +130,14 @@ export function ServiceGitDeployment({
             </div>
           ) : <p className="text-xs text-muted-foreground">Choose a GitHub repository and branch to build this Service with Cloud Build.</p>}
         </div>
-        {!editing && <GatedButton type="button" size="sm" variant="outline" reason={configureReason} onClick={() => setEditing(true)}>
+        {/* Shown whenever the form is not: an account that cannot change the source sees the button disabled, with the reason. */}
+        {!(editing && canConfigure) && <GatedButton type="button" size="sm" variant="outline" reason={configureReason} onClick={() => setEditing(true)}>
           {config ? 'Configure Git source' : 'Set up Git source'}
         </GatedButton>}
       </div>
 
       {setupMessage && <InlineAlert tone={githubSetup === 'connected' ? 'success' : 'warning'}>{setupMessage}</InlineAlert>}
+      <GitHubConnectionNotice connection={source?.githubConnection} canConnect={Boolean(githubAppAvailable)} resourceId={resourceId} />
       {canConfigure && editing && (
         <GitSourceForm url={url} resourceId={resourceId} source={source} migrationJobs={migrationJobs}
           canInstall={Boolean(githubAppAvailable)} githubAppAvailable={githubAppAvailable}
@@ -204,7 +209,9 @@ export function ServiceGitDeployment({
             <div><dt className="font-medium">Candidate revision</dt><dd className="mt-1 break-all text-muted-foreground">{revisionStatus}</dd></div>
             <div><dt className="font-medium">Promotion</dt><dd className="mt-1 text-muted-foreground">{promotionStatus}</dd></div>
           </dl>
-          {protectedName && !source.authorized && <InlineAlert tone="warning">Authorize this Git source for {protectedName}: open Configure Git source and type the Environment name.</InlineAlert>}
+          {protectedName && !source.authorized && <InlineAlert tone="warning">{source.githubConnection === 'other'
+            ? <>Authorize this Git source for {protectedName}: connect GitHub with this account first, then open Configure Git source and type the Environment name.</>
+            : <>Authorize this Git source for {protectedName}: open Configure Git source and type the Environment name.</>}</InlineAlert>}
           {deployment?.errorMessage && <InlineAlert title="Git deployment needs attention">{plainMessage(deployment.errorMessage)}</InlineAlert>}
           {staged && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <Button type="button" size="sm" variant="outline" onClick={onRevisions}>Review revisions</Button>

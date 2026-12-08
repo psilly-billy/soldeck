@@ -22,7 +22,7 @@
 import { createSign } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const CLOUD_PLATFORM_SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -157,7 +157,7 @@ export class UserCredentials {
   wellKnownFile(): string {
     const env = this.env;
     const configured = env.CLOUDSDK_CONFIG?.trim();
-    if (configured) return join(configured, ADC_FILE_NAME);
+    if (configured) return resolve(configured, ADC_FILE_NAME);
     const platform = this.options.platform ?? process.platform;
     if (platform === 'win32') {
       const appData = env.APPDATA?.trim() || join(this.options.homeDir ?? homedir(), 'AppData', 'Roaming');
@@ -176,7 +176,9 @@ export class UserCredentials {
   }
 
   private async locate(signal?: AbortSignal): Promise<Located> {
-    const explicit = this.env.GOOGLE_APPLICATION_CREDENTIALS?.trim();
+    const configuredFile = this.env.GOOGLE_APPLICATION_CREDENTIALS?.trim();
+    // Absolute, because OpenTofu is given this path and runs in another folder.
+    const explicit = configuredFile ? resolve(configuredFile) : undefined;
     if (explicit) {
       const fingerprint = await this.fingerprintOf(explicit);
       if (!fingerprint) {

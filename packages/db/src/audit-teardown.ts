@@ -3,6 +3,7 @@ import { installConflictFromDatabaseError } from '../../core/src/install-identit
 import { randomUUID } from 'node:crypto';
 import { hasActiveBucketOperationForEnvironment } from './buckets';
 import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from './change-queue';
+import { hiddenTargetsOf } from './project-reach';
 import { knownEnvironmentIds } from './physical-ownership';
 import { assertOwnershipEnvironmentAvailable } from './ownership-reservations';
 import {
@@ -568,8 +569,8 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
   /** Requests (a signed-in actor) answer `waiting_for_change`; internal callers wait as before. */
-  const requestQueue = (ids: Omit<ChangeQueueScope, 'organizationId'>): ChangeQueueScope | undefined =>
-    typeof scope === 'string' ? undefined : { organizationId, ...ids };
+  const requestQueue = (ids: Omit<ChangeQueueScope, 'organizationId' | 'hiddenCloudTargetIds'>): ChangeQueueScope | undefined =>
+    typeof scope === 'string' ? undefined : { organizationId, ...ids, hiddenCloudTargetIds: hiddenTargetsOf(scope) };
   return {
     async requestCloudAudit(cloudTargetId: string): Promise<CloudAuditReport> {
       await ensureAuditTeardownQueues(boss);

@@ -97,9 +97,11 @@ test('logs unexpected errors to the server log without the request body', async 
     get.mockRejectedValueOnce(new Error('database exploded'));
     const response = await routes.detail(request('GET'), params);
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: 'IAM request failed.', code: 'internal_error' });
+    const body = await response.json();
+    expect(body).toMatchObject({ error: 'IAM request failed.', code: 'internal_error', requestId: expect.any(String) });
     expect(logged).toHaveBeenCalledTimes(1);
-    expect(logged.mock.calls[0]?.[1]).toMatchObject({ message: 'database exploded', stack: expect.stringContaining('database exploded') });
+    expect(logged.mock.calls[0]?.[0]).toContain(body.requestId);
+    expect(logged.mock.calls[0]?.[0]).toContain('database exploded');
     expect(JSON.stringify(logged.mock.calls)).not.toContain('Bearer');
   } finally { logged.mockRestore(); }
 });

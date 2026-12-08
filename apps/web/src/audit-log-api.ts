@@ -4,7 +4,8 @@ import {
   InvalidAuditLogFilter,
 } from '../../../packages/core/src/audit-log';
 import { auditLogExplorer } from '../../../packages/db/src/audit-log';
-import { authErrorResponse, authorizeRequest } from './auth';
+import { respond } from './api-route';
+import { authorizeRequest, jsonNoStore } from './auth';
 import { activityLinkTargets, activityTargetKey, lookupMissingTargets } from './lib/activity';
 import { getRuntime } from './runtime';
 
@@ -16,27 +17,21 @@ export async function getAuditLogExplorer(actor: ActorContext): Promise<AuditLog
   return auditLogExplorer(pool, actor.organizationId, actor.hiddenCloudTargetIds);
 }
 
-async function respond(run: () => Promise<unknown>, status = 200): Promise<Response> {
-  try {
-    return Response.json(await run(), { status });
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-    if (error instanceof InvalidAuditLogFilter) {
-      return Response.json({ error: error.message }, { status: 400 });
-    }
-    if (error instanceof AuditLogEntryNotFound) {
-      return Response.json({ error: error.message }, { status: 404 });
-    }
-    return Response.json({ error: 'Audit Log request failed. Try again.' }, { status: 500 });
-  }
-}
+const answer = (run: () => Promise<unknown>, status = 200): Promise<Response> => respond(run, {
+  failure: 'Audit Log request failed. Try again.',
+  status,
+  errors: error => {
+    if (error instanceof InvalidAuditLogFilter) return jsonNoStore({ error: error.message }, { status: 400 });
+    if (error instanceof AuditLogEntryNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
+    return null;
+  },
+});
 
 export function queryAuditLog(
   request: Request,
   get: GetAuditLogExplorer = getAuditLogExplorer,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     const url = new URL(request.url);
     return (await get(actor)).query(url.searchParams);
@@ -48,7 +43,7 @@ export function getAuditLogEntry(
   get: GetAuditLogExplorer = getAuditLogExplorer,
   request?: Request,
 ): Promise<Response> {
-  return respond(async () => {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     const explorer = await get(actor);
     const entry = await explorer.getAuditEntry(id);
@@ -60,18 +55,15 @@ export function getAuditLogEntry(
   });
 }
 
-export async function rejectAuditLogMutation(request?: Request): Promise<Response> {
-  try {
+export function rejectAuditLogMutation(request?: Request): Promise<Response> {
+  return answer(async () => {
     await authorizeRequest(request);
-  } catch (error) {
-    const authResponse = authErrorResponse(error);
-    if (authResponse) return authResponse;
-  }
-  return Response.json(
-    { error: 'Audit Log is immutable and cannot be modified or deleted.' },
-    {
-      status: 405,
-      headers: { Allow: 'GET' },
-    },
-  );
+    return jsonNoStore(
+      { error: 'Audit Log is immutable and cannot be modified or deleted.' },
+      {
+        status: 405,
+        headers: { Allow: 'GET' },
+      },
+    );
+  });
 }

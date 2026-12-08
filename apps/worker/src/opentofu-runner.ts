@@ -1,18 +1,15 @@
 import { checkStructuralServiceTraffic } from './structural-service-traffic';
 import {
-  DEFAULT_TRANSIENT_RETRY_DELAYS_MS, isTransientSchedulerFailure, OpenTofuCommandError, pendingChanges, remainderWithinApproved,
+  DEFAULT_TRANSIENT_RETRY_DELAYS_MS, isTransientSchedulerFailure, pendingChanges, remainderWithinApproved,
   retryTransientApply, sleepWithSignal, type TransientRetryOutcome,
 } from './structural-transient-retry';
-import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify, stripVTControlCharacters } from 'node:util';
 import {
   StructuralApplyReconciliationError,
   StructuralRecoveryConflictError,
-  TeardownNetworkDelayError,
   type EnvironmentDestroyContext,
   type EnvironmentDestroyPort,
   type OpenTofuEnvironment,
@@ -25,8 +22,11 @@ import {
   type StructuralStateVersion,
   type TeardownSavedPlan,
 } from '@soldeck/core';
-import { describeCredentials, getUserAccessToken } from './gcp-user-credentials';
-import { explainProviderRefusal, googleRefusalMessage } from './gcp-denied';
+import { googleRefusalMessage } from './gcp-denied';
+import {
+  copyPrivateFile, createPrivateWorkFolder, initTofuSession, removeWorkFolder, tofuUserAccessToken, writePrivateFile,
+  type TofuExecutor, type TofuRunCommand, type TofuSessionOptions,
+} from './tofu-command';
 import { assertInstallMarkerAllows, refreshInstallMarker } from './install-marker';
 import {
   computeDesiredCloudSqlIamMembers,
@@ -82,9 +82,8 @@ type TeardownPlan = Readonly<Pick<TeardownSavedPlan, 'planRef' | 'planDigest'>>;
 
 type Target = Pick<OpenTofuEnvironment, 'organizationId' | 'environmentId' | 'projectId' | 'region' | 'protectionTier' | 'externalDatabaseBindings' | 'cloudTargetId'
   | 'installId' | 'ownPreviousInstallIds'>;
-type CommandOptions = { cwd: string; env: NodeJS.ProcessEnv; signal?: AbortSignal };
-type Command = (args: readonly string[], options: CommandOptions) => Promise<string>;
-type RunCommand = (args: readonly string[], signal?: AbortSignal) => Promise<string>;
+type Command = TofuExecutor;
+type RunCommand = TofuRunCommand;
 
 export type ReconcileIamMembersFn = (
   target: Target,
@@ -107,6 +106,8 @@ export interface OpenTofuRunnerOptions {
   workDirectory: string;
   moduleDirectory?: string;
   execute?: Command;
+  /** Where the sign-in comes from (default: the worker's own credentials). Injectable for tests. */
+  describeCredentials?: TofuSessionOptions['describeCredentials'];
   executorLeaseDurationMs?: number;
   executorHeartbeatIntervalMs?: number;
   /**
@@ -185,10 +186,50 @@ export async function reconcileRuntimeCloudSqlIamUser(
   );
 }
 
-export async function readDatabaseDiskSize(projectId: string, instanceName: string, accessToken: string): Promise<number | null> {
-  const response = await fetch(`https://sqladmin.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/instances/${encodeURIComponent(instanceName)}`, {
-    headers: { Authorization: `Bearer ${accessToken}` }, redirect: 'error', signal: AbortSignal.timeout(15000),
+export interface RunnerGoogleFetchOptions {
+  method?: 'GET' | 'POST';
+  body?: string;
+  contentType?: string;
+  timeoutMs: number;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * The one place the runner calls a Google API itself (Service Usage to check and turn on APIs, Cloud
+ * SQL Admin to read an instance), as the signed-in account.
+ *
+ * It sends no quota project (`x-goog-user-project`), on purpose. Measured against a real project with
+ * a user sign-in: Service Usage `services:batchGet` and Cloud SQL Admin `instances` answer 200 with
+ * and without the header, and for a call that names a project Google already counts that project as
+ * the consumer. The header would only add a requirement (`serviceusage.services.use` on the project)
+ * to the calls that turn a project's APIs on. The OpenTofu provider these calls run beside sends none
+ * either. tests/opentofu-adapter.test.ts pins the headers.
+ */
+export function fetchGoogleApi(
+  url: string,
+  accessToken: string,
+  options: RunnerGoogleFetchOptions,
+): Promise<Response> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${accessToken}`,
+    ...(options.contentType ? { 'Content-Type': options.contentType } : {}),
+  };
+  return fetchImpl(url, {
+    ...(options.method ? { method: options.method } : {}),
+    headers,
+    ...(options.body !== undefined ? { body: options.body } : {}),
+    redirect: 'error',
+    signal: AbortSignal.timeout(options.timeoutMs),
   });
+}
+
+export async function readDatabaseDiskSize(projectId: string, instanceName: string, accessToken: string): Promise<number | null> {
+  const response = await fetchGoogleApi(
+    `https://sqladmin.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/instances/${encodeURIComponent(instanceName)}`,
+    accessToken,
+    { timeoutMs: 15_000 },
+  );
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Could not read the current Cloud SQL disk size (HTTP ${response.status}).`);
   const instance = await response.json() as { settings?: { dataDiskSizeGb?: string | number } };
@@ -291,7 +332,6 @@ export async function checkRequiredGcpApis(
   options: CheckRequiredGcpApisOptions = {},
 ): Promise<string[]> {
   if (requiredApis.length === 0) return [];
-  const fetchImpl = options.fetchImpl ?? fetch;
   const pollIntervalMs = options.pollIntervalMs ?? 2_000;
   const maxPollAttempts = options.maxPollAttempts ?? 45;
   const encodedProject = encodeURIComponent(projectId);
@@ -299,11 +339,7 @@ export async function checkRequiredGcpApis(
     .map(api => `names=${encodeURIComponent(`projects/${projectId}/services/${api}`)}`)
     .join('&');
   const url = `https://serviceusage.googleapis.com/v1/projects/${encodedProject}/services:batchGet?${query}`;
-  const response = await fetchImpl(url, {
-    headers: { Authorization: 'Bearer ' + accessToken },
-    redirect: 'error',
-    signal: AbortSignal.timeout(8000),
-  });
+  const response = await fetchGoogleApi(url, accessToken, { timeoutMs: 8_000, fetchImpl: options.fetchImpl });
   if (!response.ok) {
     const payload = await response.json().catch(() => undefined);
     throw new Error(`Soldeck could not check which APIs are on in ${projectId}. ${googleRefusalMessage(response.status, payload)}`);
@@ -322,12 +358,12 @@ export async function checkRequiredGcpApis(
 
   const enableUrl = `https://serviceusage.googleapis.com/v1/projects/${encodedProject}/services:batchEnable`;
   const tryEnable = (token: string) =>
-    fetchImpl(enableUrl, {
+    fetchGoogleApi(enableUrl, token, {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      contentType: 'application/json',
       body: JSON.stringify({ serviceIds: missing }),
-      redirect: 'error',
-      signal: AbortSignal.timeout(15_000),
+      timeoutMs: 15_000,
+      fetchImpl: options.fetchImpl,
     });
 
   const enableToken = accessToken;
@@ -353,11 +389,7 @@ export async function checkRequiredGcpApis(
     const opUrl = `https://serviceusage.googleapis.com/v1/${operation.name}`;
     for (let attempt = 0; attempt < maxPollAttempts; attempt += 1) {
       if (pollIntervalMs > 0) await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
-      const opRes = await fetchImpl(opUrl, {
-        headers: { Authorization: 'Bearer ' + enableToken },
-        redirect: 'error',
-        signal: AbortSignal.timeout(8000),
-      });
+      const opRes = await fetchGoogleApi(opUrl, enableToken, { timeoutMs: 8_000, fetchImpl: options.fetchImpl });
       if (!opRes.ok) continue;
       const opState = (await opRes.json().catch(() => ({}))) as {
         done?: boolean;
@@ -382,76 +414,13 @@ export function apisTurnedOnNote(projectId: string, apis: readonly string[]): st
   return apis.map(api => `Soldeck turned on ${api} in ${projectId} for this change.`);
 }
 
-const exec = promisify(execFile);
-
-function networkCleanupDelays(detail: string): { messages: string[]; retryAfterSeconds: number } {
-  const messages: string[] = [];
-  let retryAfterSeconds = 20 * 60;
-  if (/\bfailed to delete connection;\s*producer services(?:\s*\([^)]*\))?\s+are still using this connection\b/i.test(detail)) {
-    messages.push('Cloud SQL can retain private service resources for four days after a Database is deleted.');
-    retryAfterSeconds = 60 * 60;
-  }
-  if (/\bsubnetwork(?: resource)?\s+['"][^'"]+['"]\s+is already being used by\s+['"][^'"]*\/addresses\/serverless-ipv4-cloudrun-[\w-]+['"]/i.test(detail)) {
-    messages.push('Google advises waiting one to two hours for Cloud Run to release Direct VPC egress IP addresses after removing workloads from a subnet.');
-    retryAfterSeconds = 20 * 60;
-  }
-  return { messages, retryAfterSeconds };
-}
-
-async function executeTofu(args: readonly string[], options: CommandOptions) {
-  const { stdout } = await exec(process.env.SOLDECK_TOFU_BIN?.trim() || 'tofu', args, { ...options, maxBuffer: 32 * 1024 * 1024, windowsHide: true })
-    .catch((error: NodeJS.ErrnoException & { stderr?: string; stdout?: string }) => {
-      if (error.code === 'ENOENT') throw new Error('The OpenTofu CLI is unavailable on this worker.');
-      const clean = (output = '') => {
-        let detail = stripVTControlCharacters(output);
-        const token = options.env.GOOGLE_OAUTH_ACCESS_TOKEN;
-        if (token) detail = detail.replaceAll(token, '[redacted]');
-        const errorStart = detail.search(/^(?:\u2502[ \t]*)?Error:/m);
-        if (errorStart !== -1) detail = detail.slice(errorStart);
-        return detail
-          .replace(/\bya29\.[\w.~+/=-]+/gi, '[redacted]')
-          .replace(/\bBearer\s+[\w.~+/=-]+/gi, 'Bearer [redacted]')
-          .replace(/(\bGOOGLE_OAUTH_ACCESS_TOKEN["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}]+)/gi, '$1[redacted]')
-          .replace(/^[\u2502\u2575\u2577][ \t]*/gmu, '')
-          .replace(/\s+/g, ' ').trim();
-      };
-      const detail = clean(error.stderr) || clean(error.stdout);
-      if (detail) {
-        // Domain restricted sharing (iam.allowedPolicyMemberDomains) refuses the allUsers grant of a Public service.
-        const publicAccessBlocked = /permitted customer|allowedPolicyMemberDomains/i.test(detail) && /allUsers|run\.invoker|cloudrunv2|cloud run/i.test(detail);
-        // Google's own reason first, in plain language, when the provider reports a refusal.
-        const refusal = publicAccessBlocked ? null : explainProviderRefusal(detail);
-        const failure = new OpenTofuCommandError(publicAccessBlocked
-          ? `Google Cloud refused to make the service Public: an organization policy (domain restricted sharing) does not allow access for anyone on the internet. Choose Authenticated instead, or ask your organization administrator. OpenTofu ${args[0]} failed: ${detail.slice(0, 500)}`
-          : `${refusal ? `${/^Google Cloud refused/.test(refusal) ? '' : 'Google Cloud refused this change: '}${refusal} ` : ''}OpenTofu ${args[0]} failed: ${detail.slice(0, 700)}`, detail);
-        const delays = args[0] === 'destroy' ? networkCleanupDelays(detail) : { messages: [], retryAfterSeconds: 20 * 60 };
-        if (delays.messages.length > 0) {
-          throw new TeardownNetworkDelayError([
-            'Environment teardown is incomplete. Billable workloads may already have been deleted, but Google Cloud still reports networking resources in use.',
-            ...delays.messages,
-            'Verify that the workloads using the network have been removed. Retry teardown after Google Cloud releases the network resources.',
-          ].join(' '), delays.retryAfterSeconds, { cause: failure });
-        }
-        throw failure;
-      }
-      throw new Error(`OpenTofu ${args[0]} failed. Check what your Google account can do in this project, the APIs that are on, and the resource configuration.`);
-    });
-  return stdout;
-}
-
-/** A user token that stays valid for a whole OpenTofu command (they are minted per command). */
-const TOFU_TOKEN_MIN_VALIDITY_MS = 45 * 60_000;
-
-function userAccessToken(): Promise<string> {
-  return getUserAccessToken({ minValidityMs: TOFU_TOKEN_MIN_VALIDITY_MS });
-}
-
 type ExternalIdentity = NonNullable<OpenTofuEnvironment['externalDatabaseIdentities']>[number];
 
-async function inspectExternalDatabase(identity: ExternalIdentity, token: string) {
-  const response = await fetch(
+export async function inspectExternalDatabase(identity: ExternalIdentity, token: string) {
+  const response = await fetchGoogleApi(
     `https://sqladmin.googleapis.com/sql/v1beta4/projects/${encodeURIComponent(identity.projectId)}/instances/${encodeURIComponent(identity.instanceName)}`,
-    { headers: { Authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(15_000) },
+    token,
+    { timeoutMs: 15_000 },
   );
   if (!response.ok) throw new Error(`Cannot inspect external database ${identity.instanceName} (HTTP ${response.status}).`);
   return response.json() as Promise<{
@@ -780,14 +749,6 @@ export function assertNoStoppedDatabaseUpdate(view: TofuPlanView, requestedName?
   }
 }
 
-function commandEnvironment(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) {
-    if (/^(GOOGLE_|GCLOUD_|CLOUDSDK_|TF_|TOFU_)/i.test(key)) delete env[key];
-  }
-  return env;
-}
-
 type SqlDeletionValues = { name?: string; deletion_protection?: boolean; settings?: { deletion_protection_enabled?: boolean }[] };
 function assertSqlDeletionAllowed(show: {
   resource_changes?: { type: string; change: { actions: string[]; before?: SqlDeletionValues } }[];
@@ -885,7 +846,6 @@ function startApplyExecutorHeartbeat(
 }
 
 export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, EnvironmentDestroyPort {
-  private readonly execute: Command;
   private readonly accessToken: NonNullable<OpenTofuRunnerOptions['accessToken']>;
   private readonly checkApis?: NonNullable<OpenTofuRunnerOptions['checkApis']>;
   private readonly readDiskSize?: NonNullable<OpenTofuRunnerOptions['readDatabaseDiskSize']>;
@@ -910,8 +870,7 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
         this.executorHeartbeatIntervalMs >= this.executorLeaseDurationMs) {
       throw new Error('Configure a positive executor heartbeat interval shorter than its lease duration.');
     }
-    this.execute = options.execute ?? executeTofu;
-    this.accessToken = options.accessToken ?? userAccessToken;
+    this.accessToken = options.accessToken ?? tofuUserAccessToken;
     this.checkApis = options.checkApis ?? (options.execute ? undefined : checkRequiredGcpApis);
     this.readDiskSize = options.readDatabaseDiskSize ?? (options.execute ? undefined : readDatabaseDiskSize);
     this.reconcileIamUser = options.reconcileIamUser;
@@ -1746,40 +1705,31 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
   ): Promise<T> {
     const prefix = statePrefix(target);
     const { bucket } = await this.location(target);
-    await mkdir(this.options.workDirectory, { recursive: true, mode: 0o700 });
-    const cwd = await mkdtemp(join(this.options.workDirectory, 'soldeck-tofu-'));
+    const cwd = await createPrivateWorkFolder(this.options.workDirectory, 'soldeck-tofu-');
     try {
       if (typeof source === 'string') {
-        await Promise.all(moduleFiles.map(file => copyFile(join(source, file), join(cwd, file))));
-        await writeFile(join(cwd, varsFile), JSON.stringify(buildOpenTofuVariables(target, resources!)), { mode: 0o600 });
+        await Promise.all(moduleFiles.map(file => copyPrivateFile(join(source, file), join(cwd, file))));
+        await writePrivateFile(join(cwd, varsFile), JSON.stringify(buildOpenTofuVariables(target, resources!)));
       } else {
         for (const file of [...moduleFiles, planFile, approvedVarsFile, lockFile]) {
           const bytes = source.get(file);
-          if (bytes) await writeFile(join(cwd, file === approvedVarsFile ? varsFile : file), bytes, { mode: 0o600 });
+          if (bytes) await writePrivateFile(join(cwd, file === approvedVarsFile ? varsFile : file), bytes);
         }
       }
-      const env = commandEnvironment();
-      env.TF_IN_AUTOMATION = '1';
-      // Initialize with the signed-in account's ADC file (never a token: the GCS backend could
-      // otherwise persist an environment-derived token in the plan).
-      const credentials = this.options.execute ? null : await describeCredentials();
-      const initEnv = credentials?.path ? { ...env, GOOGLE_APPLICATION_CREDENTIALS: credentials.path } : env;
-      await this.execute([
-        'init', '-input=false', '-no-color', '-backend-config=bucket=' + bucket,
-        '-backend-config=prefix=' + prefix, '-backend-config=access_token=',
-        ...(typeof source !== 'string' && source.has(lockFile) ? ['-lockfile=readonly'] : []),
-      ], { cwd, env: initEnv, signal });
-
-      // Every OpenTofu command runs as the signed-in account with a token minted for that command,
-      // so a long run never starts with a nearly expired token. No user_project_override: the
-      // provider sends no quota project (the policy is described in gcp-user-credentials.ts).
+      const run = await initTofuSession({
+        cwd,
+        bucket,
+        prefix,
+        readonlyLockfile: typeof source !== 'string' && source.has(lockFile),
+        execute: this.options.execute,
+        describeCredentials: this.options.describeCredentials,
+        accessToken: () => this.accessToken(target.projectId),
+        signal,
+      });
       const token = await this.accessToken(target.projectId);
-      return await operation(cwd, async (args, commandSignal = signal) => this.execute(args, {
-        cwd, env: { ...env, GOOGLE_OAUTH_ACCESS_TOKEN: await this.accessToken(target.projectId) },
-        ...(commandSignal ? { signal: commandSignal } : {}),
-      }), token);
+      return await operation(cwd, run, token);
     } finally {
-      await rm(cwd, { recursive: true, force: true });
+      await removeWorkFolder(cwd);
     }
   }
 }

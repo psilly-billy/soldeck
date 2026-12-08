@@ -1,5 +1,50 @@
 # Changelog
 
+## Unreleased: an access key for the local port, and fixes from three reviews
+
+Three outside reviews of Soldeck found the points below. Each is fixed at its cause, with a test that fails without the fix. The database schema moves to version 56; Soldeck applies the change itself at the next start.
+
+### What you will notice
+
+- **Open one link, once per browser.** Soldeck now answers only a browser or program that carries its access key, a random secret that only your user account on this computer can read. `pnpm start` prints a one-time link in its "Soldeck is ready" line; opening it links the browser, and after that `http://127.0.0.1:3000` is enough, also after restarts and updates. A browser that is not linked gets a short page that says so. `pnpm access-link` prints a new link, `--cookie` prints the header for scripts, `--reset` replaces the key. See [Link your browser once](docs/signing-in.md#link-your-browser-once).
+- **Start Soldeck with `pnpm start` or `pnpm dev`.** Started any other way (for example `next dev` by hand) it answers every request with HTTP 503 and says why.
+- **Connect GitHub once per Google account.** A GitHub connection made before this version belongs to no account. Click **Connect GitHub** once; Git sources that already deploy keep deploying meanwhile. See [docs/github-app.md](docs/github-app.md).
+
+### Added
+
+- **An access key for the local port** ([ADR 0008](docs/adr/0008-access-key-for-the-local-port.md)). Before, anything that could reach `127.0.0.1:<port>` acted as the signed-in Google account: another user of the computer, or a program under another account. Now every request needs the key, as an `HttpOnly`, `SameSite=Strict` cookie. The key is checked in front of the web server itself, so the development server's own addresses (hot reload, its debugging helpers) are covered too. If the key cannot be read, Soldeck refuses every request.
+- **Only Soldeck's own pages can send it requests.** A request started by any other page, including one served from another port of this computer, is refused even when it carries the key, whether it reads or changes something. The `Host` must be exactly `127.0.0.1`, `localhost` or `[::1]`.
+- **`pnpm start` and `pnpm doctor` do not hand the key to a stranger.** Before they send the key to whatever listens on the web port, that listener must prove it holds the same key.
+- **Security headers on every answer**: pages, API answers, errors and redirects carry `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, a `Referrer-Policy` and a Content-Security-Policy with `frame-ancestors 'none'`, so no other site can show Soldeck inside a frame.
+- **A size limit on every request body**, in one place: 64 KiB unless an address asks for more, and never more than 1 MiB. A larger body is refused with HTTP 413 before anything reads it.
+- **A request id for failures.** When something fails that Soldeck did not foresee, the answer ends "The terminal where Soldeck runs shows why (request `<id>`)", the terminal has one line `Request <id> failed (...)` with the cause, and API answers carry the id as `requestId` and in `X-Request-Id`. Before, most such failures were answered with a fixed sentence and logged nowhere.
+- **GitHub connections belong to the Google account that made them** ([ADR 0007](docs/adr/0007-github-connections-belong-to-a-google-account.md)). Another account on the same install does not see the connection in the repository picker, cannot list its repositories or branches, and cannot wire it to anything or change a Git source that uses it. It sees why, with a **Connect GitHub** link.
+
+### Fixed
+
+- **An account could still learn of projects it cannot reach** in a number of places: answers of the GitHub setup addresses, finished and running deletions of a grouping with Environments in several projects, the count of waiting background work, the records-bucket notes, bucket and billing answers, Activity filters, lookups by request id, the question a copied database asks, detail pages that remembered a result without the account's hidden projects, and ownership previews that named a dependency in another project. All answer now as if the hidden project did not exist. The check that reads every id a request names now also reads ids written without dashes, in capitals, as object keys, or deep inside a body, whatever the body's type. What is known and kept is listed in [SECURITY.md](SECURITY.md#what-another-google-account-sees-on-the-same-computer).
+- **Deleting a grouping with Environments in several projects** removes only the Environments in projects your account can reach, and the grouping stays for the accounts that reach the others. An Environment added while the deletion runs still stops it.
+- **Deleting a project is no longer blocked** by a running deletion that only concerns another project's Environments.
+- **Every API address goes through one wrapper** that makes the checks above, reads the body once and answers errors the same way. It replaces more than thirty copies of the error handling. A test fails when a route file does not use it.
+- **A body that is not JSON** is answered `400 Invalid JSON body.` from one place. Before, each module recognised it by itself, and an internal error of the same kind could be mistaken for a bad request.
+- **Adding an existing Cloud Run service to an Environment, and "This is mine":**
+  - A failure now shows what Google or OpenTofu said (the missing permission and the resource, the API that is off, a service that is gone) instead of a fixed sentence. Tokens, signed-URL parameters and local paths are removed from stored messages.
+  - OpenTofu is given a short list of environment variables instead of the worker's whole environment, so database addresses, GitHub secrets and stray Google or Terraform settings no longer reach it or the provider.
+  - OpenTofu reads and writes the records bucket as the signed-in account in every step. Before, the plan and apply steps could fall back to whatever credentials OpenTofu found on the computer, or to none. The token is no longer saved in OpenTofu's settings or in a saved preview.
+  - `SOLDECK_TOFU_BIN` is read in one place, by the worker and by `pnpm doctor`: spaces and quotes around the value are fine, a relative path is read from the Soldeck folder, and a program that cannot be started says so instead of blaming Google permissions.
+  - On Windows, a command that runs out of time or is cancelled is stopped together with everything it started.
+- **The web app's configuration file loads nothing of the app** (`apps/web/next.config.ts`). Before, updating Soldeck's files while it ran could stop the web server, because the configuration was loaded before a file it needed was in place.
+- The Cloud SQL client of the worker no longer follows a redirect with the account's token.
+
+### Removed
+
+- The address `POST /api/webhooks/github`. GitHub could never reach it, because Soldeck listens on this computer only. Pushes arrive through the Pub/Sub receiver described in [docs/github-app.md](docs/github-app.md), as before.
+
+### Known and not closed
+
+- The access key is a cookie, and browsers send cookies to every port of `127.0.0.1`. A web server that another user or program runs on a local port receives the key if you open its address in a linked browser. See [Known limits](docs/known-limits.md#local-access).
+- OpenTofu sends your sign-in file's quota project with its reads and writes of the records bucket. See [Known limits](docs/known-limits.md#running-it).
+
 ## Unreleased: a short README and a documentation set
 
 No change to Soldeck itself: this only touches documentation and images.

@@ -145,5 +145,5 @@ This feature is for screenshots and people looking at your screen. It is not a s
 ## Who can reach Soldeck
 
 - The web server listens on `127.0.0.1` only.
-- Soldeck has no password of its own. Every program and user on the computer that can reach that port can use it as you.
-- Do not put a proxy or tunnel in front of it. See [Signing in](signing-in.md).
+- Every request must carry your access key, a secret only your user account on this computer can read. A browser gets it once, by opening the link `pnpm start` prints. Other users of the computer, and their programs, cannot use Soldeck as you. Software running as you still can.
+- Do not put a proxy or tunnel in front of it. See [Signing in](signing-in.md#link-your-browser-once).

@@ -7,7 +7,8 @@ import {
 import { unconfirmedInstallConflict } from '../../../packages/db/src/install-identity';
 import type { OwnershipChange, OwnershipPreview } from '../../../packages/core/src/resource-adoption';
 import { CLAIM_NO_CHECKER_REFUSAL, type ClaimLiveCheck, type ResourceClaimRecord } from '../../../packages/core/src/resource-claim';
-import { StaleOwnershipPreview, type AdoptionExecutionPort, type OwnershipSnapshot } from './resource-adoption-adapter';
+import { OwnershipFailure, StaleOwnershipPreview, type AdoptionExecutionPort, type OwnershipSnapshot } from './resource-adoption-adapter';
+import { redactSensitiveText, TOFU_ERROR_MESSAGE_LIMIT } from './tofu-command';
 import type { ClaimLiveCheckPort } from './resource-claim-check';
 
 interface Checkpoint {
@@ -75,18 +76,25 @@ async function currentEnvironment(client: PoolClient, change: OwnershipChange) {
   return environment;
 }
 
+/**
+ * Marks the dependencies Soldeck already has in its inventory. Only the project of the change is
+ * searched. The worker runs for no account, and what it stores here is read by every account that
+ * reaches this project: a resource of another stored project may be in a project that account
+ * cannot reach, so it is left exactly as a dependency Soldeck does not know (no id, and only what
+ * Google answered about it).
+ */
 async function resolveDependencies(db: Pool, change: OwnershipChange, preview: OwnershipPreview) {
   for (const dependency of preview.dependencies) {
     const [project, region, native] = dependency.resourceType === 'database'
       ? dependency.nativeName.split(':') : dependency.nativeName.split('/').filter((_, index) => index % 2);
+    if (project !== change.identity.projectId) continue;
     const { rows: [row] } = await db.query<{ id: string }>(`SELECT er.id
-      FROM external_resources er JOIN cloud_targets ct
-        ON (ct.organization_id, ct.id) = (er.organization_id, er.cloud_target_id)
-      WHERE er.organization_id = $1 AND ct.project_id = $2 AND ct.disconnected_at IS NULL
+      FROM external_resources er
+      WHERE er.organization_id = $1 AND er.cloud_target_id = $2
         AND er.resource_type = $3 AND er.native_name = $4
         AND ($5::text IS NULL OR er.region = $5)
-      ORDER BY (ct.id = $6) DESC, er.id LIMIT 1`, [change.organizationId, project, dependency.resourceType,
-      native ?? region, dependency.resourceType === 'database' ? region : null, change.cloudTargetId]);
+      ORDER BY er.id LIMIT 1`, [change.organizationId, change.cloudTargetId, dependency.resourceType,
+      native ?? region, dependency.resourceType === 'database' ? region : null]);
     if (row) {
       dependency.externalResourceId = row.id;
       if (dependency.resolution !== 'missing') dependency.resolution = 'resolved';
@@ -101,7 +109,10 @@ async function finish(client: PoolClient, change: Row) {
   if (change.action === 'adopt') {
     const preview = change.preview;
     if (!preview?.spec) throw new Error('The saved adoption preview is incomplete.');
-    const summary = { identity, adoptedAt: new Date().toISOString(), dependencies: preview.dependencies, limitations: preview.limitations };
+    // The kept summary is read with the service by every account: it names each dependency as Cloud Run
+    // does and carries no id of another row.
+    const dependencies = preview.dependencies.map(({ externalResourceId: _inventoryId, ...dependency }) => dependency);
+    const summary = { identity, adoptedAt: new Date().toISOString(), dependencies, limitations: preview.limitations };
     const result = await client.query(`INSERT INTO managed_resources
         (organization_id, environment_id, id, resource_type, name, compute_driver, spec, applied_spec, status, console_url, adoption)
       VALUES ($1,$2,$3,'service',$4,'cloud_run',$5,$5,'healthy',$6,$7)
@@ -130,6 +141,30 @@ async function finish(client: PoolClient, change: Row) {
   [organizationId, change.id, change.externalResourceId, { action: change.action, identity, verifiedAt: new Date().toISOString() }]);
 }
 
+const RECONCILIATION_NEEDED = 'The isolated state change needs administrator reconciliation.';
+
+/** The sentence a failure is stored and shown with: the adapter's own reason when it gave one for the user. */
+function failureMessage(error: unknown, unforeseen: string): string {
+  return error instanceof StaleOwnershipPreview || error instanceof ClaimRefused || error instanceof OwnershipFailure
+    ? error.message : unforeseen;
+}
+
+/**
+ * Writes the original error to the worker log, once. A stale preview and a refused claim are
+ * ordinary outcomes whose whole text is stored, so they are not logged. Tokens are removed; local
+ * paths stay, because the log is on the user's own machine and the paths help to find the cause.
+ */
+function logFailure(change: OwnershipChange, phase: OwnershipJob['phase'], error: unknown) {
+  if (error instanceof StaleOwnershipPreview || error instanceof ClaimRefused) return;
+  const original: unknown = error instanceof OwnershipFailure && error.cause !== undefined ? error.cause : error;
+  const detail = original instanceof Error
+    ? [original.stack ?? `${original.name}: ${original.message}`,
+      'detail' in original && typeof original.detail === 'string' ? original.detail : ''].filter(Boolean).join(' | ')
+    : String(original);
+  console.error(`Ownership change ${change.id} (${change.action} of ${change.identity.nativeName}, ${phase}) failed: `
+    + redactSensitiveText(detail, { keepPaths: true }));
+}
+
 async function processOwnershipJob(pool: Pool, adapter: AdoptionExecutionPort, job: OwnershipJob, checker?: ClaimLiveCheckPort) {
   const change = await load(pool, job);
   if (!change) return;
@@ -152,8 +187,8 @@ async function processOwnershipJob(pool: Pool, adapter: AdoptionExecutionPort, j
         WHERE organization_id = $1 AND id = $2 AND status = 'planning'`,
       [job.organizationId, job.id, preview, digest, checkpoint]);
     } catch (error) {
-      const message = error instanceof StaleOwnershipPreview || error instanceof ClaimRefused
-        ? error.message : 'The ownership preview could not be prepared.';
+      logFailure(change, job.phase, error);
+      const message = failureMessage(error, 'The ownership preview could not be prepared. The worker log has the details.');
       const failed = await pool.query(`UPDATE resource_ownership_changes SET status = 'failed', completed_at = clock_timestamp(), error_message = $3
         WHERE organization_id = $1 AND id = $2 AND status = 'planning'`, [job.organizationId, job.id, message]);
       if (claim && failed.rowCount) {
@@ -208,11 +243,12 @@ async function processOwnershipJob(pool: Pool, adapter: AdoptionExecutionPort, j
     });
     if (claim && finished) await claimAudit(pool, change, claim, 'succeeded', { managedResourceId: change.managedResourceId });
   } catch (error) {
+    logFailure(change, job.phase, error);
     const recovery = mutationStarted || job.phase === 'reconcile';
+    // A change that may have started still needs reconciliation; what Google or OpenTofu said comes with it.
     const message = recovery
-      ? 'The isolated state change needs administrator reconciliation.'
-      : error instanceof StaleOwnershipPreview || error instanceof ClaimRefused
-        ? error.message : 'The approved ownership change could not be executed.';
+      ? (error instanceof OwnershipFailure ? `${RECONCILIATION_NEEDED} ${error.message}`.slice(0, TOFU_ERROR_MESSAGE_LIMIT) : RECONCILIATION_NEEDED)
+      : failureMessage(error, 'The approved ownership change could not be executed. The worker log has the details.');
     const updated = await pool.query(`UPDATE resource_ownership_changes SET status = $3, error_message = $4,
       completed_at = CASE WHEN $3 = 'failed' THEN clock_timestamp() ELSE NULL END
       WHERE organization_id = $1 AND id = $2 AND status = 'executing'`,

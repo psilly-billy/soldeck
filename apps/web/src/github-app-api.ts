@@ -1,11 +1,12 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
-  DeploymentConflict, DeploymentNotFound,
-  isGitHubId, isUuid,
+  DeploymentConflict, DeploymentNotFound, NotVisibleToAccountError,
+  isGitHubId, isUuid, type ActorContext,
 } from '@soldeck/core';
 import { GitHubAppClient, GitHubAppError, githubAppCredentials } from '@soldeck/core/github-app';
 import { githubAppInstallations } from '@soldeck/db';
-import { authenticateRequest, authorizeRequest, authErrorResponse, jsonNoStore } from './auth';
+import { respond } from './api-route';
+import { authenticateRequest, authorizeRequest, jsonNoStore } from './auth';
 import { resourceDetailHref } from './lib/workspace-urls';
 import { getRuntime } from './runtime';
 
@@ -83,8 +84,13 @@ function setState(config: Setup, state?: SetupState) {
     state ? TTL_SECONDS : 0}${config.secure ? '; Secure' : ''}`;
 }
 
-async function readState(request: Request, config: Setup, oauth: boolean) {
-  const actor = await authenticateRequest(request);
+/**
+ * The setup state of this browser, when it belongs to the signed-in account and to this step.
+ * The caller has signed the request in first (`authenticateRequest`), before anything else is
+ * answered: the ids in the state are not in the address, so the request guard cannot see them,
+ * and the caller checks them with `requireScope` before it answers or redirects anywhere.
+ */
+function readState(request: Request, config: Setup, oauth: boolean, actor: ActorContext) {
   const value = cookie(request, stateCookieName(config));
   const [payload, signature, ...extra] = value.split('.');
   if (!payload || !signature || extra.length || value.length > 4096) return undefined;
@@ -113,17 +119,22 @@ function setupReturn(config: Setup, state: SetupState, status: string) {
   return redirect(`${config.origin}${path}?githubSetup=${status}`, config);
 }
 
-function githubError(error: unknown) {
-  return authErrorResponse(error) ?? (error instanceof GitHubAppError || error instanceof DeploymentNotFound || error instanceof DeploymentConflict
+const answer = (run: () => Promise<Response>) => respond(run, {
+  failure: 'GitHub App request failed. Try again.',
+  errors: error => error instanceof GitHubAppError || error instanceof DeploymentNotFound || error instanceof DeploymentConflict
     ? jsonNoStore({ error: error.message }, { status: error instanceof GitHubAppError ? error.status : error instanceof DeploymentNotFound ? 404 : 409 })
-    : jsonNoStore({ error: 'GitHub App request failed. Try again.' }, { status: 500 }));
-}
+    : null,
+});
 
 export function githubAppSetupPage(request: Request) {
-  try {
+  return answer(async () => {
+    // Signed in first, like every other route: the page names an Environment or a Service.
+    const actor = await authorizeRequest(request);
     const config = requiredSetup();
     const params = new URL(request.url).searchParams;
     const scope = setupScope(params);
+    const { pool } = await getRuntime();
+    await requireScope(githubAppInstallations(pool, actor), scope);
     const field = scope.serviceId ? 'serviceId' : 'environmentId';
     const id = scope.serviceId ?? scope.environmentId;
     const origin = config.origin.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
@@ -150,13 +161,11 @@ export function githubAppSetupPage(request: Request) {
         'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; frame-ancestors 'none'; base-uri 'none'`,
         'X-Content-Type-Options': 'nosniff' } },
     );
-  } catch (error) {
-    return githubError(error);
-  }
+  });
 }
 
-export async function startGitHubAppSetup(request: Request) {
-  try {
+export function startGitHubAppSetup(request: Request) {
+  return answer(async () => {
     const actor = await authenticateRequest(request);
     const config = requiredSetup();
     const fetchSite = request.headers.get('sec-fetch-site');
@@ -171,16 +180,17 @@ export async function startGitHubAppSetup(request: Request) {
     const state = { actor: actor.actor, organizationId: actor.organizationId,
       ...scope, expiresAt: Date.now() + TTL_SECONDS * 1000, nonce: randomBytes(32).toString('base64url') };
     return redirect(`https://github.com/apps/${config.slug}/installations/new?state=${state.nonce}`, config, state);
-  } catch (error) {
-    return githubError(error);
-  }
+  });
 }
 
-export async function continueGitHubAppSetup(request: Request) {
-  try {
+export function continueGitHubAppSetup(request: Request) {
+  return answer(async () => {
+    const actor = await authenticateRequest(request);
     const config = requiredSetup();
-    const verified = await readState(request, config, false);
+    const verified = readState(request, config, false, actor);
     if (!verified) throw new GitHubAppError('GitHub setup expired or did not match this session. Start again from Soldeck.', 403);
+    // Before any redirect: the Environment or Service in the state may be in a project this account cannot reach.
+    await requireScope(githubAppInstallations((await getRuntime()).pool, actor), verified.state);
     const params = new URL(request.url).searchParams;
     const installationId = params.get('installation_id');
     if (params.get('setup_action') === 'request') return setupReturn(config, verified.state, 'requested');
@@ -194,48 +204,50 @@ export async function continueGitHubAppSetup(request: Request) {
       code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
     }).toString();
     return redirect(authorizationUrl.href, config, state);
-  } catch (error) {
-    return githubError(error);
-  }
+  });
 }
 
-export async function finishGitHubAppSetup(request: Request) {
-  try {
+export function finishGitHubAppSetup(request: Request) {
+  return answer(async () => {
+    const actor = await authenticateRequest(request);
     const config = requiredSetup();
-    const verified = await readState(request, config, true);
+    const verified = readState(request, config, true, actor);
     if (!verified) throw new GitHubAppError('GitHub setup expired or did not match this session. Start again from Soldeck.', 403);
-    const { state, actor } = verified;
+    const { state } = verified;
+    const { pool } = await getRuntime();
+    const installations = githubAppInstallations(pool, actor);
+    // Before any redirect (a cancelled setup returns to the page of the Environment or Service in the state).
+    await requireScope(installations, state);
     const code = new URL(request.url).searchParams.get('code');
     if (!code || !state.verifier || !state.installationId) return setupReturn(config, state, 'cancelled');
 
     try {
-      const { pool } = await getRuntime();
-      const installations = githubAppInstallations(pool, actor);
-      await requireScope(installations, state);
       const token = await config.client.exchangeCode(code, config.secret, `${config.origin}${API}/callback`, state.verifier);
       const installation = await config.client.verifyInstaller(state.installationId, token);
       await installations.bind(installation);
       return setupReturn(config, state, 'connected');
     } catch (error) {
+      // A project the signed-in account cannot reach is answered like on every other route.
+      if (error instanceof NotVisibleToAccountError) throw error;
       const result = error instanceof DeploymentConflict ? 'already-connected'
         : error instanceof GitHubAppError && error.status === 403 ? 'denied' : 'failed';
       return setupReturn(config, state, result);
     }
-  } catch (error) {
-    return githubError(error);
-  }
+  });
 }
 
-export async function githubAppPicker(request: Request) {
-  try {
+export function githubAppPicker(request: Request) {
+  return answer(async () => {
     const actor = await authorizeRequest(request);
     const params = new URL(request.url).searchParams;
     const scope = setupScope(params);
+    const { pool } = await getRuntime();
+    // Only the installations the signed-in Google account connected itself are listed or used.
+    const installations = githubAppInstallations(pool, actor);
+    // Before anything is answered, also "GitHub is not set up": the Environment or Service must be one this account can see.
+    await requireScope(installations, scope);
     const config = setupConfig();
     if (!config) return jsonNoStore({ available: false, installations: [] });
-    const { pool } = await getRuntime();
-    const installations = githubAppInstallations(pool, actor);
-    await requireScope(installations, scope);
     const installationId = params.get('installationId');
     if (!installationId) {
       return jsonNoStore({ available: true, setupOrigin: config.origin, installations: await installations.list() });
@@ -247,6 +259,7 @@ export async function githubAppPicker(request: Request) {
     if (!isGitHubId(installationId) || !Number.isSafeInteger(page) || page < 1) {
       throw new GitHubAppError('Choose a valid GitHub installation and page.', 400);
     }
+    // Before GitHub is asked for repositories or branches.
     await installations.requireInstallation(installationId);
     if (repositoryId === null && repository === null) return jsonNoStore(await config.client.repositories(installationId, page));
     if (!isGitHubId(repositoryId) || !repository || !/^[a-z\d][a-z\d-]{0,38}\/[a-z\d_.-]{1,100}$/i.test(repository) ||
@@ -254,7 +267,5 @@ export async function githubAppPicker(request: Request) {
       throw new GitHubAppError('Choose a valid GitHub repository.', 400);
     }
     return jsonNoStore(await config.client.branches(installationId, repositoryId, repository, page));
-  } catch (error) {
-    return githubError(error);
-  }
+  });
 }
