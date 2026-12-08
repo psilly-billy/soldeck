@@ -1,6 +1,6 @@
 # Keyless Service Account Impersonation for Cloud Targets
 
-**Status: Superseded by round 17 ([ADR 0005](0005-act-as-the-signed-in-google-account.md)).** Soldeck no longer impersonates a `soldeck-operator` service account. It acts as the signed-in Google account. This record is kept for history.
+**Status: Superseded by [ADR 0005](0005-act-as-the-signed-in-google-account.md).** Soldeck no longer impersonates a `soldeck-operator` service account. It acts as the signed-in Google account. This record is kept for history.
 
 The control plane will authenticate to every `Cloud Target` exclusively via keyless Service Account Impersonation (short-lived tokens via `roles/iam.serviceAccountTokenCreator`), bootstrapped by a single user-run command in their GCP project. We will never store uploaded Service Account JSON keys, even in Phase 1.
 

@@ -89,7 +89,7 @@ A tracked, auditable day-2 action executed against a Cloud Target, Environment, 
 _Avoid_: Runbook, action, script, command, workflow
 
 **Audit Log**:
-An immutable, chronological record of every Deployment, Operation, and structural change performed within an Organization, including actor, target, diff, and outcome. It is the stored record behind **Activity**; the UI shows it only as "raw audit entries".
+An immutable, chronological record of every Deployment, Operation, and structural change performed within an Organization, including actor, target, diff, and outcome. It is the stored record behind **Activity**; the UI shows single entries when you tick **Show each step separately**.
 _Avoid_: Event log
 
 **Activity**:

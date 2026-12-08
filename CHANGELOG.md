@@ -1,8 +1,22 @@
 # Changelog
 
-## Unreleased: a smaller, faster test suite (round 22)
+## Unreleased: a short README and a documentation set
 
-No change to Soldeck itself: this round only touches tests, test helpers, the test configuration and docs.
+No change to Soldeck itself: this only touches documentation and images.
+
+### Added
+
+- A documentation set in `docs/`, with an index in [docs/README.md](docs/README.md): getting started, how it works, safety and permissions, known limits, settings and commands, troubleshooting, backup and restore, and one guide per area (projects, services, jobs and schedules, databases, buckets, secrets, access, APIs, billing and cost, deploys from GitHub, the project map, blueprints, existing resources).
+- Screenshots in `docs/images/`, taken from a throw-away copy of Soldeck with made-up data.
+
+### Changed
+
+- The README is now a short overview: what Soldeck is, who it is for, what it does, how to install it, and what is not there yet. The reference sections it had moved to `docs/`.
+- Older pages no longer use internal working names for versions. `docs/upgrading.md` shows the current schema version in its example and has a working command where a line break was written as text. `CONTRIBUTING.md` no longer points to a file that is not in the repository.
+
+## Unreleased: a smaller, faster test suite
+
+No change to Soldeck itself: this change only touches tests, test helpers, the test configuration and docs.
 
 ### Changed
 
@@ -15,7 +29,7 @@ No change to Soldeck itself: this round only touches tests, test helpers, the te
 
 - Tests for three things that had none: two starts at the same moment (web app and worker) setting up one empty database, what a bucket's row says about it on the Resources tab, and an old project link without an environment.
 
-## Unreleased: delete and restore a project, each account sees only its own projects (round 21)
+## Unreleased: delete and restore a project, each account sees only its own projects
 
 ### Added
 
@@ -42,7 +56,7 @@ No change to Soldeck itself: this round only touches tests, test helpers, the te
 - The sign-in screen's notice about queued work now says that work for projects the new account cannot reach keeps waiting.
 - Test data no longer uses a project name that looks like a real one.
 
-## Unreleased: create a project, privacy on screen, waiting explained (round 20)
+## Unreleased: create a project, privacy on screen, waiting explained
 
 ### Added
 
@@ -59,12 +73,12 @@ No change to Soldeck itself: this round only touches tests, test helpers, the te
 
 - The Settings page no longer scrolls sideways on a narrow screen (the "Sign out and revoke" button now wraps).
 
-## Unreleased: schedules from outside, checks on every pull request (round 19)
+## Unreleased: schedules from outside, checks on every pull request
 
 ### Added
 
 - Schedules made outside Soldeck. A Cloud Scheduler job that Soldeck did not create is now listed as a **Schedule** ("Existing in GCP") on the project's Map tab, under "Not in any environment", and on an environment's Resources tab when it starts one of that environment's jobs. The row shows when it runs (the cron text and time zone), whether it is enabled or paused, and what it starts. **Delete from Google Cloud** in its row menu works like for the other resources Soldeck did not create: the same warning, the typed name, a tracked operation in Activity. It is disabled only when your Google account lacks `cloudscheduler.jobs.delete`. The schedule of a job you created in Soldeck is not listed here: it stays on that job. From a schedule that calls a web address, Soldeck stores the address without its query string, user or password, and never its headers or body. Soldeck now also asks Google about `cloudscheduler.jobs.delete` when it checks what your account can do (database schema version 54).
-- The Access page asks before it gives access to a workload identity, a workforce identity or a Kubernetes service account (`principal://`, `principalSet://`, `serviceAccount:<project>.svc.id.goog[...]`). These are identities from outside Google (GitHub Actions, AWS, Azure, another identity provider), not Google accounts. Soldeck says who gets the access in plain words (one identity, a group, everyone with an attribute value, or the whole pool) and asks "Are you sure?" (`external_identity`); the answer is kept in Activity. Taking such access away is not asked. Before this round these grants went through without a question. API clients: `POST /api/cloud-targets/{id}/iam/bindings` and `/iam/members` now answer `409 confirmation_required` for these members until the request carries `confirmOverrides: ["external_identity"]`.
+- The Access page asks before it gives access to a workload identity, a workforce identity or a Kubernetes service account (`principal://`, `principalSet://`, `serviceAccount:<project>.svc.id.goog[...]`). These are identities from outside Google (GitHub Actions, AWS, Azure, another identity provider), not Google accounts. Soldeck says who gets the access in plain words (one identity, a group, everyone with an attribute value, or the whole pool) and asks "Are you sure?" (`external_identity`); the answer is kept in Activity. Taking such access away is not asked. Before this change these grants went through without a question. API clients: `POST /api/cloud-targets/{id}/iam/bindings` and `/iam/members` now answer `409 confirmation_required` for these members until the request carries `confirmOverrides: ["external_identity"]`.
 - Checks on every pull request. A GitHub Actions workflow (`.github/workflows/ci.yml`) installs, typechecks, builds and runs the whole test suite on every pull request and every push to `main`, against a throw-away PostgreSQL. It needs no Google credentials and no secrets. See [CONTRIBUTING.md](CONTRIBUTING.md#continuous-integration).
 - The "Background work is paused" notice on the sign-in screen says what happens to GitHub pushes when a webhook receiver is set up: they wait in Google Cloud, for 7 days unless you set the queue up differently, and are lost after that. [docs/github-app.md](docs/github-app.md#pushes-while-you-are-signed-out) and [SECURITY.md](SECURITY.md#sign-out-and-revoke) explain it for both ways of receiving pushes.
 
@@ -84,7 +98,7 @@ No change to Soldeck itself: this round only touches tests, test helpers, the te
 - Dialogs keep the keyboard focus when the button that was pressed goes away (Delete, Retry, Cancel what remains). A long message from Google no longer makes the delete-application dialog scroll sideways.
 - "1 day" instead of "1 days" for a final backup kept for one day. "Google Cloud refused this change:" is no longer said twice in front of Google's reason.
 
-## Unreleased: Google sign-in is the only way in (round 18)
+## Unreleased: Google sign-in is the only way in
 
 ### Removed
 
@@ -110,7 +124,7 @@ No change to Soldeck itself: this round only touches tests, test helpers, the te
 
 - **Remove it for me** (the old `soldeck-operator` account) now also removes the account's access on the shared records bucket of older installs (`SOLDECK_STATE_BUCKET`), and removes what Google leaves behind after the account is deleted (`deleted:serviceAccount:...` entries) from the project and from every records bucket. The note stays until those are gone, also when the account itself no longer exists.
 
-## Unreleased: your own Google login (round 17)
+## Unreleased: your own Google login
 
 Soldeck uses your own Google login and nothing more. It acts as the Google account you sign in with, and can do exactly what that account can do in Google Cloud.
 

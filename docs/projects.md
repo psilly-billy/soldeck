@@ -1,0 +1,146 @@
+# Projects, applications and environments
+
+This guide explains how you connect, create, organise, sync, disconnect and delete Google Cloud projects in Soldeck. It also explains how you work with applications and environments inside a project.
+
+## In short
+
+- Connecting a project to Soldeck changes nothing in Google Cloud.
+- Each project holds one or more environments, which are isolated stages with their own OpenTofu state.
+- A Protected environment pauses changes at a preview until you type the environment name to confirm.
+- Disconnecting a project leaves your Google Cloud resources running, while deleting a project deletes it in Google Cloud.
+
+## The Projects page
+
+![The Projects page: three projects, each with what your Google account can do there](images/projects.png)
+
+Opening Soldeck takes you to the **Projects** page. It shows only projects your signed-in Google account can reach in Google Cloud (see [Security](../SECURITY.md)). Depending on what you have connected, the page shows up to three sections:
+
+- **Managed projects**: cards for each connected Google Cloud project (called a Cloud Target in Soldeck) that you chose to manage. Each card shows the GCP project ID, default region, connection status (**Not checked yet**, **Checking…**, **Connected**, or **Can't reach it**), a summary of what your Google account can do there, and a **Check again** (or **Try again**) button.
+- **Disconnected projects with environments**: projects you disconnected that still have environments. You can open those environments read-only or choose **Reconnect**.
+- **Deleted projects**: projects deleted in Google Cloud, either from Soldeck or outside it. Each entry offers **History**, **Restore** (or **Add back to Soldeck** if restored outside Soldeck), and **Remove from list**.
+
+When you have no connected or disconnected projects yet, Soldeck opens the project chooser (**Choose your projects** or **Add projects**). You can also open it at any time by choosing **Add projects**.
+
+## Choosing a project to manage
+
+The chooser lists the organisations, folders and projects your Google account can see. They are grouped by organisation and folder path, or listed under **No organisation**.
+
+To connect projects:
+
+1. Filter the list using **Search** (by name or project ID) or narrow it by access level: **All projects**, **Full control**, **Partial control**, **Read-only**, or **Not managed yet**.
+2. Tick one or more projects.
+3. Pick a **Default region for new services** (the default is `europe-west1`, and your choice is remembered in your browser).
+4. Choose **Manage with Soldeck**.
+
+If a project you have access to does not appear in the list, enter its ID under **Add a project by its ID** and choose **Manage with Soldeck**. A project ID is 6 to 30 lower-case letters, digits and hyphens, for example `acme-shop-prod`.
+
+Choosing a project changes nothing in Google Cloud. Soldeck saves the Cloud Target in its local database and runs a read-only check as your Google account to read your permissions and project status. You can still connect projects where you have read-only access. Soldeck shows their data and disables controls that need permissions your account does not hold.
+
+## Creating a project
+
+On the project chooser, choose **Create project** to ask Google Cloud to create a new project as your signed-in account.
+
+| Field | Rules and behaviour |
+|---|---|
+| **Project name** | 4 to 30 characters: letters, digits, spaces, hyphens, single quotes and exclamation marks. |
+| **Project ID** | 6 to 30 lower-case letters, digits and hyphens. Must start with a letter and not end with a hyphen. Suggested automatically from the name with a 6-digit suffix. Cannot be changed later. |
+| **Where it goes** | An organisation or folder where your account holds `resourcemanager.projects.create`, or **No organisation** (belongs to your Google account directly). Organisations or folders you lack permission for are shown disabled with the missing permission. |
+| **Billing account (optional)** | **None for now** or an open billing account where your account holds `billing.resourceAssociate`. Closed or unauthorised billing accounts are shown disabled. Most resources fail to deploy until a billing account is linked. |
+| **Default region for new services** | Stored in Soldeck only. Nothing is created in that region. |
+
+Choose **Continue** to review a summary of what Soldeck will ask Google Cloud to do, then choose **Create project**. Soldeck creates the project, links the billing account if you selected one, and adds the project to Soldeck. Nothing else is created: no records bucket is made and no APIs are turned on. If Google creates the project but refuses to link billing, the project stays created and Soldeck reports Google's reason so you can link billing later.
+
+## The project workspace and its tabs
+
+Opening a project takes you to its default environment workspace. From the header, you can switch environments with the environment switcher, jump to the project area, open the project in **GCP Console**, or start a **Sync**.
+
+### Environment workspace tabs
+
+![The Resources tab of an environment: three services, a job and more, all managed by Soldeck](images/resources.png)
+
+| Tab | What it holds |
+|---|---|
+| **Overview** | Read-only summary of the environment: status, items under **Needs attention**, cost scan summary and recent activity. |
+| **Resources** | Managed resources (created by Soldeck) in this environment and external resources (found in the project and not created by Soldeck, marked **Existing in GCP**), with filters by kind. |
+| **Deployments** | Rollout history and active deployments for services in this environment. |
+| **Activity** | Work currently **In progress** (including approvals and recovery) and the timeline of events for this environment and project-wide events. |
+| **Settings** | Environment settings in three sections: **General** (details and **Rename**), **Change protection** (**Standard** vs **Protected**), and **Danger zone** (**Tear down all resources** and **Delete environment** or **Forget this environment**). |
+
+### Project area tabs
+
+| Tab | What it holds |
+|---|---|
+| **Map** | Project architecture diagram, resource list, unassigned resources and **Outside changes** (changes made outside Soldeck, also called drift); see [Project map](project-map.md) and [Existing resources](existing-resources.md). |
+| **Cost & Billing** | Billing configuration, cost reports and cost scans; see [Billing and cost](billing-and-cost.md). |
+| **Access & setup** | What your Google account can do in the project, project IAM (Google Cloud's permission system) members and service accounts; see [Access](access.md). |
+| **APIs** | Enabled and available Google Cloud APIs for the project; see [APIs](apis.md). |
+| **Settings** | Project settings in four sections: **Connection** (display name, connection check, state bucket), **Sync schedule**, **Environments**, and **Danger zone** (**Disconnect project**, **Delete application**, **Delete project**). |
+
+## Applications and Environments
+
+In Soldeck's data model, an application groups one or more environments. Each environment is an isolated stage (such as `default`, `staging`, or `prod`) inside a Cloud Target, with its own OpenTofu state. When you first open a connected project, Soldeck creates a `default` environment under a grouping named after the project ID.
+
+To add an environment:
+
+1. Open the environment switcher in the workspace header (or **Open environment** in the project area) and choose **New environment**. You can also open project **Settings → Environments** and choose **New environment**.
+2. Enter a name of 1 to 100 characters, unique within the project.
+3. Pick a protection tier:
+   - **Standard** (default): changes apply automatically after Soldeck generates a preview.
+   - **Protected**: changes to GCP resources, traffic changes, rollbacks, password-user administration, and teardowns stop at a preview. They wait for you to type the environment name before Soldeck applies them. In OpenTofu, Protected environments also enable Cloud SQL deletion protection on managed databases.
+
+You can switch between **Standard** and **Protected** at any time in environment **Settings → Change protection** by choosing **Save protection**. Switching a Protected environment back to **Standard** asks you to confirm. Creating, renaming, or changing the protection tier of an environment changes only Soldeck's database and needs no Google Cloud permission.
+
+To remove an entire application and all of its managed resources across its environments, use project **Settings → Danger zone → Delete application**. Soldeck previews every resource to be deleted, asks for database backup choices and bucket-object confirmation where needed, and asks you to type the application name. During deletion, it shows progress per resource with **Retry** and **Cancel what remains** if a run stops halfway.
+
+## Syncing and checking access
+
+- **Sync**: choose **Sync** in the workspace header to read the current resources in the project from Google Cloud (services, jobs, databases, secrets, buckets and Cloud Scheduler jobs). Syncing is read-only. You can also set up recurring background syncs in project **Settings → Sync schedule**. Use **Enable schedule** or **Pause schedule**, and pick an interval: **Every 15 minutes**, **Hourly (60 min)**, **Every 6 hours**, **Every 12 hours**, **Daily (24 hours)**, or **Weekly (7 days)**.
+- **Check connection**: in project **Settings → Connection** (or **Check again** on a project card on the Projects page), Soldeck checks that your signed-in account can reach the project. It also checks your permissions and key APIs without changing anything in Google Cloud.
+- **Check my access again**: available on the project chooser and in **Access & setup** (under **What your account can do here**). Choose **Check my access again** to re-read your account's IAM permissions right away instead of waiting for the 15-minute cache to expire. This check is read-only. See [Safety and permissions](safety-and-permissions.md).
+
+## Activity
+
+![The Activity page: filters at the top, then every change in order of time](images/activity.png)
+
+The **Activity** tab in an environment workspace shows work **In progress** and a timeline grouped by day. The timeline lists deployments, operations, changes to resources, syncs, access changes and billing events for that environment, plus project-wide events (tagged **Project**). Select **View all activity** to see activity across all reachable projects.
+
+Every entry records what happened, its status, and who started it: **Started by you** (or another account's email address), **GitHub push by** `<account>`, **GitHub branch update**, **Scheduled sync**, or **System**. Click any row to open its details in the inspector. You can filter by category, or tick **Show each step separately** to view raw audit entries instead of grouped events.
+
+## Renaming
+
+- **Project name in Soldeck**: open project **Settings → Connection** and choose **Rename** under **Name in Soldeck**. Enter 1 to 80 characters and choose **Save**. The name must start with a letter or number, and may contain letters, numbers, spaces and `. _ ( ) -`. This changes only how Soldeck displays the project; the GCP project name and ID do not change.
+- **Environment name**: open environment **Settings → General → Rename** or project **Settings → Environments → Rename**. Enter 1 to 100 characters and choose **Save name**. Resources in Google Cloud are not renamed.
+
+Both renames touch only Soldeck's database and need no Google Cloud permissions.
+
+## Disconnect versus Delete project
+
+**Disconnect project** and **Delete project** are both in project **Settings → Danger zone**, and they do very different things.
+
+- **Disconnect project**: removes the project from Soldeck's active list and stops syncing, deploying and changing resources there. Nothing changes in Google Cloud: all resources keep running, and your environments and activity history stay in Soldeck's local database. No Google Cloud permission is needed. You can reconnect at any time using **Reconnect** on the Projects page (under **Disconnected projects with environments** or in **Add projects**) or in the banner at the top of a disconnected workspace.
+- **Delete project** (**Delete project from Google Cloud**): asks Google Cloud (`projects.delete`) to delete the GCP project itself, as your signed-in account. Everything in the project stops working at once, including resources Soldeck did not create and Soldeck's records bucket. Billing stops, the project ID can never be used again, and the project counts against your project quota for 30 days.
+
+Soldeck allows **Delete project** only when:
+
+1. Your Google account holds `resourcemanager.projects.delete` in the project.
+2. Nothing Soldeck manages is left in any environment of the project, and no change, deployment, operation, teardown, or application deletion is running, queued or awaiting confirmation. This check protects Soldeck's records and cannot be overridden.
+3. You type the exact project ID to confirm.
+
+Google keeps a deleted project for 30 days. During that time, it appears on the Projects page under **Deleted projects** as **Deleted, restorable until** `<date>`.
+
+- Choose **Restore** (needs `resourcemanager.projects.undelete`) to call `projects.undelete` and manage the project again.
+- Some data (such as Cloud Storage buckets and Pub/Sub) may already be gone, services can take up to 36 hours to recover, and you must re-link a billing account in Google Cloud yourself.
+- If someone already restored the project outside Soldeck, the button reads **Add back to Soldeck**.
+- After 30 days (or when Google no longer returns the project), it shows **Permanently deleted**. You can then choose **Remove from list** to hide it while keeping its activity history.
+
+## Tearing down or deleting an Environment
+
+Open environment **Settings → Danger zone** to remove resources or the environment record:
+
+- **Tear down all resources**: destroys every managed resource in the environment and its data, then runs a post-teardown cost scan to check for remaining billable items. External resources marked **Existing in GCP** are never touched.
+  - On a **Standard** environment, you type the environment name and teardown starts immediately.
+  - On a **Protected** environment, choose **Generate destroy preview**. Nothing is destroyed until you approve the preview in the **Activity** tab.
+  - If the environment has managed databases, you must choose whether to keep a final backup or delete without one (see [Databases](databases.md)). If a managed database has deletion protection enabled, switch the environment to **Standard** and apply the database update first.
+  - If the environment has a database that Soldeck created, your account needs `compute.networks.removePeering` so Soldeck can remove the private service connection peering after deletion.
+- **Delete environment**: removes only the environment record from Soldeck after you type its name. Resources in Google Cloud keep running untouched. If managed resources remain, or if it is the project's only environment, Soldeck asks you to confirm before proceeding.
+- **Forget this environment**: shown instead of **Delete environment** when an environment came from a copy of another Soldeck install's database. It removes only this install's local records without touching Google Cloud (see [Multiple installs](multiple-installs.md)).

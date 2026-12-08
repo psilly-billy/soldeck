@@ -1,0 +1,104 @@
+# Troubleshooting
+
+This page lists the problems you are most likely to see, the message Soldeck shows, and how to fix each one. Start with `pnpm doctor`.
+
+## In short
+
+- Run the doctor command first to check your tools, Google sign-in, database, web app and worker without changing anything.
+- Startup errors usually mean a port is already in use or Docker is not running.
+- Sign-in and permission errors come from Google Cloud and clear once you sign in again or get the needed role.
+- Soldeck writes no log files and prints all output to the terminal where you started it.
+
+## Start with `pnpm doctor`
+
+Running `pnpm doctor` changes nothing. It prints one line per check, marked `[ ok ]`, `[warn]`, `[FAIL]` or `[skip]`, with the fix under each line that needs one. At the end it prints a summary such as "9 ok, 1 warning, 0 failed", and exits with an error if any check fails.
+
+| Section | What it checks |
+|---|---|
+| Tools | Node.js (22.13 or later in the Node 22 line), pnpm (11), Docker with Compose v2 and a running daemon, the Google Cloud CLI, and OpenTofu. Warnings and failures say whether the tool is required to run Soldeck, needed before connecting a GCP project, or needed only to deploy. |
+| Google sign-in | Which Google account Soldeck acts as, or that you are not signed in yet. |
+| Database | Whether the database answers, its schema version compared with what this checkout expects, the install id, and whether the database looks restored or copied. |
+| Web app and worker | Whether the web app answers on its port, and whether the worker has reported in recently. |
+| GCP project | Runs only with `pnpm doctor --project <project-id>`. Checks what your Google account can do in that project. Read-only. |
+
+**System health** at the bottom of the sidebar shows part of the same in the app: **PostgreSQL**, **Schema version**, **Background worker**, **Authentication** and **Google sign-in**. It refreshes every 30 seconds.
+
+## Starting Soldeck
+
+| What you see | Cause and fix |
+|---|---|
+| `Port 3000 is already in use. Set SOLDECK_WEB_PORT to a free port in .env, or run pnpm start --port <free port>.` (from `pnpm start`) | Another program uses the web port. Follow the steps in the message. |
+| `Soldeck is already running at http://127.0.0.1:3000.` | Another `pnpm start` of Soldeck already answers on that port. Use it, or stop it first. |
+| Docker reports that port 5439 is already allocated, or `pnpm doctor` says the database port is "already in use by another program or another Soldeck checkout" | Another program uses the database port. Add `SOLDECK_DB_PORT=<free port>` to `.env`, then run `pnpm setup:local` and `pnpm start` again. |
+| `PostgreSQL is not running on 127.0.0.1:5439. Run pnpm setup:local (or docker compose up -d --wait) first.` | The database container is not up. Start Docker, then run `pnpm setup:local`. |
+| "installed but the Docker daemon is not running" | Start Docker Desktop (Linux: `sudo systemctl start docker`), then run the command again. |
+| "permission denied on the Docker socket" (Linux) | Run `sudo usermod -aG docker $USER`, log out and back in (or run `newgrp docker`), then run `pnpm setup:local` again. Or skip Docker and set `DATABASE_URL` to a PostgreSQL you already have. |
+| `the Compose project "..." belongs to another checkout` | Two copies of Soldeck share a Compose project name. Give this copy its own `COMPOSE_PROJECT_NAME`, `SOLDECK_DB_PORT` and `SOLDECK_WEB_PORT` in `.env`. See [Settings](settings.md#running-a-second-copy). |
+| `Soldeck is up at ... but reports "...". Run pnpm doctor to see why.` | The web app answers, but the database, schema or worker has a problem. Run `pnpm doctor`. |
+
+## Signing in
+
+| What you see | Cause and fix |
+|---|---|
+| "The gcloud command is not installed on this computer, or it is not on the PATH. Install the Google Cloud CLI, then try again." | Install the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install), then click **Sign in with Google** again. |
+| `Soldeck is not signed in to Google. Open Soldeck and click "Sign in with Google".` | Nobody is signed in. Open Soldeck and click **Sign in with Google**. |
+| `Your Google sign-in has expired or was revoked. Open Soldeck and click "Sign in with Google" again.` | Sign in again. Some organisations require a fresh Google sign-in every few hours; the fix is the same. |
+| "Soldeck could not reach Google to refresh your sign-in. Check the internet connection and try again." | Soldeck could not reach Google. Check your internet connection. |
+| "Google is now signed in as ... Check the account and try again." | gcloud on this computer switched to another account. Confirm the account in Soldeck, or sign in with the one you want. |
+| Soldeck signs in as the wrong account | Check whether `GOOGLE_APPLICATION_CREDENTIALS` is set in your environment or `.env`. When set, Soldeck uses that file instead of your gcloud sign-in. Otherwise click **Use a different account** on the sign-in screen. |
+| "GOOGLE_APPLICATION_CREDENTIALS points to ..., which does not exist." | Fix or remove that setting, then sign in with Google in Soldeck. |
+| A project you added is missing | Soldeck shows a project only while the signed-in account can reach it. See [Signing in](signing-in.md#each-account-sees-its-own-projects). |
+
+While nobody is signed in, the app shows "Background work is paused until you sign in." and queued work waits. It starts on its own once you sign in.
+
+## Making changes
+
+| What you see | Cause and fix |
+|---|---|
+| "Your Google account doesn't have `<permission>` in `<project>`." | Google refused the action for your account. Ask someone who manages the project's access to grant you a role with that permission, then click **Check my access again**. |
+| "Soldeck needs OpenTofu to make changes, and the worker cannot find it. Install OpenTofu or set SOLDECK_TOFU_BIN, then restart the worker." (in the worker's output: `The OpenTofu CLI is unavailable on this worker.`) | Install OpenTofu with `winget install OpenTofu.Tofu`, `brew install opentofu`, or on Linux use the .deb or .rpm repository or `snap install --classic opentofu` (see the [install guide](https://opentofu.org/docs/intro/install/)). Or set `SOLDECK_TOFU_BIN`. Then restart Soldeck. |
+| A dialog titled "Waiting for another change" | Another change is running in the same project. Soldeck sends your request again every 3 seconds and carries on by itself. Click **Stop waiting** to give up; nothing changes until then. See [How it works](how-it-works.md#one-change-at-a-time). |
+| "A change to your GCP resources is waiting for your approval." | The environment is Protected and has a change waiting for you. Apply it first. See [How it works](how-it-works.md#approval). |
+| A change stays where it is and nothing happens | The worker is not running. **System health** shows **Background worker** as Missing or Stale, and `pnpm doctor` says the worker "has never reported in" or its "heartbeat is stale". Start Soldeck with `pnpm start`, or run `pnpm worker` in a second terminal. The worker counts as running if it reported in during the last 60 seconds. |
+
+## The database
+
+| What you see | Cause and fix |
+|---|---|
+| "This database was last used by a newer version of Soldeck (database schema version N; this version of Soldeck knows versions up to M). An older Soldeck cannot run on a newer database. ..." | Your code is older than the database, so the worker and `pnpm start` stop at startup. Update this copy (`git pull`, then `pnpm install`), or restore the backup you took before upgrading and run the version that made it. `pnpm doctor` reports this as "schema version N is newer than this checkout (M)". See [Upgrading](upgrading.md). |
+| `pnpm doctor`: "schema version N; this checkout expects M" | The database is older than the code, which is normal after an update. Start Soldeck with `pnpm start`, and the web app and worker will bring the database up to date. |
+| "This database already has 12 tables but was never set up by Soldeck, so Soldeck will not add its own tables to it. ..." | `DATABASE_URL` points at a database holding something else. Point it at an empty database, remove `DATABASE_URL` to use the bundled one, or restore a Soldeck backup into it. |
+| "This database was restored or copied. Is this install replacing the original?" at the top of every page | Soldeck found that its database was restored from a backup or copied. Click **Yes, this install replaces the original** only when the original no longer runs; otherwise click **No, this is a copy**. See [Multiple installs](multiple-installs.md#after-a-restore-or-copy-one-question). |
+| "From a copy of another Soldeck install's database" on an environment | Same cause. Every change to that environment asks you to confirm first until you answer the question above. |
+
+## Refused requests
+
+These answers come from Soldeck's own web server. They protect it from other machines and other websites; see [Signing in](signing-in.md#only-this-computer-can-reach-soldeck).
+
+| Answer | Cause and fix |
+|---|---|
+| 403 "Open Soldeck at http://127.0.0.1 or http://localhost on this computer." | The request named another host. Open Soldeck with `127.0.0.1` or `localhost` in the address, on the computer it runs on. |
+| 403 "Cross-site request rejected." | A request that changes something came from a page on another site, or carried an `Origin` that does not match Soldeck's own address. Use Soldeck's own pages. Scripts on this computer should send no `Origin` header. |
+| 503 "Soldeck runs on your own computer only. Start it with pnpm start." | Soldeck was started as a production build (`NODE_ENV=production`). Start it with `pnpm start`. The sign-in screen reads "Soldeck cannot run this way". |
+| 503 for every request, with `SOLDECK_LOCAL_BIND_ADDRESS` set | That setting names an address other than `127.0.0.1`, `::1` or `localhost`. Remove it. |
+| 401 with `code: "sign_in_required"` | Nobody is signed in. Sign in with Google. |
+
+## Worker startup lines and logs
+
+When the worker starts, it prints what it uses. Check these lines first when something does not work:
+
+```text
+[worker] Soldeck worker starting
+[worker]   database: 127.0.0.1:5439/soldeck (local default; set DATABASE_URL to change)
+[worker]   Google identity: your own Google account (Application Default Credentials); Soldeck adds no permissions of its own
+[worker]   OpenTofu state: a private bucket in each project, created the first time a change there needs it (<project-id>-soldeck-state)
+[worker] Soldeck install <install id>
+[worker]   Google account: you@example.com (gcloud sign-in file <path>)
+```
+
+- **database** names the host, port and database, never the user or password. "(local default ...)" means `DATABASE_URL` is not set.
+- **OpenTofu state** changes to "per-project buckets; projects connected before SOLDECK_STATE_BUCKET was set keep gs://..." when `SOLDECK_STATE_BUCKET` is set.
+- **Google account** names the account and where the sign-in came from: the gcloud sign-in file, `GOOGLE_APPLICATION_CREDENTIALS`, or a Google Cloud machine's own identity. When nobody is signed in, it reads `Google account: not signed in. Open Soldeck and click "Sign in with Google".`.
+- "Background work is paused: nobody is signed in to Soldeck. Queued work waits. Jobs already running finish." and later "Background work resumed." appear when you sign out and in.
+
+Soldeck writes no log file. Both the web app and the worker print to the terminal running `pnpm start`, with each line prefixed `[web]` or `[worker]`. To keep the output, redirect it yourself. You can also see what happened to a change in its own log and in **Activity**.

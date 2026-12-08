@@ -1,0 +1,170 @@
+# Getting started
+
+This page takes you from nothing to a running service. You install and start Soldeck, sign in with Google, choose or create a project, and deploy your first service.
+
+## In short
+
+- Install the required tools and run the installer script to set up Soldeck on your computer.
+- Start Soldeck, open it in your browser, and sign in with your Google account.
+- Choosing an existing project only reads it and changes nothing in Google Cloud.
+- Deploying your first service creates a private records bucket, turns on the needed Google Cloud APIs, and starts your container image.
+
+## What you need
+
+| Tool | Version | What it is for |
+|---|---|---|
+| [Node.js](https://nodejs.org/en/download) | 22.13 or later in the Node 22 line | Runs the web app and the worker. Soldeck refuses any other major version. |
+| [pnpm](https://pnpm.io/installation) | 11 | Installs packages and runs Soldeck's commands. Another major version shows a warning instead of failing. Run `corepack enable` to get the right version. On Linux with a system-wide Node.js install, run `sudo corepack enable`. |
+| [Docker](https://docs.docker.com/get-docker/) with Compose v2 | any current version | Runs the local PostgreSQL database. Docker must be running. On Linux, your user must be in the `docker` group. You do not need Docker if you set `DATABASE_URL` to your own PostgreSQL (see [Settings](settings.md)). |
+| [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) (`gcloud`) | any current version | Soldeck uses it to sign you in with Google. You do not need to sign in before you start. |
+| [OpenTofu](https://opentofu.org/docs/intro/install/) (`tofu`) | 1.10 or later in the 1.x line | Creates and changes your Google Cloud resources. You only need it when you deploy. |
+| A Google account | | Needs access to at least one Google Cloud project, or permission to create one. To deploy, the project needs billing and your account needs the right permissions. Owner covers everything. Editor covers most actions, except changing access. |
+
+You do not need to create a service account (a Google Cloud identity for apps or tools), grant roles or fill in any setting before you start Soldeck for the first time.
+
+## Install
+
+Clone the repository:
+
+```sh
+git clone https://github.com/psilly-billy/soldeck.git soldeck
+cd soldeck
+```
+
+Then run the installer:
+
+```sh
+# Windows
+powershell -ExecutionPolicy Bypass -File install.ps1
+
+# macOS and Linux
+./install.sh
+```
+
+The installer works in three steps:
+
+1. **Tools.** It checks for Node.js 22, pnpm, Docker, the Google Cloud CLI and OpenTofu. On Windows, it installs missing tools with winget. On macOS, it uses Homebrew. On Linux, it installs pnpm and prints the official install page for anything else that is missing. It stops if Node.js is the wrong version or is still missing after this step.
+2. **Dependencies.** It runs `pnpm install` to download the packages Soldeck needs, as they are not part of the repository.
+3. **Local setup.** It runs `pnpm setup:local`. That command creates `.env` from `.env.example` when none exists and starts PostgreSQL in Docker.
+
+A few things to expect while the installer runs:
+
+- It installs pnpm without asking.
+- On Windows and macOS, it asks before installing each other tool, for example "Docker is missing. Install it now? [y/N]". Add `-Yes` on Windows, or `--yes` on macOS, to skip the questions.
+- It never changes anything in Google Cloud, and you can run it again at any time.
+- On Windows, a tool installed a moment ago may not appear in the same terminal. If that happens, the installer asks you to open a new terminal and run it again.
+
+If you already have the tools, you can run the setup steps yourself:
+
+```sh
+pnpm install
+pnpm setup:local
+```
+
+## Start
+
+```sh
+pnpm start
+```
+
+This starts the web app and the worker in one terminal. Wait for this line:
+
+```text
+Soldeck is ready: open http://127.0.0.1:3000
+```
+
+Open http://127.0.0.1:3000 in a browser on the same computer. The worker creates the database tables when it starts. Press Ctrl-C to stop both processes. To use another port, see [Settings](settings.md).
+
+## Sign in
+
+![The first screen: one button, Sign in with Google](images/sign-in.png)
+
+The first screen shows **Sign in with Google**. Click it to start gcloud's sign-in flow, which opens Google's sign-in page in your browser. Sign in and allow access.
+
+- If gcloud on this computer is already signed in, you see **Continue as** with your email address, and **Use a different account**.
+- If your browser does not open, the screen shows a link to Google's sign-in page. Click **Sign in from a terminal instead** to see the command to run yourself.
+
+From then on, Soldeck acts as that Google account. See [Signing in](signing-in.md) for the details.
+
+## Your first project
+
+After you sign in, you see **Choose your projects**. You can choose an existing project or create a new one.
+
+### Choose an existing project
+
+The list shows every Google Cloud project your account can see, grouped by organisation and folder. Each row shows the project's name, its ID, your access level and what your account can do there. The access levels are **Full control**, **Partial control**, **Read-only** and **No access**. A line above the list sums it up, for example "You can see 12 projects: full control in 3, partial in 2, read-only in 7."
+
+1. Tick the projects you want. Use **Search** and **Show** to narrow the list.
+2. Choose the **Default region for new services**. Soldeck suggests `europe-west1` the first time.
+3. Click **Manage with Soldeck**.
+
+If a project is not in the list, add it under **Add a project by its ID**. You can also choose a project where you can only look. Soldeck shows what is there and turns off the controls your account cannot use.
+
+**Choosing a project changes nothing in Google Cloud.** Soldeck saves the choice in its own database and reads what is in the project. Click **Check my access again** to ask Google again what your account can do.
+
+### Create a new project
+
+Click **Create project** and fill in:
+
+| Field | Notes |
+|---|---|
+| **Project name** | 4 to 30 characters. |
+| **Project ID** | 6 to 30 lower-case letters, digits and hyphens. Soldeck suggests one from the name. You cannot change it later. |
+| **Where it goes** | An organisation or folder where your account can create projects, or **No organisation**. |
+| **Billing account (optional)** | A billing account, or **None for now**. |
+| **Default region for new services** | Saved by Soldeck. Nothing is created in that region yet. |
+
+Click **Continue** to see a summary of what Soldeck will ask Google to do. Click **Create project** to create the project as you and, if you chose a billing account, link it. Nothing else happens: no bucket is created and no APIs are turned on.
+
+Soldeck then starts managing the new project and opens it. If there is something to read first, such as billing that could not be linked, the dialog stays open and offers **Open project**.
+
+Your account needs `resourcemanager.projects.create` where the project goes, and `billing.resourceAssociate` on the billing account. Most resources need billing. Without a billing account, most things you deploy fail until you link one. See [Projects](projects.md) for more.
+
+## Your first service
+
+![The Deploy page with Container image chosen as the source](images/deploy.png)
+
+Opening a project takes you straight to its one environment, named `default`. Click **Deploy**. The Deploy page has four numbered steps.
+
+**1. Source.** Choose where your code comes from:
+
+| Source | What it needs |
+|---|---|
+| **Container image** | An image already in Artifact Registry, pinned by its digest (a fixed identifier for one exact image): `REGION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE@sha256:…`. Nothing else has to be set up in Soldeck. |
+| **GitHub repository** | A GitHub App registered and connected to this Soldeck install. Without it, the step says "GitHub App setup is unavailable." See [GitHub deploys](github-deploys.md). |
+
+If you have neither an image nor a GitHub App yet, click **New resource** → **Service** in the environment instead. That creates an empty service running a placeholder until you deploy to it. See [Services](services.md).
+
+The rest of this section uses the **Container image** source.
+
+**2. Image.** Paste the image digest.
+
+**3. Service.** Under **Deploy to**, keep **New service**. Soldeck suggests a **Service name** from the image. Under **Who can reach it**, choose **Internal**, **Authenticated** or **Public**. Authenticated is the default: the service gets a URL, and callers need Google Cloud permission to call it. Public asks you to confirm that anyone on the internet can call the service. Open **Advanced** to change the port and sizing. The defaults are port 8080, 1 vCPU, 512Mi of memory and 0 to 3 instances.
+
+**4. Review.** One sentence explains what will happen, for example "Creates a new authenticated service storefront: reachable from the internet, but only by callers with Google Cloud permission to call it. Scales 0–3 instances and sends 100% of traffic to the new revision." A revision is one deployed version of a service. Tick **Deploy without traffic (promote later from the service page)** if you want to check the new revision first. Then click **Deploy**. If your account lacks `run.services.create` or `run.services.update` in the project, Soldeck turns off the button and shows the reason.
+
+After you click **Deploy**, the page tracks these steps as they happen:
+
+1. **Create the service.** Soldeck saves the service and queues a change.
+2. **Set it up in Google Cloud.** The worker prepares a change preview and applies it. This usually takes a minute or two.
+3. **Request the new revision.** Soldeck requests a revision that runs your image.
+4. **Start the new revision and send traffic to it.** When you deploy without traffic, this step is called **Start the new revision**.
+
+Things to know about your first deploy:
+
+- **The records bucket.** The first change in a project creates one private bucket, `<project-id>-soldeck-state`, where Soldeck keeps its record of what it creates. The change preview says so. Your account needs `storage.buckets.create` for this.
+- **APIs.** Soldeck turns on the Google Cloud APIs that the change needs. The change preview names each one.
+- **Cost.** The page reminds you that Google Cloud charges may apply.
+- **Protected environments.** In a Protected environment, you type its name to deploy. Setup waits for your approval in the workspace, and the new revision starts without traffic. See [How it works](how-it-works.md#approval).
+
+Keep the Deploy page open during steps 1 to 3 for a new service. The page itself sends the request for the new revision once setup finishes, so leaving earlier leaves the service on its placeholder.
+
+From step 4, the page says "You can leave this page; the deployment continues." and offers **Track in Deployments**. That opens the environment's **Deployments** tab, while the **Activity** tab keeps the history. When the deploy finishes, click **Open storefront** to go to the service page. After a deploy without traffic, the link is **Open storefront revisions**.
+
+## What to read next
+
+- [How it works](how-it-works.md): the parts of Soldeck and how a change travels to Google Cloud.
+- [Services](services.md), [Databases](databases.md), [Buckets](buckets.md), [Secrets](secrets.md), [Jobs and schedules](jobs-and-schedules.md): what you can manage.
+- [Safety and permissions](safety-and-permissions.md): what Soldeck asks before it acts.
+- [Settings, commands and environment variables](settings.md) and [Troubleshooting](troubleshooting.md).
+- [Backup and restore](backup-and-restore.md): take a backup before every upgrade.

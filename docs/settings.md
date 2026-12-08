@@ -1,0 +1,132 @@
+# Settings, commands and environment variables
+
+This page lists what you can configure in Soldeck. It covers the `.env` file, every environment variable the code reads, the terminal commands, the Settings page in the app, and what a second copy needs.
+
+## In short
+
+- Local settings live in `.env` in the repository root, and nothing in it needs a value for your first run.
+- Restart Soldeck after changing any environment variable.
+- Everyday tasks use a small set of terminal commands for setup, starting, checks and backups.
+- To run a second copy on the same computer, give it its own Compose project name, database port and web port.
+
+## The `.env` file
+
+All local settings live in one file, `.env` in the repository root. Running `pnpm setup:local` creates it from `.env.example` when none exists, and never changes an existing file. Nothing in it needs a value for a first run, and it holds no sign-in secret.
+
+When a variable is set in more than one place, each part checks in this order:
+
+| Reader | Order, strongest first |
+|---|---|
+| `pnpm start`, `pnpm setup:local`, `pnpm doctor`, `pnpm backup` | the real environment, then the root `.env` |
+| The worker | the real environment, then the root `.env` |
+| The web app | the real environment, then the web app's own files in `apps/web` (`.env.development.local`, `.env.local`, `.env.development`, `.env`), then the root `.env` |
+| Docker Compose | reads the root `.env` for `SOLDECK_DB_PORT` and `COMPOSE_PROJECT_NAME` |
+
+Because of this, a value in `apps/web/.env.local` wins over the root `.env` for the web app only. Keep shared values in the root `.env`, and restart Soldeck after changing a setting.
+
+## Environment variables
+
+### Everyday
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SOLDECK_DB_PORT` | `5439` | Host port for the bundled PostgreSQL container. After changing it, run `pnpm setup:local` again to recreate the container on the new port. |
+| `DATABASE_URL` | `postgres://soldeck:soldeck@127.0.0.1:<SOLDECK_DB_PORT>/soldeck` | Connect to your own PostgreSQL: `postgres://user:password@host:port/db`. That user must be able to create tables. When set, `pnpm setup:local` does not start Docker and ignores `SOLDECK_DB_PORT`. |
+| `SOLDECK_WEB_PORT` | `3000` | Port for the web app under `pnpm start`. Both `pnpm setup:local` and `pnpm doctor` check this port. With `pnpm dev`, pass `pnpm dev --port <port>` instead. |
+| `SOLDECK_TOFU_BIN` | `tofu` on `PATH` | Full path to the OpenTofu binary when `tofu` is not on `PATH`. |
+| `COMPOSE_PROJECT_NAME` | the folder name | Docker Compose project name, which names the database container and its volume. Set it for a second copy, or when you move Soldeck to a folder with another name. |
+| `NO_COLOR` | unset | Any non-empty value turns off terminal colours in `pnpm start`, `pnpm setup:local` and `pnpm doctor`. |
+
+### Google sign-in
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GOOGLE_APPLICATION_CREDENTIALS` | unset | Path to a credential file to use instead of gcloud's sign-in. When set, Soldeck uses that file and ignores your gcloud sign-in. It must be a Google sign-in file or a service account key. |
+| `CLOUDSDK_CONFIG` | gcloud's own folder | gcloud's configuration folder. Soldeck looks for `application_default_credentials.json` there. |
+| `GCE_METADATA_HOST` | `metadata.google.internal` | Address of the metadata server, used only on a Google Cloud VM when no credential file exists. |
+
+See [Signing in](signing-in.md#how-soldeck-uses-your-google-login) for the order Soldeck checks.
+
+### GitHub
+
+You only need these for deploys from GitHub. See [GitHub App](github-app.md) and the [webhook receiver guide](../infra/github-webhook/README.md) for what they mean and how to fill them in.
+
+- The GitHub App: `SOLDECK_GITHUB_APP_CREDENTIALS_FILE`, or `SOLDECK_GITHUB_APP_CLIENT_ID`, `SOLDECK_GITHUB_APP_CLIENT_SECRET`, `SOLDECK_GITHUB_APP_SLUG` and `SOLDECK_GITHUB_APP_PRIVATE_KEY`; and `SOLDECK_GITHUB_APP_BASE_URL`.
+- The source bucket: `SOLDECK_GITHUB_APP_SOURCE_BUCKET`, `SOLDECK_GITHUB_APP_SOURCE_BUCKET_PROJECT`.
+- Pushes through a webhook receiver for the App: `SOLDECK_GITHUB_APP_WEBHOOK_SUBSCRIPTION`, `SOLDECK_GITHUB_APP_WEBHOOK_SECRET_VERSION`.
+- Pushes through a webhook receiver for one repository: `SOLDECK_GITHUB_WEBHOOK_SUBSCRIPTION`, `SOLDECK_GITHUB_WEBHOOK_SECRET_VERSION`, `SOLDECK_GITHUB_WEBHOOK_URL`, `SOLDECK_GITHUB_WEBHOOK_REPOSITORY`, `SOLDECK_GITHUB_WEBHOOK_SECRET`, `SOLDECK_GITHUB_TOKEN`.
+
+### Advanced and legacy
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SOLDECK_STATE_BUCKET` | unset | For installs started before each project had its own records bucket. Leave unset on a new install. When set, projects connected before the worker first started with it keep using this shared bucket; projects added later get their own. |
+| `SOLDECK_PLAN_DIR` | `soldeck-plans` in the system temp folder | Legacy. Earlier versions kept a local record of workload access bindings here. The worker reads it once if a project's records bucket has no such record yet. Change previews are kept in the records bucket, not here. |
+| `SOLDECK_WORK_DIR` | `soldeck-work` in the system temp folder | Folder where the worker creates the temporary working folder for each OpenTofu run. |
+| `SOLDECK_ARTIFACT_REPOSITORY` | `soldeck` | The Artifact Registry repository Soldeck builds images into. Soldeck also lists it as "Soldeck system". |
+| `SOLDECK_GITHUB_WEBHOOK_SERVICE` | `soldeck-github-webhook` | Comma-separated Cloud Run service names to list as "Soldeck system". |
+| `SOLDECK_GITHUB_WEBHOOK_SERVICE_ACCOUNTS` | `soldeck-github-webhook,soldeck-github-app-receiver` | Comma-separated service account ids to list as "Soldeck system". |
+| `SOLDECK_GITHUB_WEBHOOK_PROJECT` | read from the webhook settings | Comma-separated project IDs that host the webhook receiver. |
+| `SOLDECK_SYSTEM_SERVICE_ACCOUNTS` | empty | Extra comma-separated service account ids to list as "Soldeck system". |
+| `SOLDECK_LOCAL_BIND_ADDRESS` | `127.0.0.1` | Only `127.0.0.1`, `::1` or `localhost` are accepted. Any other value makes Soldeck answer every request with HTTP 503. It does not open Soldeck to another machine. |
+
+Resources listed as "Soldeck system" belong to Soldeck itself. Soldeck asks you to confirm before deleting, emptying, adopting or revoking them. This always includes every records bucket, the GitHub source bucket, and the service account that earlier versions acted through.
+
+Soldeck also refuses to work (HTTP 503) when `NODE_ENV` is anything other than unset, `development` or `test`. Always start it with `pnpm start`.
+
+For settings from earlier versions that are now ignored, see [Signing in](signing-in.md#settings-that-no-longer-exist) and [Upgrading](upgrading.md).
+
+### Tests and development
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `TEST_DATABASE_URL` | the bundled database | The PostgreSQL server where the test suite creates throw-away databases. See [CONTRIBUTING.md](../CONTRIBUTING.md). |
+| `SOLDECK_USE_FAKE_CLOUD` | unset | Set to `true` to make the web app and worker use built-in fakes without calling Google Cloud. For development only. |
+| `SOLDECK_ALLOWED_DEV_ORIGINS` | unset | Comma-separated origins passed to Next.js as `allowedDevOrigins`. |
+| `SOLDECK_LIVE_SMOKE_PROJECT_ID` | unset | Throw-away project for the opt-in live tests. See [CONTRIBUTING.md](../CONTRIBUTING.md). Live tests read more `SOLDECK_LIVE_*` variables (such as region, image and switches that turn single tests on); each test file under `tests/smoke/` names the ones it reads. |
+
+## Commands
+
+Run these commands in the repository root.
+
+| Command | What it does |
+|---|---|
+| `pnpm setup:local` | Checks your tools and prints the fix for anything missing. Creates `.env` from `.env.example` when there is none. Starts PostgreSQL in Docker (`docker compose up -d --wait`) unless `DATABASE_URL` points to your own database. Safe to run again. It is not called `pnpm setup` because pnpm already has a command with that name. |
+| `pnpm start` | Runs the web app and worker in one terminal, with lines prefixed `[web]` and `[worker]`. Prints "Soldeck is ready" when up. Press Ctrl-C to stop both and wait until they exit; press Ctrl-C again to force it. If one exits, the other stops too. |
+| `pnpm start --port <port>` | Starts Soldeck on another web port. Overrides `SOLDECK_WEB_PORT`. |
+| `pnpm doctor` | Checks tools, Google sign-in, database and schema version, install id, and whether the web app and worker are running. Changes nothing, and exits with an error if a check fails. |
+| `pnpm doctor --project <project-id>` | Also checks what your Google account can do in that project. Read-only. |
+| `pnpm doctor --take-over` | After restoring or copying a database, makes this install replace the original. Asks first; `--yes` skips that question. If another install worked on those environments recently, you must type the previous install id in a terminal, even with `--yes`. Changes only the database. See [Multiple installs](multiple-installs.md). |
+| `pnpm backup` | Writes a backup of Soldeck's database to `backups/` and prints how to restore it. Read-only. See [Backup and restore](backup-and-restore.md). |
+| `pnpm dev` | Runs the web app only. Pass `pnpm dev --port <port>` to change the port. |
+| `pnpm worker` | Runs the worker only. |
+
+Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm start`. Contributor checks (`pnpm typecheck`, `pnpm build`, `pnpm test`) are in [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## Settings in the app
+
+**Settings** in the sidebar has three sections. Settings for a single project live on that project's own **Settings** tab.
+
+- **Google account.** Shows the account Soldeck is signed in as, since when, and where the sign-in is kept. You can click **Sign out**, **Switch account** or **Sign out and revoke Google access on this computer…**. See [Signing in](signing-in.md).
+- **Privacy on screen.** Has two switches:
+  - **Hide sensitive details** is on by default. It blurs email addresses, account and organisation IDs, local file paths, database addresses and GitHub account names. Click a blurred value, or press Enter or Space on it, to show it. The account menu has the same switch as **Hide sensitive details** / **Show sensitive details**.
+  - **Also hide project IDs** is off by default. It blurs GCP project IDs and removes them from page titles in the browser tab.
+
+  These choices save in your browser only. They are for screenshots and people looking at your screen, not for security. The page still loads the values, and anyone using the browser can show them.
+- **Install.** Shows this install's id with **Copy**, and what to do after restoring or copying a database. See [Multiple installs](multiple-installs.md).
+
+**System health** at the bottom of the sidebar shows whether Soldeck is ready: the database, schema version, worker, local-only configuration and Google sign-in.
+
+## Running a second copy
+
+You can run a second copy of Soldeck, such as from another clone on the same computer. Before running `pnpm setup:local`, copy `.env.example` to `.env` in that folder and give it its own values:
+
+```sh
+COMPOSE_PROJECT_NAME=soldeck-second
+SOLDECK_DB_PORT=5440
+SOLDECK_WEB_PORT=3001
+```
+
+If the Compose project name already belongs to another checkout, `pnpm setup:local` refuses to start the database and tells you to set these three.
+
+Both copies share the same Google sign-in on this computer. Two copies can manage the same project: each manages only what it deployed and shows the other copy's resources read-only. Never run two copies from copies of the same database. See [Multiple installs](multiple-installs.md).

@@ -1,6 +1,6 @@
 # Show Only the Projects the Signed-in Account Can Reach
 
-Soldeck shows, and works on, a stored project only while the signed-in Google account can reach it in Google Cloud (decided 2026-12-07, round 21; builds on [ADR 0005](0005-act-as-the-signed-in-google-account.md)).
+Soldeck shows, and works on, a stored project only while the signed-in Google account can reach it in Google Cloud (decided 2026-12-07; builds on [ADR 0005](0005-act-as-the-signed-in-google-account.md)).
 
 Projects a user chose to manage (Cloud Targets) are stored without any tie to an account. Before this decision, signing out and signing in as another Google account showed every stored project, whatever the new account could reach. That broke the rule of ADR 0005: the signed-in account sees exactly what Google lets it see, and nothing more.
 

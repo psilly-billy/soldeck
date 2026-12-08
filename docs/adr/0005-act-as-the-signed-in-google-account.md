@@ -1,6 +1,6 @@
 # Act as the Signed-in Google Account
 
-Soldeck uses your own Google login and nothing more (decided 2026-12-06, round 17; supersedes [ADR 0003](0003-keyless-sa-impersonation.md)).
+Soldeck uses your own Google login and nothing more (decided 2026-12-06; supersedes [ADR 0003](0003-keyless-sa-impersonation.md)).
 
 Every call to Google Cloud, from the web app, the worker and OpenTofu, uses the Application Default Credentials of the machine Soldeck runs on: the person's own sign-in (`gcloud auth application-default login`, started from Soldeck's "Sign in with Google"), a file named by `GOOGLE_APPLICATION_CREDENTIALS`, or a VM's attached service account. Google Cloud IAM is the only permission system. Soldeck has no roles; it reads the account's permissions per project (`projects.testIamPermissions`) only to turn off controls Google would refuse. Safety checks that are not GCP permissions and not data-integrity guards are confirmations the user can override. Connecting a project changes nothing in it; the project's records bucket is created, as the user, at the first change that needs it.
 
@@ -18,6 +18,6 @@ Soldeck is a self-hosted tool that one person runs against their own projects. T
 
 - Background work (scheduled discovery, GitHub polling, approved changes) stops with "sign in again" when the sign-in expires, is revoked, or the organisation requires re-authentication. The user signs in again from the start page.
 - Soldeck stores no token or password. Tokens are held in memory and refreshed from gcloud's credential file.
-- A Soldeck reachable over a network acts as one identity for everyone who passes its door (operator tokens or Google sign-in). Those doors carry no roles. Activity records the Google identity, not the person who opened the page. Round 18 removed these modes: Google sign-in on the computer Soldeck runs on is the only way in.
+- A Soldeck reachable over a network acts as one identity for everyone who passes its door (operator tokens or Google sign-in). Those doors carry no roles. Activity records the Google identity, not the person who opened the page. A later version removed these modes: Google sign-in on the computer Soldeck runs on is the only way in.
 - A user token is issued to Google's shared sign-in client, so project-scoped calls name the target project as quota project and retry without it when the account may not use that project's quota (`USER_PROJECT_DENIED`).
 - Existing `soldeck-operator` service accounts are left in place and never removed automatically; the user can remove them from the app or with gcloud.

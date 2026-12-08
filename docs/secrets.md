@@ -1,0 +1,74 @@
+# Secrets
+
+A secret in Soldeck is a Google Cloud Secret Manager secret for sensitive values such as API keys, tokens or passwords. Soldeck creates and binds secrets to services and jobs, lets you set and rotate their values, and never stores secret values in its own database.
+
+## In short
+
+- A managed secret is a Secret Manager secret that Soldeck created; an external secret was found in the project and is labelled Existing in GCP.
+- New secrets are created empty and are injected into bound services and jobs only after you set a value and apply the change.
+- Soldeck sends secret values straight to Secret Manager and never stores or displays them.
+- Binding a managed secret grants the workload's service account read access and mounts the secret as an environment variable.
+
+## Creating a Secret
+
+Open an environment, go to the **Resources** tab and choose **New resource**, then **Secret**. Your signed-in Google account needs `secretmanager.secrets.create` on the project (see [Safety and permissions](safety-and-permissions.md)).
+
+- **Name**: up to 48 lower-case letters, numbers or hyphens, starting with a letter and ending with a letter or number (for example `stripe-key`). Cannot be changed after creation.
+- **Bound workloads**: optional list of managed services and jobs in the same environment that should receive this secret at runtime.
+
+Soldeck creates the secret in Secret Manager with automatic replication and Soldeck's management labels.
+
+A new secret is created empty. Once it is created, set its first value before bound workloads can read it.
+
+## Setting and rotating a value
+
+Open the secret from the **Resources** tab (or use the row action). Click **Set value** if the secret has no value yet, or **Rotate** once it already has one. Your signed-in Google account needs `secretmanager.versions.add`.
+
+1. Enter the **New value** (from 1 byte up to 64 KiB). Use **Show value** or **Hide value** to check what you typed. The value is stored verbatim, including any leading or trailing spaces.
+2. Click **Set value** (for the first value) or **Add secret version** (when rotating). Earlier versions remain in Secret Manager.
+
+Soldeck sends the plaintext straight to Secret Manager and never writes it to its own database or **Activity** (see [Security](../SECURITY.md)). Soldeck never displays stored secret values back to you.
+
+What happens next depends on who created the secret:
+
+- **Managed Secret**: Soldeck writes the new version to Secret Manager and prepares a change in the environment to record that version number on bound workloads.
+  - If the environment is Protected, Soldeck asks you to confirm first, because the new value is written right away.
+  - While the environment is locked by another change, setting or rotating a managed secret waits until that change finishes.
+  - Until the change is applied, the secret page shows **Pending apply** when bound workloads are still using an older version (or none yet).
+- **External Secret**: Soldeck runs an operation to add a new version in Secret Manager. Earlier versions stay in place, and Soldeck does not change any workload configuration.
+
+## How Secrets reach Services and Jobs
+
+Soldeck binds a managed secret to each selected service or job in two ways:
+
+- **Permission**: OpenTofu grants each bound workload's runtime service account the `roles/secretmanager.secretAccessor` role on that secret. Other services and jobs in the environment do not receive access.
+- **Environment variable**: once the secret has a value, Soldeck mounts the recorded version into each bound service or job as an environment variable. A secret with no value yet is not injected until you set a value and apply the change.
+
+Soldeck derives the environment variable name from the secret name by replacing hyphens (`-`) with underscores (`_`) and converting to upper case (for example `stripe-key` becomes `STRIPE_KEY`). If that upper-case name would clash with a reserved Cloud Run or Soldeck name, Soldeck adds the prefix `SOLDECK_SECRET_`:
+
+| Secret name pattern | Example secret | Environment variable injected |
+| --- | --- | --- |
+| Standard name | `stripe-key` | `STRIPE_KEY` |
+| `PORT`, `K_SERVICE`, `K_REVISION`, `K_CONFIGURATION` or `SOLDECK_EXTERNAL_DATABASES` | `port` | `SOLDECK_SECRET_PORT` |
+| Starts with `CLOUD_RUN_` | `cloud-run-token` | `SOLDECK_SECRET_CLOUD_RUN_TOKEN` |
+| Starts with `SOLDECK_SECRET_` | `soldeck-secret-key` | `SOLDECK_SECRET_SOLDECK_SECRET_KEY` |
+
+For a managed job, a plain environment variable cannot use the same name as a bound secret's injected variable. Remove the plain variable or unbind the secret (see [Jobs and schedules](jobs-and-schedules.md)).
+
+## What the Secret page shows
+
+![A secret page: name, environment variable, versions and the connected services. The value is never shown](images/secret.png)
+
+Click any secret to open its detail page. The header shows **Set value** or **Rotate**, a link to Secret Manager in the Google Cloud Console, refresh controls and a menu. The menu holds **Edit configuration** and **Delete secret** for managed secrets, or **Delete from Google Cloud** for external secrets.
+
+The secret page has three tabs: **Overview**, **Versions** and **Settings**. Secrets do not have a Logs & Metrics tab; recent changes recorded by Google Cloud appear under **Versions**.
+
+- **Overview**: shows **Name**, **Environment** (for managed secrets), and the injected **Environment variable**. It also shows **Current version** and **Version in use** (for managed secrets) or **Latest version** (for external secrets), plus the list of bound services and jobs.
+- **Versions**: lists Secret Manager versions newest first with creation time and status (never values), followed by **Recent changes in GCP**.
+- **Settings**: for a managed secret, holds **Edit configuration** (to change **Bound workloads**) and **Delete secret**. For an external secret, holds **Delete secret from Google Cloud**.
+
+## Editing and deleting a Secret
+
+- **Editing a Managed Secret**: click **Edit configuration** on the **Settings** tab or in the header menu to add or remove **Bound workloads**. Soldeck previews and applies the IAM and workload changes. External secrets cannot be edited in Soldeck beyond adding a new version with **Rotate**.
+- **Deleting a Managed Secret**: requires `secretmanager.secrets.delete`. Open **Settings** and click **Delete secret** (or delete it from the **Resources** tab). Soldeck previews the removal and, once applied, destroys the Secret Manager secret and every version of it.
+- **Deleting an External Secret**: requires `secretmanager.secrets.delete`. Use **Delete secret** on **Settings** or **Delete from Google Cloud** in the menu, type the exact secret name and confirm. Soldeck deletes the Secret Manager secret and its versions directly in Google Cloud (see [Existing resources](existing-resources.md)).
