@@ -172,7 +172,12 @@ export function isSoldeckStateObject(name: string) {
 
 type Queryable = Pool | PoolClient;
 
-export async function findBucket(db: Queryable, organizationId: string, origin: BucketOrigin, id: string): Promise<BucketRecord> {
+/**
+ * `hiddenCloudTargetIds`: the projects whoever asks cannot reach (project-reach.ts). A bucket of
+ * one is not found, like an id that names nothing.
+ */
+export async function findBucket(db: Queryable, organizationId: string, origin: BucketOrigin, id: string,
+  hiddenCloudTargetIds: readonly string[] = []): Promise<BucketRecord> {
   if (!isUuid(id) || (origin !== 'managed' && origin !== 'external')) {
     throw new BucketError('not_found', 'Bucket was not found.', 404);
   }
@@ -185,7 +190,7 @@ export async function findBucket(db: Queryable, organizationId: string, origin: 
           ${foreignInstallSql('er')} AS "foreignInstall"
        FROM external_resources er JOIN cloud_targets ct
          ON (ct.organization_id, ct.id) = (er.organization_id, er.cloud_target_id)
-       WHERE er.organization_id = $1 AND er.id = $2 AND er.resource_type = 'bucket'`
+       WHERE er.organization_id = $1 AND er.id = $2 AND er.resource_type = 'bucket' AND NOT (ct.id = ANY($3::uuid[]))`
     : `SELECT mr.id, mr.name AS "bucketName", mr.status, mr.applied_spec IS NOT NULL AS provisioned,
           ct.disconnected_at IS NOT NULL AS disconnected, ct.id AS "targetId", ct.project_id AS "projectId",
           ct.display_name AS "displayName", e.id AS "environmentId", e.name AS "environmentName",
@@ -194,7 +199,8 @@ export async function findBucket(db: Queryable, organizationId: string, origin: 
        JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
        JOIN applications a ON (a.organization_id, a.id) = (e.organization_id, e.application_id)
        WHERE mr.organization_id = $1 AND mr.id = $2 AND mr.resource_type = 'bucket' AND mr.released_at IS NULL
-         AND (mr.status <> 'healthy' OR mr.applied_spec IS NOT NULL)`, [organizationId, id]);
+         AND (mr.status <> 'healthy' OR mr.applied_spec IS NOT NULL) AND NOT (ct.id = ANY($3::uuid[]))`,
+  [organizationId, id, [...hiddenCloudTargetIds]]);
   if (!bucket) throw new BucketError('not_found', 'Bucket was not found.', 404);
   return bucket;
 }
@@ -255,7 +261,7 @@ export function buckets(pool: Pool, actor: ActorContext, port: BucketsPort,
   return {
     async detail(origin: BucketOrigin, id: string): Promise<BucketDetail> {
       const systemConfig = configured ?? await systemResourceConfig(pool, { hiddenCloudTargetIds: hiddenTargetsOf(actor) });
-      const bucket = await findBucket(pool, actor.organizationId, origin, id);
+      const bucket = await findBucket(pool, actor.organizationId, origin, id, hiddenTargetsOf(actor));
       const environment = bucket.environmentId ? {
         id: bucket.environmentId, name: bucket.environmentName!, protectionTier: bucket.protectionTier!, applicationName: bucket.applicationName!,
       } : null;
@@ -298,7 +304,7 @@ export function buckets(pool: Pool, actor: ActorContext, port: BucketsPort,
       };
     },
     async observe(origin: BucketOrigin, id: string) {
-      const bucket = await findBucket(pool, actor.organizationId, origin, id);
+      const bucket = await findBucket(pool, actor.organizationId, origin, id, hiddenTargetsOf(actor));
       if (bucket.disconnected) throw new BucketError('target_disconnected', 'Connect the project first.');
       if (!bucket.provisioned) throw new BucketError('not_provisioned', 'This bucket has not been provisioned.');
       return observeBucket(port, bucket.projectId, bucket.bucketName);

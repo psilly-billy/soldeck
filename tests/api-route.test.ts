@@ -2,6 +2,7 @@
  * The route wrapper and the shared error responder (apps/web/src/api-route.ts), and the security
  * headers every answer carries (apps/web/src/security-headers.ts).
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from 'vitest';
 import { AuthorizationError, NotVisibleToAccountError, SignInRequiredError } from '../packages/core/src/actor';
 import { apiRoute, currentRequestId, isApiRoute, REQUEST_ID_HEADER, respond } from '../apps/web/src/api-route';
@@ -80,6 +81,24 @@ describe('apiRoute: the order of the checks', () => {
     expect(await response.json()).toMatchObject({ code: 'access_link_required' });
     expect(handler).not.toHaveBeenCalled();
     expect(body.state.pulled).toBe(0);
+  });
+
+  test('no address is an exception: a handler placed at the access address needs the key like any other', async () => {
+    // The address that needs no key is answered in front of the server. Behind it the wrapper never
+    // takes an exemption from the address a request names.
+    const handler = vi.fn(() => Response.json({ secret: 'reached' }));
+    for (const path of ['/api/access', '/api/access?link=x', '/api/access?proof=x', '/api/access/', '/api/access/x']) {
+      for (const method of ['GET', 'HEAD', 'POST']) {
+        const response = await apiRoute(handler)(request(method, { cookie: false, path }));
+        expect(response.status, `${method} ${path}`).toBe(401);
+        if (method !== 'HEAD') expect(await response.json(), `${method} ${path}`).toMatchObject({ code: 'access_link_required' });
+      }
+    }
+    expect(handler).not.toHaveBeenCalled();
+    // With the key it is a handler like any other.
+    expect((await apiRoute(handler)(request('GET', { path: '/api/access?link=x' }))).status).toBe(200);
+    // The wrapper's own file says nothing about that address.
+    expect(readFileSync('apps/web/src/api-route.ts', 'utf8')).not.toMatch(/needsNoKey|ACCESS_LINK_PATH|isAccessLinkPath|api\/access/);
   });
 
   test('a request another page started is refused (403) with or without the key, whatever its method, before the handler', async () => {

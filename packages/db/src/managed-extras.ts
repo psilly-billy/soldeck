@@ -13,10 +13,19 @@ import {
 } from '../../core/src/managed-edits';
 import { InvalidManagedResource, ManagedResourceNotFound, type ManagedResource } from '../../core/src/managed-resources';
 import { managedResources } from './managed-resources';
+import { isHiddenFrom } from './project-reach';
 
 export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorContext, secretPort?: SecretValuePort) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const resources = managedResources(pool, boss, scope);
+
+  /**
+   * An Environment of a project the account cannot reach is not found, like an id that names
+   * nothing. Asked at the point where the Environment would be read, so both end the same way.
+   */
+  async function assertReachable(environmentId: string) {
+    if (await isHiddenFrom(pool, scope, environmentId)) throw new ManagedResourceNotFound('Environment not found.');
+  }
 
   /**
    * An edit that matches what is stored and applied changes nothing, so it creates no structural
@@ -25,6 +34,7 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
   async function unchangedEdit(environmentId: string, resourceType: 'bucket' | 'job', name: string,
     parse: (previous: Record<string, unknown>) => object) {
     if (!isUuid(environmentId)) return null;
+    await assertReachable(environmentId);
     const { rows: [row] } = await pool.query<ManagedResource & { appliedSpec: Record<string, unknown> | null }>(
       `SELECT id, organization_id AS "organizationId", environment_id AS "environmentId",
         resource_type AS "resourceType", name, compute_driver AS "computeDriver", spec, status,
@@ -57,11 +67,13 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
 
   return {
     async listForEnvironment(environmentId: string, resourceType: ManagedExtraType) {
+      await assertReachable(environmentId);
       return (await resources.listForEnvironment(environmentId)).filter(resource => resource.resourceType === resourceType);
     },
 
-    upsertDatabase(environmentId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
+    async upsertDatabase(environmentId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
       const spec = parseDatabaseSpec(input);
+      await assertReachable(environmentId);
       return resources.upsertResource(environmentId, 'database', spec.name, null, (environment, existing) => {
         if (spec.preferredZone && !spec.preferredZone.startsWith(environment.region + '-')) {
           throw new InvalidManagedResource(`Choose a zone in ${environment.region}.`);
@@ -94,11 +106,12 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
       }, undefined, { confirmOverrides });
     },
 
-    upsertSecret(environmentId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
+    async upsertSecret(environmentId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
       const initialValue = (input as { initialValue?: unknown } | null)?.initialValue;
       const { value, ...spec } = parseSecretInput(initialValue === undefined || initialValue === ''
         ? input
         : { ...(input as object), value: (input as { value?: unknown }).value ?? initialValue });
+      await assertReachable(environmentId);
       return resources.upsertResource(environmentId, 'secret', spec.name, null, async (environment, existing, confirm) => {
         const previous = existing?.spec as Partial<SecretMetadata> | undefined;
         if (value === undefined) {
@@ -169,6 +182,7 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
     async removeManagedResource(environmentId: string, resourceId: string, resourceType?: ManagedExtraType, confirmation?: unknown,
       confirmOverrides?: ReadonlySet<string>) {
       if (!isUuid(resourceId)) throw new ManagedResourceNotFound('Managed Resource not found.');
+      await assertReachable(environmentId);
       return resources.removeResource(environmentId, resourceId,
         resource => {
           if (resource.resourceType === 'service' || (resourceType && resource.resourceType !== resourceType)) return false;

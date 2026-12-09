@@ -4,8 +4,8 @@
  * every route must:
  *
  * - a `Host` that is not this computer is answered 403;
- * - a request without the access key is answered 401 `access_link_required` (the one address that
- *   links a browser excepted);
+ * - a request without the access key is answered 401 `access_link_required`, with no exception:
+ *   the one address that needs no key is answered in front of the server and has no route;
  * - a state-changing request with a body over the largest limit is answered 413, with and without
  *   a `Content-Length`;
  * - those answers, and an ordinary one, carry the security headers and `X-Request-Id`.
@@ -16,7 +16,7 @@
  * So a new route cannot forget any of it. Nothing listens on a port and nothing is changed: the
  * refusals happen before any handler runs, and the ordinary answers are read as a signed-out user.
  */
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
@@ -36,8 +36,6 @@ const METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] as 
 const STATE_CHANGING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 /** What a route file may export besides its handlers (Next.js route segment settings). */
 const SETTINGS = new Set(['dynamic', 'runtime', 'revalidate', 'maxDuration', 'fetchCache', 'preferredRegion', 'dynamicParams']);
-/** The one address that needs no access key: where a browser gets it. */
-const NEEDS_NO_ACCESS_KEY = new Set(['GET access']);
 
 interface Route { name: string; path: string; params: Record<string, string>; module: RouteModule }
 let table: Route[] = [];
@@ -107,10 +105,25 @@ async function walk(check: (route: Route, method: string, handler: Handler) => P
 describe('every API route', () => {
   test('the route table was found', () => {
     expect(table.length).toBeGreaterThan(100);
-    for (const name of ['health', 'access', 'auth/session', 'install', 'cloud-targets']) {
+    for (const name of ['health', 'auth/session', 'install', 'cloud-targets']) {
       expect(table.some(route => route.name === name), name).toBe(true);
     }
-    expect([...NEEDS_NO_ACCESS_KEY].filter(entry => !table.some(route => handlers(route).some(([method]) => `${method} ${route.name}` === entry)))).toEqual([]);
+  });
+
+  test('no route answers the access address: it is answered in front of the server, and nothing behind that needs no key', () => {
+    expect(table.filter(route => route.name === 'access' || route.name.startsWith('access/')).map(route => route.name)).toEqual([]);
+    expect(existsSync('apps/web/src/app/api/access')).toBe(false);
+    // The one place that may say "this address needs no key" is the check in front of the server.
+    const says: string[] = [];
+    const look = (folder: string) => {
+      for (const entry of readdirSync(folder, { withFileTypes: true })) {
+        const file = join(folder, entry.name);
+        if (entry.isDirectory()) look(file);
+        else if (/\.(ts|tsx|mjs)$/.test(entry.name) && /needsNoKey\s*:/.test(readFileSync(file, 'utf8'))) says.push(file.replace(/\\/g, '/'));
+      }
+    };
+    look('apps/web/src');
+    expect(says.sort()).toEqual(['apps/web/src/front-check.ts']);
   });
 
   test('exports its handlers through apiRoute, and nothing else but route settings', () => {
@@ -141,7 +154,6 @@ describe('every API route', () => {
 
   test('answers a request without the access key with 401 access_link_required', async () => {
     await walk(async (route, method, handler) => {
-      if (NEEDS_NO_ACCESS_KEY.has(`${method} ${route.name}`)) return null;
       for (const headers of [{}, { cookie: 'soldeck_access=wrong' }] as Record<string, string>[]) {
         const response = await call(route, method, handler, { cookie: false, headers });
         const body = await response.json().catch(() => null) as { code?: unknown } | null;

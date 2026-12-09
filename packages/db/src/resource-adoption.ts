@@ -127,13 +127,16 @@ async function enqueue(client: PoolClient, boss: PgBoss, change: OwnershipChange
   if (!id) throw new Error('Ownership change could not be queued.');
 }
 
-export async function readOwnershipEnvironment(client: PoolClient, organizationId: string, environmentId: string, lock = false) {
+export async function readOwnershipEnvironment(
+  client: PoolClient, organizationId: string, environmentId: string, lock = false, hidden: readonly string[] = [],
+) {
   const { rows: [environment] } = await client.query<{
     id: string; name: string; tier: string; target: string; project: string; region: string; disconnected: boolean;
   }>(`SELECT e.id, e.name, e.protection_tier AS tier, ct.id AS target, ct.project_id AS project,
     ct.default_region AS region, ct.disconnected_at IS NOT NULL AS disconnected
     FROM environments e JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
-    WHERE e.organization_id = $1 AND e.id = $2 ${lock ? 'FOR UPDATE OF e FOR SHARE OF ct' : ''}`, [organizationId, environmentId]);
+    WHERE e.organization_id = $1 AND e.id = $2 AND NOT (e.cloud_target_id = ANY($3::uuid[])) ${lock ? 'FOR UPDATE OF e FOR SHARE OF ct' : ''}`,
+  [organizationId, environmentId, [...hidden]]);
   if (!environment) throw new OwnershipRequestError('Environment not found.', 404);
   return environment;
 }
@@ -159,32 +162,45 @@ function validateId(id: string) {
 
 /**
  * What a service refers to (a secret, a database), as an account with these hidden projects may
- * read it. A dependency in a stored project the account cannot reach, or one whose stored id
- * belongs to such a project, loses the id and reads "unread": the same as one Soldeck does not
- * know and Google was not asked about. Returns the same array when nothing changes.
+ * read it. What Google answered about a dependency ("resolved" or "missing") was answered to the
+ * account that made the preview, so this account reads it only for a dependency PROVEN to be in a
+ * project it reaches:
+ * - its stored id names an inventory row of a reachable project (ids compare in lower case), or
+ * - the project part of its name is the Google Cloud project ID of a reachable stored project.
+ * Every other dependency reads "unread", the same as one Google was not asked about: one in a
+ * hidden project, one in a project Soldeck does not store, and one named by project NUMBER
+ * (`projects/123456789012/secrets/x`), because Soldeck stores no project numbers and so cannot
+ * tell whose project that is. A stored id that is not proven (hidden, or since deleted from the
+ * inventory) is always left out. Returns the same array when nothing changes.
  */
 export async function dependenciesForReader<D extends AdoptionDependency>(
   db: Pool | PoolClient, organizationId: string, hidden: readonly string[], dependencies: readonly D[],
 ): Promise<readonly D[]> {
   if (!hidden.length || !dependencies.length) return dependencies;
+  // A project id is reachable when at least one stored row of it is.
   const { rows: projects } = await db.query<{ project: string }>(
     `SELECT project_id AS project FROM cloud_targets WHERE organization_id = $1
-     GROUP BY project_id HAVING bool_and(id = ANY($2::uuid[]))`, [organizationId, [...hidden]]);
-  const hiddenProjects = new Set(projects.map(row => row.project));
-  const ids = dependencies.map(dependency => dependency.externalResourceId).filter((id): id is string => typeof id === 'string' && isUuid(id));
-  const { rows: resources } = ids.length ? await db.query<{ id: string }>(
-    `SELECT id FROM external_resources WHERE organization_id = $1 AND id = ANY($2::uuid[]) AND cloud_target_id = ANY($3::uuid[])`,
+     GROUP BY project_id HAVING NOT bool_and(id = ANY($2::uuid[]))`, [organizationId, [...hidden]]);
+  const reachableProjects = new Set(projects.map(row => row.project.toLowerCase()));
+  const idOf = (dependency: D) => typeof dependency.externalResourceId === 'string' && isUuid(dependency.externalResourceId.toLowerCase())
+    ? dependency.externalResourceId.toLowerCase() : null;
+  const ids = dependencies.map(idOf).filter((id): id is string => id !== null);
+  const { rows: visibleResources } = ids.length ? await db.query<{ id: string }>(
+    `SELECT id FROM external_resources
+     WHERE organization_id = $1 AND id = ANY($2::uuid[]) AND NOT (cloud_target_id = ANY($3::uuid[]))`,
     [organizationId, ids, [...hidden]]) : { rows: [] };
-  const hiddenIds = new Set(resources.map(row => row.id));
-  const projectOf = (nativeName: string) => /^projects\/([^/]+)\//.exec(nativeName)?.[1] ?? nativeName.split(':')[0];
+  const visibleIds = new Set(visibleResources.map(row => row.id.toLowerCase()));
+  // `projects/<project>/secrets/<name>`, or `<project>:<region>:<instance>` for a database.
+  const projectOf = (nativeName: string) => (/^projects\/([^/]+)\//.exec(nativeName)?.[1] ?? /^([^:/]+):/.exec(nativeName)?.[1] ?? '').toLowerCase();
   let changed = false;
   const readable = dependencies.map(dependency => {
-    const hiddenHere = hiddenProjects.has(projectOf(dependency.nativeName) ?? '') ||
-      (dependency.externalResourceId !== undefined && hiddenIds.has(dependency.externalResourceId));
-    if (!hiddenHere) return dependency;
+    const id = idOf(dependency);
+    const idProven = id !== null && visibleIds.has(id);
+    const projectProven = reachableProjects.has(projectOf(dependency.nativeName));
+    if (idProven || (projectProven && dependency.externalResourceId === undefined)) return dependency;
     changed = true;
-    const { externalResourceId: _hiddenId, ...rest } = dependency;
-    return { ...rest, resolution: 'unread' as const } as D;
+    const { externalResourceId: _unprovenId, ...rest } = dependency;
+    return (projectProven ? rest : { ...rest, resolution: 'unread' as const }) as D;
   });
   return changed ? readable : dependencies;
 }
@@ -205,8 +221,9 @@ export async function adoptionSummaryForReader<S extends { dependencies?: readon
 export function resourceAdoption(pool: Pool, boss: PgBoss, actor: ActorContext,
   systemConfig?: SystemResourceConfig) {
   const org = actor.organizationId;
+  const hidden = hiddenTargetsOf(actor);
   // Recorded state buckets come from the database; an explicit config (tests) is used as given.
-  const loadSystemConfig = async (db: PoolClient) => systemConfig ?? await systemResourceConfig(db, { hiddenCloudTargetIds: hiddenTargetsOf(actor) });
+  const loadSystemConfig = async (db: PoolClient) => systemConfig ?? await systemResourceConfig(db, { hiddenCloudTargetIds: hidden });
   /**
    * A change as the calling account may read it. A preview lists what the service refers to (a
    * secret, a database), and such a dependency can be in another stored project. When the calling
@@ -218,7 +235,7 @@ export function resourceAdoption(pool: Pool, boss: PgBoss, actor: ActorContext,
   async function forReader<T extends OwnershipChange>(db: Pool | PoolClient, change: T): Promise<T> {
     const dependencies = change.preview?.dependencies;
     if (!change.preview || !dependencies?.length) return change;
-    const readable = await dependenciesForReader(db, org, hiddenTargetsOf(actor), dependencies);
+    const readable = await dependenciesForReader(db, org, hidden, dependencies);
     return readable === dependencies ? change : { ...change, preview: { ...change.preview, dependencies: readable } };
   }
 
@@ -248,6 +265,7 @@ export function resourceAdoption(pool: Pool, boss: PgBoss, actor: ActorContext,
         `SELECT ${ownershipColumns}, request_digest AS "requestDigest" FROM resource_ownership_changes
           WHERE organization_id = $1 AND actor = $2 AND request_id = $3`, [org, actor.actor, requestId]);
       if (previous) {
+        if (hidden.includes(previous.cloudTargetId)) throw new OwnershipRequestError('Resource not found.', 404);
         const { requestDigest, ...change } = previous;
         if (requestDigest !== digest) throw new OwnershipRequestError('This request ID was used for different input.', 409);
         return forReader(client, change);
@@ -260,12 +278,13 @@ export function resourceAdoption(pool: Pool, boss: PgBoss, actor: ActorContext,
           `SELECT er.resource_type AS type, er.native_name AS name, er.region, er.cloud_target_id AS target,
              ct.project_id AS "projectId", er.metadata->'labels' AS labels, er.metadata->>'soldeckInstall' AS "soldeckInstall"
            FROM external_resources er JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (er.organization_id, er.cloud_target_id)
-           WHERE er.organization_id = $1 AND er.id = $2`, [org, id])
+           WHERE er.organization_id = $1 AND er.id = $2 AND NOT (er.cloud_target_id = ANY($3::uuid[]))`, [org, id, hidden])
         : await client.query<Subject>(
           `SELECT mr.resource_type AS type, mr.name, mr.adoption #>> '{identity,region}' AS region,
              e.cloud_target_id AS target, mr.environment_id AS "environmentId"
            FROM managed_resources mr JOIN environments e ON (e.organization_id, e.id) = (mr.organization_id, mr.environment_id)
-           WHERE mr.organization_id = $1 AND mr.id = $2 AND mr.released_at IS NULL`, [org, id]);
+           WHERE mr.organization_id = $1 AND mr.id = $2 AND mr.released_at IS NULL AND NOT (e.cloud_target_id = ANY($3::uuid[]))`,
+          [org, id, hidden]);
       if (!subject) throw new OwnershipRequestError('Resource not found.', 404);
       let claim: ResourceClaimRecord | null = null;
       if (claimInput) {
@@ -291,10 +310,10 @@ export function resourceAdoption(pool: Pool, boss: PgBoss, actor: ActorContext,
         ? systemResourceAdoptionWarning(subject, subject.projectId ?? '', await loadSystemConfig(client), claim) : null;
       if (subject.type !== 'service' || !subject.region) throw new OwnershipRequestError('This resource does not support the requested ownership change.', 409);
       const selectedEnvironment = environmentId ?? subject.environmentId!;
-      const initialEnvironment = await readOwnershipEnvironment(client, org, selectedEnvironment);
+      const initialEnvironment = await readOwnershipEnvironment(client, org, selectedEnvironment, false, hidden);
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
         [`service-ownership/${initialEnvironment.project}/${subject.region}/${subject.name}`]);
-      const environment = await readOwnershipEnvironment(client, org, selectedEnvironment, true);
+      const environment = await readOwnershipEnvironment(client, org, selectedEnvironment, true, hidden);
       // Accepted warnings are kept with the change, so confirming it does not ask again.
       const copied = await copiedDatabaseCheck(client, org, [environment.id]);
       const acceptedOverrides = requireOverrides(confirmOverrides, [systemWarning, copied.warning]).map(warning => warning.code);
@@ -398,7 +417,8 @@ export function resourceAdoption(pool: Pool, boss: PgBoss, actor: ActorContext,
       validateId(id);
       await expire(pool, org);
       const { rows: [change] } = await pool.query<OwnershipChange>(
-        `SELECT ${ownershipColumns} FROM resource_ownership_changes WHERE organization_id = $1 AND id = $2`, [org, id]);
+        `SELECT ${ownershipColumns} FROM resource_ownership_changes
+         WHERE organization_id = $1 AND id = $2 AND NOT (cloud_target_id = ANY($3::uuid[]))`, [org, id, hidden]);
       if (!change) throw new OwnershipRequestError('Ownership change not found.', 404);
       return forReader(pool, change);
     },
@@ -406,10 +426,11 @@ export function resourceAdoption(pool: Pool, boss: PgBoss, actor: ActorContext,
       validateId(environmentId);
       await expire(pool, org);
       return ownershipTransaction(pool, async client => {
-        await readOwnershipEnvironment(client, org, environmentId);
+        await readOwnershipEnvironment(client, org, environmentId, false, hidden);
         const { rows } = await client.query<OwnershipChange>(
-          `SELECT ${ownershipColumns} FROM resource_ownership_changes WHERE organization_id = $1 AND environment_id = $2
-           ORDER BY created_at DESC, id`, [org, environmentId]);
+          `SELECT ${ownershipColumns} FROM resource_ownership_changes
+           WHERE organization_id = $1 AND environment_id = $2 AND NOT (cloud_target_id = ANY($3::uuid[]))
+           ORDER BY created_at DESC, id`, [org, environmentId, hidden]);
         return Promise.all(rows.map(row => forReader(client, row)));
       });
     },
@@ -420,7 +441,8 @@ export function resourceAdoption(pool: Pool, boss: PgBoss, actor: ActorContext,
         const { rows: [current] } = await client.query<OwnershipChange & {
           checkpoint: { environmentName?: string; protectionTier?: string; claim?: ResourceClaimRecord; acceptedOverrides?: string[] } | null;
         }>(
-          `SELECT ${ownershipColumns}, execution_metadata AS checkpoint FROM resource_ownership_changes WHERE organization_id = $1 AND id = $2 FOR UPDATE`, [org, id]);
+          `SELECT ${ownershipColumns}, execution_metadata AS checkpoint FROM resource_ownership_changes
+           WHERE organization_id = $1 AND id = $2 AND NOT (cloud_target_id = ANY($3::uuid[])) FOR UPDATE`, [org, id, hidden]);
         if (!current) throw new OwnershipRequestError('Ownership change not found.', 404);
         let status: OwnershipChange['status'];
         if (command === 'confirm') {
@@ -451,7 +473,7 @@ export function resourceAdoption(pool: Pool, boss: PgBoss, actor: ActorContext,
                 WHERE organization_id = $1 AND id = $2`, [org, id, newlyAccepted]);
             }
           }
-          const environment = await readOwnershipEnvironment(client, org, current.environmentId);
+          const environment = await readOwnershipEnvironment(client, org, current.environmentId, false, hidden);
           if (environment.disconnected || environment.target !== current.cloudTargetId ||
               environment.project !== current.identity.projectId || environment.region !== current.identity.region) {
             throw new OwnershipRequestError('The project changed. Request a new preview.', 409);

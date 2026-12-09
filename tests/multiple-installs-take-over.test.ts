@@ -457,7 +457,11 @@ describe('pnpm doctor --take-over', () => {
     expect(await runDoctorTakeOver(harness.pool, typed.io, options(true))).toBe(0);
     expect(await environmentInstallConflict(harness.pool, org, environment.id)).toBeNull();
     const entries = await auditActions(harness, ['install_take_over']);
-    expect(entries.at(-1)?.details).toMatchObject({ confirmation: 'typed_install_id', anotherInstallSeenAt: expect.any(String) });
+    // One entry per project of the take-over; the time another install was seen is on the entry of
+    // the project where it was seen, and the entries of one click come in no fixed order.
+    const typedEntries = entries.filter(entry => (entry.details as { confirmation?: string }).confirmation === 'typed_install_id');
+    expect(typedEntries.length).toBeGreaterThan(0);
+    expect(typedEntries.map(entry => entry.details)).toContainEqual(expect.objectContaining({ anotherInstallSeenAt: expect.any(String) }));
 
     // Without a live marker, --yes needs no terminal. (The marker above would still count after the
     // next restore, because papa's install is then a candidate again.)

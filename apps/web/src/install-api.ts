@@ -7,10 +7,13 @@
  *                                and proceeds with `confirmOverrides: ["copied_database"]`.
  *                                `{ previousInstallId }` is the typed confirmation.
  * POST /api/install/copy-answer  `{ answer: 'copy' | 'ask_again' }`: "No, this is a copy".
+ * POST /api/install/take-over-notice  `{ event }`: the signed-in account closes its notice that another
+ *                                account took over an install id covering its projects. Kept per account
+ *                                on the server and recorded in Activity.
  */
 import type { ActorContext } from '../../../packages/core/src/actor';
 import {
-  answerInstallCopy, installIdentitySummary, InstallTakeOverError, takeOverInstall,
+  answerInstallCopy, closeTakeOverNotice, installIdentitySummary, InstallTakeOverError, takeOverInstall,
 } from '../../../packages/db/src/install-identity';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
@@ -27,10 +30,17 @@ export type GetInstallService = (actor: ActorContext) => Promise<InstallService>
 export async function getInstallService(actor: ActorContext): Promise<InstallService> {
   const { pool } = await getRuntime();
   return {
-    summary: () => installIdentitySummary(pool, actor.organizationId, actor.hiddenCloudTargetIds),
+    summary: () => installIdentitySummary(pool, actor.organizationId, actor.hiddenCloudTargetIds, actor.actor),
     takeOver: request => takeOverInstall(pool, actor, request),
     answerCopy: input => answerInstallCopy(pool, actor, input),
   };
+}
+
+/** Closes the signed-in account's take-over notice. */
+export type CloseTakeOverNotice = (actor: ActorContext, input: unknown) => ReturnType<typeof closeTakeOverNotice>;
+
+async function closeNoticeInRuntime(actor: ActorContext, input: unknown) {
+  return closeTakeOverNotice((await getRuntime()).pool, actor, input);
 }
 
 const answer = (run: () => Promise<unknown>) => respond(run, {
@@ -51,7 +61,7 @@ async function jsonBody(request: Request): Promise<Record<string, unknown> | nul
   }
 }
 
-export function installRoute(get: GetInstallService = getInstallService) {
+export function installRoute(get: GetInstallService = getInstallService, closeNotice: CloseTakeOverNotice = closeNoticeInRuntime) {
   return {
     detail(request: Request) {
       return answer(async () => (await get(await authorizeRequest(request))).summary());
@@ -73,6 +83,12 @@ export function installRoute(get: GetInstallService = getInstallService) {
       return answer(async () => {
         const actor = await authorizeRequest(request);
         return (await get(actor)).answerCopy(await jsonBody(request));
+      });
+    },
+    closeNotice(request: Request) {
+      return answer(async () => {
+        const actor = await authorizeRequest(request);
+        return closeNotice(actor, await jsonBody(request));
       });
     },
   };

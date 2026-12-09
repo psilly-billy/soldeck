@@ -4,12 +4,28 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DatabaseBackup, X } from 'lucide-react';
 import type { InstallIdentitySummary } from '@soldeck/core';
+import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { InlineAlert } from '@/components/workspace/primitives';
 import { fetchWhenFree } from '@/lib/change-queue';
+import { formatExact, formatRelative } from '@/lib/time';
 import {
   candidateEnvironmentCount, InstallTakeOverChoice, installSummary, TakeOverCandidateList, TAKE_OVER_QUESTION,
+  type InstallSummaryWithNotice, type RecentInstallTakeOver,
 } from './install-take-over-choice';
+
+/**
+ * Closes the notice for the signed-in account, on the server: it is not shown to this account
+ * again, in this browser or another. Answers the install summary without it.
+ */
+async function closeNotice(notice: RecentInstallTakeOver): Promise<InstallSummaryWithNotice | null> {
+  const response = await fetchWhenFree('/api/install/take-over-notice', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ event: notice.event }),
+  });
+  return response.ok ? installSummary(await response.json()) : null;
+}
 
 /**
  * Shown at the top of every page after Soldeck found that this database was restored or copied,
@@ -17,8 +33,10 @@ import {
  * changes to the affected environments still work: each one asks "Are you sure?" first.
  */
 export function InstallPrompt({ pathname }: { pathname: string }) {
-  const [install, setInstall] = useState<InstallIdentitySummary | null>(null);
+  const [install, setInstall] = useState<InstallSummaryWithNotice | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  // The notice being closed: hidden at once, and for good when the server has recorded it.
+  const [closing, setClosing] = useState<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -35,6 +53,40 @@ export function InstallPrompt({ pathname }: { pathname: string }) {
         <div className="flex items-start gap-2">
           <InlineAlert tone="success" className="flex-1">{done}</InlineAlert>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" onClick={() => setDone(null)}>
+            <X aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  // The server decides whether this account has a notice (none while the question is open, none once closed).
+  const notice = install?.recentTakeOver ?? null;
+  if (notice && closing !== notice.event) {
+    return (
+      <div className="install-prompt border-b border-border px-4 py-3 sm:px-7" data-testid="install-take-over-notice">
+        <div className="flex items-start gap-2">
+          <InlineAlert tone={notice.overrodeCopyAnswer ? 'warning' : 'info'} className="flex-1">
+            {notice.actor.includes('@') ? <Sensitive value={notice.actor} what="email address" /> : notice.actor}{' '}
+            took over install <code className="font-mono"><Sensitive value={notice.shortId} what="install ID" /></code> (
+            <time dateTime={notice.occurredAt} title={formatExact(notice.occurredAt)}>{formatRelative(notice.occurredAt)}</time>
+            ), which also covered environments in your projects
+            {notice.overrodeCopyAnswer
+              ? ' and ended the earlier "No, this is a copy" answer. Changes to them no longer ask you to confirm first.'
+              : '.'}{' '}
+            Recorded in Activity.
+          </InlineAlert>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Close"
+            onClick={() => {
+              setClosing(notice.event);
+              void closeNotice(notice)
+                .then(next => { if (next) setInstall(next); else setClosing(null); })
+                .catch(() => setClosing(null));
+            }}
+          >
             <X aria-hidden="true" />
           </Button>
         </div>

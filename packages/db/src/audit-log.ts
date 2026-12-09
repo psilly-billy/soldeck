@@ -114,6 +114,12 @@ function toAuditLogEntry(row: AuditLogRow): AuditLogEntry {
 }
 
 /**
+ * The install answers and the take-over: each is about the Environments of projects, and is
+ * written once per project (`cloud_target_id`), with `details.installEvent` naming the click.
+ */
+const PROJECT_BOUND_INSTALL_ACTIONS = ['install_copy_confirmed', 'install_copy_answer_cleared', 'install_take_over'] as const;
+
+/**
  * `hiddenCloudTargetIds`: projects the signed-in account cannot reach (project-reach.ts). Their
  * entries are left out everywhere: entries of the project, of its Environments, of a grouping
  * tied only to hidden projects, of deletion runs whose plan touches a hidden project, and entries
@@ -181,9 +187,16 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
       GROUP BY application_id
       HAVING bool_and(cloud_target_id = ANY($${n}::uuid[]))
     )`;
-  /** `$n` is the hidden Cloud Target ids. True for an entry the account may see. */
+  /**
+   * `$n` is the hidden Cloud Target ids. True for an entry the account may see.
+   *
+   * An install answer or take-over with no project (written by versions before each project got
+   * its own entry) covers Environments of projects it does not name, so nothing in it can be shown
+   * to an account that has any hidden project: it is left out whole, with its count and its ids.
+   */
   const visibleEntry = (n: number) => hidden.length === 0 ? 'TRUE' : `(
     (al.cloud_target_id IS NULL OR NOT (al.cloud_target_id = ANY($${n}::uuid[])))
+    AND NOT (al.cloud_target_id IS NULL AND al.action = ANY('{${PROJECT_BOUND_INSTALL_ACTIONS.join(',')}}'::text[]))
     AND NOT EXISTS (SELECT 1 FROM environments he WHERE he.organization_id = al.organization_id
       AND he.id = al.environment_id AND he.cloud_target_id = ANY($${n}::uuid[]))
     AND NOT (al.application_id IS NOT NULL AND al.cloud_target_id IS NULL AND al.environment_id IS NULL
@@ -193,6 +206,72 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
       OR NOT ((al.details->>'deletionId') IN (SELECT deletion_id FROM hidden_deletions)))
     AND NOT EXISTS (SELECT 1 FROM cloud_targets hp WHERE hp.organization_id = al.organization_id
       AND hp.id = ANY($${n}::uuid[]) AND ${mentionsProjectIdSql('al.details::text', 'hp.project_id')}))`;
+  /**
+   * Makes each install answer or take-over in `entries` speak for every entry of the same click
+   * the account may see: the Environments counted together, the install ids together, and
+   * `projectCount`. An event of several projects names no single project.
+   */
+  async function mergeInstallEventEntries(entries: AuditLogEntry[]): Promise<void> {
+    const events = new Map<string, AuditLogEntry>();
+    for (const entry of entries) {
+      const event = (entry.details as { installEvent?: unknown } | null)?.installEvent;
+      if (typeof event === 'string' && (PROJECT_BOUND_INSTALL_ACTIONS as readonly string[]).includes(entry.action)) events.set(event, entry);
+    }
+    if (!events.size) return;
+    const { rows } = await pool.query<{
+      event: string; projects: number; environments: number; installIds: string[] | null; overrode: boolean; seenAt: string | null;
+      covered: boolean; scope: string[] | null;
+    }>(
+      `WITH sib AS (
+         SELECT al.details->>'installEvent' AS event, al.cloud_target_id, al.details
+         FROM audit_log al
+         WHERE al.organization_id = $1 AND al.action = ANY($3::text[])
+           AND al.details->>'installEvent' = ANY($2::text[])
+           AND al.cloud_target_id IS NOT NULL AND NOT (al.cloud_target_id = ANY($4::uuid[]))
+       )
+       SELECT s.event, count(DISTINCT s.cloud_target_id)::int AS projects,
+         COALESCE(sum(CASE WHEN s.details->>'environmentCount' ~ '^[0-9]{1,6}$'
+           THEN (s.details->>'environmentCount')::int ELSE 0 END), 0)::int AS environments,
+         (SELECT array_agg(DISTINCT id ORDER BY id) FROM sib one
+            CROSS JOIN LATERAL jsonb_array_elements_text(
+              CASE WHEN jsonb_typeof(one.details->'installIds') = 'array' THEN one.details->'installIds' ELSE '[]'::jsonb END) id
+            WHERE one.event = s.event) AS "installIds",
+         bool_or(COALESCE(s.details->>'overrodeCopyAnswer', '') = 'true') AS overrode,
+         bool_or(COALESCE(s.details->>'coveredWhileHiddenFromActor', '') = 'true') AS covered,
+         (SELECT array_agg(DISTINCT token ORDER BY token) FROM sib one
+            CROSS JOIN LATERAL jsonb_array_elements_text(
+              CASE WHEN jsonb_typeof(one.details->'environmentScope') = 'array' THEN one.details->'environmentScope' ELSE '[]'::jsonb END) token
+            WHERE one.event = s.event) AS scope,
+         max(s.details->>'anotherInstallSeenAt') AS "seenAt"
+       FROM sib s
+       GROUP BY s.event`,
+      [organizationId, [...events.keys()], [...PROJECT_BOUND_INSTALL_ACTIONS], hidden],
+    );
+    for (const row of rows) {
+      const entry = events.get(row.event);
+      if (!entry || row.projects < 2) continue;
+      // Each project's entry says when another install was seen there: the merged entry gives the
+      // latest of the projects this account reaches (the times are ISO text, which sorts by time).
+      // What is true of one project only is said again for all of them: the Environments answered
+      // for, and whether any was out of reach of the account that acted. Which entry the list
+      // happened to pick does not show.
+      const { coveredWhileHiddenFromActor: _covered, environmentScope: _scope, ...shared } = entry.details as Record<string, unknown>;
+      entry.details = {
+        ...shared,
+        ...('anotherInstallSeenAt' in shared ? { anotherInstallSeenAt: row.seenAt } : {}),
+        environmentCount: row.environments,
+        installIds: row.installIds ?? [],
+        projectCount: row.projects,
+        ...(row.scope?.length ? { environmentScope: row.scope } : {}),
+        ...(row.covered ? { coveredWhileHiddenFromActor: true } : {}),
+        ...(row.overrode ? { overrodeCopyAnswer: true } : {}),
+      };
+      entry.cloudTargetId = null;
+      entry.cloudTargetName = null;
+      entry.cloudTargetProjectId = null;
+    }
+  }
+
   return {
     async query(rawFilter: AuditLogFilter | Record<string, unknown> | URLSearchParams = {}): Promise<AuditLogPage> {
       const filter = parseAuditLogFilter(rawFilter);
@@ -232,13 +311,17 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
         values.push(filter.outcome);
         conditions.push(`al.outcome = $${values.length}`);
       }
+      // The entries of one click stand for each other only inside the same times (see below).
+      let siblingWindow = '';
       if (filter.from) {
         values.push(filter.from);
         conditions.push(`al.occurred_at >= $${values.length}::timestamptz`);
+        siblingWindow += ` AND sib.occurred_at >= $${values.length}::timestamptz`;
       }
       if (filter.to) {
         values.push(filter.to);
         conditions.push(`al.occurred_at <= $${values.length}::timestamptz`);
+        siblingWindow += ` AND sib.occurred_at <= $${values.length}::timestamptz`;
       }
       if (filter.actions) {
         values.push(filter.actions);
@@ -264,6 +347,22 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
         conditions.push(`al.id < $${values.length}::bigint`);
       }
 
+      // One click on an install answer or a take-over writes one entry per project. A reader of
+      // several of them gets one: the newest it may see, carrying what all of them say (below).
+      // The entries of a click carry one time; those written before that was so may not, and then
+      // a list narrowed to a time shows the click by the newest entry inside those times.
+      // Not when the list is narrowed to one project, Environment or grouping: there each entry is its own.
+      const mergeInstallEvents = !filter.applicationId && !filter.environmentId && !filter.cloudTargetId && !filter.detailRefs;
+      if (mergeInstallEvents) {
+        conditions.push(`CASE WHEN al.details ? 'installEvent' AND al.action = ANY('{${PROJECT_BOUND_INSTALL_ACTIONS.join(',')}}'::text[])
+          THEN NOT EXISTS (SELECT 1 FROM audit_log sib
+            WHERE sib.organization_id = al.organization_id AND sib.action = al.action AND sib.id > al.id
+              AND sib.details->>'installEvent' = al.details->>'installEvent'
+              ${siblingWindow}
+              ${hiddenParam ? `AND sib.cloud_target_id IS NOT NULL AND NOT (sib.cloud_target_id = ANY($${hiddenParam}::uuid[]))` : ''})
+          ELSE TRUE END`);
+      }
+
       values.push(limit + 1);
       const sql = `${hiddenParam ? visibilityCte(hiddenParam) : ''}
         ${hiddenParam ? selectVisibleEntry(hiddenParam) : SELECT_AUDIT_ENTRY}
@@ -276,8 +375,19 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
       const pageRows = hasMore ? rows.slice(0, limit) : rows;
       const entries = pageRows.map(toAuditLogEntry);
       const nextCursor = hasMore && entries.length > 0 ? entries[entries.length - 1].id : null;
+      if (mergeInstallEvents) await mergeInstallEventEntries(entries);
 
       return { entries, nextCursor };
+    },
+
+    /** The ids of every entry this account may see. For a caller that lists entries its own way. */
+    async visibleEntryIds(): Promise<string[]> {
+      const { rows } = await pool.query<{ id: string }>(
+        `${visibilityCte(2)}
+         SELECT al.id::text AS id FROM audit_log al WHERE al.organization_id = $1 AND ${visibleEntry(2)}`,
+        hidden.length ? [organizationId, hidden] : [organizationId],
+      );
+      return rows.map(row => row.id);
     },
 
     async getAuditEntry(id: string): Promise<AuditLogEntry> {
@@ -293,7 +403,10 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
       if (!row) {
         throw new AuditLogEntryNotFound('Audit Log entry not found.');
       }
-      return toAuditLogEntry(row);
+      // An entry of an install answer or a take-over opens as the whole click, as the list shows it.
+      const entry = toAuditLogEntry(row);
+      await mergeInstallEventEntries([entry]);
+      return entry;
     },
 
     /**

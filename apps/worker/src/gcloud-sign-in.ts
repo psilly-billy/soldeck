@@ -14,6 +14,7 @@
  */
 import { spawn as nodeSpawn, spawnSync, type SpawnOptions } from 'node:child_process';
 import { statSync } from 'node:fs';
+import { createConnection } from 'node:net';
 import { delimiter, isAbsolute, join } from 'node:path';
 
 export type SignInFlowState = 'idle' | 'starting' | 'waiting_for_browser' | 'finishing' | 'done' | 'failed' | 'cancelled';
@@ -28,6 +29,11 @@ const COMMAND_TIMEOUT_MS = 60_000;
 /** Only links to Google's own sign-in pages are passed to the page. */
 const SIGN_IN_URL_PATTERN = /https:\/\/accounts\.google\.com\/[^\s"'<>\]]+/;
 const MAX_OUTPUT = 64 * 1024;
+/** gcloud waits for Google's reply on this local port (it tries the next ones only where the port is taken). */
+export const SIGN_IN_REPLY_PORT = 8085;
+export const REPLY_PORT_BUSY_MESSAGE = `An earlier Google sign-in on this computer is still waiting for its reply on port ${SIGN_IN_REPLY_PORT}, `
+  + "so Google's answer would go to it and this sign-in would never finish. Close that sign-in (or end the program listening "
+  + `on port ${SIGN_IN_REPLY_PORT}; in PowerShell: Get-NetTCPConnection -LocalPort ${SIGN_IN_REPLY_PORT} -State Listen), then try again.`;
 
 export interface SignInFlowStatus {
   state: SignInFlowState;
@@ -77,6 +83,12 @@ export interface GcloudSignInDependencies {
   readAdcAccount: () => Promise<string | null>;
   /** Called once with the new account: drop cached credentials and sessions, confirm the account. */
   onSignedIn?: (account: string) => Promise<void>;
+  /**
+   * True when something already waits for a sign-in reply on this computer (default: on Windows,
+   * whether anything listens on 127.0.0.1:8085). On Windows a second gcloud binds the same port
+   * without an error, and Google's reply then reaches the old one, so the new sign-in never finishes.
+   */
+  replyPortBusy?: () => Promise<boolean>;
   timeoutMs?: number;
   now?: () => Date;
 }
@@ -142,6 +154,20 @@ export function gcloudErrorSentence(output: string): string | null {
   return sentence ? sentence.slice(0, 300) : null;
 }
 
+/** True when something on this computer accepts connections on 127.0.0.1:`port`. */
+export function localPortListening(port: number, timeoutMs = 1000): Promise<boolean> {
+  return new Promise(resolve => {
+    const socket = createConnection({ host: '127.0.0.1', port });
+    const done = (listening: boolean) => {
+      socket.destroy();
+      resolve(listening);
+    };
+    socket.setTimeout(timeoutMs, () => done(false));
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+  });
+}
+
 /** The first Google sign-in link in gcloud's output, or null. */
 export function signInUrlFrom(output: string): string | null {
   return SIGN_IN_URL_PATTERN.exec(output)?.[0] ?? null;
@@ -163,6 +189,8 @@ export class GcloudSignIn {
   /** Bumped by every new flow, cancel and timeout, so late events of an old process are ignored. */
   private generation = 0;
   private finished: Promise<void> = Promise.resolve();
+  /** Stops gcloud when Soldeck exits, so no sign-in is left waiting on the reply port. */
+  private readonly onProcessExit = () => this.stopChild();
 
   constructor(private readonly dependencies: GcloudSignInDependencies) {
     this.spawnImpl = dependencies.spawn ?? (nodeSpawn as unknown as SpawnLike);
@@ -204,6 +232,7 @@ export class GcloudSignIn {
 
   private finish(generation: number, patch: Partial<SignInFlowStatus>) {
     if (generation !== this.generation) return;
+    process.off('exit', this.onProcessExit);
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
     this.child = null;
@@ -223,6 +252,26 @@ export class GcloudSignIn {
       // Its own process group elsewhere, so cancelling kills gcloud and everything it started.
       detached: this.platform !== 'win32',
     });
+  }
+
+  /**
+   * `start`, after checking that no earlier sign-in still waits for Google's reply on this
+   * computer: that one would get the reply, and this one would wait until it times out.
+   */
+  async startChecked(kind: SignInKind = 'application_default'): Promise<SignInFlowStatus> {
+    if (this.running) return this.status();
+    const busy = await (this.dependencies.replyPortBusy
+      ?? (() => this.platform === 'win32' ? localPortListening(SIGN_IN_REPLY_PORT) : Promise.resolve(false)))()
+      .catch(() => false);
+    if (this.running) return this.status();
+    if (!busy) return this.start(kind);
+    const generation = ++this.generation;
+    this.current = {
+      ...this.blank(), kind, state: 'starting', fallbackCommand: kind === 'cli' ? CLI_LOGIN_COMMAND : ADC_LOGIN_COMMAND,
+      startedAt: this.now().toISOString(),
+    };
+    this.finish(generation, { state: 'failed', message: REPLY_PORT_BUSY_MESSAGE });
+    return this.status();
   }
 
   /**
@@ -255,6 +304,8 @@ export class GcloudSignIn {
       return this.status();
     }
     this.child = child;
+    // A real gcloud only (tests pass their own spawn).
+    if (!this.dependencies.spawn) process.once('exit', this.onProcessExit);
     let output = '';
     let resolveFinished!: () => void;
     this.finished = new Promise(resolve => { resolveFinished = resolve; });

@@ -12,7 +12,7 @@
  * Soldeck stores: a hidden project is there again, with its history, when an account that can
  * reach it signs in.
  */
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import type { GoogleProjectLifecycle } from '../../core/src/project-deletion';
 
 /** An answer from Google is reused for 15 minutes. */
@@ -179,16 +179,36 @@ export function visibleApplicationSql(appAlias: string, hiddenParam: string): st
 }
 
 /**
- * SQL SELECT yielding the `cloud_target_id`s named in an `application_deletions` row's stored plan
- * (`plan->'environments'`), ignoring malformed or non-UUID entries.
+ * SQL SELECT yielding the `cloud_target_id`s an `application_deletions` row covers: the entries of
+ * its stored plan (`plan->'environments'`) that name a project, or, when no entry does (no list,
+ * an empty list, a list that is not an array, or a list of entries without a usable
+ * `cloudTargetId`), the projects of the grouping's Environments.
+ *
+ * With `onlyUnfinished`, entries whose records are already removed (`recordsRemoved` is `true`)
+ * are left out: used by `projectDeletionBlockers`, so a project whose own part of a deletion
+ * spanning several projects is done is not blocked by another project's failure. The value is
+ * compared as JSON, so anything but the boolean `true` (a text, a number, nothing) counts as "not
+ * removed" and cannot make the query fail.
  */
-export function deletionPlanCloudTargetsSql(deletionAlias: string): string {
-  return `SELECT (env->>'cloudTargetId')::uuid AS cloud_target_id
-    FROM jsonb_array_elements(
+export function deletionPlanCloudTargetsSql(
+  deletionAlias: string,
+  options: { onlyUnfinished?: boolean } = {},
+): string {
+  const entries = `jsonb_array_elements(
       CASE WHEN jsonb_typeof(${deletionAlias}.plan->'environments') = 'array'
         THEN ${deletionAlias}.plan->'environments' ELSE '[]'::jsonb END
-    ) env
-    WHERE env->>'cloudTargetId' ~* '${PLAN_UUID_REGEX}'`;
+    )`;
+  const usable = `jsonb_typeof(env) = 'object' AND env->>'cloudTargetId' ~* '${PLAN_UUID_REGEX}'`;
+  const unfinished = options.onlyUnfinished ? ` AND env->'recordsRemoved' IS DISTINCT FROM 'true'::jsonb` : '';
+  return `SELECT (env->>'cloudTargetId')::uuid AS cloud_target_id
+    FROM ${entries} env
+    WHERE ${usable}${unfinished}
+    UNION ALL
+    SELECT e.cloud_target_id
+    FROM environments e
+    WHERE e.organization_id = ${deletionAlias}.organization_id
+      AND e.application_id = ${deletionAlias}.application_id
+      AND NOT EXISTS (SELECT 1 FROM ${entries} env WHERE ${usable})`;
 }
 
 interface EntityTargets {
@@ -197,7 +217,7 @@ interface EntityTargets {
   hideIfAny: boolean;
 }
 
-async function resolveEntityTargets(pool: Pool, organizationId: string, ids: readonly string[]): Promise<Map<string, EntityTargets>> {
+async function resolveEntityTargets(pool: Pool | PoolClient, organizationId: string, ids: readonly string[]): Promise<Map<string, EntityTargets>> {
   const found = new Map<string, EntityTargets>();
   if (!ids.length) return found;
   const { rows } = await pool.query<{ id: string; cloud_target_id: string; hide_if_any: boolean }>(
@@ -209,10 +229,6 @@ async function resolveEntityTargets(pool: Pool, organizationId: string, ids: rea
        UNION ALL SELECT dp.cloud_target_id, TRUE FROM application_deletions d
          CROSS JOIN LATERAL (${deletionPlanCloudTargetsSql('d')}) dp
          WHERE d.id = w.id AND d.organization_id = $1
-       UNION ALL SELECT e.cloud_target_id, TRUE FROM application_deletions d
-         JOIN environments e ON e.organization_id = d.organization_id AND e.application_id = d.application_id
-         WHERE d.id = w.id AND d.organization_id = $1
-           AND (jsonb_typeof(d.plan->'environments') IS DISTINCT FROM 'array' OR jsonb_array_length(d.plan->'environments') = 0)
        UNION ALL SELECT e.cloud_target_id, FALSE FROM managed_resources m JOIN environments e ON e.id = m.environment_id
          WHERE m.id = w.id AND m.organization_id = $1
        UNION ALL SELECT x.cloud_target_id, FALSE FROM external_resources x WHERE x.id = w.id AND x.organization_id = $1
@@ -269,6 +285,68 @@ export const PROJECT_SCOPED_ID_TABLES = [
   'discovery_snapshots', 'discovery_comparisons',
 ] as const;
 
+/**
+ * The tables an id can be looked up in by itself: every table of `PROJECT_SCOPED_ID_TABLES` that
+ * has its own id column (`discovery_runs` by `discovery_id`, the others by `id`).
+ */
+export const SCOPED_ROW_TABLES = [
+  'cloud_targets', 'environments', 'applications', 'application_deletions', 'managed_resources', 'external_resources',
+  'operations', 'operation_transfer_grants', 'deployments', 'structural_changes', 'environment_teardowns', 'blueprint_launches',
+  'resource_ownership_changes', 'database_admin_mutations', 'database_backups', 'drift_review_items', 'discovery_runs',
+  'cloud_audits', 'iam_mutation_requests',
+] as const satisfies readonly (typeof PROJECT_SCOPED_ID_TABLES)[number][];
+
+export type ScopedRowTable = (typeof SCOPED_ROW_TABLES)[number];
+
+/** An id a request addresses a stored row with, and the tables that row may be in. */
+export interface AddressedId {
+  id: string;
+  tables: readonly ScopedRowTable[];
+}
+
+/**
+ * The entries of `addressed` that name no row: the id is in none of the tables listed for it (in
+ * this Organization). Only the tables the entries name are asked, each for its own ids by its
+ * primary key, in one statement: an address names one or two tables, so this is one or two index
+ * lookups whatever the number of scoped tables. The central guard (apps/web/src/project-scope.ts)
+ * answers such a request exactly as it answers one that names a row of a project the account
+ * cannot reach.
+ */
+export async function missingAddressedIds(
+  pool: Pool, organizationId: string, addressed: readonly AddressedId[],
+): Promise<AddressedId[]> {
+  if (!addressed.length) return [];
+  const idsOfTable = new Map<ScopedRowTable, Set<string>>();
+  for (const entry of addressed) {
+    for (const table of entry.tables) {
+      const ids = idsOfTable.get(table) ?? new Set<string>();
+      ids.add(entry.id);
+      idsOfTable.set(table, ids);
+    }
+  }
+  const found = new Set<string>();
+  // Table names come from `SCOPED_ROW_TABLES`, never from the request.
+  const tables = SCOPED_ROW_TABLES.filter(table => idsOfTable.has(table));
+  if (tables.length) {
+    const { rows } = await pool.query<{ id: string; tbl: string }>(
+      tables.map((table, index) => missingLookupSql(table, index + 2)).join('\n      UNION ALL\n      '),
+      [organizationId, ...tables.map(table => [...idsOfTable.get(table)!])],
+    );
+    for (const row of rows) found.add(`${row.id}\n${row.tbl}`);
+  }
+  return addressed.filter(entry => !entry.tables.some(table => found.has(`${entry.id}\n${table}`)));
+}
+
+/**
+ * The lookup of one table's ids by its primary key (`discovery_runs` by `discovery_id`, every
+ * other table by `id`); the Organization is compared on the rows the key finds.
+ */
+export function missingLookupSql(table: ScopedRowTable, parameter: number): string {
+  const key = table === 'discovery_runs' ? 'discovery_id' : 'id';
+  return `SELECT r.${key}::text AS id, '${table}' AS tbl FROM ${table} r
+        WHERE r.${key} = ANY($${parameter}::uuid[]) AND r.organization_id = $1`;
+}
+
 /** A UUID in its usual spelling, anywhere in a text. */
 const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 /**
@@ -285,19 +363,25 @@ export function canonicalUuid(text: string): string {
   return `${digits.slice(0, 8)}-${digits.slice(8, 12)}-${digits.slice(12, 16)}-${digits.slice(16, 20)}-${digits.slice(20, 32)}`;
 }
 
-/** How deep a value is walked container by container. What lies deeper is read as one text. */
-const WALK_DEPTH = 8;
-
 /**
- * Everything below the walked depth as one text in which every string, key and value, stands as
- * it was meant (JSON written out again holds no escaped letters or digits). Empty when the value
- * cannot be written as JSON.
+ * Every string inside a value, keys and values, at any depth. A loop over its own list, so a value
+ * nested thousands of levels deep costs no call stack and nothing in it is skipped; a value that
+ * contains itself is visited once.
  */
-function deepText(value: object): string {
-  try {
-    return JSON.stringify(value) ?? '';
-  } catch {
-    return '';
+function eachString(value: unknown, visit: (text: string) => void): void {
+  const pending: unknown[] = [value];
+  const seen = new Set<object>();
+  while (pending.length) {
+    const next = pending.pop();
+    if (typeof next === 'string') visit(next);
+    else if (next && typeof next === 'object' && !seen.has(next)) {
+      seen.add(next);
+      const isArray = Array.isArray(next);
+      for (const [key, entry] of Object.entries(next)) {
+        if (!isArray) visit(key);
+        pending.push(entry);
+      }
+    }
   }
 }
 
@@ -306,35 +390,92 @@ function deepText(value: object): string {
  * at any depth, in its usual spelling. An id written another way names the same row in the
  * database, so it is found here too.
  */
-export function collectUuids(value: unknown, into = new Set<string>(), depth = 0): Set<string> {
-  if (typeof value === 'string') {
+export function collectUuids(value: unknown, into = new Set<string>()): Set<string> {
+  eachString(value, text => {
     for (const pattern of [UUID_PATTERN, LOOSE_UUID_PATTERN]) {
-      for (const match of value.match(pattern) ?? []) into.add(canonicalUuid(match));
+      for (const match of text.match(pattern) ?? []) into.add(canonicalUuid(match));
     }
-  } else if (value && typeof value === 'object') {
-    if (depth >= WALK_DEPTH) return collectUuids(deepText(value), into, depth);
-    for (const [key, entry] of Object.entries(value)) {
-      collectUuids(key, into, depth + 1);
-      collectUuids(entry, into, depth + 1);
-    }
-  }
+  });
   return into;
 }
 
 /** Every string inside a value, keys and values, at any depth (to find a hidden project's id in a request). */
-export function collectStrings(value: unknown, into = new Set<string>(), depth = 0): Set<string> {
-  if (typeof value === 'string') into.add(value);
-  else if (value && typeof value === 'object') {
-    if (depth >= WALK_DEPTH) {
-      into.add(deepText(value));
-      return into;
-    }
-    for (const [key, entry] of Object.entries(value)) {
-      if (!Array.isArray(value)) into.add(key);
-      collectStrings(entry, into, depth + 1);
+export function collectStrings(value: unknown, into = new Set<string>()): Set<string> {
+  eachString(value, text => into.add(text));
+  return into;
+}
+
+/** Adds the UUIDs in `text`, in their usual spelling, to `into`. */
+function addUuids(text: string, into: Set<string>): void {
+  for (const pattern of [UUID_PATTERN, LOOSE_UUID_PATTERN]) {
+    for (const match of text.match(pattern) ?? []) into.add(canonicalUuid(match));
+  }
+}
+
+/** The UUIDs in a string, or in each string of a list of strings; nothing for any other value. */
+function uuidsOfValue(value: unknown): Set<string> {
+  const found = new Set<string>();
+  if (typeof value === 'string') addUuids(value, found);
+  else if (Array.isArray(value)) for (const entry of value) if (typeof entry === 'string') addUuids(entry, found);
+  return found;
+}
+
+/** What an object key of a request body is to the request check (apps/web/src/project-scope.ts). */
+export type BodyFieldRule =
+  /** The id of the row to act on, and the tables that row may be in. */
+  | { readonly address: readonly ScopedRowTable[] }
+  /** An id the handler only selects with, or one that is no row of a project: its value is set aside. */
+  | { readonly setAside: true }
+  | null;
+
+/** True for a string and for a list of strings: the only shapes an id or a list of ids is sent in. */
+function isTextOrTexts(value: unknown): value is string | string[] {
+  return typeof value === 'string' || (Array.isArray(value) && value.every(entry => typeof entry === 'string'));
+}
+
+/**
+ * Everything a parsed request body names, in ONE walk over it: every string (keys and values, at
+ * any depth) into `strings`, every UUID in those strings into `ids`, and, for each object key
+ * `ruleOfKey` knows:
+ * - an address: the UUIDs of its value (a string or a list of strings) into `addressed`, with the
+ *   tables that field names a row of. The value is read like every other value as well.
+ * - a key set aside: when its value is a string or a list of strings, its UUIDs go into `setAside`
+ *   and not into `ids` (its strings are still kept). An object or a nested list under that key is
+ *   read like the rest, so nothing can be hidden deeper under such a key.
+ * A loop, like `eachString`: no depth limit, nothing skipped, a value that contains itself visited once.
+ */
+export function collectRequestNames(
+  value: unknown,
+  into: { strings: Set<string>; ids: Set<string>; addressed: AddressedId[]; setAside: Set<string> },
+  ruleOfKey: (key: string) => BodyFieldRule,
+): void {
+  const visit = (text: string) => {
+    into.strings.add(text);
+    addUuids(text, into.ids);
+  };
+  const pending: unknown[] = [value];
+  const seen = new Set<object>();
+  while (pending.length) {
+    const next = pending.pop();
+    if (typeof next === 'string') visit(next);
+    else if (next && typeof next === 'object' && !seen.has(next)) {
+      seen.add(next);
+      const isArray = Array.isArray(next);
+      for (const [key, entry] of Object.entries(next)) {
+        if (!isArray) {
+          visit(key);
+          const rule = ruleOfKey(key);
+          if (rule && 'address' in rule) for (const id of uuidsOfValue(entry)) into.addressed.push({ id, tables: rule.address });
+          if (rule && 'setAside' in rule && isTextOrTexts(entry)) {
+            for (const text of typeof entry === 'string' ? [entry] : entry) into.strings.add(text);
+            for (const id of uuidsOfValue(entry)) into.setAside.add(id);
+            continue;
+          }
+        }
+        pending.push(entry);
+      }
     }
   }
-  return into;
 }
 
 /**
@@ -344,7 +485,7 @@ export function collectStrings(value: unknown, into = new Set<string>(), depth =
  * plan is in a hidden project.
  */
 export async function hiddenEntityIds(
-  pool: Pool, organizationId: string, ids: readonly string[], hiddenCloudTargetIds: readonly string[],
+  pool: Pool | PoolClient, organizationId: string, ids: readonly string[], hiddenCloudTargetIds: readonly string[],
 ): Promise<string[]> {
   if (!ids.length || !hiddenCloudTargetIds.length) return [];
   const hidden = new Set(hiddenCloudTargetIds);
@@ -353,4 +494,18 @@ export async function hiddenEntityIds(
     .filter(([, entry]) => entry.targets.length > 0
       && (entry.hideIfAny ? entry.targets.some(target => hidden.has(target)) : entry.targets.every(target => hidden.has(target))))
     .map(([id]) => id);
+}
+
+/**
+ * True when `id` names a row of a project that is hidden from whoever `scope` is. For a store that
+ * is handed an id: it answers for such a row exactly as for an id that names nothing, before it
+ * reads the row. (The request check in front of the routes refuses these ids first; a store does
+ * not count on that.)
+ */
+export async function isHiddenFrom(
+  db: Pool | PoolClient, scope: string | { organizationId: string; hiddenCloudTargetIds?: readonly string[] }, id: string,
+): Promise<boolean> {
+  const hidden = hiddenTargetsOf(scope);
+  if (typeof scope === 'string' || !hidden.length || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return false;
+  return (await hiddenEntityIds(db, scope.organizationId, [id], hidden)).length > 0;
 }

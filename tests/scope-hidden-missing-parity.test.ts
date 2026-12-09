@@ -1,0 +1,1194 @@
+/**
+ * What an account is told about something in a project it cannot reach must be exactly what it is
+ * told about something that does not exist (docs/adr/0006). There are two ways to get there, and
+ * apps/web/src/project-scope.ts decides for every parameter which one applies:
+ *
+ * - An ADDRESS names the one row a request reads or acts on. An address that names nothing and an
+ *   address of a hidden row both get the same `404 Not found.` before the handler runs: the same
+ *   status, body and headers, and the same question to Google.
+ * - A FILTER narrows a list or picks what a page shows first. It is never refused. The handler
+ *   runs, and its own queries leave out what the account cannot reach, so the id of a hidden row
+ *   is ignored exactly like an id of nothing: the two answers are compared here byte for byte.
+ *
+ * This walks every API route and every page with every parameter of that one table, and with every
+ * id in an address. Nothing is skipped. The decisions are pinned below and compared with the code
+ * in both directions: a route, page or parameter that is added without a decision fails here, and
+ * so does an entry here that no longer exists.
+ */
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { accessCookie } from './access-cookie';
+import { ACCOUNT, marksOf, startScopeWorld, type ScopeWorld } from './scope-fixtures';
+import { createTestDatabase } from './test-database';
+
+const nav = vi.hoisted(() => {
+  class Navigation extends Error {
+    constructor(readonly what: string) { super(what); }
+  }
+  const state = { path: '/', cookie: '' };
+  return {
+    Navigation,
+    state,
+    headers: () => ({
+      headers: async () => new Headers({ host: '127.0.0.1:3999', cookie: state.cookie, 'x-soldeck-path': state.path }),
+      cookies: async () => ({ get: () => undefined }),
+    }),
+    navigation: () => ({
+      redirect: (url: string) => { throw new Navigation(`REDIRECT ${url}`); },
+      notFound: () => { throw new Navigation('NOT FOUND'); },
+      useRouter: () => ({ push() {}, refresh() {}, replace() {} }),
+      usePathname: () => '/',
+      useSearchParams: () => new URLSearchParams(),
+    }),
+  };
+});
+vi.mock('next/headers', nav.headers);
+vi.mock('../apps/web/node_modules/next/headers.js', nav.headers);
+vi.mock('next/navigation', nav.navigation);
+vi.mock('../apps/web/node_modules/next/navigation.js', nav.navigation);
+
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+type Handler = (request: Request, context: { params: Promise<Record<string, string>> }) => Promise<Response> | Response;
+type RouteModule = Partial<Record<Method, Handler>>;
+type PageModule = { default: (props: unknown) => unknown; generateMetadata?: (props: unknown) => unknown };
+type Scope = typeof import('../apps/web/src/project-scope');
+type Decision = Scope['PARAMETER_DECISIONS'][number];
+
+const METHODS: Method[] = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
+const BASE = 'http://127.0.0.1:3999';
+const UNIFORM = '{"error":"Not found."}';
+
+const routeModules = import.meta.glob<RouteModule>('../apps/web/src/app/api/**/route.ts');
+const pageModules = import.meta.glob<PageModule>('../apps/web/src/app/**/page.tsx');
+/** `/api/environments/[id]/services` for its route file; `/projects/[id]` for its page file (`/` for the home page). */
+const routes = Object.entries(routeModules)
+  .map(([file, load]) => ({ template: `/api/${file.replace(/^.*\/app\/api\//, '').replace(/\/route\.ts$/, '')}`, load }))
+  .sort((a, b) => a.template.localeCompare(b.template));
+const pages = Object.entries(pageModules)
+  .map(([file, load]) => ({ template: `/${file.replace(/^.*\/app\//, '').replace(/\/?page\.tsx$/, '')}`, load }))
+  .sort((a, b) => a.template.localeCompare(b.template));
+
+/**
+ * Dynamic segments that are not the id of a stored row, by address and name. Compared with
+ * `ADDRESS_TEMPLATES` in both directions.
+ */
+const SEGMENTS_THAT_ARE_NOT_ROW_IDS: Record<string, string> = {
+  '/api/audit-log/[id] id': 'The number of an Activity entry. Its own handler answers a hidden entry and a missing one alike (checked below).',
+  '/api/buckets/[origin]/[id] origin': 'The word "managed" or "external".',
+  '/api/cloud-targets/[id]/deleted-database-backups/[backupId] backupId': 'The id Google gave a backup; Soldeck stores no row for it.',
+  '/api/cloud-targets/[id]/iam/service-accounts/[email] email': 'The email address of a service account.',
+  '/api/jobs/[origin]/[id] origin': 'The word "managed" or "external".',
+  '/api/jobs/[origin]/[id]/executions/[executionName] executionName': 'The name Google gave an execution.',
+  '/api/services/[origin]/[id] origin': 'The word "managed" or "external".',
+  '/api/services/[origin]/[id]/domains/[domain] domain': 'A domain name.',
+  '/api/services/[origin]/[id]/observability/[stream] stream': 'The word "logs", "metrics" or "errors".',
+  '/buckets/[origin]/[id] origin': 'The word "managed" or "external".',
+  '/databases/[origin]/[id] origin': 'The word "managed" or "external".',
+  '/jobs/[origin]/[id] origin': 'The word "managed" or "external".',
+  '/secrets/[origin]/[id] origin': 'The word "managed" or "external".',
+  '/services/[origin]/[id] origin': 'The word "managed" or "external".',
+};
+
+const REMOVE_ONE_RESOURCE = '/api/environments/[id]/buckets /api/environments/[id]/databases /api/environments/[id]/jobs /api/environments/[id]/secrets';
+/**
+ * Every decision of `PARAMETER_DECISIONS`: where the parameter is, its name, the addresses it is
+ * for when not all, then its kind and its tables. Compared with the table: taking an entry out,
+ * turning an address into a filter or pointing it at other tables changes what is refused, so it
+ * has to be changed here as well, in plain sight.
+ */
+const DECISIONS: Record<string, string> = {
+  'query cloudTargetId': 'filter cloud_targets',
+  'query cloudTargetId on /api/external-resources': 'address cloud_targets',
+  'query projectId': 'filter cloud_targets',
+  'query targetId': 'filter cloud_targets',
+  'query project': 'filter cloud_targets',
+  'query environmentId': 'filter environments',
+  'query environmentId on /api/github/app': 'address environments',
+  'query env': 'filter environments',
+  'query environments': 'filter environments',
+  'query applicationId': 'filter applications',
+  'query ids': 'filter managed_resources external_resources',
+  'query resourceId': 'filter managed_resources external_resources',
+  [`query resourceId on ${REMOVE_ONE_RESOURCE}`]: 'address managed_resources',
+  'query resourceId on /api/environments/[id]/observe': 'address managed_resources',
+  'query resource': 'filter managed_resources external_resources',
+  'query service': 'filter managed_resources',
+  'query operationId': 'filter operations',
+  'query inspect': 'filter operations deployments',
+  'query managedResourceId': 'address managed_resources',
+  'query serviceId': 'address managed_resources',
+  'query changeId': 'address structural_changes',
+  'query id on /api/account/project-creation': 'other',
+  'query installationId': 'other',
+  'query repositoryId': 'other',
+  'body cloudTargetId': 'address cloud_targets',
+  'body applicationId': 'address applications',
+  'body environmentId': 'address environments',
+  'body targetEnvironmentId': 'address environments',
+  'body sourceEnvironmentId': 'address environments',
+  'body contextEnvironmentId': 'address environments',
+  'body managedResourceId': 'address managed_resources',
+  'body preDeployMigrationJobId': 'address managed_resources',
+  'body externalResourceId': 'address external_resources',
+  'body externalDatabaseIds': 'address external_resources',
+  'body resourceId': 'address managed_resources external_resources',
+  'body serviceId': 'address managed_resources external_resources',
+  'body databaseId': 'address managed_resources external_resources',
+  'body sourceDatabaseId': 'address managed_resources external_resources',
+  'body targetDatabaseId': 'address managed_resources external_resources',
+  'body deploymentId': 'address deployments',
+  'body operationId': 'address operations',
+  'body backupId': 'address database_backups',
+  'body requestId': 'other',
+  'body buildId': 'other',
+  'body externalBackupId': 'other',
+  'body previousInstallId': 'other',
+  'body expectedInstallIds': 'other',
+  'body event on /api/install/take-over-notice': 'other',
+};
+
+/**
+ * Every other query parameter the code reads: none of them carries the id of a stored row. A name
+ * the code reads that is neither here nor in the table fails the test, so a new parameter gets a
+ * decision before it ships.
+ */
+const QUERY_NAMES_THAT_CARRY_NO_ID: Record<string, string> = {
+  action: 'The name of an Activity action to filter by, or of the dialog a resource page opens.',
+  actions: 'A list of action names, only in filters built inside the server, never read from a query.',
+  excludeActions: 'A list of action names, only in filters built inside the server.',
+  detailRefs: 'References built inside the server when it groups entries. Never read from a query.',
+  add: 'Opens the "add a project" dialog on the start page. Its presence is all that is read.',
+  before: 'The page cursor of a deployment history: a time.',
+  category: 'One of the Activity categories, by name.',
+  code: 'The one-time code GitHub sends back.',
+  cursor: 'A page cursor: a number or a time.',
+  endTime: 'A time.',
+  from: 'A time, or the word "deploy".',
+  githubSetup: 'The outcome GitHub sent back, as a word.',
+  includeLogs: 'A yes or no.',
+  installation_id: 'The number GitHub gave an App installation, as GitHub names it.',
+  kind: 'A kind of resource, by name.',
+  limit: 'A number.',
+  link: 'The access key of this computer (docs/adr/0008). Not an id of a row.',
+  logRevisionName: 'The name Google gave a revision.',
+  next: 'The path to open after the access key was accepted.',
+  none: 'A value, not a name: "traffic=none".',
+  operationType: 'A type of operation, by name.',
+  origin: 'The word "managed" or "external".',
+  outcome: 'An outcome, by name.',
+  ownership: 'The word "managed" or "external".',
+  page: 'A page number.',
+  pageToken: 'A page token Google gave.',
+  phase: 'A phase of a deployment, by name.',
+  proof: 'A proof for the access key (docs/adr/0008).',
+  raw: 'A yes or no.',
+  refresh: 'A yes or no.',
+  repository: 'The name of a GitHub repository.',
+  revisionName: 'The name Google gave a revision.',
+  revisionsPageSize: 'A number.',
+  revisionsPageToken: 'A page token Google gave.',
+  section: 'A section of a tab, by name.',
+  setup_action: 'A word GitHub sends back.',
+  severity: 'A log severity, by name.',
+  source: 'Where a deployment comes from, by name.',
+  startTime: 'A time.',
+  state: 'The signed value Soldeck gave GitHub and gets back. Checked by its signature.',
+  status: 'A status, by name.',
+  tab: 'A tab, by name.',
+  to: 'A time.',
+  traffic: 'A word.',
+  view: 'A view, by name.',
+  window: 'A time window, by name.',
+};
+
+/** Id-like names in the code that are never the id of a stored row sent by the browser in a body. */
+const BODY_NAMES_NOT_SENT_AS_ROW_IDS: Record<string, string> = {
+  projectId: 'In a body: the Google Cloud project ID, never a UUID. In a query it is in the table.',
+  confirmProjectId: 'The Google Cloud project ID typed to confirm a deletion.',
+  hiddenCloudTargetIds: 'What the account check itself computed; never read from a request.',
+  organizationId: 'The Organization of the signed-in account, set by the server. Never read from a request.',
+  // Names Google Cloud and GitHub use for their own things. None is a UUID of a stored row.
+  accountId: 'The name of a service account to create in Google Cloud.',
+  expectedUniqueId: 'The number Google gave a service account.',
+  billingProjectId: 'The Google Cloud project ID of a billing export.',
+  datasetId: 'The name of a BigQuery dataset.',
+  secretId: 'The name of a secret in Secret Manager.',
+  sourceProjectId: 'A Google Cloud project ID, inside the server.',
+  targetProjectId: 'A Google Cloud project ID, inside the server.',
+  blueprintId: 'The name of a blueprint that ships with Soldeck, such as "web-app".',
+  // The id of an install. An install is not a row of a project.
+  installId: 'The id of an install, in what the server answers.',
+  otherInstallId: 'The id of another install, in what the server answers.',
+  ownPreviousInstallIds: 'Earlier ids of this install, inside the server.',
+  labelInstallId: 'The install id read from a label in Google Cloud.',
+  soldeckInstallId: 'The name of that label.',
+  shortId: 'The first characters of an install id, for display.',
+  // Keys of the details of a stored Activity entry, read back by the server and the browser. Never fields of a request.
+  auditId: 'A key of Activity details.',
+  correlationId: 'A key of Activity details, and of what the server answers.',
+  discoveryId: 'A key of Activity details. In a path it is an address (ADDRESS_TEMPLATES).',
+  mutationId: 'A key of Activity details. In a path it is an address (ADDRESS_TEMPLATES).',
+  ownershipChangeId: 'A key of Activity details.',
+  teardownId: 'A key of Activity details.',
+  verificationId: 'A key of Activity details.',
+  // Names inside the browser code.
+  hideProjectId: 'A display preference: whether project IDs are shown.',
+  hideProjectIds: 'A display preference: whether project IDs are shown.',
+  setHideProjectIds: 'The function that changes that preference.',
+  projectRecordId: 'A property of a component, filled from the page the browser already has.',
+};
+
+/**
+ * Routes that answer without the account check, because they are what a browser uses before an
+ * account is signed in, or to say whether the server is up. They read no id of a stored row, so
+ * every request below gets the route's own answer, whatever id it carries; that the answers are
+ * the same for all of them is still compared. A route listed here that is in fact checked, or
+ * that no longer exists, fails the test.
+ */
+const ROUTES_WITHOUT_THE_ACCOUNT_CHECK: Record<string, string> = {
+  'GET /api/health': 'Says whether the server and the database are up. Reads no stored row of a project.',
+  'GET /api/auth/session': 'Says which Google account is signed in, also when none is.',
+  'POST /api/auth/session': 'Signs the Google account in.',
+  'DELETE /api/auth/session': 'Signs the Google account out.',
+  'GET /api/auth/google/status': 'The state of the sign-in in progress.',
+  'POST /api/auth/google/start': 'Starts the Google sign-in.',
+  'POST /api/auth/google/cancel': 'Cancels the Google sign-in.',
+  'POST /api/auth/google/revoke': 'Removes the Google sign-in from this computer.',
+};
+
+/**
+ * Pages that read nothing stored and so run no account check: they answer the same for every
+ * address. A page listed here that is in fact checked, or that no longer exists, fails the test.
+ */
+const PAGES_WITHOUT_THE_ACCOUNT_CHECK: Record<string, string> = {
+  '/applications': 'An old address. Redirects to the home page whatever the address says.',
+  '/audit-log': 'An old address. Redirects to /activity with the same query, which is checked there.',
+  '/operations': 'An old address. Redirects to /activity with the same query, which is checked there.',
+  '/status': 'Shows whether the server is up. Reads no stored row of a project.',
+};
+
+/** A value for a segment that is not a row id. */
+const OTHER_SEGMENT: Record<string, string> = {
+  origin: 'managed', backupId: 'backup-1', email: 'sa@example.iam.gserviceaccount.com', executionName: 'execution-1',
+  domain: 'example.com', stream: 'logs',
+};
+
+let world: ScopeWorld;
+let scope: Scope;
+let session: typeof import('../apps/web/src/google-session');
+let cookie: string;
+
+beforeAll(async () => {
+  world = await startScopeWorld('parity', await createTestDatabase());
+  scope = await import('../apps/web/src/project-scope');
+  session = await import('../apps/web/src/google-session');
+  cookie = accessCookie();
+  nav.state.cookie = cookie;
+  // The walk calls the sign-in routes: never with the real gcloud (tests/process-guard.ts).
+  const { GcloudSignIn } = await import('../apps/worker/src/gcloud-sign-in');
+  (await import('../apps/web/src/google-sign-in-api')).setGoogleSignInFlow(
+    new GcloudSignIn({ findGcloud: () => null, readAdcAccount: async () => null, now: () => new Date(0) }));
+}, 120_000);
+
+afterAll(async () => {
+  session?.setGoogleSessionDependencies(null);
+  (await import('../apps/web/src/google-sign-in-api')).setGoogleSignInFlow(null);
+  await world?.stop();
+}, 60_000);
+
+const segmentsOf = (template: string) => template.split('/').filter(Boolean)
+  .map(part => /^\[(.+)\]$/.exec(part)?.[1]).filter((name): name is string => Boolean(name));
+
+/** The address of a template with every segment filled: `fill` first, then rows of the visible project. */
+function addressOf(template: string, fill: Record<string, string> = {}): { pathname: string; params: Record<string, string> } {
+  const rules = scope.addressRules(template);
+  const params: Record<string, string> = {};
+  const pathname = template.split('/').map(part => {
+    const name = /^\[(.+)\]$/.exec(part)?.[1];
+    if (!name) return part;
+    const rule = rules.get(name)?.rule;
+    const value = fill[name] ?? (rule && !('exempt' in rule) ? world.visible.rows[rule[0]!]! : OTHER_SEGMENT[name]!);
+    params[name] = value;
+    return encodeURIComponent(value);
+  }).join('/');
+  return { pathname, params };
+}
+
+interface Answer { status: number; body: string; headers: string; requestId: boolean }
+
+async function answerOf(response: Response): Promise<Answer> {
+  const headers = [...response.headers.entries()].filter(([name]) => name.toLowerCase() !== 'x-request-id')
+    .sort(([a], [b]) => a.localeCompare(b));
+  // X-Request-Id is new for every request by design; that it is there is compared, not its value.
+  return { status: response.status, body: await response.text(), headers: JSON.stringify(headers), requestId: Boolean(response.headers.get('x-request-id')) };
+}
+
+async function callRoute(handler: Handler, method: Method, pathname: string, params: Record<string, string>,
+  options: { query?: string; body?: string; contentType?: string } = {}): Promise<Answer> {
+  const headers: Record<string, string> = { cookie };
+  if (method !== 'GET') headers['Content-Type'] = options.contentType ?? 'application/json';
+  const request = new Request(`${BASE}${pathname}${options.query ? `?${options.query}` : ''}`, {
+    method, headers, ...(method !== 'GET' ? { body: options.body ?? '{}' } : {}),
+  });
+  try {
+    return await answerOf(await handler(request, { params: Promise.resolve(params) }));
+  } finally {
+    // The next request starts signed in again: a route that signs out (it is listed above) must not change it.
+    if (method !== 'GET') session.setGoogleSessionDependencies(null);
+  }
+}
+
+const NOT_FOUND: Omit<Answer, 'headers'> = { status: 404, body: UNIFORM, requestId: true };
+const isUniform = (answer: Answer) => answer.status === 404 && answer.body === UNIFORM && answer.requestId;
+
+const unchecked = new Set<string>();
+
+/**
+ * For an ADDRESS. Collects every difference instead of stopping at the first, so one run names
+ * them all. `route` is `GET /api/...`: unless it is listed as answering without the account check,
+ * every answer must be the uniform "Not found."; in every case the answers must be the same.
+ */
+function compare(differences: string[], route: string, label: string, answers: Record<string, Answer>) {
+  const [first, ...rest] = Object.entries(answers);
+  if (Object.hasOwn(ROUTES_WITHOUT_THE_ACCOUNT_CHECK, route)) {
+    unchecked.add(route);
+    if (Object.values(answers).some(isUniform)) differences.push(`${label}: listed as answering without the account check, but it is checked`);
+  } else {
+    for (const [name, answer] of Object.entries(answers)) {
+      if (!isUniform(answer)) differences.push(`${label}: ${name} answered ${answer.status} ${answer.body.slice(0, 120)}`);
+    }
+  }
+  for (const [name, answer] of rest) {
+    if (answer.status !== first![1].status || answer.body !== first![1].body || answer.headers !== first![1].headers) {
+      differences.push(`${label}: ${name} differs from ${first![0]}: ${answer.status} ${answer.body.slice(0, 80)} ${answer.headers} | ${first![1].status} ${first![1].body.slice(0, 80)} ${first![1].headers}`);
+    }
+  }
+}
+
+/** A time, written the ISO way or the database's: two requests a moment apart may differ in it, and in nothing else. */
+const ISO_TIME = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}(?::?\d{2})?)/g;
+
+/** The id an unexpected failure is logged under: new for every request by design. */
+const REQUEST_ID = /"requestId":"[\w-]+"/g;
+const ANY_UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+
+/** A text with the id that was sent taken out (an answer may repeat it) and what is new for every request evened out. */
+const withoutSent = (text: string, sent: string) => text.replaceAll(sent, '<the id>').replace(ISO_TIME, '<time>').replace(REQUEST_ID, '"requestId":"<request>"');
+
+/**
+ * For a FILTER and for an id that is no row of a project. `answers` are the handler's own answers
+ * for an id of nothing and for the id of a hidden row, `sent` the id each was given. They must be
+ * the same in status, body and headers; none may show anything of the hidden project; and none may
+ * be a refusal the same request would not get without the parameter (`baseline`).
+ */
+function same(differences: string[], label: string, answers: Record<string, Answer>, sent: Record<string, string>, baseline: Answer, creates = false) {
+  const even = Object.fromEntries(Object.entries(answers).map(([name, answer]) => [name, {
+    status: answer.status, body: withoutSent(answer.body, sent[name]!), headers: withoutSent(answer.headers, sent[name]!),
+  }]));
+  // A request that creates something answers with the new row, whose id is new every time.
+  const comparable = (text: string) => (creates ? text.replace(ANY_UUID, '<an id>') : text);
+  const [first, ...rest] = Object.entries(even);
+  for (const [name, answer] of rest) {
+    if (answer.status !== first![1].status || comparable(answer.body) !== comparable(first![1].body) || answer.headers !== first![1].headers) {
+      const [one, other] = [comparable(answer.body), comparable(first![1].body)];
+      let at = 0;
+      while (at < one.length && one[at] === other[at]) at += 1;
+      const from = Math.max(0, at - 60);
+      differences.push(`${label}: ${name} differs from ${first![0]}: ${answer.status} ${one.slice(from, at + 120)} ${answer.headers === first![1].headers ? '' : answer.headers} | ${first![1].status} ${other.slice(from, at + 120)} ${answer.headers === first![1].headers ? '' : first![1].headers}`);
+    }
+  }
+  for (const [name, answer] of Object.entries(even)) {
+    const shown = marksOf(world.hidden).filter(mark => answer.body.includes(mark));
+    if (shown.length) differences.push(`${label}: ${name} shows ${shown.join(', ')} of the hidden project`);
+    if (answer.status === 404 && answers[name]!.body === UNIFORM && !isUniform(baseline)) differences.push(`${label}: ${name} was refused, but a filter is never refused`);
+  }
+}
+
+/**
+ * The ids to compare for an address that names a row of `tables`: an id of nothing and one hidden
+ * row of each table; with `otherKind`, also a row the account reaches that is not of those tables.
+ */
+function idsFor(tables: readonly string[], otherKind = false): Record<string, string> {
+  return {
+    'an id that names nothing': randomUUID(),
+    ...Object.fromEntries(tables.map(table => [`a hidden row of ${table}`, world.hidden.rows[table]!])),
+    ...(otherKind && !tables.includes('cloud_audits') ? { 'a visible row of another kind': world.visible.rows.cloud_audits! } : {}),
+  };
+}
+
+/** The same for a filter, and for an id that is no row of a project (any hidden row is then tried in its place). */
+const idsForUnrefused = (decision: Decision) => idsFor(decision.tables.length ? decision.tables : ['environments', 'cloud_targets']);
+
+/**
+ * The comparisons to make for a filter: each is an id of nothing with hidden rows, written the way
+ * the parameter is written. `?inspect=` names its kind (`operation:<id>`), so each kind is compared
+ * by itself: an id of nothing of the same kind with a hidden row of that kind.
+ */
+function comparisonsFor(decision: Decision): Array<{ sent: Record<string, string>; write: (id: string) => string }> {
+  if (decision.name !== 'inspect') return [{ sent: idsForUnrefused(decision), write: id => id }];
+  return decision.tables.map(table => ({ sent: idsFor([table]), write: id => `${table === 'deployments' ? 'deployment' : 'operation'}:${id}` }));
+}
+
+/** The names the query walks try: every name of the table, and id-like names nobody listed. */
+const queryNames = () => [...new Set(scope.PARAMETER_DECISIONS.filter(entry => entry.where === 'query').map(entry => entry.name)), 'somethingId', 'otherIds'];
+const bodyNames = () => [...new Set(scope.PARAMETER_DECISIONS.filter(entry => entry.where === 'body').map(entry => entry.name))];
+/** The tables to take hidden rows from for an id-like name nobody listed: any two. */
+const tablesToTry = (decision: Decision) => decision === scope.UNLISTED_ID_PARAMETER ? ['environments', 'cloud_audits'] : decision.tables;
+
+/** What a page function returned, as text: the element with its properties, functions by name. */
+function rendered(value: unknown): string {
+  const seen = new WeakSet<object>();
+  return JSON.stringify(value, (_key, entry: unknown) => {
+    if (typeof entry === 'function') return `[function ${entry.name}]`;
+    if (typeof entry === 'symbol') return String(entry);
+    if (typeof entry === 'bigint') return String(entry);
+    if (entry && typeof entry === 'object') {
+      if (seen.has(entry)) return '[seen]';
+      seen.add(entry);
+    }
+    return entry;
+  }) ?? 'nothing';
+}
+
+async function openPage(load: () => Promise<PageModule>, address: string, params: Record<string, string>) {
+  nav.state.path = address;
+  const url = new URL(address, 'http://127.0.0.1');
+  const props = { params: Promise.resolve(params), searchParams: Promise.resolve(Object.fromEntries(url.searchParams)) };
+  const page = await load();
+  let shown = '';
+  const outcome = async (run: () => unknown) => {
+    try {
+      shown = rendered(await run());
+      return 'RENDERED';
+    } catch (error) {
+      return error instanceof nav.Navigation ? error.what : `ERROR ${(error as Error).message}`;
+    }
+  };
+  return {
+    page: await outcome(() => page.default(props)),
+    /** Everything the page function handed to its components. */
+    shown,
+    title: page.generateMetadata ? JSON.stringify(await Promise.resolve(page.generateMetadata(props)).catch(error => `threw ${(error as Error).message}`)) : '',
+  };
+}
+
+/** Every .ts and .tsx file under a folder of the repository, tests left out. */
+function sourceFiles(...folder: string[]): string[] {
+  const found: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const file = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== 'node_modules' && entry.name !== '.next') walk(file);
+      } else if (/\.tsx?$/.test(entry.name) && !/\.test\./.test(entry.name)) found.push(file);
+    }
+  };
+  walk(path.resolve(process.cwd(), ...folder));
+  return found;
+}
+
+describe('which parameters are an address, a filter, or no row at all', () => {
+  test('every dynamic segment of every route and page has a rule, and every rule belongs to a route or page that exists', () => {
+    expect(routes.length).toBeGreaterThan(100);
+    expect(pages.length).toBeGreaterThanOrEqual(20);
+    const undecided: string[] = [];
+    for (const { template } of [...routes, ...pages]) {
+      const rules = scope.addressRules(template);
+      for (const name of segmentsOf(template)) if (!rules.has(name)) undecided.push(`${template} ${name}`);
+    }
+    expect(undecided, 'add these segments to ADDRESS_TEMPLATES in apps/web/src/project-scope.ts').toEqual([]);
+
+    const addresses = [...routes, ...pages].map(entry => entry.template);
+    const stale = scope.ADDRESS_TEMPLATES.map(([template]) => template)
+      .filter(template => !addresses.some(address => address === template || address.startsWith(`${template}/`)));
+    expect(stale, 'these templates match no route or page').toEqual([]);
+    for (const [template, rules] of scope.ADDRESS_TEMPLATES) {
+      expect(Object.keys(rules).filter(name => !segmentsOf(template).includes(name)), template).toEqual([]);
+    }
+  });
+
+  test('the segments that are not row ids are exactly the ones listed here, each with its reason', () => {
+    const inCode: Record<string, string> = {};
+    for (const [template, rules] of scope.ADDRESS_TEMPLATES) {
+      for (const [name, rule] of Object.entries(rules)) if ('exempt' in rule) inCode[`${template} ${name}`] = rule.exempt;
+    }
+    expect(Object.keys(inCode).sort()).toEqual(Object.keys(SEGMENTS_THAT_ARE_NOT_ROW_IDS).sort());
+    for (const reason of [...Object.values(inCode), ...Object.values(SEGMENTS_THAT_ARE_NOT_ROW_IDS)]) expect(reason.length).toBeGreaterThan(10);
+  });
+
+  test('the table of decisions is exactly the one pinned here: each parameter an address, a filter or no row, with its tables and a reason', () => {
+    const inCode = Object.fromEntries(scope.PARAMETER_DECISIONS.map(entry => [
+      `${entry.where} ${entry.name}${entry.on ? ` on ${entry.on.join(' ')}` : ''}`,
+      [entry.kind, ...entry.tables].join(' '),
+    ]));
+    expect(inCode).toEqual(DECISIONS);
+    // No two entries decide for the same parameter on the same addresses.
+    expect(Object.keys(inCode)).toHaveLength(scope.PARAMETER_DECISIONS.length);
+    const addresses = [...routes, ...pages].map(entry => entry.template);
+    for (const entry of scope.PARAMETER_DECISIONS) {
+      expect(entry.reason.length, entry.name).toBeGreaterThan(20);
+      // An address and a filter say which rows; an id that is no row of a project names no table.
+      expect(entry.tables.length > 0, entry.name).toBe(entry.kind !== 'other');
+      for (const template of entry.on ?? []) {
+        expect(addresses.some(address => address === template || address.startsWith(`${template}/`)), `${entry.name} is decided for ${template}, which is no route or page`).toBe(true);
+      }
+    }
+  });
+
+  test('how one name is decided: the entry for the address wins, then the entry for every address, then the name itself', () => {
+    const kind = (where: 'query' | 'body', name: string, address: string) => scope.parameterDecision(where, name, address)?.kind ?? null;
+    expect(kind('query', 'resourceId', '/api/operations')).toBe('filter');
+    expect(kind('query', 'resourceId', '/api/environments/[id]/observe')).toBe('address');
+    expect(kind('query', 'resourceId', `/api/environments/${randomUUID()}/buckets`)).toBe('address');
+    expect(kind('query', 'cloudTargetId', '/api/activity')).toBe('filter');
+    expect(kind('query', 'cloudTargetId', '/api/external-resources')).toBe('address');
+    expect(kind('query', 'environmentId', '/api/operations')).toBe('filter');
+    expect(kind('query', 'environmentId', '/api/github/app/picker')).toBe('address');
+    // `?id=` is the id of a project creation on one route only. Anywhere else it must name a stored row.
+    expect(kind('query', 'id', '/api/account/project-creation')).toBe('other');
+    expect(scope.parameterDecision('query', 'id', '/api/applications')).toBe(scope.UNLISTED_ID_PARAMETER);
+    for (const name of ['somethingId', 'otherIds', 'ids2Ids']) expect(scope.parameterDecision('query', name, '/api/activity'), name).toBe(scope.UNLISTED_ID_PARAMETER);
+    expect(scope.UNLISTED_ID_PARAMETER.kind).toBe('address');
+    for (const name of ['tab', 'view', 'limit', 'cursor', 'valid', 'paid']) expect(scope.parameterDecision('query', name, '/api/activity'), name).toBeNull();
+    expect(kind('body', 'event', '/api/install/take-over-notice')).toBe('other');
+    expect(kind('body', 'event', '/api/operations')).toBeNull();
+    expect(kind('body', 'somethingId', '/api/operations')).toBeNull();
+  });
+
+  test('every query parameter the code reads has a decision: routes, pages, the code the browser runs, and the shared core', () => {
+    const READS = [
+      /\b(?:searchParams|params|query|search)\??\.(?:get|getAll|has)\(\s*['"]([\w-]+)['"]/g,
+      /(?<![.\w])get\(\s*['"]([\w-]+)['"]\s*\)/g,
+      /\bread(?:Param|Query)\(\s*\w+\s*,\s*['"]([\w-]+)['"]/g,
+      /\bfirst(?:Search)?Param\(\s*\w+\??\.(\w+)\s*\)/g,
+      /\b[A-Z_]+_PARAM\s*=\s*['"]([\w-]+)['"]/g,
+    ];
+    const IN_A_PAGE = /\b(?:query|searchParams)\??\.(\w+)\b/g;
+    const METHODS_OF_A_QUERY = new Set(['get', 'getAll', 'has', 'then', 'entries', 'toString']);
+    const files = [...sourceFiles('apps', 'web', 'src'), ...sourceFiles('packages', 'core', 'src')].filter(file => !file.endsWith('project-scope.ts'));
+    expect(files.filter(file => file.endsWith('page.tsx')).length).toBeGreaterThanOrEqual(pages.length);
+    expect(files.some(file => file.includes(`${path.sep}packages${path.sep}core${path.sep}src${path.sep}`))).toBe(true);
+    const names = new Set<string>();
+    for (const file of files) {
+      const source = fs.readFileSync(file, 'utf8');
+      for (const pattern of READS) for (const match of source.matchAll(pattern)) names.add(match[1]!);
+      if (/page\.tsx$/.test(file)) {
+        for (const match of source.matchAll(IN_A_PAGE)) if (!METHODS_OF_A_QUERY.has(match[1]!)) names.add(match[1]!);
+      }
+    }
+    expect(names.size).toBeGreaterThan(50);
+    const decided = new Set(scope.PARAMETER_DECISIONS.filter(entry => entry.where === 'query').map(entry => entry.name));
+    const undecided = [...names].filter(name => !decided.has(name) && !Object.hasOwn(QUERY_NAMES_THAT_CARRY_NO_ID, name)).sort();
+    expect(undecided, 'decide for each in PARAMETER_DECISIONS (apps/web/src/project-scope.ts), or list it here as carrying no id').toEqual([]);
+    // Nothing is listed twice, and nothing is listed that the code no longer reads.
+    expect(Object.keys(QUERY_NAMES_THAT_CARRY_NO_ID).filter(name => decided.has(name))).toEqual([]);
+    expect(Object.keys(QUERY_NAMES_THAT_CARRY_NO_ID).filter(name => !names.has(name)), 'listed, but no longer read by the code').toEqual([]);
+    expect([...decided].filter(name => !names.has(name)), 'in the table, but no longer read by the code').toEqual([]);
+    // A name that says "id" is never waved through as carrying none.
+    expect(Object.keys(QUERY_NAMES_THAT_CARRY_NO_ID).filter(name => /(?:^ids?|Ids?)$/.test(name))).toEqual([]);
+    for (const reason of Object.values(QUERY_NAMES_THAT_CARRY_NO_ID)) expect(reason.length).toBeGreaterThan(5);
+  });
+
+  test('every id-like field name in the code of the web app and the shared core has a decision', () => {
+    const files = [...sourceFiles('apps', 'web', 'src'), ...sourceFiles('packages', 'core', 'src')].filter(file => !file.endsWith('project-scope.ts'));
+    const names = new Set<string>();
+    for (const file of files) {
+      const source = fs.readFileSync(file, 'utf8');
+      for (const match of source.matchAll(/(?:\b(?:body|input|payload|parsed|data|value|record|raw|fields)\??\.|['"])([A-Za-z]+Ids?)\b['"]?/g)) names.add(match[1]!);
+    }
+    expect(names.size).toBeGreaterThan(30);
+    const decided = new Set(scope.PARAMETER_DECISIONS.map(entry => entry.name));
+    const undecided = [...names].filter(name => !decided.has(name) && !Object.hasOwn(BODY_NAMES_NOT_SENT_AS_ROW_IDS, name)).sort();
+    expect(undecided, 'decide for each in PARAMETER_DECISIONS (apps/web/src/project-scope.ts), or list it here with the reason it is never the id of a stored row sent in a request').toEqual([]);
+    expect(Object.keys(BODY_NAMES_NOT_SENT_AS_ROW_IDS).filter(name => !names.has(name)), 'listed, but no longer in the code').toEqual([]);
+    for (const reason of Object.values(BODY_NAMES_NOT_SENT_AS_ROW_IDS)) expect(reason.length).toBeGreaterThan(10);
+  });
+});
+
+describe('an address that names nothing is answered exactly like the address of something out of reach', () => {
+  test('every API route and method, for every id in its path', async () => {
+    const differences: string[] = [];
+    const exercised: string[] = [];
+    const expected: string[] = [];
+    for (const { template, load } of routes) {
+      const rules = scope.addressRules(template);
+      const covered = segmentsOf(template).filter(name => { const rule = rules.get(name)!.rule; return !('exempt' in rule); });
+      const module = await load();
+      for (const method of METHODS) {
+        if (!module[method]) continue;
+        for (const name of covered) {
+          expected.push(`${method} ${template} ${name}`);
+          const tables = rules.get(name)!.rule as readonly string[];
+          const answers: Record<string, Answer> = {};
+          for (const [what, id] of Object.entries(idsFor(tables, true))) {
+            const { pathname, params } = addressOf(template, { [name]: id });
+            answers[what] = await callRoute(module[method]!, method, pathname, params);
+          }
+          compare(differences, `${method} ${template}`, `${method} ${template} [${name}]`, answers);
+          exercised.push(`${method} ${template} ${name}`);
+        }
+      }
+    }
+    expect(differences).toEqual([]);
+    // Every route and method with an id in its path was compared: none was left out.
+    expect(exercised).toEqual(expected);
+    expect(exercised.length).toBeGreaterThan(130);
+  }, 600_000);
+
+  test('every query parameter of the table, on every API route and method: an address is refused alike, a filter is answered alike', async () => {
+    const differences: string[] = [];
+    const count = { address: 0, filter: 0, other: 0 };
+    for (const { template, load } of routes) {
+      const module = await load();
+      const { pathname, params } = addressOf(template);
+      for (const method of METHODS) {
+        const handler = module[method];
+        if (!handler) continue;
+        const route = `${method} ${template}`;
+        let baseline: Answer | undefined;
+        for (const name of queryNames()) {
+          const decision = scope.parameterDecision('query', name, template)!;
+          const label = `${route}?${name}=`;
+          if (decision.kind === 'address') {
+            const answers: Record<string, Answer> = {};
+            for (const [what, id] of Object.entries(idsFor(tablesToTry(decision)))) {
+              answers[what] = await callRoute(handler, method, pathname, params, { query: `${name}=${id}` });
+            }
+            compare(differences, route, label, answers);
+          } else {
+            // A handler that changes something is not run again and again: what it would do with a
+            // filter is what it does with any query it does not read. Reads are compared in full.
+            if (method !== 'GET') continue;
+            baseline ??= await callRoute(handler, method, pathname, params);
+            for (const { sent, write } of comparisonsFor(decision)) {
+              const answers: Record<string, Answer> = {};
+              for (const [what, id] of Object.entries(sent)) {
+                answers[what] = await callRoute(handler, method, pathname, params, { query: `${name}=${write(id)}` });
+              }
+              same(differences, label, answers, sent, baseline);
+            }
+          }
+          count[decision.kind] += 1;
+        }
+      }
+    }
+    expect(differences).toEqual([]);
+    expect(count.address).toBeGreaterThan(700);
+    expect(count.filter).toBeGreaterThan(1000);
+    expect(count.other).toBeGreaterThan(100);
+  }, 1_800_000);
+
+  test('a filter among other values: a list of ids, a doubled parameter, an id inside a longer text', async () => {
+    const differences: string[] = [];
+    const target = world.visible.rows.cloud_targets!;
+    const cases: Array<[template: string, pathname: string, params: Record<string, string>, query: (id: string) => string]> = [
+      ['/api/cloud-targets/[id]/managed-resources', `/api/cloud-targets/${target}/managed-resources`, { id: target }, id => `environments=${world.visible.rows.environments},${id}`],
+      ['/api/cloud-targets/[id]/database-states', `/api/cloud-targets/${target}/database-states`, { id: target }, id => `ids=${world.visible.rows.managed_resources},${id}`],
+      ['/api/activity', '/api/activity', {}, id => `environmentId=${world.visible.rows.environments}&environmentId=${id}`],
+      ['/api/activity', '/api/activity', {}, id => `environmentId=${id}&environmentId=${world.visible.rows.environments}`],
+      ['/api/operations', '/api/operations', {}, id => `environmentId=${id}&resourceId=${id}`],
+      ['/api/audit-log', '/api/audit-log', {}, id => `applicationId=${id}&cloudTargetId=${id}`],
+    ];
+    for (const [template, pathname, params, query] of cases) {
+      const handler = (await routeModules[`../apps/web/src/app${template}/route.ts`]!()).GET!;
+      const baseline = await callRoute(handler, 'GET', pathname, params);
+      for (const table of ['environments', 'managed_resources', 'applications', 'cloud_targets']) {
+        const sent = { 'an id that names nothing': randomUUID(), [`a hidden row of ${table}`]: world.hidden.rows[table]! };
+        const answers: Record<string, Answer> = {};
+        for (const [what, id] of Object.entries(sent)) answers[what] = await callRoute(handler, 'GET', pathname, params, { query: query(id) });
+        same(differences, `GET ${pathname}?${query('<id>')} (${table})`, answers, sent, baseline);
+      }
+    }
+    expect(differences).toEqual([]);
+  }, 120_000);
+
+  test('every field of the table in a body, on every API route and method that takes one', async () => {
+    const differences: string[] = [];
+    const count = { address: 0, filter: 0, other: 0 };
+    for (const { template, load } of routes) {
+      const module = await load();
+      const { pathname, params } = addressOf(template);
+      for (const method of METHODS) {
+        if (method === 'GET' || !module[method]) continue;
+        const route = `${method} ${template}`;
+        let baseline: Answer | undefined;
+        for (const field of bodyNames()) {
+          // A field that is decided for other addresses only is free text here, under the wide net.
+          const decision = scope.parameterDecision('body', field, template);
+          if (!decision) continue;
+          const label = `${route} body ${field}`;
+          const answers: Record<string, Answer> = {};
+          if (decision.kind === 'address') {
+            for (const [what, id] of Object.entries(idsFor(decision.tables))) {
+              answers[what] = await callRoute(module[method]!, method, pathname, params, { body: JSON.stringify({ [field]: id }) });
+            }
+            compare(differences, route, label, answers);
+          } else {
+            baseline ??= await callRoute(module[method]!, method, pathname, params);
+            const sent = idsForUnrefused(decision);
+            for (const [what, id] of Object.entries(sent)) {
+              answers[what] = await callRoute(module[method]!, method, pathname, params, { body: JSON.stringify({ [field]: field.endsWith('s') ? [id] : id }) });
+            }
+            same(differences, label, answers, sent, baseline, true);
+          }
+          count[decision.kind] += 1;
+        }
+      }
+    }
+    expect(differences).toEqual([]);
+    expect(count.address).toBeGreaterThan(1000);
+    expect(count.other).toBeGreaterThan(300);
+    // No body field is a filter today. One that is added is compared like the others above.
+    expect(count.filter).toBe(0);
+  }, 1_800_000);
+
+  test('the routes that answer without the account check are exactly the ones listed, and each of them exists', async () => {
+    // Runs after the walks above, which noted every listed route they met.
+    const existing = new Set<string>();
+    for (const { template, load } of routes) {
+      const module = await load();
+      for (const method of METHODS) if (module[method]) existing.add(`${method} ${template}`);
+    }
+    expect(Object.keys(ROUTES_WITHOUT_THE_ACCOUNT_CHECK).filter(route => !existing.has(route)), 'listed, but there is no such route').toEqual([]);
+    expect(Object.keys(ROUTES_WITHOUT_THE_ACCOUNT_CHECK).filter(route => !unchecked.has(route)), 'listed, but never met by the walks above').toEqual([]);
+    for (const reason of Object.values(ROUTES_WITHOUT_THE_ACCOUNT_CHECK)) expect(reason.length).toBeGreaterThan(10);
+  });
+
+  test('an address in a body at any depth, in a list, and in every way a body can be sent', async () => {
+    const post = (await routeModules['../apps/web/src/app/api/operations/route.ts']!()).POST!;
+    const differences: string[] = [];
+    const shapes: Array<[string, (id: string) => { body: string; contentType?: string }]> = [
+      ['nested', id => ({ body: JSON.stringify({ source: { deep: [{ environmentId: id }] } }) })],
+      ['a list of ids', id => ({ body: JSON.stringify({ externalDatabaseIds: [world.visible.rows.external_resources, id] }) })],
+      ['a form', id => ({ body: new URLSearchParams({ environmentId: id }).toString(), contentType: 'application/x-www-form-urlencoded' })],
+      ['JSON sent as text', id => ({ body: JSON.stringify({ environmentId: id }), contentType: 'text/plain' })],
+      ['upper case', id => ({ body: JSON.stringify({ environmentId: id.toUpperCase() }) })],
+      ['the Environment a copy comes from', id => ({ body: JSON.stringify({ sourceEnvironmentId: id }) })],
+    ];
+    for (const [label, shape] of shapes) {
+      const tables = label === 'a list of ids' ? ['external_resources'] : ['environments'];
+      const answers: Record<string, Answer> = {};
+      for (const [what, id] of Object.entries(idsFor(tables))) answers[what] = await callRoute(post, 'POST', '/api/operations', {}, shape(id));
+      compare(differences, 'POST /api/operations', `POST /api/operations, ${label}`, answers);
+    }
+    const boundary = '----parity';
+    const multipart = (id: string) => ({
+      body: `--${boundary}\r\nContent-Disposition: form-data; name="environmentId"\r\n\r\n${id}\r\n--${boundary}--\r\n`,
+      contentType: `multipart/form-data; boundary=${boundary}`,
+    });
+    const answers: Record<string, Answer> = {};
+    for (const [what, id] of Object.entries(idsFor(['environments']))) answers[what] = await callRoute(post, 'POST', '/api/operations', {}, multipart(id));
+    compare(differences, 'POST /api/operations', 'POST /api/operations, multipart', answers);
+    expect(differences).toEqual([]);
+  }, 120_000);
+
+  test('every page, for every id in its path and every query parameter of the table', async () => {
+    const differences: string[] = [];
+    const exercised: string[] = [];
+    session.setGoogleSessionDependencies(null);
+    const uncheckedPages = new Set<string>();
+    type Outcome = Awaited<ReturnType<typeof openPage>>;
+    const open = async (template: string, load: () => Promise<PageModule>, sent: Record<string, string>, make: (what: string, id: string) => { address: string; params: Record<string, string> }) => {
+      const outcomes: Record<string, Outcome> = {};
+      for (const [what, id] of Object.entries(sent)) {
+        const { address, params } = make(what, id);
+        const outcome = await openPage(load, address, params);
+        // A redirect that carries the query on, and a page that hands the id to its components, repeat the id they were given: that is not an answer about the id.
+        outcomes[what] = { page: withoutSent(outcome.page, id), shown: withoutSent(outcome.shown, id), title: withoutSent(outcome.title, id) };
+      }
+      if (Object.hasOwn(PAGES_WITHOUT_THE_ACCOUNT_CHECK, template)) uncheckedPages.add(template);
+      return outcomes;
+    };
+    const alike = (label: string, outcomes: Record<string, Outcome>) => {
+      const [first, ...rest] = Object.entries(outcomes);
+      for (const [what, outcome] of rest) {
+        if (outcome.page !== first![1].page || outcome.title !== first![1].title || outcome.shown !== first![1].shown) {
+          differences.push(`${label}: ${what} (${outcome.page}, title ${outcome.title}, ${outcome.shown.length} characters shown) differs from ${first![0]} (${first![1].page}, title ${first![1].title}, ${first![1].shown.length} characters shown)`);
+        }
+      }
+    };
+    /** An address: both are "Not found", unless the page runs no account check at all. */
+    const refusedAlike = (template: string, label: string, outcomes: Record<string, Outcome>) => {
+      const listed = Object.hasOwn(PAGES_WITHOUT_THE_ACCOUNT_CHECK, template);
+      for (const [what, outcome] of Object.entries(outcomes)) {
+        if (listed ? outcome.page === 'NOT FOUND' : outcome.page !== 'NOT FOUND') {
+          differences.push(listed ? `${label}: listed as a page without the account check, but it is checked` : `${label}: ${what} gave ${outcome.page}`);
+        }
+      }
+      alike(label, outcomes);
+      exercised.push(label);
+    };
+    /** A filter: the page is shown the same for both, shows nothing of the hidden project, and is not refused. */
+    const shownAlike = (label: string, outcomes: Record<string, Outcome>, baseline: Outcome) => {
+      alike(label, outcomes);
+      for (const [what, outcome] of Object.entries(outcomes)) {
+        const marks = marksOf(world.hidden).filter(mark => `${outcome.page} ${outcome.title} ${outcome.shown}`.includes(mark));
+        if (marks.length) differences.push(`${label}: ${what} shows ${marks.join(', ')} of the hidden project`);
+        if (outcome.page === 'NOT FOUND' && baseline.page !== 'NOT FOUND') differences.push(`${label}: ${what} gave "Not found", but a filter is never refused`);
+      }
+    };
+    let filters = 0;
+    for (const { template, load } of pages) {
+      const rules = scope.addressRules(template);
+      for (const name of segmentsOf(template)) {
+        const rule = rules.get(name)!.rule;
+        if ('exempt' in rule) continue;
+        refusedAlike(template, `${template} [${name}]`, await open(template, load, idsFor(rule), (_what, id) => {
+          const { pathname, params } = addressOf(template, { [name]: id });
+          return { address: pathname, params };
+        }));
+      }
+      const { pathname, params } = addressOf(template);
+      const baseline = await openPage(load, pathname, params);
+      for (const name of queryNames()) {
+        const decision = scope.parameterDecision('query', name, template)!;
+        if (decision.kind === 'address') {
+          refusedAlike(template, `${template}?${name}=`, await open(template, load, idsFor(tablesToTry(decision)), (_what, id) => ({ address: `${pathname}?${name}=${id}`, params })));
+          continue;
+        }
+        for (const { sent, write } of comparisonsFor(decision)) {
+          shownAlike(`${template}?${name}=`, await open(template, load, sent, (_what, id) => ({ address: `${pathname}?${name}=${write(id)}`, params })), baseline);
+        }
+        exercised.push(`${template}?${name}=`);
+        filters += 1;
+      }
+    }
+    expect(differences).toEqual([]);
+    expect([...uncheckedPages].sort(), 'the pages listed as running no account check').toEqual(Object.keys(PAGES_WITHOUT_THE_ACCOUNT_CHECK).sort());
+    for (const reason of Object.values(PAGES_WITHOUT_THE_ACCOUNT_CHECK)) expect(reason.length).toBeGreaterThan(10);
+    expect(exercised.length).toBe(pages.reduce((count, { template }) => count + queryNames().length
+      + segmentsOf(template).filter(name => !('exempt' in scope.addressRules(template).get(name)!.rule)).length, 0));
+    expect(filters).toBeGreaterThan(pages.length * 15);
+  }, 900_000);
+
+  test('the same for an account that reaches every project: an address that names nothing is still "Not found."', async () => {
+    const environment = (await routeModules['../apps/web/src/app/api/environments/[id]/route.ts']!()).GET!;
+    const get = (id: string) => callRoute(environment, 'GET', `/api/environments/${id}`, { id });
+    const whileHidden = await get(randomUUID());
+    expect(whileHidden).toMatchObject(NOT_FOUND);
+    expect(await get(world.hidden.rows.environments!)).toEqual(whileHidden);
+    await world.setHiddenReachable(true);
+    try {
+      // Nothing is hidden from this account now: the answer for an id of nothing has not changed in any byte.
+      expect(await get(randomUUID())).toEqual(whileHidden);
+      expect(await callRoute(environment, 'GET', `/api/environments/${world.visible.rows.environments}`, { id: world.visible.rows.environments! }, { query: `somethingId=${randomUUID()}` }))
+        .toEqual(whileHidden);
+      // And what was hidden is simply there.
+      expect((await get(world.hidden.rows.environments!)).status).toBe(200);
+    } finally {
+      await world.setHiddenReachable(false);
+    }
+  }, 60_000);
+
+  test('Google is asked the same question for both, at most once a minute', async () => {
+    const environment = (await routeModules['../apps/web/src/app/api/environments/[id]/route.ts']!()).GET!;
+    const asked = async (id: string) => {
+      const before = world.googleCalls();
+      await callRoute(environment, 'GET', `/api/environments/${id}`, { id });
+      return world.googleCalls() - before;
+    };
+    // What the account reaches is already known (it is asked once and remembered); only the question before a refusal is counted.
+    await asked(world.visible.rows.environments!);
+    scope.resetProjectScopeRechecks();
+    const forMissing = await asked(randomUUID());
+    const missingAgain = await asked(randomUUID());
+    scope.resetProjectScopeRechecks();
+    const forHidden = await asked(world.hidden.rows.environments!);
+    const hiddenAgain = await asked(world.hidden.rows.environments!);
+    expect(forMissing).toBeGreaterThan(0);
+    expect(forHidden).toBe(forMissing);
+    expect([missingAgain, hiddenAgain]).toEqual([0, 0]);
+  }, 60_000);
+
+  test('an Activity entry: the number of a hidden entry and a number that names no entry', async () => {
+    const module = await routeModules['../apps/web/src/app/api/audit-log/[id]/route.ts']!();
+    for (const method of METHODS) {
+      if (!module[method]) continue;
+      const hidden = await callRoute(module[method]!, method, `/api/audit-log/${world.hidden.auditEntry}`, { id: world.hidden.auditEntry });
+      const missing = await callRoute(module[method]!, method, '/api/audit-log/999999999', { id: '999999999' });
+      expect(hidden, method).toEqual(missing);
+      expect(hidden.status, method).toBe(method === 'GET' ? 404 : 405);
+    }
+    const seen = await callRoute(module.GET!, 'GET', `/api/audit-log/${world.visible.auditEntry}`, { id: world.visible.auditEntry });
+    expect(seen.status).toBe(200);
+  });
+});
+
+describe('the path is read segment by segment', () => {
+  const encoded = (id: string) => [...id].map(character => `%${character.charCodeAt(0).toString(16).padStart(2, '0')}`).join('');
+  const guard = async (address: string) => {
+    const reach = (await scope.resolveHiddenProjects(world.organizationId, ACCOUNT))!;
+    return scope.assertRequestVisible(new Request(`${BASE}${address}`), world.organizationId, reach)
+      .then(() => 'answered by the handler', error => (error as Error).name);
+  };
+
+  test('a percent-encoded id is still read when another segment cannot be decoded: the request is refused, for every id alike', async () => {
+    const hiddenTarget = encoded(world.hidden.rows.cloud_targets!);
+    const hiddenResource = encoded(world.hidden.rows.managed_resources!);
+    for (const address of [
+      `/api/cloud-targets/${hiddenTarget}/iam/service-accounts/foo%ZZ/state`,
+      `/api/jobs/managed/${hiddenResource}/executions/run%ZZ`,
+      `/api/services/managed/${hiddenResource}/domains/a%ZZ`,
+      `/api/cloud-targets/${world.visible.rows.cloud_targets}/iam/service-accounts/foo%ZZ/state`,
+      `/api/cloud-targets/${randomUUID()}/iam/service-accounts/foo%ZZ/state`,
+      '/api/activity/%E0%A4%A',
+    ]) {
+      expect(await guard(address), address).toBe('MalformedAddressError');
+    }
+    expect(scope.decodedPathSegments('/api/a%2Fb/c%20d')).toEqual(['api', 'a/b', 'c d']);
+    expect(scope.decodedPathSegments('/api/%ZZ/x')).toBeNull();
+    // Without the broken segment the encoded id is read as what it is.
+    expect(await guard(`/api/cloud-targets/${hiddenTarget}/iam/service-accounts/foo/state`)).toBe('NotVisibleToAccountError');
+    expect(await guard(`/api/cloud-targets/${encoded(world.visible.rows.cloud_targets!)}/iam/service-accounts/foo/state`)).toBe('answered by the handler');
+  });
+
+  test('through a route: 400 with the same answer whoever asks and whatever the path names', async () => {
+    const state = (await routeModules['../apps/web/src/app/api/cloud-targets/[id]/iam/service-accounts/[email]/state/route.ts']!()).POST!;
+    const answers: Answer[] = [];
+    for (const id of [world.hidden.rows.cloud_targets!, world.visible.rows.cloud_targets!, randomUUID()]) {
+      answers.push(await callRoute(state, 'POST', `/api/cloud-targets/${encoded(id)}/iam/service-accounts/foo%ZZ/state`, { id, email: 'foo%ZZ' }, { body: JSON.stringify({ disabled: true }) }));
+    }
+    expect(answers[0]).toMatchObject({ status: 400, body: '{"error":"The address of this request is not valid."}', requestId: true });
+    expect(answers[1]).toEqual(answers[0]);
+    expect(answers[2]).toEqual(answers[0]);
+    // The same for an account that reaches every project.
+    await world.setHiddenReachable(true);
+    try {
+      expect(await callRoute(state, 'POST', `/api/cloud-targets/${encoded(world.hidden.rows.cloud_targets!)}/iam/service-accounts/foo%ZZ/state`,
+        { id: world.hidden.rows.cloud_targets!, email: 'foo%ZZ' }, { body: JSON.stringify({ disabled: true }) })).toEqual(answers[0]);
+    } finally {
+      await world.setHiddenReachable(false);
+    }
+    // A request without the access key learns nothing about the path: it is refused for the key first.
+    const withoutKey = await state(new Request(`${BASE}/api/cloud-targets/x/iam/service-accounts/foo%ZZ/state`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    }), { params: Promise.resolve({ id: 'x', email: 'foo%ZZ' }) });
+    expect(withoutKey.status).toBe(401);
+  });
+
+  test('a route that never asks which account is signed in refuses it too, before its handler runs', async () => {
+    const { apiRoute } = await import('../apps/web/src/api-route');
+    let ran = 0;
+    const route = apiRoute(async () => {
+      ran++;
+      return Response.json({ ok: true });
+    }) as unknown as Handler;
+    const refused = await callRoute(route, 'POST', '/api/anything/foo%ZZ', {}, { body: JSON.stringify({ any: 'thing' }) });
+    expect(refused).toMatchObject({ status: 400, body: '{"error":"The address of this request is not valid."}', requestId: true });
+    expect(ran).toBe(0);
+    // An address that can be read reaches the same handler.
+    expect((await callRoute(route, 'POST', '/api/anything/foo%20bar', {}, { body: '{}' })).status).toBe(200);
+    expect(ran).toBe(1);
+  });
+
+  test('an encoded slash stays inside its segment and does not move the id to another place', async () => {
+    // `managed%2Fextra` is ONE segment, so the id after it is still the address of a bucket.
+    expect(await guard(`/api/buckets/managed%2Fextra/${randomUUID()}`)).toBe('NotVisibleToAccountError');
+    expect(await guard(`/api/buckets/managed%2Fextra/${world.hidden.rows.managed_resources}`)).toBe('NotVisibleToAccountError');
+    expect(await guard(`/api/buckets/managed%2Fextra/${world.visible.rows.managed_resources}`)).toBe('answered by the handler');
+    // An id with an encoded slash in it is no UUID: the handler answers, as for any other text.
+    expect(await guard(`/api/environments/${world.visible.rows.environments}%2F${world.visible.rows.environments}`)).toBe('answered by the handler');
+    expect(await guard(`/api/environments/x%2F${world.hidden.rows.environments}`)).toBe('NotVisibleToAccountError');
+  });
+});
+
+describe('what is not refused', () => {
+  const guard = async (pathname: string, init: { query?: string; method?: Method; body?: string; contentType?: string } = {}) => {
+    const reach = (await scope.resolveHiddenProjects(world.organizationId, ACCOUNT))!;
+    const request = new Request(`${BASE}${pathname}${init.query ? `?${init.query}` : ''}`, {
+      method: init.method ?? 'GET',
+      ...(init.body ? { body: init.body, headers: { 'Content-Type': init.contentType ?? 'application/json' } } : {}),
+    });
+    return scope.assertRequestVisible(request, world.organizationId, reach).then(() => 'answered by the handler', () => 'Not found.');
+  };
+  /** An address the decision is for: the first it names, or one that every decision is for. */
+  const addressFor = (decision: Decision, otherwise: string) => (decision.on ? addressOf(decision.on[0]!).pathname : otherwise);
+
+  test('the address of a row the account reaches, in every path, query parameter and body field that takes one', async () => {
+    const refused: string[] = [];
+    for (const { template } of [...routes, ...pages]) {
+      const rules = scope.addressRules(template);
+      for (const name of segmentsOf(template)) {
+        const rule = rules.get(name)!.rule;
+        if ('exempt' in rule) continue;
+        for (const table of rule) {
+          const { pathname } = addressOf(template, { [name]: world.visible.rows[table]! });
+          if (await guard(pathname) !== 'answered by the handler') refused.push(`${template} [${name}] ${table}`);
+        }
+      }
+    }
+    let addresses = 0;
+    for (const decision of scope.PARAMETER_DECISIONS) {
+      if (decision.kind !== 'address') continue;
+      addresses += 1;
+      for (const table of decision.tables) {
+        const outcome = decision.where === 'query'
+          ? await guard(addressFor(decision, '/api/activity'), { query: `${decision.name}=${world.visible.rows[table]}` })
+          : await guard(addressFor(decision, '/api/operations'), { method: 'POST', body: JSON.stringify({ [decision.name]: world.visible.rows[table] }) });
+        if (outcome !== 'answered by the handler') refused.push(`${decision.where} ${decision.name} ${table}`);
+      }
+    }
+    expect(refused).toEqual([]);
+    expect(addresses).toBeGreaterThan(20);
+    // A resource id may be one Soldeck created or one it found: either is enough.
+    expect(await guard(`/api/services/external/${world.visible.rows.external_resources}`)).toBe('answered by the handler');
+    expect(await guard(`/api/services/managed/${world.visible.rows.managed_resources}`)).toBe('answered by the handler');
+  }, 120_000);
+
+  test('a filter, and an id that is no row of a project, whatever it names: nothing, something deleted, or a hidden row', async () => {
+    const refused: string[] = [];
+    let unrefused = 0;
+    for (const decision of scope.PARAMETER_DECISIONS) {
+      if (decision.kind === 'address') continue;
+      unrefused += 1;
+      for (const [what, id] of Object.entries(idsForUnrefused(decision))) {
+        const value = decision.name.endsWith('s') ? [id] : id;
+        const outcome = decision.where === 'query'
+          ? await guard(addressFor(decision, '/api/activity'), { query: `${decision.name}=${decision.name === 'inspect' ? `operation:${id}` : id}` })
+          : await guard(addressFor(decision, '/api/operations'), { method: 'POST', body: JSON.stringify({ [decision.name]: value }) });
+        if (outcome !== 'answered by the handler') refused.push(`${decision.where} ${decision.name}: ${what}`);
+      }
+    }
+    expect(refused).toEqual([]);
+    expect(unrefused).toBeGreaterThan(20);
+    const unknown = randomUUID();
+    const target = world.visible.rows.cloud_targets!;
+    expect(await guard(`/api/cloud-targets/${target}/deleted-database-backups/${unknown}`, { method: 'DELETE', body: '{}' })).toBe('answered by the handler');
+    expect(await guard(`/api/jobs/managed/${world.visible.rows.managed_resources}/executions/${unknown}`)).toBe('answered by the handler');
+    // Text that is not an id field: a name, a value, a note.
+    expect(await guard('/api/operations', { method: 'POST', body: JSON.stringify({ name: 'web', value: unknown, note: `see ${unknown}` }) })).toBe('answered by the handler');
+    expect(await guard('/api/activity', { query: `tab=${unknown}&cursor=12` })).toBe('answered by the handler');
+    // Only UUIDs are ids of stored rows: any other value is left to the handler.
+    expect(await guard('/api/environments/not-an-id')).toBe('answered by the handler');
+    expect(await guard('/api/activity', { query: 'environmentId=production' })).toBe('answered by the handler');
+  });
+
+  test('after something was deleted, every list and page that is filtered to it still answers: for an account that reaches everything and for one that does not', async () => {
+    // An Environment, an Application, a project and two databases that existed and are gone: their
+    // ids name nothing now. This is ordinary use: Activity of a deleted Environment, a poll that
+    // still lists a database deleted a second ago, a bookmarked settings tab.
+    const gone = { environment: randomUUID(), application: randomUUID(), project: randomUUID(), database: randomUUID(), operation: randomUUID() };
+    const target = world.visible.rows.cloud_targets!;
+    const environment = world.visible.rows.environments!;
+    const get = async (template: string, pathname: string, params: Record<string, string>, query: string) => {
+      const handler = (await routeModules[`../apps/web/src/app${template}/route.ts`]!()).GET!;
+      return callRoute(handler, 'GET', pathname, params, { query });
+    };
+    const page = (template: string, address: string, params: Record<string, string>) => openPage(pageModules[`../apps/web/src/app${template}/page.tsx`]!, address, params);
+    for (const reachesEverything of [false, true]) {
+      await world.setHiddenReachable(reachesEverything);
+      try {
+        const who = reachesEverything ? 'an account that reaches everything' : 'an account with a hidden project';
+        const answers: Record<string, Answer> = {
+          'Activity of the Environment': await get('/api/activity', '/api/activity', {}, `environmentId=${gone.environment}`),
+          'Activity of the project': await get('/api/activity', '/api/activity', {}, `cloudTargetId=${gone.project}`),
+          'the audit log of the Environment': await get('/api/audit-log', '/api/audit-log', {}, `environmentId=${gone.environment}`),
+          'the audit log of the Application': await get('/api/audit-log', '/api/audit-log', {}, `applicationId=${gone.application}`),
+          'operations of the Environment': await get('/api/operations', '/api/operations', {}, `environmentId=${gone.environment}`),
+          'operations of the Application': await get('/api/operations', '/api/operations', {}, `applicationId=${gone.application}`),
+          'operations of the database': await get('/api/operations', '/api/operations', {}, `resourceId=${gone.database}`),
+          'the resources of the Environments of a project': await get('/api/cloud-targets/[id]/managed-resources', `/api/cloud-targets/${target}/managed-resources`, { id: target }, `environments=${gone.environment}`),
+          'the states of the databases a page still lists': await get('/api/cloud-targets/[id]/database-states', `/api/cloud-targets/${target}/database-states`, { id: target }, `ids=${gone.database},${randomUUID()}`),
+        };
+        for (const [what, answer] of Object.entries(answers)) expect(`${what}: ${answer.status}`, `${who}: ${answer.body.slice(0, 200)}`).toBe(`${what}: 200`);
+        expect(JSON.parse(answers['the states of the databases a page still lists']!.body)).toEqual({ states: {} });
+        expect(JSON.parse(answers['the resources of the Environments of a project']!.body)).toEqual({ resources: [], failedEnvironments: [] });
+
+        const shown: Record<string, { page: string }> = {
+          'Activity filtered to the Environment': await page('/activity', `/activity?environmentId=${gone.environment}`, {}),
+          'Activity filtered to the project': await page('/activity', `/activity?projectId=${gone.project}`, {}),
+          'Activity with an entry of something deleted open': await page('/activity', `/activity?inspect=operation:${gone.operation}`, {}),
+          'the settings tab of the project, for the Environment': await page('/projects/[id]', `/projects/${target}?tab=settings&env=${gone.environment}`, { id: target }),
+          'the Environment, with a resource open': await page('/projects/[id]/environments/[envId]', `/projects/${target}/environments/${environment}?tab=resources&resource=${gone.database}`, { id: target, envId: environment }),
+          'the deploy page, for a service': await page('/projects/[id]/environments/[envId]/deploy', `/projects/${target}/environments/${environment}/deploy?service=${gone.database}`, { id: target, envId: environment }),
+        };
+        for (const [what, outcome] of Object.entries(shown)) expect(`${what}: ${outcome.page}`, who).toBe(`${what}: RENDERED`);
+        // The project's address with a tab of an Environment goes on to its Environment, and keeps what was open.
+        expect((await page('/projects/[id]', `/projects/${target}?tab=resources&resource=${gone.database}`, { id: target })).page, who)
+          .toBe(`REDIRECT /projects/${target}/environments/${environment}?tab=resources&resource=${gone.database}`);
+        // The old address of the operations list goes on to Activity with the same filter.
+        expect((await page('/operations', `/operations?environmentId=${gone.environment}`, {})).page).toBe(`REDIRECT /activity?category=operations&environmentId=${gone.environment}`);
+      } finally {
+        await world.setHiddenReachable(false);
+      }
+    }
+  }, 120_000);
+
+  test('a body is parsed once and gone through once, however large', async () => {
+    const body = JSON.stringify({ items: [{ environmentId: world.visible.rows.environments, note: 'x'.repeat(2_000) }], list: [[1, 2], { a: 'b' }] });
+    const walks = new Map<object, number>();
+    const counted = (value: unknown): unknown => {
+      if (!value || typeof value !== 'object') return value;
+      const target = (Array.isArray(value) ? value.map(counted) : Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, counted(entry)]))) as object;
+      walks.set(target, 0);
+      return new Proxy(target, {
+        ownKeys(inner) {
+          walks.set(inner, walks.get(inner)! + 1);
+          return Reflect.ownKeys(inner);
+        },
+      });
+    };
+    const parse = JSON.parse;
+    let parsed = 0;
+    const spy = vi.spyOn(JSON, 'parse').mockImplementation((text: string, reviver?: Parameters<typeof JSON.parse>[1]) => {
+      if (text !== body) return parse(text, reviver);
+      parsed += 1;
+      return counted(parse(text));
+    });
+    try {
+      expect(await guard('/api/operations', { method: 'POST', body })).toBe('answered by the handler');
+    } finally {
+      spy.mockRestore();
+    }
+    expect(parsed).toBe(1);
+    // The body, its two lists, the list in a list and its two objects.
+    expect(walks.size).toBe(6);
+    expect([...walks.values()]).toEqual([1, 1, 1, 1, 1, 1]);
+  });
+
+  test('only the value itself is set aside: a hidden row named anywhere else in the same request is still refused', async () => {
+    const hidden = world.hidden.rows.environments!;
+    const post = (body: unknown, contentType?: string) => guard('/api/operations', { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body), contentType });
+    // A request id is no row of a project: whatever it is, the handler answers.
+    expect(await post({ requestId: hidden })).toBe('answered by the handler');
+    expect(await post({ deep: [{ requestId: hidden.toUpperCase() }] })).toBe('answered by the handler');
+    expect(await post({ expectedInstallIds: [hidden, randomUUID()] })).toBe('answered by the handler');
+    // The same id once more, where it is not a request id.
+    expect(await post({ requestId: hidden, note: hidden })).toBe('Not found.');
+    expect(await post({ requestId: hidden, environmentId: hidden })).toBe('Not found.');
+    expect(await post({ requestId: hidden }) === await post({ requestId: randomUUID() })).toBe(true);
+    // Deeper under such a key is not the value of the key: it is read like everything else.
+    expect(await post({ requestId: { environmentId: hidden } })).toBe('Not found.');
+    expect(await post({ requestId: [[hidden]] })).toBe('Not found.');
+    // A body that is not JSON has no keys to go by: nothing in it is set aside.
+    expect(await post(`requestId=${hidden}`, 'application/x-www-form-urlencoded')).toBe('Not found.');
+    expect(await post(`{"requestId":"${hidden}"`)).toBe('Not found.');
+    // A field that is decided for one address is free text on every other.
+    expect(await guard('/api/install/take-over-notice', { method: 'POST', body: JSON.stringify({ event: hidden }) })).toBe('answered by the handler');
+    expect(await post({ event: hidden })).toBe('Not found.');
+    // In a query: the filter is set aside, the same id in the path or in another parameter is not.
+    expect(await guard('/api/activity', { query: `environmentId=${hidden}` })).toBe('answered by the handler');
+    expect(await guard('/api/activity', { query: `environmentId=${hidden}&q=${hidden}` })).toBe('Not found.');
+    expect(await guard(`/api/environments/${hidden}/deployments`, { query: `environmentId=${hidden}` })).toBe('Not found.');
+    // The name of a parameter is never a filter.
+    expect(await guard('/api/activity', { query: `${hidden}=1` })).toBe('Not found.');
+  });
+
+  test('what can still be told apart, and only by someone who already holds the id: a hidden row named in free text', async () => {
+    // docs/adr/0006 says so in these words. The id of a hidden row is refused wherever it appears
+    // outside a filter, so that no handler ever acts on it through a field nobody listed; an id of
+    // nothing in such a place is not refused, because a typed value may legitimately be any UUID.
+    const hidden = world.hidden.rows.environments!;
+    for (const body of [{ note: `see ${hidden}` }, { value: hidden }, { name: hidden }]) {
+      expect(await guard('/api/operations', { method: 'POST', body: JSON.stringify(body) }), JSON.stringify(body)).toBe('Not found.');
+    }
+    expect(await guard('/api/activity', { query: `tab=${hidden}` })).toBe('Not found.');
+    // The same for the Google Cloud project ID of a hidden project, which is not a row id at all: also in a filter.
+    expect(await guard('/api/activity', { query: `q=${world.hidden.projectId}` })).toBe('Not found.');
+    expect(await guard('/api/activity', { query: `projectId=${world.hidden.projectId}` })).toBe('Not found.');
+    expect(await guard('/api/activity', { query: 'q=example-parity-nowhere-0001' })).toBe('answered by the handler');
+    expect(await guard('/api/activity', { query: `q=${world.visible.projectId}` })).toBe('answered by the handler');
+  });
+});

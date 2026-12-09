@@ -135,11 +135,16 @@ export function applications(pool: Pool, scope: string | ActorContext) {
     return application;
   }
 
+  /**
+   * One Environment by id. An Environment of a project the account cannot reach is answered like
+   * one that does not exist, whichever method asks: this store does not rely on the request
+   * having been checked first (apps/web/src/project-scope.ts).
+   */
   async function findEnvironment(id: string, client: Pool | PoolClient, lock = false) {
     if (!isUuid(id)) throw new EnvironmentNotFound('Environment not found.');
     const { rows: [environment] } = await client.query<Environment>(`SELECT ${environmentColumns}
       FROM environments WHERE organization_id = $1 AND id = $2 ${lock ? 'FOR UPDATE' : ''}`, [organizationId, id]);
-    if (!environment) throw new EnvironmentNotFound('Environment not found.');
+    if (!environment || hidden.includes(environment.cloudTargetId)) throw new EnvironmentNotFound('Environment not found.');
     return environment;
   }
 
@@ -159,7 +164,8 @@ export function applications(pool: Pool, scope: string | ActorContext) {
     const { rows: [project] } = await client.query<ProjectRow>(`SELECT id, project_id AS "projectId",
       disconnected_at AS "disconnectedAt" FROM cloud_targets WHERE organization_id = $1 AND id = $2`,
     [organizationId, cloudTargetId]);
-    if (!project) throw new EnvironmentNotFound('Project not found.');
+    // A project the account cannot reach is answered like one that does not exist (see `findEnvironment`).
+    if (!project || hidden.includes(project.id)) throw new EnvironmentNotFound('Project not found.');
     return project;
   }
 
@@ -236,8 +242,10 @@ export function applications(pool: Pool, scope: string | ActorContext) {
       const { name, cloudTargetId, protectionTier } = parseEnvironment(input);
       return transaction(async client => {
         await findApplication(applicationId, client);
+        // A project the account cannot reach is no project to choose, like an id that names nothing.
         const target = await client.query(`SELECT id FROM cloud_targets
-          WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL FOR SHARE`, [organizationId, cloudTargetId]);
+          WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL AND NOT (id = ANY($3::uuid[])) FOR SHARE`,
+        [organizationId, cloudTargetId, hidden]);
         if (!target.rowCount) throw new InvalidEnvironment('Select a connected project.');
         const { rows: [environment] } = await client.query<Environment>(`INSERT INTO environments
           (organization_id, application_id, cloud_target_id, name, protection_tier)

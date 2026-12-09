@@ -4,11 +4,12 @@
  *   or a variable the list did not know) or change one of Soldeck's own `TF_*` settings;
  * - a sign-in file given as a relative path worked for Soldeck and failed for OpenTofu, which
  *   runs in another folder;
- * - Google's reason for refusing the records bucket was replaced by a fixed sentence;
- * - the service page read a stored ownership preview without hiding what the account cannot reach.
+ * - Google's reason for refusing the records bucket was replaced by a fixed sentence.
+ * (It also found that the service page read a stored ownership preview without hiding what the
+ * account cannot reach: that is tested on the page itself, in tests/scope-page-loaders.test.ts.)
  */
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -112,18 +113,5 @@ describe('a records bucket Google refuses to create', () => {
     const error = await adapter.inspect(change, { fingerprint: 'fp', stateVersion: null, bundleDigest: null }).then(() => null, e => e as Error);
     expect(error).toBeInstanceOf(OwnershipFailure);
     expect(error?.message).toBe(reason);
-  });
-});
-
-describe('the service page', () => {
-  it('passes a stored ownership preview through the reader filter before showing it', async () => {
-    const source = await readFile(new URL('../apps/web/src/app/services/[origin]/[id]/page.tsx', import.meta.url), 'utf8');
-    const start = source.indexOf('const findActiveOwnershipChange');
-    const loader = source.slice(start, source.indexOf("if (origin === 'managed')", start));
-    expect(start).toBeGreaterThan(0);
-    expect(loader).toContain('FROM resource_ownership_changes');
-    expect(loader).toMatch(/dependenciesForReader\(pool, auth\.actor\.organizationId, hidden, change\.preview\.dependencies\)/);
-    // Nothing else in the page reads that table directly.
-    expect(source.split('FROM resource_ownership_changes')).toHaveLength(2);
   });
 });

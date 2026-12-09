@@ -139,6 +139,56 @@ describe('InvalidJsonBody, requestJson and readJsonBody', () => {
     await expect(readJsonBody(jsonRequest('/api/test', '{"a":"1234567890"}'), 8)).rejects.toBeInstanceOf(JsonBodyTooLarge);
   });
 
+  test('a body the handler already read is a mistake of the handler: an unexpected error that is logged, never "Invalid JSON body."', async () => {
+    for (const read of [requestJson, readJsonBody] as ((request: Request) => Promise<unknown>)[]) {
+      // Read to the end, and read only in part (the stream is then held by the first reader).
+      const used = jsonRequest('/api/test', '{"ok":true}');
+      await used.text();
+      const held = jsonRequest('/api/test', '{"ok":true}');
+      held.body!.getReader();
+      for (const request of [used, held]) {
+        let caught: unknown;
+        try {
+          await read(request);
+        } catch (error) {
+          caught = error;
+        }
+        expect(caught, read.name).toBeInstanceOf(Error);
+        expect(caught, read.name).not.toBeInstanceOf(InvalidJsonBody);
+        expect((caught as Error).message).toBe('The request body was already read. A handler can read the body only once.');
+      }
+    }
+    // Through the wrapper: 500 with a request id, and one line in the log that says what went wrong.
+    for (const read of [requestJson, readJsonBody] as ((request: Request) => Promise<unknown>)[]) {
+      errorSpy.mockClear();
+      const route = apiRoute(async request => {
+        await request.text();
+        return Response.json(await read(request));
+      });
+      const response = await route(linkedRequest(`${BASE}/api/things`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"ok":true}' }));
+      expect(response.status, read.name).toBe(500);
+      const body = await response.json() as { error: string; requestId?: string };
+      expect(body).toEqual({ error: 'Soldeck could not answer this request. Try again.', requestId: response.headers.get('x-request-id') });
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+      expect(String(errorSpy.mock.calls[0][0])).toContain(body.requestId!);
+      expect(String(errorSpy.mock.calls[0][0])).toContain('The request body was already read.');
+    }
+    // Read once, a body is still what it was: valid JSON passes and bad JSON is the caller's 400.
+    expect(await requestJson(jsonRequest('/api/test', '{"ok":true}'))).toEqual({ ok: true });
+    await expect(requestJson(jsonRequest('/api/test', '{'))).rejects.toBeInstanceOf(InvalidJsonBody);
+  });
+
+  test('both readers read a body the same way: bytes that are not UTF-8 are not JSON', async () => {
+    const bytes = (...values: number[]) => new Request(`${BASE}/api/test`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: new Uint8Array(values) });
+    // `"` 0xFF `"`: a string with a byte no UTF-8 text contains.
+    for (const read of [requestJson, readJsonBody] as ((request: Request) => Promise<unknown>)[]) {
+      await expect(read(bytes(0x22, 0xff, 0x22)), read.name).rejects.toBeInstanceOf(InvalidJsonBody);
+      await expect(read(bytes(0x22, 0xc3, 0x22)), read.name).rejects.toBeInstanceOf(InvalidJsonBody);
+      expect(await read(bytes(0x22, 0xc3, 0xa9, 0x22)), read.name).toBe('é');
+      expect(await read(bytes(0x7b, 0x7d)), read.name).toEqual({});
+    }
+  });
+
   test('respond and apiRoute answer InvalidJsonBody centrally with 400 and no console log', async () => {
     const fromRespond = await respond(() => { throw new InvalidJsonBody(); }, { failure: 'Thing failed.' });
     expect(fromRespond.status).toBe(400);

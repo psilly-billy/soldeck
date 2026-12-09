@@ -17,10 +17,37 @@ export const COPY_EXPLANATION = 'Every change to them from here then asks you to
 
 const pluralEnvironments = (count: number) => (count === 1 ? '1 environment' : `${count} environments`);
 
+export interface RecentInstallTakeOver {
+  /** Names the take-over. Sent back to close the notice for this account. */
+  event: string;
+  actor: string;
+  occurredAt: string;
+  installId: string;
+  shortId: string;
+  overrodeCopyAnswer: boolean;
+}
+
+export type InstallSummaryWithNotice = InstallIdentitySummary & {
+  recentTakeOver?: RecentInstallTakeOver | null;
+};
+
 /** The API's answer, or null when it is not an install summary (older server, test double). */
-export function installSummary(value: unknown): InstallIdentitySummary | null {
-  const body = value as Partial<InstallIdentitySummary> | null;
+export function installSummary(value: unknown): InstallSummaryWithNotice | null {
+  const body = value as Partial<InstallSummaryWithNotice> | null;
   if (!body || typeof body.installId !== 'string') return null;
+  const rawNotice = body.recentTakeOver;
+  const recentTakeOver: RecentInstallTakeOver | null = rawNotice && typeof rawNotice === 'object'
+    && typeof rawNotice.event === 'string' && typeof rawNotice.actor === 'string'
+    && typeof rawNotice.occurredAt === 'string' && typeof rawNotice.installId === 'string'
+    ? {
+      event: rawNotice.event,
+      actor: rawNotice.actor,
+      occurredAt: rawNotice.occurredAt,
+      installId: rawNotice.installId,
+      shortId: typeof rawNotice.shortId === 'string' ? rawNotice.shortId : rawNotice.installId.slice(0, 8),
+      overrodeCopyAnswer: rawNotice.overrodeCopyAnswer === true,
+    }
+    : null;
   return {
     installId: body.installId,
     shortId: typeof body.shortId === 'string' ? body.shortId : body.installId.slice(0, 8),
@@ -34,6 +61,7 @@ export function installSummary(value: unknown): InstallIdentitySummary | null {
     liveInstall: body.liveInstall ?? null,
     copyAnswer: body.copyAnswer ?? null,
     askTakeOver: body.askTakeOver === true,
+    ...(recentTakeOver ? { recentTakeOver } : {}),
   };
 }
 

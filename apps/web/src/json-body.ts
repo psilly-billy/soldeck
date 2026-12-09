@@ -122,17 +122,22 @@ export async function readStreamWithLimit(
   return bytes;
 }
 
-/** The request's JSON body, at most `limit` bytes. Throws `JsonBodyTooLarge` (413) or `InvalidJsonBody` (400). */
-export async function readJsonBody(request: Request, limit = DEFAULT_BODY_LIMIT_BYTES) {
-  if (Number(request.headers.get('content-length')) > limit) throw new JsonBodyTooLarge(limit);
-  if (!request.body) throw new InvalidJsonBody();
-  let bytes: Uint8Array;
-  try {
-    bytes = await readStreamWithLimit(request.body, limit, () => new JsonBodyTooLarge(limit));
-  } catch (error) {
-    if (error instanceof JsonBodyTooLarge) throw error;
-    throw new InvalidJsonBody();
+/**
+ * Refuses to read a body a second time. A body can be read once; a handler that reads it again
+ * (`request.text()`, then JSON) has a mistake of its own, which must not be answered as if the
+ * caller had sent bad JSON. A plain `Error`: it is answered as an unexpected error and logged.
+ */
+function assertBodyNotReadBefore(request: Request): void {
+  if (request.bodyUsed || request.body?.locked) {
+    throw new Error('The request body was already read. A handler can read the body only once.');
   }
+}
+
+/**
+ * The JSON in `bytes`. Bytes that are not UTF-8, and text that is not JSON, are `InvalidJsonBody` (400).
+ * The value has the type `JSON.parse` gives it; callers check its shape.
+ */
+function parseJsonBytes(bytes: Uint8Array) {
   try {
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch {
@@ -140,12 +145,35 @@ export async function readJsonBody(request: Request, limit = DEFAULT_BODY_LIMIT_
   }
 }
 
-/** Reads and parses the request's JSON body. Throws `InvalidJsonBody` (400) when missing or not valid JSON. */
-export async function requestJson(request: Request): Promise<unknown> {
+/** The request's JSON body, at most `limit` bytes. Throws `JsonBodyTooLarge` (413) or `InvalidJsonBody` (400). */
+export async function readJsonBody(request: Request, limit = DEFAULT_BODY_LIMIT_BYTES) {
+  if (Number(request.headers.get('content-length')) > limit) throw new JsonBodyTooLarge(limit);
   if (!request.body) throw new InvalidJsonBody();
+  assertBodyNotReadBefore(request);
+  let bytes: Uint8Array;
   try {
-    return await request.json();
-  } catch {
+    bytes = await readStreamWithLimit(request.body, limit, () => new JsonBodyTooLarge(limit));
+  } catch (error) {
+    if (error instanceof JsonBodyTooLarge) throw error;
     throw new InvalidJsonBody();
   }
+  return parseJsonBytes(bytes);
+}
+
+/**
+ * Reads and parses the request's JSON body. Throws `InvalidJsonBody` (400) when it is missing or
+ * is not valid JSON in UTF-8: the same reading as `readJsonBody`, without a limit of its own
+ * (inside `apiRoute` the body is already limited).
+ */
+export async function requestJson(request: Request): Promise<unknown> {
+  if (!request.body) throw new InvalidJsonBody();
+  assertBodyNotReadBefore(request);
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await request.arrayBuffer());
+  } catch {
+    // The body could not be received (the caller went away).
+    throw new InvalidJsonBody();
+  }
+  return parseJsonBytes(bytes);
 }

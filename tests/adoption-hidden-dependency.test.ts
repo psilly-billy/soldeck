@@ -128,7 +128,9 @@ it('a dependency in a hidden project reads exactly like one Soldeck does not kno
     // What the account reaches is unchanged.
     [`projects/${VISIBLE_PROJECT}/secrets/api-key`]: { ...unknown('secret', `projects/${VISIBLE_PROJECT}/secrets/api-key`), resolution: 'resolved', externalResourceId: inventory.visibleSecret },
     [`${VISIBLE_PROJECT}:${REGION}:main`]: { ...unknown('database', `${VISIBLE_PROJECT}:${REGION}:main`), resolution: 'resolved', externalResourceId: inventory.visibleDatabase },
-    [`projects/${UNKNOWN_PROJECT}/secrets/elsewhere`]: { ...unknown('secret', `projects/${UNKNOWN_PROJECT}/secrets/elsewhere`), resolution: 'resolved' },
+    // A project Soldeck does not store cannot be shown to be within this account's reach, so Google's
+    // answer to the account that adopted the service is not passed on.
+    [`projects/${UNKNOWN_PROJECT}/secrets/elsewhere`]: unknown('secret', `projects/${UNKNOWN_PROJECT}/secrets/elsewhere`),
   };
   const answers: Record<string, OwnershipChange> = {
     read: planned,
@@ -222,7 +224,7 @@ it('the summary kept with an adopted service is read the same way, also one an o
     unknown('secret', 'projects/123456789012/secrets/db-password'),
     unknown('database', `${HIDDEN_PROJECT}:${REGION}:orders`),
     stored[3],
-    stored[4],
+    unknown('secret', `projects/${UNKNOWN_PROJECT}/secrets/elsewhere`),
   ]);
   expect(JSON.stringify(listed)).not.toContain(inventory.hiddenSecret);
   // The rest of the summary is untouched.

@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { BucketError, isUuid, type ActorContext } from '@soldeck/core';
+import { BucketError, isUuid, NotVisibleToAccountError, type ActorContext } from '@soldeck/core';
 import { AuthGate } from '@/components/auth-gate';
 import { BucketDetailView } from '@/components/buckets/bucket-detail';
 import { loadResourceWorkspace } from '@/components/resource-detail/load-resource-workspace';
@@ -24,7 +24,10 @@ const loadBucketDetailCached = cacheForActor(async (
   id: string,
 ) => {
   const runtime = await getBucketsRuntime(actor);
-  return runtime.detail(origin, id);
+  const detail = await runtime.detail(origin, id);
+  // The page does not rely on its address having been checked: a bucket of a project the account cannot reach is not found.
+  if (actor.hiddenCloudTargetIds?.includes(detail.target.id)) throw new NotVisibleToAccountError();
+  return detail;
 });
 
 export async function generateMetadata({
@@ -99,7 +102,7 @@ export default async function BucketDetailPage({
       </main>
     );
   } catch (error) {
-    if (error instanceof BucketError && error.status === 404) {
+    if (error instanceof NotVisibleToAccountError || (error instanceof BucketError && error.status === 404)) {
       notFound();
     }
     throw error;

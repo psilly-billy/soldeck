@@ -15,6 +15,7 @@ import {
 } from '../../core/src/jobs';
 import { lockBucketProject } from './buckets';
 import { activeStateMoveSql } from './state-location';
+import { hiddenTargetsOf } from './project-reach';
 
 interface JobRecord extends JobIdentity {
   id: string;
@@ -33,7 +34,8 @@ interface JobRecord extends JobIdentity {
 
 type Queryable = Pool | PoolClient;
 
-async function findJob(db: Queryable, organizationId: string, origin: JobOrigin, id: string, lock = false) {
+/** `hidden`: the projects whoever asks cannot reach (project-reach.ts). A job of one is not found, like an id that names nothing. */
+async function findJob(db: Queryable, organizationId: string, origin: JobOrigin, id: string, hidden: readonly string[], lock = false) {
   const notFound = () => new JobError('not_found', 'Job was not found.', 404);
   if (!isUuid(id) || (origin !== 'managed' && origin !== 'external')) throw notFound();
   const { rows: [job] } = await db.query<JobRecord>(origin === 'managed' ? `
@@ -46,7 +48,7 @@ async function findJob(db: Queryable, organizationId: string, origin: JobOrigin,
     JOIN environments e ON (e.organization_id, e.id) = (mr.organization_id, mr.environment_id)
     JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
     WHERE mr.organization_id = $1 AND mr.id = $2 AND mr.resource_type = 'job' AND mr.released_at IS NULL
-      AND (mr.status <> 'healthy' OR mr.applied_spec IS NOT NULL)
+      AND (mr.status <> 'healthy' OR mr.applied_spec IS NOT NULL) AND NOT (ct.id = ANY($3::uuid[]))
     ${lock ? 'FOR SHARE OF mr, e, ct' : ''}
   ` : `
     SELECT er.id, er.native_name AS "jobName", er.status, true AS provisioned,
@@ -56,9 +58,9 @@ async function findJob(db: Queryable, organizationId: string, origin: JobOrigin,
       ${foreignInstallSql('er')} AS "foreignInstall"
     FROM external_resources er
     JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (er.organization_id, er.cloud_target_id)
-    WHERE er.organization_id = $1 AND er.id = $2 AND er.resource_type = 'job'
+    WHERE er.organization_id = $1 AND er.id = $2 AND er.resource_type = 'job' AND NOT (ct.id = ANY($3::uuid[]))
     ${lock ? 'FOR SHARE OF er, ct' : ''}
-  `, [organizationId, id]);
+  `, [organizationId, id, [...hidden]]);
   if (!job) throw notFound();
   if (job.hasConfiguredSchedule && job.environmentId) {
     job.schedulerNameHint = `projects/${job.projectId}/locations/${job.region}/jobs/` +
@@ -189,7 +191,8 @@ function replayRun(record: JobRunRequestRecord, hash: string): JobMutationResult
 
 export function jobs(pool: Pool, actor: ActorContext, port: JobsPort) {
   const { organizationId } = actor;
-  const resolve = (origin: JobOrigin, id: string) => findJob(pool, organizationId, origin, id);
+  const hidden = hiddenTargetsOf(actor);
+  const resolve = (origin: JobOrigin, id: string) => findJob(pool, organizationId, origin, id, hidden);
 
   async function liveIdentity(origin: JobOrigin, id: string) {
     const job = await resolve(origin, id);
@@ -225,7 +228,7 @@ export function jobs(pool: Pool, actor: ActorContext, port: JobsPort) {
       if (!locked) throw new JobError('resource_busy', 'Another Job mutation is in progress.', 409);
 
       const check = async (underLock: boolean) => {
-        const job = await findJob(client, organizationId, origin, id, underLock);
+        const job = await findJob(client, organizationId, origin, id, hidden, underLock);
         if (physicalKey(job) !== key || job.targetId !== initial.targetId) {
           throw new JobError('identity_changed', 'The Job identity changed.', 409);
         }

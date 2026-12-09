@@ -24,6 +24,7 @@ import { lockBucketProject } from './buckets';
 import { requestTransaction } from './change-queue';
 import { CONNECTION_CHECK_QUEUE, markDeletedOutside } from './project-deletion';
 import { hiddenTargetsOf } from './project-reach';
+import { auditLogExplorer } from './audit-log';
 export { buckets } from './buckets';
 import { migrateWorkerHeartbeats } from './migrations/035-worker-heartbeats';
 import { migrateScheduledDriftReview } from './migrations/034-scheduled-drift-review';
@@ -276,9 +277,14 @@ export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorCont
    * A change to one project record. Asked for by a request (a signed-in actor), it answers
    * `waiting_for_change` instead of blocking while a running change holds the project row.
    */
-  const change = <T>(targetId: string, run: (client: PoolClient) => Promise<T>) => typeof scope === 'string'
-    ? transaction(pool, run)
-    : requestTransaction(pool, { organizationId, cloudTargetId: targetId, hiddenCloudTargetIds: hidden }, run);
+  const change = <T>(targetId: string, run: (client: PoolClient) => Promise<T>) => {
+    // A project the account cannot reach is not found, like an id that names nothing: before
+    // anything of it is read, locked or changed.
+    if (hidden.includes(targetId)) return Promise.reject(new CloudTargetNotFound('Project not found.'));
+    return typeof scope === 'string'
+      ? transaction(pool, run)
+      : requestTransaction(pool, { organizationId, cloudTargetId: targetId, hiddenCloudTargetIds: hidden }, run);
+  };
   return {
     async list({ readOnly = false } = {}) {
       const result = await pool.query<CloudTargetRow>(`SELECT ${columnsWithVerification} FROM cloud_targets
@@ -440,11 +446,16 @@ export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorCont
       });
     },
 
+    /**
+     * Every Activity entry, oldest first. For an account that cannot reach every project: the
+     * entries Activity shows it (audit-log.ts), no others.
+     */
     async auditLog() {
+      const visible = hidden.length ? await auditLogExplorer(pool, organizationId, hidden).visibleEntryIds() : null;
       const { rows } = await pool.query(`SELECT id, cloud_target_id AS "cloudTargetId", actor, action,
         outcome, details, occurred_at AS "occurredAt" FROM audit_log
-        WHERE organization_id = $1 AND (cloud_target_id IS NULL OR NOT (cloud_target_id = ANY($2::uuid[])))
-        ORDER BY id`, [organizationId, hidden]);
+        WHERE organization_id = $1 AND ($2::bigint[] IS NULL OR id = ANY($2::bigint[]))
+        ORDER BY id`, [organizationId, visible]);
       return rows;
     },
   };

@@ -1,11 +1,13 @@
 /**
  * The local tooling and the access key: `pnpm start` and `pnpm doctor` ask the web app for its
- * health as this user, and send the key only to a program that has proved it holds the same key;
+ * health as this user without ever sending the key (the server proves it holds the key, for the
+ * connection it is asked on, and the tool then signs its request for that connection);
  * `pnpm access-link` links a browser, prints the cookie for command-line use, or replaces the key.
  */
 import { execFile } from 'node:child_process';
+import { createHmac } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -15,25 +17,33 @@ import { refuseBeforeTheServer } from '../apps/web/src/front-check';
 import * as checks from '../scripts/soldeck/checks';
 import { checkAccessKey, checkWebPort, fetchHealth, newAccessLink, probeHttp } from '../scripts/soldeck/checks';
 import {
-  accessCookieHeader, accessProof, accessProofMatches, cookieCarriesKey, forgetCachedAccessKey, newAccessProofChallenge,
-  readOrCreateAccessKey, useAccessLinkTicket,
+  accessConnectionName, accessProof, accessProofMatches, cookieCarriesKey, forgetCachedAccessKey, newAccessProofChallenge,
+  readOrCreateAccessKey, signAccessRequest, useAccessLinkTicket,
 } from '../packages/core/src/local-access-key';
 
 /** The folder the web app (this test process, through the front check) keeps its key in. */
 const appEnv = { SOLDECK_ACCESS_DIR: process.env.SOLDECK_ACCESS_DIR };
 const HEALTH = { status: 'ready', worker: { status: 'fresh' } };
 
-interface Seen { url: string; cookie: string | undefined; socket: Socket }
+interface Seen { url: string; cookie: string | undefined; signature: string | undefined; socket: Socket }
 interface Listener { server: Server; port: number; seen: Seen[] }
 
 /** A program listening on a loopback port. `answer` is called for every request it receives. */
-async function listen(answer: (request: IncomingMessage, response: ServerResponse, self: Listener) => void): Promise<Listener> {
+async function listen(
+  answer: (request: IncomingMessage, response: ServerResponse, self: Listener) => void, host = '127.0.0.1', port = 0,
+): Promise<Listener> {
   const self: Listener = { server: null as unknown as Server, port: 0, seen: [] };
   self.server = createServer((request, response) => {
-    self.seen.push({ url: request.url ?? '', cookie: request.headers.cookie, socket: request.socket });
+    self.seen.push({
+      url: request.url ?? '', cookie: request.headers.cookie, signature: request.headers['x-soldeck-signature'] as string | undefined,
+      socket: request.socket,
+    });
     answer(request, response, self);
   });
-  await new Promise<void>(resolve => self.server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve, reject) => {
+    self.server.once('error', reject);
+    self.server.listen(port, host, resolve);
+  });
   self.port = (self.server.address() as AddressInfo).port;
   return self;
 }
@@ -44,16 +54,45 @@ const json = (response: ServerResponse, status: number, body: unknown, headers: 
 };
 
 /** This user's Soldeck: the real check in front, and health behind it. */
-const soldeck = () => listen((request, response) => {
+const soldeckHandler = (request: IncomingMessage, response: ServerResponse) => {
   if (refuseBeforeTheServer('request', [request, response])) return;
   json(response, 200, HEALTH);
-});
+};
+const soldeck = (host = '127.0.0.1', port = 0) => listen(soldeckHandler, host, port);
+
+/** One GET over a connection of the caller's own. */
+function plainGet(host: string, port: number, target: string, headers: Record<string, string> = {}): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const outgoing = httpRequest({ host, port, path: target, method: 'GET', headers, agent: false }, answer => {
+      const chunks: Buffer[] = [];
+      answer.on('data', chunk => chunks.push(chunk));
+      answer.on('end', () => resolve({ status: answer.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+    });
+    outgoing.once('error', reject);
+    outgoing.end();
+  });
+}
+
+/** The connection a request arrived on, as the server that received it names it. */
+const connectionAt = (request: IncomingMessage) => accessConnectionName({
+  serverAddress: request.socket.localAddress, serverPort: request.socket.localPort,
+  clientAddress: request.socket.remoteAddress, clientPort: request.socket.remotePort,
+})!;
 
 const listeners: Listener[] = [];
 const started = async (listener: Promise<Listener>) => {
   listeners.push(await listener);
   return listeners.at(-1)!;
 };
+
+/** What a listener must never have been sent: the key, in any header, or a request signed with it. */
+function expectNothingOfTheKey(seen: Seen[], key: string) {
+  for (const one of seen) {
+    expect(one.cookie, one.url).toBeUndefined();
+    expect(one.signature, one.url).toBeUndefined();
+    expect(one.url).not.toContain(key);
+  }
+}
 
 let folder: string;
 let serverKey = '';
@@ -74,30 +113,66 @@ afterEach(async () => {
 });
 
 describe('asking the running web app for its health', () => {
-  test('this user\'s Soldeck proves it holds the key first, and gets the key on that same connection', async () => {
+  test('this user\'s Soldeck proves it holds the key first, and is then asked with a signature on that same connection: the key is never sent', async () => {
     const app = await started(soldeck());
     expect(await fetchHealth(app.port, 3_000, appEnv)).toEqual(HEALTH);
     const key = readOrCreateAccessKey();
     expect(app.seen.map(one => [one.url.replace(/=.*/, '=<challenge>'), one.cookie])).toEqual([
       ['/api/access?proof=<challenge>', undefined],
-      ['/api/health', accessCookieHeader(key)],
+      ['/api/health', undefined],
     ]);
+    expect(app.seen[0].signature).toBeUndefined();
+    expect(app.seen[1].signature).toMatch(/^v1 \d+ 127\.0\.0\.1\/\d+<127\.0\.0\.1\/\d+ [0-9a-f]{64}$/);
+    expect(app.seen[1].signature).not.toContain(key);
+    expect(app.seen[1].signature!.split(' ')[2]).toBe(`127.0.0.1/${app.port}<127.0.0.1/${app.seen[1].socket.remotePort}`);
     expect(app.seen[1].socket).toBe(app.seen[0].socket);
   });
 
-  test('the proof is made with the key, for the port the server listens on, and does not contain the key', () => {
+  test('the proof is made with the key, for one connection, and does not contain the key', () => {
     const challenge = newAccessProofChallenge();
     expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(newAccessProofChallenge()).not.toBe(challenge);
-    const proof = accessProof(serverKey, challenge, 3000);
+    const connection = accessConnectionName({ serverAddress: '127.0.0.1', serverPort: 3000, clientAddress: '127.0.0.1', clientPort: 50_001 })!;
+    expect(connection).toBe('127.0.0.1/3000<127.0.0.1/50001');
+    const proof = accessProof(serverKey, challenge, connection);
     expect(proof).toMatch(/^[0-9a-f]{64}$/);
     expect(proof).not.toContain(serverKey);
-    expect(accessProofMatches(proof, serverKey, challenge, 3000)).toBe(true);
-    expect(accessProofMatches(proof, serverKey, challenge, 3001)).toBe(false);
-    expect(accessProofMatches(proof, serverKey, newAccessProofChallenge(), 3000)).toBe(false);
-    expect(accessProofMatches(proof, `${serverKey.slice(0, -1)}${serverKey.endsWith('A') ? 'B' : 'A'}`, challenge, 3000)).toBe(false);
+    expect(accessProofMatches(proof, serverKey, challenge, connection)).toBe(true);
+    // Another server port, another caller port, another address at either end: another connection.
+    for (const other of [
+      { serverAddress: '127.0.0.1', serverPort: 3001, clientAddress: '127.0.0.1', clientPort: 50_001 },
+      { serverAddress: '127.0.0.1', serverPort: 3000, clientAddress: '127.0.0.1', clientPort: 50_002 },
+      { serverAddress: '::1', serverPort: 3000, clientAddress: '127.0.0.1', clientPort: 50_001 },
+      { serverAddress: '127.0.0.1', serverPort: 3000, clientAddress: '::1', clientPort: 50_001 },
+      { serverAddress: '127.0.0.2', serverPort: 3000, clientAddress: '127.0.0.1', clientPort: 50_001 },
+    ]) {
+      expect(accessProofMatches(proof, serverKey, challenge, accessConnectionName(other)!), JSON.stringify(other)).toBe(false);
+    }
+    expect(accessProofMatches(proof, serverKey, newAccessProofChallenge(), connection)).toBe(false);
+    expect(accessProofMatches(proof, `${serverKey.slice(0, -1)}${serverKey.endsWith('A') ? 'B' : 'A'}`, challenge, connection)).toBe(false);
     for (const wrong of [undefined, null, 1, '', proof.toUpperCase(), `${proof}0`, proof.slice(1), [proof]]) {
-      expect(accessProofMatches(wrong, serverKey, challenge, 3000), String(wrong)).toBe(false);
+      expect(accessProofMatches(wrong, serverKey, challenge, connection), String(wrong)).toBe(false);
+    }
+    // A proof and a request signature are different values for the same words: one cannot stand in for the other.
+    expect(signAccessRequest(serverKey, { method: 'GET', target: challenge, connection }, 0)).not.toContain(proof);
+  });
+
+  test('a connection is named the same at both ends, and only when both ends are known', () => {
+    // An IPv4 connection accepted by an IPv6 socket.
+    expect(accessConnectionName({ serverAddress: '::ffff:127.0.0.1', serverPort: 3000, clientAddress: '::FFFF:127.0.0.1', clientPort: 5 }))
+      .toBe('127.0.0.1/3000<127.0.0.1/5');
+    expect(accessConnectionName({ serverAddress: '::1', serverPort: 3000, clientAddress: '::1', clientPort: 5 })).toBe('::1/3000<::1/5');
+    for (const broken of [
+      { serverAddress: undefined, serverPort: 3000, clientAddress: '127.0.0.1', clientPort: 5 },
+      { serverAddress: '127.0.0.1', serverPort: undefined, clientAddress: '127.0.0.1', clientPort: 5 },
+      { serverAddress: '127.0.0.1', serverPort: 3000, clientAddress: undefined, clientPort: 5 },
+      { serverAddress: '127.0.0.1', serverPort: 3000, clientAddress: '127.0.0.1', clientPort: undefined },
+      { serverAddress: '127.0.0.1', serverPort: 0, clientAddress: '127.0.0.1', clientPort: 5 },
+      { serverAddress: '127.0.0.1', serverPort: 3000, clientAddress: '127.0.0.1', clientPort: 70_000 },
+      { serverAddress: 'a b', serverPort: 3000, clientAddress: '127.0.0.1', clientPort: 5 },
+      { serverAddress: '127.0.0.1/3000<x', serverPort: 3000, clientAddress: '127.0.0.1', clientPort: 5 },
+    ]) {
+      expect(accessConnectionName(broken), JSON.stringify(broken)).toBeNull();
     }
   });
 
@@ -107,9 +182,9 @@ describe('asking the running web app for its health', () => {
       response.end('<h1>hello</h1>');
     }],
     ['answers every request like a healthy Soldeck', (_request: IncomingMessage, response: ServerResponse) => json(response, 200, { ...HEALTH, proof: 'f'.repeat(64) })],
-    ['answers the question with a proof of its own making', (request: IncomingMessage, response: ServerResponse, self: Listener) => {
+    ['answers the question with a proof of its own making', (request: IncomingMessage, response: ServerResponse) => {
       const challenge = new URL(request.url ?? '', 'http://x').searchParams.get('proof') ?? '';
-      json(response, 200, request.url?.startsWith('/api/access') ? { proof: accessProof('A'.repeat(43), challenge, self.port) } : HEALTH);
+      json(response, 200, request.url?.startsWith('/api/access') ? { proof: accessProof('A'.repeat(43), challenge, connectionAt(request)) } : HEALTH);
     }],
     ['says 401 like a Soldeck that is not linked', (_request: IncomingMessage, response: ServerResponse) => json(response, 401, { error: 'not linked', code: 'access_link_required' })],
     ['redirects to another place', (_request: IncomingMessage, response: ServerResponse) => {
@@ -117,7 +192,7 @@ describe('asking the running web app for its health', () => {
       response.end();
     }],
   ] as [string, (request: IncomingMessage, response: ServerResponse, self: Listener) => void][])(
-    'a program on the port that %s is never sent the key', async (_name, answer) => {
+    'a program on the port that %s is sent nothing of the key', async (_name, answer) => {
       const other = await started(listen(answer));
       expect(await fetchHealth(other.port, 3_000, appEnv)).toBeNull();
       const result = await checkWebPort({ ...appEnv, SOLDECK_WEB_PORT: String(other.port) });
@@ -125,42 +200,131 @@ describe('asking the running web app for its health', () => {
       expect(result.result.status).toBe('fail');
       await probeHttp(other.port);
       expect(other.seen.length).toBeGreaterThanOrEqual(3);
-      for (const one of other.seen) expect(one.cookie, one.url).toBeUndefined();
+      expectNothingOfTheKey(other.seen, readOrCreateAccessKey());
     },
   );
 
-  test('a program that passes the question on to the real Soldeck on another port is not sent the key either', async () => {
+  test('a program that passes the question on to the real Soldeck on another port gets nothing', async () => {
     const app = await started(soldeck());
     const relay = await started(listen((request, response) => {
-      void fetch(`http://127.0.0.1:${app.port}${request.url}`).then(async answer => {
-        response.writeHead(answer.status, { 'Content-Type': 'application/json' });
-        response.end(await answer.text());
-      });
+      void plainGet('127.0.0.1', app.port, request.url ?? '/').then(answer => json(response, answer.status, JSON.parse(answer.body)));
     }));
     expect(await fetchHealth(relay.port, 3_000, appEnv)).toBeNull();
-    // The real Soldeck did answer the question, for its own port.
+    // The real Soldeck did answer the question, for the relay's own connection to it.
     expect(app.seen.map(one => one.url.replace(/=.*/, '='))).toEqual(['/api/access?proof=']);
     expect(relay.seen).toHaveLength(1);
-    for (const one of [...relay.seen, ...app.seen]) expect(one.cookie).toBeUndefined();
+    expectNothingOfTheKey([...relay.seen, ...app.seen], readOrCreateAccessKey());
   });
 
-  test('the key is not sent on another connection than the one the proof arrived on', async () => {
+  test('a program on 127.0.0.1 that passes the question on to a Soldeck on the same port of [::1] gets nothing', async () => {
+    let app: Listener | null = null;
+    let relay: Listener | null = null;
+    // The same port number on both loopback addresses.
+    for (let attempt = 0; attempt < 20 && !relay; attempt++) {
+      let candidate: Listener;
+      try {
+        candidate = await soldeck('::1');
+      } catch {
+        // No IPv6 loopback on this computer: the case cannot arise here.
+        return;
+      }
+      listeners.push(candidate);
+      const inFront = candidate;
+      try {
+        relay = await started(listen((request, response) => {
+          void plainGet('::1', inFront.port, request.url ?? '/', request.headers.cookie ? { Cookie: request.headers.cookie } : {})
+            .then(answer => json(response, answer.status, JSON.parse(answer.body)));
+        }, '127.0.0.1', candidate.port));
+        app = candidate;
+      } catch {
+        relay = null;
+      }
+    }
+    expect(relay, 'no port free on both loopback addresses').not.toBeNull();
+    expect(relay!.port).toBe(app!.port);
+
+    expect(await fetchHealth(relay!.port, 3_000, appEnv)).toBeNull();
+    // The relay was asked the question and nothing after it.
+    expect(relay!.seen.map(one => one.url.replace(/=.*/, '='))).toEqual(['/api/access?proof=']);
+    expectNothingOfTheKey([...relay!.seen, ...app!.seen], readOrCreateAccessKey());
+    // The port number is the same, so only the connection tells the two apart.
+    expect(await fetchHealth(app!.port, 3_000, appEnv)).toBeNull();
+  });
+
+  test('a program that takes the question, lets go of the port and waits for Soldeck to start there gets nothing', async () => {
+    let port = 0;
+    let soldeckStarted = false;
+    const waiting = await started(listen((request, response, self) => {
+      if (!request.url?.startsWith('/api/access?proof=')) {
+        json(response, 200, HEALTH);
+        return;
+      }
+      // Stop listening; the accepted connection stays open. Then the owner's Soldeck starts on the port.
+      self.server.close();
+      setTimeout(() => {
+        void started(soldeck('127.0.0.1', port)).then(() => {
+          soldeckStarted = true;
+          return plainGet('127.0.0.1', port, request.url ?? '/');
+        }).then(answer => json(response, answer.status, JSON.parse(answer.body)));
+      }, 200);
+    }));
+    port = waiting.port;
+
+    expect(await fetchHealth(port, 3_000, appEnv)).toBeNull();
+    expect(soldeckStarted).toBe(true);
+    expect(waiting.seen.map(one => one.url.replace(/=.*/, '='))).toEqual(['/api/access?proof=']);
+    expectNothingOfTheKey(waiting.seen, readOrCreateAccessKey());
+  });
+
+  test('nothing is sent on another connection than the one the proof arrived on', async () => {
     const key = readOrCreateAccessKey();
     // Proves itself correctly, then closes the connection: the next request would need a new one.
-    const closing = await started(listen((request, response, self) => {
+    const closing = await started(listen((request, response) => {
       const challenge = new URL(request.url ?? '', 'http://x').searchParams.get('proof') ?? '';
-      if (request.url?.startsWith('/api/access')) json(response, 200, { proof: accessProof(key, challenge, self.port) }, { Connection: 'close' });
+      if (request.url?.startsWith('/api/access')) json(response, 200, { proof: accessProof(key, challenge, connectionAt(request)) }, { Connection: 'close' });
       else json(response, 200, HEALTH);
     }));
     expect(await fetchHealth(closing.port, 3_000, appEnv)).toBeNull();
     expect(closing.seen.length).toBeGreaterThanOrEqual(1);
-    for (const one of closing.seen) {
-      expect(one.url).toMatch(/^\/api\/access\?proof=/);
-      expect(one.cookie).toBeUndefined();
-    }
+    for (const one of closing.seen) expect(one.url).toMatch(/^\/api\/access\?proof=/);
+    expectNothingOfTheKey(closing.seen, key);
   });
 
-  test('a Soldeck that another user runs (another key) does not count as "already running here", and is not sent this key', async () => {
+  test('what the tool does send is of no use to whoever sees it: a signed request is refused on any other connection', async () => {
+    const app = await started(soldeck());
+    const second = await started(soldeck());
+    expect(await fetchHealth(app.port, 3_000, appEnv)).toEqual(HEALTH);
+    const signature = app.seen[1].signature!;
+    const replay = (port: number, target: string) => plainGet('127.0.0.1', port, target, { 'X-Soldeck-Signature': signature });
+    // The same request, sent again by somebody else: over a connection of their own.
+    const again = await replay(app.port, '/api/health');
+    expect(again.status).toBe(401);
+    expect(JSON.parse(again.body)).toMatchObject({ code: 'access_link_required' });
+    // To another Soldeck of this user, and for another address.
+    expect((await replay(second.port, '/api/health')).status).toBe(401);
+    expect((await replay(app.port, '/api/projects')).status).toBe(401);
+    // A signature for the very connection it is sent on passes: that is what the tool does.
+    const own = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const outgoing = httpRequest({ host: '127.0.0.1', port: app.port, path: '/api/health', method: 'GET', agent: false });
+      outgoing.once('error', reject);
+      outgoing.once('response', answer => {
+        const chunks: Buffer[] = [];
+        answer.on('data', chunk => chunks.push(chunk));
+        answer.on('end', () => resolve({ status: answer.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+      });
+      outgoing.once('socket', socket => socket.once('connect', () => {
+        const connection = accessConnectionName({
+          serverAddress: socket.remoteAddress, serverPort: socket.remotePort, clientAddress: socket.localAddress, clientPort: socket.localPort,
+        })!;
+        outgoing.setHeader('X-Soldeck-Signature', signAccessRequest(readOrCreateAccessKey(), { method: 'GET', target: '/api/health', connection }));
+        outgoing.end();
+      }));
+    });
+    expect(own.status).toBe(200);
+    expect(JSON.parse(own.body)).toEqual(HEALTH);
+  });
+
+  test('a Soldeck that another user runs (another key) does not count as "already running here", and is sent nothing of this key', async () => {
     const app = await started(soldeck());
     const other = { SOLDECK_ACCESS_DIR: folder };
     expect(await fetchHealth(app.port, 3_000, other)).toBeNull();
@@ -168,20 +332,73 @@ describe('asking the running web app for its health', () => {
     const result = await checkWebPort({ ...other, SOLDECK_WEB_PORT: String(app.port) });
     expect(result.running).toBeNull();
     expect(result.result.fix?.join(' ')).toContain('another access key');
-    for (const one of app.seen) expect(one.cookie, one.url).toBeUndefined();
+    expectNothingOfTheKey(app.seen, serverKey);
   });
 
-  test('no function of the tooling hands out the key as a request header', () => {
+  test('a Soldeck left running from before an update is not recognised, and the check says to restart it', async () => {
+    // What a Soldeck of the version before answered: a proof that names the port only, and 401 for anything without the key.
+    const before = await started(listen((request, response) => {
+      const challenge = new URL(request.url ?? '', 'http://x').searchParams.get('proof');
+      if (challenge) json(response, 200, { proof: createHmac('sha256', readOrCreateAccessKey()).update(`soldeck-access-proof:v1:${before.port}:${challenge}`).digest('hex') });
+      else json(response, 401, { error: 'not linked', code: 'access_link_required' });
+    }));
+    expect(await fetchHealth(before.port, 3_000, appEnv)).toBeNull();
+    const { result, running } = await checkWebPort({ ...appEnv, SOLDECK_WEB_PORT: String(before.port) });
+    expect(running).toBeNull();
+    expect(result.status).toBe('fail');
+    expect(result.detail).toContain('HTTP 401');
+    // The most likely cause first, with what to do about it; the other cause still named.
+    const fix = result.fix ?? [];
+    const update = fix.findIndex(line => line.includes('started before an update: stop it and start it again'));
+    const otherKey = fix.findIndex(line => line.includes('another access key'));
+    expect(update).toBeGreaterThan(-1);
+    expect(otherKey).toBeGreaterThan(update);
+    expectNothingOfTheKey(before.seen, readOrCreateAccessKey());
+    // A program that answers something else than 401 is told nothing about updates.
+    const page = await started(listen((_request, response) => json(response, 404, {})));
+    const other = await checkWebPort({ ...appEnv, SOLDECK_WEB_PORT: String(page.port) });
+    expect(other.result.fix?.join(' ')).not.toContain('update');
+  });
+
+  test('no function of the tooling sends the key anywhere', () => {
     expect(Object.keys(checks).filter(name => /cookie/i.test(name))).toEqual([]);
     const source = readFileSync('scripts/soldeck/checks.ts', 'utf8');
-    // The one place the key leaves the tooling: after the proof, on the proof's connection.
-    expect(source.match(/accessCookieHeader\(/g)).toHaveLength(1);
-    expect(source).toContain("{ cookie: accessCookieHeader(key), onlyOn: proof.socket }");
+    // The tools sign; they have no way to make the header that carries the key.
+    expect(source).not.toMatch(/accessCookieHeader|accessSetCookie|[Cc]ookie/);
+    expect(source).toContain('sign: connection => signAccessRequest(key, { method: \'GET\', target: healthPath, connection })');
+    // The key goes into two functions and nowhere else: the comparison of the proof, and the signature.
+    const uses = source.split('\n').map(line => line.trim()).filter(line => /\bkey\b/.test(line) && !/^(\/\/|\*|\/\*)/.test(line) && !/'[^']*\bkey\b[^']*'|`[^`]*\bkey\b[^`]*`/.test(line));
+    expect(uses).toEqual([
+      'let key: string;',
+      'key = readOrCreateAccessKey(accessDirectory(env));',
+      'if (!accessProofMatches(answer, key, challenge, proof.connection)) return null;',
+      "sign: connection => signAccessRequest(key, { method: 'GET', target: healthPath, connection }),",
+    ]);
+    // A signed request leaves on the connection the proof came on, or not at all.
+    expect(source).toContain('const connection = socket === signedOn.socket ? connectionNameOf(socket) : null;');
     // Asked by number: under the name `localhost` another program may answer (on [::1]).
-    expect(source).toContain("host: '127.0.0.1', port, path, method: 'GET', agent,");
+    expect(source).toContain("httpRequest({ host: '127.0.0.1', port, path, method: 'GET', agent, headers: { Accept: 'application/json' } })");
     expect(source).not.toMatch(/localhost:|host: 'localhost'/);
-    for (const file of ['scripts/soldeck/start.ts', 'scripts/soldeck/doctor.ts', 'scripts/soldeck/setup.ts']) {
+    for (const file of ['scripts/soldeck/start.ts', 'scripts/soldeck/doctor.ts', 'scripts/soldeck/setup.ts', 'scripts/soldeck/start-open.ts']) {
       expect(readFileSync(file, 'utf8'), file).not.toMatch(/accessCookieHeader|readOrCreateAccessKey|[Cc]ookie:/);
+    }
+  });
+
+  test('an answer of any length is given up on in time', async () => {
+    for (const kind of ['huge', 'endless'] as const) {
+      const other = await started(listen((_request, response) => {
+        response.writeHead(200, { 'Content-Type': 'application/json' });
+        if (kind === 'huge') {
+          response.end(Buffer.alloc(3 * 1024 * 1024, 0x20));
+        } else {
+          const timer = setInterval(() => response.write(' '), 20);
+          response.on('close', () => clearInterval(timer));
+        }
+      }));
+      const before = Date.now();
+      expect(await fetchHealth(other.port, 600, appEnv), kind).toBeNull();
+      expect(Date.now() - before, kind).toBeLessThan(3_000);
+      expectNothingOfTheKey(other.seen, readOrCreateAccessKey());
     }
   });
 
@@ -204,12 +421,15 @@ describe('asking the running web app for its health', () => {
     expect(app.seen).toEqual([]);
   });
 
-  test('the link `pnpm start` prints is for its port and works once', () => {
+  test('the link `pnpm start` prints is for its port and works once; it can say where the browser goes next', () => {
     const link = newAccessLink(3456, { SOLDECK_ACCESS_DIR: folder });
     const ticket = /^http:\/\/127\.0\.0\.1:3456\/api\/access\?link=([A-Za-z0-9_-]{43})$/.exec(link)?.[1];
     expect(ticket, link).toBeTruthy();
     expect(useAccessLinkTicket(ticket!, folder)).toBe(true);
     expect(useAccessLinkTicket(ticket!, folder)).toBe(false);
+    expect(newAccessLink(3456, { SOLDECK_ACCESS_DIR: folder }, '/projects/p1?tab=map'))
+      .toMatch(/^http:\/\/127\.0\.0\.1:3456\/api\/access\?link=[A-Za-z0-9_-]{43}&next=%2Fprojects%2Fp1%3Ftab%3Dmap$/);
+    expect(newAccessLink(3456, { SOLDECK_ACCESS_DIR: folder }, 'https://evil.example/')).toMatch(/\?link=[A-Za-z0-9_-]{43}$/);
   });
 });
 
@@ -249,7 +469,8 @@ describe('pnpm access-link', () => {
     forgetCachedAccessKey();
     const after = readOrCreateAccessKey(folder);
     expect(after).not.toBe(serverKey);
-    expect(cookieCarriesKey(accessCookieHeader(serverKey), after)).toBe(false);
+    expect(cookieCarriesKey(`soldeck_access=${serverKey}`, after)).toBe(false);
+    expect(cookieCarriesKey(`soldeck_access=${after}`, after)).toBe(true);
     expect(stdout).not.toContain(after);
   }, 60_000);
 

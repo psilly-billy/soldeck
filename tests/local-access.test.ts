@@ -3,16 +3,16 @@
  * passes, the answers a refused request gets, and the address that links a browser.
  */
 import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from 'vitest';
-import { GET as accessRoute } from '../apps/web/src/app/api/access/route';
+import { answerAccessGet } from '../apps/web/src/access-address';
 import {
   ACCESS_KEY_UNAVAILABLE_MESSAGE, ACCESS_LINK_REQUIRED_CODE, assertLocalOnlyConfiguration, AuthConfigurationError, BROWSER_RETURN_PATHS,
-  checkThisComputerAndUser, forgetPrintedAccessLink, forgetReportedKeyProblem, isAccessLinkPath, isDocumentNavigation, isLocalHost,
-  localRefusalResponse, notLinkedPage, ownOrigin, rememberServerAddress, startedByAnotherPage,
+  checkThisComputerAndUser, CONTINUE_SCRIPT, forgetPrintedAccessLink, forgetReportedKeyProblem, isAccessLinkPath, isDocumentNavigation, isLocalHost,
+  localRefusalResponse, notLinkedPage, ownOrigin, rememberServerAddress, requestCarriesAccessKey, signedRequestConnection, startedByAnotherPage,
 } from '../apps/web/src/local-access';
 import { ACCESS_LINK_REQUIRED_CODE as CLIENT_CODE } from '../apps/web/src/lib/change-queue';
 import { hasSecurityHeaders } from '../apps/web/src/security-headers';
 import {
-  ACCESS_LINK_TTL_MS, createAccessLinkTicket, forgetCachedAccessKey, readOrCreateAccessKey, useAccessLinkTicket,
+  forgetCachedAccessKey, readOrCreateAccessKey, signAccessRequest, useAccessLinkTicket,
 } from '../packages/core/src/local-access-key';
 import { accessCookie } from './access-cookie';
 
@@ -68,13 +68,17 @@ describe('the two checks', () => {
     expect(refusal).toMatchObject({ reason: 'configuration', status: 503 });
   });
 
-  test('exactly one address needs no key', () => {
-    expect(checkThisComputerAndUser(request('/api/access?link=anything'))).toBeNull();
+  test('no address is exempt from the key by its own name: only the caller that answers the access address says so', () => {
     expect(isAccessLinkPath('/api/access')).toBe(true);
-    for (const path of ['/api/access/', '/api/access/x', '/api/accessx', '/api/Access', '/access', '/api/health', '/api/access%2f..']) {
-      expect(isAccessLinkPath(path), path).toBe(false);
+    for (const path of ['/api/access', '/api/access?link=anything', '/api/access/', '/api/access/x', '/api/accessx', '/api/Access', '/access', '/api/health', '/api/access%2f..']) {
       expect(checkThisComputerAndUser(request(path)), path).toMatchObject({ status: 401 });
+      expect(checkThisComputerAndUser(request(path), process.env, {}), path).toMatchObject({ status: 401 });
+      expect(checkThisComputerAndUser(request(path), process.env, { needsNoKey: false }), path).toMatchObject({ status: 401 });
     }
+    // The check in front of the server passes this for the literal access address, and for nothing else.
+    expect(checkThisComputerAndUser(request('/api/access?link=anything'), process.env, { needsNoKey: true })).toBeNull();
+    // Anything but `true` is not a yes.
+    expect(checkThisComputerAndUser(request('/api/access'), process.env, { needsNoKey: '/api/access' as unknown as boolean })).toMatchObject({ status: 401 });
   });
 
   test('when the key cannot be read, every request is refused (503), the linked browser too', () => {
@@ -94,35 +98,42 @@ describe('the two checks', () => {
 describe('what a refused request gets', () => {
   const refusal = { reason: 'access_link_required', status: 401, message: 'not linked' } as const;
 
-  test('a page view gets a page that stands alone: no script, nothing from the app, its own strict policy', async () => {
+  test('a page view gets a page that stands alone: nothing from the app or from anywhere else, its own strict policy', async () => {
     const response = localRefusalResponse(request('/projects/abc?tab=resources', NAVIGATION), refusal);
     expect(response.status).toBe(401);
     expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
     expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+    expect(response.headers.get('referrer-policy')).toBe('same-origin');
     const policy = response.headers.get('content-security-policy')!;
-    expect(policy).toContain("default-src 'none'");
-    expect(policy).toContain("frame-ancestors 'none'");
-    expect(policy).toContain("form-action 'none'");
-    expect(policy).not.toContain('script-src');
+    const nonce = /style-src 'nonce-([^']+)'/.exec(policy)![1];
+    expect(policy).toBe(`default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`);
     const html = await response.text();
-    expect(html).not.toMatch(/<script|<link|<img|_next|src=/i);
-    expect(html).toContain('This browser is not linked to Soldeck');
-    expect(html).toContain('pnpm access-link');
+    // Nothing is loaded: no file of the app, no image, no stylesheet, no script from an address.
+    expect(html).not.toMatch(/<link|<img|_next|src=|url\(|@import/i);
+    // The one script is the theme choice, with the nonce of this answer; it reads no address and sends nothing.
+    const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)];
+    expect(scripts).toHaveLength(1);
+    expect(scripts[0][0]).toContain(`<script nonce="${nonce}">`);
+    expect(scripts[0][1]).toBe("try{var t=localStorage.getItem('soldeck-theme');if(t==='dark'||t==='light')document.documentElement.className=t;}catch(e){}");
+    expect(html).toContain('<title>Link this browser to Soldeck</title>');
+    expect(html).toContain('Soldeck acts as your Google account, so it answers only a browser you have linked. This browser is not linked yet.');
+    expect(html).toContain('<code>pnpm access-link</code>');
     expect(html).toContain('terminal');
-    expect(html).toContain('other users and programs on this computer cannot use Soldeck as you');
-    // The plain link goes to the same address, on this server.
-    expect(html).toContain('<a class="continue" href="/projects/abc?tab=resources">Continue</a>');
+    // Where the browser was going is carried along, on this server.
+    expect(html).toContain('<input type="hidden" name="next" value="/projects/abc?tab=resources">');
+    // Every form goes to the access address and nowhere else.
+    expect([...html.matchAll(/<form [^>]*>/g)].map(match => match[0])).toEqual(['<form method="post" action="/api/access">']);
   });
 
-  test('the Continue link never leaves this server', async () => {
-    for (const target of ['//evil.example/x', 'https://evil.example/', 'javascript:alert(1)', '']) {
-      const html = await notLinkedPage(target).text();
-      expect(html, target).toContain('href="/"');
+  test('where the page leads never leaves this server', async () => {
+    for (const target of ['//evil.example/x', 'https://evil.example/', 'javascript:alert(1)', '', '/\\evil.example', '/api/access?link=x']) {
+      const html = await notLinkedPage({ next: target }).text();
+      expect(html, target).toContain('name="next" value="/"');
       expect(html, target).not.toContain('evil.example');
     }
-    const escaped = await notLinkedPage('/x?a="><script>alert(1)</script>').text();
+    const escaped = await notLinkedPage({ next: '/x?a="><script>alert(1)</script>' }).text();
     expect(escaped).not.toContain('<script>');
+    expect(escaped).toContain('name="next" value="/x?a=%22%3E%3Cscript%3Ealert(1)%3C/script%3E"');
   });
 
   test('anything that is not a page view gets the JSON error with its code', async () => {
@@ -172,6 +183,7 @@ describe('coming back from GitHub', () => {
     for (const path of BROWSER_RETURN_PATHS) {
       const response = localRefusalResponse(request(`${path}?code=abc&state=xyz`, NAVIGATION), refusal);
       expect(response.status).toBe(401);
+      // The address holds what GitHub sent: it is told to nobody.
       expect(response.headers.get('referrer-policy')).toBe('no-referrer');
       const policy = response.headers.get('content-security-policy')!;
       const nonce = /script-src 'nonce-([^']+)'/.exec(policy)?.[1];
@@ -179,8 +191,10 @@ describe('coming back from GitHub', () => {
       expect(policy).toContain("default-src 'none'");
       expect(policy).toContain("frame-ancestors 'none'");
       const html = await response.text();
-      // One script, with the nonce, and a visible link to the same address with the marker.
-      expect(html.match(/<script/g)).toHaveLength(1);
+      // The script that loads the address again (next to the theme choice every such page has), with the
+      // nonce, and a visible link to the same address with the marker.
+      expect(html.match(/<script/g)).toHaveLength(2);
+      expect(html.split(`<script nonce="${nonce}">`)).toHaveLength(3);
       expect(html).toContain(`<script nonce="${nonce}">location.replace(`);
       expect(html).toContain(`href="${path}?code=abc&amp;state=xyz&amp;soldeck_return=1">Continue</a>`);
     }
@@ -190,15 +204,16 @@ describe('coming back from GitHub', () => {
   test('the marker stops a loop: the second time it is the "not linked" page', async () => {
     const response = localRefusalResponse(request('/api/github/app/setup?code=abc&soldeck_return=1', NAVIGATION), refusal);
     const html = await response.text();
-    expect(html).toContain('This browser is not linked to Soldeck');
-    expect(html).not.toContain('<script');
+    expect(html).toContain('Link this browser to Soldeck');
+    expect(html).not.toContain('location.replace');
+    expect(html.match(/<script/g)).toHaveLength(1);
   });
 
   test('no other address does it, and neither does a request that is not a page view', async () => {
     for (const path of ['/api/github/app/start', '/api/github/app/setup/x', '/api/github/app', '/api/cloud-targets', '/']) {
       const html = await localRefusalResponse(request(path, NAVIGATION), refusal).text();
-      expect(html, path).not.toContain('<script');
-      expect(html, path).toContain('This browser is not linked to Soldeck');
+      expect(html, path).not.toContain('location.replace');
+      expect(html, path).toContain('Link this browser to Soldeck');
     }
     const fetched = localRefusalResponse(request('/api/github/app/setup'), refusal);
     expect(await fetched.json()).toMatchObject({ code: ACCESS_LINK_REQUIRED_CODE });
@@ -227,80 +242,6 @@ describe('the link the server prints', () => {
     localRefusalResponse(request('/', NAVIGATION), refusal);
     expect(printedLinks()).toHaveLength(2);
     expect(printedLinks()[1]).not.toContain(ticket);
-  });
-});
-
-describe('GET /api/access: linking a browser', () => {
-  const open = (ticket: string, headers: Record<string, string> = {}) => accessRoute(request(`/api/access?link=${ticket}`, { ...NAVIGATION, ...headers }));
-
-  test('a good ticket sets the cookie and sends the browser to the start page', async () => {
-    const { ticket } = createAccessLinkTicket();
-    const response = await open(ticket);
-    expect(response.status).toBe(303);
-    expect(response.headers.get('location')).toBe('/');
-    expect(response.headers.get('referrer-policy')).toBe('no-referrer');
-    expect(response.headers.get('cache-control')).toBe('no-store');
-    expect(hasSecurityHeaders(response.headers)).toBe(true);
-    const cookie = response.headers.get('set-cookie')!;
-    expect(cookie).toBe(`soldeck_access=${readOrCreateAccessKey()}; Path=/; HttpOnly; SameSite=Strict; Max-Age=34560000`);
-    // The cookie it set is the one every other address asks for.
-    expect(checkThisComputerAndUser(request('/', { cookie: cookie.split(';')[0] }))).toBeNull();
-    // Logged without the ticket.
-    const lines = log.mock.calls.map(call => String(call[0]));
-    expect(lines).toContain('A browser was linked to Soldeck.');
-    expect(lines.join('\n')).not.toContain(ticket);
-  });
-
-  test('a ticket works once: the second browser gets the "not linked" page and no cookie', async () => {
-    const { ticket } = createAccessLinkTicket();
-    expect((await open(ticket)).status).toBe(303);
-    const again = await open(ticket);
-    expect(again.status).toBe(401);
-    expect(again.headers.get('set-cookie')).toBeNull();
-    expect(await again.text()).toContain('This link was already used, or it is older than 10 minutes.');
-    expect(hasSecurityHeaders(again.headers)).toBe(true);
-  });
-
-  test('two requests at the same moment: one wins', async () => {
-    const { ticket } = createAccessLinkTicket();
-    const statuses = (await Promise.all([open(ticket), open(ticket), open(ticket)])).map(response => response.status).sort();
-    expect(statuses).toEqual([303, 401, 401]);
-  });
-
-  test('a ticket that ran out, a wrong one and none at all get the page and no cookie', async () => {
-    const old = createAccessLinkTicket(undefined, Date.now() - ACCESS_LINK_TTL_MS - 1);
-    for (const ticket of [old.ticket, 'A'.repeat(43), 'wrong', '']) {
-      const response = await open(ticket);
-      expect(response.status, ticket).toBe(401);
-      expect(response.headers.get('set-cookie'), ticket).toBeNull();
-    }
-    const none = await accessRoute(request('/api/access', NAVIGATION));
-    expect(none.status).toBe(401);
-  });
-
-  test('a browser that is linked already is sent to the start page, without a new cookie', async () => {
-    const response = await open('wrong', { cookie: accessCookie() });
-    expect(response.status).toBe(303);
-    expect(response.headers.get('location')).toBe('/');
-    expect(response.headers.get('set-cookie')).toBeNull();
-  });
-
-  test('it answers this computer only', async () => {
-    const { ticket } = createAccessLinkTicket();
-    const response = await open(ticket, { host: 'evil.example' });
-    expect(response.status).toBe(403);
-    expect(response.headers.get('set-cookie')).toBeNull();
-    // The ticket was not used up by the refused request.
-    expect((await open(ticket)).status).toBe(303);
-  });
-
-  test('when the key cannot be read it refuses (503) and sets nothing', async () => {
-    const { ticket } = createAccessLinkTicket();
-    vi.stubEnv('SOLDECK_ACCESS_DIR', `${import.meta.filename}/no-such-folder`);
-    forgetCachedAccessKey();
-    const response = await open(ticket);
-    expect(response.status).toBe(503);
-    expect(response.headers.get('set-cookie')).toBeNull();
   });
 });
 
@@ -365,7 +306,7 @@ describe('a request another page started', () => {
     expect(startedByAnotherPage(plain({ host: '127.0.0.1', origin: 'http://127.0.0.1:3000' }))).toBe(true);
   });
 
-  test('with the key it is still refused: 403 for a request, the "not linked" page for a page view', async () => {
+  test('with the key it is still refused: 403 for a request, a page with one link to follow for a page view', async () => {
     for (const from of [{ 'sec-fetch-site': 'same-site' }, { 'sec-fetch-site': 'cross-site' }, { origin: 'http://127.0.0.1:8080' }] as Record<string, string>[]) {
       for (const method of ['GET', 'POST', 'DELETE']) {
         for (const path of ['/api/health', '/__nextjs_attach-nodejs-inspector', '/_next/static/chunk.js', '/']) {
@@ -382,29 +323,102 @@ describe('a request another page started', () => {
       expect(refusal).toMatchObject({ reason: 'access_link_required', status: 401 });
       const page = localRefusalResponse(view, refusal!);
       expect(page.status).toBe(401);
-      expect(await page.text()).toContain('href="/settings?x=1"');
+      const html = await page.text();
+      expect(html).toContain('<h1>Continue to Soldeck</h1>');
+      expect(html).toContain('<a class="button" href="/settings?x=1">Continue</a>');
+      // It says where the link leads, so the choice is an informed one.
+      expect(html).toContain('<p>It leads to <code>/settings?x=1</code>.</p>');
+      // Its own address is told to nobody: it may hold a link that is not used yet.
+      expect(page.headers.get('referrer-policy')).toBe('no-referrer');
+      // Nothing follows the link for the user, and the page asks for nothing. Its one script besides the
+      // theme waits for the link to be chosen, and then puts the next page in this page's place in the
+      // browser history, so an address that holds a link is not kept there.
+      const scripts = [...html.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/g)].map(match => match[1]);
+      expect(scripts).toHaveLength(2);
+      expect(scripts[1]).toBe(CONTINUE_SCRIPT);
+      expect(CONTINUE_SCRIPT).toMatch(/^document\.querySelector\('a\.button'\)\.addEventListener\('click',function\(event\)\{event\.preventDefault\(\);location\.replace\(this\.href\);\}\);$/);
+      expect(html.split('<script')).toHaveLength(3);
+      expect(html.split('class="button"')).toHaveLength(2);
+      expect(html).not.toContain('<form');
+      expect(html).not.toContain('http-equiv');
+      // A one-time link that came this way is not used: it is the link to follow, and only a well-formed one is repeated.
+      const ticket = 'T'.repeat(43);
+      const link = request(`/api/access?link=${ticket}&next=%2Fprojects%2Fp1`, { ...NAVIGATION, ...from });
+      const linkAnswer = localRefusalResponse(link, checkThisComputerAndUser(link, process.env, { needsNoKey: true })!);
+      expect(linkAnswer.headers.get('referrer-policy')).toBe('no-referrer');
+      const linkPage = await linkAnswer.text();
+      expect(linkPage).toContain(`<a class="button" href="/api/access?link=${ticket}&amp;next=%2Fprojects%2Fp1">Continue</a>`);
+      // What the link does is said in words. The ticket is in the link to follow and nowhere a person reads.
+      expect(linkPage).toContain('<p>It links this browser to Soldeck, and then opens <code>/projects/p1</code>.</p>');
+      expect(linkPage.split(ticket)).toHaveLength(2);
+      expect(linkPage).not.toContain('<form');
+      for (const odd of ['/api/access?link=%22%3E%3Cscript%3E', '/api/access?link=short', `/api/access?link=${ticket}&next=https%3A%2F%2Fevil.example%2F`, '/api/access?next=//evil.example']) {
+        const sent = request(odd, { ...NAVIGATION, ...from });
+        const text = await localRefusalResponse(sent, checkThisComputerAndUser(sent, process.env, { needsNoKey: true })!).text();
+        expect(text, odd).toContain(odd.includes(ticket) ? `<a class="button" href="/api/access?link=${ticket}">Continue</a>` : '<a class="button" href="/">Continue</a>');
+        expect(text, odd).not.toContain('evil.example');
+        expect(text.split('<script'), odd).toHaveLength(3);
+        expect(text, odd).toContain(`>${CONTINUE_SCRIPT}</script>`);
+      }
     }
-    // Such a page view needs no new link: "Continue" loads the page from Soldeck's own page.
+    // Such a page view needs no new link in the terminal: the link on the page starts from Soldeck's own page.
     expect(printedLinks()).toEqual([]);
   });
 
-  test('the request that links a browser may come from anywhere: its ticket is what counts', () => {
-    expect(checkThisComputerAndUser(request('/api/access?link=x', { ...NAVIGATION, 'sec-fetch-site': 'cross-site' }))).toBeNull();
+  test('the address that needs no key is no exception: another page cannot use it either', () => {
+    for (const from of [{ 'sec-fetch-site': 'cross-site' }, { 'sec-fetch-site': 'same-site' }, { origin: 'https://attacker.example' }] as Record<string, string>[]) {
+      for (const [method, path] of [['GET', '/api/access?link=x'], ['GET', '/api/access?proof=x'], ['POST', '/api/access']]) {
+        expect(checkThisComputerAndUser(request(path, from, method), process.env, { needsNoKey: true }), `${method} ${path} ${JSON.stringify(from)}`)
+          .toMatchObject({ reason: 'cross_site', status: 403 });
+      }
+      // A page view of it gets the page, like a page view of any other address.
+      expect(checkThisComputerAndUser(request('/api/access?link=x', { ...NAVIGATION, ...from }), process.env, { needsNoKey: true }))
+        .toMatchObject({ reason: 'access_link_required', status: 401 });
+    }
   });
 });
 
-describe('the address that needs no key', () => {
-  test('only as a GET or HEAD request', () => {
-    for (const method of ['GET', 'HEAD']) expect(checkThisComputerAndUser(request('/api/access?link=x', {}, method)), method).toBeNull();
-    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
-      expect(checkThisComputerAndUser(request('/api/access?link=x', {}, method)), method).toMatchObject({ reason: 'access_link_required', status: 401 });
-      expect(checkThisComputerAndUser(request('/api/access', { cookie: accessCookie() }, method)), method).toBeNull();
-    }
+describe('a request a command-line tool signed instead of sending the key', () => {
+  const connection = '127.0.0.1/3000<127.0.0.1/50123';
+  const signed = (path: string, method = 'GET', now = Date.now(), target = path) => request(path, {
+    'x-soldeck-signature': signAccessRequest(readOrCreateAccessKey(), { method, target, connection }, now),
+  }, method);
+
+  test('passes for exactly the request that was signed, and names its connection', () => {
+    expect(checkThisComputerAndUser(signed('/api/health'))).toBeNull();
+    expect(signedRequestConnection(signed('/api/health'))).toBe(connection);
+    expect(requestCarriesAccessKey(signed('/api/health?x=1'))).toBe(true);
   });
 
-  test('a caller that says the request is not that address gets no exemption', () => {
-    expect(checkThisComputerAndUser(request('/api/access?link=x'), process.env, '')).toMatchObject({ status: 401 });
-    expect(checkThisComputerAndUser(request('/anything'), process.env, '/api/access')).toBeNull();
+  test('is refused for another address, another method, an old or a future time, another key, or a damaged header', () => {
+    const key = readOrCreateAccessKey();
+    const cases: [string, Request][] = [
+      ['another address', signed('/api/projects', 'GET', Date.now(), '/api/health')],
+      ['a query added', signed('/api/health?x=1', 'GET', Date.now(), '/api/health')],
+      ['another method', request('/api/health', { 'x-soldeck-signature': signAccessRequest(key, { method: 'GET', target: '/api/health', connection }) }, 'DELETE')],
+      ['a method that carries a body', signed('/api/health', 'POST')],
+      ['31 seconds old', signed('/api/health', 'GET', Date.now() - 31_000)],
+      ['31 seconds ahead', signed('/api/health', 'GET', Date.now() + 31_000)],
+      ['another key', request('/api/health', { 'x-soldeck-signature': signAccessRequest('A'.repeat(43), { method: 'GET', target: '/api/health', connection }) })],
+      ['no signature', request('/api/health', { 'x-soldeck-signature': `v1 ${Date.now()} ${connection} ` })],
+      ['the key itself as the signature', request('/api/health', { 'x-soldeck-signature': `v1 ${Date.now()} ${connection} ${key}` })],
+      ['an empty header', request('/api/health', { 'x-soldeck-signature': '' })],
+    ];
+    for (const [what, sent] of cases) {
+      expect(checkThisComputerAndUser(sent), what).toMatchObject({ reason: 'access_link_required', status: 401 });
+      expect(signedRequestConnection(sent), what).toBeNull();
+    }
+    // Another connection in the header is another text than the one that was signed.
+    const moved = signAccessRequest(key, { method: 'GET', target: '/api/health', connection }).replace('50123', '50124');
+    expect(checkThisComputerAndUser(request('/api/health', { 'x-soldeck-signature': moved }))).toMatchObject({ status: 401 });
+  });
+
+  test('a request another page started is refused with a signature as with the key', () => {
+    const sent = request('/api/health', {
+      'x-soldeck-signature': signAccessRequest(readOrCreateAccessKey(), { method: 'GET', target: '/api/health', connection }),
+      'sec-fetch-site': 'cross-site',
+    });
+    expect(checkThisComputerAndUser(sent)).toMatchObject({ reason: 'cross_site', status: 403 });
   });
 });
 
@@ -484,7 +498,7 @@ describe('when the key cannot be read', () => {
       expect(text).not.toContain(import.meta.dirname);
       expect(text).toContain('The terminal where Soldeck runs says why.');
     }
-    const linking = await accessRoute(request('/api/access?link=x', NAVIGATION));
+    const linking = answerAccessGet(request('/api/access?link=x', NAVIGATION));
     expect(linking.status).toBe(503);
     expect(await linking.text()).not.toContain('no-such-folder');
     expect(said).toHaveBeenCalledTimes(1);

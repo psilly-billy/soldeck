@@ -49,8 +49,8 @@ export async function resolvePageAuth(): Promise<PageAuthState> {
   }
   const syntheticRequest = new Request(address, { method: 'GET', headers: forwarded });
 
-  // A page is never the address that needs no key, whatever the path header says: the check gets no path.
-  const refusal = checkThisComputerAndUser(syntheticRequest, process.env, '');
+  // No address is exempt from the key here, whatever the path header says (local-access.ts).
+  const refusal = checkThisComputerAndUser(syntheticRequest, process.env);
   if (refusal) {
     return refusal.status === 503
       ? { status: 'misconfigured', message: refusal.message }

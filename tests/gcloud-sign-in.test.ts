@@ -1,13 +1,14 @@
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { SpawnOptions } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  ADC_LOGIN_COMMAND, CLI_LOGIN_COMMAND, GCLOUD_INSTALL_URL, GcloudSignIn, SignInRunningError,
-  findGcloudExecutable, gcloudErrorSentence, signInUrlFrom,
+  ADC_LOGIN_COMMAND, CLI_LOGIN_COMMAND, GCLOUD_INSTALL_URL, GcloudSignIn, REPLY_PORT_BUSY_MESSAGE, SignInRunningError,
+  findGcloudExecutable, gcloudErrorSentence, localPortListening, signInUrlFrom,
   type ChildLike, type GcloudSignInDependencies,
 } from '../apps/worker/src/gcloud-sign-in';
 
@@ -333,5 +334,51 @@ describe('gcloud helpers', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('GcloudSignIn: an earlier sign-in still waiting for its reply', () => {
+  it('does not start gcloud when the reply port is taken, and says why', async () => {
+    const { signIn, gcloud } = flow({ replyPortBusy: async () => true });
+    const status = await signIn.startChecked();
+    expect(gcloud.spawned).toHaveLength(0);
+    expect(status).toMatchObject({ state: 'failed', message: REPLY_PORT_BUSY_MESSAGE, url: null });
+    expect(signIn.running).toBe(false);
+    expect(REPLY_PORT_BUSY_MESSAGE).toContain('8085');
+  });
+
+  it('starts as usual when the port is free, or when the check itself fails', async () => {
+    const free = flow({ replyPortBusy: async () => false });
+    expect((await free.signIn.startChecked()).state).toBe('starting');
+    expect(free.gcloud.signIns()).toHaveLength(1);
+
+    const broken = flow({ replyPortBusy: async () => { throw new Error('no network'); } });
+    expect((await broken.signIn.startChecked('cli')).state).toBe('starting');
+    expect(broken.gcloud.signIns()[0].args).toEqual(['auth', 'login']);
+  });
+
+  it('returns the running flow without checking again', async () => {
+    const replyPortBusy = vi.fn(async () => false);
+    const { signIn, gcloud } = flow({ replyPortBusy });
+    await signIn.startChecked();
+    replyPortBusy.mockResolvedValue(true);
+    expect((await signIn.startChecked()).state).toBe('starting');
+    expect(replyPortBusy).toHaveBeenCalledTimes(1);
+    expect(gcloud.signIns()).toHaveLength(1);
+  });
+
+  it('checks the port only on Windows by default (elsewhere gcloud moves to the next free port)', async () => {
+    const { signIn, gcloud } = flow({ platform: 'linux' });
+    expect((await signIn.startChecked()).state).toBe('starting');
+    expect(gcloud.signIns()).toHaveLength(1);
+  });
+
+  it('localPortListening tells a listening port from a closed one', async () => {
+    const server = createServer(socket => socket.destroy());
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as { port: number };
+    expect(await localPortListening(port)).toBe(true);
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    expect(await localPortListening(port)).toBe(false);
   });
 });

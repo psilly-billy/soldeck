@@ -43,7 +43,8 @@ import {
   validAdminHandle,
   type MutationRow,
 } from './database-admin-worker';
-import { resolveDatabaseTarget } from './database-targets';
+import { resolveDatabaseTarget as resolveStoredDatabaseTarget } from './database-targets';
+import { isHiddenFrom } from './project-reach';
 import { reconcileOrphanedRollbacks } from './deployments';
 import { managedResources } from './managed-resources';
 export { runDatabaseAdminWorker, reconcileDatabaseAdminMutations } from './database-admin-worker';
@@ -78,6 +79,17 @@ export function databaseAdministration(
   dependencies?: DatabaseAdminExecutionDependencies,
 ) {
   const { organizationId } = actor;
+  /**
+   * A database of a project the account cannot reach is not found, like an id that names nothing:
+   * before its row is read, and so before anything is asked of Google about it.
+   */
+  async function assertReachable(db: Pool | PoolClient, id: string) {
+    if (await isHiddenFrom(db, actor, id)) throw new DatabaseAdminError('Database not found.', 404);
+  }
+  const resolveDatabaseTarget = async (db: Pool | PoolClient, organization: string, id: string, lock = false) => {
+    await assertReachable(db, id);
+    return resolveStoredDatabaseTarget(db, organization, id, lock);
+  };
   async function assertAuthorizedSecretTarget(
     db: PoolClient,
     target: DatabaseTarget,
@@ -284,6 +296,8 @@ export function databaseAdministration(
     },
     async getMutation(databaseId: string, mutationId: string): Promise<AdminMutationRecord> {
       if (!isUuid(databaseId) || !isUuid(mutationId)) throw new DatabaseAdminError('This database change was not found.', 404);
+      // Of a database the account cannot reach: not found, like a change that does not exist.
+      if (await isHiddenFrom(pool, actor, databaseId)) throw new DatabaseAdminError('Database mutation not found.', 404);
       return toAdminMutation(await readAdminMutation(pool, organizationId, databaseId, mutationId));
     },
     async reconcileMutation(databaseId: string, mutationId: string, body: Record<string, unknown> = {}): Promise<AdminMutationRecord> {
@@ -303,6 +317,8 @@ export function databaseAdministration(
         'verificationNote',
       ]);
       if (!isUuid(databaseId) || !isUuid(mutationId)) throw new DatabaseAdminError('This database change was not found.', 404);
+      // Of a database the account cannot reach: not found, like a change that does not exist.
+      if (await isHiddenFrom(pool, actor, databaseId)) throw new DatabaseAdminError('Database mutation not found.', 404);
       const row = await readAdminMutation(pool, organizationId, databaseId, mutationId);
       const target = adminTarget(row);
       const { action, providerOperation: handle, secretVersion } = body;

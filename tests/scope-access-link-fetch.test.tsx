@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ReactNode } from 'react';
+import ts from 'typescript';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { ACCESS_LINK_REQUIRED_CODE, setPageReload } from '../apps/web/src/lib/change-queue';
@@ -99,29 +100,66 @@ describe('access-link 401 recovery across components', () => {
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
   });
 
-  test('no component or page calls fetch() directly without going through the shared access-link handling', () => {
-    const allowList: Record<string, string> = {
-      'apps/web/src/components/auth-gate.tsx':
-        'Explicitly checks ACCESS_LINK_REQUIRED_CODE and calls reloadForAccessLink() on its GET /api/auth/session call.',
-      'apps/web/src/app/api/environments/[id]/observe/route.ts':
-        'Server-side API route making outbound requests to Google Cloud APIs, not a browser client calling Soldeck.',
+  test('AST guard: no browser file in apps/web/src references fetch, XMLHttpRequest, EventSource or sendBeacon outside the exact allowed sites', () => {
+    // Exact allowed global `fetch` reference counts (not whole-file exemptions): adding a second
+    // reference to an allow-listed file fails the test.
+    const allowedFetchRefs: Record<string, number> = {
+      'apps/web/src/lib/change-queue.ts': 1, // `fetchWhenFree` wrapper itself
+      'apps/web/src/components/auth-gate.tsx': 1, // checks ACCESS_LINK_REQUIRED_CODE and calls reloadForAccessLink()
+      'apps/web/src/app/api/environments/[id]/observe/route.ts': 1, // server-side outbound Google Cloud call
+      'apps/web/src/external-resources-api.ts': 1, // server-side outbound Google Cloud call
     };
+    const forbiddenGlobals = new Set(['XMLHttpRequest', 'EventSource']);
 
     const root = path.resolve(process.cwd(), 'apps', 'web', 'src');
-    const files = [
-      ...walkTsFiles(path.join(root, 'components')),
-      ...walkTsFiles(path.join(root, 'app')),
-    ];
+    const files = walkTsFiles(root);
+    const violations: string[] = [];
 
-    const unexpected: string[] = [];
     for (const file of files) {
-      const content = fs.readFileSync(file, 'utf8');
       const rel = path.relative(process.cwd(), file).replace(/\\/g, '/');
-      if (/\b(?:globalThis\.|window\.)?fetch\s*\(/.test(content) && !(rel in allowList)) {
-        unexpected.push(rel);
+      const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
+      let fetchRefCount = 0;
+
+      const isValueReference = (node: ts.Identifier): boolean => {
+        const parent = node.parent;
+        if (!parent) return false;
+        if (ts.isTypeNode(parent) || ts.isTypeReferenceNode(parent) || ts.isTypeQueryNode(parent)) return false;
+        if (ts.isImportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent)) return false;
+        if (ts.isPropertySignature(parent) || ts.isMethodSignature(parent)) return false;
+        if (ts.isPropertyAssignment(parent) && parent.name === node) return false;
+        if (ts.isPropertyDeclaration(parent) && parent.name === node) return false;
+        if (ts.isMethodDeclaration(parent) && parent.name === node) return false;
+        if (ts.isParameter(parent) && parent.name === node) return false;
+        if (ts.isVariableDeclaration(parent) && parent.name === node) return false;
+        if (ts.isFunctionDeclaration(parent) && parent.name === node) return false;
+        if (ts.isBindingElement(parent) && parent.propertyName === node) return false;
+        if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
+          // Only flag `.fetch` on `window` or `globalThis` (and flag `.sendBeacon` anywhere).
+          return ts.isIdentifier(parent.expression) && (parent.expression.text === 'window' || parent.expression.text === 'globalThis');
+        }
+        return true;
+      };
+
+      const visit = (node: ts.Node) => {
+        if (ts.isPropertyAccessExpression(node) && node.name.text === 'sendBeacon') {
+          violations.push(`${rel}: uses sendBeacon`);
+        } else if (ts.isIdentifier(node)) {
+          if (node.text === 'fetch' && isValueReference(node)) {
+            fetchRefCount += 1;
+          } else if (forbiddenGlobals.has(node.text) && isValueReference(node)) {
+            violations.push(`${rel}: references ${node.text}`);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+
+      const expected = allowedFetchRefs[rel] ?? 0;
+      if (fetchRefCount !== expected) {
+        violations.push(`${rel}: expected ${expected} fetch reference(s), found ${fetchRefCount}`);
       }
     }
 
-    expect(unexpected).toEqual([]);
+    expect(violations).toEqual([]);
   });
 });

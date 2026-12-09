@@ -13,13 +13,17 @@ import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { inspect } from 'node:util';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { ACCESS_FORM_LIMIT_BYTES } from '../apps/web/src/access-address';
 import { CHECKED_SERVER_EVENTS, frontCheck, refuseBeforeTheServer } from '../apps/web/src/front-check';
 import {
   AuthConfigurationError, assertLocalOnlyConfiguration, forgetPrintedAccessLink, FRONT_CHECK_MARKER, frontCheckInPlace, ownOrigin,
 } from '../apps/web/src/local-access';
 import { hasSecurityHeaders } from '../apps/web/src/security-headers';
-import { accessProof, newAccessProofChallenge, readOrCreateAccessKey, useAccessLinkTicket } from '../packages/core/src/local-access-key';
+import {
+  accessConnectionName, accessProof, createAccessLinkTicket, newAccessProofChallenge, readOrCreateAccessKey, useAccessLinkTicket,
+} from '../packages/core/src/local-access-key';
 import { accessCookie, pretendFrontCheck } from './access-cookie';
 
 const rootDir = join(__dirname, '..');
@@ -33,7 +37,8 @@ function start(preloadFile: string | null, env: Record<string, string> = {}): Pr
   return new Promise((resolve, reject) => {
     const args = [...(preloadFile ? ['--import', pathToFileURL(preloadFile).href] : []), plainServer];
     const child = spawn(process.execPath, args, {
-      cwd: rootDir, env: { ...process.env, NODE_ENV: 'development', NODE_OPTIONS: '', ...env }, stdio: ['ignore', 'pipe', 'pipe'],
+      // No test server may open a real browser.
+      cwd: rootDir, env: { ...process.env, NODE_ENV: 'development', NODE_OPTIONS: '', SOLDECK_OPEN_BROWSER: '0', ...env }, stdio: ['ignore', 'pipe', 'pipe'],
     });
     let text = '';
     const onData = (chunk: Buffer) => {
@@ -51,7 +56,7 @@ function start(preloadFile: string | null, env: Record<string, string> = {}): Pr
   });
 }
 
-interface Answer { status: number; headers: IncomingHttpHeaders; body: string }
+interface Answer { status: number; headers: IncomingHttpHeaders; body: string; /** The connection the request went over, as the server names it. */ connection: string }
 interface Call { path: string; method?: string; headers?: Record<string, string>; body?: string }
 
 /** One request, sent exactly as written: the path is not tidied and the `Host` is what the test says. */
@@ -61,21 +66,27 @@ function send(port: number, call: Call): Promise<Answer> {
       host: '127.0.0.1', port, path: call.path, method: call.method ?? 'GET', agent: false, setHost: false,
       headers: { Host: `127.0.0.1:${port}`, ...call.headers },
     });
+    const nameOf = (socket: net.Socket) => accessConnectionName({
+      serverAddress: socket.remoteAddress, serverPort: socket.remotePort, clientAddress: socket.localAddress, clientPort: socket.localPort,
+    }) ?? '';
     const collect = (response: IncomingMessage) => {
+      const connection = nameOf(response.socket);
       let body = '';
       response.setEncoding('utf8');
       response.on('data', chunk => { body += chunk; });
-      response.on('end', () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body }));
+      response.on('end', () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body, connection }));
       response.on('error', reject);
     };
     request.on('response', collect);
     request.on('upgrade', (response, socket) => {
+      const connection = nameOf(socket as net.Socket);
       socket.destroy();
-      resolve({ status: response.statusCode ?? 0, headers: response.headers, body: '' });
+      resolve({ status: response.statusCode ?? 0, headers: response.headers, body: '', connection });
     });
     request.on('connect', (response, socket) => {
+      const connection = nameOf(socket as net.Socket);
       socket.destroy();
-      resolve({ status: response.statusCode ?? 0, headers: response.headers, body: '' });
+      resolve({ status: response.statusCode ?? 0, headers: response.headers, body: '', connection });
     });
     request.on('error', reject);
     request.end(call.body);
@@ -86,6 +97,11 @@ const headersOf = (answer: Answer) => new Headers(Object.entries(answer.headers)
   ([name, value]) => (Array.isArray(value) ? value : [value ?? '']).map(one => [name, one] as [string, string]),
 ));
 const UPGRADE = { Connection: 'Upgrade', Upgrade: 'websocket' };
+const FORM = { 'Content-Type': 'application/x-www-form-urlencoded' };
+/** What a browser sends with a request a script of Soldeck's own page makes: the only caller of the development server's own addresses. */
+const OWN_SCRIPT = { 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Dest': 'empty' };
+/** The front check's answer when it is one it gives at once (everything but a posted form). */
+const checked = (...args: Parameters<typeof frontCheck>) => frontCheck(...args) as Response | null;
 
 describe('a server process started with the front check', () => {
   let server: Started;
@@ -104,17 +120,16 @@ describe('a server process started with the front check', () => {
   });
 
   test.each([
-    ['a development address of Next.js', { path: '/__nextjs_server_status' }],
-    ['the address that starts the debugger', { path: '/__nextjs_attach-nodejs-inspector', method: 'POST' }],
-    ['the development tool address', { path: '/_next/mcp', method: 'POST', body: '{}' }],
+    ['a development address of Next.js', { path: '/__nextjs_server_status', headers: OWN_SCRIPT }],
+    ['the development tool address', { path: '/_next/mcp', method: 'POST', body: '{}', headers: OWN_SCRIPT }],
     ['a page', { path: '/' }],
     ['a file of a page', { path: '/_next/static/chunks/main.js' }],
     ['an API address', { path: '/api/health' }],
-    ['a HEAD request', { path: '/__nextjs_server_status', method: 'HEAD' }],
-    ['an OPTIONS request', { path: '/__nextjs_server_status', method: 'OPTIONS' }],
-    ['a method fetch would not send', { path: '/__nextjs_server_status', method: 'TRACE' }],
-    ['a request with Expect: 100-continue', { path: '/__nextjs_restart_dev', method: 'POST', headers: { Expect: '100-continue' }, body: 'x' }],
-    ['a wrong key', { path: '/__nextjs_server_status', headers: { Cookie: `soldeck_access=${'A'.repeat(43)}` } }],
+    ['a HEAD request', { path: '/__nextjs_server_status', method: 'HEAD', headers: OWN_SCRIPT }],
+    ['an OPTIONS request', { path: '/__nextjs_server_status', method: 'OPTIONS', headers: OWN_SCRIPT }],
+    ['a method fetch would not send', { path: '/__nextjs_server_status', method: 'TRACE', headers: OWN_SCRIPT }],
+    ['a request with Expect: 100-continue', { path: '/__nextjs_restart_dev', method: 'POST', headers: { ...OWN_SCRIPT, Expect: '100-continue' }, body: 'x' }],
+    ['a wrong key', { path: '/__nextjs_server_status', headers: { ...OWN_SCRIPT, Cookie: `soldeck_access=${'A'.repeat(43)}` } }],
   ] as [string, Call][])('without the access key %s is refused before the server sees it', async (_name, call) => {
     const answer = await send(server.port, call);
     expect(answer.status).toBe(401);
@@ -127,7 +142,7 @@ describe('a server process started with the front check', () => {
   });
 
   test('the hot-reload websocket and CONNECT are refused without the key and never switched over', async () => {
-    const upgrade = await send(server.port, { path: '/_next/hmr', headers: UPGRADE });
+    const upgrade = await send(server.port, { path: '/_next/hmr', headers: { ...UPGRADE, Origin: `http://127.0.0.1:${server.port}` } });
     expect(upgrade.status).toBe(401);
     expect(hasSecurityHeaders(headersOf(upgrade))).toBe(true);
     const connect = await send(server.port, { path: 'example.com:443', method: 'CONNECT' });
@@ -137,17 +152,49 @@ describe('a server process started with the front check', () => {
 
   test('with the access key every one of them reaches the server', async () => {
     for (const call of [
-      { path: '/__nextjs_server_status' }, { path: '/_next/mcp', method: 'POST', body: '{}' }, { path: '/' },
-      { path: '/api/health' }, { path: '/__nextjs_server_status', method: 'TRACE' },
+      { path: '/__nextjs_server_status', headers: OWN_SCRIPT }, { path: '/_next/mcp', method: 'POST', body: '{}', headers: OWN_SCRIPT }, { path: '/' },
+      { path: '/api/health' }, { path: '/__nextjs_server_status', method: 'TRACE', headers: OWN_SCRIPT }, { path: '/_next/static/chunks/main.js' },
     ] as Call[]) {
-      const answer = await send(server.port, { ...call, headers: key });
+      const answer = await send(server.port, { ...call, headers: { ...call.headers, ...key } });
       expect(answer.status, call.path).toBe(200);
       expect(answer.body).toBe(`reached ${call.method ?? 'GET'} ${call.path}`);
     }
-    expect((await send(server.port, { path: '/_next/hmr', headers: { ...UPGRADE, ...key } })).status).toBe(101);
+    expect((await send(server.port, { path: '/_next/hmr', headers: { ...UPGRADE, ...key, Origin: `http://127.0.0.1:${server.port}` } })).status).toBe(101);
     // A browser may send an old key and the current one together.
     const both = await send(server.port, { path: '/', headers: { Cookie: `soldeck_access=${'A'.repeat(43)}; ${key.Cookie}` } });
     expect(both.status).toBe(200);
+  });
+
+  test('with the key a page view still never reaches an address the development server keeps for itself: not typed, not from a link anywhere, not through "Continue"', async () => {
+    const view = { Accept: 'text/html', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' };
+    for (const path of [
+      '/__nextjs_attach-nodejs-inspector', '/__nextjs_launch-editor?isAppRelativePath=1&file=page.tsx', '/__nextjs_server_status', '/_next/mcp',
+      '/__nextjs_something_new', '/_next/something-new', '/x/../__nextjs_attach-nodejs-inspector', '/%5f%5fnextjs_attach-nodejs-inspector',
+      '//__nextjs_attach-nodejs-inspector', '/_next/static/../../__nextjs_launch-editor',
+    ]) {
+      for (const site of ['none', 'same-origin', 'cross-site']) {
+        const answer = await send(server.port, { path, headers: { ...key, ...view, 'Sec-Fetch-Site': site } });
+        expect(answer.status, `${path} ${site}`).toBe(403);
+        expect(answer.body, path).not.toContain('reached');
+        // No page with a link to follow there, either.
+        expect(answer.body, path).not.toContain('Continue');
+        expect(hasSecurityHeaders(headersOf(answer))).toBe(true);
+      }
+      // A program that holds the key and is no page of Soldeck: the same.
+      expect((await send(server.port, { path, headers: key })).status, path).toBe(403);
+    }
+    // The two helpers that start something are off for everybody, a script of Soldeck's own page included.
+    for (const path of ['/__nextjs_attach-nodejs-inspector', '/__nextjs_launch-editor?file=x']) {
+      for (const method of ['GET', 'POST']) {
+        const answer = await send(server.port, { path, method, headers: { ...key, ...OWN_SCRIPT } });
+        expect(answer.status, `${method} ${path}`).toBe(403);
+        expect(answer.body).toContain('SOLDECK_DEV_TOOLS=1');
+        expect(answer.body).not.toContain('reached');
+      }
+    }
+    // The hot-reload socket opens for Soldeck's own page only.
+    expect((await send(server.port, { path: '/_next/hmr', headers: { ...UPGRADE, ...key } })).status).toBe(403);
+    expect((await send(server.port, { path: '/_next/hmr', headers: { ...UPGRADE, ...key, 'Sec-Fetch-Site': 'none' } })).status).toBe(403);
   });
 
   test.each(['evil.example', 'evil.example:80', '127.0.0.1.evil.example', 'localhost.evil.example', '10.0.0.5:3000', 'a b'])(
@@ -162,11 +209,25 @@ describe('a server process started with the front check', () => {
     },
   );
 
-  test('only the literal address of the one-time link passes without the key', async () => {
-    for (const path of ['/api/access', '/api/access?link=abc']) {
+  test('only the literal access address is answered without the key, by the check itself: the server behind it never sees it', async () => {
+    // A link that is not good sends the browser to the page's own address: no page is shown where a link is.
+    const notOne = await send(server.port, { path: '/api/access?link=abc' });
+    expect(notOne.status).toBe(303);
+    expect(notOne.headers.location).toBe('/api/access?notice=used');
+    expect(notOne.body).not.toContain('reached');
+    for (const path of ['/api/access', notOne.headers.location!, '/api/access?x=1', '/api/access?next=%2Fsettings']) {
       const answer = await send(server.port, { path });
-      expect(answer.status, path).toBe(200);
-      expect(answer.body).toBe(`reached GET ${path}`);
+      // The page, not the refusal every other address gets.
+      expect(answer.status, path).toBe(401);
+      expect(answer.headers['content-type'], path).toContain('text/html');
+      expect(answer.body).toContain('Link this browser to Soldeck');
+      expect(answer.body).not.toContain('reached');
+      expect(hasSecurityHeaders(headersOf(answer))).toBe(true);
+      // With the key too: it is sent on, and the server behind the check is not asked.
+      const linked = await send(server.port, { path, headers: key });
+      expect(linked.status, path).toBe(303);
+      expect(linked.headers.location).toBe(path.includes('next=') ? '/settings' : '/');
+      expect(linked.body).not.toContain('reached');
     }
     for (const path of [
       '/api/access/', '/api/accessx', '/api/access;x', '/api/access%3Flink=abc', '/API/ACCESS', '//api/access',
@@ -174,9 +235,56 @@ describe('a server process started with the front check', () => {
       '/api/access/..%2f..%2f__nextjs_server_status', '/%61pi/access',
     ]) {
       const answer = await send(server.port, { path });
+      expect(answer.body, path).not.toContain('reached');
+      // A spelling that leads to an address of the development server's own is refused as one.
+      if (path.includes('__nextjs')) {
+        expect(answer.status, path).toBe(403);
+        continue;
+      }
       expect(answer.status, path).toBe(401);
+      expect(JSON.parse(answer.body), path).toMatchObject({ code: 'access_link_required' });
+    }
+  });
+
+  test('a form posted to the access address is answered by the check too, and is read only up to its limit', async () => {
+    // The button: this server may open no browser (the tests switch that off), and it says so. Nothing of a link comes back.
+    const pressed = await send(server.port, { path: '/api/access', method: 'POST', headers: FORM, body: 'do=open&next=%2Fsettings' });
+    expect(pressed.status).toBe(303);
+    expect(pressed.headers.location).toBe('/api/access?notice=unavailable&next=%2Fsettings');
+    expect(pressed.headers['set-cookie']).toBeUndefined();
+    expect(`${pressed.body}${JSON.stringify(pressed.headers)}`).not.toMatch(/link=|[A-Za-z0-9_-]{43}/);
+    const page = await send(server.port, { path: pressed.headers.location! });
+    expect(page.body).toContain('Soldeck could not open a browser on this computer.');
+    // The field: a link from the terminal links this browser and sends it on.
+    const { ticket } = createAccessLinkTicket();
+    const pasted = await send(server.port, {
+      path: '/api/access', method: 'POST', headers: FORM,
+      body: `do=link&next=%2Fsettings&link=${encodeURIComponent(`http://127.0.0.1:${server.port}/api/access?link=${ticket}`)}`,
+    });
+    expect(pasted.status).toBe(303);
+    expect(pasted.headers.location).toBe('/settings');
+    expect(pasted.headers['set-cookie']).toEqual([expect.stringMatching(/^soldeck_access=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Strict/)]);
+    expect(pasted.headers['set-cookie']![0]).toContain(key.Cookie);
+    // A second time the link is used up.
+    const again = await send(server.port, { path: '/api/access', method: 'POST', headers: FORM, body: `do=link&link=${ticket}` });
+    expect(again.status).toBe(303);
+    expect(again.headers.location).toBe('/api/access?notice=used');
+    expect(again.headers['set-cookie']).toBeUndefined();
+    // Anything else is not a form of the page.
+    for (const body of ['', 'do=other', '{"do":"open"}']) {
+      const answer = await send(server.port, { path: '/api/access', method: 'POST', headers: FORM, body });
+      expect(answer.status, body).toBe(400);
       expect(answer.body).not.toContain('reached');
     }
+    const large = await send(server.port, { path: '/api/access', method: 'POST', headers: FORM, body: `do=link&link=${'a'.repeat(ACCESS_FORM_LIMIT_BYTES)}` });
+    expect(large.status).toBe(413);
+    expect(large.headers.connection).toBe('close');
+    // Sent without a length, in pieces: still read no further than the limit.
+    const endless = await raw(server.port, [
+      'POST /api/access HTTP/1.1', `Host: 127.0.0.1:${server.port}`, 'Content-Type: application/x-www-form-urlencoded', 'Transfer-Encoding: chunked', '',
+      ...Array.from({ length: 3 }, () => `1000\r\n${'a'.repeat(4096)}`), '',
+    ].join('\r\n'));
+    expect(endless).toMatch(/^HTTP\/1\.1 413 /);
   });
 
   test('an address that names another server is not served at all', async () => {
@@ -188,13 +296,18 @@ describe('a server process started with the front check', () => {
     }
   });
 
-  test('a page view without the key gets the "not linked" page, as from the proxy', async () => {
+  test('a page view without the key gets the "link this browser" page, which remembers where the browser was going', async () => {
     const answer = await send(server.port, { path: '/settings?x=1', headers: { Accept: 'text/html', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' } });
     expect(answer.status).toBe(401);
     expect(answer.headers['content-type']).toContain('text/html');
-    expect(answer.body).toContain('This browser is not linked to Soldeck');
-    expect(answer.body).toContain('href="/settings?x=1"');
+    expect(answer.body).toContain('<h1>Link this browser to Soldeck</h1>');
+    expect(answer.body).toContain('This browser is not linked yet.');
+    expect(answer.body.split('name="next" value="/settings?x=1"')).toHaveLength(2);
+    expect(answer.body).toContain('<code>pnpm access-link</code>');
+    // This server may open no browser, so the page offers no button that would do nothing.
+    expect(answer.body).not.toContain('value="open"');
     expect(answer.headers['content-security-policy']).toContain("default-src 'none'");
+    expect(answer.headers['content-security-policy']).toContain("form-action 'self'");
     expect(hasSecurityHeaders(headersOf(answer))).toBe(true);
   });
 
@@ -256,7 +369,7 @@ describe('the app and the front check', () => {
     expect(frontCheckInPlace()).toBe(false);
     expect(() => assertLocalOnlyConfiguration({ NODE_ENV: 'development' } as NodeJS.ProcessEnv)).toThrow(AuthConfigurationError);
     const message = { url: '/', method: 'GET', headers: { host: '127.0.0.1:3000', cookie: accessCookie() } } as unknown as IncomingMessage;
-    expect(frontCheck(message, { NODE_ENV: 'development' } as NodeJS.ProcessEnv)?.status).toBe(503);
+    expect(checked(message, { NODE_ENV: 'development' } as NodeJS.ProcessEnv)?.status).toBe(503);
     const undo = pretendFrontCheck();
     try {
       expect(frontCheckInPlace()).toBe(true);
@@ -306,6 +419,32 @@ describe('the app and the front check', () => {
       console.error = quiet;
     }
     expect(said).toEqual(['Soldeck could not check a request, so it was refused.', 'Soldeck could not check a request, so it was refused.']);
+  });
+
+  test('what the check writes when it fails holds nothing of the address, which can hold a one-time link', () => {
+    const ticket = 'T'.repeat(43);
+    let invalid: unknown;
+    try {
+      new URL(`http://[not-an-address]/api/access?link=${ticket}`);
+    } catch (error) {
+      invalid = error;
+    }
+    // Node keeps the whole address on this error, so writing the error as it is would write the link.
+    expect(inspect(invalid)).toContain(ticket);
+    const failing = { get url(): never { throw invalid; }, method: 'GET', headers: {}, resume: () => undefined };
+    const response = { statusCode: 0, setHeader: () => undefined, end: () => undefined, destroy: () => undefined };
+    const said: string[] = [];
+    const quiet = console.error;
+    console.error = (...parts: unknown[]) => { said.push(parts.map(part => inspect(part)).join(' ')); };
+    try {
+      expect(refuseBeforeTheServer('request', [failing, response])).toBe(true);
+    } finally {
+      console.error = quiet;
+    }
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain('Soldeck could not check a request');
+    expect(said[0]).toContain('Invalid URL');
+    expect(said[0]).not.toContain(ticket);
   });
 });
 
@@ -364,19 +503,22 @@ describe('the front check: who is asking, and what it tells them', () => {
     server?.child.kill();
   });
 
-  test('it proves to a command-line tool that it holds the key, for the port it really listens on, without being sent the key', async () => {
+  test('it proves to a command-line tool that it holds the key, for the connection it is asked on, without being sent the key', async () => {
     const challenge = newAccessProofChallenge();
     const secret = readOrCreateAccessKey();
     const answer = await send(server.port, { path: `/api/access?proof=${challenge}` });
     expect(answer.status).toBe(200);
-    expect(JSON.parse(answer.body)).toEqual({ proof: accessProof(secret, challenge, server.port) });
+    expect(answer.connection).toMatch(new RegExp(`^127\\.0\\.0\\.1/${server.port}<127\\.0\\.0\\.1/\\d+$`));
+    expect(JSON.parse(answer.body)).toEqual({ proof: accessProof(secret, challenge, answer.connection) });
     expect(answer.body).not.toContain(secret);
     expect(hasSecurityHeaders(headersOf(answer))).toBe(true);
     expect(answer.headers['cache-control']).toBe('no-store');
-    // The port is the one the connection was accepted on, not one the caller names.
+    // The connection is the one the request arrived on, whatever port the caller names.
     const named = await send(server.port, { path: `/api/access?proof=${challenge}`, headers: { Host: '127.0.0.1:9' } });
-    expect(JSON.parse(named.body)).toEqual({ proof: accessProof(secret, challenge, server.port) });
-    expect(JSON.parse(named.body).proof).not.toBe(accessProof(secret, challenge, 9));
+    expect(JSON.parse(named.body)).toEqual({ proof: accessProof(secret, challenge, named.connection) });
+    // The same question on another connection has another answer: an answer passed on is of no use.
+    expect(named.connection).not.toBe(answer.connection);
+    expect(JSON.parse(named.body).proof).not.toBe(JSON.parse(answer.body).proof);
     // Never handed to the server behind the check.
     expect(answer.body).not.toContain('reached');
     for (const path of ['/api/access?proof=', '/api/access?proof=abc', `/api/access?proof=${challenge}x`, `/api/access?proof=${challenge}&x=1`, `/api/access?proof=${challenge.slice(1)}`]) {
@@ -384,26 +526,74 @@ describe('the front check: who is asking, and what it tells them', () => {
       expect(refused.status, path).toBe(400);
       expect(refused.body).not.toContain('proof');
     }
-    for (const method of ['POST', 'PUT', 'DELETE']) {
+    for (const method of ['HEAD', 'PUT', 'DELETE']) {
       expect((await send(server.port, { path: `/api/access?proof=${challenge}`, method })).status, method).toBe(401);
     }
+    // A posted form is not a question: no proof.
+    const posted = await send(server.port, { path: `/api/access?proof=${challenge}`, method: 'POST', headers: FORM, body: '' });
+    expect(posted.status).toBe(400);
+    expect(posted.body).not.toContain('proof');
     expect((await send(server.port, { path: `/api/access?proof=${challenge}`, headers: { Host: 'evil.example' } })).status).toBe(403);
+    // Another page may not ask either.
+    for (const from of [{ 'Sec-Fetch-Site': 'cross-site' }, { 'Sec-Fetch-Site': 'same-site' }, { Origin: 'https://attacker.example' }] as Record<string, string>[]) {
+      const asked = await send(server.port, { path: `/api/access?proof=${challenge}`, headers: from });
+      expect(asked.status, JSON.stringify(from)).toBe(403);
+      expect(asked.body).not.toContain('proof');
+    }
   });
 
-  test('the link address passes without the key only as a plain GET or HEAD request', async () => {
-    expect((await send(server.port, { path: '/api/access?link=abc', method: 'HEAD' })).status).toBe(200);
-    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'TRACE', 'PROPFIND']) {
-      const answer = await send(server.port, { path: '/api/access?link=abc', method, ...(method === 'POST' ? { body: '{}' } : {}) });
+  test('the access address needs no key only as a plain GET or POST request', async () => {
+    for (const method of ['HEAD', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'TRACE', 'PROPFIND']) {
+      const answer = await send(server.port, { path: '/api/access?link=abc', method });
       expect(answer.status, method).toBe(401);
       expect(answer.body).not.toContain('reached');
+      if (method !== 'HEAD') expect(JSON.parse(answer.body), method).toMatchObject({ code: 'access_link_required' });
     }
     const upgrade = await send(server.port, { path: '/api/access?x', headers: UPGRADE });
     expect(upgrade.status).toBe(401);
-    const asksToContinue = await send(server.port, { path: '/api/access?link=abc', method: 'POST', headers: { Expect: '100-continue' }, body: 'x' });
-    expect(asksToContinue.status).toBe(401);
-    // With the key each of them reaches the server.
-    expect((await send(server.port, { path: '/api/access?link=abc', method: 'POST', headers: key, body: '{}' })).body).toBe('reached POST /api/access?link=abc');
+    // A server with nobody listening for "asks to continue" turns such a request into a plain one itself, and it is
+    // then answered as one, with the same limits. (As an event of its own it needs the key: see the tests below.)
+    const asksToContinue = await send(server.port, { path: '/api/access', method: 'POST', headers: { ...FORM, Expect: '100-continue' }, body: 'do=open' });
+    expect(asksToContinue.status).toBe(303);
+    expect(asksToContinue.headers.location).toBe('/api/access?notice=unavailable');
+    // With the key the other kinds of request go on to the server, like any address. A plain GET or POST never does.
+    expect((await send(server.port, { path: '/api/access?link=abc', method: 'PUT', headers: key, body: '{}' })).body).toBe('reached PUT /api/access?link=abc');
     expect((await send(server.port, { path: '/api/access?x', headers: { ...UPGRADE, ...key } })).status).toBe(101);
+    const posted = await send(server.port, { path: '/api/access?link=abc', method: 'POST', headers: { ...FORM, ...key }, body: 'do=open' });
+    expect(posted.status).toBe(303);
+    expect(posted.headers.location).toBe('/');
+  });
+
+  test('another page cannot use the access address: no link is used, no tab is opened, and a posted form is refused', async () => {
+    const own = `http://127.0.0.1:${server.port}`;
+    const { ticket } = createAccessLinkTicket();
+    for (const from of [
+      { 'Sec-Fetch-Site': 'cross-site' }, { 'Sec-Fetch-Site': 'same-site' }, { Origin: 'https://attacker.example' }, { Origin: 'null' },
+      { Origin: `http://localhost:${server.port}` }, { Origin: own, 'Sec-Fetch-Site': 'cross-site' },
+    ] as Record<string, string>[]) {
+      for (const body of ['do=open', `do=link&link=${ticket}`]) {
+        const posted = await send(server.port, { path: '/api/access', method: 'POST', headers: { ...FORM, ...from }, body });
+        expect(posted.status, `${body} ${JSON.stringify(from)}`).toBe(403);
+        expect(posted.headers['set-cookie']).toBeUndefined();
+        expect(posted.headers.location).toBeUndefined();
+      }
+      // Not as a request of a page (fetch, an image, a frame's sub-resource) ...
+      const fetched = await send(server.port, { path: `/api/access?link=${ticket}`, headers: { ...from, 'Sec-Fetch-Mode': 'no-cors', 'Sec-Fetch-Dest': 'image' } });
+      expect(fetched.status, JSON.stringify(from)).toBe(403);
+      expect(fetched.headers['set-cookie']).toBeUndefined();
+      // ... and a page view gets the page with one link to follow, with the link still unused.
+      const viewed = await send(server.port, { path: `/api/access?link=${ticket}&next=%2Fsettings`, headers: { ...from, ...PAGE_VIEW } });
+      expect(viewed.status, JSON.stringify(from)).toBe(401);
+      expect(viewed.headers['set-cookie']).toBeUndefined();
+      expect(viewed.body).toContain('<h1>Continue to Soldeck</h1>');
+      expect(viewed.body).toContain(`<a class="button" href="/api/access?link=${ticket}&amp;next=%2Fsettings">Continue</a>`);
+      expect(viewed.body).not.toContain('<form');
+    }
+    // Followed from Soldeck's own page, the link works: it was never used up.
+    const followed = await send(server.port, { path: `/api/access?link=${ticket}&next=%2Fsettings`, headers: { ...PAGE_VIEW, 'Sec-Fetch-Site': 'same-origin' } });
+    expect(followed.status).toBe(303);
+    expect(followed.headers.location).toBe('/settings');
+    expect(followed.headers['set-cookie']?.[0]).toContain(key.Cookie);
   });
 
   test('a request without a Host is refused, with or without the key', async () => {
@@ -454,18 +644,28 @@ describe('the front check: who is asking, and what it tells them', () => {
       expect(upgrade.status, JSON.stringify(from)).toBe(403);
     }
     // What Soldeck's own pages send passes.
-    for (const from of [{ 'Sec-Fetch-Site': 'same-origin' }, { 'Sec-Fetch-Site': 'none' }, { Origin: own }, { Origin: own, 'Sec-Fetch-Site': 'same-origin' }] as Record<string, string>[]) {
+    for (const from of [{ 'Sec-Fetch-Site': 'same-origin' }, { Origin: own }, { Origin: own, 'Sec-Fetch-Site': 'same-origin' }] as Record<string, string>[]) {
       expect((await send(server.port, { path: '/_next/mcp', method: 'POST', body: '{}', headers: { ...key, ...from } })).status, JSON.stringify(from)).toBe(200);
       expect((await send(server.port, { path: '/_next/hmr', headers: { ...UPGRADE, ...key, ...from } })).status).toBe(101);
     }
   });
 
-  test('a page view another page started gets the "not linked" page with its Continue link, and no new link in the terminal', async () => {
+  test('a page view another page started gets a page with one link to follow, with or without the key, and no new link in the terminal', async () => {
     const before = printedLinks(server.output()).length;
-    const answer = await send(server.port, { path: '/settings?x=1', headers: { ...key, ...PAGE_VIEW, 'Sec-Fetch-Site': 'same-site' } });
-    expect(answer.status).toBe(401);
-    expect(answer.body).toContain('href="/settings?x=1"');
-    expect(answer.body).not.toContain('reached');
+    for (const headers of [{ ...key }, {}] as Record<string, string>[]) {
+      const answer = await send(server.port, { path: '/settings?x=1', headers: { ...headers, ...PAGE_VIEW, 'Sec-Fetch-Site': 'same-site' } });
+      expect(answer.status).toBe(401);
+      expect(answer.body).toContain('<h1>Continue to Soldeck</h1>');
+      expect(answer.body).toContain('<a class="button" href="/settings?x=1">Continue</a>');
+      expect(answer.body).toContain('<p>It leads to <code>/settings?x=1</code>.</p>');
+      expect(answer.headers['referrer-policy']).toBe('no-referrer');
+      // Nothing follows the link by itself: besides the theme script the page has one that waits for the
+      // link to be chosen.
+      expect(answer.body.split('<script')).toHaveLength(3);
+      expect(answer.body).toContain(".addEventListener('click',function(event){event.preventDefault();location.replace(this.href);});</script>");
+      expect(answer.body).not.toContain('http-equiv');
+      expect(answer.body).not.toContain('reached');
+    }
     await wait(300);
     expect(printedLinks(server.output())).toHaveLength(before);
   });
@@ -502,7 +702,8 @@ describe('a server process that cannot read the access key', () => {
   test('refuses everything with 503, tells the caller nothing about the folder, and says why in the terminal once', async () => {
     for (const call of [
       { path: '/' }, { path: '/', headers: PAGE_VIEW }, { path: '/api/health' }, { path: '/api/health', headers: { Cookie: accessCookie() } },
-      { path: `/api/access?proof=${newAccessProofChallenge()}` },
+      { path: `/api/access?proof=${newAccessProofChallenge()}` }, { path: '/api/access' }, { path: '/api/access?link=abc', headers: PAGE_VIEW },
+      { path: '/api/access', method: 'POST', headers: FORM, body: 'do=open' }, { path: '/api/access', method: 'POST', headers: FORM, body: 'do=link&link=abc' },
     ] as Call[]) {
       const answer = await send(server.port, call);
       expect(answer.status, call.path).toBe(503);
@@ -520,53 +721,71 @@ describe('a server process that cannot read the access key', () => {
 
 describe('the front check, called as a function', () => {
   const PORT = 4321;
-  const message = (url: string, options: { method?: string; headers?: Record<string, string>; port?: number; address?: string } = {}) => ({
+  const CALLER = 50_123;
+  const message = (url: string, options: { method?: string; headers?: Record<string, string>; port?: number; address?: string; callerPort?: number } = {}) => ({
     url, method: options.method ?? 'GET', headers: { host: `127.0.0.1:${PORT}`, ...options.headers },
-    socket: { localPort: options.port ?? PORT, localAddress: options.address ?? '127.0.0.1' }, resume: () => undefined,
+    socket: {
+      localPort: options.port ?? PORT, localAddress: options.address ?? '127.0.0.1', remoteAddress: '127.0.0.1', remotePort: options.callerPort ?? CALLER,
+    },
+    resume: () => undefined,
   }) as unknown as IncomingMessage;
 
-  test('the proof names the port the connection was accepted on, never the one in the Host', async () => {
+  test('the proof names the connection the request arrived on, never what the Host says', async () => {
     const challenge = newAccessProofChallenge();
     const secret = readOrCreateAccessKey();
-    const answer = frontCheck(message(`/api/access?proof=${challenge}`, { headers: { host: '127.0.0.1:9' } }));
+    const answer = checked(message(`/api/access?proof=${challenge}`, { headers: { host: '127.0.0.1:9' } }));
     expect(answer?.status).toBe(200);
-    expect(await answer!.json()).toEqual({ proof: accessProof(secret, challenge, PORT) });
-    const elsewhere = frontCheck(message(`/api/access?proof=${challenge}`, { port: 5555 }));
-    expect(await elsewhere!.json()).toEqual({ proof: accessProof(secret, challenge, 5555) });
-    // No port known for the connection: no proof.
-    const unknown = { ...message(`/api/access?proof=${challenge}`), socket: {} } as unknown as IncomingMessage;
-    expect(frontCheck(unknown)?.status).toBe(400);
+    expect(await answer!.json()).toEqual({ proof: accessProof(secret, challenge, `127.0.0.1/${PORT}<127.0.0.1/${CALLER}`) });
+    const elsewhere = checked(message(`/api/access?proof=${challenge}`, { port: 5555 }));
+    expect(await elsewhere!.json()).toEqual({ proof: accessProof(secret, challenge, `127.0.0.1/5555<127.0.0.1/${CALLER}`) });
+    const otherCaller = checked(message(`/api/access?proof=${challenge}`, { callerPort: 50_124 }));
+    expect(await otherCaller!.json()).toEqual({ proof: accessProof(secret, challenge, `127.0.0.1/${PORT}<127.0.0.1/50124`) });
+    const otherAddress = checked(message(`/api/access?proof=${challenge}`, { address: '::1' }));
+    expect(await otherAddress!.json()).toEqual({ proof: accessProof(secret, challenge, `::1/${PORT}<127.0.0.1/${CALLER}`) });
+    // An end of the connection that is not known: no proof.
+    for (const socket of [{}, { localPort: PORT, localAddress: '127.0.0.1' }, { remotePort: CALLER, remoteAddress: '127.0.0.1' }, { localPort: PORT, localAddress: '127.0.0.1', remoteAddress: '127.0.0.1' }]) {
+      const unknown = { ...message(`/api/access?proof=${challenge}`), socket } as unknown as IncomingMessage;
+      expect(checked(unknown)?.status, JSON.stringify(socket)).toBe(400);
+    }
   });
 
   test('only a challenge of the right shape is answered, and only a GET request', async () => {
     const challenge = newAccessProofChallenge();
     for (const wrong of ['', 'abc', `${challenge}x`, challenge.slice(1), `${challenge}&x=1`, `${challenge.slice(0, -1)}!`]) {
-      const answer = frontCheck(message(`/api/access?proof=${wrong}`));
+      const answer = checked(message(`/api/access?proof=${wrong}`));
       expect(answer?.status, wrong).toBe(400);
       expect(await answer!.text()).not.toContain('proof');
     }
-    // HEAD is let through to the link address (no proof is made); other methods need the key.
-    expect(frontCheck(message(`/api/access?proof=${challenge}`, { method: 'HEAD' }))).toBeNull();
-    expect(frontCheck(message(`/api/access?proof=${challenge}`, { method: 'POST' }))?.status).toBe(401);
+    // Any other method needs the key, HEAD included.
+    for (const method of ['HEAD', 'PUT', 'DELETE']) {
+      expect(checked(message(`/api/access?proof=${challenge}`, { method }))?.status, method).toBe(401);
+    }
   });
 
-  test('the link address needs no key only as a plain request: not as an upgrade, not when asked to continue', () => {
-    expect(frontCheck(message('/api/access?link=x'))).toBeNull();
-    expect(frontCheck(message('/api/access?link=x'), process.env, 'request')).toBeNull();
-    for (const event of ['upgrade', 'connect', 'checkContinue', 'checkExpectation']) {
-      expect(frontCheck(message('/api/access?link=x'), process.env, event)?.status, event).toBe(401);
-      expect(frontCheck(message('/api/access?link=x', { headers: { cookie: accessCookie() } }), process.env, event), event).toBeNull();
+  test('the access address needs no key only as a plain request: not as an upgrade, not when asked to continue', async () => {
+    // Answered here: the page, never "go on to the server".
+    for (const answer of [checked(message('/api/access?x=1')), checked(message('/api/access?x=1'), process.env, 'request')]) {
+      expect(answer?.status).toBe(401);
+      expect(await answer!.text()).toContain('Link this browser to Soldeck');
     }
-    for (const method of ['POST', 'PUT', 'DELETE', 'OPTIONS', 'TRACE']) {
-      expect(frontCheck(message('/api/access?link=x', { method }))?.status, method).toBe(401);
+    expect(checked(message('/api/access?link=x'))?.headers.get('location')).toBe('/api/access?notice=used');
+    for (const event of ['upgrade', 'connect', 'checkContinue', 'checkExpectation']) {
+      const refused = checked(message('/api/access?link=x'), process.env, event);
+      expect(refused?.status, event).toBe(401);
+      expect(await refused!.json(), event).toMatchObject({ code: 'access_link_required' });
+      expect(checked(message('/api/access?link=x', { headers: { cookie: accessCookie() } }), process.env, event), event).toBeNull();
+    }
+    for (const method of ['HEAD', 'PUT', 'DELETE', 'OPTIONS', 'TRACE']) {
+      expect(checked(message('/api/access?link=x', { method }))?.status, method).toBe(401);
+      expect(checked(message('/api/access?link=x', { method, headers: { cookie: accessCookie() } })), method).toBeNull();
     }
   });
 
   test('a request without a Host is refused, with or without the key', () => {
     for (const cookie of [undefined, accessCookie()]) {
       const bare = { url: '/', method: 'GET', headers: cookie ? { cookie } : {}, socket: { localPort: PORT, localAddress: '127.0.0.1' } } as unknown as IncomingMessage;
-      expect(frontCheck(bare)?.status).toBe(400);
-      expect(frontCheck({ ...bare, url: '/api/access?link=x' } as unknown as IncomingMessage)?.status).toBe(400);
+      expect(checked(bare)?.status).toBe(400);
+      expect(checked({ ...bare, url: '/api/access?link=x' } as unknown as IncomingMessage)?.status).toBe(400);
     }
   });
 
@@ -582,12 +801,12 @@ describe('the front check, called as a function', () => {
     forgetPrintedAccessLink();
   });
 
-  test('the check before the server is told which kind of request it is: an upgrade to the link address needs the key', () => {
+  test('the check before the server is told which kind of request it is: an upgrade to the access address needs the key', () => {
     const sent: string[] = [];
     const socket = () => ({ on: () => undefined, end: (text?: unknown) => { sent.push(String(text ?? '')); }, destroy: () => undefined });
     const response = { statusCode: 0, setHeader: () => undefined, end: () => undefined, destroy: () => undefined };
-    // A plain request for the link address goes on to the app; the same address as an upgrade does not.
-    expect(refuseBeforeTheServer('request', [message('/api/access?link=x'), response])).toBe(false);
+    // A plain request for the access address is answered here without the key; the same address as an upgrade needs it.
+    expect(refuseBeforeTheServer('request', [message('/api/access?link=x'), response])).toBe(true);
     for (const event of ['upgrade', 'connect']) {
       sent.length = 0;
       expect(refuseBeforeTheServer(event, [message('/api/access?link=x'), socket()]), event).toBe(true);

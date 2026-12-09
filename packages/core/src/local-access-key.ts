@@ -11,6 +11,8 @@
  *   the repository.
  * - A browser gets the cookie by opening a one-time link. A link carries a ticket; only the
  *   ticket's SHA-256 is stored, in `<folder>/links/`, with the time it stops working.
+ * - A command-line tool of this user never sends the key: it signs its request with it
+ *   (`signAccessRequest`), after the server proved that it holds the same key (`accessProof`).
  *
  * Node only (it reads and writes files): import it by path. It is not part of the package index,
  * so nothing that runs in a browser can pull it in.
@@ -139,7 +141,7 @@ function createKeyFile(folder: string, file: string): boolean {
   }
 }
 
-let cached: { file: string; stamp: string; key: string } | null = null;
+let cached: { file: string; stamp: string; key: string; readAt: number } | null = null;
 /**
  * The last failure, kept for a few seconds. Reading the key can wait up to a second for another
  * process to finish writing it; without this a key file that holds no key would make every request
@@ -148,11 +150,18 @@ let cached: { file: string; stamp: string; key: string } | null = null;
 let failed: { file: string; stamp: string | null; until: number; error: AccessKeyError } | null = null;
 /** How long a failure to read the key is remembered before the file is looked at again. */
 export const ACCESS_KEY_FAILURE_MEMORY_MS = 5_000;
+/**
+ * How long a remembered key is used before the file is read again, even when the file looks
+ * unchanged. A file system that reports no file number and coarse times (FAT, some network shares)
+ * can show the same stamp for a replaced file; there the old key is used for at most this long.
+ */
+export const ACCESS_KEY_RECHECK_MS = 2_000;
 
+/** What tells one version of the file from the next: which file it is, its length, and when it was written and changed. */
 function stampOf(file: string): string | null {
   try {
     const stat = statSync(file);
-    return `${stat.ino}:${stat.size}:${stat.mtimeMs}`;
+    return `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
   } catch {
     return null;
   }
@@ -163,22 +172,34 @@ function stampOf(file: string): string | null {
  * start at once: the file is created only if it does not exist, and both then read the same one.
  * The value is remembered while the file is unchanged, so `pnpm access-link --reset` takes effect
  * in a running Soldeck on its next request.
+ *
+ * A key is remembered only under the stamp the file had both before and after it was read. A file
+ * replaced during the read is read again, so a key is never remembered under the stamp of the
+ * file that replaced it.
  */
 export function readOrCreateAccessKey(folder: string = accessDirectory()): string {
   const file = join(folder, ACCESS_KEY_FILE);
   const stamp = stampOf(file);
-  if (cached && stamp && cached.file === file && cached.stamp === stamp) return cached.key;
+  if (cached && stamp && cached.file === file && cached.stamp === stamp && Date.now() - cached.readAt < ACCESS_KEY_RECHECK_MS) {
+    return cached.key;
+  }
   // A file that changed since the failure is read again at once (it may have been repaired).
   if (failed && failed.file === file && failed.stamp === stamp && Date.now() < failed.until) throw failed.error;
   failed = null;
   try {
     ensurePrivateFolder(folder);
     for (let attempt = 0; attempt < 100; attempt++) {
+      const before = stampOf(file);
       const key = readKeyFile(file);
       if (key) {
-        if (isPosix() && (statSync(file).mode & 0o077) !== 0) chmodSync(file, 0o600);
-        const now = stampOf(file);
-        cached = now ? { file, stamp: now, key } : null;
+        if (isPosix() && (statSync(file).mode & 0o077) !== 0) {
+          chmodSync(file, 0o600);
+          // The change of mode is a change of the file: read it again under its new stamp.
+          continue;
+        }
+        // Replaced while it was read: what was read may be the old file. Read again.
+        if (before === null || stampOf(file) !== before) continue;
+        cached = { file, stamp: before, key, readAt: Date.now() };
         return key;
       }
       // No file yet: create it. A file without a whole key: another process is writing it.
@@ -351,13 +372,187 @@ export function accessLinkOutstanding(hash: string, folder: string = accessDirec
   return expiresAt !== null && expiresAt > now;
 }
 
-/** The address a browser opens once. `origin` is how the browser reaches Soldeck, for example `http://127.0.0.1:3000`. */
-export function accessLinkUrl(origin: string, ticket: string): string {
-  return `${origin.replace(/\/+$/, '')}${ACCESS_LINK_PATH}?link=${ticket}`;
+/** The query parameter of a one-time link that says where the browser goes once it is linked. */
+export const ACCESS_NEXT_PARAM = 'next';
+
+/* ---------------------------------------------------------------------------------------------
+ * The development server's own addresses
+ *
+ * Soldeck's pages are served by the Next.js development server, which answers addresses of its own
+ * next to them: files for the pages (`/_next/static/…`), the hot-reload socket (`/_next/hmr`) and
+ * helpers for its error overlay (`/__nextjs_…`). Some helpers act on a plain `GET`: one opens the
+ * Node debugger, one starts an editor program. Soldeck's rule that a page view changes nothing
+ * holds only when a page view cannot reach them, so they are told apart here, by the address
+ * alone, and the check in front of the server (apps/web/src/front-check.ts) lets only the scripts
+ * of Soldeck's own pages use them.
+ * --------------------------------------------------------------------------------------------- */
+
+/**
+ * - `asset`: a file a page loads. Reading it changes nothing.
+ * - `tool`: a helper that starts something on this computer. Refused unless `SOLDECK_DEV_TOOLS` asks.
+ * - `internal`: every other address of the development server, the ones a later version adds
+ *   included. Only for the scripts of Soldeck's own pages.
+ */
+export type DevServerAddressKind = 'asset' | 'tool' | 'internal';
+
+/** `/_next…` and `/__next…`, anywhere in the path: Next.js itself tells its addresses by these. */
+const DEV_SERVER_MARK = /\/_{1,2}next/;
+/** The helpers that start something on this computer: the Node debugger and an editor program. */
+const DEV_SERVER_TOOLS = ['attach-nodejs-inspector', 'launch-editor'];
+
+function isDevServerAsset(pathname: string): boolean {
+  return pathname.startsWith('/_next/static/') || pathname === '/_next/image';
+}
+
+/** The path of `target` as a URL parser reads it (dot segments followed), or null when it cannot be read. */
+function parsedPath(path: string): string | null {
+  try {
+    return new URL(`http://soldeck.invalid${path.startsWith('/') ? '' : '/'}${path}`).pathname;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Every way a parser might read the path of `target`: as written, as a URL parser reads it, and
+ * with its %-codes read (again and again, a few times), all in lower case and with `\` as `/`.
+ */
+function pathSpellings(target: string): string[] {
+  const spellings = new Set<string>();
+  const add = (text: string | null) => {
+    if (text !== null) spellings.add(text.toLowerCase().replace(/\\/g, '/'));
+  };
+  let current = target.split(/[?#]/, 1)[0] ?? '';
+  for (let round = 0; round < 4; round += 1) {
+    add(current);
+    add(parsedPath(current));
+    const decoded = current.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16)));
+    if (decoded === current) break;
+    current = decoded;
+  }
+  return [...spellings];
+}
+
+/**
+ * What kind of address of the development server `target` (a path, with or without a query) is, or
+ * null when it is none: a page or an API address of Soldeck.
+ *
+ * It errs on the side of "internal". An address counts as the development server's own when any
+ * reading of its path carries the mark, so no spelling slips past (a page of Soldeck whose address
+ * held `/_next` would be taken for one too; there is none). It counts as a file for a page only
+ * when every reading of it starts as one: Next.js matches its helpers from the start of the path,
+ * so an address that starts as a file under every reading cannot be a helper.
+ */
+export function devServerAddressKind(target: string): DevServerAddressKind | null {
+  const spellings = pathSpellings(target);
+  if (!spellings.some(spelling => DEV_SERVER_MARK.test(spelling))) return null;
+  const written = target.split(/[?#]/, 1)[0] ?? '';
+  if (isDevServerAsset(written) && spellings.every(isDevServerAsset)) return 'asset';
+  if (spellings.some(spelling => DEV_SERVER_TOOLS.some(tool => spelling.includes(tool)))) return 'tool';
+  return 'internal';
+}
+
+/** The setting that lets the development server's debugger and editor helpers run: for work on Soldeck's own code. */
+export const DEV_TOOLS_SETTING = 'SOLDECK_DEV_TOOLS';
+
+export function devToolsWanted(env: Env = process.env): boolean {
+  return ['1', 'true', 'yes', 'on'].includes((env[DEV_TOOLS_SETTING] ?? '').trim().toLowerCase());
+}
+
+/**
+ * A place inside Soldeck to send a browser to, or `/` when `value` is anything else: another site
+ * (`//host`, `https://host`), a path with a backslash or a control character, the address that
+ * links a browser itself (which would loop), or an address of the development server's own.
+ */
+export function safeLocalPath(value: string | null | undefined): string {
+  if (typeof value !== 'string' || value.length > 2_000) return '/';
+  if (!value.startsWith('/') || value.startsWith('//') || /[\\\u0000-\u001f\u007f]/.test(value)) return '/';
+  try {
+    const base = 'http://soldeck.invalid';
+    const url = new URL(value, base);
+    if (url.origin !== base || url.pathname.startsWith('//')) return '/';
+    if (url.pathname === ACCESS_LINK_PATH) return '/';
+    if (devServerAddressKind(value) !== null || devServerAddressKind(url.pathname) !== null) return '/';
+    return `${url.pathname}${url.search}`;
+  } catch {
+    return '/';
+  }
+}
+
+/**
+ * The address a browser opens once. `origin` is how the browser reaches Soldeck, for example
+ * `http://127.0.0.1:3000`. `next` is where the browser goes afterwards (a path inside Soldeck);
+ * left out, it is the start page.
+ */
+export function accessLinkUrl(origin: string, ticket: string, next?: string): string {
+  const after = next === undefined ? '/' : safeLocalPath(next);
+  return `${origin.replace(/\/+$/, '')}${ACCESS_LINK_PATH}?link=${ticket}${after === '/' ? '' : `&${ACCESS_NEXT_PARAM}=${encodeURIComponent(after)}`}`;
+}
+
+/**
+ * The ticket in what a user pasted: a whole one-time link, or the ticket alone. Empty when there
+ * is none.
+ */
+export function ticketFromPastedLink(pasted: string): string {
+  const text = pasted.trim();
+  if (SECRET_PATTERN.test(text)) return text;
+  const match = /[?&]link=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/.exec(text);
+  return match ? match[1]! : '';
 }
 
 /* ---------------------------------------------------------------------------------------------
- * Proof: how a command-line tool learns that the program on a port holds this user's key
+ * Has a browser been linked with this key?
+ * --------------------------------------------------------------------------------------------- */
+
+const LINKED_FILE = 'browser-linked';
+let linkedNoted: { folder: string; mark: string } | null = null;
+
+/** What the file holds: not the key, and different for every key, so a replaced key starts over. */
+function linkedMark(key: string): string {
+  return createHmac('sha256', key).update('soldeck-browser-linked-v1', 'utf8').digest('hex');
+}
+
+/**
+ * Remembers, in the key folder, that a browser showed this key. `pnpm start` reads it to decide
+ * whether to open a browser by itself: it does so only while no browser has been linked with the
+ * key in use. Written once per key and process; never throws.
+ */
+export function noteBrowserLinked(key: string, folder: string = accessDirectory()): void {
+  const mark = linkedMark(key);
+  if (linkedNoted && linkedNoted.folder === folder && linkedNoted.mark === mark) return;
+  try {
+    const file = join(folder, LINKED_FILE);
+    let current = '';
+    try { current = readFileSync(file, 'utf8').trim(); } catch { /* not there yet */ }
+    if (current !== mark) {
+      const temporary = join(folder, `.${LINKED_FILE}.${process.pid}.${randomBytes(6).toString('hex')}`);
+      writeNewPrivateFile(temporary, `${mark}\n`);
+      try {
+        renameSync(temporary, file);
+      } catch (error) {
+        try { unlinkSync(temporary); } catch { /* already gone */ }
+        throw error;
+      }
+    }
+    linkedNoted = { folder, mark };
+  } catch {
+    // Not being able to remember this only means `pnpm start` opens a browser once more.
+  }
+}
+
+/** True when a browser has shown the key now in use to a Soldeck of this user. False when that cannot be read. */
+export function browserWasLinked(folder: string = accessDirectory()): boolean {
+  try {
+    const mark = linkedMark(readOrCreateAccessKey(folder));
+    return readFileSync(join(folder, LINKED_FILE), 'utf8').trim() === mark;
+  } catch {
+    return false;
+  }
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Proof: how a command-line tool and the server show each other that they hold this user's key,
+ * without either of them sending it
  * --------------------------------------------------------------------------------------------- */
 
 /** The query parameter of `GET /api/access?proof=<challenge>`. */
@@ -372,28 +567,109 @@ export function isAccessProofChallenge(value: string): boolean {
   return SECRET_PATTERN.test(value);
 }
 
-/**
- * What a Soldeck that holds `key` and listens on `port` answers to `challenge`.
- *
- * `pnpm start` and `pnpm doctor` ask "is that my Soldeck on the web port?" before they send the
- * key there: any program may listen on a port, and whatever is sent the key can use Soldeck as
- * this user. The answer is an HMAC under the key, so it can be made only by a program that can
- * read the key, and it does not disclose the key. The port the server listens on is part of what
- * is signed: a program on the port that passes the question on to a real Soldeck elsewhere gets an
- * answer for that other port, which the tool does not accept. The first line keeps these values
- * apart from anything else the key is ever used for.
- */
-export function accessProof(key: string, challenge: string, port: number): string {
-  return createHmac('sha256', key).update(`soldeck-access-proof-v1\n${challenge}\n${port}`, 'utf8').digest('hex');
+/** The two ends of one TCP connection, as the operating system reports them to the program at either end. */
+export interface ConnectionEnds {
+  serverAddress: string | undefined;
+  serverPort: number | undefined;
+  clientAddress: string | undefined;
+  clientPort: number | undefined;
 }
 
-/** True when `answer` is the proof for this key, challenge and port. */
-export function accessProofMatches(answer: unknown, key: string, challenge: string, port: number): boolean {
-  return typeof answer === 'string' && /^[0-9a-f]{64}$/.test(answer) && secretsEqual(answer, accessProof(key, challenge, port));
+const CONNECTION_NAME_PATTERN = /^[0-9a-f.:]{2,45}\/[0-9]{1,5}<[0-9a-f.:]{2,45}\/[0-9]{1,5}$/;
+
+/**
+ * One connection as text, the same at both ends: the address and port the server accepted it on,
+ * and the address and port the caller made it from. Null when either end is not known.
+ *
+ * On one computer no two connections have the same four values at the same time. A program that
+ * receives a request and passes it on has to do so over a connection of its own, which has other
+ * values, so what is signed for one connection is worth nothing on another.
+ */
+export function accessConnectionName(ends: ConnectionEnds): string | null {
+  const end = (address: string | undefined, port: number | undefined): string | null => {
+    if (typeof address !== 'string' || !Number.isInteger(port) || port! < 1 || port! > 65_535) return null;
+    // An IPv4 connection accepted by an IPv6 socket reports `::ffff:127.0.0.1`.
+    const plain = address.toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, '');
+    return /^[0-9a-f.:]{2,45}$/.test(plain) ? `${plain}/${port}` : null;
+  };
+  const server = end(ends.serverAddress, ends.serverPort);
+  const client = end(ends.clientAddress, ends.clientPort);
+  return server && client ? `${server}<${client}` : null;
+}
+
+/**
+ * What a Soldeck that holds `key` answers to `challenge` on the connection `connection`
+ * (`accessConnectionName`).
+ *
+ * `pnpm start` and `pnpm doctor` ask "is that my Soldeck on the web port?". The answer is an HMAC
+ * under the key, so only a program that can read the key can make it, and it does not disclose the
+ * key. The connection is part of what is signed: a program on the port that passes the question on
+ * to a real Soldeck (on another port, on another loopback address, or one that starts a moment
+ * later) gets an answer for its own connection to that Soldeck, which the tool does not accept.
+ * The first line keeps these values apart from anything else the key is ever used for.
+ */
+export function accessProof(key: string, challenge: string, connection: string): string {
+  return createHmac('sha256', key).update(`soldeck-access-proof-v2\n${challenge}\n${connection}`, 'utf8').digest('hex');
+}
+
+/** True when `answer` is the proof for this key, challenge and connection. */
+export function accessProofMatches(answer: unknown, key: string, challenge: string, connection: string): boolean {
+  return typeof answer === 'string' && /^[0-9a-f]{64}$/.test(answer) && secretsEqual(answer, accessProof(key, challenge, connection));
+}
+
+/** The request header in which a command-line tool of this user signs a request instead of sending the key. */
+export const ACCESS_SIGNATURE_HEADER = 'x-soldeck-signature';
+/** How long a signature is good for. Both ends run on one computer, so on one clock. */
+export const ACCESS_SIGNATURE_MAX_AGE_MS = 30_000;
+
+export interface SignedAccessRequest {
+  /** Only `GET`: a signature covers no request body. */
+  method: string;
+  /** The path and query as sent, for example `/api/health`. */
+  target: string;
+  /** The connection the request is sent on (`accessConnectionName`). */
+  connection: string;
+}
+
+function requestSignature(key: string, request: SignedAccessRequest, time: number): string {
+  return createHmac('sha256', key)
+    .update(`soldeck-access-request-v1\n${request.method.toUpperCase()}\n${request.target}\n${time}\n${request.connection}`, 'utf8')
+    .digest('hex');
+}
+
+/**
+ * The value of `ACCESS_SIGNATURE_HEADER` for one request: proof that the sender holds the key,
+ * good for this method and address, on this connection, for half a minute. It is what `pnpm start`
+ * and `pnpm doctor` send instead of the key, so whatever listens on the port never receives the
+ * key, and what it does receive is of no use anywhere else.
+ */
+export function signAccessRequest(key: string, request: SignedAccessRequest, now: number = Date.now()): string {
+  return `v1 ${now} ${request.connection} ${requestSignature(key, request, now)}`;
+}
+
+/**
+ * The connection a signed request names, when the signature is good for this key, method and
+ * address and is not older than half a minute. Null otherwise. The caller that can see the
+ * connection (the check in front of the server) compares the name with the connection the request
+ * arrived on.
+ */
+export function signedAccessRequestConnection(
+  header: string | null | undefined, key: string, request: { method: string; target: string }, now: number = Date.now(),
+): string | null {
+  if (!header || request.method.toUpperCase() !== 'GET') return null;
+  const match = /^v1 ([0-9]{1,15}) (\S{1,120}) ([0-9a-f]{64})$/.exec(header);
+  if (!match) return null;
+  const time = Number(match[1]);
+  const connection = match[2]!;
+  if (!CONNECTION_NAME_PATTERN.test(connection)) return null;
+  const good = secretsEqual(match[3]!, requestSignature(key, { ...request, connection }, time));
+  if (!good || Math.abs(now - time) > ACCESS_SIGNATURE_MAX_AGE_MS) return null;
+  return connection;
 }
 
 /** Tests: forget the remembered key and the remembered failure. */
 export function forgetCachedAccessKey(): void {
   cached = null;
   failed = null;
+  linkedNoted = null;
 }

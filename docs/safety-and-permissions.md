@@ -119,10 +119,15 @@ Turning protection off triggers a warning you must confirm.
 
 Soldeck shows and works on only the projects your signed-in account can reach in Google Cloud right now.
 
-- Soldeck hides any project your account cannot reach everywhere.
+- Soldeck hides any project your account cannot reach everywhere. An id that addresses something in a hidden project (in the path of a link or request, or as the thing a request acts on) gets the same `404 Not found.` answer as an id that does not exist.
+- An id that only filters a list is never refused. Activity for one Environment, the operations of one grouping or a project's settings tab for one Environment open for any id. For an id in a hidden project, or one that no longer exists, they show an empty list or the default view, the same for both. So history stays readable after something is deleted.
+- A hidden id placed anywhere else in a request, such as free text, is refused, while an unknown id there is not; [Known limits](known-limits.md#more-than-one-google-account-on-the-same-computer) says what that gives away.
 - Background work for a hidden project waits, and nothing is deleted.
 - The project reappears when an account that can reach it signs in.
-- Soldeck checks again after 15 minutes.
+- Soldeck checks again after 15 minutes, after you sign out and in, and at once (at most once a minute) when a request of an account with a hidden project names a hidden project or addresses something that does not exist.
+- On a copied database, "No, this is a copy" applies only to projects your account can reach and is recorded per project. Taking over an install id that also covers hidden projects always asks first without naming or counting them, records an Activity entry per covered project, and shows a notice to each other account that reaches those projects. The notice is kept per account on the server, so it shows in every browser until that account closes it. A later take-over of something else does not remove it; it ends by itself only when the same project is taken over again or the install gets a new id.
+- One answer shows as one Activity entry, counting only what your account can reach, in the list and when you open it. Activity narrowed to one project shows that project's part.
+- A project cannot be deleted while an unfinished deletion still has work in it. When that deletion also covers a project you cannot reach, Soldeck names nothing of it and tells you to sign in with an account that reaches all of it.
 
 This keeps one person's projects out of another person's view on a shared computer. It is not a security boundary because both accounts use the same local database. See [ADR 0006](adr/0006-show-only-reachable-projects.md), [Signing in](signing-in.md) and [SECURITY.md](../SECURITY.md#what-another-google-account-sees-on-the-same-computer).
 

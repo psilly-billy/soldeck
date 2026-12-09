@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { isUuid, JobError, type ActorContext } from '@soldeck/core';
+import { isUuid, JobError, NotVisibleToAccountError, type ActorContext } from '@soldeck/core';
 import { AuthGate } from '@/components/auth-gate';
 import { JobDetailView } from '@/components/jobs/job-detail';
 import { loadResourceWorkspace } from '@/components/resource-detail/load-resource-workspace';
@@ -24,7 +24,10 @@ const loadJobDetailCached = cacheForActor(async (
   id: string,
 ) => {
   const runtime = await getJobsRuntime(actor);
-  return runtime.detail(origin, id);
+  const detail = await runtime.detail(origin, id);
+  // The page does not rely on its address having been checked: a job of a project the account cannot reach is not found.
+  if (actor.hiddenCloudTargetIds?.includes(detail.target.id)) throw new NotVisibleToAccountError();
+  return detail;
 });
 
 export async function generateMetadata({
@@ -100,7 +103,7 @@ export default async function JobDetailPage({
       </main>
     );
   } catch (error) {
-    if (error instanceof JobError && error.status === 404) {
+    if (error instanceof NotVisibleToAccountError || (error instanceof JobError && error.status === 404)) {
       notFound();
     }
     throw error;

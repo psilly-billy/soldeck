@@ -8,11 +8,11 @@ import { createConnection, createServer, type Socket } from 'node:net';
 import { delimiter, isAbsolute, join, posix, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  ACCESS_LINK_PATH, ACCESS_PROOF_PARAM, accessCookieHeader, accessDirectory, accessLinkUrl, accessProofMatches, createAccessLinkTicket,
-  newAccessProofChallenge, readOrCreateAccessKey,
+  ACCESS_LINK_PATH, ACCESS_PROOF_PARAM, ACCESS_SIGNATURE_HEADER, accessConnectionName, accessDirectory, accessLinkUrl, accessProofMatches,
+  createAccessLinkTicket, newAccessProofChallenge, readOrCreateAccessKey, signAccessRequest,
 } from '../../packages/core/src/local-access-key';
 import {
-  resolveTofuBinary, TofuBinaryError, tofuStartFailureMessage, type TofuBinary,
+  resolveTofuBinary, TofuBinaryError, tofuStartFailureCode, tofuStartFailureMessage, type TofuBinary,
 } from '../../packages/core/src/tofu-binary';
 import { localDatabasePort, parsePort } from '../../packages/db/src/local-database-url';
 import { DATABASE_SCHEMA_VERSION } from '../../packages/db/src/schema-version';
@@ -192,23 +192,39 @@ export interface HealthBody {
   authentication?: { status?: string };
 }
 
-interface LocalAnswer { status: number; body: string; socket: Socket }
+interface LocalAnswer {
+  status: number;
+  body: string;
+  socket: Socket;
+  /** The connection the answer arrived on, as text (`accessConnectionName`). Null when the system does not say. */
+  connection: string | null;
+}
 
 class ConnectionChanged extends Error {}
+
+/** The connection behind `socket`, seen from the end that made it: the far end is the server. */
+function connectionNameOf(socket: Socket): string | null {
+  return accessConnectionName({
+    serverAddress: socket.remoteAddress, serverPort: socket.remotePort,
+    clientAddress: socket.localAddress, clientPort: socket.localPort,
+  });
+}
+
+/** A request that is signed: it leaves on `socket` or not at all, and `sign` makes the header for that connection. */
+interface SignedOn {
+  socket: Socket;
+  sign: (connection: string) => string;
+}
 
 /**
  * One `GET` to 127.0.0.1:`port` through `agent`. Nothing is sent before the connection is known:
  * the request leaves with `end()`, which is called only once the connection is the one in
- * `onlyOn` (when given). The answer is read up to 1 MiB.
+ * `signedOn` (when given). The access key is never a part of it: a request that must show it comes
+ * from this user is signed for that one connection. The answer is read up to 1 MiB.
  */
-function localGet(
-  agent: Agent, port: number, path: string, timeoutMs: number, options: { cookie?: string; onlyOn?: Socket } = {},
-): Promise<LocalAnswer> {
+function localGet(agent: Agent, port: number, path: string, timeoutMs: number, signedOn?: SignedOn): Promise<LocalAnswer> {
   return new Promise((resolve, reject) => {
-    const request = httpRequest({
-      host: '127.0.0.1', port, path, method: 'GET', agent,
-      headers: { Accept: 'application/json', ...(options.cookie ? { Cookie: options.cookie } : {}) },
-    });
+    const request = httpRequest({ host: '127.0.0.1', port, path, method: 'GET', agent, headers: { Accept: 'application/json' } });
     const timer = setTimeout(() => request.destroy(new Error('No answer in time.')), timeoutMs);
     const fail = (error: Error) => {
       clearTimeout(timer);
@@ -216,6 +232,9 @@ function localGet(
     };
     request.once('error', fail);
     request.once('response', response => {
+      // Read now: once the answer has ended it no longer says which connection it came on, or where that led.
+      const socket = response.socket;
+      const connection = connectionNameOf(socket);
       const chunks: Buffer[] = [];
       let length = 0;
       response.on('data', (chunk: Buffer) => {
@@ -226,19 +245,30 @@ function localGet(
       response.once('error', fail);
       response.once('end', () => {
         clearTimeout(timer);
-        resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8'), socket: response.socket });
+        resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8'), socket, connection });
       });
     });
     request.once('socket', socket => {
-      if (options.onlyOn && socket !== options.onlyOn) request.destroy(new ConnectionChanged('The connection changed.'));
-      else request.end();
+      if (signedOn) {
+        // Only a connection that is open has two ends to name, and only this one is known to lead to Soldeck.
+        const connection = socket === signedOn.socket ? connectionNameOf(socket) : null;
+        if (!connection) {
+          request.destroy(new ConnectionChanged('The connection changed.'));
+          return;
+        }
+        request.setHeader(ACCESS_SIGNATURE_HEADER, signedOn.sign(connection));
+      }
+      request.end();
     });
   });
 }
 
-/** A fresh one-time link that links a browser to the Soldeck on `port`. Throws `AccessKeyError` when the key folder cannot be used. */
-export function newAccessLink(port: number, env: Env = process.env): string {
-  return accessLinkUrl(`http://127.0.0.1:${port}`, createAccessLinkTicket(accessDirectory(env)).ticket);
+/**
+ * A fresh one-time link that links a browser to the Soldeck on `port`. `next` is where the browser
+ * goes afterwards (a path inside Soldeck). Throws `AccessKeyError` when the key folder cannot be used.
+ */
+export function newAccessLink(port: number, env: Env = process.env, next?: string): string {
+  return accessLinkUrl(`http://127.0.0.1:${port}`, createAccessLinkTicket(accessDirectory(env)).ticket, next);
 }
 
 /**
@@ -246,9 +276,16 @@ export function newAccessLink(port: number, env: Env = process.env): string {
  * user's Soldeck (or nothing answers).
  *
  * Health needs the access key, and any program may be listening on the port: one of another user,
- * waiting for exactly this request. So the key is sent only after the program there has proved
- * that it holds the same key (`accessProof`: an answer that only the key can make, tied to this
- * port, that does not disclose the key), and only on the very connection the proof arrived on.
+ * waiting for exactly this request. So the key is never sent, to anything:
+ *
+ * 1. The program on the port first proves that it holds this user's key (`accessProof`: an answer
+ *    only the key can make, that does not disclose the key). The proof names the connection it
+ *    was given on, both ends. A program that passes the question on to a real Soldeck gets a proof
+ *    for its own connection to that Soldeck, which is not this one, and is asked nothing more.
+ * 2. The health request then goes out on that same connection, signed with the key
+ *    (`signAccessRequest`) instead of carrying it. The signature is good for `GET /api/health` on
+ *    that one connection for half a minute, and a real Soldeck accepts it on no other.
+ *
  * `env` is the environment the web app runs with, so both look for the key in the same folder.
  */
 export async function fetchHealth(port: number, timeoutMs = 3_000, env: Env = process.env): Promise<HealthBody | null> {
@@ -259,16 +296,20 @@ export async function fetchHealth(port: number, timeoutMs = 3_000, env: Env = pr
     return null;
   }
   const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  const healthPath = '/api/health';
   try {
     // A second try only when the server closed the connection between the two requests.
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const challenge = newAccessProofChallenge();
         const proof = await localGet(agent, port, `${ACCESS_LINK_PATH}?${ACCESS_PROOF_PARAM}=${challenge}`, timeoutMs);
-        if (proof.status !== 200) return null;
+        if (proof.status !== 200 || !proof.connection) return null;
         const answer = (JSON.parse(proof.body) as { proof?: unknown } | null)?.proof;
-        if (!accessProofMatches(answer, key, challenge, port)) return null;
-        const health = await localGet(agent, port, '/api/health', timeoutMs, { cookie: accessCookieHeader(key), onlyOn: proof.socket });
+        if (!accessProofMatches(answer, key, challenge, proof.connection)) return null;
+        const health = await localGet(agent, port, healthPath, timeoutMs, {
+          socket: proof.socket,
+          sign: connection => signAccessRequest(key, { method: 'GET', target: healthPath, connection }),
+        });
         const body = JSON.parse(health.body) as HealthBody;
         return typeof body?.status === 'string' ? body : null;
       } catch (error) {
@@ -458,17 +499,24 @@ export interface TofuStartResult {
   startError?: string;
 }
 
-/** Starts the OpenTofu program the way the worker does: directly, never through a shell. */
-export function startTofuDirectly(file: string, args: string[], timeoutMs = 20_000): Promise<TofuStartResult> {
+/**
+ * Starts the OpenTofu program the way the worker does: directly, never through a shell. Never
+ * rejects: a program that cannot be started is an answer (`startError`), also when Node refuses
+ * to start it at all and throws instead of reporting it later (it does that for some files, such
+ * as a `.ps1` on Windows).
+ */
+export function startTofuDirectly(
+  file: string, args: string[], timeoutMs = 20_000, run: typeof execFile = execFile,
+): Promise<TofuStartResult> {
   return new Promise(resolve => {
-    execFile(file, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
-      const code = (error as NodeJS.ErrnoException | null)?.code;
-      resolve({
-        ok: !error,
-        stdout: String(stdout ?? '').trim(),
-        ...(typeof code === 'string' && /^(E[A-Z0-9]+|UNKNOWN)$/.test(code) ? { startError: code } : {}),
+    try {
+      run(file, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+        const startError = error ? tofuStartFailureCode(error) : null;
+        resolve({ ok: !error, stdout: String(stdout ?? '').trim(), ...(startError ? { startError } : {}) });
       });
-    });
+    } catch (error) {
+      resolve({ ok: false, stdout: '', startError: tofuStartFailureCode(error, true)! });
+    }
   });
 }
 
@@ -562,7 +610,10 @@ export async function checkWebPort(env: Env): Promise<{ result: CheckResult; run
         detail: `in use; GET /api/health answered HTTP ${httpStatus} without Soldeck's health JSON`,
         fix: [
           'If this is Soldeck, look at its terminal for a build or runtime error',
-          ...(httpStatus === 401 ? ['HTTP 401 can be a Soldeck that uses another access key: started by another user of this computer, or with another SOLDECK_ACCESS_DIR'] : []),
+          ...(httpStatus === 401 ? [
+            'HTTP 401 can be a Soldeck that was started before an update: stop it and start it again',
+            'HTTP 401 can also be a Soldeck that uses another access key: started by another user of this computer, or with another SOLDECK_ACCESS_DIR',
+          ] : []),
           `Otherwise add SOLDECK_WEB_PORT=${port === DEFAULT_WEB_PORT ? 3001 : port + 1} to .env (used by pnpm start), or run pnpm dev --port <free port>`,
         ],
       },

@@ -84,6 +84,25 @@ async function audit(db: Queryable, target: Pick<TargetRow, 'organizationId' | '
     VALUES ($1, $2, $3, $4, $5, $6)`, [target.organizationId, target.id, actor, action, outcome, details]);
 }
 
+/** A deletion that is running or stopped and still has work in project `$2`. */
+const UNFINISHED_DELETION_HERE = `ad.organization_id = $1 AND ad.status IN ('running', 'incomplete')
+  AND EXISTS (SELECT 1 FROM LATERAL (${deletionPlanCloudTargetsSql('ad', { onlyUnfinished: true })}) dp WHERE dp.cloud_target_id = $2)`;
+/** That deletion also covers a project the reader cannot reach (`$3`), so the reader is shown nothing of it. */
+const DELETION_OUT_OF_REACH = `EXISTS (SELECT 1 FROM LATERAL (${deletionPlanCloudTargetsSql('ad')}) hp
+  WHERE hp.cloud_target_id = ANY($3::uuid[]))`;
+
+/**
+ * The blocker for a deletion the reader cannot be shown: no name, no count, no link to it, and
+ * what the reader can do about it.
+ */
+export const DELETION_OUT_OF_REACH_BLOCKER: ProjectDeletionBlocker = {
+  kind: 'work',
+  message: 'A deletion that is not finished still has work in this project, and it also covers a project this Google account cannot reach. ' +
+    'Sign in with a Google account that reaches every project of that deletion and finish or cancel it there. Then this project can be deleted.',
+  href: '/settings',
+  linkLabel: 'Open Settings',
+};
+
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 /** A resource Soldeck manages that is, or may be, in Google Cloud (the same rule as deleting an environment). */
@@ -93,8 +112,14 @@ const LIVE_RESOURCE = `mr.released_at IS NULL AND NOT (mr.status = 'healthy' AND
  * What must be gone before the project can be deleted: resources Soldeck manages, and work that
  * is running, queued or waiting for a confirmation. Empty when the project can be deleted.
  * Call it while holding the project row, so nothing can start between the check and the deletion.
+ *
+ * `hiddenCloudTargetIds`: the projects the reader cannot reach. A deletion that also covers one of
+ * them is hidden from the reader everywhere (Activity included), so it still blocks, but with a
+ * sentence the reader can act on that names and counts nothing of it.
  */
-export async function projectDeletionBlockers(db: Queryable, organizationId: string, targetId: string): Promise<ProjectDeletionBlocker[]> {
+export async function projectDeletionBlockers(
+  db: Queryable, organizationId: string, targetId: string, hiddenCloudTargetIds: readonly string[] = [],
+): Promise<ProjectDeletionBlocker[]> {
   const keys = [organizationId, targetId];
   const base = `/projects/${targetId}`;
   const blockers: ProjectDeletionBlocker[] = [];
@@ -139,15 +164,15 @@ export async function projectDeletionBlockers(db: Queryable, organizationId: str
       SELECT environment_id FROM resource_ownership_changes WHERE organization_id = $1 AND cloud_target_id = $2
         AND status NOT IN ('succeeded', 'failed', 'cancelled', 'expired')
       UNION ALL
-      SELECT NULL::uuid FROM application_deletions ad WHERE ad.organization_id = $1 AND ad.status IN ('running', 'incomplete')
-        AND EXISTS (SELECT 1 FROM LATERAL (${deletionPlanCloudTargetsSql('ad')}) dp WHERE dp.cloud_target_id = $2)
+      SELECT NULL::uuid FROM application_deletions ad WHERE ${UNFINISHED_DELETION_HERE}
+        AND NOT ${DELETION_OUT_OF_REACH}
       UNION ALL
       SELECT NULL::uuid FROM iam_mutation_requests WHERE organization_id = $1 AND cloud_target_id = $2
         AND status = 'requested' AND created_at > clock_timestamp() - interval '2 minutes'
     )
     SELECT a.environment_id AS "environmentId", envs.name AS "environmentName", count(*)::int AS count
     FROM active a LEFT JOIN envs ON envs.id = a.environment_id
-    GROUP BY a.environment_id, envs.name ORDER BY envs.name NULLS FIRST`, keys);
+    GROUP BY a.environment_id, envs.name ORDER BY envs.name NULLS FIRST`, [...keys, [...hiddenCloudTargetIds]]);
   for (const row of work) {
     const where = row.environmentName ? `the environment ${row.environmentName}` : 'this project';
     blockers.push({
@@ -158,6 +183,9 @@ export async function projectDeletionBlockers(db: Queryable, organizationId: str
       linkLabel: 'Open Activity',
     });
   }
+  const { rowCount: outOfReach } = await db.query(`SELECT 1 FROM application_deletions ad
+    WHERE ${UNFINISHED_DELETION_HERE} AND ${DELETION_OUT_OF_REACH} LIMIT 1`, [...keys, [...hiddenCloudTargetIds]]);
+  if (outOfReach) blockers.push(DELETION_OUT_OF_REACH_BLOCKER);
   return blockers;
 }
 
@@ -185,14 +213,16 @@ export function projectDeletions(pool: Pool, boss: PgBoss, scope: string | Actor
   const actorName = typeof scope === 'string' ? 'local operator' : (scope.googleEmail ?? scope.actor);
   const now = () => deps.now?.() ?? new Date();
 
+  const hidden = hiddenTargetsOf(scope);
+
   /** A change to one project record asked for by a request: it answers `waiting_for_change` while a running change holds the row. */
   const change = <T>(targetId: string, run: (client: PoolClient) => Promise<T>) =>
-    requestTransaction(pool, { organizationId, cloudTargetId: targetId, hiddenCloudTargetIds: hiddenTargetsOf(scope) }, run);
+    requestTransaction(pool, { organizationId, cloudTargetId: targetId, hiddenCloudTargetIds: hidden }, run);
 
   async function findRow(db: Queryable, targetId: string, lock = ''): Promise<TargetRow> {
     if (!isUuid(targetId)) throw new CloudTargetNotFound('Project not found.');
     const { rows: [row] } = await db.query<TargetRow>(`SELECT ${targetColumns} FROM cloud_targets
-      WHERE organization_id = $1 AND id = $2 ${lock}`, [organizationId, targetId]);
+      WHERE organization_id = $1 AND id = $2 AND NOT (id = ANY($3::uuid[])) ${lock}`, [organizationId, targetId, hidden]);
     if (!row) throw new CloudTargetNotFound('Project not found.');
     return row;
   }
@@ -212,7 +242,7 @@ export function projectDeletions(pool: Pool, boss: PgBoss, scope: string | Actor
       if (row.disconnectedAt) throw new CloudTargetNotFound('Project not found.');
       const recordsBucket = row.stateBucketSource === 'project' ? row.stateBucket : null;
       const [blockers, counts] = await Promise.all([
-        projectDeletionBlockers(pool, organizationId, targetId),
+        projectDeletionBlockers(pool, organizationId, targetId, hidden),
         unmanagedCounts(pool, organizationId, targetId, recordsBucket),
       ]);
       return {
@@ -234,7 +264,7 @@ export function projectDeletions(pool: Pool, boss: PgBoss, scope: string | Actor
           if (row.googleDeletedAt) throw new CloudTargetConflict('This project is already deleted in Google Cloud.');
           if (row.disconnectedAt) throw new CloudTargetConflict('This project is disconnected. Reconnect it before you delete it.');
           if (confirmProjectId !== row.projectId) throw new InvalidProjectDeletion('Type the project ID exactly to confirm.');
-          const blockers = await projectDeletionBlockers(client, organizationId, targetId);
+          const blockers = await projectDeletionBlockers(client, organizationId, targetId, hidden);
           if (blockers.length) throw new ProjectNotEmptyError(blockers);
           const recordsBucket = row.stateBucketSource === 'project' ? row.stateBucket : null;
           const counts = await unmanagedCounts(client, organizationId, targetId, recordsBucket);
@@ -330,15 +360,17 @@ export function projectDeletions(pool: Pool, boss: PgBoss, scope: string | Actor
     async findDeleted(targetId: string): Promise<DeletedProjectRecord | null> {
       if (!isUuid(targetId)) return null;
       const { rows: [row] } = await pool.query<TargetRow>(`SELECT ${targetColumns} FROM cloud_targets
-        WHERE organization_id = $1 AND id = $2 AND google_deleted_at IS NOT NULL`, [organizationId, targetId]);
+        WHERE organization_id = $1 AND id = $2 AND google_deleted_at IS NOT NULL AND NOT (id = ANY($3::uuid[]))`,
+      [organizationId, targetId, hidden]);
       return row ? toRecord(row) : null;
     },
 
     /** Records that Google no longer shows the project (best effort; the list works without it). */
     async notePurged(targetId: string): Promise<void> {
       await pool.query(`UPDATE cloud_targets SET google_purged_at = clock_timestamp()
-        WHERE organization_id = $1 AND id = $2 AND google_deleted_at IS NOT NULL AND google_purged_at IS NULL`,
-      [organizationId, targetId]);
+        WHERE organization_id = $1 AND id = $2 AND google_deleted_at IS NOT NULL AND google_purged_at IS NULL
+          AND NOT (id = ANY($3::uuid[]))`,
+      [organizationId, targetId, hidden]);
     },
 
     /** The status of one deleted project, given what Google says now. */

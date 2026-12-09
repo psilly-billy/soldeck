@@ -1,5 +1,7 @@
 // pnpm start — runs the web app and the worker together with prefixed output.
 // Ctrl-C stops both (a second Ctrl-C forces it). Web port: SOLDECK_WEB_PORT (default 3000) or `pnpm start --port N`.
+// When Soldeck is ready it prints a one-time link, and opens it in your default browser while no browser has
+// been linked yet (`--open` always, `--no-open` or SOLDECK_OPEN_BROWSER=0 never): see start-open.ts.
 // `pnpm dev` and `pnpm worker` still work on their own in separate terminals.
 //
 // How stopping works, so that no process is left behind:
@@ -14,6 +16,9 @@ import { createInterface } from 'node:readline';
 import { loadRootEnv } from './env.mjs';
 import { describeDatabaseUrl, fetchHealth, newAccessLink, portInUse, rootDirFrom, usesComposeDatabase, webPort } from './checks';
 import { startCommands } from './start-commands';
+import { openChoiceFromArgs, readyLines, repeatUntilDone, shouldOpenBrowser } from './start-open';
+import { accessDirectory, browserWasLinked } from '../../packages/core/src/local-access-key';
+import { browserOpeningUnavailable, openInBrowser } from '../../packages/core/src/local-access-open';
 import { databaseUrlFromEnv, localDatabasePort, parsePort } from '../../packages/db/src/local-database-url';
 
 // A closed terminal or a pipe whose reader went away (`pnpm start | tee log`, then Ctrl-C) must not crash us
@@ -29,9 +34,10 @@ const port = portIndex === -1
   ? webPort(env)
   : parsePort(args[portIndex].includes('=') ? args[portIndex].split('=')[1] : args[portIndex + 1]);
 if (!port) {
-  console.error('Usage: pnpm start [--port <port>]');
+  console.error('Usage: pnpm start [--port <port>] [--open | --no-open]');
   process.exit(2);
 }
+const openChoice = openChoiceFromArgs(args);
 const url = `http://127.0.0.1:${port}`;
 
 // Fail fast with a fix instead of two screens of connection errors.
@@ -59,6 +65,8 @@ interface Proc { name: string; prefix: string; child: ChildProcess; pid: number 
 const procs: Proc[] = [];
 
 let stopping = false;
+/** Stops the wait for the server to be ready. Set where that wait starts, at the end of this file. */
+let stopAnnouncing: () => void = () => undefined;
 let forced = false;
 let exitCode = 0;
 
@@ -153,7 +161,7 @@ function stopAll(reason: StopReason) {
     return;
   }
   stopping = true;
-  clearInterval(announce);
+  stopAnnouncing();
   console.log(`Stopping web and worker...${reason === 'signal' ? ' (Ctrl-C again to force)' : ''}`);
   if (isWindows) {
     // After a console Ctrl-C the children are already stopping by themselves. Otherwise they got no signal,
@@ -191,32 +199,42 @@ for (const command of startCommands(rootDir, port)) run(command.name, colors[com
 
 /**
  * Where to open Soldeck: a one-time link that also links the browser (packages/core/src/local-access-key.ts).
- * It works whether or not the browser was linked before.
+ * It works whether or not the browser was linked before. While no browser has been linked with this user's
+ * key, the link is also opened in the default browser, so a first run needs no copying from the terminal.
+ * Opening never fails the start: when it cannot be done, the link is still printed.
  */
-const openLines = (): string => {
+const openLines = async (): Promise<string> => {
+  let link: string;
   try {
-    return `open ${newAccessLink(port, env)}\n`
-      + `That link works once, for 10 minutes: it links your browser to this Soldeck. After that, ${url} is enough.`;
+    link = newAccessLink(port, env);
   } catch (error) {
-    return `open ${url}\n${error instanceof Error ? error.message : 'Soldeck could not make a link for your browser.'}`;
+    return `open ${url}
+${error instanceof Error ? error.message : 'Soldeck could not make a link for your browser.'}`;
   }
-}
+  const wanted = shouldOpenBrowser({
+    choice: openChoice, unavailable: browserOpeningUnavailable(env), linked: browserWasLinked(accessDirectory(env)),
+  });
+  const opened = wanted ? await openInBrowser(link, { env, folder: accessDirectory(env) }) : false;
+  return readyLines({ link, url, opened });
+};
 
-// Tell the user when the app is actually up (the worker needs a few seconds to report in).
+// Tell the user when the app is actually up (the worker needs a few seconds to report in). One look at a
+// time, and one announcement: a look at a server that is still compiling can take longer than the pause
+// between looks.
 const started = Date.now();
 let firstAnswer = 0;
-const announce = setInterval(async () => {
-  if (stopping) return clearInterval(announce);
+stopAnnouncing = repeatUntilDone(3_000, async () => {
+  if (stopping) return true;
   const health = await fetchHealth(port, 2_000, env);
-  if (stopping) return;
+  if (stopping) return true;
   if (health) firstAnswer ||= Date.now();
   if (health?.status === 'ready') {
-    clearInterval(announce);
-    console.log(`\nSoldeck is ready: ${openLines()}\n`);
-  } else if (health && Date.now() - firstAnswer > 60_000) {
-    clearInterval(announce);
-    console.log(`\nSoldeck is up but reports "${health.status}". Run pnpm doctor to see why. To look at it: ${openLines()}\n`);
-  } else if (Date.now() - started > 240_000) {
-    clearInterval(announce);
+    console.log(`\nSoldeck is ready: ${await openLines()}\n`);
+    return true;
   }
-}, 3_000);
+  if (health && Date.now() - firstAnswer > 60_000) {
+    console.log(`\nSoldeck is up but reports "${health.status}". Run pnpm doctor to see why. To look at it: ${await openLines()}\n`);
+    return true;
+  }
+  return Date.now() - started > 240_000;
+});

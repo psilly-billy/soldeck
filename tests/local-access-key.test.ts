@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
   ACCESS_COOKIE_MAX_AGE_SECONDS, ACCESS_KEY_FAILURE_MEMORY_MS, ACCESS_LINK_TTL_MS, accessCookieHeader, accessCookieValues, accessDirectory,
   AccessKeyError, accessLinkOutstanding, accessLinkUrl, accessSetCookie, cookieCarriesKey, createAccessLinkTicket,
-  forgetCachedAccessKey, readOrCreateAccessKey, resetAccessKey, secretsEqual, useAccessLinkTicket,
+  forgetCachedAccessKey, readOrCreateAccessKey, resetAccessKey, safeLocalPath, secretsEqual, useAccessLinkTicket,
 } from '../packages/core/src/local-access-key';
 
 let folder: string;
@@ -271,7 +271,7 @@ describe('a key file that cannot be used', () => {
   }, 30_000);
 });
 
-describe('what the reviewers broke without a test noticing', () => {
+describe('what a change could break without another test noticing', () => {
   test('the key and every ticket are 32 random bytes, never repeated', () => {
     const keys = new Set<string>();
     for (let index = 0; index < 8; index++) {
@@ -339,5 +339,70 @@ describe('a ticket whose file cannot be deleted', () => {
     }
     // Still there, and still good once it can be deleted.
     expect(useAccessLinkTicket(ticket, folder)).toBe(true);
+  });
+});
+
+describe('the place a browser is sent to after it is linked', () => {
+  /** Where a browser really ends up when it is told to go to `location` from a page of Soldeck. */
+  const landsOn = (location: string) => new URL(location, 'http://127.0.0.1:3000/api/access').href;
+
+  test('a path inside Soldeck is kept as it is', () => {
+    for (const [given, kept] of [
+      ['/', '/'], ['/settings', '/settings'], ['/projects/p1?tab=map&x=1', '/projects/p1?tab=map&x=1'], ['/a/../../b', '/b'], ['/a/./b', '/a/b'],
+      ['/projects/p%20one', '/projects/p%20one'], ['/x?next=https://evil.example/', '/x?next=https://evil.example/'], ['/api/health', '/api/health'],
+      ['/x#part', '/x'], ['/x?a=//evil.example', '/x?a=//evil.example'], ['/@evil.example', '/@evil.example'], ['/x:y@evil.example', '/x:y@evil.example'],
+    ]) {
+      expect(safeLocalPath(given), given).toBe(kept);
+    }
+  });
+
+  test('anything that could lead to another site, or back to the link itself, becomes the start page', () => {
+    const elsewhere = [
+      // another site, written every way a browser reads as one
+      'https://evil.example/', 'http://evil.example', '//evil.example', '//evil.example/x', '///evil.example', '////evil.example/',
+      '/\\evil.example', '\\\\evil.example', '/\\/evil.example', '\\/evil.example', '/\\\\evil.example', 'http:evil.example', 'http:/evil.example',
+      // a path that only becomes `//host` once its dots are followed
+      '/..//evil.example', '/.//evil.example', '/x/..//evil.example', '/x/../..//evil.example/y', '/././/evil.example', '/%2e%2e//evil.example',
+      '/%2E//evil.example', '/x/%2e%2e//evil.example',
+      // a name and password in front of a host
+      'https://user:pass@evil.example/', '//user@evil.example', '//127.0.0.1:3000@evil.example/', 'http://127.0.0.1:3000@evil.example/',
+      'http://127.0.0.1:3000.evil.example/', '//127.0.0.1:3000/settings',
+      // other schemes, and no path at all
+      'javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html,<script>alert(1)</script>', 'file:///etc/passwd', 'settings', '', ' ', '?x=1', '#x',
+      ' /settings', 'evil.example',
+      // tabs, line ends and other control characters, which some parsers drop
+      '/\tevil.example', '/\t/evil.example', '\t//evil.example', '/x\r\nSet-Cookie: a=b', '/x\nLocation: //evil.example', '/x\u0000y', '/\u0000/evil.example',
+      '/x\u007f', '/\u000b/evil.example', '/\u001f',
+      // the address that links a browser, which would loop
+      '/api/access', '/api/access?link=x', '/api/access?notice=used', '/api/../api/access', '/./api/access',
+      // too long to be an address of Soldeck
+      `/${'a'.repeat(2_000)}`, `/x?y=${'a'.repeat(3_000)}`,
+    ];
+    for (const given of elsewhere) expect(safeLocalPath(given), JSON.stringify(given)).toBe('/');
+    for (const given of [null, undefined, 5 as unknown as string, {} as unknown as string]) expect(safeLocalPath(given)).toBe('/');
+  });
+
+  test('whatever it answers, a browser sent there stays on this server', () => {
+    const tried = [
+      '/..//evil.example', '/.//evil.example', '/x/..//evil.example', '/%2e%2e//evil.example', '/%2f%2fevil.example', '/%2F/evil.example', '/%5cevil.example',
+      '/%5C%5Cevil.example', '/%09/evil.example', '/%0a//evil.example', '/x/..%2f..%2f/evil.example', '/;//evil.example', '/?//evil.example', '/a//evil.example',
+      '/a/..///evil.example', '/@evil.example', '/x:y@evil.example', '/.evil.example', '/..evil.example', '/...//evil.example', `/${'a/'.repeat(900)}`,
+      '/settings', '/projects/p1?tab=map',
+    ];
+    for (const given of tried) {
+      const answer = safeLocalPath(given);
+      expect(answer.startsWith('/'), given).toBe(true);
+      expect(answer.startsWith('//'), given).toBe(false);
+      expect(answer, given).not.toMatch(/[\\\u0000-\u001f\u007f]/);
+      expect(landsOn(answer).startsWith('http://127.0.0.1:3000/'), `${given} -> ${answer} -> ${landsOn(answer)}`).toBe(true);
+      // Given its own answer again, it answers the same.
+      expect(safeLocalPath(answer), given).toBe(answer);
+    }
+  });
+
+  test('a link carries the place only when it is one inside Soldeck', () => {
+    const ticket = 'T'.repeat(43);
+    expect(accessLinkUrl('http://127.0.0.1:3000', ticket, '/..//evil.example')).toBe(`http://127.0.0.1:3000/api/access?link=${ticket}`);
+    expect(accessLinkUrl('http://127.0.0.1:3000', ticket, '/settings?x=1')).toBe(`http://127.0.0.1:3000/api/access?link=${ticket}&next=%2Fsettings%3Fx%3D1`);
   });
 });

@@ -2,6 +2,7 @@
  * The proxy (apps/web/src/proxy.ts), called as a function: the first stop of every request,
  * pages, API addresses and files alike.
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { NextRequest } from '../apps/web/node_modules/next/server.js';
 import * as proxyModule from '../apps/web/src/proxy';
@@ -60,14 +61,15 @@ describe('the proxy runs for every path', () => {
     }
   });
 
-  test('without the access key: a page view gets the "not linked" page, everything else the JSON error (401)', async () => {
-    for (const path of EVERY_KIND_OF_PATH.filter(path => path !== '/api/access')) {
+  test('without the access key: a page view gets the "link this browser" page, everything else the JSON error (401)', async () => {
+    // Every path, the access address included: the proxy has no address that needs no key.
+    for (const path of EVERY_KIND_OF_PATH) {
       const page = call(path, { cookie: false, headers: NAVIGATION });
       expect(page.status, path).toBe(401);
       expect(passed(page), path).toBe(false);
       expectFinished(page, path);
       expect(page.headers.get('content-type'), path).toBe('text/html; charset=utf-8');
-      expect(await page.text(), path).toContain('This browser is not linked to Soldeck');
+      expect(await page.text(), path).toContain('<h1>Link this browser to Soldeck</h1>');
 
       const fetched = call(path, { cookie: false, headers: { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty' } });
       expect(fetched.status, path).toBe(401);
@@ -79,14 +81,18 @@ describe('the proxy runs for every path', () => {
     expect(call('/', { cookie: false, headers: { cookie: 'soldeck_access=wrong' } }).status).toBe(401);
   });
 
-  test('the address that links a browser passes without the key, and no other does', () => {
-    expect(passed(call('/api/access?link=x', { cookie: false, headers: NAVIGATION }))).toBe(true);
-    for (const path of ['/api/access/x', '/api/accessx', '/access']) {
-      expect(passed(call(path, { cookie: false })), path).toBe(false);
+  test('no address passes without the key: the access address is answered in front of the proxy, never by it', () => {
+    for (const path of ['/api/access', '/api/access?link=x', '/api/access?proof=x', '/api/access/x', '/api/accessx', '/access']) {
+      for (const headers of [NAVIGATION, {}] as Record<string, string>[]) {
+        const response = call(path, { cookie: false, headers });
+        expect(passed(response), path).toBe(false);
+        expect(response.status, path).toBe(401);
+      }
     }
+    expect(readFileSync('apps/web/src/proxy.ts', 'utf8')).not.toMatch(/needsNoKey|ACCESS_LINK_PATH|isAccessLinkPath/);
   });
 
-  test('the two GitHub return addresses reload themselves once instead of showing "not linked"', async () => {
+  test('the two GitHub return addresses reload themselves once instead of showing the "link this browser" page', async () => {
     for (const path of ['/api/github/app/setup', '/api/github/app/callback']) {
       const response = call(`${path}?state=abc`, { cookie: false, headers: NAVIGATION });
       expect(response.status).toBe(401);
@@ -95,7 +101,7 @@ describe('the proxy runs for every path', () => {
       expect(html).toContain('location.replace(');
       expect(html).toContain(`${path}?state=abc&amp;soldeck_return=1`);
       // The page's own policy, with its script nonce, is what goes out.
-      expect(response.headers.get('content-security-policy')).toMatch(/^default-src 'none'; style-src 'nonce-[^']+'; script-src 'nonce-[^']+'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'$/);
+      expect(response.headers.get('content-security-policy')).toMatch(/^default-src 'none'; style-src 'nonce-[^']+'; script-src 'nonce-[^']+'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'$/);
       expect(response.headers.get('referrer-policy')).toBe('no-referrer');
     }
     const other = await call('/api/github/app/start?environmentId=x', { cookie: false, headers: NAVIGATION }).text();
@@ -204,8 +210,8 @@ describe('a request that passes', () => {
   });
 });
 
-describe('the address that needs no key, at the proxy', () => {
-  test('only the address as it arrived counts, not what Next.js makes of another one', () => {
+describe('the access address, at the proxy', () => {
+  test('needs the key like every address, under every method and however the address is written', () => {
     // `nextUrl` reads `/_next/data/<anything>/api/access.json` as `/api/access`.
     for (const path of ['/_next/data/zz/api/access.json', '/_next/data/build-id/api/access.json?link=x']) {
       const request = new NextRequest(`${ORIGIN}${path}`, { headers: { host: '127.0.0.1:3000', ...NAVIGATION } });
@@ -215,11 +221,7 @@ describe('the address that needs no key, at the proxy', () => {
       expect(response.status, path).toBe(401);
     }
     expect(passed(call('/_next/data/zz/api/access.json'))).toBe(true);
-  });
-
-  test('only as a GET or HEAD request', () => {
-    for (const method of ['GET', 'HEAD']) expect(passed(call('/api/access?link=x', { cookie: false, method })), method).toBe(true);
-    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+    for (const method of ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
       const response = call('/api/access?link=x', { cookie: false, method });
       expect(passed(response), method).toBe(false);
       expect(response.status, method).toBe(401);
@@ -228,7 +230,7 @@ describe('the address that needs no key, at the proxy', () => {
 });
 
 describe('a request another page started, at the proxy', () => {
-  test('is refused with the key: 403 for a request, the "not linked" page for a page view', async () => {
+  test('is refused with the key: 403 for a request, a page with one link to follow for a page view', async () => {
     for (const from of [{ 'sec-fetch-site': 'same-site' }, { 'sec-fetch-site': 'cross-site' }, { origin: 'http://127.0.0.1:8080' }] as Record<string, string>[]) {
       for (const [path, method] of [['/api/cloud-targets', 'GET'], ['/api/cloud-targets', 'POST'], ['/_next/static/chunks/main.js', 'GET'], ['/', 'GET']]) {
         const response = call(path, { method, headers: from });
@@ -238,7 +240,7 @@ describe('a request another page started, at the proxy', () => {
       }
       const view = call('/settings', { headers: { ...NAVIGATION, ...from } });
       expect(view.status).toBe(401);
-      expect(await view.text()).toContain('href="/settings"');
+      expect(await view.text()).toContain('<a class="button" href="/settings">Continue</a>');
     }
     expect(passed(call('/api/cloud-targets', { method: 'POST', headers: { origin: ORIGIN, 'sec-fetch-site': 'same-origin' } }))).toBe(true);
   });

@@ -34,7 +34,6 @@ const HIDDEN_PROJECT = 'example-hidden-0001';
  */
 const TAKES_NO_PROJECT: Record<string, string> = {
   'GET health': 'reports the state of the database, the worker and the sign-in; names no project',
-  'GET access': 'links a browser to Soldeck with a one-time ticket; runs before any account is known',
   'GET auth/session': 'reports who is signed in; must work while nobody is',
   'POST auth/session': 'signs in as the gcloud account; its body is an action and an email',
   'DELETE auth/session': 'signs out; takes no body',
@@ -111,6 +110,10 @@ beforeAll(async () => {
   hidden = await seed(HIDDEN_PROJECT, 'Hidden');
   googleStates.set(VISIBLE_PROJECT, 'ACTIVE');
   googleStates.set(HIDDEN_PROJECT, 'NOT_VISIBLE');
+  // The walk calls the sign-in routes: never with the real gcloud (tests/process-guard.ts).
+  const { setGoogleSignInFlow } = await import('../apps/web/src/google-sign-in-api');
+  const { GcloudSignIn } = await import('../apps/worker/src/gcloud-sign-in');
+  setGoogleSignInFlow(new GcloudSignIn({ findGcloud: () => null, readAdcAccount: async () => null, now: () => new Date(0) }));
   const { setProjectScopeDependencies } = await import('../apps/web/src/project-scope');
   setProjectScopeDependencies(async () => ({
     pool,
@@ -121,6 +124,7 @@ beforeAll(async () => {
 afterAll(async () => {
   const { setProjectScopeDependencies } = await import('../apps/web/src/project-scope');
   setProjectScopeDependencies(null);
+  (await import('../apps/web/src/google-sign-in-api')).setGoogleSignInFlow(null);
   await stop?.();
   await database?.drop();
   vi.unstubAllEnvs();
@@ -281,8 +285,15 @@ describe('an account that cannot reach a stored project', () => {
     for (const reason of Object.values(TAKES_NO_PROJECT)) expect(reason.length).toBeGreaterThan(10);
   });
 
-  test('no route shows anything of that project, and naming it in the query or in a body of any kind is 404', async () => {
+  test('no route shows anything of that project; naming it as an address or in a body of any kind is 404, and a filter set to it answers as for an id that names nothing', async () => {
+    const { parameterDecision } = await import('../apps/web/src/project-scope');
+    // What differs between two answers to the same question: the id asked about, the id of the request, the time.
+    const stable = (text: string) => text
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')
+      .replace(/"requestId":"[^"]+"/g, '"requestId":"<request>"')
+      .replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}(?::?\d{2})?)/g, '<time>');
     const failures: string[] = [];
+    let filters = 0;
     const named = {
       cloudTargetId: hidden.targetId, environmentId: hidden.environmentId, applicationId: hidden.applicationId, projectId: HIDDEN_PROJECT,
     };
@@ -305,7 +316,18 @@ describe('an account that cannot reach a stored project', () => {
           const inQuery = await call(route, method, params, { query: `?${key}=${value}` });
           const queryText = await inQuery.text();
           calls++;
-          if (inQuery.status !== 404 || queryText !== notFound) {
+          if (key !== 'projectId' && parameterDecision('query', key, `/api/${route.name}`)?.kind === 'filter') {
+            // The id only narrows what is listed (docs/adr/0006). The handler answers, with nothing of
+            // the project, and with the answer an id that names nothing gets.
+            const withNothing = await call(route, method, params, { query: `?${key}=${randomUUID()}` });
+            const nothingText = await withNothing.text();
+            calls++;
+            filters++;
+            if (leaks(queryText.replaceAll(value, '')).length) failures.push(`${entry}?${key}= the hidden one shows ${leaks(queryText.replaceAll(value, '')).join(', ')}`);
+            if (inQuery.status !== withNothing.status || stable(queryText) !== stable(nothingText)) {
+              failures.push(`${entry}?${key}= the hidden one: ${inQuery.status} ${queryText.slice(0, 160)}, an id of nothing: ${withNothing.status} ${nothingText.slice(0, 160)}`);
+            }
+          } else if (inQuery.status !== 404 || queryText !== notFound) {
             failures.push(`${entry}?${key}= the hidden one: ${inQuery.status} ${queryText.slice(0, 160)}`);
           }
           if (method === 'GET') continue;
@@ -322,6 +344,8 @@ describe('an account that cannot reach a stored project', () => {
     }
     expect(failures).toEqual([]);
     expect(calls).toBeGreaterThan(1500);
+    // Both rules were walked: a filter on many routes, and an address (a body field on every route, a project's name in any query).
+    expect(filters).toBeGreaterThan(200);
   }, 600_000);
 
   test('a body the handler has already read is still looked at, inside the route wrapper', async () => {

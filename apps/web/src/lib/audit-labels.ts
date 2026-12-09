@@ -20,6 +20,7 @@ const ACTION_LABELS: Record<string, string> = {
   // Install id (copied databases)
   install_id_rotated: 'New install id (database copied)',
   install_take_over: 'This install replaces the original',
+  install_take_over_notice_closed: 'Closed the notice about an install take-over',
   install_copy_confirmed: 'This is a copy (environments stay locked)',
   install_copy_answer_cleared: 'Ask again: is this install replacing the original?',
   environment_record_forgotten: 'Forget environment (copied database)',
@@ -235,6 +236,7 @@ const ACTION_CATEGORIES: Record<string, ActivityEventCategory> = {
   verified: 'sync',
   install_id_rotated: 'access',
   install_take_over: 'access',
+  install_take_over_notice_closed: 'access',
   install_copy_confirmed: 'access',
   install_copy_answer_cleared: 'access',
   environment_record_forgotten: 'infrastructure',

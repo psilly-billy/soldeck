@@ -101,7 +101,7 @@ export function startGoogleSignIn(request: Request, flow: () => GcloudSignIn = g
         (body.kind !== undefined && body.kind !== 'application_default' && body.kind !== 'cli')) {
       throw new BadRequest('Send {} or {"kind": "application_default" | "cli"}.');
     }
-    const status = flow().start((body.kind as SignInKind | undefined) ?? 'application_default');
+    const status = await flow().startChecked((body.kind as SignInKind | undefined) ?? 'application_default');
     return jsonNoStore(signInStatusBody(status), { status: 202 });
   });
 }

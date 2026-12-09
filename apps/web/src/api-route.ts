@@ -11,18 +11,23 @@
  *    runs inside the request: `currentRequestId()`.
  * 2. "This computer": `assertLocalRequest` (503 for a setup that could reach beyond this computer,
  *    403 for a `Host` that is not a loopback name).
- * 3. "This user": the access key (local-access.ts). 401 `access_link_required` without it.
- * 4. A state-changing request another site's page sent is refused (403), before any byte of its
- *    body is read.
- * 5. The body is read once, up to a limit: 64 KiB, or `options.maxBodyBytes` (at most 1 MiB).
+ * 3. A request another page started is refused, reads included (403, or the "link this browser"
+ *    page for a page view), before any byte of its body is read.
+ * 4. "This user": the access key (local-access.ts). 401 `access_link_required` without it. No
+ *    route is exempt: the one address that needs no key is answered by the check in front of the
+ *    server and has no route file (front-check.ts).
+ * 5. The address must be readable: a path with a segment that is not valid percent-encoding is
+ *    answered 400, the same for every account and before any account is looked at. So the
+ *    account-scope guard (project-scope.ts) never has to read a path it cannot decode.
+ * 6. The body is read once, up to a limit: 64 KiB, or `options.maxBodyBytes` (at most 1 MiB).
  *    Over the limit: 413, by `Content-Length` when present and by counting the bytes when not.
  *    The handler gets a new `Request` holding the buffered body, so `request.json()`,
  *    `request.text()`, `request.formData()` and `readJsonBody()` all work and none can read more
  *    than the limit. The bytes are kept for the account-scope guard (project-scope.ts), which
  *    therefore sees the body whatever its content type and whether or not the handler read it.
- * 6. The handler runs. What it throws is answered by the known mapper (`authErrorResponse`),
+ * 7. The handler runs. What it throws is answered by the known mapper (`authErrorResponse`),
  *    otherwise as an unexpected error (see `respond`).
- * 7. Every answer, the refusals above included, gets the security headers (security-headers.ts),
+ * 8. Every answer, the refusals above included, gets the security headers (security-headers.ts),
  *    `X-Request-Id`, and `Cache-Control: no-store` when the handler set none.
  *
  * `respond(run, { failure, failureStatus?, code?, errors?, status? })` runs `run` and answers:
@@ -92,7 +97,8 @@ import {
   currentRequestContext, DEFAULT_BODY_LIMIT_BYTES, InvalidJsonBody, MAX_BODY_LIMIT_BYTES, newRequestId, readStreamWithLimit,
   RequestBodyTooLarge, requestIdOf, runInRequestContext, type RequestContext,
 } from './json-body';
-import { assertRequestIsNotCrossSite, checkThisComputerAndUser, localRefusalResponse } from './local-access';
+import { checkThisComputerAndUser, localRefusalResponse } from './local-access';
+import { hasReadableAddress, MalformedAddressError } from './project-scope';
 import { applySecurityHeaders } from './security-headers';
 
 export type ApiHandler<Context> = (request: Request, context: Context) => Response | Promise<Response>;
@@ -168,6 +174,13 @@ function invalidJsonBodyResponse(error: unknown): Response | null {
   return error instanceof InvalidJsonBody ? jsonNoStore({ error: error.message }, { status: error.status }) : null;
 }
 
+const UNREADABLE_ADDRESS = 'The address of this request is not valid.';
+
+/** A path with a segment that cannot be decoded: 400, whoever asks. */
+function unreadableAddressResponse(error?: unknown): Response | null {
+  return error === undefined || error instanceof MalformedAddressError ? jsonNoStore({ error: UNREADABLE_ADDRESS }, { status: 400 }) : null;
+}
+
 /** The one error responder of the API modules. See the contract at the top of this file. */
 export async function respond(run: () => unknown, options: RespondOptions): Promise<Response> {
   try {
@@ -175,7 +188,7 @@ export async function respond(run: () => unknown, options: RespondOptions): Prom
     if (value instanceof Response) return value;
     return jsonNoStore(value, options.status ? { status: options.status } : undefined);
   } catch (error) {
-    return authErrorResponse(error) ?? invalidJsonBodyResponse(error) ?? options.errors?.(error)
+    return unreadableAddressResponse(error) ?? authErrorResponse(error) ?? invalidJsonBodyResponse(error) ?? options.errors?.(error)
       ?? unexpectedErrorResponse(error, options.failure, options.code, options.failureStatus);
   }
 }
@@ -226,9 +239,10 @@ export function apiRoute<Context = unknown>(
   }
 
   async function pipeline(request: Request, context: Context, state: RequestContext): Promise<Response> {
+    // Steps 2 to 4, one function. It takes no word from the request about which address needs no key.
     const refusal = checkThisComputerAndUser(request);
     if (refusal) return localRefusalResponse(request, refusal);
-    assertRequestIsNotCrossSite(request);
+    if (!hasReadableAddress(request.url)) return unreadableAddressResponse()!;
     const body = await bufferBody(request, limit);
     state.body = body.bytes;
     const response = await handler(body.request, context);
@@ -249,7 +263,8 @@ export function apiRoute<Context = unknown>(
       try {
         response = await pipeline(request, context as Context, state);
       } catch (error) {
-        response = authErrorResponse(error)
+        response = unreadableAddressResponse(error)
+          ?? authErrorResponse(error)
           ?? invalidJsonBodyResponse(error)
           ?? (error instanceof UnreadableBody ? jsonNoStore({ error: 'The request body could not be read.' }, { status: 400 }) : null)
           ?? unexpectedErrorResponse(error, UNEXPECTED);

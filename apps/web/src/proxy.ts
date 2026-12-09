@@ -1,5 +1,4 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { ACCESS_LINK_PATH } from '../../../packages/core/src/local-access-key';
 import { newRequestId, REQUEST_ID_HEADER } from './json-body';
 import { checkThisComputerAndUser, localRefusalResponse } from './local-access';
 import {
@@ -12,15 +11,6 @@ const CONTENT_SECURITY_POLICY = 'content-security-policy';
 
 function isApiPath(pathname: string): boolean {
   return pathname === '/api' || pathname.startsWith('/api/');
-}
-
-/** The path of an address as it was sent, before Next.js tidied it. Empty when it cannot be read. */
-function rawPathOf(url: string): string {
-  try {
-    return new URL(url).pathname;
-  } catch {
-    return '';
-  }
 }
 
 /** The security headers and the request id on an answer the proxy makes or passes on. */
@@ -36,7 +26,9 @@ function finish(response: Response, kind: ResponseKind, requestId: string, conte
  *
  * 1. "This computer, and this user" (local-access.ts): a `Host` that is not a loopback name is
  *    refused with 403, a request without the access key with 401. The same function is called
- *    again by `apiRoute` for API routes and by `resolvePageAuth` for pages.
+ *    again by `apiRoute` for API routes and by `resolvePageAuth` for pages. No address is exempt
+ *    here: the one that needs no key is answered by the check in front of the server and never
+ *    arrives (front-check.ts).
  * 2. Only API addresses take a request body: everything else accepts `GET` and `HEAD` only.
  * 3. The security headers (security-headers.ts) go on every answer. A page gets a policy with a
  *    nonce made for this request; the same policy is handed to Next.js as a request header, so
@@ -56,11 +48,7 @@ export function proxy(request: NextRequest): Response {
   const kind: ResponseKind = isApiPath(pathname) ? 'api' : 'page';
   const requestId = newRequestId();
 
-  // The link address needs no key. It is recognised only when the address as it arrived says so too:
-  // `nextUrl` is the address after Next.js tidied it (`/_next/data/<anything>/api/access.json` reads as
-  // `/api/access` there). Everything else is checked as an address that is not the link.
-  const isTheLink = pathname === ACCESS_LINK_PATH && rawPathOf(request.url) === ACCESS_LINK_PATH;
-  const refusal = checkThisComputerAndUser(request, process.env, isTheLink ? ACCESS_LINK_PATH : pathname === ACCESS_LINK_PATH ? '' : pathname);
+  const refusal = checkThisComputerAndUser(request, process.env);
   if (refusal) return finish(localRefusalResponse(request, refusal, pathname), kind, requestId);
 
   const method = request.method.toUpperCase();

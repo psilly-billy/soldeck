@@ -346,7 +346,7 @@ describe('Audit Log Explorer (Ticket 09)', () => {
 
     // Explorer service exposes only read-only methods
     const explorer = await getExplorer();
-    expect(Object.keys(explorer).sort()).toEqual(['findMissingLinkTargets', 'getAuditEntry', 'listFilterOptions', 'query']);
+    expect(Object.keys(explorer).sort()).toEqual(['findMissingLinkTargets', 'getAuditEntry', 'listFilterOptions', 'query', 'visibleEntryIds']);
 
     // Database trigger rejects UPDATE and DELETE on audit_log
     await expect(
