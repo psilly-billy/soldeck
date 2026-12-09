@@ -10,6 +10,8 @@ import {
   pollGitHubBranches, runDeploymentWorker, runStructuralWorker,
 } from '../packages/db/src/index';
 import { createHarness } from './harness';
+import { approvalOf } from './change-approval';
+import { FIRST_GITHUB_DEPLOY_SETUP_NOTE } from '../packages/db/src/managed-resources';
 
 it('detects a root Dockerfile at the resolved commit and falls back only on a missing file', async () => {
   const commitSha = '5'.repeat(40);
@@ -113,6 +115,33 @@ describe('Deploy from GitHub', () => {
       .rejects.toBeInstanceOf(DeploymentConflict);
   });
 
+  it('creates the service with plain environment variables, by the same rules as Edit configuration', async () => {
+    const env = await fixture('first-env', 'standard');
+    const body = { ...input('with-env'), env: [{ name: 'NODE_ENV', value: 'production' }] };
+    const created = await store(operator).createServiceFromGitHub(env.id, body, resolveBranch);
+    const resource = (await store(operator).listForEnvironment(env.id)).find(item => item.id === created.resourceId);
+    expect(resource?.spec).toMatchObject({ env: [{ name: 'NODE_ENV', value: 'production' }] });
+    // The value is configuration, not activity: the log keeps the name only.
+    const { rows } = await harness.pool.query(`SELECT details FROM audit_log WHERE action = 'structural_plan_requested'
+      AND environment_id = $1`, [env.id]);
+    expect(rows[0].details.spec.env).toEqual(['NODE_ENV']);
+    expect(JSON.stringify(rows)).not.toContain('production');
+    // The same request replays; the same request ID with other variables is a different request.
+    await expect(store(operator).createServiceFromGitHub(env.id, body, resolveBranch)).resolves.toEqual(created);
+    await expect(store(operator).createServiceFromGitHub(env.id, { ...body, env: [{ name: 'NODE_ENV', value: 'staging' }] }, resolveBranch))
+      .rejects.toBeInstanceOf(DeploymentConflict);
+    // A reserved name is refused before anything is created.
+    await expect(store(operator).createServiceFromGitHub(env.id, { ...input('bad-env'), env: [{ name: 'PORT', value: '1' }] }, resolveBranch))
+      .rejects.toThrow('PORT is set by Cloud Run or Soldeck. Choose another name.');
+    // A name a Secret bound to this service is injected under is refused, with the answer Edit configuration gives.
+    const bound = await fixture('first-env-bound', 'standard');
+    await harness.pool.query(`INSERT INTO managed_resources (organization_id, environment_id, resource_type, name, spec, applied_spec, status)
+      VALUES ($1, $2, 'secret', 'db-password', $3, $3, 'healthy')`,
+    [organizationId, bound.id, { name: 'db-password', hasValue: true, version: '1', boundWorkloads: ['bound-env'] }]);
+    await expect(store(operator).createServiceFromGitHub(bound.id, { ...input('bound-env'), env: [{ name: 'DB_PASSWORD', value: 'x' }] }, resolveBranch))
+      .rejects.toThrow('DB_PASSWORD is already set from the bound Secret db-password. Rename the variable or unbind the Secret.');
+  });
+
   it('keeps every Protected environment rule for a Public service and adds its own confirmation', async () => {
     const env = await fixture('exp-prot', 'protected');
     const body = { ...input('exp-protected'), exposure: 'public', confirmPublicAccess: true };
@@ -124,8 +153,10 @@ describe('Deploy from GitHub', () => {
     expect(change).toMatchObject({ resourceId: created.resourceId });
     // The plan still waits for the typed confirmation of a Protected environment, which any signed-in account may give.
     await expect.poll(async () => (await store(admin).getChange(change.id)).status, { timeout: 8000 }).toBe('awaiting_confirmation');
-    await expect(store(operator).confirmChange(change.id, 'wrong')).rejects.toBeInstanceOf(InvalidConfirmationError);
-    await store(operator).confirmChange(change.id, env.name);
+    // The preview says what applying it also sets up for builds from GitHub, before anything is set up.
+    expect((await store(admin).getChange(change.id)).planOutput).toContain(FIRST_GITHUB_DEPLOY_SETUP_NOTE);
+    await expect(store(operator).confirmChange(change.id, await approvalOf(store(operator), change.id, 'wrong'))).rejects.toBeInstanceOf(InvalidConfirmationError);
+    await store(operator).confirmChange(change.id, await approvalOf(store(operator), change.id, env.name));
   }, 15000);
 
   it('returns one Service for concurrent identical requests and deploys the selected commit without a push', async () => {
@@ -353,7 +384,7 @@ describe('Deploy from GitHub', () => {
     await expect(deploy.listDeployments(env.id, resourceId)).resolves.toEqual([]);
     expect(prepare.mock.calls.some(([target]) => target.projectId === 'github-deploy-production')).toBe(false);
     const [change] = await changes();
-    await store(admin).confirmChange(change.id, env.name);
+    await store(admin).confirmChange(change.id, await approvalOf(store(admin), change.id, env.name));
     await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId))[0]?.status, { timeout: 8000 }).toBe('succeeded');
     // First deploy of a brand-new Service in a Protected environment: the revision Soldeck provisioned keeps
     // its traffic and the new revision is staged at 0% for the user to promote.

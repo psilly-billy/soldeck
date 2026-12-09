@@ -15,6 +15,12 @@ export interface Environment {
   name: string;
   protectionTier: ProtectionTier;
   /**
+   * Review changes to resources before they are applied. When true, a change to resources stops at its
+   * preview and waits until someone applies it. A Protected Environment always waits, whatever
+   * this says (see `changesWaitForReview`). Always present on Environments read from the database.
+   */
+  reviewChanges?: boolean;
+  /**
    * Present (on the workspace and project reads) when this environment came from a copy of another
    * Soldeck install's database: every change to its resources is refused, with `reason`.
    */
@@ -56,11 +62,26 @@ export function parseProtectionTier(value: unknown): ProtectionTier {
   throw new InvalidEnvironment('Protection tier must be standard or protected.');
 }
 
+/** True when a change to this Environment's resources stops at its preview until someone applies it. */
+export function changesWaitForReview(environment: Pick<Environment, 'protectionTier' | 'reviewChanges'>): boolean {
+  return environment.protectionTier === 'protected' || environment.reviewChanges === true;
+}
+
+/** `reviewChanges` in a request body: true or false; missing means `fallback`. */
+export function parseReviewChanges(value: unknown, fallback = false): boolean {
+  if (value === undefined) return fallback;
+  if (typeof value === 'boolean') return value;
+  throw new InvalidEnvironment('reviewChanges must be true or false.');
+}
+
 export function parseEnvironment(input: unknown) {
   const name = parseName(input, 'Environment', InvalidEnvironment);
   const cloudTargetId = field(input, 'cloudTargetId');
   if (!isUuid(cloudTargetId)) throw new InvalidEnvironment('Select a connected project.');
-  return { name, cloudTargetId, protectionTier: parseProtectionTier(field(input, 'protectionTier')) };
+  return {
+    name, cloudTargetId, protectionTier: parseProtectionTier(field(input, 'protectionTier')),
+    reviewChanges: parseReviewChanges(field(input, 'reviewChanges')),
+  };
 }
 
 /** An Environment as shown inside its project, with its internal grouping name. */
@@ -111,12 +132,16 @@ export function parseEnvironmentName(input: unknown) {
   return { name: parseName(input, 'Environment', InvalidEnvironment) };
 }
 
-/** Input of `POST /api/cloud-targets/{id}/environments`. A missing tier means Standard. */
+/**
+ * Input of `POST /api/cloud-targets/{id}/environments`. A missing tier means Standard. A missing
+ * `reviewChanges` means off, as before the setting existed; Soldeck's own pages always send it.
+ */
 export function parseProjectEnvironment(input: unknown) {
   const tier = field(input, 'protectionTier');
   return {
     name: parseName(input, 'Environment', InvalidEnvironment),
     protectionTier: tier === undefined ? 'standard' as const : parseProtectionTier(tier),
+    reviewChanges: parseReviewChanges(field(input, 'reviewChanges')),
   };
 }
 

@@ -6,6 +6,7 @@ import {
 } from '../packages/core/src';
 import { applications, DEFAULT_ORGANIZATION_ID, managedResources, runStructuralWorker } from '../packages/db/src';
 import { createHarness } from './harness';
+import { approvalOf } from './change-approval';
 
 test('one structural plan includes every member and completes success, failures and inspected recovery for all', async () => {
   const { pool, boss, targets, close } = await createHarness();
@@ -59,7 +60,7 @@ test('one structural plan includes every member and completes success, failures 
     const wait = (changeId: string, status: string) => expect.poll(
       async () => (await service.getChange(changeId)).status, { timeout: 10_000, interval: 100 }).toBe(status);
     await wait(success.change.id, 'awaiting_confirmation');
-    await service.confirmChange(success.change.id, 'success');
+    await service.confirmChange(success.change.id, await approvalOf(service, success.change.id, 'success'));
     await wait(success.change.id, 'succeeded');
     await wait(failure.change.id, 'failed');
     const state = { lineage: 'verified-state', serial: 3, generation: '1' };

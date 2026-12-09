@@ -134,7 +134,7 @@ describe('state location resolver', () => {
     expect(second.bucket).toBe(first.bucket);
     await resolve({ organizationId: org, projectId, cloudTargetId: id });
     expect(ensureBucket).toHaveBeenCalledTimes(1);
-    expect(ensureBucket).toHaveBeenCalledWith({ projectId, region: 'europe-west1' });
+    expect(ensureBucket).toHaveBeenCalledWith({ projectId, region: 'europe-west1' }, undefined);
     expect(storeFor).toHaveBeenCalledTimes(1);
   });
 

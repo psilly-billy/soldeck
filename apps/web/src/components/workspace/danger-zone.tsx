@@ -5,8 +5,9 @@
  * kept apart from day-to-day settings.
  *
  * The trigger opens a dialog. A Standard Environment asks for the Environment name
- * and starts destroying at once; a Protected Environment only generates a destroy
- * preview, which is then approved from the Activity tab.
+ * and starts destroying at once, unless it reviews changes to resources; a Protected Environment
+ * (or one that reviews changes to resources) only generates a destroy preview, which is then
+ * approved from the Activity tab.
  */
 import { useId, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
@@ -37,7 +38,7 @@ import { backupFromChoice, DatabaseBackupChoice, INITIAL_BACKUP_CHOICE, type Bac
 import { DeleteApplications } from './delete-application';
 import { DeleteProject } from './delete-project';
 
-const SETTLED = new Set<EnvironmentTeardownRun['status']>(['destroyed', 'failed']);
+const SETTLED = new Set<EnvironmentTeardownRun['status']>(['destroyed', 'failed', 'discarded']);
 
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
@@ -103,7 +104,8 @@ function TeardownRow({ run }: { run: EnvironmentTeardownRun }) {
   const settled = SETTLED.has(run.status);
   const postAuditItems = run.postAuditItems ?? [];
   const retainedCount = Math.max(0, postAuditItems.length - run.remainingBillableCount);
-  const summary = run.remainingBillableCount > 0
+  const summary = run.status === 'discarded' ? 'Discarded: nothing was destroyed'
+    : run.remainingBillableCount > 0
     ? retainedCount > 0
       ? `${plural(run.remainingBillableCount, 'billable resource')} remaining · ${plural(retainedCount, 'item')} retained`
       : `${plural(run.remainingBillableCount, 'billable resource')} remaining`
@@ -673,7 +675,9 @@ export function DangerZone({
               <DialogDescription>
                 {protectedEnvironment
                   ? 'This environment is protected. Soldeck first shows a destroy preview, and nothing is destroyed until you approve it from the Activity tab.'
-                  : 'This permanently destroys every resource Soldeck created in this environment, including its data. It starts as soon as you confirm and cannot be undone.'}
+                  : environment.reviewChanges
+                    ? 'This environment reviews changes to resources. Soldeck first shows a destroy preview, and nothing is destroyed until you approve it from the Activity tab.'
+                    : 'This permanently destroys every resource Soldeck created in this environment, including its data. It starts as soon as you confirm and cannot be undone.'}
               </DialogDescription>
             </DialogHeader>
 
@@ -753,7 +757,7 @@ export function DangerZone({
                 className="border-destructive/30"
               >
                 {pending && <LoaderCircle className="animate-spin" aria-hidden="true" />}
-                {protectedEnvironment
+                {protectedEnvironment || environment.reviewChanges
                   ? (pending ? 'Generating preview…' : 'Generate destroy preview')
                   : (pending ? 'Starting teardown…' : 'Tear down all resources')}
               </Button>

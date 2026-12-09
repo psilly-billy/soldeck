@@ -455,7 +455,7 @@ test('classifyAdminMutationResult and describeAdminMutation keep pending mutatio
     rolloutChangeStatus: 'awaiting_confirmation',
     cleanupState: 'pending',
   });
-  expect(awaitingDisplay.rolloutNote).toContain('Protected Environment confirmation');
+  expect(awaitingDisplay.rolloutNote).toContain('waits for your approval');
   expect(awaitingDisplay.cleanupWarning).toContain('pending retry');
 
   // Completed protected rollout must report applied status, NEVER "awaiting confirmation".

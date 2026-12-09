@@ -6,7 +6,7 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 
 - Soldeck works only with Google Cloud and manages a small set of serverless and storage resources for one person at a time.
 - It runs locally as a development server, with no hosted version, no team roles and no automatic backups.
-- You cannot edit the configuration of existing resources Soldeck did not create, and services do not have plain environment variables.
+- You cannot edit the configuration of existing resources Soldeck did not create.
 - Forms do not show prices beforehand, and viewing real spend requires setting up a Cloud Billing export.
 
 ## Scope
@@ -20,7 +20,10 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 
 ## Services, jobs, databases and buckets
 
-- **A service has no plain environment variables.** Configuration reaches a service through secrets and through the databases and buckets connected to it. Any variable you add in the Google Cloud console is outside Soldeck's records, so the next change Soldeck applies to that service can remove it. Jobs do have plain environment variables.
+- **Some service settings made outside Soldeck are not kept.** Environment variables set in the Google Cloud console are kept. Extra containers (sidecars), volumes, a VPC connector, a liveness probe and revision labels added there are removed by the next change Soldeck applies to the environment; the change preview names each one first. Settings Soldeck shows, such as scaling or memory, are set back to the value saved in Soldeck, and so are settings it does not show, such as the runtime service account or CPU allocation. The preview names each one, and such a change waits for your approval. See [Services](services.md#changes-made-outside-soldeck).
+- **A job keeps only the environment variables set in Soldeck.** A variable added to a job in the Google Cloud console is removed by the next change to the environment. The change preview names it first, and the change waits for your approval.
+- **Database and bucket settings made outside Soldeck are set back.** A database flag, maintenance window or network setting, or a bucket lifecycle rule, CORS rule or retention policy, changed in the Google Cloud console is set back by the next change to the environment. The preview names each one first, and the change waits for your approval.
+- **After an upgrade of the Google provider, a setting may be named once.** A setting the new provider version reads for the first time can look changed outside Soldeck in the first preview after the upgrade.
 - **Sizes are presets.** A service or job gets 1 or 2 CPUs and 512Mi, 1Gi, 2Gi or 4Gi of memory. Choosing 4Gi needs 2 CPUs.
 - **PostgreSQL only.** Databases are Cloud SQL for PostgreSQL, versions 13 to 18. There is no MySQL and no SQL Server.
 - **Three database sizes.** `micro`, `small` and `medium`. Read replicas are `small` or `medium`.
@@ -54,8 +57,8 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 
 ## Changes
 
-- **Standard environments apply without a review step.** Soldeck applies each change as soon as its preview is ready. Only a Protected environment waits for your approval.
-- **A preview already changes two things.** While preparing a preview, Soldeck turns on the APIs the change needs. On a project's first change, it also creates the records bucket. In a Protected environment, this happens before you approve.
+- **Turning reviewing off skips approval.** A Standard environment with **Review changes to resources before they are applied** off applies each change as soon as its preview is ready, unless the change would undo something changed outside Soldeck. While preparing that preview, Soldeck turns on the APIs the change needs and, on a project's first change, creates the records bucket. Environments that review changes, and Protected ones, change nothing before you approve.
+- **Operations wait only in Protected environments.** Deploys, rollbacks, traffic moves and other Operations show what they do before you send them, so the review setting does not hold them a second time. An automatic deploy after a GitHub push moves traffic only while the service's auto-promotion is on; pause it on the service page to keep new revisions at 0% until you promote them.
 - **One change at a time.** Each environment runs one change to resources at a time. Any request that touches a project waits for a running change there.
 - **Access shows direct project bindings only.** Soldeck does not evaluate roles inherited from a folder or organisation, or group membership. Bindings with a condition are read-only. See [Access](access.md).
 - **Turning off an API never turns off the APIs that depend on it.** Disable those first. See [APIs](apis.md).
@@ -107,7 +110,7 @@ See [Blueprints](blueprints.md).
 
 These are intended, with no dates:
 
-- Plain environment variables on services.
+- Keeping sidecars, volumes, probes and other service settings made outside Soldeck, and the same for jobs.
 - A production build served by `pnpm start`.
 - Automatic backup of the local database.
 - Cost estimates before you create billable resources.

@@ -471,7 +471,7 @@ function ManagedServiceDetail(props: ServiceDetailProps & { workspaceSeed: Detai
           <ResourceConfigurationSettings
             resource={resource}
             disconnected={disconnected}
-            description="Image, CPU and memory, scaling, port, ingress, and the Secrets and Databases it is bound to. Changes are previewed before they are applied."
+            description="Image, CPU and memory, scaling, port, ingress, environment variables, and the Secrets and Databases it is bound to. Variables set outside Soldeck are kept. Changes are previewed before they are applied."
           />
         ),
         dangerZone: <ResourceDeleteAction resource={resource} disconnected={disconnected} />,

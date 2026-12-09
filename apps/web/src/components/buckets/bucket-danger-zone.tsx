@@ -25,6 +25,7 @@ const PHASE_LABELS: Record<string, string> = {
 const CHANGE_STATUS_LABELS: Record<string, string> = {
   planning: 'Planning', awaiting_confirmation: 'Waiting for your approval', applying: 'Removing', succeeded: 'Removed',
   failed: 'Failed', recovery_required: 'Needs recovery', cancelled: 'Cancelled', expired: 'Expired',
+  discarded: 'Discarded',
 };
 
 function readProgress(operation: OperationRecord): BucketDeleteProgress | null {
@@ -173,7 +174,12 @@ export function BucketDangerZone({
     try {
       const updated = await sendWithOverrides<StructuralChange>(
         `/api/changes/${encodeURIComponent(activeChange.id)}/confirm`,
-        { confirmationText: protectedConfirm },
+        // The step this panel shows and its token: a stale panel cannot approve a newer preview.
+        {
+          step: activeChange.awaitingSetup ? 'records_bucket' : 'change',
+          previewToken: activeChange.previewToken ?? '',
+          confirmationText: protectedConfirm,
+        },
       );
       setActiveChange(updated);
       setProtectedConfirm('');
@@ -266,6 +272,7 @@ export function BucketDangerZone({
               <StatusPill
                 tone={
                   activeChange.status === 'succeeded' ? 'success'
+                    : activeChange.status === 'discarded' ? 'neutral'
                     : activeChange.status === 'failed' || activeChange.status === 'recovery_required' ? 'danger'
                       : activeChange.status === 'awaiting_confirmation' ? 'warning'
                         : 'progress'

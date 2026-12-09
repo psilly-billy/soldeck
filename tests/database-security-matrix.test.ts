@@ -19,6 +19,7 @@ import { managedExtras } from '../packages/db/src/managed-extras';
 import { managedResources } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
 import { linkedRequest } from './access-cookie';
+import { approvalBody } from './change-approval';
 
 const id = randomUUID();
 const otherId = randomUUID();
@@ -185,7 +186,7 @@ test('lets the signed-in account confirm protected structural changes and teardo
   await harness.pool.query(`UPDATE environment_teardowns SET status='awaiting_confirmation',
     plan_ref=gen_random_uuid(), plan_digest=$2, confirmation_token=gen_random_uuid() WHERE id=$1`, [teardown.id, planDigest]);
   const changeResponse = await confirmStructuralChange(change.id,
-    request('/api/changes/' + change.id + '/confirm', 'POST', JSON.stringify(confirmation)), getResources);
+    request('/api/changes/' + change.id + '/confirm', 'POST', JSON.stringify(await approvalBody(harness.pool, change.id, 'prod'))), getResources);
   const teardownResponse = await confirmEnvironmentTeardown(teardown.id,
     request('/api/teardowns/' + teardown.id + '/confirm', 'POST', JSON.stringify({ confirmationText: 'retired', planDigest })), getTeardowns);
   for (const response of [changeResponse, teardownResponse]) {

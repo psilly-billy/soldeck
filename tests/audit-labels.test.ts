@@ -16,6 +16,11 @@ describe('audit-labels', () => {
     expect(auditActionLabel('environment_protection_changed')).toBe('Update environment protection');
     expect(auditActionLabel('environment_renamed')).toBe('Rename environment');
     expect(auditActionLabel('environment_deleted')).toBe('Delete environment');
+    expect(auditActionLabel('structural_change_discarded')).toBe('Discard resource change');
+    expect(auditActionLabel('structural_preview_outdated')).toBe('Preview resource change again');
+    expect(auditActionCategory('structural_change_discarded')).toBe('infrastructure');
+    expect(auditActionLabel('environment_teardown_discarded')).toBe('Discard environment teardown');
+    expect(auditActionLabel('environment_teardown_preview_outdated')).toBe('Preview environment teardown again');
   });
 
   it('maps known audit outcomes to plain human labels', () => {
@@ -23,6 +28,7 @@ describe('audit-labels', () => {
     expect(auditOutcomeLabel('succeeded')).toBe('Succeeded');
     expect(auditOutcomeLabel('recovery_required')).toBe('Needs recovery');
     expect(auditOutcomeLabel('rolled_back')).toBe('Rolled back');
+    expect(auditOutcomeLabel('discarded')).toBe('Discarded');
   });
 
   it('falls back to sentence case for unknown snake_case, dotted, or hyphenated values', () => {

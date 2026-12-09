@@ -54,6 +54,13 @@ export const OVERRIDE_CODES = [
   'external_identity',
   /** Deleting the only Environment of a connected project (a new empty one is made on the next visit). */
   'only_environment',
+  /** Turning off "Review changes to resources before they are applied": changes then apply as soon as their preview is ready. */
+  'review_changes_off',
+  /**
+   * In an environment that reviews its changes, something that takes effect as soon as it is sent and
+   * is not held for review (a new Secret value written to Secret Manager).
+   */
+  'runs_before_review',
 ] as const;
 export type OverrideCode = (typeof OVERRIDE_CODES)[number];
 

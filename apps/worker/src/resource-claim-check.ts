@@ -5,7 +5,7 @@ import {
 } from '@soldeck/core';
 import { installOwnershipContext } from '@soldeck/db';
 import type { StructuralArtifactStore } from './structural-artifact-store';
-import type { StateLocationResolver } from './state-location';
+import { RecordsBucketMissingError, type StateLocationResolver } from './state-location';
 
 /*
  * The live-install check behind "This is mine". The web app has no GCS access, so the worker does
@@ -72,11 +72,15 @@ export class StateBucketClaimCheck implements ClaimLiveCheckPort {
     const own = ownInstallIds(await installOwnershipContext(this.pool));
     const bucketsChecked: string[] = [];
     try {
+      // A check only reads: a project without a records bucket keeps none (it is never created here).
       const located = await this.stateLocation({
         organizationId: change.organizationId, projectId: change.identity.projectId, cloudTargetId: change.cloudTargetId,
+      }, { create: false }).catch(error => {
+        if (error instanceof RecordsBucketMissingError) return null;
+        throw error;
       });
-      const buckets: Bucket[] = [located];
-      if (this.legacy && this.legacy.bucket !== located.bucket) buckets.push(this.legacy);
+      const buckets: Bucket[] = located ? [located] : [];
+      if (this.legacy && this.legacy.bucket !== located?.bucket) buckets.push(this.legacy);
       const findings: ClaimBucketFindings = { bucketsChecked, markers: [], unreadableMarker: false, stateObjectFound: false };
       const conventional = this.projectBucket?.(change.identity.projectId);
       if (conventional && !buckets.some(bucket => bucket.bucket === conventional.bucket)) {

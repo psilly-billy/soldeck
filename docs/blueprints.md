@@ -78,10 +78,11 @@ Read these before choosing:
 
 The launch sheet tells you which applies:
 
-- "Standard Environment: changes apply automatically once the preview is ready."
+- "Standard Environment that reviews changes to resources: Soldeck shows a preview of changes and waits for you to apply it in the workspace before creating resources."
+- "Standard Environment: changes apply automatically once the preview is ready." (when the environment does not review changes)
 - "Protected Environment: Soldeck shows a preview of changes and waits for your typed confirmation in Activity before creating resources."
 
-A launch is one change. It follows the same rules as any other change: one at a time per environment, and the APIs it needs are turned on for you. See [Safety and permissions](safety-and-permissions.md).
+A launch is one change. It follows the same rules as any other change: one at a time per environment, and the APIs it needs are turned on for you when it is applied. See [Safety and permissions](safety-and-permissions.md).
 
 ## After the launch
 

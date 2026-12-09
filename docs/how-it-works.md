@@ -47,9 +47,9 @@ This is the path of a change that adds, edits or removes a managed resource, suc
 
 1. **Request.** You submit a form and the page calls an API route. The route checks that the request comes from this computer and that you are signed in. It validates your input and asks for confirmation when an action is risky (see [Safety and permissions](safety-and-permissions.md)).
 2. **Record and queue.** In one database transaction, the web app saves the resource you asked for and creates a change with the status Planning. It also adds an Activity entry and puts a job on the queue.
-3. **Preview.** The worker picks up the job and turns on the Google Cloud APIs the change needs, unless you are removing a resource. On the first change in a project, it creates the records bucket. Then it runs `tofu plan` and saves the change preview in the records bucket.
-4. **Approval.** In a Standard environment, the worker queues the apply right away. In a Protected environment, the preview waits for you (see [Approval](#approval)).
-5. **Apply.** The worker runs `tofu apply` on the saved preview, so what gets applied matches what was previewed. Before applying, it checks that the recorded state has not changed since the preview was made. OpenTofu calls Google Cloud as you.
+3. **Preview.** The worker picks up the job and runs `tofu plan`, which only reads Google Cloud. It saves the change preview in the records bucket. When the change waits for your approval (see [Approval](#approval)), the preview changes nothing in Google Cloud: the worker only checks which APIs the change needs are off and names them in the preview, and if the project has no records bucket yet it stops and asks you to approve creating it first. When the change does not wait, the worker turns those APIs on and creates the records bucket right away, because your request already counted as your approval.
+4. **Approval.** An environment that reviews changes to resources, and every Protected environment, holds the preview for you. An environment that does not review changes queues the apply right away.
+5. **Apply.** The worker turns on the APIs the preview named, then runs `tofu apply` on the saved preview, so what gets applied matches what was previewed. Before applying, it checks that the recorded state has not changed since the preview was made. A preview approved more than a minute after it was made is also checked against Google Cloud: the worker plans again and compares what it reads now with what the preview read. If a resource changed in between, or the preview is more than 7 days old, nothing is applied: Soldeck makes a new preview of the same change, says why at its top, and waits for you again. OpenTofu calls Google Cloud as you. After the apply, a follow-up step checks the Cloud SQL access of each service and job. Its reads (the project's IAM policy, Cloud SQL users, Soldeck's own records) are tried again, up to three times within about 20 seconds (longer if Google asks to wait), when Google Cloud answers that a quota is used up (429) or a server is briefly unavailable (5xx).
 6. **Result.** The worker marks the change as succeeded or failed, records Google's reason if it failed, and adds an Activity entry.
 
 ```mermaid
@@ -65,12 +65,13 @@ sequenceDiagram
   A->>D: Queue the plan job
   A-->>B: Change accepted
   W->>D: Take the plan job
-  W->>G: Turn on the APIs the change needs, create the records bucket if missing
+  W->>G: Check which APIs the change needs are off, find the records bucket
   W->>T: tofu plan
   T->>G: Read current resources
   W->>G: Store the saved preview in the records bucket
   W->>D: Save the preview summary
-  Note over B,D: Protected environment only: you type the environment name to approve
+  Note over B,D: Environment that reviews changes: you click Apply change (Protected: you also type its name)
+  W->>G: Turn on the APIs the preview named
   W->>T: tofu apply on the saved preview
   T->>G: Create, change or delete resources
   W->>D: Mark the change done, add an Activity entry
@@ -80,21 +81,34 @@ sequenceDiagram
 
 ### Approval
 
-How approval works today:
+Each environment has a **Review changes to resources before they are applied** setting. It is on by default for new environments and always on for Protected ones. You choose it when you create the environment and can change it in the environment's **Settings**. Turning it off asks you to confirm first, and Activity records who changed it. Lowering a Protected environment to Standard keeps it on unless you turn it off in the same step, and the question says which.
 
-- **Standard environment.** There is no separate approval step. The worker applies the preview as soon as it finishes planning. The confirmations you gave in the form count as your approval.
-- **Protected environment.** The change pauses with the status **Awaiting approval**. The environment shows the preview and this prompt: "This is a Protected Environment. Review the change preview, then type the Environment name to apply it." Click **Apply change** to proceed, or **Apply destructive change** when the preview deletes something. Only then does Soldeck queue the apply.
-- **Protection turned on in between.** Suppose an environment becomes Protected after a change is planned, but before it runs. The worker holds the change for approval instead of applying it.
+- **Standard environment that reviews changes.** The change pauses with the status **Awaiting approval**. The environment shows the preview and this prompt: "This environment reviews changes to resources. Nothing has changed in Google Cloud yet. Review the change preview, then apply it." Click **Apply change**, or **Apply destructive change** when the preview deletes something. Only then does Soldeck queue the apply.
+- **Protected environment.** The same, but you also type the environment name: "This is a Protected Environment. Review the change preview, then type the Environment name to apply it."
+- **Standard environment that does not review changes.** There is no separate approval step. The worker applies the preview as soon as it finishes planning. The confirmations you gave in the form count as your approval.
+- **Records bucket setup.** If a change that waits for you is the first one in a project, Soldeck has nowhere to save its preview yet. The change pauses first with **Setup needed before the preview** and explains that approving creates only the private records bucket. Click **Create records bucket and preview**. Soldeck creates the bucket, makes the preview, and the preview waits for you again.
+- **Review turned on in between.** Suppose an environment starts reviewing changes, or becomes Protected, after a change is planned but before it runs. The worker holds the change for approval instead of applying it.
+- **Teardown.** A teardown follows the same setting: in an environment that reviews changes, the destroy preview waits for you. You can approve it or click **Discard this teardown**, which destroys nothing. A destroy preview approved more than a minute after it was made is checked against Google Cloud first, like a change; if a resource changed, or the preview is more than 7 days old, Soldeck makes a new destroy preview and waits for you again.
+- **Discard.** Instead of applying a waiting change you can click **Discard this change**. Nothing changes in Google Cloud. The resource goes back to what was last applied, and a resource the change would have created is removed from Soldeck. Use it when the preview would undo something changed outside Soldeck that you want to keep. Activity records the discard.
+- **Which preview you approve.** Each approval and each discard names the step the page showed (the records bucket step or the change) and the preview it showed. If the change has moved on since, for example another tab already approved the bucket step, Soldeck refuses the request and asks you to refresh the page.
 - **Database password switch-over.** Soldeck also holds a change prepared for a database password switch-over. You approve it on the database page instead of in the environment.
 
-A change waiting for approval still counts as the environment's active change. Soldeck refuses any other change to that environment until you apply it or it ends.
+A change waiting for approval still counts as the environment's active change. Soldeck refuses any other change to that environment until you apply or discard it, or it ends.
 
 ### The log and Activity
 
-Each change stores its preview, its status and, when it failed, the reason. Its preview also lists setup steps the worker ran along the way:
+Each change stores its preview, its status and, when it failed, the reason. Its preview also lists setup steps:
 
+- "When you apply this change, Soldeck turns on ... It is off now." for each API a waiting change needs. Nothing is turned on before you approve.
 - "Soldeck created the bucket ... It is private." for the records bucket.
-- "Soldeck turned on ... for this change." for each API.
+- "Soldeck turned on ... for this change." for each API a change that does not wait turned on.
+- For the first GitHub deploy of a service in a project, the setup Soldeck does when you apply: the Cloud Build and Artifact Registry APIs, the image repository, the source bucket and the access grant for the build.
+
+A change that would set back or remove something changed outside Soldeck waits for you in every environment, also one that does not review its changes. Its preview starts by saying so. Soldeck knows what was changed outside it from the preview itself: before planning, OpenTofu reads every resource from Google Cloud and records each setting that differs from what Soldeck last applied. Every such setting the change would set again, on any resource and for any setting, is named in the preview and makes the change wait. Your own edit in Soldeck, and values Google Cloud keeps for itself (etags, timestamps, revision names of Soldeck's deploys), never do.
+
+The preview names each resource by the name you gave it, also a resource the change deletes, and names a service's or job's own service account and access grants by that service or job.
+
+The rule behind both: Soldeck waits for you before it does something you have not seen. A change to resources is previewed only after you ask for it, so it waits when the environment reviews changes. Deploys, rollbacks, traffic moves and other Operations show their whole effect in the dialog before you send them (which revision, how much traffic, which database), so sending them is the approval. A Protected environment also asks you to type its name for those.
 
 The environment shows running work as it happens. **Activity** keeps the history: per environment on the **Activity** tab, and for everything under **Activity** in the sidebar.
 

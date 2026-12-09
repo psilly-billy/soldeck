@@ -7,7 +7,7 @@ This page takes you from nothing to a running service. You install and start Sol
 - Install the required tools and run the installer script to set up Soldeck on your computer.
 - Start Soldeck, open it in your browser, and sign in with your Google account.
 - Choosing an existing project only reads it and changes nothing in Google Cloud.
-- Deploying your first service creates a private records bucket, turns on the needed Google Cloud APIs, and starts your container image.
+- Deploying your first service creates a private records bucket, turns on the needed Google Cloud APIs, and starts your container image. Each of these waits for your approval in the workspace first, unless you turned reviewing off for the environment.
 
 ## What you need
 
@@ -158,8 +158,9 @@ After you click **Deploy**, the page tracks these steps as they happen:
 
 Things to know about your first deploy:
 
-- **The records bucket.** The first change in a project creates one private bucket, `<project-id>-soldeck-state`, where Soldeck keeps its record of what it creates. The change preview says so. Your account needs `storage.buckets.create` for this.
-- **APIs.** Soldeck turns on the Google Cloud APIs that the change needs. The change preview names each one.
+- **Review.** New environments review changes to resources. Setup stops at its preview with the status **Awaiting approval**, and nothing changes in Google Cloud until you click **Apply change** in the workspace. The Deploy page links there and continues once the change is applied.
+- **The records bucket.** The first change in a project needs one private bucket, `<project-id>-soldeck-state`, where Soldeck keeps its record of what it creates. When the change waits for review, Soldeck first asks you to approve creating only this bucket (**Create records bucket and preview**), then shows the preview of the change. Your account needs `storage.buckets.create` for this.
+- **APIs.** The change preview names each Google Cloud API the change needs that is off. Soldeck turns them on when you apply it.
 - **Cost.** The page reminds you that Google Cloud charges may apply.
 - **Protected environments.** In a Protected environment, you type its name to deploy. Setup waits for your approval in the workspace, and the new revision starts without traffic. See [How it works](how-it-works.md#approval).
 

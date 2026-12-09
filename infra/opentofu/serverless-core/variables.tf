@@ -53,12 +53,38 @@ variable "services" {
     ingress                = string
     # Public: grant allUsers roles/run.invoker on the service. Requires public ingress.
     allow_unauthenticated = optional(bool, false)
+    # Plain environment variables set in Soldeck. Secrets are injected separately from bound Secrets.
+    env = optional(list(object({
+      name  = string
+      value = string
+    })), [])
+    # Variables someone set on the live service outside Soldeck (Cloud Console, gcloud). The runner
+    # reads them before planning and passes them back unchanged, so an apply never removes them.
+    # Each is a plain value, or a Secret Manager reference (secret and version) exactly as Cloud Run returned it.
+    kept_env = optional(list(object({
+      name    = string
+      value   = optional(string)
+      secret  = optional(string)
+      version = optional(string)
+    })), [])
   }))
   default = {}
 
   validation {
     condition     = alltrue([for service in values(var.services) : !service.allow_unauthenticated || service.ingress == "public"])
     error_message = "A service open to unauthenticated callers must use public ingress."
+  }
+
+  validation {
+    condition = alltrue([
+      for service in values(var.services) : (
+        length(service.env) <= 100
+        && length(service.env) == length(toset([for variable in service.env : variable.name]))
+        && alltrue([for variable in service.env : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", variable.name)) && upper(variable.name) != "PORT" && !startswith(upper(variable.name), "SOLDECK_") && !startswith(upper(variable.name), "CLOUD_RUN_") && !startswith(upper(variable.name), "K_") && !startswith(upper(variable.name), "X_GOOGLE_")])
+        && alltrue([for variable in service.kept_env : (variable.secret == null) != (variable.value == null)])
+      )
+    ])
+    error_message = "Service environment variables must be unique, valid names that Cloud Run and Soldeck do not reserve, and each kept variable must be either a value or a secret reference."
   }
 }
 

@@ -1,4 +1,7 @@
-import { parseExternalDatabaseIds, cpuPresets, InvalidManagedResource, memoryPresets, type ComputeDriver } from './managed-resources';
+import {
+  parseExternalDatabaseIds, cpuPresets, InvalidManagedResource, memoryPresets, parseWorkloadEnv, WORKLOAD_ENV_LIMITS,
+  workloadEnvVarNameProblem, type ComputeDriver, type WorkloadEnvVar,
+} from './managed-resources';
 
 export const databaseTiers = ['micro', 'small', 'medium'] as const;
 export const databaseAvailabilityTypes = ['ZONAL', 'REGIONAL'] as const;
@@ -68,6 +71,19 @@ export const CLOUD_RUN_RESERVED_ENV_VARS = new Set([
  * `CLOUD_RUN_*`) and already-prefixed `SOLDECK_SECRET_*` names so no two valid Secret
  * names can ever collide.
  */
+/**
+ * The answer when a plain variable and a bound Secret would share a name on a Service or Job. One
+ * sentence per direction, with the same remedy, whichever of the two is saved second.
+ */
+export const secretEnvClash = {
+  /** Saving a Service or Job whose plain variable takes a bound Secret's name. */
+  variable: (variable: string, secretName: string) =>
+    `${variable} is already set from the bound Secret ${secretName}. Rename the variable or unbind the Secret.`,
+  /** Binding a Secret to a Service or Job that already has a plain variable of that name. */
+  binding: (variable: string, workloadKind: 'Service' | 'Job', workloadName: string) =>
+    `${variable} is already a plain variable of the ${workloadKind} ${workloadName}. Rename the variable or unbind the Secret.`,
+};
+
 export function secretEnvVarName(secretName: string): string {
   const base = secretName.replace(/-/g, '_').toUpperCase();
   const needsEscape =
@@ -98,9 +114,7 @@ export const BUCKET_LIMITS = {
 } as const;
 
 export const JOB_LIMITS = {
-  maxEnvVars: 100,
-  /** Bytes of one environment variable value. */
-  maxEnvValueBytes: 32768,
+  ...WORKLOAD_ENV_LIMITS,
   maxRetries: { min: 0, max: 10 },
   /** Seconds. Cloud Run's default is 600 (10 minutes); 24 hours is the generally available maximum. */
   taskTimeoutSeconds: { min: 1, max: 86400 },
@@ -131,10 +145,7 @@ export interface BucketSpec {
   lifecycle?: BucketLifecycle;
 }
 
-export interface JobEnvVar {
-  name: string;
-  value: string;
-}
+export type JobEnvVar = WorkloadEnvVar;
 
 export interface JobSpec {
   externalDatabaseIds?: string[];
@@ -453,43 +464,10 @@ export function parseBucketSpec(input: unknown, previous?: Partial<BucketSpec> |
   };
 }
 
-/** Why a Job environment variable name cannot be used, or null. */
-export function jobEnvVarNameProblem(name: string): string | null {
-  if (!/^[A-Za-z_][A-Za-z0-9_]{0,254}$/.test(name)) {
-    return 'Use environment variable names of letters, numbers and underscores, not starting with a number.';
-  }
-  const upper = name.toUpperCase();
-  if (CLOUD_RUN_RESERVED_ENV_VARS.has(upper) || upper.startsWith('CLOUD_RUN_') || upper.startsWith('SOLDECK_') ||
-      upper.startsWith('X_GOOGLE_') || upper.startsWith('K_')) {
-    return `${name} is set by Cloud Run or Soldeck. Choose another name.`;
-  }
-  return null;
-}
+/** Why a Job environment variable name cannot be used, or null. Same rule as a Service's. */
+export const jobEnvVarNameProblem = workloadEnvVarNameProblem;
 
-function parseJobEnv(input: unknown): JobEnvVar[] | undefined {
-  if (input === undefined || input === null) return undefined;
-  if (!Array.isArray(input) || input.length > JOB_LIMITS.maxEnvVars) {
-    throw new InvalidManagedResource(`Add up to ${JOB_LIMITS.maxEnvVars} environment variables.`);
-  }
-  const seen = new Set<string>();
-  const env = input.map(item => {
-    const entry = fields(item);
-    if (Object.keys(entry).some(key => key !== 'name' && key !== 'value')) {
-      throw new InvalidManagedResource('Environment variables contain an unknown field.');
-    }
-    const { name, value } = entry;
-    if (typeof name !== 'string') throw new InvalidManagedResource('Enter a name for every environment variable.');
-    const problem = jobEnvVarNameProblem(name);
-    if (problem) throw new InvalidManagedResource(problem);
-    if (seen.has(name)) throw new InvalidManagedResource(`The environment variable ${name} is listed twice.`);
-    seen.add(name);
-    if (typeof value !== 'string' || value.includes('\0') || new TextEncoder().encode(value).length > JOB_LIMITS.maxEnvValueBytes) {
-      throw new InvalidManagedResource(`Enter an environment variable value of up to ${JOB_LIMITS.maxEnvValueBytes / 1024} KiB.`);
-    }
-    return { name, value };
-  });
-  return env.length ? env : undefined;
-}
+const parseJobEnv = parseWorkloadEnv;
 
 export function parseJobSpec(input: unknown): JobSpec {
   const {

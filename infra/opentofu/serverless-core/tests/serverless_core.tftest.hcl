@@ -1432,3 +1432,97 @@ run "install_id_labels_resources_but_not_revision_templates" {
     error_message = "Revision templates and descriptions keep the original ownership labels, so the install label never rolls out a revision."
   }
 }
+
+run "service_plain_env_and_kept_outside_env" {
+  command = plan
+
+  variables {
+    services = {
+      api = {
+        name          = "api"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "private"
+        env           = [{ name = "NODE_ENV", value = "production" }, { name = "LOG_LEVEL", value = "info" }]
+        kept_env = [
+          { name = "FEATURE_X", value = "on" },
+          { name = "API_KEY", secret = "projects/example-project/secrets/console-key", version = "2" },
+        ]
+      }
+      plain = {
+        name          = "plain"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 1
+        ingress       = "private"
+      }
+    }
+    secrets = {
+      db_pass = {
+        name            = "db-password"
+        bound_workloads = ["api"]
+        has_value       = true
+        version         = "3"
+      }
+    }
+  }
+
+  assert {
+    condition = toset([for e in google_cloud_run_v2_service.services["api"].template[0].containers[0].env : e.name]) == toset([
+      "NODE_ENV", "LOG_LEVEL", "DB_PASSWORD", "FEATURE_X", "API_KEY",
+    ])
+    error_message = "A service gets its plain variables, its bound Secrets and the variables kept from outside Soldeck."
+  }
+
+  assert {
+    condition = (
+      one([for e in google_cloud_run_v2_service.services["api"].template[0].containers[0].env : e.value if e.name == "FEATURE_X"]) == "on" &&
+      one([for e in google_cloud_run_v2_service.services["api"].template[0].containers[0].env : e.value_source[0].secret_key_ref[0].secret if e.name == "API_KEY"]) == "projects/example-project/secrets/console-key" &&
+      one([for e in google_cloud_run_v2_service.services["api"].template[0].containers[0].env : e.value_source[0].secret_key_ref[0].version if e.name == "API_KEY"]) == "2"
+    )
+    error_message = "A variable set outside Soldeck is passed back exactly as it was, value or secret reference."
+  }
+
+  assert {
+    condition     = length(google_cloud_run_v2_service.services["plain"].template[0].containers[0].env) == 0
+    error_message = "A service without variables gets no env blocks, so it plans exactly as before."
+  }
+}
+
+run "reject_service_env_reserved_name" {
+  command = plan
+
+  variables {
+    services = {
+      api = {
+        name = "api", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "private"
+        env  = [{ name = "K_SERVICE", value = "x" }]
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "reject_service_env_named_like_bound_secret" {
+  command = plan
+
+  variables {
+    services = {
+      api = {
+        name = "api", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "private"
+        env  = [{ name = "DB_PASSWORD", value = "plain" }]
+      }
+    }
+    secrets = {
+      db_pass = { name = "db-password", bound_workloads = ["api"], has_value = true, version = "3" }
+    }
+  }
+
+  expect_failures = [google_cloud_run_v2_service.services]
+}

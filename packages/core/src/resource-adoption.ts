@@ -38,6 +38,11 @@ export interface OwnershipPreview {
   diff: { toCreate: number; toUpdate: number; toDestroy: number; toReplace: number };
   /** Set when this adoption is a claim ("This is mine"): what was claimed and the live-install check. */
   claim?: { record: ResourceClaimRecord; liveCheck: ClaimLiveCheck };
+  /**
+   * What confirming will set up first, in plain words, when the preview could not be made without
+   * changing Google Cloud (the project has no records bucket yet). Nothing was changed for the preview.
+   */
+  setupOnConfirm?: string;
 }
 
 export interface OwnershipChange {

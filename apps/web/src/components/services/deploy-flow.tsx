@@ -40,7 +40,7 @@ const SOURCES: { id: DeploySource; title: string; description: string; icon: typ
 ];
 
 export function DeployFlow({
-  cloudTargetId, environmentId, environments, initialSource = 'github', protectedName, canInstall, githubSetup, githubUnavailable,
+  cloudTargetId, environmentId, environments, initialSource = 'github', protectedName, reviewChanges = false, canInstall, githubSetup, githubUnavailable,
   services = [], initialTarget = NEW_SERVICE_TARGET, initialPromote = true, targetNotice,
 }: {
   cloudTargetId: string;
@@ -50,6 +50,8 @@ export function DeployFlow({
   initialSource?: DeploySource;
   /** Environment name when it is Protected. */
   protectedName?: string;
+  /** The environment reviews changes to resources, so creating a new service waits for approval in the workspace. */
+  reviewChanges?: boolean;
   /** May connect another GitHub account (the GitHub App is set up). */
   canInstall: boolean;
   /** `?githubSetup=` from the GitHub App setup return. */
@@ -165,13 +167,13 @@ export function DeployFlow({
           <DeployStep number={3} title="Service"><Panel className="p-5">{servicePicker}</Panel></DeployStep>
         </>
       ) : (
-        <GitHubDeployForm environmentId={environmentId} cloudTargetId={cloudTargetId} protectedName={protectedName}
+        <GitHubDeployForm environmentId={environmentId} cloudTargetId={cloudTargetId} protectedName={protectedName} reviewChanges={reviewChanges}
           canInstall={canInstall} githubSetup={githubSetup} servicePicker={servicePicker} />
       ))}
 
       {source === 'image' && (
         <ContainerImageDeploy environmentId={environmentId} cloudTargetId={cloudTargetId}
-          protectedName={protectedName} target={existing ? { id: existing.id, name: existing.name, exposure: existing.exposure } : null}
+          protectedName={protectedName} reviewChanges={reviewChanges} target={existing ? { id: existing.id, name: existing.name, exposure: existing.exposure } : null}
           promote={promote} onPromoteChange={choosePromote} servicePicker={servicePicker} />
       )}
 

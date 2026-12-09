@@ -69,13 +69,16 @@ export async function generateMetadata({ params, searchParams }: {
   }
 }
 
-/** The project's default environment, created on first visit. */
+/**
+ * The project's default environment, created on first visit. Standard, and it reviews changes to resources
+ * before it is applied: nothing changes in Google Cloud until someone applies the preview.
+ */
 async function findOrCreateDefaultEnvironment(actor: ActorContext, target: { id: string }) {
   const applications = await getApplicationsRuntime(actor);
   const existing = await applications.findDefaultProjectEnvironment(target.id);
   if (existing) return existing;
   try {
-    return await applications.createProjectEnvironment(target.id, { name: 'default', protectionTier: 'standard' });
+    return await applications.createProjectEnvironment(target.id, { name: 'default', protectionTier: 'standard', reviewChanges: true });
   } catch (error) {
     if (!(error instanceof EnvironmentConflict)) throw error;
     // Another request created it first, or the name is taken by a related environment of another project.
@@ -84,6 +87,7 @@ async function findOrCreateDefaultEnvironment(actor: ActorContext, target: { id:
     return applications.createProjectEnvironment(target.id, {
       name: `default-${target.id.slice(0, 8)}`,
       protectionTier: 'standard',
+      reviewChanges: true,
     });
   }
 }

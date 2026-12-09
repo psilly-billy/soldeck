@@ -82,7 +82,7 @@ const stateStorage = new GcpStateStorage(tokenProvider);
 // project, lazily, by the first change that needs it (never at connect, never by a background job).
 const stateLocation = createStateLocationResolver({
   pool,
-  ensureBucket: target => stateStorage.ensureProjectBucket(target),
+  ensureBucket: (target, options) => options?.readOnly ? stateStorage.findProjectBucket(target) : stateStorage.ensureProjectBucket(target),
   storeFor: bucket => new GcsStructuralArtifactStore(bucket, refresh => getUserAccessToken({ forceRefresh: refresh })),
 });
 

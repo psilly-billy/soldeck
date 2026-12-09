@@ -107,11 +107,25 @@ function translate(error: unknown, projectId: string, action: string): never {
  *
  * Exported so an operator can run it against one project directly; it records nothing in the
  * database.
+ *
+ * `readOnly`: only reads. Returns an existing bucket Soldeck may use (a drifted cleanup rule is left
+ * as it is), or null where it would have created one. Used by previews that wait for approval.
  */
 export async function ensureProjectStateBucket(
   tokenProvider: StateBucketTokenProvider,
   target: { projectId: string; region: string },
-): Promise<EnsuredStateBucket> {
+  options: { readOnly: true },
+): Promise<EnsuredStateBucket | null>;
+export async function ensureProjectStateBucket(
+  tokenProvider: StateBucketTokenProvider,
+  target: { projectId: string; region: string },
+  options?: { readOnly?: false },
+): Promise<EnsuredStateBucket>;
+export async function ensureProjectStateBucket(
+  tokenProvider: StateBucketTokenProvider,
+  target: { projectId: string; region: string },
+  options: { readOnly?: boolean } = {},
+): Promise<EnsuredStateBucket | null> {
   const { projectId, region } = target;
   if (!/^[a-z]+-[a-z]+[0-9]+$/.test(region)) throw new StateLocationError('failed', 'The project has no valid default region.');
   const project = await tokenProvider.requestJson<{ projectNumber?: string }>(projectId,
@@ -138,7 +152,7 @@ export async function ensureProjectStateBucket(
       if (!isOurs(existing, projectNumber)) continue; // Taken by someone else: try the next name.
       // A public or unversioned bucket is refused, never "fixed": its contents may already be exposed.
       if (!isPrivateAndVersioned(existing)) refuseUnsafe(name);
-      if (!hasLifecycle(existing)) {
+      if (!hasLifecycle(existing) && !options.readOnly) {
         // Only the old-version cleanup rule drifted: put it back.
         try {
           existing = await tokenProvider.requestJson<StateBucketMetadata>(projectId, url, {
@@ -152,6 +166,8 @@ export async function ensureProjectStateBucket(
       chosen = { bucket: name, created: false };
       break;
     }
+    // A name that is free (or unreadable) would be created here: a read-only call stops instead.
+    if (options.readOnly) return null;
     try {
       const created = await tokenProvider.requestJson<StateBucketMetadata>(projectId,
         `${STORAGE_API}/b?project=${encodeURIComponent(projectId)}`, {
@@ -209,6 +225,12 @@ export class GcpStateStorage implements StateStoragePort {
   async ensureProjectBucket(target: { projectId: string; region: string }) {
     const { bucket, created } = await ensureProjectStateBucket(this.tokenProvider, target);
     return { bucket, created };
+  }
+
+  /** The project's existing records bucket, or null. Only reads. */
+  async findProjectBucket(target: { projectId: string; region: string }) {
+    const found = await ensureProjectStateBucket(this.tokenProvider, target, { readOnly: true });
+    return found && { bucket: found.bucket, created: false };
   }
 
   async listObjects(bucket: string, prefix: string) {

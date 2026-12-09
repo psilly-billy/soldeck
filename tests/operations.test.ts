@@ -32,6 +32,7 @@ import {
 } from '../apps/web/src/operations-api';
 import { createHarness } from './harness';
 import { cloudAuditsAndTeardown } from '../packages/db/src/audit-teardown';
+import { approvalOf } from './change-approval';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 let opsAdapter: FakeDay2OperationsAdapter;
@@ -153,10 +154,8 @@ test('executes all Ticket 07 day-2 Operations across Managed and External Resour
   );
   // Confirm prod DB creation via managedResources
   const { managedResources } = await import('../packages/db/src/managed-resources');
-  await managedResources(harness.pool, harness.boss, DEFAULT_ORGANIZATION_ID).confirmChange(
-    prodDbChange.id,
-    'prod',
-  );
+  const changeStore = managedResources(harness.pool, harness.boss, DEFAULT_ORGANIZATION_ID);
+  await changeStore.confirmChange(prodDbChange.id, await approvalOf(changeStore, prodDbChange.id, 'prod'));
   await waitFor(
     () =>
       harness.pool

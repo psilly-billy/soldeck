@@ -124,6 +124,15 @@ function RemoveForm({ resource, pending, setPending }: {
             </span>
           </li>
         )}
+        {!protectedEnvironment && environment.reviewChanges === true && (
+          <li className="flex items-start gap-2">
+            <ShieldCheck size={14} className="mt-[3px] shrink-0 text-warning" aria-hidden="true" />
+            <span data-testid="remove-waits-for-review">
+              <span className="font-medium text-foreground">{environment.name}</span> reviews changes to resources, so the deletion
+              waits for you to apply it on the Activity tab before anything is deleted.
+            </span>
+          </li>
+        )}
         <li className="flex items-start gap-2">
           <span className="mt-[7px] size-1.5 shrink-0 rounded-full bg-muted-foreground/50" aria-hidden="true" />
           <span>Nothing else in the project is touched.</span>

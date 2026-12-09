@@ -8,15 +8,16 @@ import type { ActorContext, CloudTarget } from '@soldeck/core';
 import {
   ApplicationConflict, ApplicationNotFound, EnvironmentConflict, EnvironmentNotFound, InvalidEnvironment,
   isUuid, parseApplication, parseEnvironment, parseEnvironmentDeletion, parseEnvironmentName, parseProjectEnvironment,
-  parseProtectionTier, pickDefaultEnvironment,
+  changesWaitForReview, parseProtectionTier, parseReviewChanges, pickDefaultEnvironment,
   type Application, type DisconnectedProjectEnvironments, type Environment, type ProjectEnvironment,
 } from '../../core/src/applications';
 
 const applicationColumns = 'id, organization_id AS "organizationId", name';
 const environmentColumns = `${applicationColumns}, application_id AS "applicationId",
-  cloud_target_id AS "cloudTargetId", protection_tier AS "protectionTier"`;
+  cloud_target_id AS "cloudTargetId", protection_tier AS "protectionTier", review_changes AS "reviewChanges"`;
 const projectEnvironmentColumns = `e.id, e.organization_id AS "organizationId", e.name, e.application_id AS "applicationId",
-  e.cloud_target_id AS "cloudTargetId", e.protection_tier AS "protectionTier", a.name AS "applicationName"`;
+  e.cloud_target_id AS "cloudTargetId", e.protection_tier AS "protectionTier", e.review_changes AS "reviewChanges",
+  a.name AS "applicationName"`;
 const ACTIVE_TEARDOWN_STATUSES = `'planning', 'awaiting_confirmation', 'destroying', 'auditing', 'recovery_required'`;
 
 type AuditEntry = {
@@ -201,6 +202,73 @@ export function applications(pool: Pool, scope: string | ActorContext) {
     return [...withFlag.filter(row => row.isDefault), ...withFlag.filter(row => !row.isDefault)];
   }
 
+  /**
+   * Sets the Environment's tier, its "Review changes to resources before they are applied" choice,
+   * or both, in one transaction: every "Are you sure?" of the request is asked before anything is
+   * saved, so a refused request saves nothing. Soldeck's records only: nothing changes in Google
+   * Cloud. A change already waiting keeps waiting; a change already applying goes on.
+   *
+   * Lowering a Protected Environment to Standard keeps reviewing on (a Protected Environment always
+   * reviewed its changes), unless the same request turns it off, which asks `review_changes_off`.
+   */
+  async function setChangeProtection(id: string, input: { protectionTier?: unknown; reviewChanges?: unknown },
+    confirmOverrides?: ReadonlySet<string>) {
+    return environmentTransaction(id, async client => {
+      const previous = await findEnvironment(id, client, true);
+      // Both fields are read, and every question below asked, before either is saved.
+      const requestedTier = input.protectionTier === undefined ? undefined : parseProtectionTier(input.protectionTier);
+      if (input.reviewChanges !== undefined && typeof input.reviewChanges !== 'boolean') {
+        throw new InvalidEnvironment('reviewChanges must be true or false.');
+      }
+      const requestedReview = input.reviewChanges === undefined ? undefined : parseReviewChanges(input.reviewChanges);
+      if (requestedTier === undefined && requestedReview === undefined) {
+        throw new InvalidEnvironment('Send protectionTier, reviewChanges or both.');
+      }
+      const protectionTier = requestedTier ?? previous.protectionTier;
+      const lowering = previous.protectionTier === 'protected' && protectionTier === 'standard';
+      const reviewChanges = requestedReview ?? (lowering ? true : previous.reviewChanges === true);
+      const tierChanges = protectionTier !== previous.protectionTier;
+      const reviewChangesStored = reviewChanges !== (previous.reviewChanges === true);
+      if (!tierChanges && !reviewChangesStored) return previous;
+      const waitedBefore = changesWaitForReview(previous);
+      const waitsAfter = changesWaitForReview({ protectionTier, reviewChanges });
+      const accepted = requireOverrides(confirmOverrides, [
+        lowering && {
+          code: 'protected_environment',
+          message: `${previous.name} is a protected Environment. Turning protection off removes the typed-name checks on its changes. `
+            + (waitsAfter
+              ? 'Its changes still wait for you to review them, and you apply each with one click.'
+              : 'Its changes also stop waiting for you: they apply as soon as their preview is ready.'),
+        },
+        waitedBefore && !waitsAfter && {
+          code: 'review_changes_off',
+          message: `Changes in ${previous.name} will apply as soon as their preview is ready, without waiting for you.`,
+        },
+      ]).map(warning => warning.code);
+      if (tierChanges) {
+        const activeTeardown = await client.query(
+          `SELECT 1 FROM environment_teardowns WHERE organization_id = $1 AND environment_id = $2
+           AND status IN ('planning', 'awaiting_confirmation', 'destroying', 'auditing', 'recovery_required')`,
+          [organizationId, id],
+        );
+        if (activeTeardown.rowCount) throw new ApplicationConflict('Wait for the Environment teardown before changing its protection tier.');
+      }
+      const { rows: [environment] } = await client.query<Environment>(`UPDATE environments
+        SET protection_tier = $3, review_changes = $4
+        WHERE organization_id = $1 AND id = $2 RETURNING ${environmentColumns}`, [organizationId, id, protectionTier, reviewChanges]);
+      const acceptedOverrides = accepted.length ? { acceptedOverrides: accepted } : {};
+      if (tierChanges) {
+        await appendAudit(client, environment.applicationId, environment, 'environment_protection_changed',
+          { previousTier: previous.protectionTier, protectionTier, ...acceptedOverrides });
+      }
+      if (reviewChangesStored) {
+        await appendAudit(client, environment.applicationId, environment, 'environment_review_changed',
+          { previous: previous.reviewChanges === true, reviewChanges, ...(tierChanges ? {} : acceptedOverrides) });
+      }
+      return environment;
+    });
+  }
+
   return {
     async listApplications() {
       // Left out: a grouping whose Environments are all in projects the signed-in account cannot
@@ -239,7 +307,7 @@ export function applications(pool: Pool, scope: string | ActorContext) {
     },
 
     async createEnvironment(applicationId: string, input: unknown) {
-      const { name, cloudTargetId, protectionTier } = parseEnvironment(input);
+      const { name, cloudTargetId, protectionTier, reviewChanges } = parseEnvironment(input);
       return transaction(async client => {
         await findApplication(applicationId, client);
         // A project the account cannot reach is no project to choose, like an id that names nothing.
@@ -248,10 +316,10 @@ export function applications(pool: Pool, scope: string | ActorContext) {
         [organizationId, cloudTargetId, hidden]);
         if (!target.rowCount) throw new InvalidEnvironment('Select a connected project.');
         const { rows: [environment] } = await client.query<Environment>(`INSERT INTO environments
-          (organization_id, application_id, cloud_target_id, name, protection_tier)
-          VALUES ($1, $2, $3, $4, $5) RETURNING ${environmentColumns}`,
-        [organizationId, applicationId, cloudTargetId, name, protectionTier]);
-        await appendAudit(client, applicationId, environment, 'environment_created', { name, protectionTier });
+          (organization_id, application_id, cloud_target_id, name, protection_tier, review_changes)
+          VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${environmentColumns}`,
+        [organizationId, applicationId, cloudTargetId, name, protectionTier, reviewChanges]);
+        await appendAudit(client, applicationId, environment, 'environment_created', { name, protectionTier, reviewChanges });
         return environment;
       });
     },
@@ -285,27 +353,16 @@ export function applications(pool: Pool, scope: string | ActorContext) {
       }, true);
     },
 
+    setChangeProtection,
+
+    /** The tier only; see `setChangeProtection`. */
     async setProtectionTier(id: string, value: unknown, confirmOverrides?: ReadonlySet<string>) {
-      const protectionTier = parseProtectionTier(value);
-      return environmentTransaction(id, async client => {
-        const previous = await findEnvironment(id, client, true);
-        if (previous.protectionTier === protectionTier) return previous;
-        const accepted = requireOverrides(confirmOverrides, [previous.protectionTier === 'protected' && {
-          code: 'protected_environment',
-          message: `${previous.name} is a protected Environment. Turning protection off removes the typed-name checks on its changes.`,
-        }]).map(warning => warning.code);
-        const activeTeardown = await client.query(
-          `SELECT 1 FROM environment_teardowns WHERE organization_id = $1 AND environment_id = $2
-           AND status IN ('planning', 'awaiting_confirmation', 'destroying', 'auditing', 'recovery_required')`,
-          [organizationId, id],
-        );
-        if (activeTeardown.rowCount) throw new ApplicationConflict('Wait for the Environment teardown before changing its protection tier.');
-        const { rows: [environment] } = await client.query<Environment>(`UPDATE environments SET protection_tier = $3
-          WHERE organization_id = $1 AND id = $2 RETURNING ${environmentColumns}`, [organizationId, id, protectionTier]);
-        await appendAudit(client, environment.applicationId, environment, 'environment_protection_changed',
-          { previousTier: previous.protectionTier, protectionTier, ...(accepted.length ? { acceptedOverrides: accepted } : {}) });
-        return environment;
-      });
+      return setChangeProtection(id, { protectionTier: value ?? null }, confirmOverrides);
+    },
+
+    /** "Review changes to resources before they are applied" only; see `setChangeProtection`. */
+    async setReviewChanges(id: string, value: unknown, confirmOverrides?: ReadonlySet<string>) {
+      return setChangeProtection(id, { reviewChanges: value ?? null }, confirmOverrides);
     },
 
     /** Every Environment of one project across all internal groupings, default first. Works while disconnected. */
@@ -343,7 +400,7 @@ export function applications(pool: Pool, scope: string | ActorContext) {
      * project ID, which is created when missing. Names are unique within the project.
      */
     async createProjectEnvironment(cloudTargetId: string, input: unknown): Promise<Environment> {
-      const { name, protectionTier } = parseProjectEnvironment(input);
+      const { name, protectionTier, reviewChanges } = parseProjectEnvironment(input);
       return transaction(async client => {
         const project = await findProject(cloudTargetId, client);
         await client.query(`SELECT 1 FROM cloud_targets WHERE organization_id = $1 AND id = $2 FOR SHARE`,
@@ -358,10 +415,10 @@ export function applications(pool: Pool, scope: string | ActorContext) {
           WHERE organization_id = $1 AND name = $2`, [organizationId, project.projectId])).rows[0];
         await assertNameAvailable(client, { cloudTargetId: project.id, applicationId: application.id }, name, null);
         const { rows: [environment] } = await client.query<Environment>(`INSERT INTO environments
-          (organization_id, application_id, cloud_target_id, name, protection_tier)
-          VALUES ($1, $2, $3, $4, $5) RETURNING ${environmentColumns}`,
-        [organizationId, application.id, project.id, name, protectionTier]);
-        await appendAudit(client, application.id, environment, 'environment_created', { name, protectionTier });
+          (organization_id, application_id, cloud_target_id, name, protection_tier, review_changes)
+          VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${environmentColumns}`,
+        [organizationId, application.id, project.id, name, protectionTier, reviewChanges]);
+        await appendAudit(client, application.id, environment, 'environment_created', { name, protectionTier, reviewChanges });
         return environment;
       });
     },

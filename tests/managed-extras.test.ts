@@ -11,6 +11,7 @@ import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { managedExtras } from '../packages/db/src/managed-extras';
 import { managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
+import { approvalBody } from './change-approval';
 
 const secret = 'plaintext-' + randomUUID();
 const organizationId = DEFAULT_ORGANIZATION_ID;
@@ -159,8 +160,8 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
     await waitForChange(change.id, 'awaiting_confirmation');
     expect(tofu.applies).not.toContain(change.id);
     expect((await route.POST(json(input), context(env.id))).status).toBe(409);
-    expect((await confirmStructuralChange(change.id, json({ confirmationText: 'wrong' }), structural)).status).toBe(400);
-    expect((await confirmStructuralChange(change.id, json({ confirmationText: env.name }), structural)).status).toBe(202);
+    expect((await confirmStructuralChange(change.id, json(await approvalBody(harness.pool, change.id, 'wrong')), structural)).status).toBe(400);
+    expect((await confirmStructuralChange(change.id, json(await approvalBody(harness.pool, change.id, env.name)), structural)).status).toBe(202);
     await waitForChange(change.id, 'succeeded');
 
     if (entry.type === 'secret') {
@@ -170,7 +171,7 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
       expect(asked.status).toBe(409);
       expect(await asked.json()).toMatchObject({
         code: 'confirmation_required',
-        warnings: [{ code: 'protected_environment', message: `${env.name} is a protected environment. This writes a new value for the secret ${input.name} right away.` }],
+        warnings: [{ code: 'protected_environment', message: `${env.name} is a protected environment. This writes a new value for the secret ${input.name} right away, before you review the change that follows it.` }],
       });
       expect(valuePort.versions).toHaveLength(versions);
       const written = await route.POST(json({ ...input, value: secret, confirmOverrides: ['protected_environment'] }), context(env.id));
@@ -182,7 +183,7 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
       expect(requested.details).toMatchObject({ acceptedOverrides: ['protected_environment'] });
       expect(JSON.stringify(requested.details)).not.toContain(secret);
       await waitForChange(valueChange.id, 'awaiting_confirmation');
-      expect((await confirmStructuralChange(valueChange.id, json({ confirmationText: env.name }), structural)).status).toBe(202);
+      expect((await confirmStructuralChange(valueChange.id, json(await approvalBody(harness.pool, valueChange.id, env.name)), structural)).status).toBe(202);
       await waitForChange(valueChange.id, 'succeeded');
     }
 
@@ -212,7 +213,7 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
     });
     expect(await (await get()).listForEnvironment(env.id, entry.type)).toHaveLength(1);
     expect(tofu.applies).not.toContain(removal.id);
-    expect((await confirmStructuralChange(removal.id, json({ confirmationText: env.name }), structural)).status).toBe(202);
+    expect((await confirmStructuralChange(removal.id, json(await approvalBody(harness.pool, removal.id, env.name)), structural)).status).toBe(202);
     await waitForChange(removal.id, 'succeeded');
     expect(await (await get()).listForEnvironment(env.id, entry.type)).toEqual([]);
     expect((await route.DELETE(removeRequest(resource.id), context(env.id))).status).toBe(404);

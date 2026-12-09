@@ -10,11 +10,13 @@ import {
 } from '../packages/core/src/managed-resources';
 import { FakeDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
 import { databaseAdministration } from '../packages/db/src/database-admin';
-import { reconcileDatabaseAdminMutations } from '../packages/db/src/database-admin-worker';
+import { hasActiveSecretVersionReference, reconcileDatabaseAdminMutations } from '../packages/db/src/database-admin-worker';
+import { managedExtras } from '../packages/db/src/managed-extras';
 import { applications } from '../packages/db/src/applications';
-import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
+import { createDatabase, DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { ensureStructuralQueue, managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
+import { approvalBody, approvalOf } from './change-approval';
 
 const serviceSpec = {
   name: 'checkout', port: 8080, cpuPreset: '1', memoryPreset: '512Mi',
@@ -49,7 +51,12 @@ describe('Managed Service provisioning', () => {
   };
   const state = { lineage: 'verified-state', serial: 3, generation: '123' };
   let holdApply: { started: () => void; wait: Promise<void> } | undefined;
+  let lastPlanned: OpenTofuEnvironment | undefined;
   const tofu = new class extends FakeOpenTofuExecutionAdapter {
+    override async planEnvironment(execution: OpenTofuEnvironment, resources: Parameters<FakeOpenTofuExecutionAdapter['planEnvironment']>[1]) {
+      lastPlanned = structuredClone(execution);
+      return super.planEnvironment(execution, resources);
+    }
     override async applyEnvironment(execution: OpenTofuEnvironment, planRef: string) {
       if (holdApply) {
         holdApply.started();
@@ -110,7 +117,7 @@ describe('Managed Service provisioning', () => {
       const { change } = await submit(env.id);
       if (protectionTier === 'protected') {
         await waitForChange(env.id, change.id, 'awaiting_confirmation');
-        await recoveryService().confirmChange(change.id, env.name);
+        await recoveryService().confirmChange(change.id, await approvalOf(recoveryService(), change.id, env.name));
       }
       await waitForChange(env.id, change.id, 'recovery_required');
       return { env, change, planRef: await readPlanRef(change.id) };
@@ -407,10 +414,10 @@ describe('Managed Service provisioning', () => {
     expect(queued.status).toBe(202);
     const { change } = await queued.json();
     await waitForChange(env.id, change.id, 'awaiting_confirmation');
-    expect((await confirmStructuralChange(change.id, json({ confirmationText: 'wrong' }), asAdmin)).status).toBe(400);
+    expect((await confirmStructuralChange(change.id, json(await approvalBody(harness.pool, change.id, 'wrong')), asAdmin)).status).toBe(400);
     expect(tofu.applies).not.toContain(change.id);
     // Any signed-in account confirms by typing the Environment name.
-    expect((await confirmStructuralChange(change.id, json({ confirmationText: env.name }), asOperator)).status).toBe(202);
+    expect((await confirmStructuralChange(change.id, json(await approvalBody(harness.pool, change.id, env.name)), asOperator)).status).toBe(202);
     await waitForChange(env.id, change.id, 'succeeded');
   }, 25000);
 
@@ -488,13 +495,15 @@ describe('Managed Service provisioning', () => {
     expect(preview).not.toHaveProperty('confirmationToken');
 
     for (const confirmationText of ['Production', 'production ', '']) {
-      expect((await confirmStructuralChange(change.id, json({ confirmationText }), get)).status).toBe(400);
+      expect((await confirmStructuralChange(change.id, json(await approvalBody(harness.pool, change.id, confirmationText)), get)).status).toBe(400);
     }
     expect((await (await get()).getChange(change.id)).status).toBe('awaiting_confirmation');
     expect(tofu.applies).not.toContain(change.id);
 
-    const confirm = () => confirmStructuralChange(change.id, json({ confirmationText: env.name }), get);
-    expect((await Promise.all([confirm(), confirm()])).map(response => response.status).sort()).toEqual([202, 400]);
+    // Two tabs approve the same preview: one applies it, the other is told it no longer waits.
+    const body = await approvalBody(harness.pool, change.id, env.name);
+    const confirm = () => confirmStructuralChange(change.id, json(body), get);
+    expect((await Promise.all([confirm(), confirm()])).map(response => response.status).sort()).toEqual([202, 409]);
     await waitForChange(env.id, change.id, 'succeeded');
     expect(tofu.applies.filter(id => id === change.id)).toEqual([change.id]);
 
@@ -531,7 +540,7 @@ describe('Managed Service provisioning', () => {
     expect((await listServices(locked.id, other)).status).toBe(404);
     expect((await listStructuralChanges(locked.id, other)).status).toBe(404);
     expect((await viewStructuralChange(locked.id, change.id, other)).status).toBe(404);
-    expect((await confirmStructuralChange(change.id, json({ confirmationText: locked.name }), other)).status).toBe(404);
+    expect((await confirmStructuralChange(change.id, json(await approvalBody(harness.pool, change.id, locked.name)), other)).status).toBe(404);
     expect((await upsertService(locked.id, json(serviceSpec), other)).status).toBe(404);
     expect((await (await get()).getChange(change.id)).status).toBe('awaiting_confirmation');
   }, 25000);
@@ -563,5 +572,73 @@ describe('Managed Service provisioning', () => {
     }
     const retry = await submit(env.id);
     await waitForChange(env.id, retry.change.id, 'succeeded');
+  }, 25000);
+
+  it('stores plain environment variables, refuses one named like a bound Secret, and plans with the applied Secrets', async () => {
+    const env = await environment('plain-env');
+    const withEnv = { ...serviceSpec, env: [{ name: 'NODE_ENV', value: 'production' }] };
+    const { change } = await submit(env.id, withEnv as typeof serviceSpec);
+    await waitForChange(env.id, change.id, 'succeeded');
+    expect(await (await listServices(env.id, get)).json()).toMatchObject([{ spec: { env: [{ name: 'NODE_ENV', value: 'production' }] } }]);
+    expect((await (await get()).getChange(change.id)).planOutput).not.toContain('production');
+
+    await harness.pool.query(`INSERT INTO managed_resources (organization_id, environment_id, resource_type, name, spec, applied_spec, status)
+      VALUES ($1, $2, 'secret', 'db-password', $3, $3, 'healthy')`,
+    [DEFAULT_ORGANIZATION_ID, env.id, { name: 'db-password', hasValue: true, version: '1', boundWorkloads: ['checkout'] }]);
+    const clash = await upsertService(env.id, json({ ...withEnv, env: [{ name: 'DB_PASSWORD', value: 'plain' }] }), get);
+    expect(clash.status).toBe(400);
+    expect((await clash.json()).error).toBe('DB_PASSWORD is already set from the bound Secret db-password. Rename the variable or unbind the Secret.');
+
+    // The applied Secrets reach the planner, so a variable a Soldeck Secret is injected under is never taken for one set outside Soldeck.
+    const removed = await submit(env.id);
+    await waitForChange(env.id, removed.change.id, 'succeeded');
+    expect(lastPlanned?.appliedDatabaseWorkloads?.map(resource => resource.resourceType).sort()).toEqual(['secret', 'service']);
+    expect(await (await listServices(env.id, get)).json()).toMatchObject([{ spec: expect.not.objectContaining({ env: expect.anything() }) }]);
+  }, 25000);
+
+  it('refuses binding a Secret to a Service or Job that has a plain variable of that name, but not keeping a binding', async () => {
+    const env = await environment('bind-clash');
+    const { change } = await submit(env.id, { ...serviceSpec, env: [{ name: 'API_TOKEN', value: 'plain' }] } as typeof serviceSpec);
+    await waitForChange(env.id, change.id, 'succeeded');
+    await harness.pool.query(`INSERT INTO managed_resources (organization_id, environment_id, resource_type, name, spec, applied_spec, status)
+      VALUES ($1, $2, 'job', 'nightly', $3, $3, 'healthy')`,
+    [DEFAULT_ORGANIZATION_ID, env.id, { name: 'nightly', computeDriver: 'cloud_run', command: [], args: [], cpuPreset: '1', memoryPreset: '512Mi',
+      env: [{ name: 'REPORT_KEY', value: 'plain' }] }]);
+    const extras = managedExtras(harness.pool, harness.boss, DEFAULT_ORGANIZATION_ID);
+    await expect(extras.upsertSecret(env.id, { name: 'api-token', boundWorkloads: ['checkout'] }))
+      .rejects.toThrow('API_TOKEN is already a plain variable of the Service checkout. Rename the variable or unbind the Secret.');
+    await expect(extras.upsertSecret(env.id, { name: 'report-key', boundWorkloads: ['nightly'] }))
+      .rejects.toThrow('REPORT_KEY is already a plain variable of the Job nightly. Rename the variable or unbind the Secret.');
+    // The same answer, as a 400, whichever of the two is saved second.
+    const reverse = await upsertService(env.id, json({ ...serviceSpec, env: [{ name: 'OTHER', value: 'x' }] }), get);
+    expect(reverse.status).toBe(202);
+    // A binding that already existed is not refused when the Secret is saved again.
+    await harness.pool.query(`INSERT INTO managed_resources (organization_id, environment_id, resource_type, name, spec, applied_spec, status)
+      VALUES ($1, $2, 'secret', 'report-key', $3, $3, 'healthy')`,
+    [DEFAULT_ORGANIZATION_ID, env.id, { name: 'report-key', hasValue: false, boundWorkloads: ['nightly'] }]);
+    await waitForChange(env.id, (await reverse.json()).change.id, 'succeeded');
+    await expect(extras.upsertSecret(env.id, { name: 'report-key', boundWorkloads: ['nightly'] })).resolves.toMatchObject({ change: expect.anything() });
+  }, 25000);
+
+  it("does not take a Secret's lock, or wait for its cleanup, for a plain variable named like it", async () => {
+    const env = await environment('plain-lock');
+    const projectId = 'test-plain-lock';
+    // Another session holds the lock a Secret cleanup takes for the Secret "dbpass".
+    const other = createDatabase(String(harness.pool.options.connectionString));
+    const holder = await other.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`secret-cleanup/${projectId}/dbpass`]);
+      const saved = upsertService(env.id, json({ ...serviceSpec, env: [{ name: 'dbpass', value: 'dbpass' }] }), get);
+      const outcome = await Promise.race([saved.then(response => response.status),
+        new Promise(resolve => setTimeout(() => resolve('blocked by the Secret lock'), 4000))]);
+      expect(outcome).toBe(202);
+    } finally {
+      await holder.query('ROLLBACK').catch(() => {});
+      holder.release();
+      await other.end();
+    }
+    // The cleanup side reads plain variables as plain too: neither the name nor the value is a reference.
+    expect(await hasActiveSecretVersionReference(harness.pool, projectId, 'dbpass', '2')).toBe(false);
   }, 25000);
 });

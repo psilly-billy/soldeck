@@ -1,13 +1,15 @@
 # Changelog
 
-## Unreleased: an access key for the local port, and fixes from three reviews
+## Unreleased: an access key for the local port, changes reviewed before they apply, and fixes from reviews
 
-Three outside reviews of Soldeck found the points below. Each is fixed at its cause, with a test that fails without the fix. The database schema moves to version 56; Soldeck applies the change itself at the next start.
+Outside reviews of Soldeck found many of the points below. Each is fixed at its cause, with a test that fails without the fix. The database schema moves to version 58 (migrations 057 and 058 are new); Soldeck applies them itself at the next start. Stop every running Soldeck process before you upgrade: an older worker does not know the new review setting and would apply changes without waiting.
 
 ### What you will notice
 
 - **Each browser is linked once, and the first one links itself.** Soldeck now answers only a browser or program that carries its access key, a random secret that only your user account on this computer can read. The first time, `pnpm start` opens a one-time link in your default browser, which links it; the link is also printed in the "Soldeck is ready" line. After that `http://127.0.0.1:3000` is enough, also after restarts and updates, and a restart opens no new tab. Any other browser gets a page with one button, **Link this browser**, and a field to paste a link from the terminal into; once linked it goes on to the page you asked for. `SOLDECK_OPEN_BROWSER=0` or `pnpm start --no-open` stops Soldeck from opening a browser. `pnpm access-link` prints a new link, `--cookie` prints the header for scripts, `--reset` replaces the key. See [Link your browser once](docs/signing-in.md#link-your-browser-once).
 - **Start Soldeck with `pnpm start` or `pnpm dev`.** Started any other way (for example `next dev` by hand) it answers every request with HTTP 503 and says why.
+- **Changes to resources wait for you by default.** New environments have **Review changes to resources before they are applied** on. A change stops at its preview with **Awaiting approval**, and nothing changes in Google Cloud until you click **Apply change** (in a Protected environment you also type its name). You can also click **Discard this change**. Environments you already have keep what they did: a Standard one applies at once until you turn the setting on in its **Settings**; a Protected one always waits.
+- **Changes made outside Soldeck are named and wait for you.** When a change would set back or remove something changed in the Cloud Console or with gcloud, the preview names each setting, and the change waits for your approval in every environment.
 - **Connect GitHub once per Google account.** A GitHub connection made before this version belongs to no account. Click **Connect GitHub** once; Git sources that already deploy keep deploying meanwhile. See [docs/github-app.md](docs/github-app.md).
 
 ### Added
@@ -22,6 +24,20 @@ Three outside reviews of Soldeck found the points below. Each is fixed at its ca
 - **A size limit on every request body**, in one place: 64 KiB unless an address asks for more, and never more than 1 MiB. A larger body is refused with HTTP 413 before anything reads it.
 - **A request id for failures.** When something fails that Soldeck did not foresee, the answer ends "The terminal where Soldeck runs shows why (request `<id>`)", the terminal has one line `Request <id> failed (...)` with the cause, and API answers carry the id as `requestId` and in `X-Request-Id`. Before, most such failures were answered with a fixed sentence and logged nowhere.
 - **GitHub connections belong to the Google account that made them** ([ADR 0007](docs/adr/0007-github-connections-belong-to-a-google-account.md)). Another account on the same install does not see the connection in the repository picker, cannot list its repositories or branches, and cannot wire it to anything or change a Git source that uses it. It sees why, with a **Connect GitHub** link.
+- **A per-environment setting to review changes to resources** ([ADR 0009](docs/adr/0009-nothing-changes-before-approval.md)), on by default for new environments and always on for Protected ones. In a Standard environment you approve a change with one click; Protected still asks you to type the name. Turning it off asks first, and Activity records who changed it. The new-environment dialog explains Standard and Protected and shows the choice.
+- **Discard a waiting change or teardown.** Nothing changes in Google Cloud, and the environment is free for other changes. A discarded change puts the resource back to what was last applied, and a resource it would have created is removed from Soldeck. A discarded teardown destroys nothing. Activity records the discard.
+- **Plain environment variables on services.** Set, change and remove them under **Edit configuration**, or add them when Deploy creates a new service from a container image or from GitHub. The change preview names each variable, never its value.
+
+### Changed
+
+- **A change that waits for your approval changes nothing in Google Cloud before you approve it.** Its preview only reads: it names the APIs Soldeck will turn on, and Soldeck turns them on when you apply. A project's records bucket is created as its own approved step (**Create records bucket and preview**). Adoption previews, claim checks and waiting teardown previews no longer create the records bucket either. In a Standard environment that does not review changes, your request is the approval, as before, and the preview lists what Soldeck did.
+- **Each approval names what it approves.** The page sends the step it shows (the records bucket step or the change) and the preview it showed. A second tab, a repeated click or an old page is refused and asked to refresh, so approving the bucket step can no longer approve a change nobody has seen.
+- **A preview that waited is checked again before it is used.** One approved more than a minute after it was made is compared with Google Cloud first, for a change and for a teardown. If something changed in between, or the preview is more than 7 days old, nothing is applied or destroyed: Soldeck makes a new preview, says why at its top, and waits for you again.
+- **A change that would undo something changed outside Soldeck waits in every environment**, also a Standard one that does not review its changes. Its preview starts by saying why it waits.
+- **Lowering a Protected environment to Standard keeps reviewing on** unless you turn it off in the same step, and the question says which. Changing the tier and the review setting together asks every question before saving either.
+- **Setting or rotating a secret value asks first** in a Protected environment and in one that reviews changes, because Secret Manager stores the new value right away, before the change that follows it is reviewed.
+- **Deleting an application counts the typed application name as the approval** of each environment's teardown, also in an environment that reviews changes; the preview says so. A Protected environment is named in a question of its own.
+- Deploy, the resource form and the delete dialog say that a change waits for your approval in an environment that reviews changes, not only in a Protected one.
 
 ### Fixed
 
@@ -63,6 +79,14 @@ Three outside reviews of Soldeck found the points below. Each is fixed at its ca
   - On Windows, a command that runs out of time or is cancelled is stopped together with everything it started.
 - **The web app's configuration file loads nothing of the app** (`apps/web/next.config.ts`). Before, updating Soldeck's files while it ran could stop the web server, because the configuration was loaded before a file it needed was in place.
 - The Cloud SQL client of the worker no longer follows a redirect with the account's token.
+- **Soldeck no longer removes environment variables set on a service outside Soldeck** (Cloud Console, gcloud). It changes only the variables listed in Soldeck and the ones it injects for secrets bound to that service and for external databases. A variable named like a secret that is bound to another service is kept. The preview says which variables set outside Soldeck it keeps, and names a variable Soldeck injects from a secret that was changed outside Soldeck.
+- **The change preview names every setting changed outside Soldeck that a change would set back**, on every kind of resource: for example a service's runtime service account or CPU allocation, a job's timeout, a database flag, a bucket lifecycle rule, or a schedule's target address. Before, only some service settings were named, and a runtime service account set in the console was set back without a word.
+- **The change preview names resources by their names**: a deleted service, job or bucket by its name, not by an internal id, and each service's or job's own service account and access grants after that service or job.
+- **Soldeck refuses to bind a secret to a service or job that already has a plain variable of the secret's name**, as it already refused the reverse. A plain variable named like a secret no longer blocks saving the service or job while a database password cleanup runs, or blocks that cleanup.
+- **A brief Google Cloud quota or server error (429, 5xx) on a read** no longer fails the step after an apply or the read before a plan. Soldeck tries the read again a few times within about 20 seconds.
+- **A database password or user change whose app update waits for approval** now says so, in every environment, instead of "Rollout queued".
+- **Deleting an application with a Standard environment that reviews changes** no longer stops with a message that called the environment protected.
+- The adoption sheet shows what confirming sets up first. The message about OpenTofu's lock names the lock object with its full `gs://` address. The documentation index lists every decision record.
 
 ### Removed
 

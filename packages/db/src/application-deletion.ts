@@ -28,7 +28,7 @@ import { ALL_CHECKED_PERMISSIONS, NETWORK_CLEANUP_PERMISSION } from '../../core/
 import { isOverrideRequiredError, requireOverrides, type OverridableWarning } from '../../core/src/overrides';
 import { isGithubWebhookServiceName, systemResourceConfigFromEnv } from '../../core/src/system-resources';
 import { findEnvironmentBlockingWork } from './applications';
-import { cloudAuditsAndTeardown, ensureAuditTeardownQueues } from './audit-teardown';
+import { APPLICATION_DELETION_APPROVAL, cloudAuditsAndTeardown, ensureAuditTeardownQueues } from './audit-teardown';
 import { hasActiveBucketOperationForEnvironment } from './buckets';
 import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from './change-queue';
 import { copiedDatabaseCheck } from './install-identity';
@@ -66,6 +66,8 @@ interface ScopeEnvironment {
   id: string;
   name: string;
   protectionTier: ProtectionTier;
+  /** "Review changes to resources before they are applied" is on. */
+  reviewChanges: boolean;
   cloudTargetId: string;
   projectId: string;
   projectName: string;
@@ -184,7 +186,7 @@ async function loadScope(
     conditions.push(`NOT (e.cloud_target_id = ANY($${values.length}::uuid[]))`);
   }
   const { rows: environments } = await db.query<Omit<ScopeEnvironment, 'resources'>>(`SELECT
-      e.id, e.name, e.protection_tier AS "protectionTier", e.cloud_target_id AS "cloudTargetId",
+      e.id, e.name, e.protection_tier AS "protectionTier", e.review_changes AS "reviewChanges", e.cloud_target_id AS "cloudTargetId",
       ct.project_id AS "projectId", ct.display_name AS "projectName", ct.default_region AS region,
       ct.disconnected_at IS NULL AS connected,
       (EXISTS (SELECT 1 FROM managed_resources mr WHERE (mr.organization_id, mr.environment_id) = (e.organization_id, e.id)
@@ -342,6 +344,14 @@ async function deletionWarnings(db: Pool | PoolClient, organizationId: string, a
   }];
   if (empty) return warnings;
   const cloud = scope.filter(environment => environment.hasCloudResources);
+  // Deleting the application is the approval of each environment's teardown: the user typed its
+  // name after reading this list. An environment that reviews its changes is told so here.
+  const reviewing = cloud.filter(environment => environment.protectionTier !== 'protected' && environment.reviewChanges)
+    .map(environment => environment.name);
+  if (reviewing.length) {
+    warnings[0] = { ...warnings[0]!, message: `${warnings[0]!.message} ${list(reviewing)} ${reviewing.length === 1 ? 'reviews its' : 'review their'} `
+      + `changes before they are applied; deleting the application deletes ${reviewing.length === 1 ? 'it' : 'them'} without a separate approval.` };
+  }
   const protectedNames = cloud.filter(environment => environment.protectionTier === 'protected').map(environment => environment.name);
   if (protectedNames.length) {
     warnings.push({
@@ -664,7 +674,7 @@ export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | A
           if (!environment.hasCloudResources) continue;
           const teardown = await teardowns.requestTeardown(environment.id, backup ? { databaseBackup: backup } : undefined,
             new Set([...accepted, TEARDOWN_LEAVES_ADDED_SERVICES]),
-            { client, recordOverrides: accepted.filter(code => code === 'protected_environment') });
+            { client, recordOverrides: [...accepted.filter(code => code === 'protected_environment'), APPLICATION_DELETION_APPROVAL] });
           environment.teardownId = teardown.id;
         }
         const { rows: [row] } = await client.query<DeletionRow>(`INSERT INTO application_deletions
@@ -952,7 +962,7 @@ export async function advanceApplicationDeletion(pool: Pool, boss: PgBoss, audit
       } else {
         const teardown = await teardowns.requestTeardown(environment.id,
           run.databaseBackup ? { databaseBackup: run.databaseBackup } : undefined, overrides,
-          { recordOverrides: run.confirmedOverrides.filter(code => code === 'protected_environment') });
+          { recordOverrides: [...run.confirmedOverrides.filter(code => code === 'protected_environment'), APPLICATION_DELETION_APPROVAL] });
         environment.teardownId = teardown.id;
       }
       environment.state = 'waiting';
@@ -1042,7 +1052,8 @@ export async function advanceApplicationDeletion(pool: Pool, boss: PgBoss, audit
       await fail(environment, state.errorMessage ?? state.recoveryReason
         ?? `Not everything in ${environment.name} could be deleted from Google Cloud.`);
     } else if (state.status === 'awaiting_confirmation') {
-      await fail(environment, `${environment.name} is protected and waits for its own approval. Approve its teardown in Activity, then retry.`);
+      // Only a teardown started before deleting the application approved it waits here.
+      await fail(environment, `The teardown of ${environment.name} waits for approval. Approve it in Activity, then retry.`);
     } else {
       working = true;
       const started = state.status !== 'planning' || state.leased;

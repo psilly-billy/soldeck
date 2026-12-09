@@ -240,6 +240,14 @@ describe('recovery that finds a lock', () => {
       { format_version: '1.2', planned_values: {} }, async () => ({ persistedState: {}, refreshedState: {} }));
     expect(reason).toBe(error?.message);
   });
+
+  it('names the lock object with its bucket, gs://<bucket>/<path>, when the store knows its bucket', async () => {
+    const inner = new InMemoryStructuralArtifactStore();
+    await inner.put(KEY, foreignLock(), '0');
+    const store = Object.assign(Object.create(inner) as InMemoryStructuralArtifactStore, { location: 'gs://example-records' });
+    const error = await assertBackendUnlocked(store, 'example/prefix').then(() => null, failure => failure as Error);
+    expect(error?.message).toContain(`delete the object gs://example-records/${KEY} if its generation is still 1`);
+  });
 });
 
 // --- The real `tofu` against a local stand-in for Cloud Storage ---

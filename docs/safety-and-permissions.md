@@ -52,7 +52,7 @@ Soldeck keeps the answer for 15 minutes. Click **Check my access again** to ask 
 Some notes on this table:
 
 - Most resources need billing. Without a billing account, most things you deploy into a new project fail until you link one.
-- Soldeck turns on APIs and creates the records bucket while preparing a change preview. In a Protected environment, this happens before you approve the change. The bucket holds only small record files.
+- A change preview changes nothing in Google Cloud when the change waits for your approval, which it does in a Protected environment and in any environment that reviews changes to resources. The preview names the APIs Soldeck will turn on, and Soldeck turns them on only when you apply. If the project has no records bucket yet, Soldeck asks you to approve creating it as a separate step before the preview. In an environment that does not review changes, your request counts as the approval, so Soldeck turns on the APIs and creates the records bucket while preparing the preview. The bucket holds only small record files.
 - External resources (services, jobs, databases, secrets, buckets and Cloud Scheduler jobs found in the project that Soldeck did not create) appear as "Existing in GCP". Soldeck never changes them on its own. See [Existing resources](existing-resources.md).
 - Find **Delete project** in the project's **Settings** tab, under **Danger zone**. Google keeps a deleted project for 30 days, and you can restore it until then.
 - **Disconnect project** and **Delete project** do different things. The first only changes Soldeck's list.

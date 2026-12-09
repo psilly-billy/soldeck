@@ -142,3 +142,64 @@ describe('Settings: who can reach a service', () => {
     expect(spec).not.toHaveProperty('allowUnauthenticated');
   });
 });
+
+describe('Settings: environment variables of a service', () => {
+  const secret = {
+    id: 'sec-1', organizationId: 'org-1', environmentId: 'env-1', resourceType: 'secret', name: 'db-password',
+    computeDriver: null, consoleUrl: null, status: 'healthy', spec: { name: 'db-password', hasValue: true, boundWorkloads: ['web'] },
+    createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z',
+  };
+
+  test('are listed, changed and removed in the form, and always sent so removing the last one removes it', async () => {
+    const form = renderForm({ resource: service({ ingress: 'public', env: [{ name: 'NODE_ENV', value: 'production' }, { name: 'OLD', value: '1' }] }) });
+    const variables = screen.getByRole('group', { name: /Environment variables/ });
+    expect(within(variables).getByText(/not secrets/)).toBeTruthy();
+    expect(within(variables).getByText(/Variables set outside Soldeck \(Cloud Console, gcloud\) are kept/)).toBeTruthy();
+    expect(within(variables).getByLabelText<HTMLInputElement>('Variable name 1').value).toBe('NODE_ENV');
+    fireEvent.change(within(variables).getByLabelText('Variable value 1'), { target: { value: 'staging' } });
+    fireEvent.click(within(variables).getByRole('button', { name: 'Remove variable name OLD' }));
+    fireEvent.click(within(variables).getByRole('button', { name: 'Add variable' }));
+    fireEvent.change(within(variables).getByLabelText('Variable name 2'), { target: { value: 'LOG_LEVEL' } });
+    fireEvent.change(within(variables).getByLabelText('Variable value 2'), { target: { value: 'debug' } });
+    submit();
+    await waitFor(() => expect(form.saveResource).toHaveBeenCalledTimes(1));
+    expect(form.saveResource.mock.calls[0][1].env).toEqual([{ name: 'NODE_ENV', value: 'staging' }, { name: 'LOG_LEVEL', value: 'debug' }]);
+
+    cleanup();
+    const empty = renderForm({ resource: service({ ingress: 'public', env: [{ name: 'NODE_ENV', value: 'production' }] }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove variable name NODE_ENV' }));
+    submit();
+    await waitFor(() => expect(empty.saveResource).toHaveBeenCalledTimes(1));
+    expect(empty.saveResource.mock.calls[0][1].env).toEqual([]);
+  });
+
+  test('refuses a reserved name and a name a bound Secret is injected under, before anything is sent', async () => {
+    const form = renderForm({ resource: service({ ingress: 'public' }) });
+    workspaceState.current = { ...workspaceState.current, managed: [...workspaceState.current.managed, secret] } as unknown as WorkspaceValue;
+    const variables = screen.getByRole('group', { name: /Environment variables/ });
+    fireEvent.click(within(variables).getByRole('button', { name: 'Add variable' }));
+    fireEvent.change(within(variables).getByLabelText('Variable name 1'), { target: { value: 'K_SERVICE' } });
+    submit();
+    expect(await screen.findByText('K_SERVICE is set by Cloud Run or Soldeck. Choose another name.')).toBeTruthy();
+    fireEvent.change(within(variables).getByLabelText('Variable name 1'), { target: { value: 'DB_PASSWORD' } });
+    fireEvent.change(within(variables).getByLabelText('Variable value 1'), { target: { value: 'x' } });
+    // Re-render with the bound Secret in the workspace.
+    fireEvent.change(screen.getByLabelText(/^Port/), { target: { value: '8081' } });
+    submit();
+    expect(await screen.findByText('DB_PASSWORD is already set from the bound Secret db-password. Rename the variable or unbind the Secret.')).toBeTruthy();
+    expect(form.saveResource).not.toHaveBeenCalled();
+  });
+});
+
+describe('Settings: what happens after saving', () => {
+  test('says the preview waits in an environment that reviews changes to resources, and when one that does not still waits', () => {
+    renderForm({ resource: service({ ingress: 'public' }) });
+    expect(screen.getByText(/applies it as soon as it is ready, unless it would undo something changed outside Soldeck/)).toBeTruthy();
+    cleanup();
+    workspaceState.current = { ...workspaceState.current,
+      environment: { ...workspaceState.current.environment, reviewChanges: true } } as WorkspaceValue;
+    render(<ResourceFormSheet />);
+    expect(screen.getByText(/waits for you to apply it on the Activity tab\. Nothing changes in Google Cloud before that\./)).toBeTruthy();
+    expect(screen.queryByText(/applies it as soon as it is ready/)).toBeNull();
+  });
+});

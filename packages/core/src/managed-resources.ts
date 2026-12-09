@@ -26,7 +26,89 @@ export interface ServiceSpec {
    * specs stored before this field existed keep their access unchanged.
    */
   allowUnauthenticated?: boolean;
+  /**
+   * Plain environment variables Soldeck sets on the service, in order. Missing means none. They are
+   * not secrets: use a bound Secret for anything sensitive. Soldeck manages only the variables it
+   * set; a variable set outside Soldeck (Cloud Console, gcloud) is kept as it is.
+   */
+  env?: WorkloadEnvVar[];
   computeDriver: ComputeDriver;
+}
+
+/** One plain environment variable of a Service or Job. */
+export interface WorkloadEnvVar {
+  name: string;
+  value: string;
+}
+
+/**
+ * A Service or Job spec without its plain environment variables. A plain variable's name or value
+ * is never a Secret's id, so code that looks for the Secrets a workload refers to reads this view.
+ */
+export function withoutPlainEnv(spec: Record<string, unknown>): Record<string, unknown> {
+  const { env: _plain, ...rest } = spec;
+  return rest;
+}
+
+/**
+ * A Service or Job spec as the activity log keeps it: plain environment variables by name only.
+ * Their values stay in the resource's configuration and are not copied into the log.
+ */
+export function withEnvNamesOnly(spec: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(spec.env)) return spec;
+  return { ...spec, env: spec.env.map(item => (item && typeof item === 'object' ? (item as { name?: unknown }).name : null)) };
+}
+
+/** Limits on plain environment variables, shared by Services, Jobs, the form and the server. */
+export const WORKLOAD_ENV_LIMITS = {
+  maxEnvVars: 100,
+  /** Bytes of one environment variable value. */
+  maxEnvValueBytes: 32768,
+} as const;
+
+/**
+ * Why a plain environment variable name cannot be used, or null. Cloud Run's rule (letters,
+ * digits and underscores, not starting with a digit) plus the names Cloud Run and Soldeck set.
+ */
+export function workloadEnvVarNameProblem(name: string): string | null {
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,254}$/.test(name)) {
+    return 'Use environment variable names of letters, numbers and underscores, not starting with a number.';
+  }
+  const upper = name.toUpperCase();
+  if (upper === 'PORT' || upper.startsWith('CLOUD_RUN_') || upper.startsWith('SOLDECK_') ||
+      upper.startsWith('X_GOOGLE_') || upper.startsWith('K_')) {
+    return `${name} is set by Cloud Run or Soldeck. Choose another name.`;
+  }
+  return null;
+}
+
+/** Plain environment variables from a request, or undefined when there are none. */
+export function parseWorkloadEnv(input: unknown): WorkloadEnvVar[] | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (!Array.isArray(input) || input.length > WORKLOAD_ENV_LIMITS.maxEnvVars) {
+    throw new InvalidManagedResource(`Add up to ${WORKLOAD_ENV_LIMITS.maxEnvVars} environment variables.`);
+  }
+  const seen = new Set<string>();
+  const env = input.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new InvalidManagedResource('Enter a name and a value for every environment variable.');
+    }
+    if (Object.keys(item).some(key => key !== 'name' && key !== 'value')) {
+      throw new InvalidManagedResource('Environment variables contain an unknown field.');
+    }
+    const { name, value } = item as { name?: unknown; value?: unknown };
+    if (typeof name !== 'string') throw new InvalidManagedResource('Enter a name for every environment variable.');
+    const problem = workloadEnvVarNameProblem(name);
+    if (problem) throw new InvalidManagedResource(problem);
+    if (seen.has(name)) throw new InvalidManagedResource(`The environment variable ${name} is listed twice.`);
+    seen.add(name);
+    if (typeof value !== 'string' || value.includes('\0') ||
+        new TextEncoder().encode(value).length > WORKLOAD_ENV_LIMITS.maxEnvValueBytes) {
+      throw new InvalidManagedResource(`Enter an environment variable value of up to ${WORKLOAD_ENV_LIMITS.maxEnvValueBytes / 1024} KiB.`);
+    }
+    return { name, value };
+  });
+  return env.length ? env : undefined;
 }
 
 /**
@@ -120,16 +202,69 @@ export interface StructuralChange {
   environmentId: string;
   resourceId: string;
   action: 'plan_apply' | 'destroy';
-  status: 'draft' | 'planning' | 'awaiting_confirmation' | 'applying' | 'succeeded' | 'failed' | 'recovery_required';
+  /** `discarded`: someone chose not to apply it while it waited; nothing of it reached Google Cloud. */
+  status: 'draft' | 'planning' | 'awaiting_confirmation' | 'applying' | 'succeeded' | 'failed' | 'recovery_required' | 'discarded';
   diffSummary: StructuralChangeDiff | null;
   planOutput: string | null;
   confirmedAt: string | null;
   errorMessage: string | null;
   recoveryReason?: string | null;
   heldForDatabaseCutover?: boolean;
+  /**
+   * Waiting for approval of the project setup this change needs before its preview can be made
+   * (Soldeck's records bucket). `planOutput` says what approving it creates; nothing was planned yet.
+   */
+  awaitingSetup?: boolean;
+  /**
+   * While the change waits: the token of exactly the step the page shows (the records-bucket setup
+   * or the preview of the change). Approving or discarding sends it back; a new preview gets a new one.
+   */
+  previewToken?: string | null;
   createdAt: string;
   completedAt: string | null;
 }
+
+/** What an approval names: the step shown on the page, and the token that came with it. */
+export interface ChangeApproval {
+  /** `records_bucket`: create Soldeck's records bucket, then preview. `change`: apply the previewed change. */
+  step: 'records_bucket' | 'change';
+  previewToken: string;
+  confirmationText?: unknown;
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The body of an approval or discard request: `{ step, previewToken, confirmationText? }`. */
+export function parseChangeApproval(input: unknown): ChangeApproval {
+  const body = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
+  const { step, previewToken, confirmationText } = body;
+  if ((step !== 'records_bucket' && step !== 'change') || typeof previewToken !== 'string' || !UUID_PATTERN.test(previewToken)) {
+    throw new InvalidConfirmationError('Say which preview you are answering. Refresh the page and review the change again.');
+  }
+  return { step, previewToken: previewToken.toLowerCase(), ...(confirmationText === undefined ? {} : { confirmationText }) };
+}
+
+/**
+ * The page answered a preview that is no longer the one waiting: it was approved or discarded
+ * already (a second tab, a repeated click), or a new preview replaced it. Nothing was done.
+ */
+export class StalePreviewError extends Error {}
+
+/**
+ * Google Cloud changed after the preview was made, or the preview is too old to apply. Nothing was
+ * applied; the change is previewed again.
+ */
+export class PreviewOutdatedError extends Error {}
+
+/**
+ * How long a saved preview may wait before it must be made again: 7 days. Long enough to review a
+ * change over a weekend; past it, the saved plan was made from records, a module and a provider that
+ * may all have moved on, in ways a check of the live resources at apply cannot see.
+ */
+/** The first line of a preview made again because the one shown before no longer described Google Cloud. */
+export const PREVIEWED_AGAIN_NOTE = 'This is a new preview. The one shown before was not applied:';
+
+export const PREVIEW_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type StructuralRecoveryRequest =
   | {
@@ -203,6 +338,10 @@ export interface ResolvedExternalDatabaseBinding {
 
 export interface OpenTofuEnvironment {
   cloudTargetId?: string;
+  /**
+   * The last applied spec of every database, service, job and secret (set while planning). Used for
+   * Cloud SQL users and, for services, to tell the variables Soldeck set from ones set outside it.
+   */
   appliedDatabaseWorkloads?: PlannedResource[];
   externalDatabaseBindings?: ResolvedExternalDatabaseBinding[];
   externalDatabaseIdentities?: Pick<ResolvedExternalDatabaseBinding, 'id' | 'projectId' | 'region' | 'instanceName'>[];
@@ -232,13 +371,49 @@ export interface OpenTofuEnvironment {
    * runner refuses to delete a primary instance that has none. Not part of the saved plan's scope.
    */
   databaseDeletions?: CloudSqlInstanceDeletion[];
+  /**
+   * The plan is a preview that waits for someone to apply it, so planning must change nothing in
+   * Google Cloud: the APIs the change needs are only checked, named in the preview and turned on
+   * when the change is applied. Not part of the saved plan's scope.
+   */
+  previewOnly?: boolean;
+  /**
+   * Planning may create Soldeck's records bucket in the project when it is missing. False for a
+   * waiting change whose setup nobody approved yet: the runner then answers `setupRequired`
+   * instead of creating it. Missing means true. Not part of the saved plan's scope.
+   */
+  mayCreateRecordsBucket?: boolean;
 }
 
 export interface OpenTofuPlan {
-  /** Durable reference to the exact saved plan. Keep its contents out of the API. */
+  /** Durable reference to the exact saved plan. Keep its contents out of the API. Empty with `setupRequired`. */
   planRef: string;
   planOutput: string;
   diffSummary: StructuralChangeDiff;
+  /**
+   * Nothing was planned: the project has no records bucket yet and planning was not allowed to
+   * create it. `planOutput` says what approving the setup will create.
+   */
+  setupRequired?: boolean;
+  /**
+   * Settings changed outside Soldeck (Cloud Console, gcloud) that this plan would undo or remove,
+   * one plain sentence each. Also in `planOutput`. Empty or missing means none. A plan with any
+   * waits for approval in every environment (`OUTSIDE_CHANGES_REVIEW_NOTE`).
+   */
+  outsideChanges?: string[];
+}
+
+/**
+ * The first line of the preview of a change that sets back or removes something changed outside
+ * Soldeck. Such a change waits for approval in every environment, also a Standard one that does not
+ * review its changes: nobody who asked for the change could have known it would undo that.
+ */
+export const OUTSIDE_CHANGES_REVIEW_NOTE = 'This change sets back or removes settings that were changed outside Soldeck, named below. '
+  + 'It waits for your approval in every environment, so nothing changed outside Soldeck is undone without you.';
+
+/** Whether a preview is waiting because it undoes something changed outside Soldeck. */
+export function undoesOutsideChanges(planOutput: string | null | undefined): boolean {
+  return typeof planOutput === 'string' && planOutput.startsWith(OUTSIDE_CHANGES_REVIEW_NOTE);
 }
 
 export interface OpenTofuExecutionPort {
@@ -314,6 +489,7 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
     throw new InvalidManagedResource('Choose public or private ingress and the Cloud Run compute driver.');
   }
   const { allowUnauthenticated } = input as Partial<ServiceSpec>;
+  const env = parseWorkloadEnv((input as { env?: unknown }).env);
   if (allowUnauthenticated !== undefined && typeof allowUnauthenticated !== 'boolean') {
     throw new InvalidManagedResource('Set allowUnauthenticated to true or false.');
   }
@@ -327,8 +503,23 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
     name, port, cpuPreset, memoryPreset, minInstances, maxInstances, ingress,
     // Stored only when true, so existing specs and their comparisons are unchanged.
     ...(allowUnauthenticated === true ? { allowUnauthenticated: true } : {}),
+    // Stored only when there are some, so specs stored before this field existed compare equal.
+    ...(env ? { env } : {}),
     computeDriver,
   };
+}
+
+/** "adds A; changes B; removes C" by name. Values are left out of a plan. */
+function describeEnvChange(before: unknown, after: unknown): string {
+  const map = (list: unknown) => new Map((Array.isArray(list) ? list as WorkloadEnvVar[] : []).map(item => [item.name, item.value]));
+  const was = map(before);
+  const now = map(after);
+  const parts = [
+    ['adds', [...now.keys()].filter(name => !was.has(name))],
+    ['changes', [...now.keys()].filter(name => was.has(name) && was.get(name) !== now.get(name))],
+    ['removes', [...was.keys()].filter(name => !now.has(name))],
+  ].filter(([, names]) => names.length).map(([verb, names]) => `${verb} ${(names as string[]).join(', ')}`);
+  return parts.join('; ') || 'reordered';
 }
 
 export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
@@ -401,7 +592,9 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
       const label = resourceType[0].toUpperCase() + resourceType.slice(1);
       if (!deployed) {
         diffSummary.toAdd++;
-        return [`+ ${label} ${spec.name}: ${JSON.stringify(spec)}`];
+        // Plain variable values stay out of a plan, like the real runner's: names only.
+        const shown = 'env' in spec && Array.isArray(spec.env) ? { ...spec, env: spec.env.map(item => item.name) } : spec;
+        return [`+ ${label} ${spec.name}: ${JSON.stringify(shown)}`];
       }
       const before: Record<string, unknown> = { ...deployed };
       const after: Record<string, unknown> = { ...spec };
@@ -409,7 +602,9 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
       const changed = [...fields].filter(field => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
       if (!changed.length) return [];
       diffSummary.toChange++;
-      return [`~ ${label} ${spec.name}`, ...changed.map(field => `  ${field}: ${before[field]} → ${after[field]}`)];
+      return [`~ ${label} ${spec.name}`, ...changed.map(field => field === 'env'
+        ? `  environment variables: ${describeEnvChange(before.env, after.env)}`
+        : `  ${field}: ${before[field]} → ${after[field]}`)];
     });
     const desired = new Set(resources.map(resource => resource.id));
     for (const resource of previous?.values() ?? []) {

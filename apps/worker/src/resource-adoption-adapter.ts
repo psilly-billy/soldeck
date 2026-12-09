@@ -7,7 +7,7 @@ import { adoptedServiceAddress, adoptedServiceProviderId, adoptedServiceStatePre
 import { describeLiveService, readCloudRunService } from './gcp-adoption-reader';
 import { GoogleCallError } from './gcp-denied';
 import { artifactDigest, readArtifact, writtenGeneration, type StructuralArtifactStore } from './structural-artifact-store';
-import { fixedStateLocation, type StateLocationResolver } from './state-location';
+import { fixedStateLocation, RecordsBucketMissingError, type ResolveStateOptions, type StateLocationResolver } from './state-location';
 import { TeardownNetworkDelayError } from '@soldeck/core';
 import { OpenTofuCommandError } from './structural-transient-retry';
 import type { TofuStateLockStore } from './tofu-state-lock';
@@ -106,6 +106,13 @@ function planKey(change: OwnershipChange) {
   return `${statePrefix(change)}/plans/${change.id}.tfplan`;
 }
 
+/** Shown on an adoption preview made in a project that has no records bucket yet. */
+export function adoptionSetupNote(projectId: string) {
+  return `Soldeck has no records bucket in ${projectId} yet, so this preview changed nothing and made no dry run. ` +
+    `When you confirm, Soldeck first creates its private records bucket ${projectId}-soldeck-state (or that name with a short suffix if it is taken), as you. ` +
+    'It then checks with OpenTofu that the takeover imports exactly this service and changes nothing, and only then imports it.';
+}
+
 function previewOf(change: OwnershipChange, live?: ReturnType<typeof describeLiveService>): OwnershipPreview {
   const canConfirm = change.action === 'release' || live?.spec !== undefined;
   return {
@@ -128,9 +135,17 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
     else throw new Error('Configure durable storage for adopted-service state.');
   }
 
-  private location(change: OwnershipChange) {
+  private location(change: OwnershipChange, options?: ResolveStateOptions) {
     return this.stateLocation({
       organizationId: change.organizationId, projectId: change.identity.projectId, cloudTargetId: change.cloudTargetId,
+    }, options);
+  }
+
+  /** The records bucket, or null when the project has none yet. Only reads. */
+  private existingLocation(change: OwnershipChange) {
+    return this.location(change, { create: false }).catch(error => {
+      if (error instanceof RecordsBucketMissingError) return null;
+      throw error;
     });
   }
 
@@ -192,7 +207,10 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
     if (change.action === 'release' && !live.identityVerified) {
       throw new StaleOwnershipPreview('Cloud Run did not return the exact adopted service identity.');
     }
-    const state = await this.state(change);
+    // The preview changes nothing in Google Cloud: without a records bucket there is no state to read
+    // and no dry run; the bucket is created when the takeover is confirmed (see `mutateChange`).
+    const located = await this.existingLocation(change);
+    const state: State = located ? await this.state(change) : { version: null, exactBinding: false };
     if (state.exactBinding !== (change.action === 'release')) throw new StaleOwnershipPreview('The isolated binding has changed.');
     const preview = previewOf(change, live);
     if (change.action === 'release') {
@@ -201,7 +219,9 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
       preview.dependencies = [];
     }
     const snapshot: OwnershipSnapshot = { fingerprint: live.fingerprint, stateVersion: state.version, bundleDigest: null };
-    if (change.action === 'adopt' && preview.canConfirm) {
+    if (change.action === 'adopt' && preview.canConfirm && !located) {
+      preview.setupOnConfirm = adoptionSetupNote(change.identity.projectId);
+    } else if (change.action === 'adopt' && preview.canConfirm) {
       snapshot.bundleDigest = await this.withTofu(change, async (cwd, tofu) => {
         await tofu(['plan', '-input=false', '-no-color', '-lock-timeout=60s', '-out=adopt.tfplan']);
         verifyAdoptionPlan(JSON.parse(await tofu(['show', '-json', 'adopt.tfplan'])), change.identity);
@@ -235,7 +255,8 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
         state.exactBinding !== (change.action === 'release')) {
       throw new StaleOwnershipPreview('The service or its isolated state changed. Request a new preview.');
     }
-    if (change.action === 'adopt') await this.savedPlan(change, snapshot);
+    // An adoption previewed without a records bucket has no saved plan: it is planned and checked when confirmed.
+    if (change.action === 'adopt' && snapshot.bundleDigest !== null) await this.savedPlan(change, snapshot);
   }
 
   private async savedPlan(change: OwnershipChange, snapshot: OwnershipSnapshot) {
@@ -253,7 +274,13 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
   private async mutateChange(change: OwnershipChange, snapshot: OwnershipSnapshot) {
     await this.withTofu(change, async (cwd, tofu) => {
       await this.verifyChange(change, snapshot);
-      if (change.action === 'adopt') {
+      if (change.action === 'adopt' && snapshot.bundleDigest === null) {
+        // Previewed before the project had a records bucket (created for this confirmed takeover by
+        // `withTofu`). Plan now and apply only a plan that imports exactly this service and changes nothing.
+        await tofu(['plan', '-input=false', '-no-color', '-lock-timeout=60s', '-out=adopt.tfplan']);
+        verifyAdoptionPlan(JSON.parse(await tofu(['show', '-json', 'adopt.tfplan'])), change.identity);
+        await tofu(['apply', '-input=false', '-no-color', '-lock-timeout=60s', 'adopt.tfplan']);
+      } else if (change.action === 'adopt') {
         await writePrivateFile(join(cwd, 'adopt.tfplan'), await this.savedPlan(change, snapshot));
         verifyAdoptionPlan(JSON.parse(await tofu(['show', '-json', 'adopt.tfplan'])), change.identity);
         await tofu(['apply', '-input=false', '-no-color', '-lock-timeout=60s', 'adopt.tfplan']);

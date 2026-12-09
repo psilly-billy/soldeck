@@ -12,20 +12,29 @@ import {
 import { Input } from '@/components/ui/input';
 import { errorMessage, sendJson } from '@/lib/api';
 
-const TIERS: { value: ProtectionTier; title: string; description: string; icon: typeof Shield }[] = [
+export const TIERS: { value: ProtectionTier; title: string; description: string; icon: typeof Shield }[] = [
   {
     value: 'standard',
     title: 'Standard',
-    description: 'Changes apply automatically once previewed. Best for development and sandboxes.',
+    description: 'You choose below whether changes wait for you at their preview. No typed confirmations. Best for development and sandboxes.',
     icon: Shield,
   },
   {
     value: 'protected',
     title: 'Protected',
-    description: 'Every change to GCP resources, rollback and environment teardown shows a preview first and waits for you to type a confirmation.',
+    description: 'Every change to resources and every teardown waits at its preview until you type the environment name. Rollbacks, traffic moves '
+      + 'and project-wide changes ask too, and databases get deletion protection.',
     icon: ShieldCheck,
   },
 ];
+
+/** The text of the "review changes to resources" choice, shared with the environment settings. */
+export const REVIEW_CHANGES_LABEL = 'Review changes to resources before they are applied';
+export const REVIEW_CHANGES_HELP = 'Each change to resources, and a teardown, stops at its preview, which names everything it will change in Google Cloud '
+  + '(including APIs it turns on). Nothing changes until you choose Apply change, and you can discard the change instead. When off, a change applies as soon as its preview is ready, '
+  + 'unless it would undo something changed outside Soldeck: that change always waits for you. '
+  + 'Deploys, rollbacks, traffic moves and new secret values show what they do before you send them, so they run when you send them; '
+  + 'a Protected environment also asks for its name.';
 
 /**
  * Creates an environment in a project through `POST /api/cloud-targets/{id}/environments`.
@@ -41,6 +50,8 @@ export function NewEnvironmentDialog({ open, onOpenChange, targetId, projectId, 
   const nameId = useId();
   const [name, setName] = useState('');
   const [tier, setTier] = useState<ProtectionTier>('standard');
+  const [reviewChanges, setReviewChanges] = useState(true);
+  const reviewId = useId();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
 
@@ -49,6 +60,7 @@ export function NewEnvironmentDialog({ open, onOpenChange, targetId, projectId, 
     if (!next) {
       setName('');
       setTier('standard');
+      setReviewChanges(true);
       setError('');
     }
     onOpenChange(next);
@@ -62,7 +74,7 @@ export function NewEnvironmentDialog({ open, onOpenChange, targetId, projectId, 
     try {
       const environment = await sendJson<Environment>(
         `/api/cloud-targets/${encodeURIComponent(targetId)}/environments`,
-        { name: name.trim(), protectionTier: tier },
+        { name: name.trim(), protectionTier: tier, reviewChanges: tier === 'protected' || reviewChanges },
       );
       onCreated(environment);
     } catch (err) {
@@ -122,6 +134,20 @@ export function NewEnvironmentDialog({ open, onOpenChange, targetId, projectId, 
               );
             })}
           </div>
+          <label htmlFor={reviewId} className="flex items-start gap-3 rounded-xl border border-border p-3 text-left">
+            <input
+              id={reviewId}
+              type="checkbox"
+              className="mt-0.5 size-4 shrink-0 accent-primary"
+              checked={tier === 'protected' || reviewChanges}
+              disabled={pending || tier === 'protected'}
+              onChange={event => setReviewChanges(event.target.checked)}
+            />
+            <span className="min-w-0">
+              <span className="block text-[13px] font-medium text-foreground">{REVIEW_CHANGES_LABEL}</span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">{REVIEW_CHANGES_HELP}</span>
+            </span>
+          </label>
           {error && (
             <p role="alert" className="rounded-xl border border-destructive/25 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
               {error}

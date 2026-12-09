@@ -120,7 +120,9 @@ export async function assertBackendUnlocked(store: StructuralArtifactStore, back
   if (held?.kind === 'not_found') return;
   // A failed removal stays remembered, and the lock is described as held.
   if (held?.kind === 'ok' && await removeRememberedStateLock(store, key, held.value).catch(() => false)) return;
-  throw new StateLockHeldError(describeStateLock(null, key, held?.kind === 'ok' ? held.value : null));
+  // The message names the object by its full gs:// address, so the bucket is the store's own.
+  const bucket = store.location?.startsWith('gs://') ? store.location.slice('gs://'.length) : null;
+  throw new StateLockHeldError(describeStateLock(bucket || null, key, held?.kind === 'ok' ? held.value : null));
 }
 
 interface TofuResource {

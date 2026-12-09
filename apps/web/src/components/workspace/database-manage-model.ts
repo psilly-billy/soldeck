@@ -422,11 +422,13 @@ export function describeSecretRollout(
   if (rolloutChangeStatus === 'applying' || rolloutChangeStatus === 'planning') {
     return `Workload configuration rollout (${rolloutChangeId ?? 'change'}) is currently ${rolloutChangeStatus}. Workloads have not adopted the new secret version until it finishes applying.`;
   }
+  // A change waits for approval in a Protected Environment, in one that reviews changes to resources, and
+  // whenever it would undo something changed outside Soldeck: the change's own status says so.
+  if (secretRollout === 'awaiting_confirmation' || rolloutChangeStatus === 'awaiting_confirmation') {
+    return `Rollout waits for your approval${rolloutChangeId ? ` (change ${rolloutChangeId})` : ''}. Approve the pending change in Activity so the workloads that use this secret pick up the new version.`;
+  }
   if (secretRollout === 'queued') {
     return `Rollout queued${rolloutChangeId ? ` (change ${rolloutChangeId})` : ''}. Workloads have not adopted the new secret version until the rollout finishes applying.`;
-  }
-  if (secretRollout === 'awaiting_confirmation') {
-    return `Rollout awaiting Protected Environment confirmation${rolloutChangeId ? ` (change ${rolloutChangeId})` : ''}. Approve the pending change in Activity so the workloads that use this secret pick up the new version.`;
   }
   return 'Manual rollout required: Cloud SQL and Secret Manager were updated, but automatic rollout could not be queued. Re-apply or update the Secret once the Environment is free.';
 }

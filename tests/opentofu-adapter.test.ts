@@ -1027,6 +1027,7 @@ describe('OpenTofu structural adapter', () => {
         describeCredentials: async () => ({ path: '/example/adc.json' }),
         checkApis: async () => {},
         readDatabaseDiskSize: async () => null,
+        readServiceEnv: async () => null,
       });
       await expect(adapter.planEnvironment(environment, resources)).rejects.toThrow(
         'OpenTofu plan failed: Error: Provider rejected the input ' +

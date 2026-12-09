@@ -280,6 +280,8 @@ export interface WorkspaceValue {
   runOperation: (payload: Record<string, unknown>) => Promise<OperationRecord>;
   /** Confirms an item whose `confirmation` is set. Rejects with the API error. */
   confirmLiveItem: (item: LiveItem, confirmationText: string) => Promise<void>;
+  /** Discards a structural change that waits for approval. Nothing reaches Google Cloud. Rejects with the API error. */
+  discardLiveItem?: (item: LiveItem) => Promise<void>;
   /** Starts an Environment teardown. Rejects with the API error. */
   requestTeardown: (databaseBackup?: DatabaseDeletionBackup) => Promise<void>;
   /** Name and kind for a Managed Resource id, including resources removed earlier. */
@@ -818,7 +820,7 @@ export function WorkspaceProvider({
   );
 
   const liveItems = useMemo(() => {
-    const scope = { name: environment.name, protectionTier: environment.protectionTier };
+    const scope = { name: environment.name, protectionTier: environment.protectionTier, reviewChanges: environment.reviewChanges };
     const sourceFor = (resourceId: string) =>
       deploymentSources.find(source => source.managedResourceId === resourceId)?.config;
     const items: LiveItem[] = [
@@ -831,7 +833,7 @@ export function WorkspaceProvider({
       ...(syncStartedAt ? [liveItemForSync(syncStartedAt)] : []),
     ];
     return items.sort(byNewest);
-  }, [audits, changes, deploymentSources, deployments, environment.name, environment.protectionTier, operations, ownershipChanges, resourceName, syncStartedAt, teardowns]);
+  }, [audits, changes, deploymentSources, deployments, environment.name, environment.protectionTier, environment.reviewChanges, operations, ownershipChanges, resourceName, syncStartedAt, teardowns]);
 
   const activeItems = useMemo(() => liveItems.filter(isLiveActive), [liveItems]);
 
@@ -1050,13 +1052,38 @@ export function WorkspaceProvider({
       await refresh();
       return;
     }
-    const path = item.source === 'change' ? `/api/changes/${item.recordId}/confirm`
-      : item.source === 'operation' ? `/api/operations/${item.recordId}/confirm`
-        : null;
-    if (!path) throw new Error('This item does not need confirmation.');
-    await sendWithOverrides(path, { confirmationText });
+    if (item.source === 'change') {
+      // The step this page shows and its token: a stale page or a second tab is refused.
+      const approval = item.confirmation?.approval;
+      if (!approval?.previewToken) throw new Error('Refresh the page and review the change again.');
+      await sendWithOverrides(`/api/changes/${encodeURIComponent(item.recordId)}/confirm`, {
+        step: approval.step, previewToken: approval.previewToken, ...(confirmationText ? { confirmationText } : {}),
+      });
+      await refresh();
+      return;
+    }
+    if (item.source !== 'operation') throw new Error('This item does not need confirmation.');
+    await sendWithOverrides(`/api/operations/${item.recordId}/confirm`, { confirmationText });
     await refresh();
   }, [ownershipChanges, teardowns, refresh]);
+
+  const discardLiveItem = useCallback(async (item: LiveItem) => {
+    if (item.source === 'teardown') {
+      const planDigest = item.confirmation?.planDigest;
+      if (!planDigest) throw new Error('Refresh the page and review the teardown again.');
+      await sendWithOverrides(`/api/teardowns/${encodeURIComponent(item.recordId)}/discard`, { planDigest });
+      notify({ tone: 'success', title: `Discarded: ${item.title}`, description: 'Nothing was destroyed.' });
+      await refresh();
+      return;
+    }
+    const approval = item.confirmation?.approval;
+    if (item.source !== 'change' || !approval?.previewToken) throw new Error('Refresh the page and review the change again.');
+    await sendWithOverrides(`/api/changes/${encodeURIComponent(item.recordId)}/discard`, {
+      step: approval.step, previewToken: approval.previewToken,
+    });
+    notify({ tone: 'success', title: `Discarded: ${item.title}`, description: 'Nothing was changed in Google Cloud.' });
+    await refresh();
+  }, [notify, refresh]);
 
   const requestTeardown = useCallback(async (databaseBackup?: DatabaseDeletionBackup) => {
     // An environment with databases needs the backup choice; the server refuses the teardown without it.
@@ -1108,7 +1135,7 @@ export function WorkspaceProvider({
     changes, ownershipChanges, deployments, deploymentHistoryCursor, deploymentProtectionNames, deploymentSources, teardowns, operations, audits, auditsReady, auditsError, auditEntries,
     liveItems, activeItems, locked: lockReason !== null, lockReason,
     syncing: syncStartedAt !== null, auditing,
-    refresh, sync, runAudit, saveResource, removeResource, afterResourceRemoved, runOperation, confirmLiveItem, requestTeardown, resourceName,
+    refresh, sync, runAudit, saveResource, removeResource, afterResourceRemoved, runOperation, confirmLiveItem, discardLiveItem, requestTeardown, resourceName,
     toasts, notify, dismissToast,
     tab, setTab, resourceKind, setResourceKind, mapView, setMapView, settingsFocus, openResources, openMap, openSettings,
     form, openForm, closeForm, rotating, rotate, removing, askRemove,
@@ -1120,7 +1147,7 @@ export function WorkspaceProvider({
     inventoryReady, inventoryError, refreshInventory, lastSyncedAt,
     changes, ownershipChanges, deployments, deploymentHistoryCursor, deploymentProtectionNames, deploymentSources, teardowns, operations, audits, auditsReady, auditsError, auditEntries, liveItems, activeItems,
     lockReason, syncStartedAt, auditing, refresh, sync, runAudit, saveResource, removeResource, afterResourceRemoved, runOperation,
-    confirmLiveItem, requestTeardown, resourceName, toasts, notify, dismissToast, tab, setTab, resourceKind, setResourceKind, mapView, setMapView, settingsFocus,
+    confirmLiveItem, discardLiveItem, requestTeardown, resourceName, toasts, notify, dismissToast, tab, setTab, resourceKind, setResourceKind, mapView, setMapView, settingsFocus,
     openResources, openMap, openSettings, form, openForm,
     closeForm, rotating, removing, adopting, releasing, openActivity, activityFocus, liveDatabaseStates, reportDatabaseState,
   ]);

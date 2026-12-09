@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { OpenTofuEnvironment, PlannedResource } from '@soldeck/core';
 import { getUserAccessToken } from './gcp-user-credentials';
 import { artifactJson, readArtifact, runtimeIamLedgerKey, writtenGeneration, type StructuralArtifactStore } from './structural-artifact-store';
+import { readWithRetry, type TransientReadOptions } from './transient-read';
 
 export type WorkloadType = 'service' | 'job';
 export type RuntimeIamTarget = Pick<OpenTofuEnvironment, 'organizationId' | 'environmentId' | 'projectId'>;
@@ -307,6 +308,8 @@ export interface ReconcileRuntimeCloudSqlIamOptions {
   ownershipLedger?: boolean;
   /** When true, revokes obsolete active/deleted owned members without granting new members yet (used before tofu apply/destroy). */
   revokeOnly?: boolean;
+  /** Waits between tries of the project IAM policy read after 429 or 5xx (tests shorten them). */
+  readRetry?: TransientReadOptions;
 }
 
 interface ProjectIamPolicy {
@@ -335,7 +338,7 @@ function formatManualIamCommands(
  * - Revokes any active OR GCP `deleted:serviceAccount:<email>?uid=<digits>` binding matching
  *   an owned member that is no longer desired (and any stale deleted-principal binding for a desired member)
  * - Preserves all unrelated members (active or deleted) and all conditional bindings
- * - Uses policy version 3, etags, and bounded 409/412 retries
+ * - Uses policy version 3, etags, and bounded 409/412 retries; the policy read is retried after 429 or 5xx
  * - Never silently swallows revoke failures
  */
 export async function reconcileRuntimeCloudSqlIamMembers(
@@ -374,7 +377,8 @@ export async function reconcileRuntimeCloudSqlIamMembers(
   }
 
   for (let attempt = 0; attempt < maxRetries; attempt += 1) {
-    const getRes = await fetchImpl(
+    // A read: a quota answer (429) or a brief server error (5xx) is tried again after a short wait.
+    const getRes = await readWithRetry(() => fetchImpl(
       `https://cloudresourcemanager.googleapis.com/v1/projects/${encodedProject}:getIamPolicy`,
       {
         method: 'POST',
@@ -383,7 +387,7 @@ export async function reconcileRuntimeCloudSqlIamMembers(
         redirect: 'error',
         signal: AbortSignal.timeout(8000),
       },
-    );
+    ), options.readRetry);
     if (!getRes.ok) {
       throw new Error(
         `Could not inspect project IAM policy for "${target.projectId}" to reconcile ${role} (HTTP ${getRes.status}).`,

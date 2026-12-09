@@ -6,7 +6,7 @@
  * lifecycle rules; and the confirmations a risky edit needs. The server checks the same rules
  * (packages/core/src/managed-extras.ts and managed-edits.ts) and refuses an unconfirmed risky edit.
  */
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 import { Plus, X } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
@@ -64,9 +64,9 @@ function Toggle({ label, description, checked, disabled, onChange }: {
 }
 
 /** Name/value rows with Add and Remove. */
-function KeyValueRows({ legend, hint, rows, onChange, keyLabel, valueLabel, keyPlaceholder, valuePlaceholder, addLabel, max, disabled }: {
+export function KeyValueRows({ legend, hint, rows, onChange, keyLabel, valueLabel, keyPlaceholder, valuePlaceholder, addLabel, max, disabled }: {
   legend: string;
-  hint: string;
+  hint: ReactNode;
   rows: KeyValueRow[];
   onChange: (rows: KeyValueRow[]) => void;
   keyLabel: string;

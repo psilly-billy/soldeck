@@ -1,0 +1,84 @@
+/**
+ * How the change preview names the OpenTofu resources of a plan: a plain label for the resource
+ * kind ("Service", "Bucket") and the name the user gave the resource in Soldeck, never its id.
+ */
+import type { PlannedResource } from '../../../packages/core/src/managed-resources';
+import type { TofuPlanView } from './structural-apply-recovery';
+
+export const resourceLabels = new Map([
+  ['google_cloud_run_v2_service', 'Service'],
+  ['google_cloud_run_v2_job', 'Job'],
+  ['google_sql_database_instance', 'Database'],
+  ['google_secret_manager_secret', 'Secret'],
+  ['google_storage_bucket', 'Bucket'],
+  ['google_cloud_scheduler_job', 'Scheduler job'],
+  ['google_compute_network', 'VPC network'],
+  ['google_compute_subnetwork', 'VPC subnet'],
+  ['google_compute_global_address', 'Private service range'],
+  ['google_service_networking_connection', 'Private service connection'],
+  ['google_service_account', 'Service Account'],
+  ['google_cloud_run_v2_job_iam_member', 'Scheduler invocation grant'],
+  ['google_cloud_run_v2_service_iam_member', 'Public access (anyone on the internet, allUsers) for Service'],
+  ['google_secret_manager_secret_iam_member', 'Secret access grant'],
+  ['google_storage_bucket_iam_member', 'Bucket access grant'],
+  ['google_project_iam_member', 'Cloud SQL IAM login grant'],
+]);
+
+/** The label of a resource kind; a read replica is a Database resource under its own block name. */
+export function planResourceLabel(type: string, resourceName?: string): string {
+  return type === 'google_sql_database_instance' && resourceName === 'read_replicas'
+    ? 'Database read replica' : resourceLabels.get(type) ?? type;
+}
+
+/** Attribute that holds a resource's own name in the plan, by resource kind. */
+const NAME_ATTRIBUTE: Record<string, string> = {
+  google_cloud_run_v2_service: 'name',
+  google_cloud_run_v2_job: 'name',
+  google_sql_database_instance: 'name',
+  google_storage_bucket: 'name',
+  google_secret_manager_secret: 'secret_id',
+};
+
+/**
+ * Resource id to name: the resources of this plan first, then any others given (the last applied
+ * ones, so a resource being deleted is still named), then the name OpenTofu has for a resource
+ * that neither list holds (a Bucket being deleted, for example).
+ */
+export function planNameMap(resources: readonly PlannedResource[], view?: TofuPlanView): Map<string, string> {
+  const names = new Map<string, string>();
+  for (const { id, spec } of resources) {
+    if (!names.has(id) && typeof spec?.name === 'string' && spec.name) names.set(id, spec.name);
+  }
+  for (const change of view?.resource_changes ?? []) {
+    const index = (change as { index?: unknown }).index;
+    const attribute = NAME_ATTRIBUTE[change.type];
+    if (typeof index !== 'string' || !attribute || names.has(index)) continue;
+    const value = (change.change.before ?? change.change.after)?.[attribute];
+    if (typeof value === 'string' && value) names.set(index, value.slice(value.lastIndexOf('/') + 1));
+  }
+  return names;
+}
+
+const WORKLOAD_LABELS: Record<string, string> = { service: 'Service', job: 'Job' };
+
+/**
+ * The name shown after a plan line's label. A `for_each` key is a Managed Resource id (shown by
+ * name), a key made of ids (a runtime Service Account `service/<id>`, a grant `<secret id>/job/<id>`,
+ * a read replica `<database id>/<replica>`), or a name; a `count` index (`0`) means nothing to the
+ * operator, so the label stands alone.
+ */
+export function planResourceName(names: ReadonlyMap<string, string>, key: unknown, resourceName: string): string | null {
+  if (typeof key === 'number') return null;
+  if (typeof key !== 'string') return resourceName;
+  const direct = names.get(key);
+  if (direct) return direct;
+  const workload = /^(service|job)\/([^/]+)$/.exec(key);
+  if (workload && names.has(workload[2])) return `for ${WORKLOAD_LABELS[workload[1]]} ${names.get(workload[2])}`;
+  const grant = /^([^/]+)\/(service|job)\/([^/]+)$/.exec(key);
+  if (grant && (names.has(grant[1]) || names.has(grant[3]))) {
+    return `${names.get(grant[1]) ?? grant[1]} for ${WORKLOAD_LABELS[grant[2]]} ${names.get(grant[3]) ?? grant[3]}`;
+  }
+  const replica = /^([^/]+)\/([^/]+)$/.exec(key);
+  if (replica && names.has(replica[1])) return replica[2];
+  return key;
+}

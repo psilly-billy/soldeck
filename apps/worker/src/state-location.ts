@@ -24,8 +24,28 @@ export interface StateLocation {
   createdNote?: string;
 }
 
+export interface ResolveStateOptions {
+  /**
+   * False: find the bucket without changing anything in Google Cloud. A missing bucket ends in
+   * `RecordsBucketMissingError` instead of being created. Used by previews that wait for approval.
+   * Missing means true.
+   */
+  create?: boolean;
+}
+
+/**
+ * The project has no records bucket yet and the caller may not create it (a preview waiting for
+ * approval). `bucket` is the name Soldeck tries first.
+ */
+export class RecordsBucketMissingError extends Error {
+  constructor(readonly projectId: string, readonly bucket: string) {
+    super(`Soldeck has no records bucket in ${projectId} yet.`);
+    this.name = 'RecordsBucketMissingError';
+  }
+}
+
 /** One resolver serves every connected project; each call resolves the target's own bucket. */
-export type StateLocationResolver = (target: StateTarget) => Promise<StateLocation>;
+export type StateLocationResolver = (target: StateTarget, options?: ResolveStateOptions) => Promise<StateLocation>;
 
 /** A single fixed bucket and store (tests and one-off tools). */
 export function fixedStateLocation(bucket: string, store: StructuralArtifactStore): StateLocationResolver {
@@ -39,7 +59,8 @@ export interface StateLocationResolverOptions {
    * Creates or reuses the bucket inside the project, as the signed-in Google account. Omitted: this
    * resolver never creates a bucket. Only reached from a change the user started (see below).
    */
-  ensureBucket?: (target: { projectId: string; region: string }) => Promise<{ bucket: string; created?: boolean }>;
+  ensureBucket?: (target: { projectId: string; region: string }, options?: { readOnly?: boolean }) =>
+    Promise<{ bucket: string; created?: boolean } | null>;
   storeFor: (bucket: string) => StructuralArtifactStore;
   /** How long a write of the location waits for the project row before it is put off (default 2 s). */
   recordLockTimeoutMs?: number;
@@ -55,6 +76,8 @@ export interface StateLocationResolverOptions {
  * location, and never for a disconnected target. A creation failure is recorded on the target for the UI.
  * Callers are the paths of a change the user asked for (plan, apply, adoption, state move); connecting
  * a project and background jobs never call it, so connecting changes nothing in the project.
+ * A preview that waits for approval, a claim check and a teardown preview pass `create: false`:
+ * they reuse a bucket that is already there and never create one (`RecordsBucketMissingError`).
  *
  * Recording the location never waits for the change that asked for it. That change keeps the
  * project row locked until it finishes (`FOR SHARE OF ct` in the structural, teardown, adoption,
@@ -98,7 +121,7 @@ export function createStateLocationResolver(options: StateLocationResolverOption
     return { bucket, source, store, ...(createdNote ? { createdNote } : {}) };
   };
 
-  async function resolve(target: StateTarget): Promise<StateLocation> {
+  async function resolve(target: StateTarget, create: boolean): Promise<StateLocation> {
     const row = await findStateRowFor(options.pool, target);
     if (!row) throw new StateLocationError('failed', `Project ${target.projectId} is not connected to Soldeck.`);
     const decision = decideStateLocation(row);
@@ -113,7 +136,10 @@ export function createStateLocationResolver(options: StateLocationResolverOption
     }
     if (!options.ensureBucket) throw new StateLocationError('failed', 'This worker cannot create state buckets.');
     try {
-      const { bucket, created } = await options.ensureBucket({ projectId: row.projectId, region: row.region });
+      // Read-only: reuse a bucket that is already there, never create or change one.
+      const found = await options.ensureBucket({ projectId: row.projectId, region: row.region }, create ? undefined : { readOnly: true });
+      if (!found) throw new RecordsBucketMissingError(row.projectId, `${row.projectId}-soldeck-state`);
+      const { bucket, created } = found;
       const grantedAtMs = Date.now();
       const note = created ? stateBucketCreatedNote(bucket, row.projectId) : undefined;
       if (note) console.log(note);
@@ -125,6 +151,7 @@ export function createStateLocationResolver(options: StateLocationResolverOption
       timer.unref?.();
       return located(bucket, 'project', grantedAtMs, note);
     } catch (error) {
+      if (error instanceof RecordsBucketMissingError) throw error;
       const failure = error instanceof StateLocationError ? error
         : new StateLocationError('failed', `Soldeck could not create this project's state bucket.${
           error instanceof Error && error.message ? ` ${error.message}` : ''}`, { cause: error });
@@ -134,11 +161,12 @@ export function createStateLocationResolver(options: StateLocationResolverOption
     }
   }
 
-  return target => {
-    const key = `${target.organizationId}/${target.cloudTargetId ?? ''}/${target.projectId}`;
+  return (target, resolveOptions) => {
+    const create = resolveOptions?.create !== false;
+    const key = `${target.organizationId}/${target.cloudTargetId ?? ''}/${target.projectId}/${create ? 'create' : 'find'}`;
     const pending = inflight.get(key);
     if (pending) return pending;
-    const next = resolve(target).finally(() => inflight.delete(key));
+    const next = resolve(target, create).finally(() => inflight.delete(key));
     inflight.set(key, next);
     return next;
   };

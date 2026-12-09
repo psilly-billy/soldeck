@@ -70,7 +70,7 @@ Soldeck turned on run.googleapis.com in acme-shop-prod for this change.
 
 Three things to know:
 
-- For a change to resources, this happens while Soldeck prepares the preview. In a Protected environment, those APIs are therefore on before you approve the change. The extra APIs a build from GitHub needs are turned on when the first deploy is prepared.
+- For a change that waits for your approval (in a Protected environment, or one that reviews changes to resources), the preview only checks which of these APIs are off and names them. Soldeck turns them on when you apply the change. In an environment that does not review changes, Soldeck turns them on while preparing the preview. The extra APIs a build from GitHub needs are turned on when the first deploy is applied, and its preview says so.
 - Soldeck turns an API off only when you ask for it in this tab.
 - Choosing a project and running the connection check turn nothing on.
 

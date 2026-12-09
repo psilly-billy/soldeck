@@ -25,7 +25,7 @@ import {
   parseDeploySource, resourceDetailHref, withSearchParams, workspaceHref, type DeploySource, type PageSearchParams,
 } from '@/lib/workspace-urls';
 import { resolvePageAuth } from '@/server-auth';
-import type { ActorContext } from '@soldeck/core';
+import { changesWaitForReview, type ActorContext } from '@soldeck/core';
 import { firstParam, loadEnvironment } from './workspace-page';
 
 /** Services of the environment as Deploy targets. Empty when they cannot be read: "New service" still works. */
@@ -57,6 +57,8 @@ export async function renderDeployPage({ params, searchParams, canonicalHref, de
   const source = parseDeploySource(firstParam(query?.source)) ?? defaultSource;
   const requestedService = firstParam(query?.service)?.trim() || undefined;
   const protectedName = environment.protectionTier === 'protected' ? environment.name : undefined;
+  // A new service's setup waits for approval here too (Protected, or "Review changes to resources").
+  const reviewChanges = changesWaitForReview(environment);
   // Only a disconnected project blocks the page. The Deploy button itself is disabled when the
   // signed-in Google account lacks the GCP permission; a Protected environment asks "Are you sure?".
   const blocked = cloudTarget.disconnectedAt !== null
@@ -106,7 +108,7 @@ export async function renderDeployPage({ params, searchParams, canonicalHref, de
         {blocked
           ? <InlineAlert tone="warning">{blocked}</InlineAlert>
           : <DeployFlow cloudTargetId={cloudTarget.id} environmentId={environment.id} environments={environments}
-              initialSource={source} protectedName={protectedName} canInstall
+              initialSource={source} protectedName={protectedName} reviewChanges={reviewChanges} canInstall
               githubSetup={githubSetup} githubUnavailable={githubUnavailable} services={services}
               initialTarget={initialTarget} initialPromote={firstParam(query?.traffic) !== NO_TRAFFIC_PARAM}
               targetNotice={targetNotice} />}

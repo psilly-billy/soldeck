@@ -15,14 +15,15 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import {
   databaseAvailabilityTypes, databaseDefaults, parseBucketSpec, parseDatabaseSpec, parseJobSpec, postgresMajorVersion,
-  type BucketSpec, type JobSpec,
+  secretEnvVarName, type BucketSpec, type JobSpec,
 } from '../../../../../packages/core/src/managed-extras';
 import {
   bucketEditRisks, jobEditRisks, sameManagedSpec, type EditRisk,
 } from '../../../../../packages/core/src/managed-edits';
 import { useProjectAccess } from '@/components/project-access';
 import {
-  BucketSettingsFields, EditRiskConfirmations, JobRunSettingsFields, type JobBucketValues, type KeyValueRow, type SetField,
+  BucketSettingsFields, EditRiskConfirmations, JobRunSettingsFields, type JobBucketValues, type KeyValueRow,
+  type SetField,
 } from './job-bucket-fields';
 import { Textarea } from '@/components/ui/textarea';
 import { errorMessage, isOverrideCancelled } from '@/lib/api';
@@ -33,6 +34,7 @@ import {
 import { generateNextReplicaName } from './database-manage-model';
 import { Field, InlineAlert, KindIcon } from './primitives';
 import { NEW_SERVICE_DEFAULTS } from './service-defaults';
+import { serviceEnvFromRows, serviceEnvProblem, ServiceEnvFields } from './service-env-fields';
 import { ExposureChoice } from '@/components/services/exposure-choice';
 import {
   DEFAULT_EXPOSURE, PUBLIC_ACCESS_STATEMENT, exposureFromSpec, exposureSpec, publicExposureGate, turnsPublicOn,
@@ -286,6 +288,8 @@ function buildSpec(kind: ResourceKind, values: FormValues): Record<string, unkno
         ...(values.exposure === 'public' && values.publicConfirmed ? { confirmPublicAccess: true } : {}),
         computeDriver: 'cloud_run',
         ...(values.externalDatabaseIds.length > 0 ? { externalDatabaseIds: values.externalDatabaseIds } : {}),
+        // Always sent, so removing the last variable removes it in Google Cloud too.
+        env: serviceEnvFromRows(values.env),
       };
     case 'job': {
       const schedule = values.schedule.trim();
@@ -380,6 +384,8 @@ function parseJobOrBucket(kind: 'job' | 'bucket', values: FormValues, stored: Re
 }
 
 interface DatabaseValidationContext {
+  /** Service only: variable names the bound Secrets are injected under, to their Secret's name. */
+  secretEnvNames?: ReadonlyMap<string, string>;
   region: string;
   minStorageGb?: number;
   minPostgresMajor?: number;
@@ -405,6 +411,9 @@ function validate(kind: ResourceKind, values: FormValues, databaseContext?: Data
     if (values.maxConcurrency !== '' && !(concurrency >= 1 && concurrency <= 1000)) return 'Enter a maximum concurrency between 1 and 1000.';
     const timeout = wholeNumber(values.requestTimeoutSeconds);
     if (values.requestTimeoutSeconds !== '' && !(timeout >= 1 && timeout <= 3600)) return 'Enter a request timeout between 1 and 3600 seconds.';
+    // The server's own rules for variable names and values (shared with the Deploy forms).
+    const envProblem = serviceEnvProblem(values.env, databaseContext?.secretEnvNames);
+    if (envProblem) return envProblem;
   }
   if ((kind === 'service' || kind === 'job') && values.cpuPreset === '1' && values.memoryPreset === '4Gi') {
     return '4Gi of memory needs 2 vCPU. Choose 2 vCPU or less memory.';
@@ -1229,6 +1238,9 @@ function ResourceForm({ state, submitting, setSubmitting }: {
   const externalDatabaseOptions = [...externalDatabasesMap.values()].sort((a, b) => a.name.localeCompare(b.name));
 
   const name = values.name;
+  // Variable names this Service's bound Secrets are injected under; a plain variable may not take one.
+  const boundSecretEnvNames = new Map(managed.flatMap(item => item.resourceType === 'secret' && !item.releasedAt &&
+    specList(item.spec.boundWorkloads).includes(name) ? [[secretEnvVarName(item.name), item.name] as const] : []));
   const managedTwin = !editing && managed.some(item => item.resourceType === kind && item.name === name);
   const externalTwin = !editing && !managedTwin && external.some(item => item.resourceType === kind && item.nativeName === name);
   const minInstances = wholeNumber(values.minInstances);
@@ -1258,7 +1270,7 @@ function ResourceForm({ state, submitting, setSubmitting }: {
       kind === 'database'
         ? { region: target.defaultRegion, minStorageGb, minPostgresMajor }
         : kind === 'service' || kind === 'job'
-          ? { region: target.defaultRegion, knownExternalDatabaseIds }
+          ? { region: target.defaultRegion, knownExternalDatabaseIds, secretEnvNames: kind === 'service' ? boundSecretEnvNames : undefined }
           : undefined,
     );
     if (problem) {
@@ -1440,6 +1452,7 @@ function ResourceForm({ state, submitting, setSubmitting }: {
                     className={MONO_INPUT}
                   />
                 </Field>
+                <ServiceEnvFields rows={values.env} onChange={rows => set('env', rows)} disabled={submitting} />
                 <ExternalDatabaseBindings
                   options={externalDatabaseOptions}
                   selected={values.externalDatabaseIds}
@@ -1593,7 +1606,9 @@ function ResourceForm({ state, submitting, setSubmitting }: {
           <span>
             {protectedEnvironment
               ? <><span className="font-medium text-foreground">{environment.name}</span> is a Protected Environment. Soldeck prepares a preview of changes, then waits for your typed approval on the Activity tab before anything is applied.</>
-              : 'Soldeck prepares a preview of changes and applies it as soon as it is ready. Follow its progress on the Activity tab.'}
+              : environment.reviewChanges === true
+                ? 'Soldeck prepares a preview of changes, then waits for you to apply it on the Activity tab. Nothing changes in Google Cloud before that.'
+                : 'Soldeck prepares a preview of changes and applies it as soon as it is ready, unless it would undo something changed outside Soldeck: then it waits for you. Follow its progress on the Activity tab.'}
           </span>
         </p>
         <div className="flex flex-wrap items-center justify-end gap-2">

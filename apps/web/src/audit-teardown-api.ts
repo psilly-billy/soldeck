@@ -11,6 +11,7 @@ import {
   EnvironmentLockedError,
   InvalidConfirmationError,
   ManagedResourceNotFound,
+  StalePreviewError,
 } from '../../../packages/core/src/managed-resources';
 import { cloudAuditsAndTeardown } from '../../../packages/db/src/audit-teardown';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
@@ -34,7 +35,7 @@ const answer = (run: () => Promise<unknown>, status = 200): Promise<Response> =>
     if (error instanceof UnsupportedTeardownBodyError) {
       return jsonNoStore({ error: 'Send an application/json request body.' }, { status: 415 });
     }
-    if (error instanceof TeardownInvalidPlanConfirmationError) {
+    if (error instanceof TeardownInvalidPlanConfirmationError || error instanceof StalePreviewError) {
       return jsonNoStore({ error: error.message }, { status: 409 });
     }
     if (error instanceof InvalidConfirmationError || error instanceof TeardownInvalidStateError) {
@@ -132,6 +133,23 @@ export function confirmEnvironmentTeardown(
     if (!hasJsonBody(request)) throw new UnsupportedTeardownBodyError();
     const { body, confirmed } = splitConfirmOverrides((await requestJson(request)) as { confirmationText?: unknown; planDigest?: unknown } | null);
     return (await get(actor)).confirmTeardown(teardownId, body?.confirmationText, body?.planDigest, confirmed);
+  }, 202);
+}
+
+/**
+ * `POST /api/teardowns/{id}/discard` with `{ planDigest }`: ends a teardown that waits for approval
+ * without destroying anything. The digest is the destroy preview the page showed.
+ */
+export function discardEnvironmentTeardown(
+  teardownId: string,
+  request: Request,
+  get: GetAuditTeardown = getAuditTeardown,
+): Promise<Response> {
+  return answer(async () => {
+    const actor = await authorizeRequest(request);
+    if (!hasJsonBody(request)) throw new UnsupportedTeardownBodyError();
+    const body = (await requestJson(request)) as { planDigest?: unknown } | null;
+    return (await get(actor)).discardTeardown(teardownId, body?.planDigest);
   }, 202);
 }
 

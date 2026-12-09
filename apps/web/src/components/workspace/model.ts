@@ -20,6 +20,7 @@ import {
 
 // Value exports must come from the leaf modules: the `@soldeck/core` barrel pulls in node:crypto.
 export { cpuPresets, memoryPresets } from '../../../../../packages/core/src/managed-resources';
+import { undoesOutsideChanges } from '../../../../../packages/core/src/managed-resources';
 export { bucketStorageClasses, databaseTiers } from '../../../../../packages/core/src/managed-extras';
 
 export type ResourceKind = 'service' | 'job' | 'database' | 'secret' | 'bucket' | 'schedule';
@@ -119,6 +120,7 @@ export function isActiveChange(change: StructuralChange): boolean {
 const CHANGE_STATUS_LABEL: Record<StructuralChange['status'], string> = {
   draft: 'Queued', planning: 'Planning', awaiting_confirmation: 'Awaiting approval',
   applying: 'Applying', succeeded: 'Succeeded', failed: 'Failed', recovery_required: 'Needs your decision',
+  discarded: 'Discarded',
 };
 
 const ACTIVE_OWNERSHIP_CHANGE = new Set<OwnershipChange['status']>([
@@ -381,7 +383,17 @@ export interface LiveItem {
   detail: string | null;
   detailLabel: string | null;
   /** Present when the item is waiting for the operator to type a phrase. */
-  confirmation: { phrase: string; prompt: string; actionLabel: string; destructive: boolean } | null;
+  /** `phrase` is null when one click approves (a Standard environment that reviews its changes). */
+  confirmation: {
+    phrase: string | null; prompt: string; actionLabel: string; destructive: boolean;
+    /**
+     * A structural change: the step the page shows and its token. Approving and discarding send
+     * them back, so a stale page or a second tab cannot answer a step it did not show.
+     */
+    approval?: { step: 'records_bucket' | 'change'; previewToken: string | null };
+    /** A teardown: the digest of the destroy preview shown, sent with an approval or a discard. */
+    planDigest?: string | null;
+  } | null;
   /** Who started it, for Deployments and Operations. */
   startedBy?: StartedBy | null;
   /** A structural change that stopped and needs a decision: what broke, in plain words. */
@@ -475,6 +487,7 @@ export function liveItemFromOwnershipChange(
       ? `Forget ${preview.forgets} · Destroy 0`
       : `Import ${preview.imports} · Create ${preview.diff.toCreate} · Update ${preview.diff.toUpdate} · Destroy ${preview.diff.toDestroy}`,
     ...preview.limitations.map(item => `[${item.severity}] ${item.field}: ${item.explanation}`),
+    ...(preview.setupOnConfirm ? [preview.setupOnConfirm] : []),
   ] : [];
   const statusLabel = change.status === 'succeeded'
     ? (isRelease ? 'Released' : 'Adopted')
@@ -522,13 +535,47 @@ export function liveItemFromOwnershipChange(
   };
 }
 
+/**
+ * How a waiting structural change is approved: Protected types the name, Standard clicks. The prompt
+ * says why it waits: Protected, the environment reviews changes to resources, or (in any environment) the
+ * change undoes something changed outside Soldeck.
+ */
+function approvalFor(environment: { name: string; reviewChanges?: boolean }, isProtected: boolean, awaitingSetup: boolean, destructive: boolean,
+  undoesOutside = false): NonNullable<LiveItem['confirmation']> {
+  if (awaitingSetup) {
+    return {
+      phrase: isProtected ? environment.name : null,
+      prompt: 'Soldeck needs its private records bucket in this project before it can preview this change. '
+        + 'Nothing has changed in Google Cloud. Approving creates only the bucket; the preview of the change then waits for you again.'
+        + (isProtected ? ' Type the Environment name to approve.' : ''),
+      actionLabel: 'Create records bucket and preview',
+      destructive: false,
+    };
+  }
+  const outside = 'This change sets back or removes settings that were changed outside Soldeck, so it waits for you in every environment. ';
+  return {
+    phrase: isProtected ? environment.name : null,
+    prompt: isProtected
+      ? `${undoesOutside ? outside : ''}This is a Protected Environment. Review the change preview, then type the Environment name to apply it.`
+      : environment.reviewChanges === true
+        ? `${undoesOutside ? outside : ''}This environment reviews changes to resources. Nothing has changed in Google Cloud yet. Review the change preview, then apply it.`
+        : undoesOutside
+          ? `${outside}The preview names each one. Review it, then apply the change, or discard it to keep what was changed outside Soldeck.`
+          : 'This change waits for you. Review the change preview, then apply it.',
+    actionLabel: destructive ? 'Apply destructive change' : 'Apply change',
+    destructive,
+  };
+}
+
 export function liveItemFromChange(
   change: StructuralChange,
   lookup: ResourceNameLookup,
-  environment: { name: string; protectionTier: 'standard' | 'protected' },
+  environment: { name: string; protectionTier: 'standard' | 'protected'; reviewChanges?: boolean },
 ): LiveItem {
   const resource = lookup(change.resourceId);
-  const needsApproval = environment.protectionTier === 'protected' || change.status === 'awaiting_confirmation' || !!change.confirmedAt;
+  const isProtected = environment.protectionTier === 'protected';
+  const needsApproval = isProtected || environment.reviewChanges === true || change.status === 'awaiting_confirmation' || change.status === 'discarded' || !!change.confirmedAt;
+  const awaitingSetup = change.status === 'awaiting_confirmation' && change.awaitingSetup === true;
   const labels: (readonly [string, string])[] = [
     ['queued', 'Queued'],
     ['planning', 'Planning'],
@@ -538,6 +585,7 @@ export function liveItemFromChange(
   ];
   const indexOf = (key: string) => labels.findIndex(([step]) => step === key);
   const failed = change.status === 'failed';
+  const discarded = change.status === 'discarded';
   const recoveryRequired = change.status === 'recovery_required';
   const heldForCutover = change.status === 'awaiting_confirmation' && change.heldForDatabaseCutover === true;
   const current = change.status === 'draft' ? indexOf('queued')
@@ -545,7 +593,8 @@ export function liveItemFromChange(
       : change.status === 'awaiting_confirmation' ? indexOf('approval')
         : change.status === 'applying' || recoveryRequired ? indexOf('applying')
           : failed ? (change.planOutput ? indexOf('applying') : indexOf('planning'))
-            : labels.length;
+            : discarded ? indexOf('approval')
+              : labels.length;
   const subject = resource?.name ?? null;
   const kind = resource?.kind ?? kindFromPlan(change.planOutput);
   const kindLabel = kind ? RESOURCE_KINDS[kind].label : 'resource';
@@ -573,15 +622,16 @@ export function liveItemFromChange(
         ? 'Waiting for switch-over approval'
         : CHANGE_STATUS_LABEL[change.status],
     phase: failed ? 'failed'
-      : change.status === 'succeeded' ? 'succeeded'
+      : change.status === 'succeeded' || discarded ? 'succeeded'
         : recoveryRequired ? 'recovery_required'
           : change.status === 'awaiting_confirmation' && !heldForCutover ? 'needs_confirmation'
             : 'active',
     tone: failed ? 'danger'
       : change.status === 'succeeded' ? 'success'
-        : change.status === 'awaiting_confirmation' || recoveryRequired ? 'warning'
-          : 'progress',
-    steps: buildSteps(labels, current, failed ? 'failed' : recoveryRequired ? 'stopped' : change.status === 'succeeded' ? 'succeeded' : 'active'),
+        : discarded ? 'neutral'
+          : change.status === 'awaiting_confirmation' || recoveryRequired ? 'warning'
+            : 'progress',
+    steps: buildSteps(labels, current, failed ? 'failed' : recoveryRequired || discarded ? 'stopped' : change.status === 'succeeded' ? 'succeeded' : 'active'),
     startedAt: change.createdAt,
     completedAt: change.completedAt,
     errorMessage: recoveryRequired
@@ -592,12 +642,11 @@ export function liveItemFromChange(
     detail: readablePlan(change.planOutput, lookup),
     detailLabel: heldForCutover
       ? 'Prepared switch-over (approve it on the database page)'
-      : change.planOutput ? 'Preview of changes' : null,
+      : awaitingSetup ? 'Setup needed before the preview'
+        : change.planOutput ? 'Preview of changes' : null,
     confirmation: change.status === 'awaiting_confirmation' && !heldForCutover ? {
-      phrase: environment.name,
-      prompt: 'This is a Protected Environment. Review the change preview, then type the Environment name to apply it.',
-      actionLabel: destructive ? 'Apply destructive change' : 'Apply change',
-      destructive,
+      ...approvalFor(environment, isProtected, awaitingSetup, destructive, undoesOutsideChanges(change.planOutput)),
+      approval: { step: awaitingSetup ? 'records_bucket' : 'change', previewToken: change.previewToken ?? null },
     } : null,
   };
 }
@@ -721,13 +770,14 @@ const TEARDOWN_LABEL: Record<EnvironmentTeardownRun['status'], string> = {
   destroyed: 'Destroyed',
   failed: 'Failed',
   recovery_required: 'Needs recovery',
+  discarded: 'Discarded',
 };
 
 export function liveItemFromTeardown(
   run: EnvironmentTeardownRun,
   environment: { name: string; protectionTier: 'standard' | 'protected' },
 ): LiveItem {
-  const needsApproval = environment.protectionTier === 'protected' || run.status === 'awaiting_confirmation';
+  const needsApproval = environment.protectionTier === 'protected' || run.status === 'awaiting_confirmation' || run.status === 'discarded';
   const labels: (readonly [string, string])[] = [
     ['planning', 'Planning'],
     ...(needsApproval ? [['awaiting_confirmation', 'Approval'] as const] : []),
@@ -739,7 +789,10 @@ export function liveItemFromTeardown(
   const failed = run.status === 'failed';
   const recovery = run.status === 'recovery_required';
   const destroyed = run.status === 'destroyed';
+  // Discarded: nothing was destroyed; it ended at the approval step.
+  const discarded = run.status === 'discarded';
   const current = destroyed ? labels.length
+    : discarded ? indexOf('awaiting_confirmation')
     : failed ? (run.postAuditItems.length > 0 ? indexOf('auditing') : indexOf('destroying'))
       : recovery ? indexOf('destroying')
         : indexOf(run.status);
@@ -751,21 +804,23 @@ export function liveItemFromTeardown(
     subject: environment.name,
     status: run.status,
     statusLabel: TEARDOWN_LABEL[run.status],
-    phase: failed ? 'failed' : destroyed ? 'succeeded'
+    phase: failed ? 'failed' : destroyed || discarded ? 'succeeded'
       : run.status === 'awaiting_confirmation' || recovery ? 'needs_confirmation' : 'active',
-    tone: failed ? 'danger' : destroyed ? 'success' : run.status === 'awaiting_confirmation' || recovery ? 'warning' : 'progress',
-    steps: buildSteps(labels, Math.max(current, 0), failed ? 'failed' : destroyed ? 'succeeded' : 'active'),
+    tone: failed ? 'danger' : destroyed ? 'success' : discarded ? 'neutral' : run.status === 'awaiting_confirmation' || recovery ? 'warning' : 'progress',
+    steps: buildSteps(labels, Math.max(current, 0), failed ? 'failed' : destroyed ? 'succeeded' : discarded ? 'stopped' : 'active'),
     startedAt: run.createdAt,
     completedAt: run.completedAt,
-    errorMessage: plainMessage(run.recoveryReason ?? run.errorMessage),
+    // While planning, the message is why the preview is made again; the new preview starts with it.
+    errorMessage: run.status === 'planning' ? null : plainMessage(run.recoveryReason ?? run.errorMessage),
     diff: null,
     detail: run.destroyPreview,
     detailLabel: run.destroyPreview ? 'Teardown preview' : null,
     confirmation: run.status === 'awaiting_confirmation' ? {
       phrase: environment.name,
-      prompt: 'This permanently destroys every Managed Resource in this Protected Environment as listed in the teardown preview. Type the Environment name to confirm.',
+      prompt: `This permanently destroys every Managed Resource in this ${environment.protectionTier === 'protected' ? 'Protected ' : ''}Environment as listed in the teardown preview. Type the Environment name to confirm.`,
       actionLabel: 'Destroy Managed Resources',
       destructive: true,
+      planDigest: run.planDigest ?? null,
     } : null,
   };
 }

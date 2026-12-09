@@ -16,7 +16,7 @@ import { hasActiveServiceTrafficOperation, reconcileOrphanedRollbacks } from './
 import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import { CloudTargetNotFound } from '../../core/src/index';
-import { isUuid, type Environment } from '../../core/src/applications';
+import { changesWaitForReview, isUuid, type Environment } from '../../core/src/applications';
 import type { ManageableResourceType } from '../../core/src/external-resources';
 import {
   DatabaseDeleteRequestError, parseDatabaseDeletionBackup, parseStoredDeletionChoice,
@@ -26,6 +26,9 @@ import {
   EnvironmentLockedError,
   InvalidConfirmationError,
   ManagedResourceNotFound,
+  PREVIEWED_AGAIN_NOTE,
+  PreviewOutdatedError,
+  StalePreviewError,
 } from '../../core/src/managed-resources';
 import {
   CloudAuditNotFound,
@@ -295,6 +298,13 @@ const teardownColumns = `
   completed_at::text AS "completedAt"
 `;
 
+/**
+ * Recorded on a teardown that deleting its whole Application started. The user approved it there
+ * (the typed application name after the list of everything deleted), so an Environment that reviews
+ * its changes does not wait again. A Protected one also needs `protected_environment`.
+ */
+export const APPLICATION_DELETION_APPROVAL = 'application_deletion';
+
 const activeStructuralStatuses = "('planning', 'awaiting_confirmation', 'applying', 'recovery_required')";
 const activeTeardownStatuses = "('planning', 'awaiting_confirmation', 'destroying', 'auditing', 'recovery_required')";
 const activeDeploymentStatuses = "('queued', 'building', 'migrating', 'rolling_out')";
@@ -387,6 +397,7 @@ async function findEnvironment(
        e.application_id AS "applicationId",
        e.cloud_target_id AS "cloudTargetId",
        e.protection_tier AS "protectionTier",
+       e.review_changes AS "reviewChanges",
        ct.project_id AS "projectId",
        ct.default_region AS region,
        ct.disconnected_at IS NOT NULL AS disconnected
@@ -531,6 +542,8 @@ async function appendTeardownAuditLog(
     | 'environment_teardown_requested'
     | 'environment_teardown_confirmed'
     | 'environment_teardown_planned'
+    | 'environment_teardown_discarded'
+    | 'environment_teardown_preview_outdated'
     | 'environment_teardown_recovery_requested'
     | 'environment_teardown_recovery_required'
     | 'environment_teardown_completed'
@@ -807,6 +820,54 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
         );
 
         return confirmed;
+      }, queue);
+    },
+
+    /**
+     * Ends a teardown that waits for approval without destroying anything: the environment and its
+     * resources stay as they are and are free for other changes. `expectedPlanDigest` is the digest of
+     * the destroy preview the page showed, as for confirming.
+     */
+    async discardTeardown(teardownId: string, expectedPlanDigest?: unknown): Promise<EnvironmentTeardownRun> {
+      if (!isUuid(teardownId)) throw teardownMissing();
+      await refuseHidden(pool, teardownId, teardownMissing);
+      const queue = requestQueue({});
+      return transaction(pool, async client => {
+        const { rows: [pending] } = await client.query<TeardownRow>(
+          `SELECT ${teardownColumns}, confirmation_token AS "confirmationToken"
+           FROM environment_teardowns WHERE organization_id = $1 AND id = $2 FOR UPDATE`,
+          [organizationId, teardownId],
+        );
+        if (!pending) throw new TeardownNotFound('Environment teardown Operation not found.');
+        if (pending.status !== 'awaiting_confirmation' || !pending.confirmationToken) {
+          throw new StalePreviewError(pending.status === 'discarded'
+            ? 'This teardown was discarded. Nothing was destroyed.'
+            : 'This teardown is no longer waiting for approval. Refresh the page to see where it is.');
+        }
+        if (!pending.planDigest || expectedPlanDigest !== pending.planDigest) {
+          throw new TeardownInvalidPlanConfirmationError(
+            'The destroy preview changed since this page showed it. Refresh the page and review the new preview.');
+        }
+        if (queue) queue.environmentId = pending.environmentId;
+        const environment = await findEnvironment(client, organizationId, pending.environmentId, 'FOR UPDATE OF e');
+        const overrides = await teardownConfirmedOverrides(client, organizationId, pending.id);
+        if (overrides.includes(APPLICATION_DELETION_APPROVAL)) {
+          throw new TeardownInvalidStateError('Deleting the application started this teardown. Cancel what remains of the application deletion instead.');
+        }
+        const { rows: [discarded] } = await client.query<EnvironmentTeardownRun>(
+          `UPDATE environment_teardowns
+           SET status = 'discarded', confirmation_token = NULL, completed_at = clock_timestamp(),
+               worker_lease_token = NULL, worker_lease_expires_at = NULL
+           WHERE organization_id = $1 AND id = $2 RETURNING ${teardownColumns}`,
+          [organizationId, teardownId],
+        );
+        // The backup choice for the environment's databases was made for this teardown only.
+        await client.query(`UPDATE managed_resources SET deletion_choice = NULL
+          WHERE organization_id = $1 AND environment_id = $2 AND resource_type = 'database'`, [organizationId, environment.id]);
+        await appendTeardownAuditLog(client, environment, actorName, 'environment_teardown_discarded', 'discarded', {
+          teardownId, planDigest: pending.planDigest, destroyPreview: pending.destroyPreview,
+        });
+        return discarded;
       }, queue);
     },
 
@@ -1260,6 +1321,12 @@ export async function runAuditTeardownWorker(
           renewing = false;
         }
       }, 30_000);
+      // A protected Environment, or one that reviews its changes, waits for its own confirmation, unless
+      // the user already confirmed it as part of deleting the whole Application: the typed application
+      // name after the list of what is deleted (APPLICATION_DELETION_APPROVAL), plus `protected_environment` when Protected.
+      const byApplicationDeletion = confirmedOverrides.includes(APPLICATION_DELETION_APPROVAL);
+      const autoConfirm = !changesWaitForReview(environment) || confirmedOverrides.includes('protected_environment') ||
+        (byApplicationDeletion && environment.protectionTier !== 'protected');
       try {
         signal.throwIfAborted();
         const context = {
@@ -1272,6 +1339,8 @@ export async function runAuditTeardownWorker(
             return choice ? [{ instanceName: row.name, backup: choice.backup }] : [];
           }),
           installId: install.installId, ownPreviousInstallIds: install.ownPreviousInstallIds, confirmedOverrides,
+          // A destroy preview that waits for approval changes nothing in Google Cloud.
+          mayCreateRecordsBucket: autoConfirm,
         };
         let status = loadedTeardown.status;
         let { planRef, planDigest, confirmedPlanDigest } = loadedTeardown;
@@ -1280,9 +1349,8 @@ export async function runAuditTeardownWorker(
           if (status === 'planning') {
             const plan = await destroyPort.planEnvironmentDestroy(context);
             signal.throwIfAborted();
-            // A protected Environment waits for its own confirmation, unless the user already confirmed
-            // it as part of deleting the whole Application (typed name plus `protected_environment`).
-            const autoConfirm = environment.protectionTier !== 'protected' || confirmedOverrides.includes('protected_environment');
+            // Made again because the one shown before no longer described Google Cloud: say why at the top.
+            if (loadedTeardown.errorMessage) plan.preview = `${PREVIEWED_AGAIN_NOTE} ${loadedTeardown.errorMessage}\n${plan.preview}`;
             await transaction(pool, async client => {
               const updated = await client.query(
                 `UPDATE environment_teardowns SET status = CASE WHEN $7 THEN 'destroying' ELSE 'awaiting_confirmation' END,
@@ -1291,7 +1359,8 @@ export async function runAuditTeardownWorker(
                    confirmed_at = CASE WHEN $7 THEN clock_timestamp() ELSE NULL END,
                    confirmation_token = CASE WHEN $7 THEN NULL ELSE gen_random_uuid() END,
                    worker_lease_token = CASE WHEN $7 THEN worker_lease_token ELSE NULL END,
-                   worker_lease_expires_at = CASE WHEN $7 THEN worker_lease_expires_at ELSE NULL END
+                   worker_lease_expires_at = CASE WHEN $7 THEN worker_lease_expires_at ELSE NULL END,
+                   error_message = NULL
                  WHERE organization_id = $1 AND id = $2 AND worker_lease_token = $3
                    AND worker_lease_expires_at > clock_timestamp()`,
                 [organizationId, teardownId, token, plan.planRef, plan.planDigest, plan.preview, autoConfirm],
@@ -1322,6 +1391,24 @@ export async function runAuditTeardownWorker(
             }
           }
         } catch (error) {
+          if (error instanceof PreviewOutdatedError && status === 'destroying') {
+            // Nothing was destroyed: make the destroy preview again and wait for approval again.
+            await transaction(pool, async client => {
+              const updated = await client.query(
+                `UPDATE environment_teardowns SET status = 'planning', plan_ref = NULL, plan_digest = NULL,
+                   confirmed_plan_digest = NULL, confirmed_at = NULL, confirmation_token = NULL, destroy_preview = NULL,
+                   error_message = $3, worker_lease_token = NULL, worker_lease_expires_at = NULL
+                 WHERE organization_id = $1 AND id = $2 AND worker_lease_token = $4
+                   AND worker_lease_expires_at > clock_timestamp()`,
+                [organizationId, teardownId, error.message, token],
+              );
+              if (!updated.rowCount) throw new Error('Teardown worker lease lost.');
+              await enqueueTeardown(client, boss, { organizationId, teardownId });
+              await appendTeardownAuditLog(client, environment, 'teardown worker', 'environment_teardown_preview_outdated',
+                'planning', { teardownId, planDigest, reason: error.message });
+            });
+            return;
+          }
           const reason = errorMessageOf(error, 'Environment teardown could not continue.');
           await transaction(pool, async client => {
             if (isInstallConflictError(error) && error.conflict.kind === 'state_marker') {

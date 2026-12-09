@@ -316,21 +316,43 @@ export function LiveItemDetail({ item, id, className }: { item: LiveItem; id?: s
  * stays disabled until the phrase matches exactly.
  */
 export function ConfirmationForm({ item, className }: { item: LiveItem; className?: string }) {
-  const { confirmLiveItem } = useWorkspace();
+  const { confirmLiveItem, discardLiveItem } = useWorkspace();
   const [text, setText] = useState('');
   const [pending, setPending] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
   const [error, setError] = useState('');
   const inputId = useId();
   const promptId = useId();
   const confirmation = item.confirmation;
   if (!confirmation) return null;
 
-  const matches = text === confirmation.phrase;
+  // No phrase: one click approves (a Standard environment that reviews its changes).
+  const matches = confirmation.phrase === null || text === confirmation.phrase;
   const Icon = confirmation.destructive ? TriangleAlert : ShieldAlert;
+
+  // A waiting structural change or teardown can also be discarded: nothing reaches Google Cloud.
+  const isTeardown = item.source === 'teardown';
+  const canDiscard = discardLiveItem !== undefined && (isTeardown
+    ? Boolean(confirmation.planDigest)
+    : item.source === 'change' && Boolean(confirmation.approval?.previewToken));
+
+  async function discard() {
+    if (pending || discarding || !discardLiveItem) return;
+    setDiscarding(true);
+    setError('');
+    try {
+      await discardLiveItem(item);
+    } catch (failure) {
+      if (isOverrideCancelled(failure)) return;
+      setError(errorMessage(failure, isTeardown ? 'Could not discard the teardown. Try again.' : 'Could not discard the change. Try again.'));
+    } finally {
+      setDiscarding(false);
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!matches || pending) return;
+    if (!matches || pending || discarding) return;
     setPending(true);
     setError('');
     try {
@@ -363,15 +385,17 @@ export function ConfirmationForm({ item, className }: { item: LiveItem; classNam
         <p id={promptId} className="min-w-0 text-[13px] leading-relaxed text-foreground">{confirmation.prompt}</p>
       </div>
       <div className="grid gap-1.5">
-        <label htmlFor={inputId} className="block text-xs font-medium text-muted-foreground">
-          Type{' '}
-          <code className="rounded-md border border-border bg-card px-1 py-0.5 font-mono text-[11.5px] text-foreground">
-            {confirmation.phrase}
-          </code>
-          {' '}to confirm
-        </label>
+        {confirmation.phrase !== null && (
+          <label htmlFor={inputId} className="block text-xs font-medium text-muted-foreground">
+            Type{' '}
+            <code className="rounded-md border border-border bg-card px-1 py-0.5 font-mono text-[11.5px] text-foreground">
+              {confirmation.phrase}
+            </code>
+            {' '}to confirm
+          </label>
+        )}
         <div className="flex flex-wrap items-center gap-2">
-          <Input
+          {confirmation.phrase !== null && <Input
             id={inputId}
             data-confirm-phrase=""
             name={`confirm-${item.recordId}`}
@@ -387,18 +411,37 @@ export function ConfirmationForm({ item, className }: { item: LiveItem; classNam
             data-lpignore="true"
             data-form-type="other"
             className="min-w-0 flex-1 basis-40 border-border bg-card font-mono md:text-[13px]"
-          />
+          />}
           <Button
             type="submit"
             variant={confirmation.destructive ? 'destructive' : 'default'}
-            disabled={!matches || pending}
+            disabled={!matches || pending || discarding}
             aria-busy={pending || undefined}
             className={cn(confirmation.destructive && 'border-destructive/30')}
           >
             {pending && <LoaderCircle className="animate-spin" aria-hidden="true" />}
             {pending ? 'Confirming…' : confirmation.actionLabel}
           </Button>
+          {canDiscard && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void discard()}
+              disabled={pending || discarding}
+              aria-busy={discarding || undefined}
+            >
+              {discarding && <LoaderCircle className="animate-spin" aria-hidden="true" />}
+              {discarding ? 'Discarding…' : isTeardown ? 'Discard this teardown' : 'Discard this change'}
+            </Button>
+          )}
         </div>
+        {canDiscard && (
+          <p className="text-xs text-muted-foreground">
+            {isTeardown
+              ? 'Discarding drops this destroy preview. Nothing is destroyed, and the environment is free for other changes.'
+              : 'Discarding drops this preview. Nothing changes in Google Cloud, and the environment is free for other changes.'}
+          </p>
+        )}
       </div>
       {error && <InlineAlert>{error}</InlineAlert>}
     </form>

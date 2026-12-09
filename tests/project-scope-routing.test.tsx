@@ -200,7 +200,7 @@ describe('Project vs Environment scope routing and redirects', () => {
       params: Promise.resolve({ id: target.id }),
       searchParams: Promise.resolve({ tab: 'access' }),
     });
-    expect(runtime.createProjectEnvironment).toHaveBeenCalledWith(target.id, { name: 'default', protectionTier: 'standard' });
+    expect(runtime.createProjectEnvironment).toHaveBeenCalledWith(target.id, { name: 'default', protectionTier: 'standard', reviewChanges: true });
     const noEnvProps = (noEnvEl as { props: { children: { props: Record<string, unknown> } } }).props.children.props;
     expect(noEnvProps.scope).toBe('project');
     expect(noEnvProps.googleEmail).toBe('ada@example.com');

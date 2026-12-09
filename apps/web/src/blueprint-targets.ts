@@ -13,6 +13,8 @@ export interface BlueprintTargetOption {
     applicationName: string;
     name: string;
     protectionTier: 'standard' | 'protected';
+    /** The environment holds each change at its preview until you approve it. */
+    reviewChanges?: boolean;
   }>;
 }
 
@@ -38,9 +40,9 @@ export async function loadBlueprintTargetOptions(actor: ActorContext): Promise<B
   const envsByApp = new Map(await Promise.all(apps.map(async app => [app.id, await applications.listEnvironments(app.id)] as const)));
   const byTarget = new Map<string, BlueprintTargetOption['environments']>();
   for (const app of apps) {
-    for (const { id, applicationId, cloudTargetId, name, protectionTier } of envsByApp.get(app.id) ?? []) {
+    for (const { id, applicationId, cloudTargetId, name, protectionTier, reviewChanges } of envsByApp.get(app.id) ?? []) {
       const options = byTarget.get(cloudTargetId) ?? [];
-      options.push({ id, applicationId, applicationName: app.name, name, protectionTier });
+      options.push({ id, applicationId, applicationName: app.name, name, protectionTier, reviewChanges: reviewChanges === true });
       byTarget.set(cloudTargetId, options);
     }
   }

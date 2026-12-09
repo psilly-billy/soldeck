@@ -36,6 +36,7 @@ import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { ensureStructuralQueue, managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
 import { migrateAuditsAndTeardowns } from '../packages/db/src/migrations/005-audits-and-teardowns';
 import { createHarness } from './harness';
+import { approvalOf } from './change-approval';
 
 type TeardownSavedPlanIdentity = Pick<TeardownSavedPlan, 'planRef' | 'planDigest'>;
 
@@ -131,7 +132,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
         'SELECT name FROM environments WHERE organization_id = $1 AND id = $2',
         [DEFAULT_ORGANIZATION_ID, environmentId],
       );
-      await managed.confirmChange(change.id, env.name);
+      await managed.confirmChange(change.id, await approvalOf(managed, change.id, env.name));
       await expect
         .poll(async () => (await managed.getChange(change.id)).status, { timeout: 11000, interval: 100 })
         .toBe('succeeded');

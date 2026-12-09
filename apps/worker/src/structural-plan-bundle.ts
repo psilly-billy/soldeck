@@ -59,6 +59,13 @@ export interface PlanMetadata {
   legacyRuntimeMember: string;
   disks: PlannedDisk[];
   teardown?: { preview: string; iamMembers: string[]; runtimeBindings: string[] };
+  /**
+   * APIs that were off when the preview was made and that it named. Applying the saved plan turns
+   * on exactly these, first. Missing on plans made before previews stopped turning APIs on.
+   */
+  apisToTurnOn?: string[];
+  /** When the preview was made (ISO time). Missing on plans made before previews had an age. */
+  plannedAt?: string;
 }
 
 export function statePrefix(target: Pick<OpenTofuEnvironment, 'organizationId' | 'environmentId'>) {
@@ -157,6 +164,9 @@ export async function loadSavedPlanBundle(
         .every(entries => Array.isArray(entries) && entries.every(entry => typeof entry === 'string'))
     )) ||
     typeof metadata.legacyRuntimeMember !== 'string' ||
+    (metadata.plannedAt !== undefined && !(typeof metadata.plannedAt === 'string' && Number.isFinite(Date.parse(metadata.plannedAt)))) ||
+    (metadata.apisToTurnOn !== undefined && !(Array.isArray(metadata.apisToTurnOn) &&
+      metadata.apisToTurnOn.every(api => typeof api === 'string' && /^[a-z0-9.-]+\.googleapis\.com$/.test(api)))) ||
     ![
       metadata.desiredCloudSqlIamMembers,
       metadata.allWorkloadMembers,

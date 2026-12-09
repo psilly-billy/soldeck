@@ -3,7 +3,7 @@
 import { useEffect, useId, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Cloud, LoaderCircle, Pencil, RefreshCw, Shield, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import { Cloud, LoaderCircle, Pencil, RefreshCw, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { cn } from 'cn';
 import type { ProtectionTier } from '@soldeck/core';
 import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
@@ -21,6 +21,7 @@ import {
   type EnvironmentSettingsSection, type ProjectSettingsSection, type WorkspaceScope,
 } from '@/lib/workspace-urls';
 import { DangerZone } from './danger-zone';
+import { REVIEW_CHANGES_HELP, REVIEW_CHANGES_LABEL, TIERS } from './new-environment-dialog';
 import { DiscoveryScheduleControls } from './discovery-schedule-controls';
 import { EnvironmentManagement } from './environment-management';
 import { InlineAlert, Panel, SectionHeader, StatusBadge } from './primitives';
@@ -30,20 +31,6 @@ import { useWorkspace } from './workspace-context';
 import { ForeignInstallNotice, foreignInstallCount } from './system-resources';
 import { ProjectNameEditor } from './project-name-editor';
 
-const TIERS: { value: ProtectionTier; title: string; description: string; icon: typeof Shield }[] = [
-  {
-    value: 'standard',
-    title: 'Standard',
-    description: 'Changes apply automatically once previewed. Best for development and sandboxes.',
-    icon: Shield,
-  },
-  {
-    value: 'protected',
-    title: 'Protected',
-    description: 'Every change to GCP resources, rollback and environment deletion shows a preview first and waits for you to type a confirmation.',
-    icon: ShieldCheck,
-  },
-];
 
 function Detail({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -137,6 +124,9 @@ export function SettingsTab({
   const router = useRouter();
   const renameInputId = useId();
   const [tier, setTier] = useState<ProtectionTier>(environment.protectionTier);
+  const savedReview = environment.reviewChanges === true;
+  const [review, setReview] = useState(savedReview);
+  const reviewInputId = useId();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [checkingConnection, setCheckingConnection] = useState(false);
@@ -156,6 +146,8 @@ export function SettingsTab({
     ?? (locked ? (lockReason ?? 'Another change to this environment is in progress.') : null);
 
   useEffect(() => { setTier(environment.protectionTier); }, [environment.protectionTier]);
+  useEffect(() => { setReview(savedReview); }, [savedReview]);
+  const protectionChanged = tier !== environment.protectionTier || review !== savedReview;
 
   // A section asked for that this scope does not have. The workspace normally routes these
   // itself; this keeps the same result when it could not (for example without a router callback).
@@ -192,7 +184,7 @@ export function SettingsTab({
     try {
       await sendWithOverrides(
         `/api/environments/${encodeURIComponent(environment.id)}/protection`,
-        { protectionTier: tier },
+        { protectionTier: tier, reviewChanges: review },
         { method: 'PATCH' },
       );
       notify({
@@ -200,7 +192,9 @@ export function SettingsTab({
         title: tier === 'protected' ? 'Environment is now Protected' : 'Environment is now Standard',
         description: tier === 'protected'
           ? 'Changes to GCP resources will wait for your typed confirmation.'
-          : 'Changes to GCP resources will apply automatically.',
+          : review
+            ? 'Changes to GCP resources will wait at their preview until you apply them.'
+            : 'Changes to GCP resources will apply as soon as their preview is ready.',
       });
       router.refresh();
     } catch (failure) {
@@ -429,7 +423,7 @@ export function SettingsTab({
             <SectionHeader
               title={SETTINGS_SECTION_LABELS.protection}
               icon={<ShieldCheck size={15} className="text-muted-foreground" aria-hidden="true" />}
-              description="Choose whether changes to GCP resources apply automatically or wait for confirmation before Soldeck updates your GCP project."
+              description="Choose whether changes to GCP resources wait at their preview for you before Soldeck updates your GCP project, and how they are confirmed."
             />
             <Panel className="grid gap-4 p-4">
               {protectionReason && (
@@ -467,18 +461,33 @@ export function SettingsTab({
                   );
                 })}
               </div>
+              <label htmlFor={reviewInputId} className="flex items-start gap-3 rounded-xl border border-border p-3.5 text-left">
+                <input
+                  id={reviewInputId}
+                  type="checkbox"
+                  className="mt-0.5 size-4 shrink-0 accent-primary"
+                  checked={tier === 'protected' || review}
+                  disabled={saving || !canChangeProtection || tier === 'protected'}
+                  title={protectionReason ?? undefined}
+                  onChange={event => setReview(event.target.checked)}
+                />
+                <span className="min-w-0">
+                  <span className="block text-[13px] font-medium text-foreground">{REVIEW_CHANGES_LABEL}</span>
+                  <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">{REVIEW_CHANGES_HELP}</span>
+                </span>
+              </label>
               {error && <InlineAlert>{error}</InlineAlert>}
               <div className="flex flex-wrap items-center gap-3">
                 <GatedButton
                   type="button"
                   reason={protectionReason}
-                  disabled={saving || tier === environment.protectionTier}
+                  disabled={saving || !protectionChanged}
                   onClick={() => void saveProtection()}
                 >
                   {saving ? 'Saving…' : 'Save protection'}
                 </GatedButton>
-                {tier !== environment.protectionTier && !saving && (
-                  <Button type="button" variant="ghost" onClick={() => setTier(environment.protectionTier)}>Cancel</Button>
+                {protectionChanged && !saving && (
+                  <Button type="button" variant="ghost" onClick={() => { setTier(environment.protectionTier); setReview(savedReview); }}>Cancel</Button>
                 )}
               </div>
             </Panel>

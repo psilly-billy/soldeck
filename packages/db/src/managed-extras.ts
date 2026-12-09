@@ -3,9 +3,9 @@ import type { Pool } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import { parseManagedBucketDeleteRequest } from '../../core/src/buckets';
 import { parseDatabaseDeleteRequest } from '../../core/src/database-deletion';
-import { isUuid } from '../../core/src/applications';
+import { changesWaitForReview, isUuid } from '../../core/src/applications';
 import {
-  parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretInput, postgresMajorVersion, secretEnvVarName,
+  parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretInput, postgresMajorVersion, secretEnvClash, secretEnvVarName,
   type BucketSpec, type DatabaseSpec, type JobSpec, type ManagedExtraType, type SecretMetadata, type SecretValuePort,
 } from '../../core/src/managed-extras';
 import {
@@ -60,8 +60,30 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
     const injected = new Map(rows.map(row => [secretEnvVarName(row.name), row.name]));
     const clash = spec.env.find(variable => injected.has(variable.name));
     if (clash) {
-      throw new InvalidManagedResource(
-        `${clash.name} is already set from the bound Secret ${injected.get(clash.name)}. Remove the variable or unbind the Secret.`);
+      throw new InvalidManagedResource(secretEnvClash.variable(clash.name, injected.get(clash.name)!));
+    }
+  }
+
+  /**
+   * The reverse: a Secret may not be bound to a Service or Job that already has a plain variable
+   * under the name the Secret is injected as. Only new bindings are checked, so a Secret whose
+   * bindings do not change (a new value, say) is never refused for them.
+   */
+  async function assertNoPlainEnvCollision(environmentId: string, secretName: string, bound: readonly string[],
+    previouslyBound: readonly string[]) {
+    const added = bound.filter(workload => !previouslyBound.includes(workload));
+    if (!added.length) return;
+    const variable = secretEnvVarName(secretName);
+    const { rows: [clash] } = await pool.query<{ resourceType: 'service' | 'job'; name: string }>(
+      `SELECT resource_type AS "resourceType", name FROM managed_resources
+        WHERE organization_id = $1 AND environment_id = $2 AND resource_type IN ('service', 'job')
+          AND released_at IS NULL AND status <> 'destroyed' AND name = ANY($3::text[])
+          AND jsonb_typeof(spec->'env') = 'array'
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements(spec->'env') variable WHERE variable->>'name' = $4)
+        ORDER BY resource_type DESC, name LIMIT 1`,
+      [organizationId, environmentId, added, variable]);
+    if (clash) {
+      throw new InvalidManagedResource(secretEnvClash.binding(variable, clash.resourceType === 'service' ? 'Service' : 'Job', clash.name));
     }
   }
 
@@ -114,16 +136,26 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
       await assertReachable(environmentId);
       return resources.upsertResource(environmentId, 'secret', spec.name, null, async (environment, existing, confirm) => {
         const previous = existing?.spec as Partial<SecretMetadata> | undefined;
+        await assertNoPlainEnvCollision(environment.id, spec.name, spec.boundWorkloads, previous?.boundWorkloads ?? []);
         if (value === undefined) {
           return { ...spec, hasValue: previous?.hasValue === true, version: previous?.version };
         }
         if (!existing?.appliedSpec) {
           throw new InvalidManagedResource('Secret containers must be provisioned first. Create the Secret without a value, then use Rotate value once it is provisioned.');
         }
+        // A value is written to Secret Manager when it is sent, before the change that waits for review
+        // is applied (a workload reading the latest version gets it at its next start), so it is asked first.
         if (environment.protectionTier === 'protected') {
           confirm([{
             code: 'protected_environment',
-            message: `${environment.name} is a protected environment. This writes a new value for the secret ${spec.name} right away.`,
+            message: `${environment.name} is a protected environment. This writes a new value for the secret ${spec.name} right away, `
+              + 'before you review the change that follows it.',
+          }]);
+        } else if (changesWaitForReview(environment)) {
+          confirm([{
+            code: 'runs_before_review',
+            message: `${environment.name} reviews its changes, but a new secret value is not held for review: this writes a new value `
+              + `for the secret ${spec.name} to Google Cloud right away. A service or job that reads the latest version gets it at its next start.`,
           }]);
         }
         if (!secretPort) throw new InvalidManagedResource('Configure a Secret value adapter before writing a value.');

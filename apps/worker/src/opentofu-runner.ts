@@ -8,12 +8,15 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  PREVIEW_MAX_AGE_MS,
+  PreviewOutdatedError,
   StructuralApplyReconciliationError,
   StructuralRecoveryConflictError,
   type EnvironmentDestroyContext,
   type EnvironmentDestroyPort,
   type OpenTofuEnvironment,
   type OpenTofuExecutionPort,
+  type OpenTofuPlan,
   type PlannedResource,
   type ResolvedExternalDatabaseBinding,
   type StructuralChangeDiff,
@@ -23,6 +26,11 @@ import {
   type TeardownSavedPlan,
 } from '@soldeck/core';
 import { googleRefusalMessage } from './gcp-denied';
+import { changedSincePreview, describeOutsideChanges } from './outside-changes';
+import { planNameMap, planResourceLabel, planResourceName, resourceLabels } from './plan-names';
+import {
+  describeServiceChanges, keepOutsideServiceEnv, keptEnvVariables, readLiveServiceEnv, type LiveEnvVar, type ReadServiceEnv,
+} from './service-env';
 import {
   copyPrivateFile, createPrivateWorkFolder, initTofuSession, removeWorkFolder, tofuUserAccessToken, writePrivateFile,
   type TofuExecutor, type TofuRunCommand, type TofuSessionOptions,
@@ -71,7 +79,7 @@ import {
   type PlanMetadata,
   type PlannedDisk,
 } from './structural-plan-bundle';
-import { fixedStateLocation, type StateLocationResolver } from './state-location';
+import { fixedStateLocation, RecordsBucketMissingError, type ResolveStateOptions, type StateLocationResolver } from './state-location';
 import {
   CloudSqlDeletionRefusedError, deleteCloudSqlInstances, fetchCloudSqlHttp, plannedSqlDeletions, requireDeletionChoices,
   stateSqlInstances, type CloudSqlHttp, type PlannedSqlDeletions,
@@ -82,7 +90,7 @@ import { describeDeletionBackup, type DatabaseDeletionBackup } from '../../../pa
 type TeardownPlan = Readonly<Pick<TeardownSavedPlan, 'planRef' | 'planDigest'>>;
 
 type Target = Pick<OpenTofuEnvironment, 'organizationId' | 'environmentId' | 'projectId' | 'region' | 'protectionTier' | 'externalDatabaseBindings' | 'cloudTargetId'
-  | 'installId' | 'ownPreviousInstallIds'>;
+  | 'installId' | 'ownPreviousInstallIds' | 'mayCreateRecordsBucket'>;
 type Command = TofuExecutor;
 type RunCommand = TofuRunCommand;
 
@@ -93,7 +101,15 @@ export type ReconcileIamMembersFn = (
   options?: Pick<ReconcileRuntimeCloudSqlIamOptions, 'revokeOnly'>,
 ) => Promise<void>;
 
+/**
+ * A saved preview applied within this time of being made (a change that did not wait) is applied as
+ * is; an older one is first checked against Google Cloud (see `assertPreviewCurrent`).
+ */
+export const PREVIEW_RECHECK_AFTER_MS = 60_000;
+
 export interface OpenTofuRunnerOptions {
+  /** The clock, for the age of a saved preview (tests). */
+  now?: () => number;
   /**
    * Resolves each target's own state bucket and artifact store (one adapter serves every project).
    * When omitted, `stateBucket` + `artifactStore` are used for every target (tests and tools).
@@ -122,7 +138,17 @@ export interface OpenTofuRunnerOptions {
   accessToken?: (projectId: string) => Promise<string>;
   /** Turns on the APIs a change needs, as the signed-in account. Returns the APIs it turned on. */
   checkApis?: (projectId: string, requiredApis: readonly string[], accessToken: string) => Promise<readonly string[] | void>;
+  /**
+   * Which of these APIs are off. Only reads (a preview that waits for approval uses it instead of
+   * `checkApis`, so the preview changes nothing). Default: Service Usage `services:batchGet`.
+   */
+  listMissingApis?: (projectId: string, requiredApis: readonly string[], accessToken: string) => Promise<readonly string[]>;
   readDatabaseDiskSize?: (projectId: string, instanceName: string, accessToken: string) => Promise<number | null>;
+  /**
+   * Reads a live service's variables before planning, so variables set outside Soldeck are kept
+   * (see service-env.ts). Default: Cloud Run as the signed-in account; tests inject one.
+   */
+  readServiceEnv?: ReadServiceEnv;
   reconcileIamUser?: ReconcileIamMembersFn;
   reconcileRuntimeIam?: (target: Target, bindings: readonly RuntimeSqlBinding[], revokeOnly: boolean) => Promise<void>;
   runtimeSqlUserPort?: RuntimeSqlUserPort;
@@ -335,6 +361,19 @@ export async function checkRequiredGcpApis(
   if (requiredApis.length === 0) return [];
   const pollIntervalMs = options.pollIntervalMs ?? 2_000;
   const maxPollAttempts = options.maxPollAttempts ?? 45;
+  const missing = await readMissingGcpApis(projectId, requiredApis, accessToken, options);
+  if (missing.length === 0) return [];
+  return enableGcpApis(projectId, missing, accessToken, options, pollIntervalMs, maxPollAttempts);
+}
+
+/** Which of `requiredApis` are off in the project. Only reads (Service Usage `services:batchGet`). */
+export async function readMissingGcpApis(
+  projectId: string,
+  requiredApis: readonly string[],
+  accessToken: string,
+  options: Pick<CheckRequiredGcpApisOptions, 'fetchImpl'> = {},
+): Promise<string[]> {
+  if (requiredApis.length === 0) return [];
   const encodedProject = encodeURIComponent(projectId);
   const query = requiredApis
     .map(api => `names=${encodeURIComponent(`projects/${projectId}/services/${api}`)}`)
@@ -354,9 +393,20 @@ export async function checkRequiredGcpApis(
     const apiName = svc.config?.name ?? svc.name?.split('/services/')[1];
     if (apiName) enabled.add(apiName);
   }
-  const missing = requiredApis.filter(api => !enabled.has(api));
-  if (missing.length === 0) return [];
+  return requiredApis.filter(api => !enabled.has(api));
+}
 
+/** The operation-log and preview line for each API a waiting change will turn on when it is applied. */
+export function apisToTurnOnNote(projectId: string, apis: readonly string[]): string[] {
+  return apis.map(api => `When you apply this change, Soldeck turns on ${api} in ${projectId}. It is off now.`);
+}
+
+/** Turns on `missing` (Service Usage `services:batchEnable`) and waits until Google says it is done. */
+async function enableGcpApis(
+  projectId: string, missing: string[], accessToken: string, options: CheckRequiredGcpApisOptions,
+  pollIntervalMs: number, maxPollAttempts: number,
+): Promise<string[]> {
+  const encodedProject = encodeURIComponent(projectId);
   const enableUrl = `https://serviceusage.googleapis.com/v1/projects/${encodedProject}/services:batchEnable`;
   const tryEnable = (token: string) =>
     fetchGoogleApi(enableUrl, token, {
@@ -408,6 +458,23 @@ export async function checkRequiredGcpApis(
     );
   }
   return missing;
+}
+
+/**
+ * The answer of a preview that waits for approval in a project without Soldeck's records bucket.
+ * Nothing was planned and nothing changed in Google Cloud. Approving it creates the bucket only; the
+ * change is then previewed and waits for approval again.
+ */
+export function recordsBucketSetupPlan(missing: { projectId: string; bucket: string }, apisToTurnOn: readonly string[] = []): OpenTofuPlan {
+  const lines = [
+    `Before Soldeck can preview this change, it needs its private records bucket in ${missing.projectId}. ` +
+      'That is where it keeps its record of what it creates and the saved previews.',
+    `Approving this step creates the bucket ${missing.bucket} (or that name with a short suffix if it is taken), as you. ` +
+      'It is private, versioned and labelled soldeck-system=true. Nothing else changes.',
+    'Soldeck then makes the preview of this change, which waits for you again before anything else changes in Google Cloud.',
+    ...apisToTurnOnNote(missing.projectId, apisToTurnOn),
+  ];
+  return { planRef: '', planOutput: lines.join('\n'), diffSummary: { toAdd: 0, toChange: 0, toDestroy: 0 }, setupRequired: true };
 }
 
 /** The operation-log line for each API a change turned on. */
@@ -486,6 +553,9 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           min_instances: spec.minInstances, max_instances: spec.maxInstances, ingress: spec.ingress,
           // Public: OpenTofu grants allUsers the invoker role; false removes only that grant.
           allow_unauthenticated: spec.allowUnauthenticated === true,
+          // Left out when empty, so a Service without variables plans exactly as before.
+          ...(spec.env?.length ? { env: spec.env.map(({ name, value }) => ({ name, value })) } : {}),
+          ...(keptEnvVariables(spec).length ? { kept_env: keptEnvVariables(spec) } : {}),
         };
         break;
       case 'job':
@@ -561,24 +631,7 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
   };
 }
 
-const resourceLabels = new Map([
-  ['google_cloud_run_v2_service', 'Service'],
-  ['google_cloud_run_v2_job', 'Job'],
-  ['google_sql_database_instance', 'Database'],
-  ['google_secret_manager_secret', 'Secret'],
-  ['google_storage_bucket', 'Bucket'],
-  ['google_cloud_scheduler_job', 'Scheduler job'],
-  ['google_compute_network', 'VPC network'],
-  ['google_compute_subnetwork', 'VPC subnet'],
-  ['google_compute_global_address', 'Private service range'],
-  ['google_service_networking_connection', 'Private service connection'],
-  ['google_service_account', 'Service Account'],
-  ['google_cloud_run_v2_job_iam_member', 'Scheduler invocation grant'],
-  ['google_cloud_run_v2_service_iam_member', 'Public access (anyone on the internet, allUsers) for Service'],
-  ['google_secret_manager_secret_iam_member', 'Secret access grant'],
-  ['google_storage_bucket_iam_member', 'Bucket access grant'],
-  ['google_project_iam_member', 'Cloud SQL IAM login grant'],
-]);
+
 
 interface PlanEvent {
   type?: string;
@@ -589,18 +642,8 @@ interface PlanEvent {
   changes?: { add: number; change: number; remove: number };
 }
 
-/**
- * The name shown after a plan line's label. A `for_each` key is a Managed Resource id (shown by
- * name) or a name; a `count` index (`0`) means nothing to the operator, so the label stands alone.
- */
-function planResourceName(names: ReadonlyMap<string, string>, key: unknown, resourceName: string): string | null {
-  if (typeof key === 'number') return null;
-  if (typeof key === 'string') return names.get(key) ?? key;
-  return resourceName;
-}
-
-export function parseOpenTofuPlan(stdout: string, resources: readonly PlannedResource[] = []) {
-  const names = new Map(resources.map(({ id, spec }) => [id, spec.name]));
+export function parseOpenTofuPlan(stdout: string, resources: readonly PlannedResource[] = [], view?: TofuPlanView) {
+  const names = planNameMap(resources, view);
   const lines: string[] = [];
   let diffSummary: StructuralChangeDiff | undefined;
 
@@ -616,9 +659,7 @@ export function parseOpenTofuPlan(stdout: string, resources: readonly PlannedRes
     }
     if (event.type !== 'planned_change' || !event.change) continue;
     const { action, resource } = event.change;
-    const label = resource.resource_type === 'google_sql_database_instance' && resource.resource_name === 'read_replicas'
-      ? 'Database read replica'
-      : resourceLabels.get(resource.resource_type) ?? resource.resource_type;
+    const label = planResourceLabel(resource.resource_type, resource.resource_name);
     const name = planResourceName(names, resource.resource_key, resource.resource_name);
     const descriptions: Record<string, string> = {
       create: '+ Create', update: '~ Update', delete: '- Delete', replace: '-/+ Replace',
@@ -654,15 +695,14 @@ function withoutInstallLabel(value: unknown, parentKey = ''): unknown {
 export function collapseInstallLabelOnlyUpdates(
   planOutput: string, view: TofuPlanView, resources: readonly PlannedResource[] = [],
 ): string {
-  const names = new Map(resources.map(({ id, spec }) => [id, spec.name]));
+  const names = planNameMap(resources, view);
   const quiet: string[] = [];
   for (const change of view.resource_changes ?? []) {
     if (change.mode !== 'managed' || change.change.actions.join(',') !== 'update') continue;
     const { before, after } = change.change;
     if (!before || !after || JSON.stringify(withoutInstallLabel(before)) !== JSON.stringify(withoutInstallLabel(after))) continue;
     const { name, index } = change as { name?: string; index?: unknown };
-    const label = change.type === 'google_sql_database_instance' && name === 'read_replicas'
-      ? 'Database read replica' : resourceLabels.get(change.type) ?? change.type;
+    const label = planResourceLabel(change.type, name);
     const shown = planResourceName(names, index, name ?? '');
     quiet.push(`~ Update ${label}${shown ? ' ' + shown : ''}`);
   }
@@ -849,7 +889,9 @@ function startApplyExecutorHeartbeat(
 export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, EnvironmentDestroyPort {
   private readonly accessToken: NonNullable<OpenTofuRunnerOptions['accessToken']>;
   private readonly checkApis?: NonNullable<OpenTofuRunnerOptions['checkApis']>;
+  private readonly listMissingApis?: NonNullable<OpenTofuRunnerOptions['listMissingApis']>;
   private readonly readDiskSize?: NonNullable<OpenTofuRunnerOptions['readDatabaseDiskSize']>;
+  private readonly readServiceEnv?: ReadServiceEnv;
   private readonly reconcileIamUser?: NonNullable<OpenTofuRunnerOptions['reconcileIamUser']>;
   private readonly moduleDirectory: string;
   private readonly executorLeaseDurationMs: number;
@@ -873,15 +915,17 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
     }
     this.accessToken = options.accessToken ?? tofuUserAccessToken;
     this.checkApis = options.checkApis ?? (options.execute ? undefined : checkRequiredGcpApis);
+    this.listMissingApis = options.listMissingApis ?? (options.execute ? undefined : readMissingGcpApis);
     this.readDiskSize = options.readDatabaseDiskSize ?? (options.execute ? undefined : readDatabaseDiskSize);
+    this.readServiceEnv = options.readServiceEnv ?? (options.execute ? undefined : readLiveServiceEnv);
     this.reconcileIamUser = options.reconcileIamUser;
     this.moduleDirectory = options.moduleDirectory ??
       fileURLToPath(new URL('../../../infra/opentofu/serverless-core/', import.meta.url));
   }
 
-  /** This target's state bucket and artifact store. */
-  private location(target: Target) {
-    return this.stateLocation(target);
+  /** This target's state bucket and artifact store. `create: false` never creates the bucket. */
+  private location(target: Target, options?: ResolveStateOptions) {
+    return this.stateLocation(target, options);
   }
 
   private async store(target: Target) {
@@ -931,22 +975,41 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
     }
   }
 
-  async planEnvironment(environment: OpenTofuEnvironment, resources: readonly PlannedResource[]) {
+  async planEnvironment(environment: OpenTofuEnvironment, resources: readonly PlannedResource[]): Promise<OpenTofuPlan> {
     const externalDatabaseBindings = await this.resolveExternalBindings(environment);
     environment = { ...environment, externalDatabaseBindings };
     const nativeName = resources.find(resource => resource.id === environment.resourceId)?.spec.name;
     if (!nativeName && environment.action !== 'destroy') throw new Error('Resource is missing from the desired plan.');
-    // Lines the operation log must show for changes made on the way (APIs turned on, state bucket created).
+    // Lines the operation log must show for changes made on the way (APIs turned on, state bucket created),
+    // or, for a preview that waits for approval, for the changes applying it will make.
     const setupNotes: string[] = [];
-    if (environment.action !== 'destroy' && this.checkApis) {
+    // A preview that waits for approval changes nothing in Google Cloud: it only reads which APIs are
+    // off and names them. They are recorded in the saved plan and turned on when it is applied.
+    const previewOnly = environment.previewOnly === true;
+    let apisToTurnOn: string[] = [];
+    if (environment.action !== 'destroy' && (previewOnly ? this.listMissingApis : this.checkApis)) {
       const requiredApis = requiredApisForResources(resources);
       if (requiredApis.length > 0) {
         const token = await this.accessToken(environment.projectId);
-        const turnedOn = await this.checkApis(environment.projectId, requiredApis, token);
-        setupNotes.push(...apisTurnedOnNote(environment.projectId, turnedOn ?? []));
+        if (previewOnly) {
+          apisToTurnOn = [...await this.listMissingApis!(environment.projectId, requiredApis, token)];
+          setupNotes.push(...apisToTurnOnNote(environment.projectId, apisToTurnOn));
+        } else {
+          const turnedOn = await this.checkApis!(environment.projectId, requiredApis, token);
+          setupNotes.push(...apisTurnedOnNote(environment.projectId, turnedOn ?? []));
+        }
       }
     }
-    if (this.readDiskSize && resources.some(resource => resource.resourceType === 'database')) {
+    let location: Awaited<ReturnType<StateLocationResolver>>;
+    try {
+      location = await this.location(environment, { create: environment.mayCreateRecordsBucket !== false });
+    } catch (error) {
+      if (!(error instanceof RecordsBucketMissingError)) throw error;
+      return { ...recordsBucketSetupPlan(error, apisToTurnOn), outsideChanges: undefined };
+    }
+    // With the Cloud SQL Admin API off there is no instance to read; it is turned on when the change is applied.
+    if (this.readDiskSize && !apisToTurnOn.includes('sqladmin.googleapis.com') &&
+        resources.some(resource => resource.resourceType === 'database')) {
       const token = await this.accessToken(environment.projectId);
       const sizes = new Map<string, number>();
       for (const resource of resources) {
@@ -960,7 +1023,20 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
       }
       resources = preserveDatabaseDiskGrowth(resources, sizes);
     }
-    const { store, bucket, createdNote } = await this.location(environment);
+    // Variables set outside Soldeck are read first and passed back unchanged (service-env.ts).
+    // With the Cloud Run API off there is no service to read.
+    if (this.readServiceEnv && !apisToTurnOn.includes('run.googleapis.com') &&
+        resources.some(resource => resource.resourceType === 'service')) {
+      const token = await this.accessToken(environment.projectId);
+      const live = new Map<string, LiveEnvVar[]>();
+      for (const resource of resources) {
+        if (resource.resourceType !== 'service') continue;
+        const variables = await this.readServiceEnv(environment.projectId, environment.region, resource.spec.name, token);
+        if (variables) live.set(resource.id, variables);
+      }
+      resources = keepOutsideServiceEnv(resources, environment.appliedDatabaseWorkloads ?? [], live);
+    }
+    const { store, bucket, createdNote } = location;
     if (createdNote) setupNotes.push(createdNote);
     const backend = statePrefix(environment);
     await assertInstallMarkerAllows(store, environment, environment.confirmedOverrides);
@@ -968,7 +1044,11 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
       await assertBackendUnlocked(store, backend);
       const plannedState = await readBackendStateVersion(store, backend);
       const stdout = await run(['plan', '-json', '-input=false', '-lock-timeout=60s', '-out=' + planFile]);
-      const diff = parseOpenTofuPlan(stdout, resources);
+      const view = await run(['show', '-json', planFile]);
+      const approved = parseTofuPlanView(view);
+      // Named by what the user called them, also a resource this change deletes (last applied, or as OpenTofu has it).
+      const named = [...resources, ...environment.appliedDatabaseWorkloads ?? []];
+      const diff = parseOpenTofuPlan(stdout, named, approved);
       const planLines = diff.planOutput.split('\n');
       if (planLines.some(line => line.startsWith('-/+ Replace Database '))) {
         throw new Error('This change would replace a Cloud SQL instance. Existing database data cannot be preserved by replacement.');
@@ -982,10 +1062,15 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
         );
       }
       const requiresExistingNetwork = externalDatabaseBindings.some(binding => binding.connectionMode === 'private_tcp');
-      const view = await run(['show', '-json', planFile]);
-      const approved = parseTofuPlanView(view);
       assertNoStoppedDatabaseUpdate(approved, nativeName);
-      diff.planOutput = collapseInstallLabelOnlyUpdates(diff.planOutput, approved, resources);
+      diff.planOutput = collapseInstallLabelOnlyUpdates(diff.planOutput, approved, named);
+      // Variables by name, and every setting changed outside Soldeck that this plan undoes or removes:
+      // the Service sentences first, then every other attribute of every resource (outside-changes.ts).
+      const services = describeServiceChanges(approved, resources, environment.appliedDatabaseWorkloads ?? []);
+      const otherOutside = describeOutsideChanges(approved, planNameMap(named, approved), services.covered, services.outsideChanges);
+      const outsideChanges = [...services.outsideChanges, ...otherOutside];
+      diff.planOutput += [...services.lines, ...otherOutside].map(line => `
+${line}`).join('');
       // A Cloud SQL instance is only deleted with a confirmed backup choice; the preview says which.
       diff.planOutput += this.sqlDeletionPreview(plannedSqlDeletions(approved), environment.databaseDeletions);
       await checkStructuralServiceTraffic(approved, environment.projectId, environment.region);
@@ -1017,8 +1102,10 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
         allWorkloadMembers: iamPlan.allWorkloadMembers,
         legacyRuntimeMember: iamPlan.legacyMember,
         disks: plannedDiskSizes(approved, variables),
+        ...(apisToTurnOn.length ? { apisToTurnOn } : {}),
+        plannedAt: new Date(this.now()).toISOString(),
       });
-      return { planRef, ...diff };
+      return { planRef, ...diff, ...(outsideChanges.length ? { outsideChanges } : {}) };
     });
   }
 
@@ -1165,8 +1252,15 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
         ? requireDeletionChoices(sqlDeletions.primaries, environment.databaseDeletions) : null;
       // Last check before acting: the state marker must not name another install.
       await assertInstallMarkerAllows(store, environment, environment.confirmedOverrides);
+      // A preview that waited is applied only while it still describes Google Cloud.
+      await this.assertPreviewCurrent(environment, files, approved, plan);
       if (JSON.stringify(await this.resolveExternalBindings(environment)) !== JSON.stringify(plan.externalDatabaseBindings)) {
         throw new Error('External database bindings changed. Re-plan this Environment change before applying.');
+      }
+      // The APIs the approved preview named ("When you apply this change, Soldeck turns on ..."), and no others.
+      if (plan.apisToTurnOn?.length) {
+        if (!this.checkApis) throw new Error('This change needs APIs turned on, and this worker cannot turn APIs on.');
+        await this.checkApis(environment.projectId, plan.apisToTurnOn, await this.accessToken(environment.projectId));
       }
       await assertSavedPlanStateCurrent(store, backend, plan.plannedState);
       await this.run(environment, files, null, async (_cwd, run, token) => {
@@ -1253,6 +1347,50 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
       console.error('The environment install marker could not be written after a successful apply.');
     });
     return result;
+  }
+
+  private now() {
+    return (this.options.now ?? Date.now)();
+  }
+
+  /**
+   * A saved preview describes Google Cloud as it was when it was made. One that waited (for
+   * approval, or behind other work) is checked again before it is applied: OpenTofu reads every
+   * resource of the plan from Google Cloud again (a plan into a separate file; the saved plan and
+   * Soldeck's records are not touched), and when any of them changed since the preview, nothing is
+   * applied. Applying it would undo or remove what was changed, without the preview naming it. A
+   * preview older than PREVIEW_MAX_AGE_MS is not applied at all. Either way the change is previewed again.
+   */
+  private async assertPreviewCurrent(
+    environment: OpenTofuEnvironment, files: ReadonlyMap<string, Buffer>, approved: TofuPlanView, plan: PlanMetadata,
+  ) {
+    const reason = await this.outdatedReason(plan.plannedAt, () => this.run(environment, files, null, async (_cwd, run) => {
+      const recheck = 'recheck.tfplan';
+      await run(['plan', '-json', '-input=false', '-lock-timeout=60s', '-out=' + recheck]);
+      return changedSincePreview(approved, parseTofuPlanView(await run(['show', '-json', recheck])));
+    }), 'preview', 'applied');
+    if (reason) throw new PreviewOutdatedError(reason);
+  }
+
+  /**
+   * Why a saved preview no longer describes Google Cloud, or null: it is more than 7 days old (or has
+   * no recorded time), or, when older than a minute, `recheck` (a second plan compared with the saved
+   * one) names resources that changed since.
+   */
+  private async outdatedReason(plannedAtText: string | undefined, recheck: () => Promise<string[]>,
+    preview: 'preview' | 'destroy preview', done: 'applied' | 'destroyed'): Promise<string | null> {
+    const again = preview === 'preview' ? 'Soldeck makes a new preview of the change; review it again.'
+      : 'Soldeck makes a new destroy preview; review it again.';
+    const plannedAt = plannedAtText === undefined ? Number.NaN : Date.parse(plannedAtText);
+    const age = this.now() - plannedAt;
+    if (!Number.isFinite(age) || age > PREVIEW_MAX_AGE_MS) {
+      return `This ${preview} is more than 7 days old, so Soldeck does not ${preview === 'preview' ? 'apply it' : 'destroy with it'}. Nothing was ${done}. ${again}`;
+    }
+    if (age <= PREVIEW_RECHECK_AFTER_MS) return null;
+    const changed = await recheck();
+    return changed.length
+      ? `${changed.join(', ')} changed in Google Cloud after the ${preview} was made. Nothing was ${done}. ${again}`
+      : null;
   }
 
   /** Bounded retries of an apply refused by a busy Cloud Scheduler; see `retryTransientApply`. */
@@ -1387,7 +1525,12 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
       throw new Error('Apply database settings with deletion protection disabled before tearing down the Environment.');
     }
     const environment = this.destroyPlanScope(context);
-    const { store, bucket } = await this.location(context);
+    // A destroy preview that waits for approval never creates the records bucket.
+    const { store, bucket } = await this.location(context, { create: context.mayCreateRecordsBucket !== false }).catch(error => {
+      if (!(error instanceof RecordsBucketMissingError)) throw error;
+      throw new Error(`Soldeck has no records bucket in ${error.projectId} yet, so no change in this Environment has reached ` +
+        'Google Cloud and there is nothing of Soldeck\'s there to tear down. Delete the Environment instead.');
+    });
     const backend = statePrefix(context);
     await assertInstallMarkerAllows(store, context, context.confirmedOverrides);
     return this.run(environment, this.moduleDirectory, [], async (cwd, run) => {
@@ -1423,6 +1566,7 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
         plannedState, nativeName: context.environmentName, externalDatabaseBindings: [],
         desiredRuntimeSqlBindings: [], desiredRuntimeSqlUsers: [], desiredCloudSqlIamMembers: [],
         allWorkloadMembers: [], legacyRuntimeMember: '', disks: [], teardown: { preview, iamMembers, runtimeBindings },
+        plannedAt: new Date(this.now()).toISOString(),
       });
       const bundle = await loadSavedPlanBundle(store, prefix, environment, bucket);
       if (bundle.digest !== planDigest) throw new Error('Saved destroy plan failed integrity verification.');
@@ -1446,6 +1590,14 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
     const saved = await this.loadDestroyPlan(context, plan);
     if (saved.checkpoint) throw new Error('Destruction already started with this saved plan. Recovery is required.');
     await assertSavedPlanStateCurrent(await this.store(context), statePrefix(context), saved.bundle.metadata.plannedState);
+    // A destroy preview that waited is checked against Google Cloud first, as a change is (see assertPreviewCurrent).
+    const reason = await this.outdatedReason(saved.bundle.metadata.plannedAt, async () =>
+      this.run(saved.environment, saved.bundle.files, null, async (_cwd, run) => {
+        const recheck = 'recheck.tfplan';
+        await run(['plan', '-destroy', '-input=false', '-lock-timeout=60s', '-out=' + recheck]);
+        return changedSincePreview(saved.bundle.approved, parseTofuPlanView(await run(['show', '-json', recheck])));
+      }, context.signal), 'destroy preview', 'destroyed');
+    if (reason) throw new PreviewOutdatedError(reason);
   }
 
   private async applyDestroyPlan(context: Readonly<EnvironmentDestroyContext>, plan: TeardownPlan) {
@@ -1705,7 +1857,7 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
     signal?: AbortSignal,
   ): Promise<T> {
     const prefix = statePrefix(target);
-    const { bucket, store } = await this.location(target);
+    const { bucket, store } = await this.location(target, { create: target.mayCreateRecordsBucket !== false });
     const cwd = await createPrivateWorkFolder(this.options.workDirectory, 'soldeck-tofu-');
     try {
       if (typeof source === 'string') {

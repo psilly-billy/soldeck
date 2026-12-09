@@ -80,7 +80,7 @@ Soldeck removes its own lock as soon as its OpenTofu command has ended, also whe
 
 When an Environment's records are removed (after its teardown, or when its Application is deleted), the lock object is removed with them, whoever took it. Do not run OpenTofu by hand against an Environment you are removing.
 
-The message says who took the lock (a Soldeck worker or an OpenTofu command, on this computer or another), when, and its lock ID. To release it by hand:
+The message says who took the lock (a Soldeck worker or an OpenTofu command, on this computer or another), when, its lock ID, and the full address of the lock object (`gs://<bucket>/<folder>/default.tflock`). To release it by hand:
 
 1. Make sure nothing is working on this Environment: no other Soldeck worker running a change on it (check **System health** and the Environment's changes) and no OpenTofu that you or a script started. Releasing a lock that a running program holds can damage the records.
 2. Release exactly the lock the message names. Either:

@@ -86,6 +86,19 @@ describe('deleting a database', () => {
     expect(askRemove).toHaveBeenCalledWith(null);
   });
 
+  it('says the deletion waits for you in an environment that reviews changes to resources', () => {
+    renderDialog();
+    expect(screen.queryByTestId('remove-waits-for-review')).toBeNull();
+    cleanup();
+    useWorkspaceMock.mockReturnValue({
+      removing: database, askRemove: vi.fn(), removeResource: vi.fn(), protectedEnvironment: false,
+      environment: { id: 'env-1', name: 'staging', protectionTier: 'standard', reviewChanges: true },
+      target: { id: 't-1', projectId: 'example-project' }, locked: false, lockReason: null,
+    });
+    render(<RemoveResourceDialog />);
+    expect(screen.getByTestId('remove-waits-for-review').textContent).toMatch(/reviews changes to resources, so the deletion waits for you/);
+  });
+
   it('blocks an invalid number of days and sends the chosen days and keep-existing option', async () => {
     const { removeResource } = renderDialog();
     fireEvent.change(screen.getByRole('textbox', { name: /to confirm/ }), { target: { value: 'orders-db' } });

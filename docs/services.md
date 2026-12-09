@@ -6,7 +6,8 @@ This guide explains how you create, configure, deploy, inspect, route traffic on
 
 - A managed service is a Cloud Run service created by Soldeck; an external service was found in the project and is labelled Existing in GCP.
 - You can create a service by deploying from GitHub or a container image, or start with an empty placeholder service.
-- Managed services receive configuration through bound secrets, databases and buckets rather than plain environment variables.
+- Managed services take plain environment variables, and receive secrets, databases and buckets through bindings.
+- Soldeck changes only the environment variables it set. Variables set in the Cloud Console or with gcloud are kept, and the change preview names anything set outside Soldeck that a change would undo.
 - You can stage revisions (deployed versions of a service), split or roll back live traffic, map custom domains, and inspect logs and metrics.
 
 ## Creating and deploying a Service
@@ -18,6 +19,8 @@ Inside an environment workspace, you can create a managed service (a service cre
   - Under **Deploy to**, pick **New service** or an existing managed service in the environment.
   - For a container image on a Standard environment, the new revision (one deployed version of a service) receives 100% of traffic unless you tick **Deploy without traffic (promote later from the service page)**.
   - On a Protected environment, services always stage at 0% traffic until you promote them.
+  - For a new service you can add plain **Environment variables** under **3. Service**. The same rules apply as in **Edit configuration** (see the table below), and they are checked before anything is sent.
+  - When the environment is Protected or reviews changes to resources, the Review step says that creating the service also waits for your approval in the workspace.
 - **New resource → Service** (in the workspace header): creates an empty Cloud Run service running a placeholder container. This lets you configure bindings first and deploy code later.
 
 You can also start a multi-resource setup, such as a service with a database, from **Start from a blueprint** at the bottom of the Deploy page. See [Blueprints](blueprints.md).
@@ -42,6 +45,7 @@ You choose these settings when creating or editing a managed service. In the Dep
 | **Request timeout** | Optional integer `1` to `3600` seconds. | Blank (Cloud Run default) |
 | **Who can reach it** | **Internal**, **Authenticated**, or **Public** (see below). | **Authenticated** |
 | **External databases** | Optional, up to 16 synced external Cloud SQL databases in the project. | None |
+| **Environment variables** | Up to 100 name and value pairs. A name has letters, numbers and underscores and does not start with a number. `PORT` and names starting with `K_`, `CLOUD_RUN_`, `SOLDECK_` or `X_GOOGLE_` are reserved. A value is up to 32 KiB. | None |
 
 ### Access options (**Who can reach it**)
 
@@ -53,13 +57,30 @@ These options control ingress (which network traffic can reach the service) and 
 
 ## Configuration, bindings and workload service accounts
 
-Managed services get runtime configuration through resource bindings rather than plain environment variables:
+Managed services get runtime configuration through plain environment variables and through resource bindings:
+
+- **Environment variables**: add them when you create the service (also in the Deploy flow), and set, change or remove them under **Edit configuration**. They are plain values, not secrets: anyone who can read the service's configuration in Soldeck or Google Cloud sees them. Use a secret for passwords and keys. A variable cannot take the name a bound secret is injected under.
 
 - **Secrets**: bind a secret to the service from the secret's configuration (see [Secrets](secrets.md)). Soldeck grants the service's service account (the Google Cloud identity the service runs as) read access and injects the secret as an environment variable once it has a value.
 - **Databases**: bind a managed database to the service from the database's configuration to connect the service to the environment's private VPC network (see [Databases](databases.md)). You can also select synced **External databases** on the service itself. That mounts `/cloudsql` (or uses private TCP) and sets `SOLDECK_EXTERNAL_DATABASES` with non-secret connection metadata.
 - **Buckets**: bind a bucket to the service from the bucket's configuration to grant object read and write access (see [Buckets](buckets.md)).
 
-A managed service cannot have custom plain environment variables in Soldeck today. Use a secret for configuration values, or see [Known limits](known-limits.md).
+### Changes made outside Soldeck
+
+Soldeck changes only the environment variables it set: the ones listed on the service in Soldeck, the ones it injects for secrets bound to this service, and the external databases variable. A variable named like a secret that is bound to a different service is not Soldeck's on this one and is kept. A variable Soldeck injects from a bound secret that was changed in Google Cloud (to a typed value or another secret) is named in the preview, which sets it back to the secret. Before each change it reads the live service. Every other variable, for example one added in the Cloud Console or with `gcloud run services update --update-env-vars`, is passed back unchanged, so applying the change keeps it. To take over such a variable, add it in Soldeck with the same name; from then on Soldeck manages its value.
+
+The change preview says, in plain words:
+
+- which variables the change adds, changes or removes (by name; values stay out of the preview and the activity log);
+- which variables set outside Soldeck it keeps;
+- each setting changed outside Soldeck that the change would set back or remove. For the settings Soldeck shows (minimum and maximum instances, concurrency, request timeout, CPU, memory, port and ingress) it names the value in Google Cloud and the value the change sets. For settings Soldeck does not show, it names what it would remove: extra containers (sidecars), volumes, a VPC connector, a liveness probe, and revision labels.
+- every other setting changed outside Soldeck that the change would set back, for example "Service api: the runtime service account is console-made@… in Google Cloud, changed outside Soldeck. This change sets it to sdw-…@…" or "CPU allocation is always on in Google Cloud … This change sets it to only during requests". This covers every setting of every kind of resource Soldeck manages (services, jobs, databases, buckets, secrets, schedules), also ones that have no name in Soldeck; those are named by their OpenTofu setting name. A resource deleted outside Soldeck that the change creates again is named too, and so is a nested setting such as a schedule's target address.
+
+How Soldeck tells: before each preview OpenTofu reads every resource from Google Cloud and records what differs from what Soldeck last applied. A setting that changed in Google Cloud since then, and that the change would set again, was changed outside Soldeck. Your own edit in Soldeck is not one, and neither are values Google Cloud keeps for itself (the etag, timestamps, which tool made the last change), the revision name and image of Soldeck's own deploys, or variables that only come back in another order.
+
+Settings Soldeck shows are Soldeck's: a value changed in the Cloud Console is set back to the value saved in Soldeck at the next change to the environment, and the preview says so. Such a change always waits for you; to keep what was changed outside Soldeck, click **Discard this change** and make the same edit in Soldeck instead. Change them in Soldeck instead. Settings Soldeck does not show are not kept yet; see [Known limits](known-limits.md).
+
+A change that would set back or remove something changed outside Soldeck always waits for your approval, also in a Standard environment that does not review its changes. Its preview starts by saying so and names each setting. Nothing is undone until you choose **Apply change**. In a Standard environment one click applies it; a Protected environment asks for its name as usual.
 
 Each managed service runs as its own service account (`sdw-<26 hex characters>`) created by Soldeck. Soldeck grants it only the IAM roles needed for its bound secrets, buckets and databases. See [Services and Jobs internals](service-operations.md#workload-service-accounts).
 
@@ -110,5 +131,5 @@ Open the **Logs & Metrics** tab on any created service:
 
 ## Editing and deleting a Service
 
-- **Editing**: open **Settings** on a managed service Soldeck created (or open the row menu in **Resources**) and choose **Edit configuration**. This requires `run.services.update`. Saving queues an OpenTofu plan; on a Protected environment, it waits for your approval in **Activity**. Adopted services keep their configuration in GCP, and you cannot edit that configuration in Soldeck. Use **Release ownership** if you want to stop tracking them.
+- **Editing**: open **Settings** on a managed service Soldeck created (or open the row menu in **Resources**) and choose **Edit configuration**. This requires `run.services.update`. Saving queues an OpenTofu plan; on a Protected environment, on one that reviews changes to resources, and whenever the plan would undo something changed outside Soldeck, it waits for your approval in **Activity**. The plan names every environment variable it adds, changes or removes, and anything changed outside Soldeck that it would undo (see [Changes made outside Soldeck](#changes-made-outside-soldeck)). Adopted services keep their configuration in GCP, and you cannot edit that configuration in Soldeck. Use **Release ownership** if you want to stop tracking them.
 - **Deleting**: open **Settings** and choose **Delete service** (also available in the menu; requires `run.services.delete`). Soldeck plans and destroys the Cloud Run service and all of its revisions through OpenTofu. On a Protected environment, it waits for typed approval in **Activity**. An adopted service has no delete action in Soldeck. For an external service, choose **Delete from Google Cloud** in the menu or **Delete service** on **Settings** (see [Existing resources](existing-resources.md)).

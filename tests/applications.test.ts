@@ -229,23 +229,26 @@ describe('Applications and Environments', () => {
       environment: { protectionTier: 'protected' },
     });
 
-    for (const protectionTier of ['protected', 'standard', 'standard']) {
+    // Lowering a Protected Environment keeps reviewing its changes on: it always reviewed them.
+    for (const [protectionTier, reviewChanges] of [['protected', false], ['standard', true], ['standard', true]] as const) {
       const response = await setProtectionTier(environment.id, json({ protectionTier, confirmOverrides: ['protected_environment'] }), get);
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ ...environment, protectionTier });
+      expect(await response.json()).toEqual({ ...environment, protectionTier, reviewChanges });
       expect(await (await viewEnvironment(environment.id, get)).json()).toMatchObject({
-        environment: { ...environment, protectionTier },
+        environment: { ...environment, protectionTier, reviewChanges },
       });
     }
 
     const overview = await (await viewEnvironment(environment.id, get)).json();
     expect(overview).toMatchObject({
-      environment,
+      environment: { ...environment, reviewChanges: true },
       cloudTarget: { id: target.id, projectId: 'accounts-target', defaultRegion: 'us-central1', status: 'unverified' },
       managedResources: [],
       recentDeployments: [],
       recentOperations: [],
       recentAuditEntries: [
+        { actor: 'local operator', action: 'environment_review_changed', outcome: 'succeeded',
+          details: { previous: false, reviewChanges: true } },
         { actor: 'local operator', action: 'environment_protection_changed', outcome: 'succeeded',
           details: { previousTier: 'protected', protectionTier: 'standard', acceptedOverrides: ['protected_environment'] } },
         { action: 'environment_protection_changed', details: { previousTier: 'standard', protectionTier: 'protected' } },

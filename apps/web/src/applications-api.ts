@@ -1,6 +1,6 @@
 import {
   ApplicationConflict, ApplicationNotFound, EnvironmentConflict, EnvironmentNotFound,
-  InvalidApplication, InvalidEnvironment, parseProtectionTier,
+  InvalidApplication, InvalidEnvironment,
 } from '@soldeck/core';
 import type { applications } from '@soldeck/db';
 import type { applicationDeletions } from '../../../packages/db/src/application-deletion';
@@ -162,10 +162,15 @@ export function viewEnvironment(id: string, get: GetApplications = getApplicatio
   });
 }
 
+/**
+ * `PATCH /api/environments/{id}/protection` with `{ protectionTier }`, `{ reviewChanges }` or both:
+ * the Environment's change protection. Soldeck's records only.
+ */
 export function setProtectionTier(id: string, request: Request, get: GetApplications = getApplications) {
   return respondWrite(request, async (actor, input, confirmed) => {
-    const protectionTier = parseProtectionTier((input as { protectionTier?: unknown } | null)?.protectionTier);
-    return (await get(actor)).setProtectionTier(id, protectionTier, confirmed);
+    const body = (input ?? {}) as { protectionTier?: unknown; reviewChanges?: unknown };
+    // Both fields are checked, and every "Are you sure?" asked, before either is saved.
+    return (await get(actor)).setChangeProtection(id, { protectionTier: body.protectionTier, reviewChanges: body.reviewChanges }, confirmed);
   });
 }
 

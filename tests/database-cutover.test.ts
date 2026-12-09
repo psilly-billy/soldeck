@@ -18,6 +18,7 @@ import {
   STRUCTURAL_CHANGE_QUEUE,
 } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
+import { approvalOf } from './change-approval';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 const admin = { actor: 'cutover-admin', organizationId: org } as const;
@@ -335,7 +336,7 @@ test('failed rollout holds reservation and staging, and retry_rollout succeeds w
     expect(applySpy).toHaveBeenCalledTimes(1);
     expect(cleanupSpy).not.toHaveBeenCalled();
 
-    await managedResources(harness.pool, harness.boss, admin).confirmChange(retried.rolloutChangeId!, 'prod');
+    { const store = managedResources(harness.pool, harness.boss, admin); await store.confirmChange(retried.rolloutChangeId!, await approvalOf(store, retried.rolloutChangeId!, 'prod')); }
 
     await vi.waitFor(async () => {
       const finished = await f.service.reconcileMutation(f.dbId, started.mutation.id);
@@ -474,7 +475,8 @@ test('ordinary confirmChange rejects held cutover plans on both Standard and Pro
 
       for (const actor of [operator, admin]) {
         await expect(
-          managedResources(harness.pool, harness.boss, actor).confirmChange(heldChangeId, 'prod'),
+          managedResources(harness.pool, harness.boss, actor).confirmChange(heldChangeId,
+            await approvalOf(managedResources(harness.pool, harness.boss, actor), heldChangeId, 'prod')),
         ).rejects.toThrow('held for a prepared database password cutover');
       }
       expect(applySpy).not.toHaveBeenCalled();
@@ -945,7 +947,7 @@ test('H2 integrated E2E: structural recovery_required -> abandon_for_replan -> r
     }, { timeout: 10_000, interval: 100 });
     expect(applySpy).toHaveBeenCalledTimes(1);
 
-    await managedResources(harness.pool, harness.boss, admin).confirmChange(retried.rolloutChangeId!, 'prod');
+    { const store = managedResources(harness.pool, harness.boss, admin); await store.confirmChange(retried.rolloutChangeId!, await approvalOf(store, retried.rolloutChangeId!, 'prod')); }
 
     await vi.waitFor(async () => {
       const m = await f.service.reconcileMutation(f.dbId, started.mutation.id);

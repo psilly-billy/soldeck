@@ -66,6 +66,15 @@ locals {
     if(secret.has_value || (secret.version != null && secret.version != "")) && length(setintersection(secret.bound_workloads, local.workload_names)) > 0
   }
 
+  # Every variable name each service gets: plain, kept from outside Soldeck, and bound Secrets.
+  service_env_names = {
+    for id, service in var.services : id => concat(
+      [for variable in service.env : variable.name],
+      [for variable in service.kept_env : variable.name],
+      [for secret in values(local.injectable_secrets) : secret.env_name if contains(secret.bound_workloads, service.name)],
+    )
+  }
+
   secret_workload_bindings = merge([
     for secret_id, secret in var.secrets : {
       for workload_key, workload in local.workloads : "${secret_id}/${workload_key}" => {
@@ -177,6 +186,14 @@ resource "google_cloud_run_v2_service" "services" {
           value = env.value
         }
       }
+      # Plain variables set in Soldeck. A service without any gets no block, so it plans as before.
+      dynamic "env" {
+        for_each = each.value.env
+        content {
+          name  = env.value.name
+          value = env.value.value
+        }
+      }
       image = var.service_image
       ports {
         container_port = each.value.port
@@ -203,6 +220,23 @@ resource "google_cloud_run_v2_service" "services" {
           }
         }
       }
+      # Variables set outside Soldeck, passed back as they are so that no apply removes them.
+      dynamic "env" {
+        for_each = each.value.kept_env
+        content {
+          name  = env.value.name
+          value = env.value.value
+          dynamic "value_source" {
+            for_each = env.value.secret == null ? [] : [env.value]
+            content {
+              secret_key_ref {
+                secret  = value_source.value.secret
+                version = value_source.value.version
+              }
+            }
+          }
+        }
+      }
     }
 
     dynamic "vpc_access" {
@@ -219,6 +253,11 @@ resource "google_cloud_run_v2_service" "services" {
 
   lifecycle {
     ignore_changes = [template[0].containers[0].image, traffic]
+
+    precondition {
+      condition     = length(local.service_env_names[each.key]) == length(toset(local.service_env_names[each.key]))
+      error_message = "A plain environment variable of service ${each.value.name} has the same name as a bound Secret or a variable set outside Soldeck. Rename the variable or unbind the Secret."
+    }
   }
 
   depends_on = [google_secret_manager_secret_iam_member.runtime]

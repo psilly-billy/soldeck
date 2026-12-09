@@ -126,7 +126,7 @@ export interface AdminMutationRecord {
   secretVersion?: string;
   secretRollout: SecretRollout;
   rolloutChangeId?: string;
-  rolloutChangeStatus?: 'draft' | 'planning' | 'awaiting_confirmation' | 'applying' | 'succeeded' | 'failed' | 'recovery_required';
+  rolloutChangeStatus?: 'draft' | 'planning' | 'awaiting_confirmation' | 'applying' | 'succeeded' | 'failed' | 'recovery_required' | 'discarded';
   rolloutAppliedAt?: string;
   cleanupState?: 'not_required' | 'pending' | 'complete' | 'failed';
   recoveryCode?: string;

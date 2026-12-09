@@ -90,7 +90,7 @@ describe('Project environments', () => {
     expect(first).toMatchObject({ name: 'preview', cloudTargetId: target.id, protectionTier: 'standard' });
     const { rows: [grouping] } = await harness.pool.query('SELECT name FROM applications WHERE id = $1', [first.applicationId]);
     expect(grouping.name).toBe('create-project');
-    expect(await audit(first.id)).toEqual([{ action: 'environment_created', details: { name: 'preview', protectionTier: 'standard' } }]);
+    expect(await audit(first.id)).toEqual([{ action: 'environment_created', details: { name: 'preview', protectionTier: 'standard', reviewChanges: false } }]);
 
     // A name already used in another grouping of the same project is rejected too.
     const other = await (await get()).createApplication({ name: 'create-other' });

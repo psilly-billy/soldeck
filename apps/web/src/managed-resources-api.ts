@@ -1,7 +1,7 @@
 import type { ActorContext } from '../../../packages/core/src/actor';
 import {
   ConfirmationRequiredError, EnvironmentLockedError, InvalidConfirmationError,
-  InvalidManagedResource, ManagedResourceNotFound, StructuralRecoveryConflictError,
+  InvalidManagedResource, ManagedResourceNotFound, StalePreviewError, StructuralRecoveryConflictError, parseChangeApproval,
 } from '../../../packages/core/src/managed-resources';
 import { managedResources } from '../../../packages/db/src/managed-resources';
 import { respond } from './api-route';
@@ -26,7 +26,8 @@ const answer = (run: () => Promise<unknown>, status = 200) => respond(run, {
       return jsonNoStore({ error: error.message }, { status: 400 });
     }
     if (error instanceof ManagedResourceNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
-    if (error instanceof EnvironmentLockedError || error instanceof StructuralRecoveryConflictError) {
+    if (error instanceof EnvironmentLockedError || error instanceof StructuralRecoveryConflictError ||
+        error instanceof StalePreviewError) {
       return jsonNoStore({ error: error.message }, { status: 409 });
     }
     return null;
@@ -78,9 +79,21 @@ export function viewStructuralChange(
   });
 }
 
+/**
+ * `POST /api/changes/{id}/confirm` with `{ step, previewToken, confirmationText? }`: approves the step
+ * the page showed (`records_bucket` or `change`), named by the token that came with it.
+ */
 export function confirmStructuralChange(changeId: string, request: Request, get: GetResources = getManagedResources) {
   return write(request, async (actor, input, confirmed) => (await get(actor)).confirmChange(changeId,
-    (input as { confirmationText?: unknown } | null)?.confirmationText, confirmed));
+    parseChangeApproval(input), confirmed));
+}
+
+/**
+ * `POST /api/changes/{id}/discard` with `{ step, previewToken }`: discards a change that waits for
+ * approval. Nothing reaches Google Cloud and the Environment is free again.
+ */
+export function discardStructuralChange(changeId: string, request: Request, get: GetResources = getManagedResources) {
+  return write(request, async (actor, input) => (await get(actor)).discardChange(changeId, parseChangeApproval(input)));
 }
 
 type GetRecoveryService = (actor: ActorContext) => Promise<Pick<Awaited<ReturnType<GetResources>>, 'reconcileChange'>>;

@@ -23,6 +23,7 @@ import {
 } from '../packages/db/src/install-identity';
 import { ensureStructuralQueue, managedResources, runStructuralWorker, STRUCTURAL_CHANGE_QUEUE } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
+import { approvalOf } from './change-approval';
 
 type Harness = Awaited<ReturnType<typeof createHarness>>;
 const org = DEFAULT_ORGANIZATION_ID;
@@ -324,9 +325,9 @@ describe('refusals for environments in conflict', () => {
     await harness.pool.query(`UPDATE structural_changes SET status = 'awaiting_confirmation', plan_ref = 'p',
       confirmation_token = gen_random_uuid() WHERE id = $1`, [change.id]);
     await conflictBy(harness, 'a', environment.id);
-    await expect(managed.confirmChange(change.id, 'dev')).rejects.toMatchObject(asked);
+    await expect(managed.confirmChange(change.id, await approvalOf(managed, change.id, 'dev'))).rejects.toMatchObject(asked);
     expect(await recorded('structural_changes', change.id)).toEqual([]);
-    await managed.confirmChange(change.id, 'dev', COPIED);
+    await managed.confirmChange(change.id, await approvalOf(managed, change.id, 'dev'), COPIED);
     expect(await recorded('structural_changes', change.id)).toEqual(['copied_database']);
   });
 

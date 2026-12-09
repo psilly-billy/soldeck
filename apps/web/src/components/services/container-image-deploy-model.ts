@@ -158,7 +158,7 @@ export type ProvisionState = 'pending' | 'awaiting_approval' | 'applied' | 'fail
 export function provisionState(status: string): ProvisionState {
   if (status === 'succeeded') return 'applied';
   if (status === 'awaiting_confirmation') return 'awaiting_approval';
-  if (status === 'failed' || status === 'recovery_required') return 'failed';
+  if (status === 'failed' || status === 'recovery_required' || status === 'discarded') return 'failed';
   return 'pending';
 }
 

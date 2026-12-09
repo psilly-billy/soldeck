@@ -116,6 +116,7 @@ const NOT_AN_ID: Record<string, string> = {
   origin: AN_ORIGIN, ownership: AN_ORIGIN, ownershipInput: AN_ORIGIN, sourceOwnershipInput: AN_ORIGIN, _ownershipInput: AN_ORIGIN,
   confirmOverrides: 'The codes of the warnings the user accepted.',
   confirmationText: CONFIRMATION, confirmation: CONFIRMATION, confirmationName: CONFIRMATION, expectedPlanDigest: CONFIRMATION,
+  approval: 'The step and the preview token the page was shown, compared with the change the call names.',
   resolveBranch: A_CALLBACK, probe: A_CALLBACK, verifyGitHubSource: A_CALLBACK, prepareSpec: A_CALLBACK, onQueued: A_CALLBACK,
   accepts: A_CALLBACK, databaseBackupFor: A_CALLBACK,
   within: 'The transaction of a caller that has found and checked its rows already.',

@@ -81,6 +81,12 @@ export function PreviewSummary({ preview, action }: { preview: OwnershipPreview;
         </p>
       </div>
 
+      {preview.setupOnConfirm && (
+        <InlineAlert tone="warning" title="Setup when you confirm">
+          <p className="text-xs" data-testid="adoption-setup-on-confirm">{preview.setupOnConfirm}</p>
+        </InlineAlert>
+      )}
+
       {blockers.length > 0 && (
         <InlineAlert tone="danger" title="Adoption blocked">
           <ul className="mt-1 grid gap-1.5 text-xs">

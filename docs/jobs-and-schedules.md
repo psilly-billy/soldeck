@@ -6,7 +6,7 @@ This guide explains how you create, configure, run, inspect, schedule, edit and 
 
 - A managed job is a Cloud Run job that Soldeck created; an external job was found in the project and is labelled Existing in GCP.
 - You can run a job on demand with one-off overrides, or run a managed job on a UTC cron schedule.
-- Unlike managed services, managed jobs support plain environment variables alongside bound secrets, databases and buckets.
+- Managed jobs, like managed services, support plain environment variables alongside bound secrets, databases and buckets.
 - You can inspect execution history and logs, cancel running executions, and pause or resume Cloud Scheduler triggers.
 
 ## Creating a Job

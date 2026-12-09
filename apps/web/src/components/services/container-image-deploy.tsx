@@ -35,6 +35,8 @@ import {
   DEFAULT_EXPOSURE, PUBLIC_ACCESS_STATEMENT, exposureSpec, keptExposureSentence, publicExposureGate, type ServiceExposure,
 } from './service-exposure';
 import { rolloutReasonLabel } from './deployment-outcome';
+import type { KeyValueRow } from '@/components/workspace/job-bucket-fields';
+import { serviceEnvFromRows, serviceEnvProblem, ServiceEnvFields } from '@/components/workspace/service-env-fields';
 
 type Step = 'create' | 'provision' | 'stage' | 'rollout' | 'done';
 
@@ -59,13 +61,15 @@ function wait(ms: number) {
 }
 
 export function ContainerImageDeploy({
-  environmentId, cloudTargetId, protectedName, pollIntervalMs = 3000, target = null, promote: controlledPromote,
+  environmentId, cloudTargetId, protectedName, reviewChanges = false, pollIntervalMs = 3000, target = null, promote: controlledPromote,
   onPromoteChange, servicePicker,
 }: {
   environmentId: string;
   cloudTargetId: string;
   /** Name of the Environment when it is Protected. The deploy then needs it typed. */
   protectedName?: string;
+  /** The environment reviews changes to resources: creating a new service waits for approval in the workspace. */
+  reviewChanges?: boolean;
   pollIntervalMs?: number;
   /** The existing Soldeck-managed service to deploy to, or `null` to create one. Its exposure is kept. */
   target?: { id: string; name: string; exposure?: ServiceExposure | null } | null;
@@ -80,6 +84,7 @@ export function ContainerImageDeploy({
   const [customName, setCustomName] = useState<string>();
   const [sizing, setSizing] = useState<ServiceSizing>(DEFAULT_SERVICE_SIZING);
   const [exposure, setExposure] = useState<ServiceExposure>(DEFAULT_EXPOSURE);
+  const [envRows, setEnvRows] = useState<KeyValueRow[]>([]);
   const [publicConfirmed, setPublicConfirmed] = useState(false);
   const [confirmationText, setConfirmationText] = useState('');
   const [localPromote, setLocalPromote] = useState(true);
@@ -226,6 +231,13 @@ export function ContainerImageDeploy({
       setFormError(`Confirm "${PUBLIC_ACCESS_STATEMENT}" to create a Public service, or choose who can reach it again.`);
       return;
     }
+    // A new service's variables follow the same rules as Edit configuration.
+    const envProblem = target ? null : serviceEnvProblem(envRows);
+    if (envProblem) {
+      setFormError(envProblem);
+      return;
+    }
+    const env = serviceEnvFromRows(envRows);
     pending.current = true;
     setFormError('');
     submitted.current = { image: trimmedImage, name, confirmationText: typedConfirmation, promote, existing: Boolean(target) };
@@ -236,7 +248,8 @@ export function ContainerImageDeploy({
     setRun({ step: 'create' });
     let created: { resource: { id: string }; change: { id: string; status?: string } };
     try {
-      created = await sendWithOverrides(imageDeployUrls.createService(environmentId), buildServiceRequest(name, sizing, exposure, publicConfirmed));
+      created = await sendWithOverrides(imageDeployUrls.createService(environmentId),
+        { ...buildServiceRequest(name, sizing, exposure, publicConfirmed), ...(env.length ? { env } : {}) });
     } catch (error) {
       // Nothing was created: back to the form.
       pending.current = false;
@@ -344,6 +357,8 @@ export function ContainerImageDeploy({
                   </Field>
                 </div>
               </details>
+
+              <ServiceEnvFields rows={envRows} onChange={setEnvRows} disabled={false} />
             </>
           )}
         </Panel>
@@ -382,7 +397,7 @@ export function ContainerImageDeploy({
           {!target && (
             <InlineAlert tone="info" title="Google Cloud charges may apply">
               Deploy creates a Cloud Run service in this environment and runs the image on it.
-              {protectedName && ' Creating the service also needs your approval in the workspace.'}
+              {(protectedName || reviewChanges) && ' Creating the service also needs your approval in the workspace.'}
             </InlineAlert>
           )}
           {formError && <InlineAlert title="Check the form">{formError}</InlineAlert>}

@@ -32,7 +32,7 @@ Soldeck sends the plaintext straight to Secret Manager and never writes it to it
 What happens next depends on who created the secret:
 
 - **Managed Secret**: Soldeck writes the new version to Secret Manager and prepares a change in the environment to record that version number on bound workloads.
-  - If the environment is Protected, Soldeck asks you to confirm first, because the new value is written right away.
+  - The new value is written right away, before the change that follows it is reviewed: Secret Manager has no draft versions. So when the environment is Protected, or reviews changes to resources, Soldeck asks you to confirm first and says so. A service or job that reads the latest version gets the new value at its next start.
   - While the environment is locked by another change, setting or rotating a managed secret waits until that change finishes.
   - Until the change is applied, the secret page shows **Pending apply** when bound workloads are still using an older version (or none yet).
 - **External Secret**: Soldeck runs an operation to add a new version in Secret Manager. Earlier versions stay in place, and Soldeck does not change any workload configuration.
@@ -53,7 +53,7 @@ Soldeck derives the environment variable name from the secret name by replacing 
 | Starts with `CLOUD_RUN_` | `cloud-run-token` | `SOLDECK_SECRET_CLOUD_RUN_TOKEN` |
 | Starts with `SOLDECK_SECRET_` | `soldeck-secret-key` | `SOLDECK_SECRET_SOLDECK_SECRET_KEY` |
 
-For a managed job, a plain environment variable cannot use the same name as a bound secret's injected variable. Remove the plain variable or unbind the secret (see [Jobs and schedules](jobs-and-schedules.md)).
+A plain environment variable of a managed service or job cannot use the same name as a bound secret's injected variable. Soldeck refuses it whichever you save second: a variable named like a secret already bound to the workload, or binding a secret to a service or job that already has a plain variable of that name. Rename the variable or unbind the secret (see [Services](services.md) and [Jobs and schedules](jobs-and-schedules.md)). A secret that was already bound keeps its binding when you save it again, for example to set a new value.
 
 ## What the Secret page shows
 

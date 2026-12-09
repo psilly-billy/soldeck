@@ -20,6 +20,7 @@ import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { managedExtras } from '../packages/db/src/managed-extras';
 import { managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
+import { approvalBody } from './change-approval';
 
 const organizationId = DEFAULT_ORGANIZATION_ID;
 
@@ -306,7 +307,7 @@ describe('Editing Managed Jobs and Buckets in place', () => {
     const busy = await post('job', env.id, { ...jobInput, maxRetries: 2 });
     expect(busy.status).toBe(409);
     expect(busy.body.error).toContain('active structural change');
-    expect((await confirmStructuralChange(created.body.change!.id, request({ confirmationText: env.name }),
+    expect((await confirmStructuralChange(created.body.change!.id, request(await approvalBody(harness.pool, created.body.change!.id, env.name)),
       structural)).status).toBe(202);
     await waitForChange(created.body.change!.id, 'succeeded');
     // In a Protected Environment the edit waits for the typed approval, like any structural change.

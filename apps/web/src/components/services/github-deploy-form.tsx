@@ -20,6 +20,8 @@ import { ExposureChoice } from './exposure-choice';
 import { DEFAULT_EXPOSURE, PUBLIC_ACCESS_STATEMENT, publicExposureGate, type ServiceExposure } from './service-exposure';
 import { GitHubSourcePicker, githubSetupMessage, type GitHubSelection } from './github-source-picker';
 import { initialPushDetection, PushDetectionPicker } from './push-detection-picker';
+import type { KeyValueRow } from '@/components/workspace/job-bucket-fields';
+import { serviceEnvFromRows, serviceEnvProblem, ServiceEnvFields } from '@/components/workspace/service-env-fields';
 
 const emptySelection: GitHubSelection = { installationId: '', repositoryId: '', repository: '', branch: '' };
 const serviceNamePattern = '[a-z]([a-z0-9\\-]{0,46}[a-z0-9])?';
@@ -29,11 +31,13 @@ function defaultServiceName(repository: string) {
   return (/^[a-z]/.test(name) ? name : `service-${name}`).slice(0, 48).replace(/-+$/, '');
 }
 
-export function GitHubDeployForm({ environmentId, cloudTargetId, protectedName, canInstall, githubSetup, servicePicker }: {
+export function GitHubDeployForm({ environmentId, cloudTargetId, protectedName, reviewChanges = false, canInstall, githubSetup, servicePicker }: {
   environmentId: string;
   /** Project of the environment. With `environmentId` it is the workspace to return to after the request. */
   cloudTargetId: string;
   protectedName?: string;
+  /** The environment reviews changes to resources: creating the service waits for approval in the workspace. */
+  reviewChanges?: boolean;
   canInstall: boolean;
   githubSetup?: string;
   /** Step 3's "Deploy to" choice, rendered by the Deploy flow. */
@@ -47,6 +51,7 @@ export function GitHubDeployForm({ environmentId, cloudTargetId, protectedName, 
   const [buildStrategy, setBuildStrategy] = useState<DeploymentSourceConfig['buildStrategy'] | 'auto'>('auto');
   const [automaticDeploy, setAutomaticDeploy] = useState(false);
   const [exposure, setExposure] = useState<ServiceExposure>(DEFAULT_EXPOSURE);
+  const [envRows, setEnvRows] = useState<KeyValueRow[]>([]);
   const [publicConfirmed, setPublicConfirmed] = useState(false);
   const [pushDetection, setPushDetection] = useState<NonNullable<DeploymentSourceConfig['pushDetection']>>(() => initialPushDetection());
   const [confirmationText, setConfirmationText] = useState('');
@@ -70,7 +75,14 @@ export function GitHubDeployForm({ environmentId, cloudTargetId, protectedName, 
     if (pending.current || !selection.installationId || !selection.repositoryId || !selection.branch) return;
     if (protectedName && confirmationText !== protectedName) return;
     if (publicUnconfirmed) return;
-    const payload = { ...selection, name, buildStrategy, automaticDeploy, exposure,
+    // The same rules as Edit configuration; the server checks them again.
+    const envProblem = serviceEnvProblem(envRows);
+    if (envProblem) {
+      setFailure(envProblem);
+      return;
+    }
+    const env = serviceEnvFromRows(envRows);
+    const payload = { ...selection, name, buildStrategy, automaticDeploy, exposure, ...(env.length ? { env } : {}),
       ...(exposure === 'public' ? { confirmPublicAccess: true } : {}),
       ...(automaticDeploy ? { pushDetection } : {}), ...(protectedName ? { confirmationText } : {}) };
     const key = JSON.stringify(payload);
@@ -91,19 +103,24 @@ export function GitHubDeployForm({ environmentId, cloudTargetId, protectedName, 
     }
   }
 
+  // Creating the service waits for approval in a Protected environment and in one that reviews changes to resources.
+  const waitsForApproval = Boolean(protectedName) || reviewChanges;
+
   if (resourceId) return (
     <Panel className="grid gap-4 p-5">
       <InlineAlert tone="success" title="Deployment requested">
         {protectedName
           ? "Open the workspace and approve the setup from its Activity tab when it is ready. The first deployment queues after the service is set up and starts without traffic. Promote it from the service's Deployments tab."
-          : 'Soldeck is setting up the Cloud Run service. The first deployment queues once it is ready.'}
+          : reviewChanges
+            ? 'Open the workspace and approve the setup from its Activity tab when it is ready. The first deployment queues after the service is set up.'
+            : 'Soldeck is setting up the Cloud Run service. The first deployment queues once it is ready.'}
       </InlineAlert>
       <div className="flex flex-wrap gap-2">
-        <Link className={buttonVariants({ variant: protectedName ? 'outline' : 'default' })} href={resourceDetailHref({ kind: 'service', origin: 'managed', id: resourceId })}>
+        <Link className={buttonVariants({ variant: waitsForApproval ? 'outline' : 'default' })} href={resourceDetailHref({ kind: 'service', origin: 'managed', id: resourceId })}>
           View Service <ArrowUpRight aria-hidden="true" />
         </Link>
-        <Link className={buttonVariants({ variant: protectedName ? 'default' : 'outline' })} href={workspaceHref(cloudTargetId, environmentId, protectedName ? { tab: 'resources', kind: 'service' } : { tab: 'deployments' })}>
-          {protectedName ? 'Review change in workspace' : 'Track deployment'}
+        <Link className={buttonVariants({ variant: waitsForApproval ? 'default' : 'outline' })} href={workspaceHref(cloudTargetId, environmentId, waitsForApproval ? { tab: 'resources', kind: 'service' } : { tab: 'deployments' })}>
+          {waitsForApproval ? 'Review change in workspace' : 'Track deployment'}
         </Link>
       </div>
     </Panel>
@@ -157,6 +174,7 @@ export function GitHubDeployForm({ environmentId, cloudTargetId, protectedName, 
                 <summary className="cursor-pointer font-medium">Advanced deployment settings</summary>
                 <div className="mt-3"><PushDetectionPicker value={pushDetection} onChange={setPushDetection} /></div>
               </details>}
+              <ServiceEnvFields rows={envRows} onChange={setEnvRows} disabled={submitting} />
             </fieldset>
           </Panel>
         </DeployStep>
@@ -182,7 +200,7 @@ export function GitHubDeployForm({ environmentId, cloudTargetId, protectedName, 
             </fieldset>}
             <InlineAlert tone="info" title="Google Cloud charges may apply">
               Deploy creates a Cloud Run service that listens on port 8080, builds the repository with Cloud Build and stores the image in this project.
-              {protectedName && ' Creating the service also needs your approval in the workspace.'}
+              {waitsForApproval && ' Creating the service also needs your approval in the workspace.'}
             </InlineAlert>
             {failure && <InlineAlert>{failure}</InlineAlert>}
             <div className="flex items-center gap-3">

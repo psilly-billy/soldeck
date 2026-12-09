@@ -329,7 +329,9 @@ export function BlueprintLaunchSheet({
                     <p className="text-[11px] text-muted-foreground">
                       {protectedEnvironment
                         ? 'Protected Environment: Soldeck shows a preview of changes and waits for your typed confirmation in Activity before creating resources.'
-                        : 'Standard Environment: changes apply automatically once the preview is ready.'}
+                        : selectedEnv.reviewChanges
+                          ? 'Standard Environment that reviews changes to resources: Soldeck shows a preview of changes and waits for you to apply it in the workspace before creating resources.'
+                          : 'Standard Environment: changes apply automatically once the preview is ready.'}
                     </p>
                   )}
                 </>

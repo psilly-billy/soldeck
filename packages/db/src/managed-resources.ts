@@ -25,19 +25,20 @@ import { AuthorizationError, type ActorContext } from '../../core/src/actor';
 import { DeploymentConflict, InvalidDeploymentConfig, isGitHubId, parseCommitSha, parseDeploymentSource, type DeploymentSourceConfig } from '../../core/src/deployments';
 import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
-import { isUuid, type Environment } from '../../core/src/applications';
+import { changesWaitForReview, isUuid, type Environment } from '../../core/src/applications';
 import { databaseNameMatchesSql } from './database-targets';
 import { ADMIN_RECOVERY_CODES } from '../../core/src/database-admin';
-import type { DatabaseSpec } from '../../core/src/managed-extras';
+import { secretEnvClash, secretEnvVarName, type DatabaseSpec } from '../../core/src/managed-extras';
 import {
   DatabaseDeleteRequestError, parseStoredDeletionChoice, type CloudSqlInstanceDeletion,
   type DatabaseDeletionBackup, type DatabaseDeletionChoice,
 } from '../../core/src/database-deletion';
 import { gcpConsoleUrl } from '../../core/src/external-resources';
 import {
-  ConfirmationRequiredError, EnvironmentLockedError, InvalidConfirmationError, InvalidManagedResource,
+  ConfirmationRequiredError, EnvironmentLockedError, InvalidConfirmationError, InvalidManagedResource, StalePreviewError,
+  PreviewOutdatedError, PREVIEWED_AGAIN_NOTE, type ChangeApproval,
   StructuralApplyOutcomeUnknownError, StructuralApplyReconciliationError, StructuralRecoveryConflictError,
-  ManagedResourceNotFound, parseServiceSpec, authorizePublicAccess, exposureServiceFields, serviceExposure,
+  ManagedResourceNotFound, parseServiceSpec, authorizePublicAccess, exposureServiceFields, serviceExposure, withoutPlainEnv, withEnvNamesOnly, OUTSIDE_CHANGES_REVIEW_NOTE,
   DEFAULT_SERVICE_EXPOSURE, type ServiceExposure,
   type ManagedResource, type OpenTofuEnvironment, type OpenTofuExecutionPort, type OpenTofuPlan,
   type ManagedResourceType, type PlannedResource, type StructuralChange, type StructuralRecoveryAccepted,
@@ -46,6 +47,15 @@ import {
 
 export const STRUCTURAL_CHANGE_QUEUE = 'structural-change';
 
+/**
+ * Added to the preview of a waiting change that also sets up the Service's first deploy from GitHub.
+ * That set-up runs only when the change is applied, so approving the preview approves it.
+ */
+export const FIRST_GITHUB_DEPLOY_SETUP_NOTE = 'When you apply this change, Soldeck also gets the project ready to build images from GitHub, as you: ' +
+  'it turns on any of artifactregistry, cloudbuild, cloudresourcemanager, iam, run and storage (each .googleapis.com) that are off, ' +
+  'creates its Artifact Registry repository in this region if it is missing, lets the Cloud Build account push images to it, ' +
+  'and creates the private bucket for GitHub source archives if it is missing.';
+
 type StructuralJob = { organizationId: string; changeId: string } & (
   | { phase: 'plan' | 'apply' }
   | { phase: 'reconcile'; recovery: StructuralRecoveryCommand }
@@ -53,6 +63,8 @@ type StructuralJob = { organizationId: string; changeId: string } & (
 
 interface ChangeRow extends StructuralChange {
   planRef: string | null;
+  /** Someone approved the project setup this change needs before its preview (the records bucket). */
+  setupApproved?: boolean;
   confirmationToken: string | null;
   heldForAdminMutationId?: string | null;
   recoveryPlanRef?: string | null;
@@ -75,6 +87,8 @@ const changeColumns = `id, organization_id AS "organizationId", environment_id A
   confirmed_at::text AS "confirmedAt", error_message AS "errorMessage",
   recovery_reason AS "recoveryReason",
   held_for_admin_mutation_id IS NOT NULL AS "heldForDatabaseCutover",
+  (status = 'awaiting_confirmation' AND plan_ref IS NULL AND held_for_admin_mutation_id IS NULL) AS "awaitingSetup",
+  CASE WHEN status = 'awaiting_confirmation' THEN confirmation_token::text END AS "previewToken",
   created_at::text AS "createdAt", completed_at::text AS "completedAt"`;
 const activeStatuses = "('planning', 'awaiting_confirmation', 'applying', 'recovery_required')";
 
@@ -121,7 +135,7 @@ async function findEnvironment(db: Pool | PoolClient, scope: FinderScope, id: st
   await refuseHidden(db, scope, id, missing);
   const { rows: [environment] } = await db.query<TargetEnvironment>(`SELECT e.id, e.name,
     e.organization_id AS "organizationId", e.application_id AS "applicationId",
-    e.cloud_target_id AS "cloudTargetId", e.protection_tier AS "protectionTier",
+    e.cloud_target_id AS "cloudTargetId", e.protection_tier AS "protectionTier", e.review_changes AS "reviewChanges",
     ct.project_id AS "projectId", ct.default_region AS region, ct.disconnected_at IS NOT NULL AS disconnected
     FROM environments e JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
     WHERE e.organization_id = $1 AND e.id = $2 ${lock}`, [organizationId, id]);
@@ -204,6 +218,8 @@ async function assertUnlocked(
 }
 
 type AuditAction = 'structural_plan_requested' | 'structural_change_confirmed' | 'structural_change_applied' |
+  'structural_setup_required' | 'structural_setup_approved' | 'structural_outside_changes_held' |
+  'structural_change_discarded' | 'structural_preview_outdated' |
   'structural_change_failed' | 'structural_change_recovery_requested' | 'structural_change_reconciled' | 'blueprint_launch';
 
 async function appendAudit(client: PoolClient, environment: TargetEnvironment, change: StructuralChange,
@@ -234,7 +250,7 @@ const terminalFailedStates = new Set(['failed', 'cancelled', 'expired']);
 
 async function reconcileStuckChanges(pool: Pool, organizationId: string, environmentId: string) {
   const { rows: active } = await pool.query<StructuralChange & { stale: boolean }>(
-    `SELECT ${changeColumns}, greatest(created_at, confirmed_at) < clock_timestamp() - interval '5 minutes' AS stale FROM structural_changes
+    `SELECT ${changeColumns}, greatest(created_at, confirmed_at, setup_approved_at) < clock_timestamp() - interval '5 minutes' AS stale FROM structural_changes
      WHERE organization_id = $1 AND environment_id = $2 AND status IN ('planning', 'applying')`,
     [organizationId, environmentId],
   );
@@ -348,6 +364,37 @@ function parseRecoveryRequest(input: unknown): StructuralRecoveryRequest {
   return { action, confirmationText, evidenceRef, explanation, backendLockConfirmedFree, acceptsReplanResponsibility };
 }
 
+function notWaiting(change: StructuralChange) {
+  return new StalePreviewError(change.status === 'discarded'
+    ? 'This change was discarded. Nothing was applied.'
+    : 'This change is no longer waiting for approval. Refresh the page to see where it is.');
+}
+
+/**
+ * Locks a waiting change for an approval or a discard, and checks that the request answers the step
+ * the change is at now, with the token that came with that step.
+ */
+async function lockWaitingChange(client: PoolClient, organizationId: string, changeId: string, approval: ChangeApproval) {
+  const { rows: [waiting] } = await client.query<StructuralChange & { token: string | null; heldForAdminMutationId: string | null }>(
+    `SELECT ${changeColumns}, confirmation_token::text AS token, held_for_admin_mutation_id AS "heldForAdminMutationId"
+     FROM structural_changes WHERE organization_id = $1 AND id = $2 FOR UPDATE`, [organizationId, changeId]);
+  if (!waiting || waiting.status !== 'awaiting_confirmation' || !waiting.token) throw notWaiting(waiting ?? { status: 'failed' } as StructuralChange);
+  if (waiting.heldForAdminMutationId) {
+    throw new InvalidConfirmationError(
+      'This structural change is held for a prepared database password cutover and must be released via database cutover approval.',
+    );
+  }
+  const step = waiting.awaitingSetup ? 'records_bucket' : 'change';
+  if (approval?.step !== step || approval.previewToken !== waiting.token.toLowerCase()) {
+    throw new StalePreviewError(step === 'records_bucket'
+      ? 'This change is waiting for its records bucket step, not the one this page showed. Refresh the page and review it again.'
+      : approval.step === 'records_bucket'
+        ? 'The records bucket step was already approved. The change now has its own preview: refresh the page and review it.'
+        : 'The preview changed since this page showed it. Refresh the page and review the new preview.');
+  }
+  return waiting;
+}
+
 function recoveryAuditDetails({ request }: StructuralRecoveryCommand) {
   return request.action === 'abandon_for_replan'
     ? { recoveryAction: request.action, evidenceRef: request.evidenceRef, explanation: request.explanation }
@@ -401,7 +448,8 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
     await enqueue(client, boss, change, 'plan');
     await appendAudit(client, environment, change, actorName, 'structural_plan_requested', 'queued',
       action === 'destroy' ? { action, ...auditDetails } : {
-        spec: resource.spec,
+        // Names of plain variables only: their values are configuration, not activity.
+        spec: withEnvNamesOnly(resource.spec as Record<string, unknown>),
         ...auditDetails,
         ...(heldForAdminMutationId ? { heldForAdminMutationId } : {}),
         ...(preApprovedBy ? { preApprovedBy } : {}),
@@ -518,8 +566,10 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         if (resourceType === 'secret') {
           referencedSecrets.add(name);
         } else {
-          const specObj = spec as Record<string, unknown>;
-          for (const key of ['secrets', 'secretEnv', 'env'] as const) {
+          // Plain environment variables (`env`) hold names and values, never a Secret's id: a variable
+          // named like a Secret must not take that Secret's lock or wait for its cleanup.
+          const specObj = withoutPlainEnv(spec as Record<string, unknown>);
+          for (const key of ['secrets', 'secretEnv'] as const) {
             const list = specObj[key];
             if (!Array.isArray(list)) continue;
             for (const item of list) {
@@ -544,7 +594,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
                AND (recovery_evidence->'destinationCandidateCleanup'->>'eligible') = 'true'`,
             [environment.projectId],
           );
-          const serializedSpec = JSON.stringify(spec);
+          const serializedSpec = JSON.stringify(specObj);
           for (const row of activeCleanups) {
             if (serializedSpec.includes(`"${row.destination_secret_id}"`)) {
               referencedSecrets.add(row.destination_secret_id);
@@ -772,7 +822,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         strategy: DeploymentSourceConfig['buildStrategy'] | 'auto') => Promise<{ commitSha: string; buildStrategy: DeploymentSourceConfig['buildStrategy'] }>) {
       const { body: input, confirmed } = splitConfirmOverrides(raw);
       const body = input as Record<string, unknown> | null;
-      const { requestId, name, repository, branch, installationId, repositoryId, buildStrategy, automaticDeploy, pushDetection, confirmationText } = body ?? {};
+      const { requestId, name, repository, branch, installationId, repositoryId, buildStrategy, automaticDeploy, pushDetection, confirmationText, env } = body ?? {};
       if (typeof requestId !== 'string' || !isUuid(requestId) || !isGitHubId(installationId) || !isGitHubId(repositoryId) ||
           typeof automaticDeploy !== 'boolean') {
         throw new InvalidDeploymentConfig('Choose a connected GitHub repository and specify automatic deployment. A valid request ID is required.');
@@ -789,8 +839,11 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       if (exposure !== 'internal' && exposure !== 'authenticated' && exposure !== 'public') {
         throw new InvalidDeploymentConfig('Choose who can reach the service: internal, authenticated or public.');
       }
+      // Plain environment variables, with the same rules as Edit configuration (`parseServiceSpec`).
       const spec = parseServiceSpec({ name, port: 8080, cpuPreset: '1', memoryPreset: '512Mi',
-        minInstances: 0, maxInstances: 3, ...exposureServiceFields(exposure as ServiceExposure) });
+        minInstances: 0, maxInstances: 3, ...exposureServiceFields(exposure as ServiceExposure), ...(env === undefined ? {} : { env }) });
+      // A repeated request must ask for the same variables. Only a digest is kept with the request.
+      const envDigest = spec.env?.length ? createHash('sha256').update(JSON.stringify(spec.env)).digest('hex') : null;
       authorizePublicAccess({ wasPublic: false, isPublic: spec.allowUnauthenticated === true,
         confirmPublicAccess: body?.confirmPublicAccess });
 
@@ -804,8 +857,9 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
 
       async function previousRequest(db: Pool | PoolClient) {
         const { rows: [previous] } = await db.query<{ resourceId: string; name: string; config: unknown; requestedStrategy: string;
-          ingress: string | null; allowUnauthenticated: boolean }>(`
+          ingress: string | null; allowUnauthenticated: boolean; envDigest: string | null }>(`
           SELECT resource_id AS "resourceId", github_deploy->>'name' AS name, github_deploy->'config' AS config,
+            github_deploy->>'envDigest' AS "envDigest",
             github_deploy->>'requestedStrategy' AS "requestedStrategy", github_deploy->>'ingress' AS ingress,
             COALESCE((github_deploy->>'allowUnauthenticated')::boolean, false) AS "allowUnauthenticated"
           FROM structural_changes WHERE organization_id = $1 AND environment_id = $2
@@ -817,7 +871,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
           ? { ...selection, pushDetection: 'poll' as const } : selection;
         if (previous.name !== spec.name || (previous.requestedStrategy ?? saved.buildStrategy) !== requestedStrategy ||
             (previous.ingress !== null && previous.ingress !== spec.ingress) ||
-            previous.allowUnauthenticated !== (spec.allowUnauthenticated === true) ||
+            previous.allowUnauthenticated !== (spec.allowUnauthenticated === true) || (previous.envDigest ?? null) !== envDigest ||
             !isDeepStrictEqual({ ...saved, buildStrategy: selection.buildStrategy }, replay)) {
           throw new DeploymentConflict('This request ID was already used for a different GitHub deployment.');
         }
@@ -866,6 +920,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
             AND er.region = $2 AND er.native_name = $3
           LIMIT 1`, [environment.projectId, environment.region, spec.name]);
         if (collision.rowCount) throw new DeploymentConflict('A Cloud Run Service with this name already exists in the target project and region.');
+        await assertNoBoundSecretEnvClash(client, organizationId, environment.id, spec);
 
         const { rows: [resource] } = await client.query<ManagedResource>(`INSERT INTO managed_resources
           (organization_id, environment_id, resource_type, name, compute_driver, spec, status)
@@ -877,7 +932,8 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
           accepted.length ? { acceptedOverrides: accepted } : undefined);
         await client.query(`UPDATE structural_changes SET github_deploy = $3 WHERE organization_id = $1 AND id = $2`,
           [organizationId, change.id, { requestId: id, name: spec.name, ingress: spec.ingress,
-            ...(spec.allowUnauthenticated === true ? { allowUnauthenticated: true } : {}), config, requestedStrategy, commitSha, actor: actorName, protectedName }]);
+            ...(spec.allowUnauthenticated === true ? { allowUnauthenticated: true } : {}), ...(envDigest ? { envDigest } : {}),
+            config, requestedStrategy, commitSha, actor: actorName, protectedName }]);
         return { resourceId: resource.id };
       }, requestQueue(environmentId));
     },
@@ -886,9 +942,10 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       const spec = parseServiceSpec(input);
       const confirmPublicAccess = (input as { confirmPublicAccess?: unknown }).confirmPublicAccess;
       const isPublic = spec.allowUnauthenticated === true;
-      return upsertResource(environmentId, 'service', spec.name, spec.computeDriver, (_environment, existing) => {
+      return upsertResource(environmentId, 'service', spec.name, spec.computeDriver, async (environment, existing) => {
         // Keeping an already-Public service Public (any later edit) needs no new confirmation.
         authorizePublicAccess({ wasPublic: serviceExposure(existing?.spec) === 'public', isPublic, confirmPublicAccess });
+        await assertNoBoundSecretEnvClash(pool, organizationId, environment.id, spec);
         return spec;
       }, undefined, { confirmOverrides });
     },
@@ -1023,13 +1080,18 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       }, requestQueue(pending.environmentId));
     },
 
-    async confirmChange(changeId: string, confirmationText: unknown, confirmOverrides: ReadonlySet<string> = new Set()) {
+    /**
+     * Approves the step of a waiting change that the page showed: `records_bucket` (create Soldeck's
+     * records bucket, then preview) or `change` (apply the preview). The request carries the token
+     * that came with that step; a repeated or stale request (a second tab, a page that still shows an
+     * earlier step) is refused and changes nothing.
+     */
+    async confirmChange(changeId: string, approval: ChangeApproval, confirmOverrides: ReadonlySet<string> = new Set()) {
       const pending = await findChange(pool, scope, changeId);
-      if (pending.status !== 'awaiting_confirmation') {
-        throw new InvalidConfirmationError('This structural change is no longer awaiting confirmation.');
-      }
+      if (pending.status !== 'awaiting_confirmation') throw notWaiting(pending);
       return transaction(pool, async client => {
         const environment = await findEnvironment(client, scope, pending.environmentId, 'FOR UPDATE OF e');
+        const waiting = await lockWaitingChange(client, organizationId, changeId, approval);
         // A change planned before this database was found to be a copy asks first; one requested
         // after the warning was accepted already carries it.
         const recorded = await changeConfirmedOverrides(client, organizationId, changeId);
@@ -1039,32 +1101,89 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
           await client.query(`UPDATE structural_changes SET confirmed_overrides = array_append(confirmed_overrides, 'copied_database')
             WHERE organization_id = $1 AND id = $2`, [organizationId, changeId]);
         }
-        const { rows: [heldCheck] } = await client.query<{ heldForAdminMutationId: string | null }>(
-          `SELECT held_for_admin_mutation_id AS "heldForAdminMutationId"
-           FROM structural_changes WHERE organization_id = $1 AND id = $2 FOR UPDATE`,
-          [organizationId, changeId],
-        );
-        if (heldCheck?.heldForAdminMutationId) {
-          throw new InvalidConfirmationError(
-            'This structural change is held for a prepared database password cutover and must be released via database cutover approval.',
-          );
-        }
-        if (confirmationText !== environment.name) {
+        // A Protected Environment asks for its name; a Standard one that reviews its changes asks for a click.
+        if (environment.protectionTier === 'protected' && approval.confirmationText !== environment.name) {
           throw new InvalidConfirmationError('Enter the exact Environment name to confirm this change.');
+        }
+        if (waiting.awaitingSetup) {
+          const { rows: [setup] } = await client.query<StructuralChange>(`UPDATE structural_changes
+            SET status = 'planning', setup_approved_at = clock_timestamp(), confirmation_token = NULL,
+                diff_summary = NULL, plan_output = NULL
+            WHERE organization_id = $1 AND id = $2
+            RETURNING ${changeColumns}`, [organizationId, changeId]);
+          // Approving the setup approves the records bucket only. The change is previewed next and waits again.
+          await enqueue(client, boss, setup, 'plan');
+          await appendAudit(client, environment, setup, actorName, 'structural_setup_approved', 'queued', {
+            planOutput: waiting.planOutput,
+          });
+          return setup;
         }
         const { rows: [change] } = await client.query<StructuralChange>(`UPDATE structural_changes
           SET status = 'applying', confirmed_at = clock_timestamp(), confirmation_token = NULL
           WHERE organization_id = $1 AND id = $2
-            AND status = 'awaiting_confirmation'
-            AND confirmation_token IS NOT NULL
-            AND held_for_admin_mutation_id IS NULL
           RETURNING ${changeColumns}`, [organizationId, changeId]);
-        if (!change) throw new InvalidConfirmationError('This structural change is no longer awaiting confirmation.');
         await enqueue(client, boss, change, 'apply');
         await appendAudit(client, environment, change, actorName, 'structural_change_confirmed', 'queued', {
           diffSummary: change.diffSummary, planOutput: change.planOutput,
         });
         return change;
+      }, requestQueue(pending.environmentId));
+    },
+
+    /**
+     * Discards a change that waits for approval: the preview is dropped, nothing reaches Google
+     * Cloud, and the Environment is free again. The resource goes back to what Soldeck last applied;
+     * a resource that was never applied (this change would have created it) is removed from Soldeck.
+     * The page sends the token of the step it shows, as for approving.
+     */
+    async discardChange(changeId: string, approval: ChangeApproval) {
+      const pending = await findChange(pool, scope, changeId);
+      if (pending.status !== 'awaiting_confirmation') throw notWaiting(pending);
+      return transaction(pool, async client => {
+        const environment = await findEnvironment(client, scope, pending.environmentId, 'FOR UPDATE OF e');
+        const waiting = await lockWaitingChange(client, organizationId, changeId, approval);
+        const keys = [organizationId, environment.id];
+        const { rows: changed } = await client.query<StoredResource & { applied: boolean }>(`SELECT ${resourceColumns},
+            applied_spec AS "appliedSpec", applied_spec IS NOT NULL AS applied
+          FROM managed_resources WHERE organization_id = $1 AND environment_id = $2
+            AND (id = $3 OR ${isBlueprintMember('$4')}) FOR UPDATE`, [...keys, waiting.resourceId, changeId]);
+        const { rows: [{ earlier }] } = await client.query<{ earlier: boolean }>(`SELECT EXISTS (SELECT 1 FROM structural_changes
+          WHERE organization_id = $1 AND environment_id = $2 AND resource_id = $3 AND id <> $4) AS earlier`,
+        [...keys, waiting.resourceId, changeId]);
+        const { rows: [{ failedBefore }] } = await client.query<{ failedBefore: boolean }>(`SELECT COALESCE((SELECT status = 'failed'
+          FROM structural_changes WHERE organization_id = $1 AND environment_id = $2 AND resource_id = $3 AND id <> $4
+          ORDER BY created_at DESC, id DESC LIMIT 1), false) AS "failedBefore"`, [...keys, waiting.resourceId, changeId]);
+        // Record the decision first: removing a never-applied resource below also removes its change row.
+        const { rows: [discarded] } = await client.query<StructuralChange>(`UPDATE structural_changes
+          SET status = 'discarded', confirmation_token = NULL, completed_at = clock_timestamp()
+          WHERE organization_id = $1 AND id = $2 RETURNING ${changeColumns}`, [organizationId, changeId]);
+        const removed: StoredResource[] = [];
+        for (const resource of changed) {
+          if (!resource.applied && (resource.id !== waiting.resourceId || !earlier)) {
+            // This change would have created it, and nothing else of it exists: Soldeck forgets it.
+            removed.push(resource);
+            continue;
+          }
+          // Back to what Soldeck last applied; a resource never applied keeps its spec and its earlier failure.
+          await client.query(`UPDATE managed_resources SET spec = COALESCE(applied_spec, spec),
+              status = CASE WHEN applied_spec IS NULL OR $4::boolean THEN 'failed' ELSE 'healthy' END,
+              deletion_choice = NULL, updated_at = clock_timestamp()
+            WHERE organization_id = $1 AND environment_id = $2 AND id = $3`, [...keys, resource.id, failedBefore]);
+        }
+        // A database password change waiting on this change's app update stops at its recovery step.
+        await client.query(`UPDATE database_admin_mutations SET reconcile_after = clock_timestamp()
+          WHERE organization_id = $1 AND (rollout_change_id = $2 OR cutover_plan_change_id = $2)`, [organizationId, changeId]);
+        const removedFromSoldeck = removed.map(resource => resource.name);
+        await appendAudit(client, environment, discarded, actorName, 'structural_change_discarded', 'discarded', {
+          action: waiting.action, step: waiting.awaitingSetup ? 'records_bucket' : 'change',
+          diffSummary: waiting.diffSummary, planOutput: waiting.planOutput,
+          ...(removed.length ? { removedFromSoldeck } : {}),
+        });
+        if (removed.length) {
+          await client.query(`DELETE FROM managed_resources WHERE organization_id = $1 AND environment_id = $2
+            AND id = ANY($3::uuid[])`, [...keys, removed.map(resource => resource.id)]);
+        }
+        return { ...discarded, ...(removed.length ? { removedFromSoldeck } : {}) };
       }, requestQueue(pending.environmentId));
     },
   };
@@ -1083,6 +1202,18 @@ export async function confirmedDatabaseDeletions(db: Pool | PoolClient, organiza
     const choice = parseStoredDeletionChoice(deletionChoice);
     return choice ? [{ instanceName: name, backup: choice.backup }] : [];
   });
+}
+
+/** A Service's plain variable must not take the name a Secret bound to it is injected under. */
+async function assertNoBoundSecretEnvClash(db: Pool | PoolClient, organizationId: string, environmentId: string,
+  spec: { name: string; env?: { name: string }[] }) {
+  if (!spec.env?.length) return;
+  const { rows } = await db.query<{ name: string }>(`SELECT name FROM managed_resources
+    WHERE organization_id = $1 AND environment_id = $2 AND resource_type = 'secret' AND released_at IS NULL
+      AND spec->'boundWorkloads' ? $3`, [organizationId, environmentId, spec.name]);
+  const injected = new Map(rows.map(row => [secretEnvVarName(row.name), row.name]));
+  const clash = spec.env.find(variable => injected.has(variable.name));
+  if (clash) throw new InvalidManagedResource(secretEnvClash.variable(clash.name, injected.get(clash.name)!));
 }
 
 async function loadDesiredResources(client: PoolClient, execution: OpenTofuEnvironment, plan = false) {
@@ -1105,7 +1236,7 @@ async function loadDesiredResources(client: PoolClient, execution: OpenTofuEnvir
       SELECT id, resource_type AS "resourceType", applied_spec AS spec
       FROM managed_resources WHERE organization_id = $1 AND environment_id = $2
         AND adoption IS NULL AND released_at IS NULL
-        AND applied_spec IS NOT NULL AND resource_type IN ('database', 'service', 'job')
+        AND applied_spec IS NOT NULL AND resource_type IN ('database', 'service', 'job', 'secret')
       ORDER BY id`, [execution.organizationId, execution.environmentId]);
     execution.appliedDatabaseWorkloads = rows;
   }
@@ -1255,7 +1386,8 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
       const { rows: [change] } = await client.query<ChangeRow>(`SELECT ${changeColumns}, plan_ref AS "planRef",
         confirmation_token AS "confirmationToken",
         held_for_admin_mutation_id AS "heldForAdminMutationId",
-        recovery_plan_ref AS "recoveryPlanRef", github_deploy IS NOT NULL AS "hasGitHubDeploy"
+        recovery_plan_ref AS "recoveryPlanRef", github_deploy IS NOT NULL AS "hasGitHubDeploy",
+        setup_approved_at IS NOT NULL AS "setupApproved"
         FROM structural_changes
         WHERE organization_id = $1 AND id = $2 AND status = $3 FOR UPDATE`,
       [...keys, phase === 'plan' ? 'planning' : phase === 'apply' ? 'applying' : 'recovery_required']);
@@ -1297,6 +1429,14 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
       }
 
       if (phase === 'plan') {
+        // A change that will wait for someone to apply it is only previewed here: the preview changes
+        // nothing in Google Cloud. The APIs it needs are named in the preview and turned on when it is
+        // applied; a missing records bucket is a setup step approved on its own (below). A change that
+        // will not wait was approved when it was requested, so planning may prepare the project.
+        const holdForApproval = Boolean(change.heldForAdminMutationId) ||
+          (changesWaitForReview(environment) && !change.confirmedAt);
+        execution.previewOnly = holdForApproval;
+        execution.mayCreateRecordsBucket = !holdForApproval || change.setupApproved === true;
         let plan: OpenTofuPlan;
         try {
           plan = await tofu.planEnvironment(execution, await loadDesiredResources(client, execution, true));
@@ -1305,22 +1445,43 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
           await finish(client, environment, change, { errorMessage: executionError(error) }, phase);
           return;
         }
-        const holdForApproval = Boolean(change.heldForAdminMutationId) ||
-          (environment.protectionTier === 'protected' && !change.confirmedAt);
+        if (plan.setupRequired) {
+          // Nothing was planned: the project first needs Soldeck's records bucket. The change waits for
+          // that setup to be approved; approving it makes the bucket and then the real preview.
+          await client.query(`UPDATE structural_changes SET status = 'awaiting_confirmation', diff_summary = $3,
+            plan_output = $4, plan_ref = NULL, confirmation_token = gen_random_uuid()
+            WHERE organization_id = $1 AND id = $2`, [...keys, plan.diffSummary, plan.planOutput]);
+          await appendAudit(client, environment, change, 'structural worker', 'structural_setup_required', 'awaiting_confirmation',
+            { planOutput: plan.planOutput });
+          return false;
+        }
+        if (holdForApproval && change.hasGitHubDeploy) plan.planOutput += `\n${FIRST_GITHUB_DEPLOY_SETUP_NOTE}`;
+        // Previewed again because Google Cloud changed after the earlier preview (or it was too old): say so.
+        if (change.errorMessage) plan.planOutput = `${PREVIEWED_AGAIN_NOTE} ${change.errorMessage}\n${plan.planOutput}`;
+        // A change that sets back or removes something changed outside Soldeck waits in every
+        // environment: whoever asked for it could not have known. Its preview says why, first.
+        const undoesOutside = Boolean(plan.outsideChanges?.length);
+        if (undoesOutside) plan.planOutput = `${OUTSIDE_CHANGES_REVIEW_NOTE}\n${plan.planOutput}`;
+        const waits = holdForApproval || undoesOutside;
         await client.query(`UPDATE structural_changes SET status = $3, diff_summary = $4, plan_output = $5, plan_ref = $6,
-          confirmation_token = CASE WHEN $3 = 'awaiting_confirmation' THEN gen_random_uuid() ELSE NULL END
+          confirmation_token = CASE WHEN $3 = 'awaiting_confirmation' THEN gen_random_uuid() ELSE NULL END,
+          error_message = NULL
           WHERE organization_id = $1 AND id = $2`,
-        [...keys, holdForApproval ? 'awaiting_confirmation' : 'applying', plan.diffSummary, plan.planOutput, plan.planRef]);
+        [...keys, waits ? 'awaiting_confirmation' : 'applying', plan.diffSummary, plan.planOutput, plan.planRef]);
+        if (undoesOutside && !holdForApproval) {
+          await appendAudit(client, environment, change, 'structural worker', 'structural_outside_changes_held', 'awaiting_confirmation',
+            { outsideChanges: plan.outsideChanges });
+        }
         if (change.heldForAdminMutationId) {
           await client.query(`UPDATE database_admin_mutations SET reconcile_after=clock_timestamp()
             WHERE organization_id=$1 AND id=$2`, [organizationId, change.heldForAdminMutationId]);
         }
-        if (!holdForApproval) await enqueue(client, boss, change, 'apply');
-        return !holdForApproval;
+        if (!waits) await enqueue(client, boss, change, 'apply');
+        return !waits;
       }
 
-      if (environment.protectionTier === 'protected' && !change.confirmedAt) {
-        // Protection may have been enabled after the plan queued an automatic apply.
+      if (changesWaitForReview(environment) && !change.confirmedAt) {
+        // Protection or review may have been turned on after the plan queued an automatic apply.
         await client.query(`UPDATE structural_changes SET status = 'awaiting_confirmation', confirmation_token = gen_random_uuid()
           WHERE organization_id = $1 AND id = $2`, keys);
         return;
@@ -1337,6 +1498,10 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
       } catch (error) {
         if (error instanceof StructuralApplyOutcomeUnknownError) {
           await markRecoveryRequired(client, environment, change, error);
+          return;
+        }
+        if (error instanceof PreviewOutdatedError) {
+          await previewAgain(client, boss, environment, change, error.message);
           return;
         }
         if (error instanceof StructuralApplyReconciliationError && canRetry) throw error;
@@ -1364,6 +1529,29 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
         if (!(error instanceof StructuralApplyReconciliationError)) throw error;
       }
     }
+  });
+}
+
+export { PREVIEWED_AGAIN_NOTE } from '../../core/src/managed-resources';
+
+/**
+ * The saved preview no longer describes Google Cloud (something changed after it was made, or it is
+ * too old). Nothing was applied. The change is previewed again and, as a new preview, asks for
+ * approval again wherever changes wait. The reason is kept until the new preview says it.
+ * A change held for a database password switch-over is failed instead: its switch-over decides.
+ */
+async function previewAgain(client: PoolClient, boss: PgBoss, environment: TargetEnvironment, change: ChangeRow, reason: string) {
+  if (change.heldForAdminMutationId) {
+    await finish(client, environment, change, { errorMessage: reason }, 'apply');
+    return;
+  }
+  const { rows: [replanned] } = await client.query<StructuralChange>(`UPDATE structural_changes
+    SET status = 'planning', plan_ref = NULL, confirmed_at = NULL, confirmation_token = NULL,
+        diff_summary = NULL, plan_output = NULL, error_message = $3
+    WHERE organization_id = $1 AND id = $2 RETURNING ${changeColumns}`, [change.organizationId, change.id, reason]);
+  await enqueue(client, boss, replanned, 'plan');
+  await appendAudit(client, environment, change, 'structural worker', 'structural_preview_outdated', 'planning', {
+    reason, planOutput: change.planOutput,
   });
 }
 

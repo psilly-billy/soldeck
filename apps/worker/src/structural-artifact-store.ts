@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { readWithRetry } from './transient-read';
 import {
   runtimeIamLedgerObjectKey,
   structuralArtifactSegment,
@@ -162,11 +163,13 @@ export class GcsStructuralArtifactStore implements StructuralArtifactStore {
   async get(key: string): ReturnType<StructuralArtifactStore['get']> {
     try {
       const url = this.objectsUrl + '/' + encodeURIComponent(key);
-      const metadata = await this.request(url + '?fields=generation');
+      // Reads are tried again after 429 or 5xx (transient-read.ts); a 412 (the object changed) is not.
+      const read = (target: string) => readWithRetry(() => this.request(target), { sleep: this.sleep });
+      const metadata = await read(url + '?fields=generation');
       if (metadata.status === 404) return { kind: 'not_found' };
       if (!metadata.ok) throw new Error(`GCS object metadata returned HTTP ${metadata.status}.`);
       const match = generation((await metadata.json()).generation);
-      const content = await this.request(url + '?alt=media&ifGenerationMatch=' + match);
+      const content = await read(url + '?alt=media&ifGenerationMatch=' + match);
       if (!content.ok) throw new Error(`GCS object read returned HTTP ${content.status}.`);
       return { kind: 'ok', value: { generation: match, bytes: Buffer.from(await content.arrayBuffer()) } };
     } catch (error) {

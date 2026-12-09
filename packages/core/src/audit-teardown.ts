@@ -11,7 +11,8 @@ export type EnvironmentTeardownStatus =
   | 'destroying'
   | 'auditing'
   | 'destroyed'
-  | 'failed';
+  | 'failed'
+  | 'discarded';
 
 export type CloudAuditArtifactKind = 'image' | 'image_package' | 'source_archive' | 'state_object';
 
@@ -291,6 +292,11 @@ export interface EnvironmentDestroyContext {
   confirmedOverrides?: readonly string[];
   /** The backup choice confirmed for each Cloud SQL instance; the runner refuses to delete one without it. */
   databaseDeletions?: CloudSqlInstanceDeletion[];
+  /**
+   * Planning may create Soldeck's records bucket when it is missing. False for a destroy preview
+   * that waits for approval: it then changes nothing in Google Cloud. Missing means true.
+   */
+  mayCreateRecordsBucket?: boolean;
 }
 
 export interface EnvironmentDestroyResult {

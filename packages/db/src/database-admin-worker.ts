@@ -15,7 +15,7 @@ import {
   type DatabaseUserType,
   type SecretVersionReference,
 } from '../../core/src/database-admin';
-import type { StructuralChangeDiff } from '../../core/src/managed-resources';
+import { withoutPlainEnv, type StructuralChangeDiff } from '../../core/src/managed-resources';
 import type { CloudSqlOperationHandle } from '../../core/src/operations';
 import { managedResources } from './managed-resources';
 import { backgroundHiddenTargets, runBackgroundSweep } from './background-work';
@@ -151,13 +151,14 @@ function specReferencesCandidateSecretVersion(
     }
   };
 
-  inspectList(spec.secrets);
-  inspectList(spec.secretEnv);
-  inspectList(spec.env);
+  // A workload's plain environment variables (`env`) hold names and values, never a Secret's id.
+  const references = withoutPlainEnv(spec);
+  inspectList(references.secrets);
+  inspectList(references.secretEnv);
   if (blocked) return true;
 
   // Fail closed if the workload spec mentions the secretId in an unrecognized structure.
-  if (!sawMatchingRef && JSON.stringify(spec).includes(`"${secretId}"`)) {
+  if (!sawMatchingRef && JSON.stringify(references).includes(`"${secretId}"`)) {
     return true;
   }
   return false;
@@ -372,12 +373,25 @@ export async function adminTransaction<T>(pool: Pool, run: (client: PoolClient) 
   }
 }
 
+/**
+ * The rollout label as the user should see it. The label is written when the rollout change is
+ * queued, before anyone knows whether the change will wait: it waits for approval in a Protected
+ * Environment, in one that reviews changes to resources, and whenever it would undo something changed
+ * outside Soldeck. So a queued rollout whose change is waiting for approval reads as waiting.
+ */
+export function effectiveSecretRollout(
+  stored: AdminMutationRecord['secretRollout'], changeStatus: AdminMutationRecord['rolloutChangeStatus'] | null | undefined,
+): AdminMutationRecord['secretRollout'] {
+  return stored === 'queued' && changeStatus === 'awaiting_confirmation' ? 'awaiting_confirmation' : stored;
+}
+
 export function toAdminMutation(row: MutationRow): AdminMutationRecord {
   return {
     id: row.id, databaseId: row.database_id, kind: row.kind, name: row.object_name,
     status: row.status, stage: row.stage, providerOperation: providerHandle(row),
     secretId: row.destination_secret_id ?? undefined, secretVersion: row.destination_secret_version ?? undefined,
-    secretRollout: row.secret_rollout, rolloutChangeId: row.rollout_change_id ?? undefined,
+    secretRollout: effectiveSecretRollout(row.secret_rollout, row.rollout_change_status),
+    rolloutChangeId: row.rollout_change_id ?? undefined,
     rolloutChangeStatus: row.rollout_change_status ?? undefined,
     rolloutAppliedAt: row.rollout_applied_at?.toISOString(), cleanupState: row.cleanup_state,
     recoveryCode: row.recovery_code ?? undefined,
@@ -1068,6 +1082,8 @@ export async function processAdminMutation(
             return { ...current.spec, name: secretId, hasValue: true, version: row.destination_secret_version };
           },
           async (client, change) => {
+            // Only a first guess: whether the change waits is known once it is planned (review, an
+            // outside change), so readers take the label from the change (effectiveSecretRollout).
             await save('rollout_change_id=$4, secret_rollout=$5',
               [change.id, target.protectionTier === 'protected' ? 'awaiting_confirmation' : 'queued'], client);
           }, { confirmOverrides: new Set(row.confirmed_overrides ?? []) });
@@ -1135,7 +1151,8 @@ export async function processAdminMutation(
       await finish('succeeded');
       return;
     }
-    if (change.status === 'failed' || change.status === 'recovery_required') {
+    // A discarded app update (someone chose not to apply it) stops here like a failed one.
+    if (change.status === 'failed' || change.status === 'recovery_required' || change.status === 'discarded') {
       await recover(ADMIN_RECOVERY_CODES.CUTOVER_ROLLOUT_FAILED, 'rolling_out');
       return;
     }
