@@ -1,6 +1,7 @@
 import { activeOwnershipStatuses } from './ownership-reservations';
 import { backgroundHiddenTargets, backgroundWorkAllowed } from './background-work';
 import { activeStateMoveSql } from './state-location';
+import { refuseHidden } from './project-reach';
 import {
   allowInstallConflictInTransaction, copiedDatabaseCheck, installConflictAs, unconfirmedInstallConflict,
 } from './install-identity';
@@ -185,45 +186,64 @@ export async function reconcileOrphanedRollbacks(
   return reconcileOnClient(db);
 }
 
-async function findEnvironment(db: Database, organizationId: string, environmentId: string, lock = false) {
-  if (!isUuid(environmentId)) throw new DeploymentNotFound('Environment not found.');
+/**
+ * The finders below take `scope`: the Organization id (the worker, which acts for no account) or
+ * the signed-in actor. For an actor, a row of a project the account cannot reach ends exactly like
+ * an id that names nothing (docs/adr/0006).
+ */
+type FinderScope = string | ActorContext;
+const organizationOf = (scope: FinderScope) => (typeof scope === 'string' ? scope : scope.organizationId);
+
+async function findEnvironment(db: Database, scope: FinderScope, environmentId: string, lock = false) {
+  const organizationId = organizationOf(scope);
+  const missing = () => new DeploymentNotFound('Environment not found.');
+  if (!isUuid(environmentId)) throw missing();
+  await refuseHidden(db, scope, environmentId, missing);
   const { rows: [environment] } = await db.query<EnvironmentTarget>(`
     SELECT e.id, e.name, e.protection_tier AS "protectionTier", e.application_id AS "applicationId",
       e.cloud_target_id AS "cloudTargetId", ct.project_id AS "projectId", ct.default_region AS region,
       ct.disconnected_at IS NOT NULL AS disconnected
     FROM environments e JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
     WHERE e.organization_id = $1 AND e.id = $2 ${lock ? 'FOR SHARE OF e, ct' : ''}`, [organizationId, environmentId]);
-  if (!environment) throw new DeploymentNotFound('Environment not found.');
+  if (!environment) throw missing();
   return environment;
 }
 
-async function findResource(db: Database, organizationId: string, resourceId: string, environmentId?: string) {
+async function findResource(db: Database, scope: FinderScope, resourceId: string, environmentId?: string) {
+  const organizationId = organizationOf(scope);
   if (environmentId != null && !isUuid(environmentId)) throw new DeploymentNotFound('Environment not found.');
   if (!isUuid(resourceId)) throw new DeploymentNotFound('Managed Resource not found.');
+  // An Environment that names nothing finds no resource either: both end "not found" below.
+  const missing = () => new DeploymentNotFound('Managed Service or Job not found.');
+  await refuseHidden(db, scope, resourceId, missing);
+  if (environmentId != null) await refuseHidden(db, scope, environmentId, missing);
   const { rows: [resource] } = await db.query<{ id: string; environmentId: string; name: string; type: 'service' | 'job'; provisioned: boolean; adopted: boolean }>(
     `SELECT id, environment_id AS "environmentId", name, resource_type AS type, applied_spec IS NOT NULL AS provisioned,
        adoption IS NOT NULL AS adopted
      FROM managed_resources WHERE organization_id = $1 AND id = $2
        AND released_at IS NULL AND ($3::uuid IS NULL OR environment_id = $3) AND resource_type IN ('service', 'job')`,
     [organizationId, resourceId, environmentId ?? null]);
-  if (!resource) throw new DeploymentNotFound('Managed Service or Job not found.');
+  if (!resource) throw missing();
   if (resource.adopted) throw new DeploymentConflict('Git deployments are unavailable for adopted Services.');
   return resource;
 }
 
-async function findMigrationJob(db: Database, organizationId: string, environmentId: string, jobId: string) {
-  const job = await findResource(db, organizationId, jobId, environmentId);
+async function findMigrationJob(db: Database, scope: FinderScope, environmentId: string, jobId: string) {
+  const job = await findResource(db, scope, jobId, environmentId);
   if (job.type !== 'job') throw new InvalidDeploymentConfig('Choose a Managed Job in this Environment.');
   return job;
 }
 
-async function findDeployment(db: Database, organizationId: string, deploymentId: string, includeLogs = false) {
-  if (!isUuid(deploymentId)) throw new DeploymentNotFound('Deployment not found.');
+async function findDeployment(db: Database, scope: FinderScope, deploymentId: string, includeLogs = false) {
+  const organizationId = organizationOf(scope);
+  const missing = () => new DeploymentNotFound('Deployment not found.');
+  if (!isUuid(deploymentId)) throw missing();
+  await refuseHidden(db, scope, deploymentId, missing);
   const { rows: [deployment] } = await db.query<DeploymentRow>(`SELECT ${includeLogs ? columns : summaryColumns}, source_config AS source, service_rollout AS checkpoint, job_rollout AS "jobCheckpoint", promotion_generation AS "promotionGeneration", webhook_delivery AS "webhookDelivery", branch_poll_id AS "branchPollId",
       protected_git_authorized AS "protectedGitAuthorized", staged_build_source AS "stagedBuildSource",
       migration_submitted_at AS "migrationSubmittedAt", migration_operation_name AS "migrationOperationName", migration_correlation_id AS "migrationCorrelationId"
     FROM deployments WHERE organization_id = $1 AND id = $2`, [organizationId, deploymentId]);
-  if (!deployment) throw new DeploymentNotFound('Deployment not found.');
+  if (!deployment) throw missing();
   return deployment;
 }
 
@@ -499,7 +519,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
   async function configureGitSource(managedResourceId: string, input: unknown, environmentId?: string, confirmationText?: unknown,
     verifyGitHubSource?: (config: DeploymentSourceConfig & { githubInstallationId: string; githubRepositoryId: string }) => Promise<string | void>) {
     const config = parseDeploymentSource(input);
-    const resource = await findResource(pool, organizationId, managedResourceId, environmentId);
+    const resource = await findResource(pool, scope, managedResourceId, environmentId);
     if (config.webhookMode && resource.type !== 'service') {
       throw new InvalidDeploymentConfig('Only Managed Services can stage candidates from Git pushes.');
     }
@@ -525,7 +545,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
       }
       if (config.preDeployMigrationJobId) {
         if (config.preDeployMigrationJobId === managedResourceId) throw new InvalidDeploymentConfig('Choose a separate migration Job.');
-        await findMigrationJob(client, organizationId, resource.environmentId, config.preDeployMigrationJobId);
+        await findMigrationJob(client, scope, resource.environmentId, config.preDeployMigrationJobId);
       }
       const current = await readSource(client, resource);
       // Checked again under the lock: the source may have been changed since the check above.
@@ -575,7 +595,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
     branchPollId: string | null = null, startedBy?: StartedBy, acceptedOverrides: readonly string[] = []) {
     assertConnected(environment);
     await assertEnvironmentAvailableForDeployment(client, organizationId, environment.id, undefined, acceptedOverrides);
-    const resource = await findResource(client, organizationId, resourceId, environment.id);
+    const resource = await findResource(client, scope, resourceId, environment.id);
     let control: Awaited<ReturnType<typeof readPromotionControl>> | null = null;
     if (resource.type === 'service') {
       await assertNoSubmittedServiceRollout(client, organizationId, environment, resource.name);
@@ -590,7 +610,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
   }
 
   async function lockDeploymentEnvironment(client: PoolClient, resource: Awaited<ReturnType<typeof findResource>>, wait = true) {
-    const initial = await findEnvironment(client, organizationId, resource.environmentId);
+    const initial = await findEnvironment(client, scope, resource.environmentId);
     if (resource.type === 'service') {
       const key = serviceLockKey(organizationId, initial, resource.name);
       if (wait) {
@@ -602,7 +622,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
         if (!lock?.acquired) throw new DeploymentConflict('The Service has an active Cloud Run update. Try again once it settles.');
       }
     }
-    const environment = await findEnvironment(client, organizationId, resource.environmentId, true);
+    const environment = await findEnvironment(client, scope, resource.environmentId, true);
     if (initial.projectId !== environment.projectId || initial.region !== environment.region) {
       throw new DeploymentConflict('The project changed. Refresh before deploying.');
     }
@@ -615,7 +635,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
     /** Accepted "Are you sure?" warnings (packages/core/src/overrides.ts). */
     confirmOverrides?: ReadonlySet<string>;
   }, gitPort?: GitProviderPort, environmentId?: string) {
-    const resource = await findResource(pool, organizationId, managedResourceId, environmentId);
+    const resource = await findResource(pool, scope, managedResourceId, environmentId);
     if (mode !== 'automatic' && mode !== 'candidate') throw new InvalidDeploymentConfig('Choose a deployment mode.');
     // Deploying the source as it is configured needs no GitHub connection of the signed-in account:
     // whoever made the connection decided that this repository deploys to this project.
@@ -682,7 +702,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
   async function stageImage(managedResourceId: string, imageInput: unknown, confirmationText: unknown, environmentId: string,
     promote: unknown = false, confirmOverrides?: ReadonlySet<string>) {
     if (typeof promote !== 'boolean') throw new InvalidDeploymentConfig('Choose whether the new revision gets traffic.');
-    const resource = await findResource(pool, organizationId, managedResourceId, environmentId);
+    const resource = await findResource(pool, scope, managedResourceId, environmentId);
     if (resource.type === 'job') {
       // A Job has no traffic: deploying an image digest sets the image its next executions run,
       // through the same Job rollout as a Git deploy (the structural plan never manages the image).
@@ -719,7 +739,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
     if (claim.organizationId !== organizationId) throw new DeploymentNotFound('Git source not found.');
     return withClient(pool, client => transaction(client, async () => {
       await client.query("SET LOCAL lock_timeout = '2s'");
-      const resource = await findResource(client, organizationId, claim.resourceId, claim.environmentId);
+      const resource = await findResource(client, scope, claim.resourceId, claim.environmentId);
       if (!resource.provisioned || resource.type !== 'service') return null;
       const environment = await lockDeploymentEnvironment(client, resource, false);
       if (environment.disconnected) return null;
@@ -772,7 +792,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
       const queued: Deployment[] = [];
       let branchTip: Promise<string | null> | undefined;
       for (const source of rows) {
-        const resource = await findResource(client, organizationId, source.resourceId, source.environmentId);
+        const resource = await findResource(client, scope, source.resourceId, source.environmentId);
         const environment = await lockDeploymentEnvironment(client, resource);
         const current = await readSource(client, resource);
         if (!current || current.config.pushDetection === 'poll' || current.config.repo !== push.repo || current.config.branch !== push.branch ||
@@ -855,7 +875,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
     if (typeof deploymentId !== 'string' || (resolution !== 'recheck' && resolution !== 'mark_failed')) {
       throw new InvalidDeploymentConfig('Choose a rollout recovery action.');
     }
-    const resource = await findResource(pool, organizationId, managedResourceId, environmentId);
+    const resource = await findResource(pool, scope, managedResourceId, environmentId);
     return withClient(pool, client => transaction(client, async () => {
       if (resource.type === 'job') {
         const { rows: [lock] } = await client.query<{ acquired: boolean }>(
@@ -864,7 +884,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
         if (!lock?.acquired) throw new DeploymentConflict('The deployment worker is checking the Job rollout. Try again once it settles.');
       }
       const environment = await lockDeploymentEnvironment(client, resource, false);
-      const deployment = await findDeployment(client, organizationId, deploymentId);
+      const deployment = await findDeployment(client, scope, deploymentId);
       if (deployment.managedResourceId !== resource.id || deployment.environmentId !== environment.id) {
         throw new DeploymentNotFound('Deployment not found.');
       }
@@ -918,7 +938,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
     if (resolution === 'attach' && (typeof buildId !== 'string' || !isUuid(buildId))) {
       throw new InvalidDeploymentConfig('Enter the Cloud Build ID shown in Google Cloud.');
     }
-    const resource = await findResource(pool, organizationId, managedResourceId, environmentId);
+    const resource = await findResource(pool, scope, managedResourceId, environmentId);
     return withClient(pool, client => transaction(client, async () => {
       const key = resourceLockKey(organizationId, resource.id);
       const { rows: [lock] } = await client.query<{ acquired: boolean }>(
@@ -927,7 +947,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
       if (!lock?.acquired) throw new DeploymentConflict('The deployment worker is checking Cloud Build. Try again once it settles.');
       const environment = await lockDeploymentEnvironment(client, resource, false);
       const protectedName = await protectionName(client, environment, resource);
-      const deployment = await findDeployment(client, organizationId, deploymentId);
+      const deployment = await findDeployment(client, scope, deploymentId);
       if (deployment.managedResourceId !== resource.id || deployment.environmentId !== environment.id) {
         throw new DeploymentNotFound('Deployment not found.');
       }
@@ -961,7 +981,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
       if (!jobId) throw new DeploymentConflict('The Cloud Build recovery could not be queued.');
       await appendAudit(client, environment, { ...deployment, actor: defaultActor }, 'deployment_build_recovery_requested',
         { resolution, buildId: resolution === 'attach' ? buildId : deployment.buildId });
-      return publicDeployment(await findDeployment(client, organizationId, deployment.id));
+      return publicDeployment(await findDeployment(client, scope, deployment.id));
     }));
   }
 
@@ -971,7 +991,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
     if (typeof deploymentId !== 'string' || !['recheck', 'attach', 'mark_failed'].includes(String(input.resolution))) {
       throw new InvalidDeploymentConfig('Choose a migration recovery action.');
     }
-    const resource = await findResource(pool, organizationId, managedResourceId, environmentId);
+    const resource = await findResource(pool, scope, managedResourceId, environmentId);
     return withClient(pool, client => transaction(client, async () => {
       const key = resourceLockKey(organizationId, resource.id);
       const { rows: [lock] } = await client.query<{ acquired: boolean }>(
@@ -979,7 +999,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
       );
       if (!lock?.acquired) throw new DeploymentConflict('The deployment worker is checking the migration. Try again once it settles.');
       const environment = await lockDeploymentEnvironment(client, resource, false);
-      const deployment = await findDeployment(client, organizationId, deploymentId);
+      const deployment = await findDeployment(client, scope, deploymentId);
       if (deployment.managedResourceId !== resource.id || deployment.environmentId !== environment.id) {
         throw new DeploymentNotFound('Deployment not found.');
       }
@@ -987,7 +1007,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
       if (deployment.status !== 'migrating' || !deployment.migrationSubmittedAt || !migrationId) {
         throw new DeploymentConflict('This deployment has no migration submission awaiting recovery.');
       }
-      const job = await findMigrationJob(client, organizationId, environment.id, migrationId);
+      const job = await findMigrationJob(client, scope, environment.id, migrationId);
       const protectedName = await protectionName(client, environment, resource);
       if (input.resolution === 'mark_failed') {
         if (input.confirmationText !== (protectedName ?? job.name) || typeof input.evidence !== 'string' ||
@@ -1044,15 +1064,15 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
         resolution: input.resolution, migrationJobId: job.id,
         operationName: input.resolution === 'attach' ? input.operationName : deployment.migrationOperationName,
       });
-      return publicDeployment(await findDeployment(client, organizationId, deployment.id));
+      return publicDeployment(await findDeployment(client, scope, deployment.id));
     }));
   }
 
   async function readCandidateHealthContext(client: PoolClient, resourceId: string, deploymentId: unknown, environmentId: string) {
     if (typeof deploymentId !== 'string') throw new DeploymentNotFound('Deployment not found.');
-    const resource = await findResource(client, organizationId, resourceId, environmentId);
-    const environment = await findEnvironment(client, organizationId, environmentId, true);
-    const deployment = await findDeployment(client, organizationId, deploymentId);
+    const resource = await findResource(client, scope, resourceId, environmentId);
+    const environment = await findEnvironment(client, scope, environmentId, true);
+    const deployment = await findDeployment(client, scope, deploymentId);
     if (deployment.managedResourceId !== resource.id || deployment.environmentId !== environment.id ||
         deployment.status !== 'succeeded' ||
         !(deployment.rolloutOutcome === 'staged' || (!deployment.rolloutOutcome && deployment.mode === 'candidate')) || !deployment.revisionName ||
@@ -1104,8 +1124,8 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
     candidateHealthTarget, checkCandidateHealth, configureGitSource, triggerDeployment, handleGitWebhook, applyBranchPoll, stageImage,
     recoverRollout, recoverServiceRollout: recoverRollout, recoverBuild, recoverMigration,
     async getRollbackTarget(id: string) {
-      const target = await findDeployment(pool, organizationId, id);
-      const resource = await findResource(pool, organizationId, target.managedResourceId, target.environmentId);
+      const target = await findDeployment(pool, scope, id);
+      const resource = await findResource(pool, scope, target.managedResourceId, target.environmentId);
       if (resource.type !== 'service') {
         throw new DeploymentConflict('Rollback is only supported for Cloud Run Services.');
       }
@@ -1116,10 +1136,10 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
     },
     async getDeployment(id: string) {
       await reconcileOrphanedRollbacks(pool, organizationId);
-      return publicDeployment(await findDeployment(pool, organizationId, id, true));
+      return publicDeployment(await findDeployment(pool, scope, id, true));
     },
     async listProtectionNames(environmentId: string, managedResourceId?: string) {
-      const environment = await findEnvironment(pool, organizationId, environmentId);
+      const environment = await findEnvironment(pool, scope, environmentId);
       const { rows } = await pool.query<{ id: string; name: string }>(`
         SELECT mr.id, COALESCE($6::text, protected_alias.name) AS name
         FROM managed_resources mr
@@ -1138,7 +1158,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
       return Object.fromEntries(rows.map(({ id, name }) => [id, name]));
     },
     async listSources(environmentId: string, managedResourceId?: string) {
-      await findEnvironment(pool, organizationId, environmentId);
+      await findEnvironment(pool, scope, environmentId);
       const { rows } = await pool.query<GitDeploymentSourceSummary & { managedResourceId: string }>(`
         SELECT ds.managed_resource_id AS "managedResourceId", ds.config, job.name AS "migrationJobName",
           ds.last_webhook_delivery - 'id' AS "lastWebhookDelivery",
@@ -1160,15 +1180,15 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
       return rows;
     },
     async listMigrationJobs(environmentId: string) {
-      await findEnvironment(pool, organizationId, environmentId);
+      await findEnvironment(pool, scope, environmentId);
       const { rows } = await pool.query<{ id: string; name: string }>(`SELECT id, name FROM managed_resources
         WHERE organization_id = $1 AND environment_id = $2 AND resource_type = 'job' AND applied_spec IS NOT NULL
         ORDER BY name, id`, [organizationId, environmentId]);
       return rows;
     },
     async listDeployments(environmentId: string, managedResourceId?: string, beforeId?: string) {
-      await findEnvironment(pool, organizationId, environmentId);
-      if (managedResourceId !== undefined) await findResource(pool, organizationId, managedResourceId, environmentId);
+      await findEnvironment(pool, scope, environmentId);
+      if (managedResourceId !== undefined) await findResource(pool, scope, managedResourceId, environmentId);
       if (beforeId !== undefined && !isUuid(beforeId)) throw new InvalidDeploymentConfig('Choose a valid Deployment history cursor.');
       if (!beforeId) await reconcileOrphanedRollbacks(pool, organizationId, environmentId);
       const { rows } = await pool.query<Deployment>(`SELECT ${summaryColumns} FROM deployments WHERE organization_id = $1

@@ -1,5 +1,5 @@
 import { foreignInstallSql, hasPhysicalOwner, isForeignInstallExternal, physicalOwnerSql } from './physical-ownership';
-import { hiddenTargetsOf } from './project-reach';
+import { hiddenTargetsOf, isHiddenFrom, refuseHidden } from './project-reach';
 import { installConflictFromDatabaseError } from '../../core/src/install-identity';
 import { FOREIGN_INSTALL_REFUSAL, externalServiceChangeWarning } from '../../core/src/external-resources';
 import { requireOverrides } from '../../core/src/overrides';
@@ -331,9 +331,17 @@ async function appendOperationAudit(
   );
 }
 
+/**
+ * The resolvers below take `scope`: the Organization id (the worker, which acts for no account) or
+ * the signed-in actor. For an actor, a row of a project the account cannot reach ends exactly like
+ * an id that names nothing (docs/adr/0006).
+ */
+type ResolverScope = string | ActorContext;
+const organizationOf = (scope: ResolverScope) => (typeof scope === 'string' ? scope : scope.organizationId);
+
 async function resolveResource(
   db: Pool | PoolClient,
-  organizationId: string,
+  scope: ResolverScope,
   ownership: OperationOwnership,
   resourceId: string,
   expectedType: ResolvedResource['resourceType'],
@@ -341,9 +349,12 @@ async function resolveResource(
   /** Reads only: also resolve a resource another Soldeck install manages. Every change refuses one. */
   allowForeignInstall = false,
 ): Promise<ResolvedResource> {
+  const organizationId = organizationOf(scope);
   if (!isUuid(resourceId)) {
     throw new OperationNotFound(`Target ${expectedType} not found.`);
   }
+  await refuseHidden(db, scope, resourceId,
+    () => new OperationNotFound(`${ownership === 'managed' ? 'Managed' : 'External'} ${expectedType} not found.`));
 
   if (ownership === 'managed') {
     const { rows: [row] } = await db.query<{
@@ -449,13 +460,15 @@ async function resolveResource(
 
 async function resolveTargetEnvironment(
   db: Pool | PoolClient,
-  organizationId: string,
+  scope: ResolverScope,
   environmentId: string,
   lock: '' | 'FOR SHARE OF e, ct' | 'FOR UPDATE OF e' = '',
 ): Promise<TargetEnvironmentRow> {
+  const organizationId = organizationOf(scope);
   if (!isUuid(environmentId)) {
     throw new OperationNotFound('Target Environment not found.');
   }
+  await refuseHidden(db, scope, environmentId, () => new OperationNotFound('Target Environment not found.'));
   const { rows: [env] } = await db.query<TargetEnvironmentRow>(
     `SELECT
        e.id,
@@ -642,11 +655,11 @@ async function resolvePromotionEnvironment(
 }
 
 async function readCloneTargets(
-  client: PoolClient, organizationId: string, sourceOwnership: OperationOwnership,
+  client: PoolClient, scope: ResolverScope, sourceOwnership: OperationOwnership,
   sourceId: string, targetEnvironmentId: string, targetInstanceName: string,
 ) {
-  const source = await resolveResource(client, organizationId, sourceOwnership, sourceId, 'database');
-  const target = await resolveTargetEnvironment(client, organizationId, targetEnvironmentId);
+  const source = await resolveResource(client, scope, sourceOwnership, sourceId, 'database');
+  const target = await resolveTargetEnvironment(client, scope, targetEnvironmentId);
   return { source, target, destination: { environmentId: target.id, projectId: target.projectId, name: targetInstanceName } };
 }
 
@@ -691,8 +704,10 @@ function assertSameCloneTargets(
   }
 }
 
-function readOperationCloneTargets(client: PoolClient, op: Pick<OperationRecord, 'organizationId' | 'environmentId' | 'parameters' | 'resourceName'>) {
-  return readCloneTargets(client, op.organizationId, parseOperationOwnership(op.parameters.sourceOwnership),
+/** `actor`: whoever confirms the clone (none for the worker); a source or target it cannot reach is not found. */
+function readOperationCloneTargets(client: PoolClient, op: Pick<OperationRecord, 'organizationId' | 'environmentId' | 'parameters' | 'resourceName'>,
+  actor?: ActorContext) {
+  return readCloneTargets(client, actor ?? op.organizationId, parseOperationOwnership(op.parameters.sourceOwnership),
     String(op.parameters.sourceDatabaseId ?? ''), op.environmentId ?? '',
     parseDatabaseInstanceName(op.parameters.targetInstanceName ?? op.resourceName));
 }
@@ -703,11 +718,16 @@ export async function ensureOperationsQueue(boss: PgBoss): Promise<void> {
 
 const MISSING_BACKUP_PROVENANCE = 'The recorded backup has no source provenance. Refresh the source database backup list and select the live backup.';
 
-async function findRecordedBackup(db: Pool | PoolClient, organizationId: string, backupId: string) {
+/**
+ * A recorded backup by id, or null. For an actor, a backup of a project the account cannot reach is
+ * null as well, so the caller answers it exactly like an id that names nothing and asks Google nothing about it.
+ */
+async function findRecordedBackup(db: Pool | PoolClient, scope: ResolverScope, backupId: string) {
   if (!isUuid(backupId)) return null;
+  if (await isHiddenFrom(db, scope, backupId)) return null;
   const { rows: [backup] } = await db.query<BackupRow>(
     `SELECT ${BACKUP_COLUMNS} FROM database_backups WHERE organization_id = $1 AND id = $2`,
-    [organizationId, backupId],
+    [organizationOf(scope), backupId],
   );
   return backup ?? null;
 }
@@ -833,9 +853,10 @@ interface ProtectedEnvironmentRef {
 }
 
 async function lockTrafficService(
-  client: PoolClient, organizationId: string, ownership: OperationOwnership, resourceId: string, allowDisconnected = false,
+  client: PoolClient, scope: ResolverScope, ownership: OperationOwnership, resourceId: string, allowDisconnected = false,
 ) {
-  const initial = await resolveResource(client, organizationId, ownership, resourceId, 'service');
+  const organizationId = organizationOf(scope);
+  const initial = await resolveResource(client, scope, ownership, resourceId, 'service');
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
     [`service-ownership/${initial.projectId}/${initial.region}/${initial.name}`]);
   const reserved = await client.query(`SELECT 1 FROM resource_ownership_changes
@@ -858,7 +879,7 @@ async function lockTrafficService(
      )) ORDER BY e.id FOR UPDATE OF e`,
     [...serviceKeys(organizationId, initial), initial.environmentId],
   );
-  const service = await resolveResource(client, organizationId, ownership, resourceId, 'service', true);
+  const service = await resolveResource(client, scope, ownership, resourceId, 'service', true);
   if (ownership === 'external' && await hasPhysicalOwner(client, service, organizationId)) {
     throw new OperationConfirmationError('Another organization manages this Service.', 'invalid_state');
   }
@@ -1006,7 +1027,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
     }
     await ensureOperationsQueue(boss);
     return transaction(pool, async client => {
-      const { service, environmentIds, protectedEnvironment } = await lockTrafficService(client, organizationId, ownership, resourceId);
+      const { service, environmentIds, protectedEnvironment } = await lockTrafficService(client, actor, ownership, resourceId);
       const { control, acceptedOverrides } = await assertTrafficAvailable(client, organizationId, service, environmentIds, { confirmed: confirmOverrides });
       const desiredTraffic = await targets(control, client);
       const status = protectedEnvironment ? 'awaiting_confirmation' : 'queued';
@@ -1112,7 +1133,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
       await ensureOperationsQueue(boss);
 
       return transaction(pool, async client => {
-        const db = await resolveResource(client, organizationId, ownership, resourceId, 'database');
+        const db = await resolveResource(client, actor, ownership, resourceId, 'database');
         await assertDatabaseAvailable(client, organizationId, db, confirmOverrides);
         if (db.disconnected) {
           throw new InvalidOperationError('Connect the project before backing up a Database.');
@@ -1194,7 +1215,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
           throw new OperationNotFound('Target database not found.');
         }
       };
-      const source = await resolveResource(pool, organizationId, ownership, resourceId, 'database');
+      const source = await resolveResource(pool, actor, ownership, resourceId, 'database');
       assertScope(source);
       if (source.disconnected) {
         throw new InvalidOperationError('Connect the project before deleting a backup.');
@@ -1216,7 +1237,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
       await ensureOperationsQueue(boss);
 
       return transaction(pool, async client => {
-        const database = await resolveResource(client, organizationId, ownership, resourceId, 'database');
+        const database = await resolveResource(client, actor, ownership, resourceId, 'database');
         assertScope(database);
         if (database.disconnected || database.projectId !== source.projectId || database.name !== source.name ||
             database.cloudTargetId !== source.cloudTargetId || database.environmentId !== source.environmentId) {
@@ -1274,7 +1295,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
       let promotion: { projectId: string; name: string; masterInstanceName: string } | undefined;
       if (operationType === 'db_promote_replica') {
         if (ownership !== 'external') throw new InvalidOperationError('Soldeck Managed Databases cannot be promoted.');
-        const database = await resolveResource(pool, organizationId, ownership, resourceId, 'database');
+        const database = await resolveResource(pool, actor, ownership, resourceId, 'database');
         if (database.disconnected) throw new InvalidOperationError('Connect the project before running this Operation.');
         await assertReplicaIsExternal(pool, database);
         if (!readPort) throw new InvalidOperationError('Configure a Cloud SQL adapter before promoting a replica.');
@@ -1284,7 +1305,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
       await ensureOperationsQueue(boss);
 
       return transaction(pool, async client => {
-        let database = await resolveResource(client, organizationId, ownership, resourceId, 'database');
+        let database = await resolveResource(client, actor, ownership, resourceId, 'database');
         if (promotion) {
           if (database.projectId !== promotion.projectId || database.name !== promotion.name) {
             throw new InvalidOperationError('The Database or its project changed before reservation.');
@@ -1350,7 +1371,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
       resourceId: string,
     ): Promise<DatabaseBackupRecord[]> {
       const ownership = parseOperationOwnership(ownershipInput);
-      await resolveResource(pool, organizationId, ownership, resourceId, 'database', false, true);
+      await resolveResource(pool, actor, ownership, resourceId, 'database', false, true);
 
       const { rows } = await pool.query<BackupRow>(
         `SELECT ${BACKUP_COLUMNS}
@@ -1364,7 +1385,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
 
     async listLiveDatabaseBackups(ownershipInput: unknown, resourceId: string): Promise<LiveDatabaseBackup[]> {
       const ownership = parseOperationOwnership(ownershipInput);
-      const source = await resolveResource(pool, organizationId, ownership, resourceId, 'database', false, true);
+      const source = await resolveResource(pool, actor, ownership, resourceId, 'database', false, true);
       return readLiveBackups(source);
     },
 
@@ -1380,7 +1401,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
           throw new InvalidOperationError('Select a valid Cloud SQL backup ID.');
         }
         const sourceOwnership = parseOperationOwnership(backup.sourceOwnership);
-        const source = await resolveResource(pool, organizationId, sourceOwnership, backup.sourceDatabaseId, 'database');
+        const source = await resolveResource(pool, actor, sourceOwnership, backup.sourceDatabaseId, 'database');
         const { targetEnv, targetDb } = await resolveRestoreDestination(pool);
         assertRestoreCloudTarget(source.cloudTargetId, targetEnv.cloudTargetId);
         const liveBackups = await readLiveBackups(source);
@@ -1394,18 +1415,18 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
       }
       // A recorded backup can be deleted in Cloud SQL outside Soldeck. Re-check Cloud SQL before accepting the restore
       // so a stale history row fails with a clear message instead of queueing a restore that cannot run.
-      const verifiedRecorded = recordedBackupId ? await findRecordedBackup(pool, organizationId, recordedBackupId) : null;
+      const verifiedRecorded = recordedBackupId ? await findRecordedBackup(pool, actor, recordedBackupId) : null;
       if (verifiedRecorded?.status === 'succeeded' && verifiedRecorded.sourceProjectId?.trim() && verifiedRecorded.databaseName.trim()) {
         await assertRecordedBackupInCloudSql(verifiedRecorded);
       }
       await ensureOperationsQueue(boss);
 
       async function resolveRestoreDestination(db: Pool | PoolClient, lock = false) {
-        const targetEnv = await resolveTargetEnvironment(db, organizationId, targetEnvironmentId, lock ? 'FOR SHARE OF e, ct' : '');
+        const targetEnv = await resolveTargetEnvironment(db, actor, targetEnvironmentId, lock ? 'FOR SHARE OF e, ct' : '');
         if (targetEnv.disconnected) {
           throw new InvalidOperationError('Connect the project before restoring a Database.');
         }
-        const targetDb = await resolveResource(db, organizationId, 'managed', targetDatabaseId, 'database', lock);
+        const targetDb = await resolveResource(db, actor, 'managed', targetDatabaseId, 'database', lock);
         if (targetDb.environmentId !== targetEnv.id || targetDb.cloudTargetId !== targetEnv.cloudTargetId) {
           throw new OperationNotFound('Target Managed Database not found in the specified Environment.');
         }
@@ -1430,7 +1451,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
             throw new InvalidOperationError('The target Database changed. Reopen the restore request.');
           }
           const expected = liveSelection.source;
-          const source = await resolveResource(client, organizationId, expected.ownership, expected.id, 'database', true);
+          const source = await resolveResource(client, actor, expected.ownership, expected.id, 'database', true);
           if (source.disconnected || source.projectId !== expected.projectId || source.name !== expected.name ||
               source.cloudTargetId !== expected.cloudTargetId || source.environmentId !== expected.environmentId) {
             throw new InvalidOperationError('The source Database changed. Refresh the source database backup list.');
@@ -1441,7 +1462,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
           }
           recorded = await recordLiveBackup(client, organizationId, source, liveSelection.backup);
         } else {
-          const existing = await findRecordedBackup(client, organizationId, recordedBackupId ?? '');
+          const existing = await findRecordedBackup(client, actor, recordedBackupId ?? '');
           if (!existing) throw new OperationNotFound('Database backup not found.');
           if (existing.status === 'succeeded' && (!verifiedRecorded || verifiedRecorded.status !== 'succeeded' ||
               existing.externalBackupId !== verifiedRecorded.externalBackupId ||
@@ -1552,9 +1573,9 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
       await ensureOperationsQueue(boss);
 
       return transaction(pool, async client => {
-        const initial = await readCloneTargets(client, organizationId, sourceOwnership, sourceDatabaseId, targetEnvironmentId, targetInstanceName);
+        const initial = await readCloneTargets(client, actor, sourceOwnership, sourceDatabaseId, targetEnvironmentId, targetInstanceName);
         await lockDatabaseTargets(client, organizationId, [initial.source, initial.destination]);
-        const locked = await readCloneTargets(client, organizationId, sourceOwnership, sourceDatabaseId, targetEnvironmentId, targetInstanceName);
+        const locked = await readCloneTargets(client, actor, sourceOwnership, sourceDatabaseId, targetEnvironmentId, targetInstanceName);
         assertSameCloneTargets(locked, {
           sourceProjectId: initial.source.projectId,
           sourceDatabaseName: initial.source.name,
@@ -1566,7 +1587,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
         await validateCloneTargets(client, organizationId, locked, { confirmed: confirmOverrides });
         const { source: sourceDb, target: targetEnv } = locked;
         const sourceEnv = sourceDb.environmentId
-          ? await resolveTargetEnvironment(client, organizationId, sourceDb.environmentId)
+          ? await resolveTargetEnvironment(client, actor, sourceDb.environmentId)
           : null;
         const confirmationEnv = sourceEnv?.protectionTier === 'protected' ? sourceEnv : targetEnv;
         const previewSummary = buildDatabaseClonePreview(
@@ -1659,6 +1680,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
       if (!isUuid(operationId)) {
         throw new OperationNotFound('Operation not found.');
       }
+      await refuseHidden(pool, actor, operationId, () => new OperationNotFound('Operation not found.'));
       await ensureOperationsQueue(boss);
 
       return transaction(pool, async client => {
@@ -1671,16 +1693,16 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
         let trafficConfirmationEnvironment: ProtectedEnvironmentRef | null = null;
         if (initial.status === 'awaiting_confirmation') {
           if (isTrafficOperation(initial.operationType)) {
-            const { service, environmentIds, protectedEnvironment } = await lockTrafficService(client, organizationId, initial.ownership, initial.resourceId);
+            const { service, environmentIds, protectedEnvironment } = await lockTrafficService(client, actor, initial.ownership, initial.resourceId);
             assertTrafficIdentity(initial, initial.parameters ?? {}, service, protectedEnvironment);
             trafficConfirmationEnvironment = protectedEnvironment;
             await assertTrafficAvailable(client, organizationId, service, environmentIds, { confirmed: confirmOverrides, operationId });
           } else if (initial.operationType === 'db_clone') {
-            const targets = await readOperationCloneTargets(client, toOperationRecord(initial));
+            const targets = await readOperationCloneTargets(client, toOperationRecord(initial), actor);
             assertSameCloneTargets(targets, initial.parameters ?? {});
             await lockDatabaseTargets(client, organizationId, [targets.source, targets.destination]);
           } else if (requiresDatabaseConfirmation(initial.operationType)) {
-            database = await resolveResource(client, organizationId, initial.ownership, initial.resourceId, 'database');
+            database = await resolveResource(client, actor, initial.ownership, initial.resourceId, 'database');
             if (initial.operationType === 'db_promote_replica') {
               database = await resolvePromotionEnvironment(client, organizationId, database,
                 String(initial.parameters?.masterInstanceName ?? ''));
@@ -1715,7 +1737,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
           );
         }
         if (pending.operationType === 'db_clone') {
-          const targets = await readOperationCloneTargets(client, toOperationRecord(pending));
+          const targets = await readOperationCloneTargets(client, toOperationRecord(pending), actor);
           assertSameCloneTargets(targets, pending.parameters ?? {});
           await validateCloneTargets(client, organizationId, targets, { confirmed: confirmOverrides, operationId });
         } else if (database) {
@@ -1724,7 +1746,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
 
         const environment = await resolveTargetEnvironment(
           client,
-          organizationId,
+          actor,
           pending.environmentId,
           'FOR SHARE OF e, ct',
         );
@@ -1735,7 +1757,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
           typeof pending.parameters?.confirmationEnvironmentId === 'string' ? pending.parameters.confirmationEnvironmentId : null;
         const confirmationEnvironmentId = trafficConfirmationEnvironment?.id ?? cloneConfirmationEnvironmentId;
         const confirmationEnvironment = confirmationEnvironmentId && confirmationEnvironmentId !== environment.id
-          ? await resolveTargetEnvironment(client, organizationId, confirmationEnvironmentId, 'FOR SHARE OF e, ct')
+          ? await resolveTargetEnvironment(client, actor, confirmationEnvironmentId, 'FOR SHARE OF e, ct')
           : environment;
         if (confirmationEnvironment.disconnected) throw new InvalidOperationError('Connect the source project before confirming this Operation.');
         if (confirmationText !== confirmationEnvironment.name) {
@@ -1791,7 +1813,8 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
     async cancelPendingTrafficOperation(ownership: OperationOwnership, resourceId: string, operationId: string) {
       if (!isUuid(operationId)) throw new OperationNotFound('Service traffic Operation not found.');
       return transaction(pool, async client => {
-        const { service } = await lockTrafficService(client, organizationId, ownership, resourceId, true);
+        const { service } = await lockTrafficService(client, actor, ownership, resourceId, true);
+        await refuseHidden(client, actor, operationId, () => new OperationNotFound('Service traffic Operation not found.'));
         const keys = [...serviceKeys(organizationId, service), operationId];
         const { rows: [pending] } = await client.query<OperationRow>(
           `SELECT ${OPERATION_COLUMNS} FROM operations WHERE ${serviceTrafficIdentity} AND id = $5 FOR UPDATE`, keys,
@@ -1821,7 +1844,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
     },
 
     async getServiceTrafficControl(ownership: OperationOwnership, resourceId: string) {
-      const service = await resolveResource(pool, organizationId, ownership, resourceId, 'service', false, true);
+      const service = await resolveResource(pool, actor, ownership, resourceId, 'service', false, true);
       const [control, operations, protectedEnv] = await Promise.all([
         readTrafficControl(pool, organizationId, service),
         readServiceTrafficOperations(pool, organizationId, service),
@@ -1845,7 +1868,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
 
     async setExternalServiceWritesEnabled(externalResourceId: string, enabled: boolean) {
       return transaction(pool, async client => {
-        const { service } = await lockTrafficService(client, organizationId, 'external', externalResourceId);
+        const { service } = await lockTrafficService(client, actor, 'external', externalResourceId);
         const { rows: [row] } = await client.query<ServiceTrafficControlState>(
           `INSERT INTO service_traffic_controls (organization_id, project_id, region, native_name,
              external_writes_enabled, external_writes_updated_by, external_writes_updated_at)
@@ -1864,7 +1887,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
 
     async resumeServiceAutoPromotion(ownership: OperationOwnership, resourceId: string) {
       return transaction(pool, async client => {
-        const { service, protectedEnvironment } = await lockTrafficService(client, organizationId, ownership, resourceId);
+        const { service, protectedEnvironment } = await lockTrafficService(client, actor, ownership, resourceId);
         const { rows: [row] } = await client.query<ServiceTrafficControlState>(
           `INSERT INTO service_traffic_controls (organization_id, project_id, region, native_name, promotion_generation)
            VALUES ($1, $2, $3, $4, 1)
@@ -1895,6 +1918,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
       }
       const releasingMissingHandle = resolution.mode === 'release_missing_handle';
       const opsPort = portOverride ?? readPort;
+      await refuseHidden(pool, actor, operationId, () => new OperationNotFound('Service traffic Operation not found.'));
       return transaction(pool, async client => {
         const { rows: [initial] } = await client.query<OperationRow>(
           `SELECT ${OPERATION_COLUMNS} FROM operations WHERE organization_id = $1 AND id = $2`,
@@ -1909,7 +1933,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
           throw new OperationNotFound('Service traffic Operation not found.');
         }
         const { service, protectedEnvironment } = await lockTrafficService(
-          client, organizationId, initial.ownership, initial.resourceId,
+          client, actor, initial.ownership, initial.resourceId,
         );
         const approvalName = protectedEnvironment?.name ?? initial.parameters?.confirmationEnvironmentName;
         if (typeof approvalName === 'string') {
@@ -2224,7 +2248,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
 
       const secret = await resolveResource(
         pool,
-        organizationId,
+        actor,
         'external',
         externalResourceId,
         'secret',
@@ -2244,7 +2268,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
       const pendingOp = await transaction(pool, async client => {
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
           [`secret-cleanup/${secret.projectId}/${secret.name}`]);
-        const locked = await resolveResource(client, organizationId, 'external', externalResourceId, 'secret', true);
+        const locked = await resolveResource(client, actor, 'external', externalResourceId, 'secret', true);
         if (locked.projectId !== secret.projectId || locked.name !== secret.name || locked.cloudTargetId !== secret.cloudTargetId) {
           throw new OperationConfirmationError('Secret target changed. Refresh before retrying.', 'invalid_state');
         }
@@ -2408,6 +2432,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
       if (!isUuid(operationId)) {
         throw new OperationNotFound('Operation not found.');
       }
+      await refuseHidden(pool, actor, operationId, () => new OperationNotFound('Operation not found.'));
       const { rows: [row] } = await pool.query<OperationRow>(
         `SELECT ${OPERATION_COLUMNS}, ${TRANSFER_CLEANUP_COLUMN}
          FROM operations

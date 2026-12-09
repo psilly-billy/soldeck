@@ -118,7 +118,7 @@ Deployments change a service outside OpenTofu. To avoid undoing a deploy, the Op
 | Local PostgreSQL (the Docker volume `postgres-data`, or your `DATABASE_URL`) | Your projects, environments, managed resources and their settings, what a sync found, changes, deployments, operations, Activity, the queue, the install id, and the email of the signed-in account. No tokens and no secret values. |
 | The records bucket in each project (`<project-id>-soldeck-state`, with a short suffix if that name is taken) | OpenTofu state for each environment, saved change previews, a record of the access bindings Soldeck gave workloads, and a small file per environment naming the Soldeck install that manages it. |
 | gcloud's credential file (`application_default_credentials.json` in gcloud's configuration folder) | Your Google sign-in. gcloud writes it; Soldeck only reads it and keeps access tokens in memory. |
-| A temp folder (`soldeck-work` in the system temp folder) | Working files for an OpenTofu run. Soldeck deletes each run's working folder when the run ends. |
+| A temp folder (`soldeck-work` in the system temp folder) | Working files for an OpenTofu run. Soldeck deletes each run's working folder when the run ends. A folder left behind by a crash or a power cut is deleted the next time the worker makes a working folder, once it is a day old. |
 | `.env` in the repository root | Your settings. No sign-in secret. |
 | Your browser | Display choices only, such as privacy on screen and the last region you chose. |
 
@@ -151,7 +151,7 @@ Background work covers:
 
 Each environment runs one active change at a time. While a change is planning, waiting for approval or applying, Soldeck refuses any other change to that environment. The environment explains why, for example "A change to your GCP resources is waiting for your approval."
 
-A running change also locks its project in the database, so other actions in that project must wait. OpenTofu's own state lock protects the recorded state as well. You cannot confirm past any of these locks.
+A running change also locks its project in the database, so other actions in that project must wait. OpenTofu's state lock protects the recorded state as well: for every OpenTofu command that can change the records, Soldeck puts the lock object next to them in the records bucket, runs OpenTofu, and removes exactly that lock once the command has ended, also when Soldeck had to stop it. Another Soldeck worker or OpenTofu run by hand waits for that lock like for any OpenTofu lock. A lock Soldeck did not take is never removed; the message says who holds it and how to release it (see [Troubleshooting](troubleshooting.md#opentofus-lock-on-the-records-is-held)). You cannot confirm past any of these locks.
 
 When an action has to wait, the page says so, for example "Waiting for the change that adds the database orders-db to finish in My project.", with a link to the running change. It retries the same request every 3 seconds and carries on by itself once the other change finishes. Click **Stop waiting** to give up; nothing has changed until then.
 

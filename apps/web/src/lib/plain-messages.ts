@@ -60,7 +60,9 @@ const KNOWN_SENTENCES: ReadonlyArray<readonly [string, string]> = [
   ['Service traffic changed or is still reconciling. Refresh the Service and create a new plan.', 'Service traffic changed, or Cloud Run is still updating it. Refresh the Service and start the change again.'],
   ['Pin Service traffic to explicit serving revisions in Traffic controls, then create a new plan.', 'Pin Service traffic to explicit serving revisions in Traffic controls, then start the change again.'],
   // Another run, locks and leases.
-  ['The OpenTofu backend lock is held.', 'Another run was still working on this environment.'],
+  // Only the opening sentence is replaced: the worker follows it with who took the lock, when, its
+  // lock ID and how to release it, and that text is shown as it is. A lock is not always another run.
+  ['The OpenTofu backend lock is held.', "The lock on this environment's records is still held."],
   ['The OpenTofu backend lock could not be inspected.', 'Soldeck could not check whether another run was working on this environment.'],
   ['The OpenTofu executor still holds a live lease.', 'Another run is still working on this environment.'],
   ['The previous OpenTofu executor may still be starting.', 'An earlier run may still be starting. Try again in a minute.'],

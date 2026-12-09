@@ -76,7 +76,9 @@ If the other Soldeck install is gone for good, you can take over an orphaned Clo
 
 Claiming imports the service into Soldeck the same way Adopt does and changes nothing in Google Cloud.
 
-When **Add to an Environment** or **This is mine** fails, the message says what Google or OpenTofu said: the permission your account is missing and on which resource, the API that is off, or that the service no longer exists. It never contains a token or a path on your computer. If the failure happened after the import had started, the message begins "The isolated state change needs administrator reconciliation." and the reason follows.
+When **Add to an Environment** or **This is mine** fails, the message says what Google or OpenTofu said: the permission your account is missing and on which resource, the API that is off, or that the service no longer exists. It never contains a token, a password, a private key, the email address of a person (also when it is URL-encoded or not written in ASCII), the user name of your computer, or a path on your computer. The address of a service account, of a Google group (`group:...`) and the `git@` of a Git address stay, because they name no person. A rule about a password ("password: must be at least 8 characters") also stays; a password written as a value is removed. If the failure happened after the import had started, the message begins "The isolated state change needs administrator reconciliation." and the reason follows, also when the service or its records changed under the preview. A failure Soldeck did not foresee (a defect in Soldeck) says "The worker log has the details." and is written to the terminal where Soldeck runs.
+
+Cancelling a preview that is still being prepared stops OpenTofu within a few seconds. Soldeck asks Google for nothing more for it and saves no plan.
 
 A service can use a secret or a database of another project. The preview lists it by the name Cloud Run gives it. If that project is in Soldeck but your account cannot reach it, the preview shows it like any resource Soldeck does not know: no link into Soldeck, and no word on whether it exists.
 

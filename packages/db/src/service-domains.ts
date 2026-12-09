@@ -22,6 +22,8 @@ import { environmentInstallConflicts } from './install-identity';
 import { installConflictWarning, type InstallConflict } from '../../core/src/install-identity';
 import { requireOverrides, type OverridableWarning } from '../../core/src/overrides';
 import { foreignInstallSql } from './physical-ownership';
+import { refuseHidden } from './project-reach';
+import { isUuid } from '../../core/src/applications';
 import { FOREIGN_INSTALL_REFUSAL, externalServiceChangeWarning } from '../../core/src/external-resources';
 
 type Queryable = Pool | PoolClient;
@@ -66,15 +68,22 @@ function assertConnected(row: ServiceRow | ManagedServiceRow): void {
   }
 }
 
+/**
+ * The Service a request names. A Service of a project the signed-in account cannot reach, and an
+ * id that is no id at all, end exactly like an id that names nothing (docs/adr/0006).
+ */
 async function resolveService(
-  db: Queryable, organizationId: string, origin: ServiceDomainOrigin, id: string, lock = false,
+  db: Queryable, actor: ActorContext, origin: ServiceDomainOrigin, id: string, lock = false,
 ) {
-  const values = [organizationId, id];
+  const missing = () => new ServiceDomainError('not_found', 'Service not found.');
+  if (!isUuid(id)) throw missing();
+  await refuseHidden(db, actor, id, missing);
+  const values = [actor.organizationId, id];
   if (origin === 'managed') {
     const { rows: [row] } = await db.query<ManagedServiceRow>(
       `${managedServiceSelect} AND mr.organization_id = $1 AND mr.id = $2 ${lock ? 'FOR SHARE OF mr, e, ct NOWAIT' : ''}`, values,
     );
-    if (!row) throw new ServiceDomainError('not_found', 'Service not found.');
+    if (!row) throw missing();
     return row;
   }
 
@@ -87,7 +96,7 @@ async function resolveService(
      WHERE er.organization_id = $1 AND er.id = $2 AND er.resource_type = 'service'
      ${lock ? 'FOR SHARE OF er, ct NOWAIT' : ''}`, values,
   );
-  if (!row) throw new ServiceDomainError('not_found', 'Service not found.');
+  if (!row) throw missing();
   return row;
 }
 
@@ -226,7 +235,7 @@ export function serviceDomains(pool: Pool, actor: ActorContext, port: ServiceDom
     let domainLock: string | undefined;
     let discard = false;
     try {
-      const row = await resolveService(client, actor.organizationId, origin, id);
+      const row = await resolveService(client, actor, origin, id);
       const target = domainTarget(actor.organizationId, row);
       const lockKey = JSON.stringify(['service-domain', target.projectId, target.region, domain]);
       const { rows: [lock] } = await client.query<{ acquired: boolean }>(
@@ -268,7 +277,7 @@ export function serviceDomains(pool: Pool, actor: ActorContext, port: ServiceDom
           if (!lock?.acquired) throw new ServiceDomainError('conflict', 'This Service is locked by another change.');
         }
 
-        const current = await resolveService(client, actor.organizationId, origin, id, true);
+        const current = await resolveService(client, actor, origin, id, true);
         if (row.cloudTargetId !== current.cloudTargetId ||
             targetKeys(target).join('/') !== targetKeys(domainTarget(actor.organizationId, current)).join('/')) {
           throw new ServiceDomainError('conflict', 'The Service target changed. Refresh before trying again.');
@@ -320,7 +329,7 @@ export function serviceDomains(pool: Pool, actor: ActorContext, port: ServiceDom
 
   return {
     async list(origin: ServiceDomainOrigin, id: string): Promise<ServiceDomainsResponse> {
-      const row = await resolveService(pool, actor.organizationId, origin, id);
+      const row = await resolveService(pool, actor, origin, id);
       const target = domainTarget(actor.organizationId, row);
       const { capability } = await inspectAccess(pool, actor, origin, row, target);
       if (!capability.supported) {

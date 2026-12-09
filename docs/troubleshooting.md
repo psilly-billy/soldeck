@@ -60,9 +60,34 @@ While nobody is signed in, the app shows "Background work is paused until you si
 | "SOLDECK_TOFU_BIN names a program that does not exist. …", "… names a program that could not be started (`<code>`). …", "… names a .cmd or .bat file. …" or "… names a drive without a folder on it (for example C:tofu.exe). …" | The setting does not point at the OpenTofu program. Set it to the full path of the program itself (`tofu.exe` on Windows, for example `C:\tools\tofu.exe`), or remove it to use `tofu` from `PATH`, then restart Soldeck. A path that starts with a slash and names no drive is read on the drive of the Soldeck folder. `pnpm doctor` shows the same sentence. |
 | "OpenTofu could not be started (`<code>`). …" | The `tofu` found on `PATH` cannot be run. Reinstall OpenTofu, or set `SOLDECK_TOFU_BIN` to the full path of the program. |
 | **Add to an Environment** or **This is mine** failed with "… The worker log has the details." | Something failed that Soldeck did not foresee. The terminal where Soldeck runs has one line for that change with the cause. When Google or OpenTofu refused the change, the message itself says what they said (for example the missing permission and the resource). |
+| "OpenTofu `<step>` timed out: it ran longer than 90 minutes and was stopped, together with the programs it started. …" | An OpenTofu command did not finish. A command that can still succeed always ends well within 90 minutes (the access token it is given lasts one hour at most), so this one was stuck. Soldeck stopped it and the programs it started, and removed the lock it had taken on the records. Look at the resource in the Google Cloud console, then try again. A change that had started applying waits for recovery, as any interrupted apply does. |
+| "The OpenTofu backend lock is held. … its lock ID is `<ID>`. …" (in the app: "The lock on this environment's records is still held. …", followed by the same details) | Somebody holds OpenTofu's lock on this Environment's records. See [OpenTofu's lock on the records is held](#opentofus-lock-on-the-records-is-held) below. |
+| "This plan was made while Soldeck signed in to Google Cloud with a sign-in file, and Soldeck now signs in without one. …" | The sign-in changed between the preview and the apply (for example the gcloud sign-in file was removed and Soldeck now uses the machine's own identity). Nothing was read or changed. Preview the change again, then apply the new preview. |
+| "Your Google account can't use `<project>` for API quota … OpenTofu sends the quota project named in your sign-in file (quota_project_id …" | Your gcloud sign-in file names a quota project your account may not use, or that no longer exists. Pick another one with `gcloud auth application-default set-quota-project <project>`, or ask for `serviceusage.services.use` on that project. See [Known limits](known-limits.md). |
 | A dialog titled "Waiting for another change" | Another change is running in the same project. Soldeck sends your request again every 3 seconds and carries on by itself. Click **Stop waiting** to give up; nothing changes until then. See [How it works](how-it-works.md#one-change-at-a-time). |
 | "A change to your GCP resources is waiting for your approval." | The environment is Protected and has a change waiting for you. Apply it first. See [How it works](how-it-works.md#approval). |
 | A change stays where it is and nothing happens | The worker is not running. **System health** shows **Background worker** as Missing or Stale, and `pnpm doctor` says the worker "has never reported in" or its "heartbeat is stale". Start Soldeck with `pnpm start`, or run `pnpm worker` in a second terminal. The worker counts as running if it reported in during the last 60 seconds. |
+
+### OpenTofu's lock on the records is held
+
+Before OpenTofu changes or plans an Environment, Soldeck puts a lock object next to that Environment's records in the records bucket: `default.tflock`. While it is there, no other Soldeck run and no OpenTofu run by hand can change those records.
+
+Soldeck removes its own lock as soon as its OpenTofu command has ended, also when Soldeck had to stop the command (a cancel, the 90-minute limit, or any stop on Windows). It removes only a lock that this command took, and only if nobody has replaced it since. A lock stays in three cases:
+
+- Another program holds it: another Soldeck worker that works on the same Environment, or OpenTofu run by hand against the same records. Wait until that program has finished, then try again.
+- Soldeck itself could not remove it: the worker was stopped while the command ran, or the computer lost its connection at that moment. If the worker is still running, its next preview, apply or check of these records removes the lock (only that exact lock, by its lock ID). After a restart it does not know the lock any more, and you release it by hand.
+- OpenTofu's own lock while there are no records yet: OpenTofu takes the lock itself for the moment it writes the first, empty records of a new Environment (in `tofu init`, or in a later command if the records object was removed meanwhile), and Soldeck leaves the lock to OpenTofu then. If Soldeck stopped OpenTofu in exactly that moment, that lock stays.
+
+When an Environment's records are removed (after its teardown, or when its Application is deleted), the lock object is removed with them, whoever took it. Do not run OpenTofu by hand against an Environment you are removing.
+
+The message says who took the lock (a Soldeck worker or an OpenTofu command, on this computer or another), when, and its lock ID. To release it by hand:
+
+1. Make sure nothing is working on this Environment: no other Soldeck worker running a change on it (check **System health** and the Environment's changes) and no OpenTofu that you or a script started. Releasing a lock that a running program holds can damage the records.
+2. Release exactly the lock the message names. Either:
+   - In the Google Cloud console, open the records bucket of the project (**Cloud Storage → Buckets**), go to the folder the message names, open `default.tflock`, and check that its generation is the lock ID from the message. Then delete that object. If the generation is different, somebody took a new lock meanwhile: start again at step 1.
+   - Or with the Cloud Storage command line, which checks the generation for you: `gcloud storage rm gs://<bucket>/<folder>/default.tflock --if-generation-match=<lock ID>`.
+   - Or, if you use OpenTofu with these records yourself, `tofu force-unlock -force <lock ID>` in a folder set up for that bucket and prefix. OpenTofu deletes the object only if its generation is still that lock ID.
+3. In Soldeck, choose **Check again and continue** on the change that waits, or start the change again.
 
 ## The database
 

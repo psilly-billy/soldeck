@@ -16,7 +16,7 @@ import { activeBucketStatusesSql, bucketOperationTypesSql } from './migrations/0
 import { activeStateMoveStatusesSql } from './migrations/045-project-state-buckets';
 import { lockOperationLease } from './operation-provider-steps';
 import { requestTransaction } from './change-queue';
-import { hiddenTargetsOf } from './project-reach';
+import { hiddenTargetsOf, refuseHidden } from './project-reach';
 
 type Queryable = Pool | PoolClient;
 type Enqueue = (client: PoolClient, boss: PgBoss, organizationId: string, operationId: string, startAfter?: Date) => Promise<void>;
@@ -401,6 +401,8 @@ function parseMoveRequest(body: unknown): { requestId: string } {
  */
 export function stateLocations(pool: Pool, boss: PgBoss, actor: ActorContext, enqueue: Enqueue) {
   const organizationId = actor.organizationId;
+  /** A project the account cannot reach is answered exactly like one that does not exist (docs/adr/0006). */
+  const missing = () => new StateLocationRequestError('not_found', 'Project not found.', 404);
 
   async function latestMove(db: Queryable, targetId: string) {
     const { rows: [move] } = await db.query<NonNullable<CloudTargetStateLocation['move']>>(`SELECT ${MOVE_COLUMNS}
@@ -411,15 +413,16 @@ export function stateLocations(pool: Pool, boss: PgBoss, actor: ActorContext, en
 
   return {
     async get(targetId: string): Promise<CloudTargetStateLocation> {
+      await refuseHidden(pool, actor, targetId, missing);
       const row = await findTargetStateRow(pool, organizationId, targetId);
-      if (!row) throw new StateLocationRequestError('not_found', 'Project not found.', 404);
+      if (!row) throw missing();
       return toLocation(row, await latestMove(pool, targetId));
     },
 
     async requestMove(targetId: string, body: unknown): Promise<CloudTargetStateLocation> {
       // A generic client may send `confirmOverrides`; this request has no warnings, so it is ignored.
       const { requestId } = parseMoveRequest(splitConfirmOverrides(body).body);
-      if (!isUuid(targetId)) throw new StateLocationRequestError('not_found', 'Project not found.', 404);
+      if (!isUuid(targetId)) throw missing();
       // Answers `waiting_for_change` instead of blocking while a change holds the project row.
       await requestTransaction(pool, { organizationId, cloudTargetId: targetId, hiddenCloudTargetIds: hiddenTargetsOf(actor) }, async client => {
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`state-move-request/${organizationId}/${requestId}`]);
@@ -432,8 +435,10 @@ export function stateLocations(pool: Pool, boss: PgBoss, actor: ActorContext, en
           }
           return;
         }
+        // Where an id of nothing is found to be one: a request ID used for another project is a conflict for both.
+        await refuseHidden(client, actor, targetId, missing);
         const target = await findTargetStateRow(client, organizationId, targetId, 'FOR UPDATE');
-        if (!target) throw new StateLocationRequestError('not_found', 'Project not found.', 404);
+        if (!target) throw missing();
         if (target.disconnected) throw new StateLocationRequestError('target_disconnected', 'Connect the project first.');
         if (target.source !== 'legacy' || !target.bucket) {
           throw new StateLocationRequestError('not_legacy', target.source === 'project'

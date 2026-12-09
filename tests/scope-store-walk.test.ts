@@ -17,6 +17,15 @@
  * an id, cannot be forgotten: it is either walked and found sound, or it fails here until someone
  * decides.
  *
+ * Ids are found where a request puts them: a parameter named `id`, `…Id` or `…Ids`; a parameter
+ * listed in IDS_UNDER_OTHER_NAMES (such as the `backup` of a restore); and a field named so inside
+ * an object the function is given (`input.environmentId`). Every other parameter must be listed in
+ * NOT_AN_ID, so a new parameter that carries an id under a new name fails here until someone looks.
+ * A function with two ids or more is also called with every id naming a row of the hidden project
+ * at once, which must end like a call whose ids all name nothing: a check on one id that the query
+ * of the other covers is only seen that way. A request repeated with the same request ID is tried
+ * in tests/scope-store-replay.test.ts.
+ *
  * Every call runs inside a transaction that is rolled back, so nothing a call changes is kept and
  * the walk can call functions that delete. No call reaches Google: a store that gets as far as
  * asking the cloud about a hidden row fails the comparison.
@@ -31,9 +40,11 @@ import { createTestDatabase, type TestDatabase } from './test-database';
 const modules = import.meta.glob<Record<string, unknown>>('../packages/db/src/*.ts');
 
 const WRITES_AN_ENTRY = 'Writes an Activity entry for a row its caller has found already. Its `actor` is the name the entry carries, not an account, and no request reaches it directly.';
-const REFUSES_THE_SPEC_FIRST = 'Refuses the input of the walk first (it is no complete spec). `assertReachable` runs before the Environment is read, as in upsertSecret and listForEnvironment, which the walk decides.';
+const REFUSES_THE_SPEC_FIRST = 'Refuses the input of the walk first (it is no complete spec). `assertReachable` runs before the Environment is read, as in upsertSecret and listForEnvironment, which the walk decides. tests/scope-store-unchanged-edit.test.ts sends a complete spec of a stored Bucket.';
 const NO_ROW_ID = 'No id of a row: the key that makes a repeated request the same request.';
 const CHECKED_BY_THE_ADOPTION_TEST = 'The walk has no resource of the kind this needs, so every id ends "not found". tests/scope-resource-adoption.test.ts adopts, claims and releases with a hidden project and with an id of nothing.';
+const NARROWS_A_CHECKED_LIST = 'Only narrows a list of the Environment named by environmentId, which the walk decides: a row of a project the account cannot reach is never in that list, so nothing of it is shown.';
+const ONLY_AMONG_ITS_OWN = 'Only looked for among the rows of the resource named by the other id of the call, which the walk decides: a row of another project never matches, and an id that names nothing ends the same way.';
 const ONLY_A_DELETED_PROJECT = 'Finds only a project deleted in Google, and the projects of the walk are not. tests/scope-project-deletion.test.ts ("the store itself refuses a project the account cannot reach") deletes one and checks this.';
 
 /**
@@ -62,168 +73,72 @@ const NOT_DECIDED_BY_THE_WALK: Record<string, string> = {
   'projectDeletions.findDeleted targetId': ONLY_A_DELETED_PROJECT,
   'projectDeletions.notePurged targetId': ONLY_A_DELETED_PROJECT,
   'projectDeletions.removeFromList targetId': ONLY_A_DELETED_PROJECT,
+  'deployments.recoverBuild buildId':
+    'No id of a row: the Cloud Build ID shown in Google Cloud. It is stored on the deployment found through deploymentId, which the walk decides.',
+  'deployments.listProtectionNames managedResourceId': NARROWS_A_CHECKED_LIST,
+  'deployments.listSources managedResourceId': NARROWS_A_CHECKED_LIST,
+  'deployments.listDeployments beforeId': NARROWS_A_CHECKED_LIST,
+  'githubAppInstallations.requireInstallation installationId':
+    'No id of a row of a project: a GitHub App installation belongs to the Google accounts that connected it (docs/adr/0007), and requireGitHubConnection answers one the account has no connection to like one that does not exist.',
+  'managedResources.releasePreparedCutoverChange adminMutationId': ONLY_AMONG_ITS_OWN,
+  'day2Operations.requestCandidateHealthTag deploymentId': ONLY_AMONG_ITS_OWN,
+  'day2Operations.triggerJobRun _resourceId':
+    'Refuses every call before it reads anything: a Job run starts through jobs.run, which the walk decides.',
+  'retainedDatabaseBackups.delete backupId':
+    'No id of a row: the Cloud SQL backup ID, asked of Google in the project named by cloudTargetId, which the walk decides first.',
 };
 
 /**
- * Stores that do not leave out a hidden project by themselves yet, with each id parameter the walk
- * found unchecked or could not decide. They are safe today only through the first layer: every
- * route that calls them takes the id as an address, which the request check refuses before the
- * handler runs (tests/scope-hidden-missing-parity.test.ts walks every route). Each is to get its
- * own check like the stores that are not listed. A name that is listed but sound, or a new
- * parameter that is not sound, fails the test.
+ * Parameters that carry the id of a stored row under a name the rule above does not catch, by
+ * `function.method parameter`, with the tables the id may name a row of.
  */
-const WITHOUT_ITS_OWN_CHECK: Record<string, string[]> = {
-  projectApis: [
-    'projectApis.list cloudTargetId',
-    'projectApis.enable id',
-    'projectApis.disable id',
-  ],
-  cloudAuditsAndTeardown: [
-    'cloudAuditsAndTeardown.requestCloudAudit cloudTargetId',
-    'cloudAuditsAndTeardown.listCloudAudits cloudTargetId',
-    'cloudAuditsAndTeardown.getCloudAudit auditId',
-    'cloudAuditsAndTeardown.requestTeardown environmentId',
-    'cloudAuditsAndTeardown.confirmTeardown teardownId',
-    'cloudAuditsAndTeardown.listTeardowns environmentId',
-    'cloudAuditsAndTeardown.getTeardown teardownId',
-    'cloudAuditsAndTeardown.reconcileEnvironmentTeardown teardownId',
-  ],
-  billing: [
-    'billing.get id',
-    'billing.clearConfig id',
-    'billing.refresh id',
-    'billing.saveConfig id',
-  ],
-  databaseMetrics: [
-    'databaseMetrics.read databaseId',
-  ],
-  deployments: [
-    'deployments.candidateHealthTarget deploymentId',
-    'deployments.checkCandidateHealth deploymentId',
-    'deployments.getRollbackTarget id',
-    'deployments.getDeployment id',
-    'deployments.listProtectionNames environmentId',
-    'deployments.listSources environmentId',
-    'deployments.listMigrationJobs environmentId',
-    'deployments.listDeployments environmentId',
-    'deployments.configureGitSource managedResourceId',
-    'deployments.configureGitSource environmentId',
-    'deployments.recoverRollout managedResourceId',
-    'deployments.recoverRollout deploymentId',
-    'deployments.recoverRollout environmentId',
-    'deployments.recoverServiceRollout managedResourceId',
-    'deployments.recoverServiceRollout deploymentId',
-    'deployments.recoverServiceRollout environmentId',
-    'deployments.recoverBuild managedResourceId',
-    'deployments.recoverBuild deploymentId',
-    'deployments.recoverBuild buildId',
-    'deployments.recoverBuild environmentId',
-    'deployments.recoverMigration managedResourceId',
-    'deployments.recoverMigration deploymentId',
-    'deployments.recoverMigration environmentId',
-    'deployments.listProtectionNames managedResourceId',
-    'deployments.listSources managedResourceId',
-    'deployments.listDeployments beforeId',
-  ],
-  driftReview: [
-    'driftReview.readSchedule cloudTargetId',
-    'driftReview.updateSchedule cloudTargetId',
-    'driftReview.listItems cloudTargetId',
-    'driftReview.transitionItem id',
-  ],
-  externalResourceDeletion: [
-    'externalResourceDeletion.preview id',
-    'externalResourceDeletion.request id',
-  ],
-  externalResources: [
-    'externalResources.requestDiscovery cloudTargetId',
-    'externalResources.readArchitecture cloudTargetId',
-    'externalResources.listForCloudTarget cloudTargetId',
-    'externalResources.getById resourceId',
-    'externalResources.observe resourceId',
-    'externalResources.attemptStructuralMutation resourceId',
-  ],
-  githubAppInstallations: [
-    'githubAppInstallations.requireEnvironment environmentId',
-    'githubAppInstallations.requireService serviceId',
-    'githubAppInstallations.requireInstallation installationId',
-  ],
-  iam: [
-    'iam.get id',
-    'iam.check id',
-    'iam.mutateBinding id',
-    'iam.mutateMemberAccess id',
-    'iam.createServiceAccount id',
-    'iam.setServiceAccountState id',
-  ],
-  managedResources: [
-    'managedResources.upsertResource environmentId',
-    'managedResources.releasePreparedCutoverChange changeId',
-    'managedResources.removeService environmentId',
-    'managedResources.removeResource environmentId',
-    'managedResources.listForEnvironment environmentId',
-    'managedResources.listChangesForEnvironment environmentId',
-    'managedResources.getChange changeId',
-    'managedResources.confirmChange changeId',
-    'managedResources.previewBlueprint environmentId',
-    'managedResources.launchBlueprint environmentId',
-    'managedResources.releasePreparedCutoverChange adminMutationId',
-    'managedResources.createServiceFromGitHub environmentId',
-    'managedResources.upsertService environmentId',
-    'managedResources.removeService serviceId',
-    'managedResources.reconcileChange changeId',
-  ],
-  getStateLocations: [
-    'getStateLocations.get targetId',
-    'getStateLocations.requestMove targetId',
-  ],
-  getExternalResourceDeletion: [
-    'getExternalResourceDeletion.preview resourceId',
-    'getExternalResourceDeletion.request resourceId',
-  ],
-  day2Operations: [
-    'day2Operations.confirmOperation operationId',
-    'day2Operations.cancelPendingTrafficOperation resourceId',
-    'day2Operations.getServiceTrafficControl resourceId',
-    'day2Operations.setExternalServiceWritesEnabled externalResourceId',
-    'day2Operations.resumeServiceAutoPromotion resourceId',
-    'day2Operations.getOperation operationId',
-    'day2Operations.triggerJobRun _resourceId',
-    'day2Operations.triggerDatabaseBackup resourceId',
-    'day2Operations.requestDatabaseBackupDelete resourceId',
-    'day2Operations.requestDatabaseOperation resourceId',
-    'day2Operations.listDatabaseBackups resourceId',
-    'day2Operations.listLiveDatabaseBackups resourceId',
-    'day2Operations.requestDatabaseRestore targetEnvironmentId',
-    'day2Operations.requestDatabaseRestore targetDatabaseId',
-    'day2Operations.requestDatabaseClone sourceDatabaseId',
-    'day2Operations.requestDatabaseClone targetEnvironmentId',
-    'day2Operations.cancelPendingTrafficOperation operationId',
-    'day2Operations.resolveUnknownTrafficOperation operationId',
-    'day2Operations.requestCandidateHealthTag resourceId',
-    'day2Operations.requestCandidateHealthTag deploymentId',
-    'day2Operations.requestServiceTrafficUpdate resourceId',
-    'day2Operations.requestServiceRollback resourceId',
-    'day2Operations.triggerExternalRevisionRollback externalResourceId',
-    'day2Operations.rotateExternalSecret externalResourceId',
-  ],
-  serviceDomains: [
-    'serviceDomains.list id',
-    'serviceDomains.create id',
-    'serviceDomains.delete id',
-  ],
-  stateLocations: [
-    'stateLocations.get targetId',
-    'stateLocations.requestMove targetId',
-  ],
-  retainedDatabaseBackups: [
-    'retainedDatabaseBackups.list cloudTargetId',
-    'retainedDatabaseBackups.delete cloudTargetId',
-    'retainedDatabaseBackups.delete backupId',
-  ],
-  admitExternalBucketDelete: [
-    'admitExternalBucketDelete id',
-  ],
+const IDS_UNDER_OTHER_NAMES: Record<string, string[]> = {
+  // The id of a recorded backup (or a selector of a live one, an object: not tried here).
+  'day2Operations.requestDatabaseRestore backup': ['database_backups'],
+};
+
+const SPEC = 'A request body or part of one: no id itself. Id fields inside it are walked one by one (see `fieldWalks`).';
+const A_NAME = 'A name, a choice or a value typed by the user, not the id of a stored row.';
+const AN_ORIGIN = 'Whether a resource is the own one of Soldeck or one found in Google: the walk tries both.';
+const CONFIRMATION = 'What the user typed or was shown to confirm, compared with the row the call names.';
+const A_CALLBACK = 'A function the caller passes (it asks Google or GitHub, or builds a value); the walk gives one that refuses.';
+/**
+ * Parameters that are no id of a stored row, by name, with what they are. A walked function with a
+ * parameter that is in none of the lists fails the walk: it may carry an id under a new name.
+ */
+const NOT_AN_ID: Record<string, string> = {
+  input: SPEC, raw: SPEC, body: SPEC, request: SPEC, parameterInput: SPEC, resolution: SPEC, baseline: SPEC, query: SPEC,
+  value: A_NAME, name: A_NAME, email: A_NAME, rawDomain: A_NAME, executionName: A_NAME, revisionNameInput: A_NAME,
+  secretValueInput: A_NAME, targetInstanceNameInput: A_NAME, enabled: A_NAME, google: A_NAME, operationType: A_NAME,
+  displayName: A_NAME, windowInput: A_NAME, imageInput: A_NAME, pointInTimeInput: A_NAME, portOverride: A_NAME, status: A_NAME,
+  kind: A_NAME, outcome: A_NAME, action: A_NAME, mutationType: A_NAME, resourceType: A_NAME, computeDriver: A_NAME, command: A_NAME,
+  promote: A_NAME, recoveryAction: A_NAME, approvedBy: A_NAME, _argsInput: A_NAME,
+  origin: AN_ORIGIN, ownership: AN_ORIGIN, ownershipInput: AN_ORIGIN, sourceOwnershipInput: AN_ORIGIN, _ownershipInput: AN_ORIGIN,
+  confirmOverrides: 'The codes of the warnings the user accepted.',
+  confirmationText: CONFIRMATION, confirmation: CONFIRMATION, confirmationName: CONFIRMATION, expectedPlanDigest: CONFIRMATION,
+  resolveBranch: A_CALLBACK, probe: A_CALLBACK, verifyGitHubSource: A_CALLBACK, prepareSpec: A_CALLBACK, onQueued: A_CALLBACK,
+  accepts: A_CALLBACK, databaseBackupFor: A_CALLBACK,
+  within: 'The transaction of a caller that has found and checked its rows already.',
+  target: 'The database a caller has found already (auditAdminMutation, which only writes an entry).',
+  details: 'What a caller writes into an Activity entry.',
+  extraDetails: 'What a caller writes into an Activity entry.',
+};
+
+/**
+ * Fields inside a request body named like an id that are no id of a stored row. Every other such
+ * field the walk finds in a body it sends is walked.
+ */
+const NOT_A_ROW_ID_FIELD: Record<string, string> = {
+  requestId: 'The key that makes a repeated request the same request; a repeat is tried in tests/scope-store-replay.test.ts.',
+  installationId: 'The id of a GitHub App installation, which belongs to the Google accounts that connected it (docs/adr/0007).',
+  repositoryId: 'The id of a GitHub repository.',
+  externalBackupId: 'The Cloud SQL backup ID, asked of Google in the project of the database the call names.',
+  expectedUniqueId: 'The unique ID Google gives a service account, compared with what Google answers.',
+  blueprintId: 'The name of a Blueprint built into Soldeck.',
+  projectId: 'A Google Cloud project ID, compared with the project of the row the call names.',
+  billingProjectId: 'The Google Cloud project ID of the billing export, typed by the user.',
+  datasetId: 'The name of a BigQuery dataset, typed by the user.',
+  accountId: 'The name of a new service account, typed by the user.',
 };
 
 /** Values for parameters that are no ids, by name: enough for a function to get as far as reading its row. */
@@ -237,8 +152,75 @@ const otherValues = (): Record<string, unknown> => ({
   google: 'NOT_VISIBLE',
 });
 
-/** The same for one function, where its input has a shape of its own. */
-const INPUTS: Record<string, Record<string, unknown>> = {
+/** A request id the walk sends where one is needed: every call is rolled back, so one id serves all. */
+const WALK_REQUEST_ID = '00000000-0000-4000-8000-00000000aa11';
+const WALK_SERVICE_ACCOUNT = 'walked@example-walk-seen-0001.iam.gserviceaccount.com';
+const WALK_TRAFFIC = { expectedTraffic: [{ type: 'latest', percent: 100 }], expectedDesiredTraffic: [{ type: 'latest', percent: 100 }], expectedEtag: 'walked-etag' };
+
+/**
+ * The same for one function, where its input has a shape of its own: a complete request, so the
+ * function gets past its checks of the input to where it looks up the id (else the walk would learn
+ * nothing about it). A function, as some values are rows of the seeded projects.
+ */
+const inputs = (): Record<string, Record<string, unknown>> => ({
+  'applications.createEnvironment': { input: { name: 'walked-name', protectionTier: 'standard', cloudTargetId: visible.rows.cloud_targets } },
+  'projectApis.enable': { input: { serviceName: 'run.googleapis.com' } },
+  'projectApis.disable': { input: { serviceName: 'run.googleapis.com', serviceNameConfirmation: 'run.googleapis.com' } },
+  'cloudAuditsAndTeardown.reconcileEnvironmentTeardown': { input: { action: 'replan' } },
+  'billing.saveConfig': { input: { billingProjectId: 'example-billing-walk', datasetId: 'walked', tableName: 'walked' } },
+  admitExternalBucketDelete: { raw: {
+    bucketNameConfirmation: 'walked-bucket', requestId: WALK_REQUEST_ID, expectedMetageneration: '1', externalWriteConfirmed: true,
+    emptyBeforeDelete: false, protectedEnvironmentConfirmations: [],
+    expectedIdentity: { projectId: 'example-walk-seen-0001', projectNumber: '1', bucketName: 'walked-bucket', timeCreated: '2026-01-01T00:00:00Z' },
+  } },
+  'deployments.configureGitSource': { input: { sourceType: 'git_cloud_build', repo: 'example/walked', branch: 'main', buildStrategy: 'dockerfile' } },
+  'deployments.recoverRollout': { resolution: 'recheck' },
+  'deployments.recoverServiceRollout': { resolution: 'recheck' },
+  'deployments.recoverBuild': { resolution: 'resume' },
+  'deployments.recoverMigration': { input: { resolution: 'recheck' } },
+  'iam.mutateBinding': { raw: {
+    requestId: WALK_REQUEST_ID, action: 'grant', member: 'user:walked@example.com', role: 'roles/viewer', expectedEtag: 'walked-etag',
+    confirmation: { member: 'user:walked@example.com', role: 'roles/viewer' },
+  } },
+  'iam.mutateMemberAccess': { raw: {
+    requestId: WALK_REQUEST_ID, action: 'remove', member: 'user:walked@example.com', expectedEtag: 'walked-etag',
+    confirmation: { member: 'user:walked@example.com', grant: [], revoke: [] },
+  } },
+  'iam.createServiceAccount': { raw: { requestId: WALK_REQUEST_ID, accountId: 'walked-account', displayName: 'Walked', confirmation: { accountId: 'walked-account' } } },
+  'iam.setServiceAccountState': {
+    email: WALK_SERVICE_ACCOUNT,
+    raw: { requestId: WALK_REQUEST_ID, action: 'enable', expectedUniqueId: '1', confirmation: { email: WALK_SERVICE_ACCOUNT } },
+  },
+  'managedResources.previewBlueprint': { input: { blueprintId: 'scheduled-etl', params: { stackPrefix: 'walked' } } },
+  'managedResources.launchBlueprint': { input: { blueprintId: 'scheduled-etl', params: { stackPrefix: 'walked' }, requestId: WALK_REQUEST_ID } },
+  'managedResources.createServiceFromGitHub': { raw: {
+    requestId: WALK_REQUEST_ID, name: 'walked-service', repository: 'example/walked', branch: 'main', installationId: '1', repositoryId: '1',
+    buildStrategy: 'dockerfile', automaticDeploy: false,
+  } },
+  'managedResources.upsertService': { input: {
+    name: 'walked-service', port: 8080, cpuPreset: '1', memoryPreset: '512Mi', minInstances: 0, maxInstances: 3, ingress: 'private',
+  } },
+  'managedResources.reconcileChange': { input: { action: 'reverify_and_resume' } },
+  'getStateLocations.requestMove': { body: { requestId: WALK_REQUEST_ID } },
+  'stateLocations.requestMove': { body: { requestId: WALK_REQUEST_ID } },
+  'getExternalResourceDeletion.request': { input: {} },
+  'day2Operations.requestDatabaseBackupDelete': {
+    resourceId: visible.rows['managed_resources: database'],
+    input: { externalBackupId: '1', confirmation: '1', environmentId: visible.rows.environments },
+  },
+  'day2Operations.requestDatabaseOperation': { operationType: 'db_backup', parameterInput: {} },
+  'day2Operations.requestDatabaseRestore': { backup: visible.rows.database_backups },
+  'day2Operations.requestDatabaseClone': { targetInstanceNameInput: 'walked-clone' },
+  'day2Operations.resolveUnknownTrafficOperation': { resolution: { mode: 'recheck' } },
+  // The Service the walk's traffic Operation belongs to.
+  'day2Operations.cancelPendingTrafficOperation': { resourceId: visible.rows['managed_resources: failed service'] },
+  'day2Operations.requestCandidateHealthTag': { resourceId: visible.rows['managed_resources: failed service'], enabled: true, input: WALK_TRAFFIC },
+  'day2Operations.requestServiceTrafficUpdate': { input: { ...WALK_TRAFFIC, desiredTraffic: [{ type: 'latest', percent: 100 }] } },
+  'day2Operations.requestServiceRollback': { input: { ...WALK_TRAFFIC, mode: 'single_revision', revisionName: 'walked-00001-abc' } },
+  'day2Operations.triggerExternalRevisionRollback': { revisionNameInput: 'walked-00001-abc', baseline: WALK_TRAFFIC },
+  'day2Operations.rotateExternalSecret': { secretValueInput: 'walked-secret-value' },
+  'serviceDomains.create': { request: { domain: 'walked.example.com', confirmed: true } },
+  'serviceDomains.delete': { rawDomain: 'walked.example.com', request: { expectedUid: 'walked-uid', domainConfirmation: 'walked.example.com' } },
   'managedExtras.upsertBucket': { input: { name: 'walked-bucket' } },
   'managedExtras.upsertJob': { input: { name: 'walked-job', image: 'europe-west1-docker.pkg.dev/example/walked/job:1' } },
   'managedExtras.upsertDatabase': { input: { name: 'walked-database' } },
@@ -248,10 +230,10 @@ const INPUTS: Record<string, Record<string, unknown>> = {
   'databaseAdministration.rotatePassword': { body: { name: 'walked', password: 'A-walked-password-of-some-length-1!' } },
   'jobs.cancel': { raw: { expectedExecutionUid: 'walked-uid' } },
   'jobs.schedule': { raw: { action: 'pause' } },
-};
+});
 
 /** The check itself, and what it is built from: they answer whether a row is hidden, which is the point. */
-const THE_CHECK_ITSELF = new Set(['isHiddenFrom', 'hiddenTargetsOf']);
+const THE_CHECK_ITSELF = new Set(['isHiddenFrom', 'hiddenTargetsOf', 'refuseHidden']);
 
 const CHANGE_QUEUE = 'Its `scope` is not an account: it is the project or Environment a change waits for, with the hidden projects of whoever asked. tests/waiting-for-change.test.ts and tests/scope-project-deletion.test.ts check that a change of a hidden project is not told.';
 const INSTALL_ANSWER = 'Takes no id of a row: it acts on every Environment of the projects the account reaches. tests/scope-install-notice-and-activity.test.ts and tests/multiple-installs-take-over.test.ts check what it leaves alone.';
@@ -307,12 +289,24 @@ beforeAll(async () => {
         await pool.query(`UPDATE database_admin_mutations SET database_id = $2 WHERE organization_id = $1 AND id = $3`,
           [organizationId, managed!.id, project.rows.database_admin_mutations]);
       }
-      if (kind === 'secret') continue;
       const { rows: [external] } = await pool.query<{ id: string }>(`INSERT INTO external_resources
           (organization_id, cloud_target_id, resource_type, native_name, region)
         VALUES ($1, $2, $3, $4, 'europe-west1') RETURNING id`, [organizationId, project.rows.cloud_targets, kind, `x-${name}`]);
       project.rows[`external_resources: ${kind}`] = external!.id;
     }
+    // A Service whose first apply failed: the one kind of Service `removeService` takes away by itself.
+    const { rows: [failed] } = await pool.query<{ id: string }>(`INSERT INTO managed_resources
+        (organization_id, environment_id, resource_type, name, spec, status)
+      VALUES ($1, $2, 'service', $3, '{}'::jsonb, 'failed') RETURNING id`,
+    [organizationId, project.rows.environments, `m-${project.rows.cloud_targets!.slice(0, 8)}-failed`]);
+    project.rows['managed_resources: failed service'] = failed!.id;
+    // A traffic change of that Service, finished (so it locks nothing): the Operations of a Service's traffic are found through it.
+    const { rows: [traffic] } = await pool.query<{ id: string }>(`INSERT INTO operations
+        (organization_id, operation_type, ownership, resource_id, resource_name, cloud_target_id, environment_id, status, parameters)
+      VALUES ($1, 'service_traffic_update', 'managed', $2, $3, $4, $5, 'failed', $6) RETURNING id`,
+    [organizationId, failed!.id, `m-${project.rows.cloud_targets!.slice(0, 8)}-failed`, project.rows.cloud_targets, project.rows.environments,
+      { projectId: project.projectId, region: 'europe-west1' }]);
+    project.rows['operations: traffic'] = traffic!.id;
   }
 }, 120_000);
 
@@ -389,6 +383,8 @@ const TABLES_OF: Record<string, string[]> = {
   managedResourceId: ['managed_resources'], serviceId: ['managed_resources'],
   externalResourceId: ['external_resources'], externalId: ['external_resources'],
   resourceId: ['managed_resources', 'external_resources'], databaseId: ['managed_resources: database', 'external_resources: database'],
+  sourceDatabaseId: ['managed_resources: database', 'external_resources: database'],
+  targetDatabaseId: ['managed_resources: database', 'external_resources: database'],
   operationId: ['operations'], deploymentId: ['deployments'], changeId: ['structural_changes'], discoveryId: ['discovery_runs'],
   mutationId: ['database_admin_mutations'], teardownId: ['environment_teardowns'], auditId: ['cloud_audits'],
   deletionId: ['application_deletions'], itemId: ['drift_review_items'],
@@ -399,6 +395,9 @@ const tablesOf = (name: string) => {
   const tables = TABLES_OF[name.replace(/s$/, '')];
   return Object.keys(visible.rows).filter(row => !tables || tables.includes(row) || tables.includes(row.split(':')[0]!));
 };
+
+/** The ids of every row the walk seeded, in both projects. */
+const seededIds = () => new Set([...Object.values(visible.rows), ...Object.values(hidden.rows), organizationId].filter(Boolean).map(id => id!.toLowerCase()));
 
 /** How a call ended, as text that can be compared: what it returned, or the error it threw. */
 function ending(value: unknown, sent: string): string {
@@ -413,7 +412,10 @@ function ending(value: unknown, sent: string): string {
     }
     return entry;
   }) ?? 'undefined';
-  return text.replaceAll(sent, '<the id>').replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}(?::?\d{2})?)?/g, '<time>');
+  return text.replaceAll(sent, '<the id>')
+    // An id of a row the call made itself is new on every call; an id of a seeded row stays, so a hidden one is seen.
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, id => (seededIds().has(id.toLowerCase()) ? id : '<new id>'))
+    .replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}(?::?\d{2})?)?/g, '<time>');
 }
 
 /**
@@ -428,7 +430,11 @@ async function rolledBack(call: (db: Pool) => unknown, sent: string): Promise<st
   let statement = 0;
   // One statement at a time: a store may send several at once, and a savepoint of one must not end another's.
   let last: Promise<unknown> = Promise.resolve();
+  // A store may leave statements running after its call ended (a `Promise.all` that failed early):
+  // they finish inside this transaction, and none may start after it, on the next call's connection.
+  let ended = false;
   const run = (text: unknown, values?: unknown): Promise<unknown> => {
+    if (ended) return Promise.reject(new Error('The walked call has ended.'));
     const next = last.then(() => one(text, values));
     last = next.catch(() => {});
     return next;
@@ -470,49 +476,126 @@ async function rolledBack(call: (db: Pool) => unknown, sent: string): Promise<st
       return `returned ${ending(await Promise.race([Promise.resolve().then(() => call(db)), timeout]), sent)}`;
     } catch (error) {
       const failure = error as Error & { status?: unknown; code?: unknown };
-      return `threw ${failure?.constructor?.name ?? 'Error'} ${String(failure?.status ?? '')} ${ending(failure?.message ?? String(error), sent)}`;
+      return `threw ${failure?.constructor?.name ?? 'Error'} ${String(failure?.status ?? '')} ${String(failure?.code ?? '')} ${ending(failure?.message ?? String(error), sent)}`;
     }
   } finally {
+    ended = true;
+    await last.catch(() => {});
     await client.query('ROLLBACK').catch(() => {});
     client.release();
   }
 }
 
 interface Walked {
-  /** `store.method parameter`, or `function parameter` for one called directly. */
+  /** `store.method parameter`, `store.method parameter.field`, or `function parameter` for one called directly. */
   name: string;
-  /** Calls the function with `id` for the parameter and rows the account reaches for every other id. */
-  call: (db: Pool, id: string, origin: string) => unknown;
+  /**
+   * Calls the function with `id` for the parameter (or field), and for every other id the row of
+   * the same kind in `others`: the rows of the project the account reaches, or those of the hidden one.
+   */
+  call: (db: Pool, id: string, origin: string, others?: Record<string, string | undefined>) => unknown;
   tables: string[];
   origins: string[];
+  /** The function takes two ids or more: it is also called with all of them in the hidden project. */
+  together: boolean;
 }
 
-/** A value for a parameter that is not the one being tried. */
-function otherValue(name: string, label: string): unknown {
-  if (isIdName(name)) return /s$/.test(name) ? [visible.rows[tablesOf(name)[0]!]] : visible.rows[tablesOf(name)[0]!];
-  return (INPUTS[label] ?? {})[name] ?? otherValues()[name];
+/** Whether a parameter of `label` carries the id of a row, and the tables it may name a row of. */
+function idParameter(label: string, name: string): string[] | null {
+  const other = IDS_UNDER_OTHER_NAMES[`${label} ${name}`];
+  if (other) return Object.keys(visible.rows).filter(row => other.includes(row) || other.includes(row.split(':')[0]!));
+  return isIdName(name) ? tablesOf(name) : null;
 }
 
-/** Every id parameter of one function, as something that can be called with an id. */
+/** `value` when it is no row of the project the account reaches; else the row of the same kind in `rows`. */
+function sameRowIn(value: unknown, rows: Record<string, string | undefined>): unknown {
+  if (typeof value !== 'string') return value;
+  const kind = Object.keys(visible.rows).find(key => visible.rows[key] === value);
+  return kind ? rows[kind] : value;
+}
+
+/** A value for a parameter that is not the one being tried; an id names a row of `rows`. */
+function otherValue(name: string, label: string, rows: Record<string, string | undefined> = visible.rows): unknown {
+  const given = (inputs()[label] ?? {})[name];
+  if (given !== undefined) return sameRowIn(given, rows);
+  const tables = idParameter(label, name);
+  if (tables) return isList(label, name) ? [rows[tables[0]!]] : rows[tables[0]!];
+  return otherValues()[name];
+}
+
+/** A parameter that takes a list of ids (`…Ids`). */
+const isList = (label: string, name: string) => /s$/.test(name) && !IDS_UNDER_OTHER_NAMES[`${label} ${name}`];
+
+/** Parameters that say whether a resource is Soldeck's own or one found in Google: the walk tries both. */
+const ORIGIN_NAMES = new Set(['origin', 'ownership', 'ownershipInput', 'sourceOwnershipInput']);
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
+
+/** The paths of every field named like an id inside `value` (at any depth), but those that are no row ids. */
+function idFieldsOf(value: unknown, path: string[] = []): string[][] {
+  if (Array.isArray(value)) return value.flatMap((entry, index) => idFieldsOf(entry, [...path, String(index)]));
+  if (!isPlainObject(value)) return [];
+  return Object.entries(value).flatMap(([key, entry]) => [
+    ...(isIdName(key) && !Object.hasOwn(NOT_A_ROW_ID_FIELD, key) && typeof entry === 'string' ? [[...path, key]] : []),
+    ...idFieldsOf(entry, [...path, key]),
+  ]);
+}
+
+/** `value` with the field at `path` set to `id`. */
+function withField(value: unknown, path: string[], id: string): unknown {
+  const copy = structuredClone(value) as Record<string, unknown>;
+  let at = copy;
+  for (const key of path.slice(0, -1)) at = at[key] as Record<string, unknown>;
+  at[path[path.length - 1]!] = id;
+  return copy;
+}
+
+/** Every id parameter and every id field of one function, as something that can be called with an id. */
 function walksOf(label: string, names: readonly string[], invoke: (db: Pool, args: unknown[]) => unknown): Walked[] {
-  const hasOrigin = names.some(name => name === 'origin' || name === 'ownership');
-  return names.filter(name => !isPlumbing(name) && isIdName(name)).map(name => ({
+  const origins = names.some(name => ORIGIN_NAMES.has(name)) ? ['managed', 'external'] : [''];
+  const ids = names.filter(name => !isPlumbing(name) && idParameter(label, name));
+  const together = ids.length >= 2;
+  const argsWith = (db: Pool, origin: string, others: Record<string, string | undefined>, tried: (name: string) => unknown) => names.map(other => {
+    if (isPlumbing(other)) return plumbing(other, db);
+    const value = tried(other);
+    if (value !== undefined) return value;
+    if (ORIGIN_NAMES.has(other)) return origin;
+    return otherValue(other, label, others);
+  });
+  const ofParameters: Walked[] = ids.map(name => ({
     name: `${label} ${name}`,
-    tables: tablesOf(name),
-    origins: hasOrigin ? ['managed', 'external'] : [''],
-    call: (db, id, origin) => invoke(db, names.map(other => {
-      if (isPlumbing(other)) return plumbing(other, db);
-      if (other === name) return /s$/.test(name) ? [id] : id;
-      if (other === 'origin' || other === 'ownership') return origin;
-      return otherValue(other, label);
-    })),
+    tables: idParameter(label, name)!,
+    origins,
+    together,
+    call: (db, id, origin, others = visible.rows) => invoke(db, argsWith(db, origin, others,
+      other => (other === name ? (isList(label, name) ? [id] : id) : undefined))),
   }));
+  // The fields of a body given for this function in `inputs()`; the stand-in bodies of `otherValues()` are not walked.
+  const ofFields: Walked[] = names.filter(name => !isPlumbing(name) && !idParameter(label, name) && (inputs()[label] ?? {})[name] !== undefined).flatMap(name => {
+    const given = otherValue(name, label);
+    return idFieldsOf(given).map(path => ({
+      name: `${label} ${name}.${path.join('.')}`,
+      tables: tablesOf(path[path.length - 1]!),
+      origins,
+      together: false,
+      call: (db: Pool, id: string, origin: string) => invoke(db, argsWith(db, origin, visible.rows,
+        other => (other === name ? withField(given, path, id) : undefined))),
+    }));
+  });
+  return [...ofParameters, ...ofFields];
+}
+
+/** Parameters of a walked function that are in none of the lists: each may carry an id under a new name. */
+function unlisted(label: string, names: readonly string[]): string[] {
+  return names.filter(name => !isPlumbing(name) && !idParameter(label, name) && !Object.hasOwn(NOT_AN_ID, name)).map(name => `${label} ${name}`);
 }
 
 describe('every store function that is given an id on behalf of an account', () => {
   test('ends for a row the account cannot reach exactly as for an id that names nothing', async () => {
     const walked: Walked[] = [];
     const noId: string[] = [];
+    const notListed: string[] = [];
     const seenFunctions = new Set<unknown>();
     for (const [file, load] of Object.entries(modules).sort(([a], [b]) => a.localeCompare(b))) {
       const exported = await load();
@@ -522,9 +605,10 @@ describe('every store function that is given an id on behalf of an account', () 
         const fn = value as (...args: unknown[]) => unknown;
         const names = parametersOf(fn);
         if (!takesActor(names)) continue;
-        if (names.some(name => !isPlumbing(name) && isIdName(name))) {
+        if (names.some(name => !isPlumbing(name) && idParameter(exportName, name))) {
           // Called directly with the ids of a request.
           walked.push(...walksOf(exportName, names, (db, args) => fn(...args)));
+          notListed.push(...unlisted(exportName, names));
           continue;
         }
         // A store: every one of its methods. Building one reads nothing, so it is built here with
@@ -537,9 +621,11 @@ describe('every store function that is given an id on behalf of an account', () 
         let methods = 0;
         for (const [methodName, method] of Object.entries(store)) {
           if (typeof method !== 'function') continue;
-          const walks = walksOf(`${exportName}.${methodName}`, parametersOf(method as () => unknown).map(name => (name === '{...}' ? 'input' : name)),
+          const methodNames = parametersOf(method as () => unknown).map(name => (name === '{...}' ? 'input' : name));
+          const walks = walksOf(`${exportName}.${methodName}`, methodNames,
             (db, args) => (build(db) as Record<string, (...rest: unknown[]) => unknown>)[methodName]!(...args));
           walked.push(...walks);
+          if (walks.length) notListed.push(...unlisted(`${exportName}.${methodName}`, methodNames));
           methods += walks.length;
         }
         if (!methods) noId.push(exportName);
@@ -570,22 +656,33 @@ describe('every store function that is given an id on behalf of an account', () 
             const visibleId = visible.rows[table];
             if (visibleId) learned = await rolledBack(db => walk.call(db, visibleId, origin), visibleId) !== forNothing;
           }
+          if (walk.together) {
+            // Every other id names a row of the hidden project too: a check that the query of another
+            // id covers when one id is hidden at a time is only seen this way.
+            const allHidden = await rolledBack(db => walk.call(db, hiddenId, origin, hidden.rows), hiddenId);
+            const hiddenElse = await rolledBack(db => walk.call(db, nothing, origin, hidden.rows), nothing);
+            const whatTogether = `${walk.name}${origin ? ` (${origin})` : ''}: a hidden row of ${table} with every other id in the hidden project`;
+            if (allHidden !== hiddenElse) differences.push({ name: walk.name, text: `${whatTogether} ended "${allHidden.slice(0, 200)}", an id that names nothing there "${hiddenElse.slice(0, 200)}"` });
+            const shownTogether = marks.filter(mark => allHidden.includes(mark) || hiddenElse.includes(mark));
+            if (shownTogether.length) differences.push({ name: walk.name, text: `${whatTogether} shows ${shownTogether.join(', ')}` });
+          }
         }
       }
       if (!learned) { learnedNothing.push(walk.name); console.log(`[undecided] ${walk.name}: ${lastForNothing.slice(0, 160)}`); }
     }
-    const unchecked = new Set(Object.values(WITHOUT_ITS_OWN_CHECK).flat());
     const differing = new Set(differences.map(difference => difference.name));
     console.log(`[walk] ${walked.length} id parameters; differing ${differing.size}; learned nothing about ${learnedNothing.length}`);
     console.log(`[walk] differing: ${JSON.stringify([...differing])}`);
     console.log(`[walk] learned nothing: ${JSON.stringify(learnedNothing)}`);
     console.log(`[walk] take no id: ${JSON.stringify(noId)}`);
-    expect(differences.filter(difference => !unchecked.has(difference.name)).map(difference => difference.text)).toEqual([]);
-    expect(learnedNothing.filter(name => !Object.hasOwn(NOT_DECIDED_BY_THE_WALK, name) && !unchecked.has(name)), 'the walk learned nothing about these: list each in NOT_DECIDED_BY_THE_WALK with the reason it needs no check here, or the test that checks it').toEqual([]);
+    expect(differences.map(difference => difference.text)).toEqual([]);
+    expect(learnedNothing.filter(name => !Object.hasOwn(NOT_DECIDED_BY_THE_WALK, name)), 'the walk learned nothing about these: list each in NOT_DECIDED_BY_THE_WALK with the reason it needs no check here, or the test that checks it').toEqual([]);
     expect(Object.keys(NOT_DECIDED_BY_THE_WALK).filter(name => !learnedNothing.includes(name)), 'listed, but the walk decides these now (or there is no such function)').toEqual([]);
-    expect([...unchecked].filter(name => !differing.has(name) && !learnedNothing.includes(name)), 'listed as without its own check, but sound now (or there is no such function): take it off the list').toEqual([]);
-    expect([...unchecked].filter(name => Object.hasOwn(NOT_DECIDED_BY_THE_WALK, name))).toEqual([]);
     expect(noId.sort()).toEqual(Object.keys(TAKE_NO_ID).sort());
-    for (const reason of [...Object.values(NOT_DECIDED_BY_THE_WALK), ...Object.values(TAKE_NO_ID)]) expect(reason.length).toBeGreaterThan(15);
+    expect([...new Set(notListed)], 'parameters in no list: each may carry an id under a new name. Add it to IDS_UNDER_OTHER_NAMES (an id) or NOT_AN_ID (no id)').toEqual([]);
+    expect(Object.keys(IDS_UNDER_OTHER_NAMES).filter(name => !walked.some(walk => walk.name === name)), 'listed in IDS_UNDER_OTHER_NAMES, but there is no such parameter').toEqual([]);
+    for (const reason of [...Object.values(NOT_DECIDED_BY_THE_WALK), ...Object.values(TAKE_NO_ID), ...Object.values(NOT_AN_ID), ...Object.values(NOT_A_ROW_ID_FIELD)]) {
+      expect(reason.length).toBeGreaterThan(15);
+    }
   }, 1_800_000);
 });

@@ -41,7 +41,7 @@ test('only one CAS winner can start the saved plan and stale journals cannot rep
 test.each([
   { label: 'state did not advance', serial: 4, reason: /has not advanced/ },
   { label: 'different lineage', lineage: 'unrelated', reason: /has not advanced/ },
-  { label: 'an active lock', locked: true, reason: /could not confirm afterwards/ },
+  { label: 'an active lock', locked: true, reason: /^The OpenTofu backend lock is held\. OpenTofu on an unknown computer took it for a command at an unknown time; its lock ID is \d+\. .*tofu force-unlock -force/ },
   { label: 'an unreadable lock', lockError: true, reason: /could not confirm afterwards/ },
   { label: 'remaining changes', remaining: true, reason: /could not confirm afterwards/ },
   { label: 'wrong refreshed identity', wrongIdentity: true, reason: /identities differ/ },

@@ -6,6 +6,7 @@ import {
   type StructuralStateVersion,
 } from '@soldeck/core';
 import { artifactJson, readArtifact, writtenGeneration, type StructuralArtifactStore } from './structural-artifact-store';
+import { describeStateLock, removeRememberedStateLock, StateLockHeldError } from './tofu-state-lock';
 
 const phases = ['apply_started', 'applied', 'sql_users_reconciled', 'complete', 'apply_outcome_unknown', 'abandoned'] as const;
 type ApplyPhase = typeof phases[number];
@@ -101,10 +102,25 @@ export async function readBackendStateVersion(store: StructuralArtifactStore, ba
   return { lineage: version.lineage, serial: version.serial, generation: version.generation };
 }
 
+/**
+ * Throws when OpenTofu's lock on the records of `backendPrefix` is there. The message
+ * (`describeStateLock`) says who took it, when, its ID, and how to release it by hand: Soldeck
+ * removes only a lock its own command took, right after that command (see `tofu-state-lock.ts`), so
+ * a lock found here may belong to a program that is still working.
+ *
+ * One exception: a lock this worker took and could not remove after its command ended (or whose
+ * creation's answer was lost) is removed here, by its generation (`removeRememberedStateLock`).
+ */
 export async function assertBackendUnlocked(store: StructuralArtifactStore, backendPrefix: string) {
-  const lock = await store.exists(environmentBackendLockKey(backendPrefix));
+  const key = environmentBackendLockKey(backendPrefix);
+  const lock = await store.exists(key);
   if (lock.kind === 'storage_error') throw new Error('The OpenTofu backend lock could not be inspected.');
-  if (lock.value) throw new Error('The OpenTofu backend lock is held.');
+  if (!lock.value) return;
+  const held = await store.get(key).catch(() => null);
+  if (held?.kind === 'not_found') return;
+  // A failed removal stays remembered, and the lock is described as held.
+  if (held?.kind === 'ok' && await removeRememberedStateLock(store, key, held.value).catch(() => false)) return;
+  throw new StateLockHeldError(describeStateLock(null, key, held?.kind === 'ok' ? held.value : null));
 }
 
 interface TofuResource {
@@ -219,7 +235,11 @@ export async function verifyInterruptedApply(
       return 'Backend state changed during verification.';
     }
     return null;
-  } catch {
+  } catch (error) {
+    // A lock in the way is said as it is: who holds it, since when, and how to release it.
+    const held = error instanceof StateLockHeldError ? error
+      : error instanceof Error && error.cause instanceof StateLockHeldError ? error.cause : null;
+    if (held) return held.message;
     return 'Soldeck could not confirm afterwards which parts of the change were made.';
   }
 }

@@ -1,5 +1,5 @@
 import { classifySystemResource, type SystemResourceConfig } from '../../core/src/system-resources';
-import { hiddenTargetsOf } from './project-reach';
+import { hiddenTargetsOf, refuseHidden } from './project-reach';
 import { systemResourceConfig } from './state-location';
 import { randomUUID } from 'node:crypto';
 import type { ActorContext } from '../../core/src/actor';
@@ -296,8 +296,12 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
   /** Projects the signed-in account cannot reach are left out of every list (project-reach.ts). */
   const hidden = hiddenTargetsOf(scope);
   const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
+  /** A row of a project the account cannot reach ends exactly like an id that names nothing (docs/adr/0006). */
+  const projectMissing = () => new CloudTargetNotFound('Project not found.');
+  const resourceMissing = () => new ExternalResourceNotFound('External Resource not found.');
   return {
     async requestDiscovery(cloudTargetId: string): Promise<DiscoveryRequestResult> {
+      await refuseHidden(pool, scope, cloudTargetId, projectMissing);
       await ensureDiscoveryQueue(boss);
       // Asked for by a request (a signed-in actor): never blocks silently behind a running change.
       const start = <T>(run: (client: PoolClient) => Promise<T>) => typeof scope === 'string'
@@ -325,6 +329,8 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
     },
 
     async readDiscoveryRun(cloudTargetId: string, discoveryId: string): Promise<DiscoveryRun> {
+      // The run is looked up within its project: a project hidden from the account has no runs to show.
+      await refuseHidden(pool, scope, cloudTargetId, () => new CloudTargetNotFound('Discovery run not found.'));
       const { rows: [run] } = await pool.query<{
         discoveryId: string;
         cloudTargetId: string;
@@ -355,6 +361,7 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
     },
 
     async readArchitecture(cloudTargetId: string): Promise<ProjectArchitecture | null> {
+      await refuseHidden(pool, scope, cloudTargetId, projectMissing);
       const architecture = await readProjectArchitecture(pool, organizationId, cloudTargetId);
       if (!architecture) return architecture;
       // Mark Soldeck's own buckets and Cloud Run services at read time; the snapshot itself is not changed.
@@ -371,6 +378,7 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
     },
 
     async listForCloudTarget(cloudTargetId: string): Promise<ExternalResource[]> {
+      await refuseHidden(pool, scope, cloudTargetId, projectMissing);
       const targetCheck = await pool.query(
         `SELECT 1 FROM cloud_targets
          WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL`,
@@ -424,6 +432,7 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
     },
 
     async getById(resourceId: string): Promise<ExternalResource> {
+      await refuseHidden(pool, scope, resourceId, resourceMissing);
       const { rows: [row] } = await pool.query<ExternalResourceRow>(
         `${externalResourceSelect}
          WHERE er.organization_id = $1
@@ -442,6 +451,7 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
       discoveryPort: ExternalResourceDiscoveryPort,
       options?: ObserveResourceOptions,
     ): Promise<ExternalResourceObservation> {
+      await refuseHidden(pool, scope, resourceId, resourceMissing);
       const { rows: [row] } = await pool.query<ExternalResourceRow>(
         `${externalResourceSelect}
          WHERE er.organization_id = $1

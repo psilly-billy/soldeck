@@ -108,7 +108,9 @@ export function recoverySummary(input: {
   const target = refused ?? input.subject;
 
   let headline: string;
-  if (/lock is held|holds a live lease|still be starting/i.test(message)) {
+  if (/lock is held|lock on this environment's records is still held/i.test(message)) {
+    headline = `Soldeck stopped while ${input.verbing} ${input.subject} because the lock on this environment's records was still held. The details below say who holds it and how to release it.`;
+  } else if (/holds a live lease|still be starting/i.test(message)) {
     headline = `Soldeck stopped while ${input.verbing} ${input.subject} because another run still seemed to be working on this environment.`;
   } else if (fromGoogle || reason) {
     headline = `Google Cloud refused to change ${target}${reason ? ' ' + reason : ''}.`;

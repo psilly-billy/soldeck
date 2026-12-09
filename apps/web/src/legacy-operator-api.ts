@@ -66,7 +66,8 @@ class BadRequest extends Error {
 
 async function connectedProject(pool: Pool, actor: ActorContext, id: string): Promise<AccessProject & { cloudTargetId: string }> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new NotFound();
-  const project = await findAccessProject(pool, actor.organizationId, id);
+  // A project the account cannot reach is not found (docs/adr/0006).
+  const project = await findAccessProject(pool, actor, id);
   if (!project?.cloudTargetId) throw new NotFound();
   return project as AccessProject & { cloudTargetId: string };
 }

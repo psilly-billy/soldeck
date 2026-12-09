@@ -31,6 +31,7 @@ import { GcpResourceAdoptionAdapter, OwnershipFailure } from '../apps/worker/src
 import {
   copyPrivateFile, createPrivateWorkFolder, executeTofu, initTofuSession, mapTofuCommandError, redactSensitiveText, resolveTofuBinary,
   stopProcessTree, TOFU_ERROR_MESSAGE_LIMIT, tofuCommandEnvironment, tofuCommandIdentity, writePrivateFile, type PrivateFileSystem,
+  NO_SIGN_IN_FILE,
 } from '../apps/worker/src/tofu-command';
 import { checkTofu } from '../scripts/soldeck/checks';
 
@@ -262,7 +263,8 @@ describe('the identity OpenTofu uses', () => {
 
     expect(calls.map(call => call.env.GOOGLE_OAUTH_ACCESS_TOKEN)).toEqual(['adoption-token-1', 'adoption-token-2', 'adoption-token-3']);
     for (const call of calls) {
-      expect(call.env.GOOGLE_BACKEND_CREDENTIALS).toBeUndefined();
+      // Never read while the token is used; it stops the backend instead of letting it search the machine.
+      expect(call.env.GOOGLE_BACKEND_CREDENTIALS).toBe(NO_SIGN_IN_FILE);
       expect(call.env.GOOGLE_APPLICATION_CREDENTIALS).toBeUndefined();
       // A saved empty `access_token` would make the backend ignore the token and search the machine.
       expect(call.args.some(arg => arg.startsWith('-backend-config=access_token'))).toBe(false);
@@ -303,7 +305,7 @@ describe('the identity OpenTofu uses', () => {
     expect(tofuCommandIdentity('/example/adc.json')).toEqual({
       initArgs: ['-backend-config=access_token='], env: { GOOGLE_BACKEND_CREDENTIALS: '/example/adc.json' }, tokenAtInit: false,
     });
-    expect(tofuCommandIdentity(null)).toEqual({ initArgs: [], env: {}, tokenAtInit: true });
+    expect(tofuCommandIdentity(null)).toEqual({ initArgs: [], env: { GOOGLE_BACKEND_CREDENTIALS: NO_SIGN_IN_FILE }, tokenAtInit: true });
   });
 });
 
@@ -369,8 +371,8 @@ describe('what a failed OpenTofu command says', () => {
   });
 
   it('removes a folder it knows whole, also when a name in it has a space and whichever way the slashes point', () => {
-    // The general patterns stop at a space; a folder Soldeck knows (the working folder, the temporary
-    // and the home folder) is removed by its own text, so nothing after the space is left behind.
+    // A folder Soldeck knows (the working folder, the temporary and the home folder) is removed by
+    // its own text, so nothing after a space is left behind.
     const windowsFolder = 'C:\\Program Data\\My Work\\soldeck tofu 12';
     const otherFolder = '/srv/soldeck work/run 1';
     const text = [
@@ -380,8 +382,8 @@ describe('what a failed OpenTofu command says', () => {
     ].join(' ');
     expect(redactSensitiveText(text, { folders: [windowsFolder, otherFolder] }))
       .toBe('open [local path]: Access is denied. working folder [local path]; and [local path]: permission denied');
-    // Without knowing the folders, part of each name would stay.
-    expect(redactSensitiveText(text)).toMatch(/soldeck tofu 12|run 1/);
+    // The general patterns remove a folder name with a space too, when more of the path follows it.
+    expect(redactSensitiveText(text)).not.toMatch(/Program Data|My Work|soldeck work/);
   });
 
   it('knows the working folder of the command that failed', async () => {
@@ -416,7 +418,7 @@ describe('what a failed OpenTofu command says', () => {
       await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
       expect(children[0].kill).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      expect((await outcome)?.message).toBe('OpenTofu plan timed out.');
+      expect((await outcome)?.message).toBe('OpenTofu plan timed out: it ran longer than 5 minutes and was stopped, together with the programs it started. Check the resource in the Google Cloud console, then try again.');
       expect(children[0].kill).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
@@ -458,19 +460,109 @@ describe('stopping a command', () => {
 
   it('stops the whole process tree on Windows and the program itself elsewhere', () => {
     const child = { pid: 4242, kill: vi.fn() };
-    const taskkill = vi.fn(() => ({ status: 0 }));
-    stopProcessTree(child, 'win32', taskkill);
-    expect(taskkill).toHaveBeenCalledWith('taskkill', ['/pid', '4242', '/T', '/F']);
+    const taskkill = vi.fn((_file: string, _args: string[], _timeoutMs: number) => ({ status: 0 }));
+    const windows = String.raw`C:\Windows`;
+    stopProcessTree(child, 'win32', taskkill, windows);
+    // From the Windows folder (a PATH without it does not matter), with a time limit.
+    expect(taskkill).toHaveBeenCalledWith(String.raw`C:\Windows\System32\taskkill.exe`, ['/pid', '4242', '/T', '/F'], 10_000);
     expect(child.kill).not.toHaveBeenCalled();
 
-    // taskkill failed (the program ended meanwhile, or taskkill is missing): fall back to the plain stop.
-    stopProcessTree(child, 'win32', () => ({ status: 128 }));
+    // taskkill failed or is missing: PowerShell stops the tree, then the program itself is ended.
+    const run = vi.fn((file: string, _args: string[], _timeoutMs: number) => ({ status: file.endsWith('taskkill.exe') ? null : 0 }));
+    stopProcessTree(child, 'win32', run, windows);
+    expect(run.mock.calls.map(([file]) => file)).toEqual([
+      String.raw`C:\Windows\System32\taskkill.exe`, String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
+    ]);
     expect(child.kill).toHaveBeenCalledTimes(1);
+    // Neither can run at all: the plain stop still happens.
+    stopProcessTree(child, 'win32', () => { throw new Error('spawnSync failed'); }, windows);
+    expect(child.kill).toHaveBeenCalledTimes(2);
 
-    const other = { pid: 4243, kill: vi.fn() };
-    stopProcessTree(other, 'linux', taskkill);
-    expect(other.kill).toHaveBeenCalledTimes(1);
-    expect(taskkill).toHaveBeenCalledTimes(1);
+    vi.useFakeTimers();
+    try {
+      const other = { pid: 4243, kill: vi.fn(), exitCode: null, signalCode: null };
+      stopProcessTree(other, 'linux', taskkill);
+      expect(other.kill.mock.calls).toEqual([['SIGTERM']]);
+      expect(taskkill).toHaveBeenCalledTimes(1);
+      // Still running after the grace period: SIGKILL.
+      vi.advanceTimersByTime(10_000);
+      expect(other.kill.mock.calls).toEqual([['SIGTERM'], ['SIGKILL']]);
+      const polite = { pid: 4244, kill: vi.fn(), exitCode: 0, signalCode: null };
+      stopProcessTree(polite, 'darwin', taskkill);
+      vi.advanceTimersByTime(10_000);
+      expect(polite.kill.mock.calls).toEqual([['SIGTERM']]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives taskkill and PowerShell a time limit of their own, so a stop that hangs cannot block the worker', () => {
+    mocks.spawnSync.mockImplementation((file: string) => ({ status: String(file).endsWith('taskkill.exe') ? null : 0 }));
+    stopProcessTree({ pid: 4245, kill: vi.fn() }, 'win32', undefined, String.raw`C:\Windows`);
+    expect(mocks.spawnSync.mock.calls.map(([file, , options]) => [String(file).split('\\').pop(), (options as { timeout?: number }).timeout]))
+      .toEqual([['taskkill.exe', 10_000], ['powershell.exe', 30_000]]);
+  });
+
+  it('mints the token of a command with the cancel signal of that command', async () => {
+    tofuStandIn();
+    const stop = new AbortController();
+    const run = await initTofuSession({
+      cwd: tmpdir(), bucket: 'soldeck-state', prefix: 'example/prefix', signal: stop.signal,
+      describeCredentials: async () => ({ path: null }),
+    });
+    await run(['plan']);
+    // Every token was asked for with the signal, so a cancel also stops a token request that hangs.
+    expect(mocks.getUserAccessToken.mock.calls.length).toBeGreaterThanOrEqual(2);
+    for (const [options] of mocks.getUserAccessToken.mock.calls) expect((options as { signal?: AbortSignal }).signal).toBe(stop.signal);
+  });
+
+  it('stops the plan of a preview that is cancelled while it runs', async () => {
+    const stop = new AbortController();
+    const { calls, children } = tofuStandIn(call => call.args[0] === 'plan' ? 'never' : undefined);
+    const outcome = newAdapter().plan(adoptChange, stop.signal).then(() => null, error => error as Error);
+    await vi.waitFor(() => expect(calls.map(call => call.args[0])).toContain('plan'));
+    stop.abort();
+    // Without the signal the plan would run until its own time limit; the test would time out.
+    expect((await outcome)?.message).toMatch(/OpenTofu plan was stopped before it finished/);
+    expect(children[calls.findIndex(call => call.args[0] === 'plan')]!.kill).toHaveBeenCalledTimes(1);
+  }, 10_000);
+
+  it('runs the preview\'s plan under Soldeck\'s lock in the records bucket, and removes that lock afterwards', async () => {
+    const store = new InMemoryStructuralArtifactStore();
+    const prefix = adoptedServiceStatePrefix(adoptChange.organizationId, adoptChange.environmentId!, adoptChange.managedResourceId);
+    const lockKey = `${prefix}/default.tflock`;
+    // `tofu init` wrote the records (the stand-in does not).
+    await store.putImmutable(`${prefix}/default.tfstate`, Buffer.from(JSON.stringify({ version: 4, lineage: 'example', serial: 1, resources: [] })));
+    const objects = (store as unknown as { objects: Map<string, unknown> }).objects;
+    let lockedDuringPlan = false;
+    const { calls } = tofuStandIn(call => {
+      if (call.args[0] === 'plan') lockedDuringPlan = objects.has(lockKey);
+      return undefined;
+    });
+    await new GcpResourceAdoptionAdapter('soldeck-state', store).plan(adoptChange);
+    const plan = calls.find(call => call.args[0] === 'plan')!;
+    expect(plan.args).toContain('-lock=false');
+    expect(plan.args.some(arg => arg.startsWith('-lock-timeout'))).toBe(false);
+    expect(lockedDuringPlan).toBe(true);
+    expect(objects.has(lockKey)).toBe(false);
+  });
+
+  it('saves no plan for a preview that was cancelled after OpenTofu finished', async () => {
+    const stop = new AbortController();
+    const store = new InMemoryStructuralArtifactStore();
+    tofuStandIn(call => {
+      // The user cancels while OpenTofu shows the plan; the command itself still ends normally.
+      if (call.args[0] === 'show') {
+        stop.abort();
+        return { stdout: validAdoptionPlanJson };
+      }
+      return undefined;
+    });
+    const outcome = await new GcpResourceAdoptionAdapter('soldeck-state', store).plan(adoptChange, stop.signal)
+      .then(() => null, error => error as Error);
+    expect(outcome?.message).toBe('The preview was cancelled before it finished.');
+    const keys = await store.list('');
+    expect(keys.kind === 'ok' ? keys.value.filter(key => key.endsWith('.tfplan')) : keys).toEqual([]);
   });
 });
 

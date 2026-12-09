@@ -8,7 +8,7 @@ import {
 } from '../../core/src/billing';
 import { isUuid } from '../../core/src';
 import { isLockNotAvailable, queuedBehindChanges, waitBrieflyForLocks } from './change-queue';
-import { hiddenTargetsOf } from './project-reach';
+import { hiddenTargetsOf, refuseHidden } from './project-reach';
 
 const TIER_ONE_TTL_MS = 15 * 60_000;
 const COOLDOWN_MS = 5 * 60_000;
@@ -81,14 +81,17 @@ export function billing(pool: Pool, actor: ActorContext, port: BillingPort, opti
 
   /** `lock: false` only reads (for showing the page while a change holds the project row). */
   async function load(client: Pool | PoolClient, id: string, lock = true) {
-    if (!isUuid(id)) throw new BillingError('not_found', 'Project was not found.', 404);
+    const missing = () => new BillingError('not_found', 'Project was not found.', 404);
+    if (!isUuid(id)) throw missing();
+    // A project the account cannot reach is answered like one that does not exist.
+    await refuseHidden(client, actor, id, missing);
     const values = [actor.organizationId, id];
     // Every billing writer locks the target first. Disconnect takes the same row lock.
     const { rows: [target] } = await client.query<{ projectId: string; disconnected: boolean }>(
       `SELECT project_id AS "projectId", disconnected_at IS NOT NULL AS disconnected
        FROM cloud_targets WHERE organization_id = $1 AND id = $2 ${lock ? 'FOR UPDATE' : ''}`, values,
     );
-    if (!target) throw new BillingError('not_found', 'Project was not found.', 404);
+    if (!target) throw missing();
     const { rows: [config] } = await client.query<BillingExportConfig>(
       `SELECT billing_project_id AS "billingProjectId", dataset_id AS "datasetId", table_name AS "tableName",
         revision, updated_at AS "updatedAt", updated_by AS "updatedBy" FROM billing_export_configs WHERE ${key}`, values,

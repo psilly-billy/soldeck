@@ -8,7 +8,7 @@ import { unconfirmedInstallConflict } from '../../../packages/db/src/install-ide
 import type { OwnershipChange, OwnershipPreview } from '../../../packages/core/src/resource-adoption';
 import { CLAIM_NO_CHECKER_REFUSAL, type ClaimLiveCheck, type ResourceClaimRecord } from '../../../packages/core/src/resource-claim';
 import { OwnershipFailure, StaleOwnershipPreview, type AdoptionExecutionPort, type OwnershipSnapshot } from './resource-adoption-adapter';
-import { redactSensitiveText, TOFU_ERROR_MESSAGE_LIMIT } from './tofu-command';
+import { limitMessage, redactSensitiveText } from './tofu-command';
 import type { ClaimLiveCheckPort } from './resource-claim-check';
 
 interface Checkpoint {
@@ -143,19 +143,25 @@ async function finish(client: PoolClient, change: Row) {
 
 const RECONCILIATION_NEEDED = 'The isolated state change needs administrator reconciliation.';
 
+/** True for a failure whose message is written for the user (it is stored and shown as it is). */
+function isExplained(error: unknown): error is Error {
+  return error instanceof StaleOwnershipPreview || error instanceof ClaimRefused || error instanceof OwnershipFailure;
+}
+
 /** The sentence a failure is stored and shown with: the adapter's own reason when it gave one for the user. */
 function failureMessage(error: unknown, unforeseen: string): string {
-  return error instanceof StaleOwnershipPreview || error instanceof ClaimRefused || error instanceof OwnershipFailure
-    ? error.message : unforeseen;
+  return isExplained(error) ? error.message : unforeseen;
 }
 
 /**
  * Writes the original error to the worker log, once. A stale preview and a refused claim are
- * ordinary outcomes whose whole text is stored, so they are not logged. Tokens are removed; local
- * paths stay, because the log is on the user's own machine and the paths help to find the cause.
+ * ordinary outcomes whose whole text is stored, so they are not logged, unless they leave the change
+ * waiting for recovery (`recovery`): whatever stops a change half way is always in the log. Secrets
+ * are removed; local paths stay, because the log is on the user's own machine and the paths help to
+ * find the cause.
  */
-function logFailure(change: OwnershipChange, phase: OwnershipJob['phase'], error: unknown) {
-  if (error instanceof StaleOwnershipPreview || error instanceof ClaimRefused) return;
+function logFailure(change: OwnershipChange, phase: OwnershipJob['phase'], error: unknown, recovery = false) {
+  if (!recovery && (error instanceof StaleOwnershipPreview || error instanceof ClaimRefused)) return;
   const original: unknown = error instanceof OwnershipFailure && error.cause !== undefined ? error.cause : error;
   const detail = original instanceof Error
     ? [original.stack ?? `${original.name}: ${original.message}`,
@@ -165,16 +171,37 @@ function logFailure(change: OwnershipChange, phase: OwnershipJob['phase'], error
     + redactSensitiveText(detail, { keepPaths: true }));
 }
 
-async function processOwnershipJob(pool: Pool, adapter: AdoptionExecutionPort, job: OwnershipJob, checker?: ClaimLiveCheckPort) {
+/** How often a running preview checks whether its change was cancelled. */
+export const PREVIEW_CANCEL_CHECK_MS = 2_000;
+
+/**
+ * Aborts when the change leaves `planning` (the user cancelled it), so OpenTofu is stopped and no
+ * plan is saved for a change nobody waits for. Call `stop` when the preview ends.
+ */
+function watchCancel(pool: Pool, job: OwnershipJob, everyMs: number) {
+  const controller = new AbortController();
+  const timer = setInterval(() => {
+    void pool.query<{ status: string }>(`SELECT status FROM resource_ownership_changes WHERE organization_id = $1 AND id = $2`,
+      [job.organizationId, job.id]).then(({ rows: [row] }) => {
+      if (row?.status !== 'planning') controller.abort();
+    }, () => {});
+  }, everyMs);
+  timer.unref?.();
+  return { signal: controller.signal, stop: () => clearInterval(timer) };
+}
+
+async function processOwnershipJob(pool: Pool, adapter: AdoptionExecutionPort, job: OwnershipJob, checker?: ClaimLiveCheckPort,
+  cancelCheckMs = PREVIEW_CANCEL_CHECK_MS) {
   const change = await load(pool, job);
   if (!change) return;
   const claim = change.claim;
   if (job.phase === 'plan') {
     if (change.status !== 'planning') return;
+    const cancel = watchCancel(pool, job, cancelCheckMs);
     try {
       const environment = await ownershipTransaction(pool, client => currentEnvironment(client, change));
       const claimCheck = claim ? await checkClaim(pool, change, claim, checker) : undefined;
-      const { preview, snapshot } = await adapter.plan(change);
+      const { preview, snapshot } = await adapter.plan(change, cancel.signal);
       await resolveDependencies(pool, change, preview);
       if (claim && claimCheck) preview.claim = { record: claim, liveCheck: claimCheck };
       const acceptedOverrides = change.checkpoint?.acceptedOverrides;
@@ -187,7 +214,8 @@ async function processOwnershipJob(pool: Pool, adapter: AdoptionExecutionPort, j
         WHERE organization_id = $1 AND id = $2 AND status = 'planning'`,
       [job.organizationId, job.id, preview, digest, checkpoint]);
     } catch (error) {
-      logFailure(change, job.phase, error);
+      // A cancelled preview is not a failure: the change is already `cancelled`, and the update below finds nothing.
+      if (!cancel.signal.aborted) logFailure(change, job.phase, error);
       const message = failureMessage(error, 'The ownership preview could not be prepared. The worker log has the details.');
       const failed = await pool.query(`UPDATE resource_ownership_changes SET status = 'failed', completed_at = clock_timestamp(), error_message = $3
         WHERE organization_id = $1 AND id = $2 AND status = 'planning'`, [job.organizationId, job.id, message]);
@@ -196,6 +224,8 @@ async function processOwnershipJob(pool: Pool, adapter: AdoptionExecutionPort, j
           reason: message, phase: 'plan', ...(error instanceof ClaimRefused && error.liveCheck ? { liveCheck: error.liveCheck } : {}),
         });
       }
+    } finally {
+      cancel.stop();
     }
     return;
   }
@@ -243,11 +273,12 @@ async function processOwnershipJob(pool: Pool, adapter: AdoptionExecutionPort, j
     });
     if (claim && finished) await claimAudit(pool, change, claim, 'succeeded', { managedResourceId: change.managedResourceId });
   } catch (error) {
-    logFailure(change, job.phase, error);
     const recovery = mutationStarted || job.phase === 'reconcile';
-    // A change that may have started still needs reconciliation; what Google or OpenTofu said comes with it.
+    logFailure(change, job.phase, error, recovery);
+    // A change that may have started still needs reconciliation; the reason, when there is one for
+    // the user (what Google or OpenTofu said, or what changed under the preview), comes with it.
     const message = recovery
-      ? (error instanceof OwnershipFailure ? `${RECONCILIATION_NEEDED} ${error.message}`.slice(0, TOFU_ERROR_MESSAGE_LIMIT) : RECONCILIATION_NEEDED)
+      ? (isExplained(error) ? limitMessage(`${RECONCILIATION_NEEDED} ${error.message}`) : RECONCILIATION_NEEDED)
       : failureMessage(error, 'The approved ownership change could not be executed. The worker log has the details.');
     const updated = await pool.query(`UPDATE resource_ownership_changes SET status = $3, error_message = $4,
       completed_at = CASE WHEN $3 = 'failed' THEN clock_timestamp() ELSE NULL END
@@ -267,9 +298,9 @@ async function processOwnershipJob(pool: Pool, adapter: AdoptionExecutionPort, j
  * refused; ordinary adoption does not use it.
  */
 export async function runResourceAdoptionWorker(pool: Pool, boss: Parameters<typeof ensureOwnershipQueue>[0], adapter: AdoptionExecutionPort,
-  claimCheck?: ClaimLiveCheckPort) {
+  claimCheck?: ClaimLiveCheckPort, options: { cancelCheckMs?: number } = {}) {
   await ensureOwnershipQueue(boss);
   return boss.work<OwnershipJob>(OWNERSHIP_QUEUE, async jobs => {
-    for (const job of jobs) await processOwnershipJob(pool, adapter, job.data, claimCheck);
+    for (const job of jobs) await processOwnershipJob(pool, adapter, job.data, claimCheck, options.cancelCheckMs);
   });
 }

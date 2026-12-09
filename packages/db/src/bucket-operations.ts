@@ -15,7 +15,7 @@ import {
   CONFIRMATION_REQUIRED_CODE, OVERRIDE_CODES, requireOverrides, splitConfirmOverrides, type OverridableWarning, type OverrideCode,
 } from '../../core/src/overrides';
 import type { SystemResourceConfig } from '../../core/src/system-resources';
-import { hiddenTargetsOf } from './project-reach';
+import { hiddenTargetsOf, refuseHidden } from './project-reach';
 import { systemResourceConfig } from './state-location';
 import {
   MANAGED_BUCKET_ALIAS_WARNING, bucketLockKey, bucketProjectEnvironments, findBucket, foreignInstallBucketWarning,
@@ -131,11 +131,13 @@ async function admitExternalBucketDeleteNow(pool: Pool, boss: PgBoss, actor: Act
   id: string, raw: unknown, enqueue: Enqueue, configured: SystemResourceConfig | undefined, queue: ChangeQueueScope) {
   const { body, confirmed } = splitConfirmOverrides(raw);
   const input = parseExternalBucketDeleteRequest(body);
-  if (!isUuid(id)) throw new BucketError('not_found', 'Bucket was not found.', 404);
+  const missing = () => new BucketError('not_found', 'Bucket was not found.', 404);
+  if (!isUuid(id)) throw missing();
   const { organizationId } = actor;
+  const hidden = hiddenTargetsOf(actor);
   const client = await pool.connect();
   try {
-    const systemConfig = configured ?? await systemResourceConfig(client, { hiddenCloudTargetIds: hiddenTargetsOf(actor) });
+    const systemConfig = configured ?? await systemResourceConfig(client, { hiddenCloudTargetIds: hidden });
     return await transaction(client, async () => {
       await waitBrieflyForLocks(client);
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
@@ -148,10 +150,12 @@ async function admitExternalBucketDeleteNow(pool: Pool, boss: PgBoss, actor: Act
       `, [organizationId, input.requestId, id.toLowerCase(), JSON.stringify(input)]);
       if (previous) {
         if (!previous.matches) throw new BucketError('request_conflict', 'This request ID was already used with a different payload.');
+        // The earlier request of a bucket the account cannot reach any more is not shown either.
+        await refuseHidden(client, actor, id, missing);
         return previous.operationId;
       }
 
-      const initial = await findBucket(client, organizationId, 'external', id);
+      const initial = await findBucket(client, organizationId, 'external', id, hidden);
       const { projectId, bucketName } = initial;
       queue.projectId = projectId;
       parseManagedBucketDeleteRequest({ bucketNameConfirmation: input.bucketNameConfirmation }, bucketName);
@@ -159,7 +163,7 @@ async function admitExternalBucketDeleteNow(pool: Pool, boss: PgBoss, actor: Act
         'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired', [bucketLockKey(bucketName)]);
       if (!lock.acquired) throw new BucketError('resource_busy', 'A change is already active for this bucket.');
       await lockProjectTargets(client, projectId);
-      const bucket = await findBucket(client, organizationId, 'external', id);
+      const bucket = await findBucket(client, organizationId, 'external', id, hidden);
       validateTarget(bucket, input.expectedIdentity.projectId, input.expectedIdentity.bucketName, initial.targetId);
       const project = await projectChecks(client, organizationId, projectId, bucketName, input);
       if (await hasActiveBucketOperation(client, bucketName)) {
@@ -286,7 +290,8 @@ export async function runBucketOperation(pool: Pool, boss: PgBoss, port: Buckets
       WHERE organization_id = $1 AND id = $2 AND project_id = $3`, [organizationId, cloudTargetId, projectId]);
     if (!connectedTarget?.connected) throw new BucketError('target_disconnected', 'Connect the project first.');
     try {
-      const stored = await findBucket(client, organizationId, 'external', resourceId);
+      // The worker acts for no account: the bucket is checked whoever can reach its project now.
+      const stored = await findBucket(client, organizationId, 'external', resourceId, null);
       validateTarget(stored, projectId, bucketName, cloudTargetId);
       requireAccepted([foreignInstallBucketWarning(stored)]);
     } catch (error) {

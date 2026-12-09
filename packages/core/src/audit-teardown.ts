@@ -188,6 +188,9 @@ export function buildTeardownStateObjectsTarget(
   return {
     exactObjects: [
       environmentBackendStateKey(backendPrefix),
+      // The lock goes with the records it protects, whoever took it: this runs only after the teardown
+      // has finished, when no resource of the Environment is managed any more, and the records
+      // themselves are deleted in the same step (SECURITY.md says so).
       environmentBackendLockKey(backendPrefix),
       runtimeIamLedgerObjectKey(scope),
       // The install marker (see install-identity.ts) goes with the state it describes.

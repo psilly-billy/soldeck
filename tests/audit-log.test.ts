@@ -358,3 +358,48 @@ describe('Audit Log Explorer (Ticket 09)', () => {
     ).rejects.toThrow(/Audit Log is append-only/i);
   });
 });
+
+describe('Audit Log detail text redaction', () => {
+  const clean = (text: string) => sanitizeAuditDetails({ note: text }).note as string;
+
+  it('removes secrets and keeps the words around them', () => {
+    expect(clean('password: must be at least 12 characters')).toBe('password: must be at least 12 characters');
+    expect(clean('private_key: is not valid PEM')).toBe('private_key: is not valid PEM');
+    expect(clean('password=hunter2; next')).toBe(`password=${REDACTED_VALUE}; next`);
+    expect(clean('password: "two words"')).toBe(`password: ${REDACTED_VALUE}`);
+    expect(clean(String.raw`{\"password\":\"first second\",\"user\":\"app\"}`)).toBe(String.raw`{\"password\":${REDACTED_VALUE},\"user\":\"app\"}`);
+    expect(clean('{"password":"first second"}')).toBe(`{"password":${REDACTED_VALUE}}`);
+    expect(clean('token: abc123 and api_key=def456')).toBe(`token: ${REDACTED_VALUE} and api_key=${REDACTED_VALUE}`);
+    expect(clean('client_secret=abc access_token: def DB_PASSWORD=ghi')).toBe(`client_secret=${REDACTED_VALUE} access_token: ${REDACTED_VALUE} DB_PASSWORD=${REDACTED_VALUE}`);
+    expect(clean('Secret Manager secret_name: app-key, tokens: 5')).toBe('Secret Manager secret_name: app-key, tokens: 5');
+    expect(clean('Authorization: Bearer ya29.abc')).toBe(`Authorization: Bearer ${REDACTED_VALUE}`);
+    expect(clean('postgres://app:s3cret@db/prod')).toBe(`postgres://app:${REDACTED_VALUE}@db/prod`);
+    expect(clean('key -----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY----- done')).toBe(`key ${REDACTED_VALUE} done`);
+    // A key without its last line is removed to the end rather than kept.
+    expect(clean('key -----BEGIN PRIVATE KEY-----\nMIIE cut here')).toBe(`key ${REDACTED_VALUE}`);
+  });
+
+  it('is fast on hostile text', () => {
+    const size = 200_000;
+    const fill = (unit: string) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+    const hostile = [
+      fill('-----BEGIN PRIVATE KEY-----'),
+      fill('-----BEGIN RSA PRIVATE KEY-----x'),
+      `-----BEGIN ${'A'.repeat(size)}`,
+      fill('-----BEGIN A'),
+      fill('postgres://a:b'),
+      fill('postgresql://u:'),
+      fill('password="'),
+      fill("password='x"),
+      fill(String.raw`password\"`),
+      fill('token: '),
+      fill('Bearer '),
+      'password=' + 'a'.repeat(size),
+    ];
+    for (const text of hostile) {
+      const started = performance.now();
+      clean(text);
+      expect(performance.now() - started, text.slice(0, 40)).toBeLessThan(250);
+    }
+  });
+});

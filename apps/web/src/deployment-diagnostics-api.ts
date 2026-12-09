@@ -2,6 +2,7 @@ import { gcpConsoleUrl, isUuid, soldeckArtifactRepository, type ExternalResource
 import { fetchCloudLogPage, GcpApiError, GcpCredentialsError, GcpUserTokenProvider } from '../../worker/src/gcp-ops-adapter';
 import { unexpectedErrorResponse } from './api-route';
 import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
+import { isHiddenFrom } from '../../../packages/db/src/project-reach';
 import { getRuntime } from './runtime';
 
 export type DiagnosticPhase = 'build' | 'migration';
@@ -152,7 +153,9 @@ export async function getDeploymentDiagnostics(
     if (!isUuid(deploymentId) || (phase !== 'build' && phase !== 'migration')) {
       return jsonNoStore({ error: 'Choose a Deployment and a diagnostics phase.' }, { status: 400 });
     }
-    const target = await getTarget(actor.organizationId, deploymentId);
+    // A Deployment of a project the account cannot reach is answered like one that does not exist (docs/adr/0006).
+    const hidden = actor.hiddenCloudTargetIds?.length ? await isHiddenFrom((await getRuntime()).pool, actor, deploymentId) : false;
+    const target = hidden ? undefined : await getTarget(actor.organizationId, deploymentId);
     if (!target) return jsonNoStore({ error: 'Deployment not found.' }, { status: 404 });
     if (process.env.SOLDECK_USE_FAKE_CLOUD === 'true') {
       const submitted = phase === 'build' ? target.buildSubmitted : target.migrationSubmitted;

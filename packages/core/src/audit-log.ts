@@ -224,12 +224,50 @@ function isSensitiveKey(key: string): boolean {
   return SENSITIVE_KEY_PATTERN.test(key) || SENSITIVE_VALUE_KEY_PATTERN.test(key);
 }
 
+/*
+ * Rules for secrets in free text of audit details. Every rule runs in time linear in the text: a
+ * rule that fails at one place must not scan the rest of the text again from the next place.
+ * The same rules as the worker's redaction of OpenTofu output (`redactSensitiveText`), which also
+ * removes email addresses and local paths; here those stay, because audit details name the people
+ * and resources an entry is about.
+ */
+
+/**
+ * A private key block. The words around PRIVATE KEY are bounded (`RSA`, `ENCRYPTED`), and a block
+ * without its last line is removed to the end of the text: searching for an END line after every
+ * BEGIN line was quadratic on text with many BEGIN lines and no END line.
+ */
+const PRIVATE_KEY_BLOCK = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY[A-Z0-9 ]{0,40}-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY[A-Z0-9 ]{0,40}-----|$)/g;
+
+/**
+ * The password in a PostgreSQL connection string. User and password are bounded so a string
+ * without `@` is not scanned again from every `postgres://` in it.
+ */
+const POSTGRES_PASSWORD = /(postgres(?:ql)?:\/\/[^:\s/@]{1,128}:)[^@\s]{1,512}(@)/gi;
+
+/** A setting value: quoted (also inside escaped JSON, `\"...\"`), or one word. */
+const SETTING_VALUE = String.raw`(?:\\"[^"\\]*\\"|"[^"]*"|'[^']*'|[^\s,;&}]+)`;
+
+/** `client_secret=...`, `access_token: ...`, `api_key "..."`: the value always goes. */
+const SECRET_SETTING = new RegExp(
+  String.raw`((?:\\?["'])?\b(?:[A-Za-z0-9]+[_-])*(?:secret|token|api[_-]?key|access[_-]?key)(?:\\?["'])?\s*[:=]\s*)` + SETTING_VALUE,
+  'gi');
+
+/**
+ * `password` and `private_key` are also ordinary words in messages ("password: must be at least 12
+ * characters"): after `:` only a quoted value is a value; after `=` any value is.
+ */
+const SECRET_WORD_SETTING = new RegExp(
+  String.raw`((?:\\?["'])?\b(?:[A-Za-z0-9]+[_-])*(?:password|passwd|private[_-]?key)(?:\\?["'])?\s*(?:[:=]\s*(?=\\?["'])|=\s*))` + SETTING_VALUE,
+  'gi');
+
 function sanitizeString(text: string): string {
   return text
-    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, REDACTED_VALUE)
+    .replace(PRIVATE_KEY_BLOCK, REDACTED_VALUE)
     .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, `$1${REDACTED_VALUE}`)
-    .replace(/(postgres(?:ql)?:\/\/[^:\s/]+:)([^@\s]+)(@)/gi, `$1${REDACTED_VALUE}$3`)
-    .replace(/\b((?:password|passwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key)\s*[:=]\s*)(["']?)[^\s,"'&;]+\2/gi, `$1${REDACTED_VALUE}`);
+    .replace(POSTGRES_PASSWORD, `$1${REDACTED_VALUE}$2`)
+    .replace(SECRET_SETTING, `$1${REDACTED_VALUE}`)
+    .replace(SECRET_WORD_SETTING, `$1${REDACTED_VALUE}`);
 }
 
 function sanitizeValue(value: unknown, seen: WeakSet<object>): unknown {

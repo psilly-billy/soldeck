@@ -27,6 +27,7 @@ import {
   copyPrivateFile, createPrivateWorkFolder, initTofuSession, removeWorkFolder, tofuUserAccessToken, writePrivateFile,
   type TofuExecutor, type TofuRunCommand, type TofuSessionOptions,
 } from './tofu-command';
+import type { TofuStateLockStore } from './tofu-state-lock';
 import { assertInstallMarkerAllows, refreshInstallMarker } from './install-marker';
 import {
   computeDesiredCloudSqlIamMembers,
@@ -1704,7 +1705,7 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
     signal?: AbortSignal,
   ): Promise<T> {
     const prefix = statePrefix(target);
-    const { bucket } = await this.location(target);
+    const { bucket, store } = await this.location(target);
     const cwd = await createPrivateWorkFolder(this.options.workDirectory, 'soldeck-tofu-');
     try {
       if (typeof source === 'string') {
@@ -1725,6 +1726,8 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
         describeCredentials: this.options.describeCredentials,
         accessToken: () => this.accessToken(target.projectId),
         signal,
+        // Soldeck takes OpenTofu's lock on the records itself, so a stopped command never leaves it behind.
+        stateLock: store.remove ? store as TofuStateLockStore : null,
       });
       const token = await this.accessToken(target.projectId);
       return await operation(cwd, run, token);

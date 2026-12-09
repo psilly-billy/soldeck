@@ -3,6 +3,7 @@ import { KNOWN_STORED_MESSAGES, plainMessage } from '../apps/web/src/lib/plain-m
 import { errorMessage } from '../apps/web/src/lib/api';
 import { cleanRecoveryError, recoverySummary } from '../apps/web/src/components/workspace/recovery-summary';
 import { liveItemFromTeardown } from '../apps/web/src/components/workspace/model';
+import { describeStateLock } from '../apps/worker/src/tofu-state-lock';
 
 /** Engine words an operator should not see in a mapped message. */
 const ENGINE = /OpenTofu|\btofu\b|terraform|state bucket|install marker|saved plan|plan bundle|backend lock|executor lease|reconcil|\bdrift\b|Create a (?:new|fresh) plan|Re-plan/i;
@@ -28,7 +29,7 @@ describe('plainMessage', () => {
 
   it('replaces a known sentence inside a longer message and keeps the rest', () => {
     expect(plainMessage('The state move stopped: The OpenTofu backend lock is held.. Nothing was changed.'))
-      .toBe('The state move stopped: Another run was still working on this environment.. Nothing was changed.');
+      .toBe("The state move stopped: The lock on this environment's records is still held.. Nothing was changed.");
   });
 
   it('rewrites templates with names and codes', () => {
@@ -65,6 +66,19 @@ describe('plainMessage', () => {
   });
 });
 
+describe('the records lock message from the worker', () => {
+  it('keeps who took the lock, when, its lock ID and how to release it', () => {
+    const lock = { bytes: Buffer.from(JSON.stringify({ Operation: 'OperationTypePlan', Who: 'someone@build-host', Created: '2026-12-09T14:01:00Z' })), generation: '1765276860123456' };
+    const worker = describeStateLock('records-bucket', 'soldeck/org-1/env-1/default.tflock', lock, 'this-host');
+    const shown = plainMessage(`OpenTofu apply outcome is unknown. ${worker}`);
+    expect(shown).not.toContain('Another run was still working');
+    expect(shown).toContain("The lock on this environment's records is still held. OpenTofu on another computer took it for a plan at 2026-12-09 14:01 UTC; its lock ID is 1765276860123456.");
+    expect(shown).toContain('"tofu force-unlock -force 1765276860123456"');
+    expect(shown).toContain('gs://records-bucket/soldeck/org-1/env-1/default.tflock if its generation is still 1765276860123456');
+    expect(plainMessage(shown)).toBe(shown);
+  });
+});
+
 describe('render paths use plainMessage', () => {
   it('API errors shown through errorMessage()', () => {
     expect(errorMessage(new Error('Apply requires a saved plan and completed confirmation.'), 'fallback'))
@@ -80,8 +94,13 @@ describe('render paths use plainMessage', () => {
       errorMessage: 'OpenTofu apply outcome is unknown. The OpenTofu backend lock is held.',
       subject: 'the Bucket media', verbing: 'creating', lookup: () => undefined,
     });
-    expect(summary.headline).toContain('another run still seemed to be working');
-    expect(summary.fullError).toBe('Another run was still working on this environment.');
+    expect(summary.headline).toContain("the lock on this environment's records was still held");
+    const lease = recoverySummary({
+      errorMessage: 'OpenTofu apply outcome is unknown. The OpenTofu executor still holds a live lease.',
+      subject: 'the Bucket media', verbing: 'creating', lookup: () => undefined,
+    });
+    expect(lease.headline).toContain('another run still seemed to be working');
+    expect(summary.fullError).toBe("The lock on this environment's records is still held.");
   });
 
   it('a teardown card with a legacy stored recovery reason', () => {

@@ -8,7 +8,7 @@ import { checkBlueprintResources, isBlueprintMember, lockBlueprintResources } fr
 import { classifySystemResource, systemResourceWarning } from '../../core/src/system-resources';
 import { requireOverrides, splitConfirmOverrides, type OverridableWarning } from '../../core/src/overrides';
 import { bucketLockKey, hasActiveBucketOperationForEnvironment, hasActiveBucketOperation } from './buckets';
-import { hiddenTargetsOf } from './project-reach';
+import { hiddenTargetsOf, refuseHidden } from './project-reach';
 import { systemResourceConfig } from './state-location';
 import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from './change-queue';
 import { activeOwnershipStatuses, assertOwnershipEnvironmentAvailable } from './ownership-reservations';
@@ -106,23 +106,37 @@ async function transaction<T>(pool: Pool, run: (client: PoolClient) => Promise<T
   }
 }
 
-async function findEnvironment(db: Pool | PoolClient, organizationId: string, id: string, lock: '' | 'FOR UPDATE OF e' | 'FOR SHARE OF e, ct' | 'FOR UPDATE OF e FOR SHARE OF ct' = '') {
-  if (!isUuid(id)) throw new ManagedResourceNotFound('Environment not found.');
+/**
+ * The finders below take `scope`: the Organization id (the workers, which act for no account) or
+ * the signed-in actor. For an actor, a row of a project the account cannot reach ends exactly like
+ * an id that names nothing (docs/adr/0006).
+ */
+type FinderScope = string | ActorContext;
+const organizationOf = (scope: FinderScope) => (typeof scope === 'string' ? scope : scope.organizationId);
+
+async function findEnvironment(db: Pool | PoolClient, scope: FinderScope, id: string, lock: '' | 'FOR UPDATE OF e' | 'FOR SHARE OF e, ct' | 'FOR UPDATE OF e FOR SHARE OF ct' = '') {
+  const organizationId = organizationOf(scope);
+  const missing = () => new ManagedResourceNotFound('Environment not found.');
+  if (!isUuid(id)) throw missing();
+  await refuseHidden(db, scope, id, missing);
   const { rows: [environment] } = await db.query<TargetEnvironment>(`SELECT e.id, e.name,
     e.organization_id AS "organizationId", e.application_id AS "applicationId",
     e.cloud_target_id AS "cloudTargetId", e.protection_tier AS "protectionTier",
     ct.project_id AS "projectId", ct.default_region AS region, ct.disconnected_at IS NOT NULL AS disconnected
     FROM environments e JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
     WHERE e.organization_id = $1 AND e.id = $2 ${lock}`, [organizationId, id]);
-  if (!environment) throw new ManagedResourceNotFound('Environment not found.');
+  if (!environment) throw missing();
   return environment;
 }
 
-async function findChange(db: Pool | PoolClient, organizationId: string, changeId: string, lock = '') {
-  if (!isUuid(changeId)) throw new ManagedResourceNotFound('Structural change not found.');
+async function findChange(db: Pool | PoolClient, scope: FinderScope, changeId: string, lock = '') {
+  const organizationId = organizationOf(scope);
+  const missing = () => new ManagedResourceNotFound('Structural change not found.');
+  if (!isUuid(changeId)) throw missing();
+  await refuseHidden(db, scope, changeId, missing);
   const { rows: [change] } = await db.query<StructuralChange>(`SELECT ${changeColumns}
     FROM structural_changes WHERE organization_id = $1 AND id = $2 ${lock}`, [organizationId, changeId]);
-  if (!change) throw new ManagedResourceNotFound('Structural change not found.');
+  if (!change) throw missing();
   return change;
 }
 
@@ -350,11 +364,11 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
     run: (client: PoolClient, environment: TargetEnvironment) => Promise<T>,
     bypassAdminMutationId: string | undefined, confirmed: ReadonlySet<string> = new Set()) {
     // Reject an in-flight change before waiting for the Environment row lock.
-    await findEnvironment(pool, organizationId, environmentId);
+    await findEnvironment(pool, scope, environmentId);
     await reconcileStuckChanges(pool, organizationId, environmentId);
     await assertUnlocked(pool, organizationId, environmentId, bypassAdminMutationId, true, confirmed);
     return transaction(pool, async client => {
-      const environment = await findEnvironment(client, organizationId, environmentId, 'FOR UPDATE OF e');
+      const environment = await findEnvironment(client, scope, environmentId, 'FOR UPDATE OF e');
       // Inside the transaction that inserts the change, so an accepted copied-database warning is recorded on it.
       await assertUnlocked(client, organizationId, environmentId, bypassAdminMutationId, true, confirmed);
       return run(client, environment);
@@ -626,12 +640,12 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
   }
 
   async function releasePreparedCutoverChange(changeId: string, adminMutationId: string, approvedBy: string) {
-    const pending = await findChange(pool, organizationId, changeId);
+    const pending = await findChange(pool, scope, changeId);
     if (pending.status !== 'awaiting_confirmation') {
       throw new InvalidConfirmationError('Prepared cutover change is no longer awaiting release.');
     }
     return transaction(pool, async client => {
-      const environment = await findEnvironment(client, organizationId, pending.environmentId, 'FOR UPDATE OF e');
+      const environment = await findEnvironment(client, scope, pending.environmentId, 'FOR UPDATE OF e');
       const { rows: [change] } = await client.query<StructuralChange>(`UPDATE structural_changes
         SET status = 'applying', confirmed_at = clock_timestamp(), confirmation_token = NULL
         WHERE organization_id = $1 AND id = $2
@@ -659,7 +673,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       const { blueprintId, params } = parseBlueprintPreviewRequest(input);
       const blueprint = getBlueprintDefinition(blueprintId)!;
       const resources = expandBlueprint(blueprintId, params);
-      const environment = await findEnvironment(pool, organizationId, environmentId);
+      const environment = await findEnvironment(pool, scope, environmentId);
       const blockers: BlueprintPreviewResponse['blockers'] = [];
       try {
         assertBlueprintActor();
@@ -694,7 +708,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       authorizePublicAccess({ wasPublic: false, isPublic: blueprintHasPublicService(expanded), confirmPublicAccess });
       const paramsHash = createHash('sha256').update(JSON.stringify({ blueprintId, version: blueprint.version, params })).digest('hex');
       return transaction(pool, async client => {
-        const environment = await findEnvironment(client, organizationId, environmentId, 'FOR UPDATE OF e FOR SHARE OF ct');
+        const environment = await findEnvironment(client, scope, environmentId, 'FOR UPDATE OF e FOR SHARE OF ct');
         assertBlueprintActor();
         const { rows: [previous] } = await client.query<{ launchId: string; paramsHash: string; changeId: string }>(`
           SELECT id AS "launchId", params_hash AS "paramsHash", structural_change_id AS "changeId"
@@ -711,7 +725,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
             ) ORDER BY (SELECT ordinal FROM blueprint_launch_resources
               WHERE organization_id = $1 AND environment_id = $2 AND launch_id = $3 AND managed_resource_id = managed_resources.id)`,
           [organizationId, environmentId, previous.launchId]);
-          return { launchId: previous.launchId, change: await findChange(client, organizationId, previous.changeId), resources, replayed: true };
+          return { launchId: previous.launchId, change: await findChange(client, scope, previous.changeId), resources, replayed: true };
         }
         if (environment.disconnected) {
           throw new BlueprintError('target_disconnected', 'Connect the project before launching a Blueprint.', 409);
@@ -810,7 +824,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         return { resourceId: previous.resourceId };
       }
 
-      const initial = await findEnvironment(pool, organizationId, environmentId);
+      const initial = await findEnvironment(pool, scope, environmentId);
       confirmProtection(initial);
       // Before anything is answered and before GitHub is asked anything: the signed-in Google
       // account needs its own connection to the installation. One another account connected is
@@ -831,7 +845,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
           [`github-deploy-request/${organizationId}/${environmentId}/${id}`]);
         const previous = await previousRequest(client);
         if (previous) return previous;
-        const environment = await findEnvironment(client, organizationId, environmentId, 'FOR UPDATE OF e');
+        const environment = await findEnvironment(client, scope, environmentId, 'FOR UPDATE OF e');
         const protectedName = confirmProtection(environment);
         assertConnected(environment);
         await assertUnlocked(client, organizationId, environment.id, undefined, true, confirmed);
@@ -941,7 +955,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
     },
 
     async listForEnvironment(environmentId: string) {
-      await findEnvironment(pool, organizationId, environmentId);
+      await findEnvironment(pool, scope, environmentId);
       const { rows } = await pool.query<Omit<ManagedResource, 'adoption'> & { adoption: ManagedResource['adoption'] | null }>(
         `SELECT ${resourceColumns}, adoption,
         CASE WHEN resource_type='database' THEN applied_spec END AS "appliedSpec",
@@ -969,7 +983,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
     },
 
     async listChangesForEnvironment(environmentId: string) {
-      await findEnvironment(pool, organizationId, environmentId);
+      await findEnvironment(pool, scope, environmentId);
       await reconcileStuckChanges(pool, organizationId, environmentId);
       const { rows } = await pool.query<StructuralChange>(`SELECT ${changeColumns} FROM structural_changes
         WHERE organization_id = $1 AND environment_id = $2 ORDER BY created_at DESC, id`, [organizationId, environmentId]);
@@ -977,23 +991,23 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
     },
 
     async getChange(changeId: string) {
-      const change = await findChange(pool, organizationId, changeId);
+      const change = await findChange(pool, scope, changeId);
       if (change.status !== 'applying' && change.status !== 'planning') return change;
       await reconcileStuckChanges(pool, organizationId, change.environmentId);
-      return findChange(pool, organizationId, changeId);
+      return findChange(pool, scope, changeId);
     },
 
     async reconcileChange(changeId: string, input: unknown): Promise<StructuralRecoveryAccepted> {
       if (typeof scope === 'string') throw new AuthorizationError('Authentication required.', 401);
       const request = parseRecoveryRequest(input);
-      const pending = await findChange(pool, organizationId, changeId);
+      const pending = await findChange(pool, scope, changeId);
       await reconcileStuckChanges(pool, organizationId, pending.environmentId);
       return transaction(pool, async client => {
-        const change = await findChange(client, organizationId, changeId, 'FOR UPDATE');
+        const change = await findChange(client, scope, changeId, 'FOR UPDATE');
         if (change.status !== 'recovery_required') {
           throw new StructuralRecoveryConflictError('This structural change is not awaiting recovery.');
         }
-        const environment = await findEnvironment(client, organizationId, change.environmentId, 'FOR SHARE OF e, ct');
+        const environment = await findEnvironment(client, scope, change.environmentId, 'FOR SHARE OF e, ct');
         if (environment.protectionTier === 'protected' && request.confirmationText !== environment.name) {
           throw new InvalidConfirmationError('Enter the exact Environment name to confirm recovery.');
         }
@@ -1010,12 +1024,12 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
     },
 
     async confirmChange(changeId: string, confirmationText: unknown, confirmOverrides: ReadonlySet<string> = new Set()) {
-      const pending = await findChange(pool, organizationId, changeId);
+      const pending = await findChange(pool, scope, changeId);
       if (pending.status !== 'awaiting_confirmation') {
         throw new InvalidConfirmationError('This structural change is no longer awaiting confirmation.');
       }
       return transaction(pool, async client => {
-        const environment = await findEnvironment(client, organizationId, pending.environmentId, 'FOR UPDATE OF e');
+        const environment = await findEnvironment(client, scope, pending.environmentId, 'FOR UPDATE OF e');
         // A change planned before this database was found to be a copy asks first; one requested
         // after the warning was accepted already carries it.
         const recorded = await changeConfirmedOverrides(client, organizationId, changeId);

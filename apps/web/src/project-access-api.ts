@@ -47,7 +47,8 @@ export async function getProjectAccess(
   options: { refresh?: boolean; dependencies?: ProjectAccessDependencies } = {},
 ): Promise<ProjectAccessAnswer> {
   const { pool, accounts } = options.dependencies ?? await defaultDependencies();
-  const project = await findAccessProject(pool, actor.organizationId, cloudTargetIdOrProjectId);
+  // A project the account cannot reach is answered like one Soldeck does not know (docs/adr/0006).
+  const project = await findAccessProject(pool, actor, cloudTargetIdOrProjectId);
   if (!project) throw new ProjectAccessNotFound();
   const account = actor.googleEmail ?? actor.actor;
   const access = await resolveProjectAccess(pool, accounts, account, project.projectId, { refresh: options.refresh });

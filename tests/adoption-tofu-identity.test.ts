@@ -17,7 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { initTofuSession, resolveTofuBinary } from '../apps/worker/src/tofu-command';
+import { initTofuSession, resolveTofuBinary, SIGN_IN_CHANGED_SINCE_PLAN } from '../apps/worker/src/tofu-command';
 
 const tofuInstalled = (() => {
   try {
@@ -52,7 +52,7 @@ interface Seen {
 }
 
 /** A stand-in for Cloud Storage, the token address and the metadata server. It records who asked. */
-async function startFakeGoogle() {
+async function startFakeGoogle(options: { refuseQuotaProject?: string } = {}) {
   const objects = new Map<string, { bytes: Buffer; generation: number }>();
   const uploads = new Map<string, { bucket: string; name: string; ifGenerationMatch: string | null }>();
   const requests: Seen[] = [];
@@ -116,6 +116,18 @@ async function startFakeGoogle() {
       const flavor = { 'Metadata-Flavor': 'Google' };
       if (path.endsWith('/token')) return send(res, 200, { access_token: 'made-up-token-of-the-machine', expires_in: 3600, token_type: 'Bearer' }, flavor);
       return send(res, 200, path.endsWith('/email') ? 'machine@example.iam.gserviceaccount.com' : 'default/\n', flavor);
+    }
+
+    // Google's answer to a quota project the account may not use (the shape Cloud Storage sends).
+    if (options.refuseQuotaProject && entry.userProject === options.refuseQuotaProject) {
+      const project = options.refuseQuotaProject;
+      return send(res, 403, { error: {
+        code: 403, status: 'PERMISSION_DENIED',
+        message: `Caller does not have required permission to use project ${project}. Grant the caller the roles/serviceusage.serviceUsageConsumer role, or a custom role with the serviceusage.services.use permission, by visiting https://console.developers.google.com/iam-admin/iam/project?project=${project} and then retry.`,
+        errors: [{ message: `Caller does not have required permission to use project ${project}.`, domain: 'global', reason: 'forbidden' }],
+        details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'USER_PROJECT_DENIED', domain: 'googleapis.com',
+          metadata: { consumer: `projects/${project}`, service: 'storage.googleapis.com' } }],
+      } });
     }
 
     const upload = /^\/upload\/storage\/v1\/b\/([^/]+)\/o$/.exec(path);
@@ -231,8 +243,8 @@ afterEach(async () => {
  * file in the standard gcloud place, the same file named by `GOOGLE_APPLICATION_CREDENTIALS` and
  * under `CLOUDSDK_CONFIG`, an ambient token, and a metadata server that answers.
  */
-async function machine() {
-  const google = await startFakeGoogle();
+async function machine(options: { refuseQuotaProject?: string } = {}) {
+  const google = await startFakeGoogle(options);
   const root = await mkdtemp(join(tmpdir(), 'soldeck-identity-test-'));
   cleanups.push(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }), google.close);
   const home = join(root, 'home');
@@ -271,7 +283,18 @@ async function machine() {
     return { saved, settings: (JSON.parse(saved) as { backend: { config: Record<string, unknown> } }).backend.config, plan };
   }
   const of = (phase: string, kind: Seen['kind']) => google.requests.filter(request => request.phase === phase && request.kind === kind);
-  return { google, root, run, of };
+  /** `init` in a new working folder with the given sign-in, for a plan made elsewhere. */
+  async function session(credentialsPath: string | null, folder: string) {
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, 'main.tf'), MODULE);
+    return initTofuSession({
+      cwd: folder, bucket: 'example-records', prefix: 'example/prefix', timeout: 120_000,
+      extraEnv: { GOOGLE_BACKEND_STORAGE_CUSTOM_ENDPOINT: `${google.origin}/storage/v1/` },
+      describeCredentials: async () => ({ path: credentialsPath }),
+      accessToken: async () => SESSION_TOKEN,
+    });
+  }
+  return { google, root, run, of, session };
 }
 
 describe.skipIf(!tofuInstalled)('the identity OpenTofu uses for the records bucket (real tofu, local server)', () => {
@@ -332,6 +355,43 @@ describe.skipIf(!tofuInstalled)('the identity OpenTofu uses for the records buck
       expect([...new Set(of(phase, 'storage').map(request => request.userProject))], phase).toEqual(['example-quota-project']);
       expect([...new Set(of(phase, 'storage').map(request => request.authorization))], phase).toEqual([`Bearer made-up-token-of-${SIGNED_IN}`]);
     }
+  }, 120_000);
+});
+
+describe.skipIf(!tofuInstalled)('a sign-in that changed, or that names a quota project Google refuses (real tofu, local server)', () => {
+  it('a plan made with a sign-in file is not applied without one: OpenTofu stops instead of searching the machine', async () => {
+    // A plan made with a file carries an empty access_token setting, which makes the backend skip the
+    // token. Without a file, the backend would then have used another account found on the machine.
+    const { google, root, of, session } = await machine();
+    const file = join(root, 'signed-in.json');
+    await writeFile(file, signInFile(google.origin, SIGNED_IN));
+    const planned = join(root, 'planned');
+    google.phase('plan');
+    await (await session(file, planned))(['plan', '-input=false', '-no-color', '-out=saved.tfplan']);
+
+    const applied = join(root, 'applied');
+    const apply = await session(null, applied);
+    await writeFile(join(applied, 'saved.tfplan'), await readFile(join(planned, 'saved.tfplan')));
+    const before = JSON.stringify([...google.objects].map(([key, value]) => [key, value.generation]));
+    google.phase('apply');
+    const error = await apply(['apply', '-input=false', '-no-color', 'saved.tfplan']).then(() => null, failure => failure as Error);
+
+    expect(error?.message).toBe(SIGN_IN_CHANGED_SINCE_PLAN);
+    // Nobody else was asked or used: no other account's token, no machine token, no records written.
+    expect(of('apply', 'storage').map(request => request.authorization).filter(auth => auth !== `Bearer ${SESSION_TOKEN}`)).toEqual([]);
+    expect(of('apply', 'token')).toEqual([]);
+    expect(of('apply', 'metadata')).toEqual([]);
+    expect(JSON.stringify([...google.objects].map(([key, value]) => [key, value.generation]))).toBe(before);
+  }, 120_000);
+
+  it('a sign-in file whose quota project Google refuses: the message says so and names the setting', async () => {
+    const { google, root, session } = await machine({ refuseQuotaProject: 'example-unusable-quota' });
+    const file = join(root, 'signed-in.json');
+    await writeFile(file, signInFile(google.origin, SIGNED_IN, { quota_project_id: 'example-unusable-quota' }));
+    const error = await session(file, join(root, 'work-quota')).then(() => null, failure => failure as Error);
+    expect(error?.message).toMatch(/^Google Cloud refused this change: Your Google account can't use example-unusable-quota for API quota/);
+    expect(error?.message).toContain('quota_project_id');
+    expect(error?.message).toContain('gcloud auth application-default set-quota-project');
   }, 120_000);
 });
 

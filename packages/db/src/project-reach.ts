@@ -357,6 +357,9 @@ const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
  */
 const LOOSE_UUID_PATTERN = /(?<![0-9a-f])[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}(?![0-9a-f])/gi;
 
+/** A whole text that is one UUID in a spelling PostgreSQL accepts (braces taken off first). */
+const WHOLE_UUID_PATTERN = /^[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}$/i;
+
 /** The usual spelling of a UUID written in any spelling PostgreSQL accepts. */
 export function canonicalUuid(text: string): string {
   const digits = text.replace(/[^0-9a-f]/gi, '').toLowerCase();
@@ -501,11 +504,32 @@ export async function hiddenEntityIds(
  * is handed an id: it answers for such a row exactly as for an id that names nothing, before it
  * reads the row. (The request check in front of the routes refuses these ids first; a store does
  * not count on that.)
+ *
+ * An id that is not text (a Buffer, an object PostgreSQL turns into text, a number) is answered as
+ * hidden whenever the scope hides anything: PostgreSQL may still read it as the id of a hidden row,
+ * and this cannot tell. So such an id is refused like an id that names nothing, whatever it names.
  */
 export async function isHiddenFrom(
   db: Pool | PoolClient, scope: string | { organizationId: string; hiddenCloudTargetIds?: readonly string[] }, id: string,
 ): Promise<boolean> {
   const hidden = hiddenTargetsOf(scope);
-  if (typeof scope === 'string' || !hidden.length || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return false;
-  return (await hiddenEntityIds(db, scope.organizationId, [id], hidden)).length > 0;
+  if (typeof scope === 'string' || !hidden.length) return false;
+  if (typeof id !== 'string') return true;
+  // PostgreSQL reads an id in braces, in capitals or without some hyphens as the same row; so does this.
+  const bare = id.replace(/^\{([\s\S]*)\}$/, '$1');
+  if (!WHOLE_UUID_PATTERN.test(bare)) return false;
+  return (await hiddenEntityIds(db, scope.organizationId, [canonicalUuid(bare)], hidden)).length > 0;
+}
+
+/**
+ * For a store method handed an id: throws `missing()`, the very error the method throws for an id
+ * that names nothing, when the id names a row of a project hidden from `scope`. Call it where the
+ * method finds out that an id names nothing (after the checks of its input that come first), so a
+ * hidden row and a missing one end alike, and before the row is read, locked or changed.
+ */
+export async function refuseHidden(
+  db: Pool | PoolClient, scope: string | { organizationId: string; hiddenCloudTargetIds?: readonly string[] }, id: string,
+  missing: () => Error,
+): Promise<void> {
+  if (await isHiddenFrom(db, scope, id)) throw missing();
 }

@@ -2,6 +2,7 @@ import type { Pool } from 'pg';
 import {
   EXTRA_CHECKED_PERMISSIONS, summarizeProjectAccess, type AccountAccessPort, type GcpProjectAccess, type GcpProjectAccessLevel,
 } from '../../core/src/gcp-permissions';
+import { hiddenTargetsOf } from './project-reach';
 
 /**
  * What the signed-in Google account may do per GCP project (round 17, table
@@ -145,14 +146,22 @@ const PROJECT_ID_PATTERN = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 /**
  * The GCP project behind a Cloud Target id (connected projects of the Organization, newest first)
  * or a GCP project id. Null when the id names nothing Soldeck knows and is not a valid project id.
+ *
+ * `scope`: the Organization id, or the signed-in actor. For an actor, a stored project it cannot
+ * reach (docs/adr/0006) is answered like one Soldeck does not know: its Cloud Target id gives null,
+ * its GCP project id gives the project id alone, without Soldeck's id or name for it.
  */
-export async function findAccessProject(pool: Pool, organizationId: string, idOrProjectId: string): Promise<AccessProject | null> {
+export async function findAccessProject(
+  pool: Pool, scope: string | { organizationId: string; hiddenCloudTargetIds?: readonly string[] }, idOrProjectId: string,
+): Promise<AccessProject | null> {
+  const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
+  const hidden = hiddenTargetsOf(scope);
   const value = idOrProjectId.trim();
   if (UUID_PATTERN.test(value)) {
     const { rows } = await pool.query<{ id: string; project_id: string; display_name: string }>(
       `SELECT id, project_id, display_name FROM cloud_targets
-       WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL`,
-      [organizationId, value],
+       WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL AND NOT (id = ANY($3::uuid[]))`,
+      [organizationId, value, hidden],
     );
     const row = rows[0];
     return row ? { cloudTargetId: row.id, projectId: row.project_id, name: row.display_name || row.project_id } : null;
@@ -160,8 +169,8 @@ export async function findAccessProject(pool: Pool, organizationId: string, idOr
   if (!PROJECT_ID_PATTERN.test(value)) return null;
   const { rows } = await pool.query<{ id: string; display_name: string }>(
     `SELECT id, display_name FROM cloud_targets
-     WHERE organization_id = $1 AND project_id = $2 AND disconnected_at IS NULL`,
-    [organizationId, value],
+     WHERE organization_id = $1 AND project_id = $2 AND disconnected_at IS NULL AND NOT (id = ANY($3::uuid[]))`,
+    [organizationId, value, hidden],
   );
   const row = rows[0];
   return { cloudTargetId: row?.id ?? null, projectId: value, name: row?.display_name || value };

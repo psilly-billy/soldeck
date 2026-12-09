@@ -340,13 +340,13 @@ describe('GitHub connections belong to a Google account', () => {
     await expect(installations(hiddenFrom).requireEnvironment(environmentId)).rejects.toBeInstanceOf(NotVisibleToAccountError);
     await expect(installations(hiddenFrom).requireService(svc)).rejects.toBeInstanceOf(NotVisibleToAccountError);
     await expect(installations(hiddenFrom).requireService(svc)).rejects.toMatchObject({ status: 404, message: 'Not found.' });
-    // Another project being hidden changes nothing, and an unknown id is still its own "not found".
+    // Another project being hidden changes nothing. A missing or malformed id gets the same answer as a hidden one.
     await expect(installations(elsewhere).requireEnvironment(environmentId)).resolves.toBeUndefined();
     await expect(installations(elsewhere).requireService(svc)).resolves.toBeUndefined();
     await expect(installations(accountA).requireEnvironment(environmentId)).resolves.toBeUndefined();
-    await expect(installations(hiddenFrom).requireEnvironment(randomUUID())).rejects.toBeInstanceOf(DeploymentNotFound);
-    await expect(installations(hiddenFrom).requireService(randomUUID())).rejects.toBeInstanceOf(DeploymentNotFound);
-    await expect(installations(hiddenFrom).requireService('not-an-id')).rejects.toBeInstanceOf(DeploymentNotFound);
+    await expect(installations(hiddenFrom).requireEnvironment(randomUUID())).rejects.toMatchObject({ status: 404, message: 'Not found.' });
+    await expect(installations(hiddenFrom).requireService(randomUUID())).rejects.toMatchObject({ status: 404, message: 'Not found.' });
+    await expect(installations(hiddenFrom).requireService('not-an-id')).rejects.toMatchObject({ status: 404, message: 'Not found.' });
   });
 });
 

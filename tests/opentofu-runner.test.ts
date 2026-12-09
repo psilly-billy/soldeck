@@ -152,3 +152,27 @@ test('rejects state drift during executor initialization before IAM cleanup', as
     expect(execute.mock.calls.some(([args]) => args[0] === 'apply')).toBe(false);
   });
 });
+
+test('the runner takes the records lock itself for each locking command and leaves none behind, also when the command fails', async () => {
+  await withDestroyPlan(async ({ runner, plan, store, execute, setOutcome }) => {
+    const lockKey = 'soldeck/org-1/env-1/default.tflock';
+    const seen: Array<{ command: string; args: readonly string[]; lock: Record<string, unknown> | null }> = [];
+    const original = execute.getMockImplementation()!;
+    execute.mockImplementation(async (args, options) => {
+      const lock = await readArtifact(store, lockKey);
+      seen.push({ command: args[0]!, args, lock: lock ? JSON.parse(lock.bytes.toString()) : null });
+      return original(args, options);
+    });
+    setOutcome('ambiguous');
+    await expect(runner.destroyEnvironment(context, plan)).rejects.toThrow();
+    const locking = seen.filter(({ command }) => command === 'plan' || command === 'apply');
+    expect(locking.map(({ command }) => command)).toContain('apply');
+    for (const { args, lock } of locking) {
+      expect(args).toContain('-lock=false');
+      expect(lock).toMatchObject({ Who: expect.stringMatching(/^soldeck@/), Info: expect.stringMatching(/^Soldeck \(worker \d+\)/) });
+    }
+    expect(seen.filter(({ command }) => command === 'show').every(({ lock }) => lock === null)).toBe(true);
+    // The apply failed (its connection was lost); its lock is still removed once the command has ended.
+    expect(await readArtifact(store, lockKey)).toBeNull();
+  });
+});

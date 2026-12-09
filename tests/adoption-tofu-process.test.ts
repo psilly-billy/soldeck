@@ -49,18 +49,24 @@ describe('where the worker starts a program', () => {
     const sources = new Map(await Promise.all(files.map(async file =>
       [file.replaceAll('\\', '/'), await readFile(join(workerSource, file), 'utf8')] as const)));
 
-    // Only two files can start a program at all. The sign-in file starts gcloud and taskkill, never OpenTofu.
+    // Only three files can start a program at all. The sign-in file starts gcloud, and process-tree.ts
+    // taskkill or PowerShell to stop a program; neither starts OpenTofu.
     const starters = [...sources].filter(([, source]) => /child_process/.test(source)).map(([file]) => file).sort();
-    expect(starters).toEqual(['gcloud-sign-in.ts', 'tofu-command.ts']);
+    expect(starters).toEqual(['gcloud-sign-in.ts', 'process-tree.ts', 'tofu-command.ts']);
     expect(sources.get('gcloud-sign-in.ts')).not.toMatch(/tofu/i);
+    expect(sources.get('process-tree.ts')).not.toMatch(/tofu/i);
+    const stopper = sources.get('process-tree.ts')!;
+    expect([...stopper.matchAll(/(?<![\w.])spawnSync\(/g)]).toHaveLength(1);
+    expect(stopper).toMatch(/spawnSync\(file, args, \{ stdio: 'ignore', windowsHide: true, timeout: timeoutMs \}\)/);
+    for (const other of ['spawn', 'exec', 'execFile', 'execSync', 'execFileSync', 'fork']) {
+      expect([...stopper.matchAll(new RegExp(`(?<![\\w.])${other}\\(`, 'g'))], other).toHaveLength(0);
+    }
 
-    // In tofu-command.ts: one `execFile` call (inside `executeTofu`), and `spawnSync` for taskkill only.
+    // In tofu-command.ts: one `execFile` call (inside `executeTofu`), and nothing else.
     const command = sources.get('tofu-command.ts')!;
     const calls = (name: string) => [...command.matchAll(new RegExp(`(?<![\\w.])${name}\\(`, 'g'))].length;
     expect(calls('execFile')).toBe(1);
-    expect(calls('spawnSync')).toBe(1);
-    expect(command).toMatch(/spawnSync\(file, args, \{ stdio: 'ignore', windowsHide: true \}\)/);
-    for (const other of ['spawn', 'exec', 'execSync', 'execFileSync', 'fork']) expect(calls(other), other).toBe(0);
+    for (const other of ['spawnSync', 'spawn', 'exec', 'execSync', 'execFileSync', 'fork']) expect(calls(other), other).toBe(0);
     const start = command.indexOf('export function executeTofu(');
     const end = command.indexOf('\nexport ', start + 1);
     expect(start).toBeGreaterThan(0);
@@ -168,7 +174,7 @@ setInterval(() => {}, 1000);
     vi.stubEnv('SOLDECK_TOFU_BIN', process.execPath);
     await writeFile(join(folder, 'plan'), parentScript);
     const startedAt = Date.now();
-    await expect(executeTofu(['plan'], { cwd: folder, env: {}, timeout: 2_500 })).rejects.toThrow('OpenTofu plan timed out.');
+    await expect(executeTofu(['plan'], { cwd: folder, env: {}, timeout: 2_500 })).rejects.toThrow('OpenTofu plan timed out: it ran longer than 3 seconds and was stopped, together with the programs it started.');
     expect(Date.now() - startedAt).toBeLessThan(15_000);
     await startedPid();
   }, 30_000);
@@ -176,7 +182,7 @@ setInterval(() => {}, 1000);
   it.runIf(process.platform === 'win32')('is stopped together with what it started (Windows: the provider would keep the token and lock the folder)', async () => {
     vi.stubEnv('SOLDECK_TOFU_BIN', process.execPath);
     await writeFile(join(folder, 'apply'), parentScript);
-    await expect(executeTofu(['apply'], { cwd: folder, env: {}, timeout: 2_500 })).rejects.toThrow('OpenTofu apply timed out.');
+    await expect(executeTofu(['apply'], { cwd: folder, env: {}, timeout: 2_500 })).rejects.toThrow('OpenTofu apply timed out: it ran longer than 3 seconds and was stopped');
     const pid = await startedPid();
     await expect.poll(() => alive(pid), { timeout: 10_000 }).toBe(false);
     // The working folder can be removed at once: nothing holds it any more.

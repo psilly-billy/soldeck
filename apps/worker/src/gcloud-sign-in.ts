@@ -12,10 +12,11 @@
  * killed), and honours `CLOUDSDK_CONFIG` from the environment: no flag ever names a gcloud
  * configuration, so a throwaway configuration directory is used exactly as set.
  */
-import { spawn as nodeSpawn, spawnSync, type SpawnOptions } from 'node:child_process';
+import { spawn as nodeSpawn, type SpawnOptions } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { delimiter, isAbsolute, join } from 'node:path';
+import { stopProcessTree } from './process-tree';
 
 export type SignInFlowState = 'idle' | 'starting' | 'waiting_for_browser' | 'finishing' | 'done' | 'failed' | 'cancelled';
 /** `application_default`: the sign-in Soldeck uses. `cli`: the gcloud command's own sign-in (optional). */
@@ -134,7 +135,8 @@ function defaultKillTree(platform: NodeJS.Platform) {
       return;
     }
     if (platform === 'win32') {
-      spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+      // taskkill by its full path, with a time limit, and PowerShell when taskkill cannot run.
+      stopProcessTree({ pid: child.pid, kill: () => child.kill() }, 'win32');
       return;
     }
     try {

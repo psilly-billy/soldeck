@@ -175,6 +175,16 @@ export function googleRefusalMessage(status: number, payload: unknown, fallback 
 export function explainProviderRefusal(detail: string): string | null {
   const match = /googleapi: Error (\d{3}):\s*(.+?)(?:,\s*(?:forbidden|PERMISSION_DENIED|failedPrecondition|badRequest)\b|\s*Details:|$)/i.exec(detail);
   if (!match) return null;
+  if (isProviderUserProjectDenied(detail)) {
+    // The modules and the provider send no quota project; the records bucket gets the one in the
+    // sign-in file (see initTofuSession). So this is that setting, and the user can change it.
+    const project = /required permission to use project ([\w.:-]+?)[.,]?(?:\s|$)/i.exec(detail)?.[1]
+      ?? /consumer\\?['"]?\s*:\s*\\?['"]?projects\/([\w.:-]+)/.exec(detail)?.[1];
+    const named = project ?? 'the quota project of your sign-in';
+    return `Your Google account can't use ${named} for API quota (it doesn't have serviceusage.services.use there). `
+      + 'OpenTofu sends the quota project named in your sign-in file (quota_project_id, which gcloud writes) with every request for its records. '
+      + `Choose a project you can use with "gcloud auth application-default set-quota-project PROJECT_ID", or ask for serviceusage.services.use on ${named}.`;
+  }
   const status = Number(match[1]);
   const message = match[2]!.trim();
   const statusText = /SERVICE_DISABLED|has not been used in project|it is disabled/i.test(detail) ? 'SERVICE_DISABLED' : undefined;
@@ -186,6 +196,12 @@ export function explainProviderRefusal(detail: string): string | null {
   if (status !== 403 && !/constraints\//.test(detail)) return null;
   const explained = explainGoogleRefusal(status, { error: { message: /constraints\//.test(detail) ? detail : message, status: status === 403 ? 'PERMISSION_DENIED' : undefined } });
   return explained?.message ?? null;
+}
+
+/** True for Google's "you can't use this project for quota" answer in an OpenTofu (provider or backend) error text. */
+function isProviderUserProjectDenied(detail: string): boolean {
+  return /\bUSER_PROJECT_DENIED\b/.test(detail)
+    || (/serviceusage\.services\.use/.test(detail) && /(user project|quota project|required permission to use project)/i.test(detail));
 }
 
 /** The ErrorInfo reason of a Google error payload, or undefined. */

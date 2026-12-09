@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from 'pg';
 import {
   DeploymentConflict, DeploymentNotFound, NotVisibleToAccountError, isUuid, type ActorContext,
 } from '@soldeck/core';
+import { refuseHidden } from './project-reach';
 
 /**
  * A GitHub connection belongs to the Google account that made it
@@ -70,29 +71,33 @@ export async function requireGitHubConnection(db: Database, organizationId: stri
 export function githubAppInstallations(pool: Pool, actor: ActorContext) {
   const account = githubConnectionAccount(actor);
 
-  /** Projects the signed-in account cannot reach in Google Cloud are answered as if they did not exist. */
-  function assertVisible(cloudTargetId: string | null) {
-    if (cloudTargetId && actor.hiddenCloudTargetIds?.includes(cloudTargetId)) throw new NotVisibleToAccountError();
-  }
+  /**
+   * An id that names nothing and an id of a project the signed-in account cannot reach get the same
+   * answer (docs/adr/0006). It is the answer of the request check, "Not found.": the GitHub setup
+   * routes name their Environment or Service in a form field or in the setup state, so this is the
+   * check that answers them.
+   */
+  const environmentMissing = () => new NotVisibleToAccountError();
+  const serviceMissing = () => new NotVisibleToAccountError();
 
   return {
     async requireEnvironment(environmentId: string) {
-      if (!isUuid(environmentId)) throw new DeploymentNotFound('Environment not found.');
+      if (!isUuid(environmentId)) throw environmentMissing();
+      await refuseHidden(pool, actor, environmentId, environmentMissing);
       const { rows: [environment] } = await pool.query<{ cloudTargetId: string | null }>(
         'SELECT cloud_target_id AS "cloudTargetId" FROM environments WHERE organization_id = $1 AND id = $2',
         [actor.organizationId, environmentId]);
-      if (!environment) throw new DeploymentNotFound('Environment not found.');
-      assertVisible(environment.cloudTargetId);
+      if (!environment) throw environmentMissing();
     },
     async requireService(serviceId: string) {
-      if (!isUuid(serviceId)) throw new DeploymentNotFound('Managed Service not found.');
+      if (!isUuid(serviceId)) throw serviceMissing();
+      await refuseHidden(pool, actor, serviceId, serviceMissing);
       const { rows: [service] } = await pool.query<{ cloudTargetId: string | null }>(`
         SELECT e.cloud_target_id AS "cloudTargetId" FROM managed_resources mr
         JOIN environments e ON (e.organization_id, e.id) = (mr.organization_id, mr.environment_id)
         WHERE mr.organization_id = $1 AND mr.id = $2 AND mr.resource_type = 'service'`,
       [actor.organizationId, serviceId]);
-      if (!service) throw new DeploymentNotFound('Managed Service not found.');
-      assertVisible(service.cloudTargetId);
+      if (!service) throw serviceMissing();
     },
     /** The installations the signed-in account connected itself. */
     async list() {

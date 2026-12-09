@@ -11,7 +11,7 @@ import { systemResourceConfigFromEnv, type SystemResourceConfig } from '../../co
 import { invalidateProjectBillingCache } from './billing';
 import { bucketProjectEnvironments, lockBucketProject } from './buckets';
 import { isLockNotAvailable, queuedBehindChanges, waitBrieflyForLocks } from './change-queue';
-import { hiddenTargetsOf } from './project-reach';
+import { hiddenTargetsOf, refuseHidden } from './project-reach';
 import { WAITING_FOR_CHANGE_CODE } from '../../core/src/waiting-for-change';
 import { invalidateProjectIamCache, protectedEnvironmentWarning } from './iam';
 import { foreignInstallSql } from './physical-ownership';
@@ -169,6 +169,8 @@ export function projectApis(pool: Pool, actor: ActorContext, port: ServiceUsageP
   async function target(db: Pool | PoolClient, id: string, lock = false): Promise<Target> {
     const missing = () => new ProjectApiError('not_found', 404, 'Project was not found.');
     if (!isUuid(id)) throw missing();
+    // A project the account cannot reach is answered like one that does not exist.
+    await refuseHidden(db, actor, id, missing);
     const { rows: [row] } = await db.query<Target>(`SELECT project_id AS "projectId",
       disconnected_at IS NOT NULL AS disconnected FROM cloud_targets
       WHERE organization_id = $1 AND id = $2 ${lock ? 'FOR UPDATE' : ''}`, [actor.organizationId, id]);

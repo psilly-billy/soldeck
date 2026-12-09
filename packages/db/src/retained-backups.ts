@@ -7,6 +7,7 @@ import {
   type RetainedDatabaseBackup, type RetainedDatabaseBackupPort,
 } from '../../core/src/database-deletion';
 import { requireOverrides, splitConfirmOverrides } from '../../core/src/overrides';
+import { refuseHidden } from './project-reach';
 
 export interface DeletedDatabaseBackups {
   cloudTargetId: string;
@@ -25,6 +26,8 @@ export function retainedDatabaseBackups(pool: Pool, actor: ActorContext, port: R
   async function target(cloudTargetId: string) {
     const missing = () => new RetainedBackupError('not_found', 404, 'Project was not found.');
     if (!isUuid(cloudTargetId)) throw missing();
+    // A project the account cannot reach is answered like one that does not exist.
+    await refuseHidden(pool, actor, cloudTargetId, missing);
     const { rows: [row] } = await pool.query<{ projectId: string; disconnected: boolean }>(
       `SELECT project_id AS "projectId", disconnected_at IS NOT NULL AS disconnected FROM cloud_targets
        WHERE organization_id = $1 AND id = $2`, [actor.organizationId, cloudTargetId]);

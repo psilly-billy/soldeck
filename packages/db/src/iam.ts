@@ -16,7 +16,7 @@ import { requireOverrides, splitConfirmOverrides, type OverridableWarning } from
 import { externalIdentityWarning } from '../../core/src/external-identity';
 import { bucketProjectEnvironments, lockBucketProject, protectedAliasesWarning } from './buckets';
 import { isLockNotAvailable, queuedBehindChanges, waitBrieflyForLocks } from './change-queue';
-import { hiddenTargetsOf } from './project-reach';
+import { hiddenTargetsOf, refuseHidden } from './project-reach';
 import { WAITING_FOR_CHANGE_CODE } from '../../core/src/waiting-for-change';
 import {
   classifySystemResource, systemResourceConfigFromEnv, systemResourceWarning,
@@ -206,10 +206,13 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
   }
 
   async function target(db: Pool | PoolClient, id: string, lock = false): Promise<Target> {
-    if (!isUuid(id)) throw new IamError('not_found', 'Project was not found.', 404);
+    const missing = () => new IamError('not_found', 'Project was not found.', 404);
+    if (!isUuid(id)) throw missing();
+    // A project the account cannot reach is answered like one that does not exist.
+    await refuseHidden(db, actor, id, missing);
     const { rows: [row] } = await db.query<Target>(`SELECT project_id, status, disconnected_at, verification_id
       FROM cloud_targets WHERE organization_id = $1 AND id = $2 ${lock ? 'FOR UPDATE' : ''}`, keys(id));
-    if (!row) throw new IamError('not_found', 'Project was not found.', 404);
+    if (!row) throw missing();
     return row;
   }
 

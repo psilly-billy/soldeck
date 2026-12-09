@@ -173,11 +173,12 @@ export function isSoldeckStateObject(name: string) {
 type Queryable = Pool | PoolClient;
 
 /**
- * `hiddenCloudTargetIds`: the projects whoever asks cannot reach (project-reach.ts). A bucket of
- * one is not found, like an id that names nothing.
+ * `hiddenCloudTargetIds`: the projects whoever asks cannot reach (`hiddenTargetsOf(actor)`,
+ * project-reach.ts). A bucket of one is not found, like an id that names nothing. Required, so no
+ * caller can forget it; `null` only where nobody is signed in (a worker).
  */
 export async function findBucket(db: Queryable, organizationId: string, origin: BucketOrigin, id: string,
-  hiddenCloudTargetIds: readonly string[] = []): Promise<BucketRecord> {
+  hiddenCloudTargetIds: readonly string[] | null): Promise<BucketRecord> {
   if (!isUuid(id) || (origin !== 'managed' && origin !== 'external')) {
     throw new BucketError('not_found', 'Bucket was not found.', 404);
   }
@@ -200,7 +201,7 @@ export async function findBucket(db: Queryable, organizationId: string, origin: 
        JOIN applications a ON (a.organization_id, a.id) = (e.organization_id, e.application_id)
        WHERE mr.organization_id = $1 AND mr.id = $2 AND mr.resource_type = 'bucket' AND mr.released_at IS NULL
          AND (mr.status <> 'healthy' OR mr.applied_spec IS NOT NULL) AND NOT (ct.id = ANY($3::uuid[]))`,
-  [organizationId, id, [...hiddenCloudTargetIds]]);
+  [organizationId, id, [...(hiddenCloudTargetIds ?? [])]]);
   if (!bucket) throw new BucketError('not_found', 'Bucket was not found.', 404);
   return bucket;
 }

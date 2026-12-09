@@ -19,8 +19,16 @@ export interface StructuralArtifactStore {
   put(key: string, bytes: Buffer, ifGenerationMatch: string): Promise<Found<string> | Conflict | StorageError>;
   exists(key: string): Promise<Found<boolean> | StorageError>;
   list(prefix: string): Promise<Found<string[]> | StorageError>;
+  /**
+   * Deletes the object only while its generation is `ifGenerationMatch`. `conflict`: it was replaced
+   * meanwhile and stays; `not_found`: it is gone already. Used for OpenTofu's state lock only
+   * (`tofu-state-lock.ts`).
+   */
+  remove?(key: string, ifGenerationMatch: string): Promise<Found<true> | Missing | Conflict | StorageError>;
   /** The bucket's access was granted at this time (see `GcsStructuralArtifactStore`). */
   expectAccessPropagation?(grantedAtMs: number): void;
+  /** Which bucket this is (`gs://<bucket>`), for stores that are made anew for each use. */
+  readonly location?: string;
 }
 
 type Scope = EnvironmentStateArtifactScope;
@@ -99,6 +107,12 @@ class RetryableWriteError extends Error {
 }
 
 export interface GcsArtifactStoreOptions {
+  /**
+   * Where Cloud Storage answers. Default `https://storage.googleapis.com`. OpenTofu's state lock
+   * must live where OpenTofu's gcs backend looks, which `GOOGLE_BACKEND_STORAGE_CUSTOM_ENDPOINT`
+   * may change (see `tofu-command.ts`).
+   */
+  origin?: string;
   /** Delays between write attempts; `[]` turns retries off. */
   retryDelaysMs?: readonly number[];
   sleep?: (ms: number) => Promise<void>;
@@ -112,6 +126,7 @@ export class GcsStructuralArtifactStore implements StructuralArtifactStore {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => number;
   private forbiddenRetryUntil = 0;
+  readonly location: string;
 
   constructor(
     bucket: string,
@@ -120,9 +135,11 @@ export class GcsStructuralArtifactStore implements StructuralArtifactStore {
     options: GcsArtifactStoreOptions = {},
   ) {
     if (!bucket.trim()) throw new Error('Configure a GCS bucket for structural artifacts.');
+    this.location = `gs://${bucket}`;
     const path = '/storage/v1/b/' + encodeURIComponent(bucket) + '/o';
-    this.objectsUrl = 'https://storage.googleapis.com' + path;
-    this.uploadsUrl = 'https://storage.googleapis.com/upload' + path;
+    const origin = (options.origin ?? 'https://storage.googleapis.com').replace(/\/+$/, '');
+    this.objectsUrl = origin + path;
+    this.uploadsUrl = origin + '/upload' + path;
     this.retryDelaysMs = options.retryDelaysMs ?? ARTIFACT_WRITE_RETRY_DELAYS_MS;
     this.sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
     this.now = options.now ?? Date.now;
@@ -223,6 +240,37 @@ export class GcsStructuralArtifactStore implements StructuralArtifactStore {
     }
   }
 
+  /**
+   * Conditional delete (`ifGenerationMatch`). Rate limiting, transient server errors and network
+   * errors are retried with the same condition; a retry after an attempt that landed finds the object
+   * gone (404), which is the same result.
+   */
+  async remove(key: string, ifGenerationMatch: string): Promise<Found<true> | Missing | Conflict | StorageError> {
+    try {
+      generation(ifGenerationMatch);
+    } catch (error) {
+      return storageError('delete', error);
+    }
+    const url = this.objectsUrl + '/' + encodeURIComponent(key) + '?ifGenerationMatch=' + ifGenerationMatch;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const response = await this.request(url, { method: 'DELETE' }).catch(error => {
+          throw new RetryableWriteError(error instanceof Error && error.message ? error.message : 'GCS delete failed.', true, { cause: error });
+        });
+        await response.body?.cancel().catch(() => {});
+        if (response.status === 404) return { kind: 'not_found' };
+        if (response.status === 412) return { kind: 'conflict' };
+        if (response.ok) return { kind: 'ok', value: true };
+        const message = `GCS delete returned HTTP ${response.status}.`;
+        if (TRANSIENT_WRITE_STATUSES.has(response.status)) throw new RetryableWriteError(message, true);
+        throw new Error(message);
+      } catch (error) {
+        if (!(error instanceof RetryableWriteError) || attempt >= this.retryDelaysMs.length) return storageError('delete', error);
+        await this.sleep(this.retryDelaysMs[attempt]);
+      }
+    }
+  }
+
   async list(prefix: string): ReturnType<StructuralArtifactStore['list']> {
     try {
       const keys: string[] = [];
@@ -246,7 +294,7 @@ export class InMemoryStructuralArtifactStore implements StructuralArtifactStore 
   private nextGeneration = 1;
 
   constructor(
-    private readonly failure?: (operation: 'get' | 'put' | 'exists' | 'list', key: string, bytes?: Buffer) => Error | undefined,
+    private readonly failure?: (operation: 'get' | 'put' | 'exists' | 'list' | 'remove', key: string, bytes?: Buffer) => Error | undefined,
   ) {}
 
   async get(key: string): ReturnType<StructuralArtifactStore['get']> {
@@ -274,6 +322,16 @@ export class InMemoryStructuralArtifactStore implements StructuralArtifactStore 
   async exists(key: string): ReturnType<StructuralArtifactStore['exists']> {
     const error = this.failure?.('exists', key);
     return error ? { kind: 'storage_error', error } : { kind: 'ok', value: this.objects.has(key) };
+  }
+
+  async remove(key: string, ifGenerationMatch: string): Promise<Found<true> | Missing | Conflict | StorageError> {
+    const error = this.failure?.('remove', key);
+    if (error) return { kind: 'storage_error', error };
+    const object = this.objects.get(key);
+    if (!object) return { kind: 'not_found' };
+    if (object.generation !== ifGenerationMatch) return { kind: 'conflict' };
+    this.objects.delete(key);
+    return { kind: 'ok', value: true };
   }
 
   async list(prefix: string): ReturnType<StructuralArtifactStore['list']> {

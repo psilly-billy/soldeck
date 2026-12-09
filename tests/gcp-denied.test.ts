@@ -86,4 +86,22 @@ describe('Google refusals in plain words', () => {
     expect(explainProviderRefusal('googleapi: Error 409: Resource already exists, alreadyExists')).toBeNull();
     expect(explainProviderRefusal('Error: some local failure')).toBeNull();
   });
+
+  it('names the quota project of the sign-in file when Google refuses it for the records', () => {
+    // What OpenTofu prints when the backend sends an unusable `quota_project_id` (measured shape).
+    const project = 'example-unusable-quota';
+    const said = `Caller does not have required permission to use project ${project}. Grant the caller the roles/serviceusage.serviceUsageConsumer role, `
+      + `or a custom role with the serviceusage.services.use permission, by visiting https://console.developers.google.com/iam-admin/iam/project?project=${project} and then retry.`;
+    const expected = `Your Google account can't use ${project} for API quota (it doesn't have serviceusage.services.use there). `
+      + 'OpenTofu sends the quota project named in your sign-in file (quota_project_id, which gcloud writes) with every request for its records. '
+      + `Choose a project you can use with "gcloud auth application-default set-quota-project PROJECT_ID", or ask for serviceusage.services.use on ${project}.`;
+    expect(explainProviderRefusal(`Error: Failed to get existing workspaces: querying Cloud Storage failed: googleapi: Error 403: ${said}, forbidden`))
+      .toBe(expected);
+    // With Google's details instead of the sentence.
+    expect(explainProviderRefusal(`Error: googleapi: Error 403: Request refused. Details: [ { "@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "USER_PROJECT_DENIED", "metadata": { "consumer": "projects/${project}" } } ]`))
+      .toBe(expected);
+    // An ordinary missing permission is not mistaken for it.
+    expect(explainProviderRefusal("googleapi: Error 403: Permission 'storage.objects.get' denied on resource 'b/o'., forbidden"))
+      .not.toContain('quota');
+  });
 });

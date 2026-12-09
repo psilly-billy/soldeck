@@ -868,7 +868,8 @@ describe('OpenTofu structural adapter', () => {
       const state = { format_version: '1.2', values };
       const execute = vi.fn(async (args: readonly string[], { cwd }: { cwd: string }) => {
         if (args[0] === 'plan' && args.includes('-detailed-exitcode')) {
-          expect(args).toContain('-lock-timeout=0s');
+          // Soldeck holds the records lock for the command (taken without waiting), so OpenTofu takes none.
+          expect(args).toContain('-lock=false');
           return events(crash === 'after a partial apply'
             ? { type: 'change_summary', changes: { add: 0, change: 1, remove: 0 } }
             : noChanges);
@@ -1081,6 +1082,7 @@ describe('OpenTofu structural adapter', () => {
         ['init', '-input=false', '-no-color', '-backend-config=bucket=soldeck-state',
           '-backend-config=prefix=soldeck/org-1/env-1', '-backend-config=access_token='],
         ['show', '-json'],
+        // No records object (the stand-in init wrote none): OpenTofu keeps its own lock then.
         ['destroy', '-auto-approve', '-input=false', '-lock-timeout=60s'],
       ]);
     } finally {

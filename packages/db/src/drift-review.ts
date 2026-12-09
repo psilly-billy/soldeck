@@ -10,6 +10,7 @@ import {
 import { driftIdentityKey, readManagedDriftIdentities } from './discovery-snapshots';
 import { appendDiscoveryAudit } from './discovery-audit';
 import { discoveryTransaction, requestedDiscoveryTransaction } from './external-resources';
+import { refuseHidden } from './project-reach';
 
 export class DriftReviewConflict extends Error {}
 export class DriftReviewItemNotFound extends Error {}
@@ -65,6 +66,10 @@ const RESOURCE_DETAIL_SEGMENTS: Record<string, string> = {
 export function driftReview(pool: Pool, { organizationId, actor, hiddenCloudTargetIds }: ActorContext) {
   /** Keeps a running change the account cannot see out of the `waiting_for_change` answer. */
   const hidden = hiddenCloudTargetIds ?? [];
+  /** A row of a project the account cannot reach ends exactly like an id that names nothing (docs/adr/0006). */
+  const reader = { organizationId, hiddenCloudTargetIds: hidden };
+  const projectMissing = () => new CloudTargetNotFound('Project not found.');
+  const itemMissing = () => new DriftReviewItemNotFound('Drift review item not found.');
   async function linksForRows(db: Pool | PoolClient, cloudTargetId: string, rows: ItemRow[]): Promise<DriftReviewItem[]> {
     if (!rows.length) return [];
     const managed = await readManagedDriftIdentities(db, organizationId, cloudTargetId);
@@ -115,6 +120,7 @@ export function driftReview(pool: Pool, { organizationId, actor, hiddenCloudTarg
 
   return {
     async readSchedule(cloudTargetId: string): Promise<DiscoverySchedule> {
+      await refuseHidden(pool, reader, cloudTargetId, projectMissing);
       const { rows: [schedule] } = await pool.query<DiscoverySchedule>(`
         SELECT t.id AS "cloudTargetId", COALESCE(s.enabled, false) AS enabled,
           COALESCE(s.interval_minutes, 1440) AS "intervalMinutes", s.next_run_at AS "nextRunAt",
@@ -124,16 +130,17 @@ export function driftReview(pool: Pool, { organizationId, actor, hiddenCloudTarg
           CASE WHEN COALESCE(s.enabled, false) THEN NULL ELSE s.updated_by END AS "pausedBy"
         FROM cloud_targets t LEFT JOIN target_discovery_schedules s ON (s.organization_id, s.cloud_target_id) = (t.organization_id, t.id)
         WHERE (t.organization_id, t.id) = ($1, $2)`, [organizationId, cloudTargetId]);
-      if (!schedule) throw new CloudTargetNotFound('Project not found.');
+      if (!schedule) throw projectMissing();
       return trimSchedule(schedule);
     },
 
     async updateSchedule(cloudTargetId: string, input: UpdateDiscoveryScheduleRequest): Promise<DiscoverySchedule> {
+      await refuseHidden(pool, reader, cloudTargetId, projectMissing);
       return requestedDiscoveryTransaction(pool, { organizationId, cloudTargetId, hiddenCloudTargetIds: hidden }, async client => {
         const keys = [organizationId, cloudTargetId];
         const { rows: [target] } = await client.query<{ disconnected_at: Date | null }>(`
           SELECT disconnected_at FROM cloud_targets WHERE (organization_id, id) = ($1, $2) FOR UPDATE`, keys);
-        if (!target) throw new CloudTargetNotFound('Project not found.');
+        if (!target) throw projectMissing();
         if (target.disconnected_at) throw new DriftReviewConflict('Project is disconnected.');
         await client.query(`INSERT INTO target_discovery_schedules (organization_id, cloud_target_id)
           VALUES ($1, $2) ON CONFLICT DO NOTHING`, keys);
@@ -150,9 +157,10 @@ export function driftReview(pool: Pool, { organizationId, actor, hiddenCloudTarg
     },
 
     async listItems(cloudTargetId: string, { status, limit, cursor }: DriftReviewListOptions): Promise<DriftReviewPage> {
+      await refuseHidden(pool, reader, cloudTargetId, projectMissing);
       const target = await pool.query('SELECT 1 FROM cloud_targets WHERE (organization_id, id) = ($1, $2)',
         [organizationId, cloudTargetId]);
-      if (!target.rowCount) throw new CloudTargetNotFound('Project not found.');
+      if (!target.rowCount) throw projectMissing();
       const [{ rows }, { rows: [latest] }] = await Promise.all([
         pool.query<ItemRow>(`${itemSelect}
           WHERE (i.organization_id, i.cloud_target_id) = ($1, $2) AND ($3::text IS NULL OR i.status = $3)
@@ -186,6 +194,7 @@ export function driftReview(pool: Pool, { organizationId, actor, hiddenCloudTarg
 
     async transitionItem(id: string, status: Exclude<DriftReviewStatus, 'open'>,
       { expectedVersion, note }: DriftReviewTransitionRequest): Promise<DriftReviewItem> {
+      await refuseHidden(pool, reader, id, itemMissing);
       // Only to name the project when the request has to wait for a running change.
       const { rows: [owner] } = await pool.query<{ cloudTargetId: string }>(`SELECT cloud_target_id AS "cloudTargetId"
         FROM drift_review_items WHERE (organization_id, id) = ($1, $2)`, [organizationId, id]).catch(() => ({ rows: [] }));
@@ -195,7 +204,7 @@ export function driftReview(pool: Pool, { organizationId, actor, hiddenCloudTarg
           SELECT t.disconnected_at FROM cloud_targets t JOIN drift_review_items i
             ON (t.organization_id, t.id) = (i.organization_id, i.cloud_target_id)
           WHERE (i.organization_id, i.id) = ($1, $2) FOR UPDATE OF t`, keys);
-        if (!target) throw new DriftReviewItemNotFound('Drift review item not found.');
+        if (!target) throw itemMissing();
         if (target.disconnected_at) throw new DriftReviewConflict('Project is disconnected.');
         const read = async () => (await client.query<ItemRow>(`${itemSelect}
           WHERE (i.organization_id, i.id) = ($1, $2) FOR UPDATE OF i`, keys)).rows[0];

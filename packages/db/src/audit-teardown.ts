@@ -3,7 +3,7 @@ import { installConflictFromDatabaseError } from '../../core/src/install-identit
 import { randomUUID } from 'node:crypto';
 import { hasActiveBucketOperationForEnvironment } from './buckets';
 import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from './change-queue';
-import { hiddenTargetsOf } from './project-reach';
+import { hiddenTargetsOf, refuseHidden as refuseHiddenFrom } from './project-reach';
 import { knownEnvironmentIds } from './physical-ownership';
 import { assertOwnershipEnvironmentAvailable } from './ownership-reservations';
 import {
@@ -571,8 +571,18 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
   /** Requests (a signed-in actor) answer `waiting_for_change`; internal callers wait as before. */
   const requestQueue = (ids: Omit<ChangeQueueScope, 'organizationId' | 'hiddenCloudTargetIds'>): ChangeQueueScope | undefined =>
     typeof scope === 'string' ? undefined : { organizationId, ...ids, hiddenCloudTargetIds: hiddenTargetsOf(scope) };
+  /**
+   * A row of a project the signed-in account cannot reach is answered exactly like one that does
+   * not exist (docs/adr/0006): `missing` is the error the method throws for an id of nothing.
+   */
+  const refuseHidden = (db: Pool | PoolClient, id: string, missing: () => Error) => refuseHiddenFrom(db, scope, id, missing);
+  const projectMissing = () => new CloudTargetNotFound('Project not found.');
+  const environmentMissing = () => new ManagedResourceNotFound('Environment not found.');
+  const auditMissing = () => new CloudAuditNotFound('Project cost scan report not found.');
+  const teardownMissing = () => new TeardownNotFound('Environment teardown Operation not found.');
   return {
     async requestCloudAudit(cloudTargetId: string): Promise<CloudAuditReport> {
+      await refuseHidden(pool, cloudTargetId, projectMissing);
       await ensureAuditTeardownQueues(boss);
       return transaction(pool, async client => {
         const target = await findCloudTarget(client, organizationId, cloudTargetId, 'FOR UPDATE');
@@ -604,6 +614,7 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
     },
 
     async listCloudAudits(cloudTargetId: string): Promise<CloudAuditReport[]> {
+      await refuseHidden(pool, cloudTargetId, projectMissing);
       await findCloudTarget(pool, organizationId, cloudTargetId);
       const { rows } = await pool.query<CloudAuditReport>(
         `SELECT ${auditColumns}
@@ -616,7 +627,8 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
     },
 
     async getCloudAudit(auditId: string): Promise<CloudAuditReport> {
-      if (!isUuid(auditId)) throw new CloudAuditNotFound('Project cost scan report not found.');
+      if (!isUuid(auditId)) throw auditMissing();
+      await refuseHidden(pool, auditId, auditMissing);
       const { rows: [report] } = await pool.query<CloudAuditReport>(
         `SELECT ${auditColumns}
          FROM cloud_audits
@@ -639,6 +651,7 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
      */
     async requestTeardown(environmentId: string, input?: unknown, confirmOverrides?: ReadonlySet<string>,
       within?: { client?: PoolClient; recordOverrides?: readonly string[] }): Promise<EnvironmentTeardownRun> {
+      await refuseHidden(within?.client ?? pool, environmentId, environmentMissing);
       await ensureAuditTeardownQueues(boss);
       await findEnvironment(within?.client ?? pool, organizationId, environmentId);
       const start = async (client: PoolClient) => {
@@ -731,7 +744,8 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
 
     async confirmTeardown(teardownId: string, confirmationText: unknown, expectedPlanDigest?: unknown,
       confirmOverrides: ReadonlySet<string> = new Set()): Promise<EnvironmentTeardownRun> {
-      if (!isUuid(teardownId)) throw new TeardownNotFound('Environment teardown Operation not found.');
+      if (!isUuid(teardownId)) throw teardownMissing();
+      await refuseHidden(pool, teardownId, teardownMissing);
       await ensureAuditTeardownQueues(boss);
       const queue = requestQueue({});
       return transaction(pool, async client => {
@@ -801,6 +815,7 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
       if (input?.action !== 'replan' && input?.action !== 'reverify_and_resume') {
         throw new TeardownInvalidStateError('Select a valid teardown recovery action.');
       }
+      await refuseHidden(pool, teardownId, teardownMissing);
       await ensureAuditTeardownQueues(boss);
       const queue = requestQueue({});
       return transaction(pool, async client => {
@@ -850,6 +865,7 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
     },
 
     async listTeardowns(environmentId: string): Promise<EnvironmentTeardownRun[]> {
+      await refuseHidden(pool, environmentId, environmentMissing);
       await findEnvironment(pool, organizationId, environmentId);
       const { rows } = await pool.query<EnvironmentTeardownRun>(
         `SELECT ${teardownColumns}
@@ -862,7 +878,8 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
     },
 
     async getTeardown(teardownId: string): Promise<EnvironmentTeardownRun> {
-      if (!isUuid(teardownId)) throw new TeardownNotFound('Environment teardown Operation not found.');
+      if (!isUuid(teardownId)) throw teardownMissing();
+      await refuseHidden(pool, teardownId, teardownMissing);
       const { rows: [teardown] } = await pool.query<EnvironmentTeardownRun>(
         `SELECT ${teardownColumns}
          FROM environment_teardowns

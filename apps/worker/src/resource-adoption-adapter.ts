@@ -8,9 +8,12 @@ import { describeLiveService, readCloudRunService } from './gcp-adoption-reader'
 import { GoogleCallError } from './gcp-denied';
 import { artifactDigest, readArtifact, writtenGeneration, type StructuralArtifactStore } from './structural-artifact-store';
 import { fixedStateLocation, type StateLocationResolver } from './state-location';
+import { TeardownNetworkDelayError } from '@soldeck/core';
+import { OpenTofuCommandError } from './structural-transient-retry';
+import type { TofuStateLockStore } from './tofu-state-lock';
 import {
-  copyPrivateFile, createPrivateWorkFolder, initTofuSession, redactSensitiveText, removeWorkFolder, TOFU_ERROR_MESSAGE_LIMIT,
-  writePrivateFile,
+  copyPrivateFile, createPrivateWorkFolder, initTofuSession, limitMessage, redactSensitiveText, removeWorkFolder,
+  TofuCommandFailure, writePrivateFile,
 } from './tofu-command';
 
 const ADOPTION_COMMAND_TIMEOUT_MS = 5 * 60_000;
@@ -22,7 +25,8 @@ export interface OwnershipSnapshot {
 }
 
 export interface AdoptionExecutionPort {
-  plan(change: OwnershipChange): Promise<{ preview: OwnershipPreview; snapshot: OwnershipSnapshot }>;
+  /** `signal` ends the preview when the change is cancelled meanwhile: OpenTofu is stopped and nothing is saved. */
+  plan(change: OwnershipChange, signal?: AbortSignal): Promise<{ preview: OwnershipPreview; snapshot: OwnershipSnapshot }>;
   verify(change: OwnershipChange, snapshot: OwnershipSnapshot): Promise<void>;
   mutate(change: OwnershipChange, snapshot: OwnershipSnapshot): Promise<void>;
   inspect(change: OwnershipChange, snapshot: OwnershipSnapshot): Promise<'complete' | 'unchanged' | 'unknown'>;
@@ -38,21 +42,49 @@ export class StaleOwnershipPreview extends Error {}
  */
 export class OwnershipFailure extends Error {
   constructor(message: string, options?: ErrorOptions) {
-    super(redactSensitiveText(message).slice(0, TOFU_ERROR_MESSAGE_LIMIT), options);
+    super(limitMessage(redactSensitiveText(message)), options);
     this.name = 'OwnershipFailure';
   }
 }
 
-/** Every failure of an OpenTofu command or of the sign-in is one the user can act on. */
-function commandFailure(error: unknown): never {
-  if (error instanceof StaleOwnershipPreview || error instanceof OwnershipFailure) throw error;
-  throw new OwnershipFailure(error instanceof Error && error.message ? error.message : 'OpenTofu could not run.', { cause: error });
+/** A run that was stopped (cancelled) or a request that ran out of time. */
+function isStop(error: unknown) {
+  return error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
 }
 
-/** A failed read or write of the records bucket. The store's message names the HTTP status and nothing secret. */
+/**
+ * A failure of an OpenTofu command or of the sign-in, which the user can act on: OpenTofu's own
+ * output, a command Soldeck could not start or stopped, the OpenTofu program setting, the sign-in.
+ * Anything else (a defect in Soldeck itself, such as a TypeError) stays an unforeseen error: it is
+ * written to the worker log and the user gets the fixed sentence.
+ */
+function isCommandProblem(error: unknown) {
+  return error instanceof OpenTofuCommandError || error instanceof TofuCommandFailure || error instanceof TeardownNetworkDelayError
+    || (error instanceof Error && (error.name === 'TofuBinaryError' || error.name === 'GcpCredentialsError')) || isStop(error);
+}
+
+function commandFailure(error: unknown): never {
+  if (!isCommandProblem(error)) throw error;
+  throw new OwnershipFailure((error as Error).message || 'OpenTofu could not run.', { cause: error });
+}
+
+/**
+ * A failed read or write of the records bucket. The store reports one as a plain `Error` whose
+ * message names the HTTP status and nothing secret, and a network failure as fetch's TypeError
+ * ("fetch failed", with the system's reason as its cause). Any other engine error (TypeError,
+ * ReferenceError, RangeError, SyntaxError...) is a defect in Soldeck and stays unforeseen.
+ */
+function isRecordsProblem(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  if (isStop(error)) return true;
+  if (error instanceof TypeError) return error.message === 'fetch failed' || error.cause !== undefined && typeof (error.cause as { code?: unknown }).code === 'string';
+  return !(error instanceof ReferenceError || error instanceof RangeError || error instanceof SyntaxError
+    || error instanceof EvalError || error instanceof URIError);
+}
+
 function recordsFailure(error: unknown): never {
-  if (error instanceof StaleOwnershipPreview || error instanceof OwnershipFailure) throw error;
-  throw new OwnershipFailure(`Soldeck could not use its records bucket for this service. ${error instanceof Error ? error.message : ''}`.trim(), { cause: error });
+  if (error instanceof StaleOwnershipPreview || error instanceof OwnershipFailure || !isRecordsProblem(error)) throw error;
+  throw new OwnershipFailure(`Soldeck could not use its records bucket for this service. ${(error as Error).message}`.trim(), { cause: error });
 }
 
 /** A refused Google call and a sign-in problem are shown; anything else stays an unforeseen error. */
@@ -124,8 +156,10 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
     return { version: `${state.lineage}/${state.serial}/${object.generation}`, exactBinding };
   }
 
-  private async withTofu<T>(change: OwnershipChange, run: (cwd: string, tofu: (args: string[]) => Promise<string>) => Promise<T>) {
-    const { bucket } = await this.location(change);
+  private async withTofu<T>(
+    change: OwnershipChange, run: (cwd: string, tofu: (args: string[]) => Promise<string>) => Promise<T>, signal?: AbortSignal,
+  ) {
+    const { bucket, store } = await this.location(change);
     const cwd = await createPrivateWorkFolder(tmpdir(), 'soldeck-adopted-service-');
     try {
       await copyPrivateFile(fileURLToPath(new URL('../../../infra/opentofu/adopted-service/main.tf', import.meta.url)), join(cwd, 'main.tf'));
@@ -139,6 +173,9 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
           TF_VAR_service_name: change.identity.nativeName,
         },
         timeout: ADOPTION_COMMAND_TIMEOUT_MS,
+        // Soldeck takes OpenTofu's lock in the records bucket itself, so a stopped command leaves none.
+        stateLock: store.remove ? store as TofuStateLockStore : null,
+        ...(signal ? { signal } : {}),
       }).catch(commandFailure);
       return await run(cwd, args => session(args).catch(commandFailure));
     } finally {
@@ -146,11 +183,11 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
     }
   }
 
-  plan(change: OwnershipChange) {
-    return this.planChange(change).catch(shownFailure);
+  plan(change: OwnershipChange, signal?: AbortSignal) {
+    return this.planChange(change, signal).catch(shownFailure);
   }
 
-  private async planChange(change: OwnershipChange) {
+  private async planChange(change: OwnershipChange, signal?: AbortSignal) {
     const live = await readCloudRunService(change.identity, change.action === 'adopt', change.claim);
     if (change.action === 'release' && !live.identityVerified) {
       throw new StaleOwnershipPreview('Cloud Run did not return the exact adopted service identity.');
@@ -170,10 +207,12 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
         verifyAdoptionPlan(JSON.parse(await tofu(['show', '-json', 'adopt.tfplan'])), change.identity);
         const plan = await readFile(join(cwd, 'adopt.tfplan'));
         const { store } = await this.location(change);
+        // A preview cancelled meanwhile saves nothing.
+        if (signal?.aborted) throw new OwnershipFailure('The preview was cancelled before it finished.');
         // A refused write comes back as a result, not as a rejection: both end as a records failure.
         await store.putImmutable(planKey(change), plan).then(writtenGeneration).catch(recordsFailure);
         return artifactDigest(plan);
-      });
+      }, signal);
       const planned = await this.state(change);
       if (planned.version !== state.version) {
         // The first time OpenTofu uses a backend prefix it writes an empty state object. That is not a

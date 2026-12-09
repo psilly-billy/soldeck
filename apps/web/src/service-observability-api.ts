@@ -38,7 +38,8 @@ function parseLogQuery(params: URLSearchParams): ServiceLogQuery {
   return { startTime, endTime, severity, revisionName, pageToken };
 }
 
-async function resolveServiceTarget(organizationId: string, origin: string, resourceId: string) {
+/** A Service of a project the account cannot reach (`hidden`) is not found (docs/adr/0006). */
+async function resolveServiceTarget(organizationId: string, origin: string, resourceId: string, hidden: readonly string[]) {
   const { pool } = await getRuntime();
   const { rows: [target] } = await pool.query<ServiceObservationTarget & { disconnected: boolean; provisioned: boolean }>(
     origin === 'managed'
@@ -47,13 +48,15 @@ async function resolveServiceTarget(organizationId: string, origin: string, reso
          FROM managed_resources mr
          JOIN environments e ON (mr.organization_id, mr.environment_id) = (e.organization_id, e.id)
          JOIN cloud_targets ct ON (e.organization_id, e.cloud_target_id) = (ct.organization_id, ct.id)
-         WHERE mr.organization_id = $1 AND mr.id = $2 AND mr.resource_type = 'service' AND mr.released_at IS NULL`
+         WHERE mr.organization_id = $1 AND mr.id = $2 AND mr.resource_type = 'service' AND mr.released_at IS NULL
+           AND NOT (ct.id = ANY($3::uuid[]))`
       : `SELECT ct.project_id AS "projectId", er.region, er.native_name AS "serviceName",
             ct.disconnected_at IS NOT NULL AS disconnected, true AS provisioned
          FROM external_resources er
          JOIN cloud_targets ct ON (er.organization_id, er.cloud_target_id) = (ct.organization_id, ct.id)
-         WHERE er.organization_id = $1 AND er.id = $2 AND er.resource_type = 'service'`,
-    [organizationId, resourceId],
+         WHERE er.organization_id = $1 AND er.id = $2 AND er.resource_type = 'service'
+           AND NOT (ct.id = ANY($3::uuid[]))`,
+    [organizationId, resourceId, [...hidden]],
   );
   return target;
 }
@@ -70,7 +73,7 @@ export async function getServiceObservability(request: Request, origin: string, 
       throw new InvalidObservationQuery('Choose a valid metric time window.');
     }
     const logQuery = stream === 'logs' ? parseLogQuery(query) : null;
-    const target = await resolveServiceTarget(actor.organizationId, origin, id);
+    const target = await resolveServiceTarget(actor.organizationId, origin, id, actor.hiddenCloudTargetIds ?? []);
     if (!target) return jsonNoStore({ error: 'Service not found.' }, { status: 404 });
     if (!target.provisioned || target.disconnected) {
       return jsonNoStore({ error: target.disconnected ? 'Project is disconnected.' : 'Service has not been provisioned.' }, { status: 409 });

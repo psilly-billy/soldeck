@@ -15,6 +15,7 @@ import { authorizeRequest } from '../../../../../auth';
 import { parseObserveResourceOptions } from '../../../../../external-resources-api';
 import { gcpRefusalResponse } from '../../../../../gcp-refusal-response';
 import { getRuntime } from '../../../../../runtime';
+import { isHiddenFrom } from '../../../../../../../../packages/db/src/project-reach';
 
 export const dynamic = 'force-dynamic';
 
@@ -75,6 +76,8 @@ export const GET = apiRoute(async (request: Request, { params }: Context) => {
       if (request.signal.aborted) controller.abort();
 
       const { pool } = await getRuntime();
+      // A resource or Environment of a project the account cannot reach is not found (docs/adr/0006).
+      const hidden = await isHiddenFrom(pool, actor, environmentId) || await isHiddenFrom(pool, actor, resourceId);
       const { rows: [row] } = await pool.query<ManagedResourceObserveRow>(
         `SELECT
           mr.id,
@@ -100,7 +103,7 @@ export const GET = apiRoute(async (request: Request, { params }: Context) => {
         [actor.organizationId, environmentId, resourceId],
       );
 
-      if (!row) {
+      if (!row || hidden) {
         return Response.json({ error: 'Managed Resource not found.' }, { status: 404, headers: NO_STORE });
       }
       if (row.appliedSpec === null) {
