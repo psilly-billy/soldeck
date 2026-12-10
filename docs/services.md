@@ -39,7 +39,7 @@ You choose these settings when creating or editing a managed service. In the Dep
 | **Port** | Integer `1` to `65535`. | `8080` |
 | **CPU** | `1 vCPU` or `2 vCPU` (request-based CPU billing: CPU is allocated while handling requests). | `1 vCPU` |
 | **Memory** | `512Mi`, `1Gi`, `2Gi`, `4Gi`. `4Gi` requires `2 vCPU`. | `512Mi` |
-| **Minimum instances** | Integer `0` to `1000` (`0` scales to zero when idle). Must not exceed maximum instances. | `0` |
+| **Minimum instances** | Integer `0` to `1000` (`0` scales to zero when idle). Must not exceed maximum instances. Each instance above `0` is kept warm and charged all month; the form shows about how much. | `0` |
 | **Maximum instances** | Integer `1` to `1000`. | `3` |
 | **Maximum concurrency** | Optional integer `1` to `1000` requests per instance. | Blank (Cloud Run default) |
 | **Request timeout** | Optional integer `1` to `3600` seconds. | Blank (Cloud Run default) |
@@ -160,6 +160,37 @@ Rolling back traffic pauses automatic promotion for future deployments until you
 On a Protected environment, traffic changes wait for you to type the environment name and choose **Confirm traffic change** (or **Cancel traffic request**).
 
 On an external service (found in the project and not created by Soldeck, labelled Existing in GCP), Soldeck defaults to **Asks first** before traffic or domain changes. You can switch between **Change without asking** and **Ask before each change**.
+
+## Image cleanup
+
+A deploy from GitHub stores the image it builds in the Artifact Registry repository `soldeck` of the project's region, one package per service or job (`REGION-docker.pkg.dev/PROJECT/soldeck/NAME`). Cloud Run keeps every revision of a service, and each revision holds on to its image. Image cleanup keeps both from growing forever:
+
+- It keeps the newest ready revisions and the newest images of each service, and the newest images of each job: 10 of each by default. A revision that never became ready does not count.
+- When you apply it, it deletes older revisions of the environment's own services that have no traffic and no traffic tag. Rollback then reaches only the newest ready revisions (10 by default).
+- It keeps every image a Cloud Run revision or job of the project uses, in any region, however old, and every image a waiting or active Soldeck deploy names, in any project that uses this repository. A job that names its image by a tag keeps every image of its package, because the tag may have moved since Cloud Run resolved it.
+- It keeps the images a multi-platform image lists (one per platform) for as long as it keeps the multi-platform image.
+- It deletes the other images once they are older than 30 days by default. Artifact Registry does the deleting, in the background, about once a day.
+
+Change the numbers in the environment's **Settings → Image cleanup** (1 to 100, and 1 to 3650 days). Environments in the same project and region share the repository; it follows the most careful choice among them (the highest number, the most days). **Dry run** makes Artifact Registry only write what it would delete to the project's Data Access audit logs, which must be turned on for Artifact Registry to see them. In a dry run no revision is deleted either; the preview only lists them. The dry run is one switch for the whole repository. When the repository has cleanup rules of your own, applying leaves the dry run as it is, so your rules do not start deleting because of Soldeck; the preview says so. Change it in the Cloud Console if you want to.
+
+Saving the numbers changes nothing in Google Cloud. Below them, the preview shows the rules the repository has now and the ones it will have, any other cleanup rules on the repository (they stay as they are), the old revisions that applying deletes, and which images would be deleted on Artifact Registry's next run, with their size. **Apply image cleanup** applies exactly that preview; a Protected environment also asks you to type its name. If the repository, its images, or the traffic of a service changed in between, Soldeck asks you to look at the new preview first. The apply runs in the background, so you can leave the page. One apply deletes at most 50 revisions, the oldest first; the preview says how many are left for the next apply. Activity records the request, each deleted revision and the outcome. When environments share the repository, every one of them sees the apply in Activity. If you change the numbers but do not apply them, the page says that the repository still uses the numbers applied before.
+
+Which revisions are deleted. A revision is deleted only when all of these hold:
+
+- It belongs to a service Soldeck manages in the environment you apply from. Services of other environments that share the repository keep their revisions, and so do adopted services and services released from Soldeck.
+- It is older than the newest ready revisions of its service, by creation time.
+- It is neither the service's latest created nor its latest ready revision.
+- No traffic entry names it, whatever the percent or tag, in the traffic you set or in what Cloud Run reports as serving.
+- No deploy, rollback, traffic change or change to resources that is waiting, approved or running names it, and it is not a service's active deploy.
+- Soldeck read every service, revision and job of the project in full.
+
+Right before each delete, Soldeck reads its own pending work again and keeps a revision that work now names, then reads the service again and stops if its traffic, its tags or its latest revisions changed since the preview. The delete follows that read at once. Cloud Run does not check an etag on a revision delete, so that read, and Cloud Run's own refusal to delete the latest created revision or one that is serving, are the guard. If Cloud Run refuses a delete, Soldeck keeps the revision and says so in Activity. The images those revisions held then count as unused and follow the image rules above. Jobs keep their executions: an execution does not hold an image, the job's current template does, and that image is always kept.
+
+A repository that existed before image cleanup keeps every image and revision until you apply its preview. A repository the first deploy from GitHub creates gets the image rules right away; they delete nothing in its first 30 days. Revisions are deleted only when you apply a preview.
+
+How Soldeck makes sure an image in use is not deleted: Artifact Registry's rules cannot see Cloud Run. So the delete rule only matches images that carry Soldeck's mark, a tag `soldeck-unused-<digest>`. Soldeck sets the mark only after it read every revision and job of the project and found none that uses the image, the image is old enough, and it is not among the newest of its service. If any of those reads fails, it marks nothing. Cloud Run answers some regions with "Permission denied on 'locations/REGION' (or it may not exist)" and the reason LOCATION_POLICY_VIOLATED. It does so for regions Google has not opened to the project (such as me-central2 in most projects), and for regions an organisation policy on resource locations closes. Soldeck reads the location policy that applies to the project, at most once per preview and once per apply (the apply uses the answer read when you chose Apply). With none, those regions hold nothing of the project; they are skipped, and the preview names them. With one, or when Soldeck cannot read it, such a region may still hold a service made before the policy, so it counts as a failed read and nothing is marked. A region that answers 429, 5xx or not at all is a failed read too. An apply whose reads were incomplete is recorded in Activity as **Partial**, with the problems named. A preview reads the regions in parallel and can still take up to a minute; the page shows how long it has been reading. Before Soldeck deploys an image it removes the image's mark (every tag starting with `soldeck-unused-`, because the rule matches that prefix) and says so in the deploy log; it does not deploy when it cannot. A repository without Soldeck's delete rule has no marks to remove, so this step then needs no permission on tags. After each deploy, also one that failed, and every hour while someone is signed in to Soldeck, it checks the repository again and removes the mark of any image a revision now uses. The decision record has the details and the limits: [ADR 0012](adr/0012-image-cleanup-keeps-what-revisions-use.md). In short, Soldeck cannot see images used by other projects, GKE or Cloud Run worker pools. A revision someone creates outside Soldeck from an image that Soldeck already marked can lose that image if Artifact Registry's daily run comes before Soldeck's next check, which is likely when Soldeck is not running.
+
+Applying needs `artifactregistry.repositories.update` and `artifactregistry.tags.create` and `artifactregistry.tags.delete` on the repository (for example `roles/artifactregistry.repoAdmin`), permission to list Cloud Run services, revisions and jobs (`roles/run.viewer`), and `run.revisions.delete` to delete old revisions (for example `roles/run.developer`).
 
 ## Custom domains
 

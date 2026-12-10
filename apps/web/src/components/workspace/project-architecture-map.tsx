@@ -91,9 +91,9 @@ type CoverageSource = ProjectArchitecture['coverage'][number];
 
 function coverageStatus(source: Pick<CoverageSource, 'reason' | 'status'>) {
   if (source.reason === 'api_disabled') return 'API disabled';
-  if (source.status === 'policy_restricted' || source.reason === 'location_policy_restricted') {
-    return 'Not available under organisation policy';
-  }
+  if (source.reason === 'region_not_opened') return 'Not opened to this project by Google';
+  if (source.reason === 'location_policy_restricted' && source.status !== 'policy_restricted') return 'Closed by a location policy';
+  // Snapshots from before the location policy was read: the label they had.
   return { complete: 'Read', partial: 'Partly read', denied: 'Access denied',
     unavailable: 'Unavailable', failed: 'Request failed', policy_restricted: 'Not available under organisation policy' }[source.status];
 }

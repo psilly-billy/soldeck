@@ -15,6 +15,23 @@ import { InvalidManagedResource, ManagedResourceNotFound, type ManagedResource }
 import { managedResources } from './managed-resources';
 import { isHiddenFrom } from './project-reach';
 
+/**
+ * The storage growth limit an edit stores. A request that names no limit keeps the database's own:
+ * the default limit is for new databases only, so a database created when growth had no limit keeps
+ * no limit (0) until someone sets one. A database that did not grow on its own and is now allowed to
+ * gets the new-database default, as `parseDatabaseSpec` chose.
+ */
+function keptGrowthLimit(spec: DatabaseSpec, limitGiven: boolean, stored: unknown): number {
+  const previous = stored && typeof stored === 'object' ? stored as Partial<DatabaseSpec> : undefined;
+  if (limitGiven || !spec.diskAutoresize || !previous || previous.diskAutoresize === false) return spec.diskAutoresizeLimitGb ?? 0;
+  const kept = typeof previous.diskAutoresizeLimitGb === 'number' ? previous.diskAutoresizeLimitGb : 0;
+  if (kept > 0 && kept < spec.storageGb) {
+    throw new InvalidManagedResource(`The storage growth limit of ${spec.name} is ${kept} GB, less than the new size of ${spec.storageGb} GB. `
+      + 'Raise the limit too, or set it to 0 for no limit.');
+  }
+  return kept;
+}
+
 export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorContext, secretPort?: SecretValuePort) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const resources = managedResources(pool, boss, scope);
@@ -94,9 +111,11 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
     },
 
     async upsertDatabase(environmentId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
-      const spec = parseDatabaseSpec(input);
+      const parsed = parseDatabaseSpec(input);
+      const limitGiven = typeof input === 'object' && input !== null && (input as { diskAutoresizeLimitGb?: unknown }).diskAutoresizeLimitGb !== undefined;
       await assertReachable(environmentId);
-      return resources.upsertResource(environmentId, 'database', spec.name, null, (environment, existing) => {
+      return resources.upsertResource(environmentId, 'database', parsed.name, null, (environment, existing) => {
+        const spec = { ...parsed, diskAutoresizeLimitGb: keptGrowthLimit(parsed, limitGiven, existing?.spec ?? existing?.appliedSpec) };
         if (spec.preferredZone && !spec.preferredZone.startsWith(environment.region + '-')) {
           throw new InvalidManagedResource(`Choose a zone in ${environment.region}.`);
         }

@@ -1,7 +1,7 @@
 import {
   parseCandidateHealthPath, type CandidateHealthResult, type CandidateHealthTarget,
 } from '../../../packages/core/src/candidate-health';
-import { GcpApiError, GcpCredentialsError, GcpUserTokenProvider, type GcpOpsAdapterOptions } from './gcp-ops-adapter';
+import { GcpApiError, GcpReadUnavailableError, GcpCredentialsError, GcpUserTokenProvider, type GcpOpsAdapterOptions } from './gcp-ops-adapter';
 
 type TrafficTarget = { tag?: string; revision?: string; percent?: number; uri?: string };
 interface CloudRunService {
@@ -91,6 +91,8 @@ export class GcpCandidateHealthAdapter {
           (error.status === 401 || error.status === 403)) {
         return result('denied', 'Soldeck was denied access to verify or invoke this Cloud Run Service.');
       }
+      // The Service could not be read (429 or 5xx after its retries): say what and what to do.
+      if (error instanceof GcpReadUnavailableError) return result('unavailable', error.message);
       return result('unavailable', 'Soldeck could not verify a response from the candidate testing endpoint.');
     }
   }

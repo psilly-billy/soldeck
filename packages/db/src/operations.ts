@@ -3,6 +3,8 @@ import { hiddenTargetsOf, isHiddenFrom, refuseHidden } from './project-reach';
 import { installConflictFromDatabaseError } from '../../core/src/install-identity';
 import { FOREIGN_INSTALL_REFUSAL, externalServiceChangeWarning } from '../../core/src/external-resources';
 import { requireOverrides } from '../../core/src/overrides';
+import { DATABASE_MACHINES, describeCloneCost, type ScannedCostInput } from '../../core/src/cost-estimate';
+import { defaultDiskGrowthLimitGb } from '../../core/src/managed-extras';
 import {
   assertEnvironmentsNotInConflict, copiedDatabaseCheck, installConflictAs, unconfirmedInstallConflict,
 } from './install-identity';
@@ -33,6 +35,7 @@ import { isUuid, type Environment } from '../../core/src/applications';
 import {
   buildDatabaseClonePreview,
   buildDatabaseRestorePreview,
+  parseCloneStorageGrowthLimit,
   CloudRunOperationNotFoundError,
   CloudSqlSubmissionRejectedError,
   CloudSqlTerminalOperationError,
@@ -661,6 +664,36 @@ async function readCloneTargets(
   const source = await resolveResource(client, scope, sourceOwnership, sourceId, 'database');
   const target = await resolveTargetEnvironment(client, scope, targetEnvironmentId);
   return { source, target, destination: { environmentId: target.id, projectId: target.projectId, name: targetInstanceName } };
+}
+
+/**
+ * The clone's source as the cost scan reads a Cloud SQL instance (tier, availability, disk): a managed
+ * database from its applied settings, an existing one from what the last scan of its project recorded.
+ */
+async function cloneSourceForCost(
+  client: PoolClient, organizationId: string, ownership: OperationOwnership, source: { id: string; region: string },
+): Promise<ScannedCostInput> {
+  if (ownership === 'managed') {
+    const { rows: [row] } = await client.query<{ spec: Record<string, unknown> | null }>(
+      `SELECT COALESCE(applied_spec, spec) AS spec FROM managed_resources WHERE organization_id = $1 AND id = $2`,
+      [organizationId, source.id],
+    );
+    const spec = row?.spec ?? {};
+    const preset = typeof spec.tierPreset === 'string' && spec.tierPreset in DATABASE_MACHINES
+      ? DATABASE_MACHINES[spec.tierPreset as keyof typeof DATABASE_MACHINES] : DATABASE_MACHINES.micro;
+    return {
+      resourceType: 'database', region: source.region,
+      metadata: { tier: preset.machineType, availabilityType: spec.availabilityType, diskSizeGb: spec.storageGb },
+    };
+  }
+  const { rows: [row] } = await client.query<{ metadata: Record<string, unknown> | null }>(
+    `SELECT metadata FROM external_resources WHERE organization_id = $1 AND id = $2`, [organizationId, source.id],
+  );
+  const metadata = row?.metadata ?? {};
+  return {
+    resourceType: 'database', region: source.region,
+    metadata: { tier: metadata.tier, availabilityType: metadata.availabilityType, diskSizeGb: metadata.diskSizeGb },
+  };
 }
 
 async function validateCloneTargets(
@@ -1566,10 +1599,12 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
       targetEnvironmentId: string,
       targetInstanceNameInput: unknown,
       pointInTimeInput?: unknown,
+      storageGrowthLimitInput?: unknown,
     ): Promise<OperationRecord> {
       const sourceOwnership = parseOperationOwnership(sourceOwnershipInput);
       const targetInstanceName = parseDatabaseInstanceName(targetInstanceNameInput);
       const pointInTime = parseDatabasePointInTime(pointInTimeInput);
+      const storageGrowthLimitGb = parseCloneStorageGrowthLimit(storageGrowthLimitInput);
       await ensureOperationsQueue(boss);
 
       return transaction(pool, async client => {
@@ -1590,12 +1625,17 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
           ? await resolveTargetEnvironment(client, actor, sourceDb.environmentId)
           : null;
         const confirmationEnv = sourceEnv?.protectionTier === 'protected' ? sourceEnv : targetEnv;
+        const costSource = await cloneSourceForCost(client, organizationId, sourceOwnership, sourceDb);
+        const sourceDisk = Number(costSource.metadata.diskSizeGb);
+        const cloneCostLine = describeCloneCost(costSource, storageGrowthLimitGb
+          ?? (Number.isFinite(sourceDisk) && sourceDisk > 0 ? defaultDiskGrowthLimitGb(sourceDisk) : undefined));
         const previewSummary = buildDatabaseClonePreview(
           sourceDb.name,
           sourceOwnership,
           targetEnv.name,
           targetInstanceName,
-        ) + (pointInTime ? '\nRecover source data at ' + pointInTime + '.' : '') +
+          storageGrowthLimitGb,
+        ) + '\n' + cloneCostLine + (pointInTime ? '\nRecover source data at ' + pointInTime + '.' : '') +
           '\nCloning may restart the source instance and disconnect its clients.';
         const isProtected = targetEnv.protectionTier === 'protected' || sourceEnv?.protectionTier === 'protected';
         const initialStatus: OperationRecord['status'] = isProtected ? 'awaiting_confirmation' : 'queued';
@@ -1614,6 +1654,7 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
           targetProjectId: targetEnv.projectId,
           targetRegion: targetEnv.region,
           protectionTier: targetEnv.protectionTier,
+          ...(storageGrowthLimitGb === undefined ? {} : { storageGrowthLimitGb }),
         };
 
         const { rows: [row] } = await client.query<OperationRow>(
@@ -3213,6 +3254,7 @@ export async function runOperationsWorker(
             targetDatabaseId: params.targetInstanceName ? undefined : claimed.resourceId,
             targetNativeName,
             ...(typeof params.pointInTime === 'string' ? { pointInTime: params.pointInTime } : {}),
+            ...(typeof params.storageGrowthLimitGb === 'number' ? { storageGrowthLimitGb: params.storageGrowthLimitGb } : {}),
             targetProjectId: String(params.targetProjectId ?? ''),
             targetRegion: String(params.targetRegion ?? ''),
           }, context);

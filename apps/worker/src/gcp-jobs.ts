@@ -6,6 +6,10 @@ import {
 } from '../../../packages/core/src/jobs';
 import type { ExternalResourceLogEntry } from '../../../packages/core/src/external-resources';
 import { GcpCredentialsError, GcpUserTokenProvider } from './gcp-ops-adapter';
+import {
+  googleFetch, isGoogleRead, isTransientAnswer, MAX_GOOGLE_READ_MS, transientReadMessage,
+  type TransientReadOptions,
+} from './transient-read';
 
 const runBase = 'https://run.googleapis.com/v2/';
 const schedulerBase = 'https://cloudscheduler.googleapis.com/v1/';
@@ -101,6 +105,8 @@ interface GcpJobsOptions {
   fetchImpl?: typeof fetch;
   now?: () => number;
   requestTimeoutMs?: number;
+  /** Waits between tries of a read answered 429 or 5xx (tests shorten them). */
+  readRetry?: Omit<TransientReadOptions, 'signal'>;
 }
 
 const submissionUnknown = () => new JobError('submission_unknown', 'Google Cloud did not confirm the submission outcome.', 502);
@@ -124,6 +130,7 @@ export class GcpJobsAdapter implements JobsPort {
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => number;
   private readonly requestTimeoutMs: number;
+  private readonly readRetry: Omit<TransientReadOptions, 'signal'>;
 
   constructor(options: GcpJobsOptions = {}) {
     const tokens = new GcpUserTokenProvider();
@@ -131,6 +138,7 @@ export class GcpJobsAdapter implements JobsPort {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.now = options.now ?? Date.now;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 10_000;
+    this.readRetry = options.readRetry ?? {};
   }
 
   private async request(job: JobIdentity, url: string, options: {
@@ -150,19 +158,32 @@ export class GcpJobsAdapter implements JobsPort {
       }
       throw new JobError('provider_unavailable', 'Google Cloud credentials are unavailable.', 502);
     }
+    // Each try has its own timeout; a read (GET, or the log search) is tried again after 429 or 5xx
+    // within the caller's budget (transient-read.ts). A mutation is sent once.
+    const method = body !== undefined || mutation ? 'POST' : 'GET';
+    const read = !mutation && isGoogleRead(method, url);
     let response: Response;
     try {
-      response = await beforeAbort(signal, () => this.fetchImpl(url, {
-        method: body !== undefined || mutation ? 'POST' : 'GET',
+      const send = () => googleFetch(this.fetchImpl, url, {
+        method,
         headers: { Authorization: `Bearer ${accessToken}`, ...(body && { 'Content-Type': 'application/json' }) },
         body: body === undefined ? undefined : JSON.stringify(body),
-        cache: 'no-store', redirect: 'error', signal,
-      }));
+        cache: 'no-store', ...(budget ? { signal: budget } : {}),
+      }, { ...this.readRetry, timeoutMs: this.requestTimeoutMs });
+      // Bounded even when a request ignores its signal: one try for a mutation; for a read, the shared
+      // read budget (every try and wait) and a moment for its last try.
+      const overall = AbortSignal.timeout(read ? MAX_GOOGLE_READ_MS + 1_000 : this.requestTimeoutMs);
+      response = await beforeAbort(budget ? AbortSignal.any([overall, budget]) : overall, send);
     } catch {
       throw mutation ? submissionUnknown() : new JobError('provider_unavailable', 'Google Cloud request failed.', 502);
     }
     if (!response.ok) {
       if (mutation && (response.status >= 500 || response.status === 408)) throw submissionUnknown();
+      if (read) {
+        const payload = await response.clone().json().catch(() => undefined);
+        // Still failing after its retries: name what could not be read and what to do.
+        if (isTransientAnswer(response.status, payload)) throw new JobError('provider_unavailable', transientReadMessage(url, response.status), 502);
+      }
       if (response.status === 404) throw new JobError('provider_not_found', 'The Google Cloud resource was not found.', 404);
       if (response.status === 401 || response.status === 403) {
         throw new JobError('provider_forbidden', 'Google Cloud denied the request.', 502);
@@ -173,7 +194,8 @@ export class GcpJobsAdapter implements JobsPort {
       throw new JobError('provider_rejected', 'Google Cloud rejected the request.', response.status === 400 ? 400 : 502);
     }
     try {
-      const data: unknown = await beforeAbort(signal, () => response.json());
+      const bodyDeadline = AbortSignal.timeout(this.requestTimeoutMs);
+      const data: unknown = await beforeAbort(budget ? AbortSignal.any([bodyDeadline, budget]) : bodyDeadline, () => response.json());
       if (data !== record(data)) throw new Error();
       return data as RecordData;
     } catch {

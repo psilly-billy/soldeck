@@ -27,7 +27,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { desiredTrafficConfigurationsMatch, effectiveTrafficMatches, type ServiceTrafficTarget } from '../../../packages/core/src/operations';
 import { PreviewOutdatedError, ServiceRolloutIncompleteError, type ServiceRolloutResult } from '../../../packages/core/src/managed-resources';
 import type { TofuPlanView } from './structural-apply-recovery';
-import { readWithRetry } from './transient-read';
+import { googleFetch, isTransientAnswer, transientReadMessage } from './transient-read';
 
 const REVISION_TYPE = 'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION';
 const LATEST_TYPE = 'TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST';
@@ -510,11 +510,15 @@ export async function checkStructuralServiceTraffic(
 
 async function readByFetch(request: typeof fetch, project: string, region: string, name: string, token: string) {
   const path = [project, region, name].map(encodeURIComponent);
-  const response = await request('https://run.googleapis.com/v2/projects/' + path[0] +
-    '/locations/' + path[1] + '/services/' + path[2], {
-    headers: { Authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw new Error('Could not verify serving revisions before OpenTofu apply (HTTP ' + response.status + ').');
+  const url = 'https://run.googleapis.com/v2/projects/' + path[0] + '/locations/' + path[1] + '/services/' + path[2];
+  // A read: tried again after 429 or 5xx (transient-read.ts).
+  const response = await googleFetch(request, url, { headers: { Authorization: 'Bearer ' + token } }, { timeoutMs: 15_000 });
+  if (!response.ok) {
+    if (isTransientAnswer(response.status)) {
+      throw new Error('Could not verify serving revisions before OpenTofu apply. ' + transientReadMessage(url, response.status));
+    }
+    throw new Error('Could not verify serving revisions before OpenTofu apply (HTTP ' + response.status + ').');
+  }
   return await response.json() as CloudRunServiceJson;
 }
 
@@ -824,15 +828,15 @@ export function cloudRunRolloutPort(fetchImpl: typeof fetch = fetch, pollInterva
   const base = (projectId: string, region: string, service: string) => `https://run.googleapis.com/v2/projects/${
     encodeURIComponent(projectId)}/locations/${encodeURIComponent(region)}/services/${encodeURIComponent(service)}`;
   const get = async <T>(url: string, token: string, what: string): Promise<T | null> => {
-    const response = await readWithRetry(() => fetchImpl(url, {
-      headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(15_000),
-    }));
+    // A read: tried again after 429 or 5xx (transient-read.ts).
+    const response = await googleFetch(fetchImpl, url, { headers: { Authorization: `Bearer ${token}` } }, { timeoutMs: 15_000 });
     if (response.status === 404) {
       await response.body?.cancel();
       return null;
     }
     if (!response.ok) {
       await response.body?.cancel();
+      if (isTransientAnswer(response.status)) throw new Error(transientReadMessage(url, response.status));
       throw new Error(`Could not read ${what} (HTTP ${response.status}).`);
     }
     return await response.json() as T;
@@ -843,11 +847,13 @@ export function cloudRunRolloutPort(fetchImpl: typeof fetch = fetch, pollInterva
     readRevision: (projectId, region, service, revision, token) =>
       get<CloudRunRevisionJson>(`${base(projectId, region, service)}/revisions/${encodeURIComponent(revision)}`, token, `revision ${revision}`),
     async setTraffic(projectId, region, service, etag, traffic, token) {
-      const response = await fetchImpl(`${base(projectId, region, service)}?updateMask=traffic`, {
-        method: 'PATCH', redirect: 'error', signal: AbortSignal.timeout(30_000),
+      // Carries the etag, so it is tried again only after 429/503 (transient-read.ts); after any other
+      // failure, a 409/412 included, the callers read the service again to learn what took effect.
+      const response = await googleFetch(fetchImpl, `${base(projectId, region, service)}?updateMask=traffic`, {
+        method: 'PATCH',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ etag, traffic: traffic.map(target => ({ ...target, type: REVISION_TYPE })) }),
-      });
+      }, { timeoutMs: 30_000 });
       if (!response.ok) {
         await response.body?.cancel();
         throw new Error(`Cloud Run refused the traffic change of Service ${service} (HTTP ${response.status}).`);

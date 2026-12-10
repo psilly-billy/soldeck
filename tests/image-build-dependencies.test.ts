@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { GcpApiError, GcpUserTokenProvider } from '../apps/worker/src/gcp-ops-adapter';
 import { ensureImageBuildDependencies } from '../apps/worker/src/image-build-dependencies';
+import type { ImageCleanupSettings } from '../packages/core/src/image-cleanup';
 import { checkRequiredGcpApis } from '../apps/worker/src/opentofu-runner';
 
 vi.mock('../apps/worker/src/opentofu-runner', async importOriginal => ({
@@ -42,7 +43,7 @@ function setup(replies: Record<string, unknown[]>) {
     if (response instanceof Error) throw response;
     return response;
   });
-  return { run: () => ensureImageBuildDependencies(projectId, region, provider), requestJson, getAccessToken };
+  return { run: (cleanup?: ImageCleanupSettings) => ensureImageBuildDependencies(projectId, region, provider, cleanup), requestJson, getAccessToken };
 }
 
 afterEach(() => {
@@ -100,6 +101,36 @@ describe('ensureImageBuildDependencies', () => {
       method: 'POST',
       body: JSON.stringify({ policy: { etag: 'new', bindings: [{ role, members: [member] }] } }),
     }));
+  });
+
+  test('a repository it creates gets the image cleanup rules; an existing one is never changed', async () => {
+    vi.useFakeTimers();
+    const createUrl = `${locationUrl}/repositories?repositoryId=soldeck`;
+    const { run, requestJson } = setup({
+      [repositoryUrl]: [missing, docker],
+      [createUrl]: [{ name: 'projects/123456789/locations/europe-west1/operations/create', done: true }],
+      [getPolicyUrl]: [{ etag: 'new' }],
+      [setPolicyUrl]: [{}],
+    });
+    const result = run({ keepCount: 12, keepDays: 45, dryRun: true });
+    await vi.runAllTimersAsync();
+    await result;
+    const create = requestJson.mock.calls.find(([, url]) => url === createUrl);
+    expect(JSON.parse(String(create?.[2]?.body))).toEqual({
+      format: 'DOCKER', mode: 'STANDARD_REPOSITORY', description: 'Soldeck deployment images',
+      cleanupPolicies: {
+        'soldeck-keep-newest': { id: 'soldeck-keep-newest', action: 'KEEP', mostRecentVersions: { keepCount: 12 } },
+        'soldeck-delete-unused': {
+          id: 'soldeck-delete-unused', action: 'DELETE',
+          condition: { tagState: 'TAGGED', tagPrefixes: ['soldeck-unused-'], olderThan: `${45 * 86400}s` },
+        },
+      },
+      cleanupPolicyDryRun: true,
+    });
+    // The existing repository of a later deploy: read, never patched.
+    const again = setup({});
+    await again.run({ keepCount: 12, keepDays: 45, dryRun: false });
+    expect(again.requestJson.mock.calls.some(([, , init]) => init?.method === 'PATCH')).toBe(false);
   });
 
   test('waits for a concurrent creator and rejects a virtual Docker repository', async () => {

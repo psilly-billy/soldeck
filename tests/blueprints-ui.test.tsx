@@ -83,6 +83,8 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
           }],
           canLaunch: true,
           blockers: [],
+          // As the server sends it: the estimate of these resources in the project's region.
+          cost: { region: 'europe-west1', pricesAsOf: '2026-12-10', resources: [], totalMonthlyUsd: 0, incomplete: false },
         }));
       }
       if (url.endsWith('/blueprints') && init?.method === 'POST') {
@@ -141,6 +143,10 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
 
     expect(screen.getByText('demo-web')).toBeTruthy();
+    // Before launching: what it costs a month (a service at zero instances is charged by use).
+    const cost = screen.getByRole('region', { name: 'Approximate monthly cost' });
+    expect(cost.textContent).toContain('charged by use');
+    expect(cost.textContent).toContain('for europe-west1');
     const launchBtn = screen.getByRole('button', { name: /Launch blueprint/i }) as HTMLButtonElement;
     expect(launchBtn.disabled).toBe(false);
 

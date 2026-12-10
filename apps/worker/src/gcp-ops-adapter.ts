@@ -81,10 +81,15 @@ import {
   type SecretValuePort,
   type SecretValueTarget,
 } from '@soldeck/core';
+import { defaultDiskGrowthLimitGb, estimateScannedCost } from '@soldeck/core';
 import {
   GcpCredentialsError, quotaProjectFor, rememberQuotaProjectRefused, SignInRequiredError, userCredentials, type UserCredentials,
 } from './gcp-user-credentials';
 import { googleErrorReason, googleRefusalMessage, isUserProjectDenied } from './gcp-denied';
+import {
+  isEtagGuardedWrite, isGoogleRead, isTransientAnswer, MAX_GOOGLE_READ_MS, readWithRetry, sendEtagGuardedWrite, transientReadMessage,
+  type TransientReadOptions,
+} from './transient-read';
 import { stageGitHubAppSource } from './github-app-build-source';
 import { SOLDECK_STATE_OBJECT_PREFIXES } from '../../../packages/core/src/system-resources';
 
@@ -121,6 +126,8 @@ export interface GcpOpsAdapterOptions {
    * cleanup when `stateBucket` is not set.
    */
   stateBucketFor?: (target: { organizationId: string; projectId: string; cloudTargetId: string }) => Promise<string | null>;
+  /** Waits between tries of a read answered 429 or 5xx (tests shorten them; see transient-read.ts). */
+  readRetry?: Omit<TransientReadOptions, 'signal'>;
 }
 
 export class GcpApiError extends Error {
@@ -132,6 +139,88 @@ export class GcpApiError extends Error {
     this.name = 'GcpApiError';
     this.status = status;
     this.endpoint = endpoint;
+  }
+}
+
+/**
+ * Google's answer when a project lists a region it cannot use: 403 with the ErrorInfo reason
+ * LOCATION_POLICY_VIOLATED and "Permission denied on 'locations/<region>' (or it may not exist)."
+ * Google gives it both for a region closed by an organisation policy (gcp.resourceLocations) and
+ * for a region it has not opened to the project (such as me-central2, which adds "Access to the
+ * region is unavailable"), also in a project with no organisation. Such a region counts as empty
+ * only when no location policy applies to the project (`readLocationPolicy`).
+ */
+export function isClosedRegionAnswer(error: unknown): boolean {
+  return error instanceof GcpApiError && error.status === 403 && error.reason === LOCATION_POLICY_VIOLATED;
+}
+
+/** What `readLocationPolicy` found. Plain data, so an apply can carry it from the request to the worker. */
+export type LocationPolicyAnswer = { kind: 'none' } | { kind: 'limits' } | { kind: 'unreadable'; reason: string };
+
+/**
+ * Whether an organisation policy limits where the project may keep resources
+ * (`constraints/gcp.resourceLocations`, inherited ones included: Resource Manager
+ * `getEffectiveOrgPolicy`). It decides what a closed region (`isClosedRegionAnswer`) means:
+ *
+ * - `none`: no such policy. Every closed region is one Google has not opened to the project, and
+ *   nothing of the project can be there. It is read as complete and empty. Google answers this with
+ *   `listPolicy: { allValues: 'ALLOW' }` (live), or with no `listPolicy` at all.
+ * - `limits`: a policy limits the locations. A closed region may still hold resources created
+ *   before the policy, so it is not read, and it is named as a gap.
+ * - `unreadable`: Soldeck could not read the policy. Treated like `limits`.
+ */
+export async function readLocationPolicy(
+  request: { requestJson<T>(projectId: string, url: string, init?: RequestInit): Promise<T> },
+  projectId: string, signal?: AbortSignal,
+): Promise<LocationPolicyAnswer> {
+  try {
+    const policy = await request.requestJson<{ listPolicy?: { allowedValues?: string[]; deniedValues?: string[]; allValues?: string } }>(
+      projectId, `https://cloudresourcemanager.googleapis.com/v1/projects/${encodeURIComponent(projectId)}:getEffectiveOrgPolicy`,
+      { method: 'POST', body: JSON.stringify({ constraint: 'constraints/gcp.resourceLocations' }), signal });
+    const list = policy?.listPolicy;
+    return list && (list.allowedValues?.length || list.deniedValues?.length || list.allValues === 'DENY')
+      ? { kind: 'limits' } : { kind: 'none' };
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
+    return { kind: 'unreadable', reason: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * `readLocationPolicy`, read at most once: on the first closed region of a discovery run or an
+ * apply, and never when there is none. `answered` is what was read, once it was.
+ */
+export interface LocationPolicyCheck {
+  (): Promise<LocationPolicyAnswer>;
+  answered?: LocationPolicyAnswer;
+}
+
+/** `known`: an answer read earlier in the same apply; then nothing is read. */
+export function locationPolicyCheck(
+  request: Parameters<typeof readLocationPolicy>[0], projectId: string, signal?: AbortSignal, known?: LocationPolicyAnswer,
+): LocationPolicyCheck {
+  let answer: Promise<LocationPolicyAnswer> | undefined = known && Promise.resolve(known);
+  const check: LocationPolicyCheck = () => answer ??= readLocationPolicy(request, projectId, signal).then(read => check.answered = read);
+  check.answered = known;
+  return check;
+}
+
+/** The coverage message of a closed region that may hold resources (`readLocationPolicy`). */
+export const LOCATION_POLICY_GAP = 'Not read: closed to this project by a location policy.';
+
+/** The map's message for a closed region when no location policy applies: it holds nothing of the project. */
+export const REGION_NOT_OPENED = 'Google has not opened this region to this project.';
+
+/**
+ * A read that Google still answered 429 or 5xx after its retries (transient-read.ts). Its message
+ * names what could not be read and what to do; callers show it as it is.
+ */
+export class GcpReadUnavailableError extends GcpApiError {
+  /** Read by `unavailableReadMessage` (packages/core), which other packages use without this class. */
+  readonly unavailableRead = true;
+  constructor(message: string, status: number, endpoint: string, reason?: string) {
+    // Keeps the name GcpApiError: the web API answers every Google error by that name.
+    super(message, status, endpoint, reason);
   }
 }
 
@@ -249,6 +338,7 @@ export class GcpUserTokenProvider {
   private readonly fixedAccount?: string | null;
   private readonly credentials: UserCredentials;
   private readonly requestTimeoutMs: number;
+  private readonly readRetry: Omit<TransientReadOptions, 'signal'>;
 
   constructor(options: GcpOpsAdapterOptions = {}) {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
@@ -256,6 +346,7 @@ export class GcpUserTokenProvider {
     this.fixedAccount = options.account;
     this.credentials = options.credentials ?? userCredentials;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000;
+    this.readRetry = options.readRetry ?? {};
   }
 
   /** Forgets the cached token (the next call refreshes it). */
@@ -287,6 +378,9 @@ export class GcpUserTokenProvider {
    * Sends one Google API request as the signed-in account and parses the JSON answer.
    * `projectId` is the project the call is about (its quota project), or null for
    * organisation-level calls. A 401 refreshes the sign-in once; a refusal carries Google's reason.
+   * A read (GET, or a POST that only reads such as `getIamPolicy`) answered 429, 5xx or a rate-limit
+   * 403 is tried again after a short wait (transient-read.ts); a write is sent once, except an
+   * etag-guarded IAM policy or Cloud Run traffic write, which is tried again after 429/503 only.
    */
   async requestJson<T>(
     projectId: string | null,
@@ -301,14 +395,28 @@ export class GcpUserTokenProvider {
     const secrets = () => [token, ...secretsToRedact];
     const safeEndpoint = () => sanitizeMessage(url, secrets());
     let quotaProject = quotaProjectFor(projectId);
-    const send = () => {
+    const read = isGoogleRead(init.method, url);
+    // One time budget for the whole call: its tries, waits and the re-sends below (after a sign-in
+    // refresh or a quota-project refusal) all share it, so a read never takes more than about 45 s.
+    const deadlineAt = (this.readRetry.now ?? Date.now)() + MAX_GOOGLE_READ_MS;
+    const sendOnce = (tryMs?: number) => {
       const headers = new Headers(init.headers);
       headers.set('Authorization', `Bearer ${token}`);
       if (quotaProject) headers.set('x-goog-user-project', quotaProject);
       else headers.delete('x-goog-user-project');
       if (init.body !== undefined && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-      return this.rawFetch(url, { ...init, headers }, requestTimeoutMs);
+      const perTry = requestTimeoutMs ?? this.requestTimeoutMs;
+      return this.rawFetch(url, { ...init, headers }, tryMs === undefined ? perTry : Math.min(perTry, tryMs));
     };
+    // An IAM policy write or Cloud Run traffic change that carries its etag is tried again only after
+    // 429/503 (Google did not do it). A 409/412 after such a resend is checked by reading the resource
+    // back (it may be the first try's own change); any other 409/412 goes back to the caller.
+    const guarded = !read && isEtagGuardedWrite(init.method, url, init.body);
+    const readBack = (target: string, request: RequestInit) =>
+      this.requestJson<unknown>(projectId, target, { ...request, ...(init.signal ? { signal: init.signal } : {}) }, secretsToRedact, requestTimeoutMs);
+    const retry = { ...this.readRetry, signal: init.signal, deadlineAt };
+    const send = () => read ? readWithRetry(sendOnce, retry)
+      : guarded ? sendEtagGuardedWrite(sendOnce, readBack, init.method, url, init.body, retry) : sendOnce();
 
     let response: Response;
     try {
@@ -343,6 +451,12 @@ export class GcpUserTokenProvider {
         payload = response.ok ? undefined : (await response.json().catch(() => undefined)) as GcpErrorPayload | undefined;
       }
       if (!response.ok) {
+        // A read that still failed after its retries says what could not be read and what to do.
+        if (read && isTransientAnswer(response.status, payload)) {
+          // A 403 that is a rate limit is answered as 429: it is not a refusal of the account.
+          throw new GcpReadUnavailableError(sanitizeMessage(transientReadMessage(url, response.status), secrets()),
+            response.status === 403 ? 429 : response.status, safeEndpoint(), gcpErrorReason(payload));
+        }
         throw new GcpApiError(sanitizeMessage(gcpErrorMessage(response.status, payload), secrets()),
           response.status, safeEndpoint(), gcpErrorReason(payload));
       }
@@ -693,6 +807,7 @@ async function scanProjectResources(
   projectId: string,
   defaultRegion: string,
   signal?: AbortSignal,
+  closedRegions: LocationPolicyCheck = locationPolicyCheck(tokenProvider, projectId, signal),
 ): Promise<{ resources: ScannedGcpResource[]; coverage: InventoryCoverage[] }> {
   signal?.throwIfAborted();
   const encodedProject = encodeURIComponent(projectId);
@@ -713,8 +828,8 @@ async function scanProjectResources(
     readInventoryListing<CloudRunServiceResource>(tokenProvider, projectId, {
       resourceType: 'service', scope: '*', url: `${runProject}/locations/-/services`, collection: 'services', valid: isRunService, signal,
       // The wildcard listing names regions it could not read. Each one is read directly: a region closed to the
-      // project by location policy holds nothing; anything else keeps the coverage incomplete.
-      unreachableRegionUrl: region => `${runProject}/locations/${region}/services`,
+      // project holds nothing only when no location policy applies; anything else keeps the coverage incomplete.
+      unreachableRegionUrl: region => `${runProject}/locations/${region}/services`, closedRegions,
     }),
     listing<CloudSqlInstanceResource>('database', '*',
       `https://sqladmin.googleapis.com/v1/projects/${encodedProject}/instances`, 'items', hasName),
@@ -725,8 +840,15 @@ async function scanProjectResources(
     listing<{ locationId: string }>('job', '*', `https://run.googleapis.com/v1/projects/${encodedProject}/locations`, 'locations',
       item => typeof item.locationId === 'string' && CONCRETE_REGION_PATTERN.test(item.locationId)),
   ]);
-  const regions = [...new Set(locations.items.map(item => item.locationId))];
+  // Jobs are read in every region of the locations list and in every region the services list
+  // named as unreachable: the locations list is not stable (live, it left out closed regions the
+  // services list named). Without the services list's answer, a job there could be missed unseen.
+  const regions = [...new Set([...locations.items.map(item => item.locationId), ...services.unreachable ?? []])].sort();
   locations.coverage.count = regions.length;
+  if (services.unreachable === null && locations.coverage.status === 'complete') {
+    locations.coverage.status = 'partial';
+    locations.coverage.message = 'Soldeck could not read which regions Cloud Run names as unreachable, so jobs there may be missing.';
+  }
   const jobLists = [];
   const regionalConcurrency = 5;
   for (let offset = 0; offset < regions.length; offset += regionalConcurrency) {
@@ -734,7 +856,7 @@ async function scanProjectResources(
     jobLists.push(...await Promise.all(regions.slice(offset, offset + regionalConcurrency).map(scope =>
       readInventoryListing<CloudRunJobResource>(tokenProvider, projectId, {
         resourceType: 'job', scope, url: `${runProject}/locations/${scope}/jobs`, collection: 'jobs',
-        valid: item => isJobInRegion(item, scope), signal, closedRegionIsEmpty: true,
+        valid: item => isJobInRegion(item, scope), signal, closedRegions,
       }),
     )));
   }
@@ -881,25 +1003,36 @@ async function scanProjectResources(
 async function readInventoryListing<T extends object>(
   tokenProvider: GcpUserTokenProvider,
   projectId: string,
-  { resourceType, scope, url, collection, valid, signal, closedRegionIsEmpty = false, unreachableRegionUrl, disabledApiIsEmpty = false }: {
+  { resourceType, scope, url, collection, valid, signal, closedRegions, unreachableRegionUrl, disabledApiIsEmpty = false }: {
     resourceType: InventoryCoverage['resourceType']; scope: string; url: string; collection: string; valid: (item: T) => boolean;
     signal?: AbortSignal;
-    /** Regional listing only: a 403 whose ErrorInfo reason is LOCATION_POLICY_VIOLATED means the region is closed and empty. */
-    closedRegionIsEmpty?: boolean;
+    /**
+     * A region Google answers as closed (`isClosedRegionAnswer`) is complete and empty when no
+     * location policy applies to the project, and otherwise a named gap (`LOCATION_POLICY_GAP`).
+     * Without this check a closed region stays denied.
+     */
+    closedRegions?: LocationPolicyCheck;
     /** Wildcard listing only: read each region named in `unreachable` directly instead of counting it as incomplete. */
     unreachableRegionUrl?: (region: string) => string;
     /** An API that is not turned on in the project holds nothing: the listing is complete and empty. */
     disabledApiIsEmpty?: boolean;
   },
-): Promise<{ items: T[]; coverage: InventoryCoverage }> {
+): Promise<{
+  items: T[]; coverage: InventoryCoverage;
+  /** Wildcard listing only: the regions it named as unreachable, or null when that is not known (a page failed or was malformed). */
+  unreachable: string[] | null;
+}> {
   const items: T[] = [];
   const unreachableRegions = new Set<string>();
+  let unreachableKnown = false;
+  let badUnreachable = false;
   const tokens = new Set<string>();
   const warningKeys = ['unreachable', 'unreachables', 'missingZones', 'warning', 'warnings'];
   // `totalSize` is a plain count that Secret Manager adds to its listing. Any other unknown key still marks the page incomplete.
   const listingKeys = new Set([collection, 'nextPageToken', 'kind', 'totalSize', ...warningKeys]);
   let pageToken: string | undefined;
   let incomplete = false;
+  const gapRegions: string[] = [];
   let status: InventoryCoverage['status'] = 'complete';
   let message: string | null = null;
   try {
@@ -923,6 +1056,7 @@ async function readInventoryListing<T extends object>(
             warning.every(region => typeof region === 'string' && CONCRETE_REGION_PATTERN.test(region))) {
           for (const region of warning as string[]) unreachableRegions.add(region);
         } else {
+          if (key === 'unreachable') badUnreachable = true;
           incomplete = true;
         }
       }
@@ -934,36 +1068,46 @@ async function readInventoryListing<T extends object>(
       }
       if (pageToken) tokens.add(pageToken);
     } while (pageToken);
+    unreachableKnown = !badUnreachable;
     if (unreachableRegionUrl && unreachableRegions.size > 0) {
       const regions = [...unreachableRegions];
       for (let offset = 0; offset < regions.length; offset += 5) {
         const probes = await Promise.all(regions.slice(offset, offset + 5).map(region =>
           readInventoryListing<T>(tokenProvider, projectId, {
-            resourceType, scope: region, url: unreachableRegionUrl(region), collection, valid, signal, closedRegionIsEmpty: true,
+            resourceType, scope: region, url: unreachableRegionUrl(region), collection, valid, signal, closedRegions,
           })));
         for (const probe of probes) {
-          if (probe.coverage.status !== 'complete') incomplete = true;
-          else items.push(...probe.items);
+          if (probe.coverage.status === 'complete') items.push(...probe.items);
+          else if (probe.coverage.message === LOCATION_POLICY_GAP) gapRegions.push(probe.coverage.scope);
+          else incomplete = true;
         }
       }
     }
-    if (incomplete) {
+    if (incomplete || gapRegions.length) {
       status = 'partial';
-      message = 'The inventory listing was incomplete.';
+      message = [incomplete ? 'The inventory listing was incomplete.' : '', locationPolicyGapMessage(gapRegions)].filter(Boolean).join(' ');
     }
   } catch (error) {
     if (signal?.aborted) throw signal.reason ?? error;
-    const closedRegion = closedRegionIsEmpty && items.length === 0 && tokens.size === 0 &&
-      error instanceof GcpApiError && error.status === 403 && error.reason === LOCATION_POLICY_VIOLATED;
+    if (closedRegions && items.length === 0 && tokens.size === 0 && isClosedRegionAnswer(error)) {
+      return (await closedRegions()).kind === 'none'
+        ? { items: [], coverage: { resourceType, scope, status: 'complete', count: 0, message: null }, unreachable: [] }
+        : { items: [], coverage: { resourceType, scope, status: 'denied', count: 0, message: LOCATION_POLICY_GAP }, unreachable: null };
+    }
     const disabledApi = disabledApiIsEmpty && items.length === 0 && tokens.size === 0 && isApiDisabledError(error);
-    if (closedRegion || disabledApi) return { items: [], coverage: { resourceType, scope, status: 'complete', count: 0, message: null } };
+    if (disabledApi) return { items: [], coverage: { resourceType, scope, status: 'complete', count: 0, message: null }, unreachable: [] };
     status = items.length ? 'partial'
       : (error instanceof GcpApiError || error instanceof GcpCredentialsError) &&
         (error.status === 401 || error.status === 403) ? 'denied' : 'failed';
     message = status === 'denied' ? 'Permission to list resources was denied.' : 'The inventory listing could not be completed.';
   }
   const coverage: InventoryCoverage = { resourceType, scope, status, count: items.length, message };
-  return { items, coverage };
+  return { items, coverage, unreachable: unreachableKnown ? [...unreachableRegions].sort() : null };
+}
+
+/** The coverage message of a listing that left out regions closed by a location policy. Empty when none. */
+function locationPolicyGapMessage(regions: readonly string[]): string {
+  return regions.length ? `Not read in ${[...regions].sort().join(', ')}: closed to this project by a location policy.` : '';
 }
 
 /** "Delete project" could read none of the project's listings: nothing it shows would be true. */
@@ -1054,6 +1198,7 @@ function schedulerJobMetadata(job: CloudSchedulerJobResource): ScheduleMetadata 
  */
 export async function scanSchedulerJobs(
   tokenProvider: GcpUserTokenProvider, projectId: string, signal?: AbortSignal,
+  closedRegions: LocationPolicyCheck = locationPolicyCheck(tokenProvider, projectId, signal),
 ): Promise<{ resources: ScannedGcpResource<'schedule'>[]; coverage: InventoryCoverage }> {
   signal?.throwIfAborted();
   const project = `${SCHEDULER_API}/projects/${encodeURIComponent(projectId)}`;
@@ -1070,7 +1215,7 @@ export async function scanSchedulerJobs(
     jobLists.push(...await Promise.all(regions.slice(offset, offset + regionalConcurrency).map(scope =>
       readInventoryListing<CloudSchedulerJobResource>(tokenProvider, projectId, {
         resourceType: 'schedule', scope, url: `${project}/locations/${scope}/jobs`, collection: 'jobs', signal,
-        closedRegionIsEmpty: true, disabledApiIsEmpty: true,
+        closedRegions, disabledApiIsEmpty: true,
         valid: item => typeof item.name === 'string' &&
           /^projects\/[^/]+\/locations\/[^/]+\/jobs\/[^/]+$/.test(item.name) &&
           parseLocationFromResourceName(item.name, '') === scope,
@@ -1098,9 +1243,12 @@ export async function scanSchedulerJobs(
     : resources.length > 0 || lists.some(entry => entry.status === 'complete' && entry !== locations.coverage) ? 'partial'
       : incomplete.every(entry => entry.status === 'denied') ? 'denied'
         : incomplete.some(entry => entry.status === 'partial') ? 'partial' : 'failed';
+  // Locations closed by a location policy are named; any other gap keeps the general message.
+  const gaps = incomplete.filter(entry => entry.message === LOCATION_POLICY_GAP);
   const message = status === 'complete' ? null
-    : status === 'denied' ? 'Permission to list resources was denied.'
-      : status === 'partial' ? 'The inventory listing was incomplete.' : 'The inventory listing could not be completed.';
+    : gaps.length === incomplete.length ? locationPolicyGapMessage(gaps.map(entry => entry.scope))
+      : status === 'denied' ? 'Permission to list resources was denied.'
+        : status === 'partial' ? 'The inventory listing was incomplete.' : 'The inventory listing could not be completed.';
   return { resources, coverage: { resourceType: 'schedule', scope: '*', status, count: resources.length, message } };
 }
 
@@ -1321,9 +1469,11 @@ export class GcpExternalResourceDiscoveryAdapter implements ExternalResourceDisc
   async discoverExternalResources(target: Readonly<CloudTarget>): Promise<ExternalResourceScan & {
     snapshotResources: ExternalResourceScan['resources'];
   }> {
+    // One read of the location policy for the whole sync, and only when a region answers as closed.
+    const closedRegions = locationPolicyCheck(this.tokenProvider, target.projectId);
     const [{ resources, coverage }, schedules] = await Promise.all([
-      scanProjectResources(this.tokenProvider, target.projectId, target.defaultRegion),
-      scanSchedulerJobs(this.tokenProvider, target.projectId),
+      scanProjectResources(this.tokenProvider, target.projectId, target.defaultRegion, undefined, closedRegions),
+      scanSchedulerJobs(this.tokenProvider, target.projectId, undefined, closedRegions),
     ]);
     await markBucketsHoldingSoldeckState(this.tokenProvider, target.projectId, resources);
     const stripLabels = ({ resourceType, nativeName, region, status, metadata }: ScannedGcpResource<ExternalResourceType>) =>
@@ -1352,9 +1502,10 @@ export class GcpExternalResourceDiscoveryAdapter implements ExternalResourceDisc
     // latest sync instead of a project that looks empty.
     await this.tokenProvider.requestJson(target.projectId,
       `https://cloudresourcemanager.googleapis.com/v1/projects/${encodeURIComponent(target.projectId)}`, { signal });
+    const closedRegions = locationPolicyCheck(this.tokenProvider, target.projectId, signal);
     const [{ resources, coverage }, schedules] = await Promise.all([
-      scanProjectResources(this.tokenProvider, target.projectId, target.defaultRegion, signal),
-      scanSchedulerJobs(this.tokenProvider, target.projectId, signal),
+      scanProjectResources(this.tokenProvider, target.projectId, target.defaultRegion, signal, closedRegions),
+      scanSchedulerJobs(this.tokenProvider, target.projectId, signal, closedRegions),
     ]);
     const buckets = resources.filter(resource => resource.resourceType === 'bucket');
     const concurrency = 10;
@@ -1739,6 +1890,16 @@ interface GcpDeploymentAdapterOptions extends GcpOpsAdapterOptions {
   githubAppSourceBucket?: string;
   githubAppSourceBucketProject?: string;
   githubArchiveFetch?: typeof fetch;
+  /**
+   * Image cleanup around every rollout of an image (image-cleanup.ts). `beforeRollout` removes
+   * Soldeck's "unused" mark from the image before a revision or job can use it; when it throws,
+   * nothing is rolled out. `afterRollout` runs after the rollout, also when it failed (it may have
+   * created the revision first), and returns log lines; it never fails the deploy.
+   */
+  imageCleanup?: {
+    beforeRollout(execution: DeploymentExecution, image: string): Promise<readonly string[] | void>;
+    afterRollout(execution: DeploymentExecution, image: string): Promise<readonly string[]>;
+  };
 }
 
 const githubSourceBucketLabel = 'soldeck-github-app-source';
@@ -2062,8 +2223,14 @@ export class GcpDeploymentExecutionAdapter implements DeploymentExecutionPort {
     const overridePermission = 'run.jobs.runWithOverrides';
     const supported = hooks?.correlationId
       ? await this.tokenProvider.requestJson<{ permissions?: string[] }>(execution.projectId, jobUrl + ':testIamPermissions', {
-        method: 'POST', body: JSON.stringify({ permissions: [overridePermission] }), signal: AbortSignal.timeout(10_000),
-      }).catch(() => null)
+        method: 'POST', body: JSON.stringify({ permissions: [overridePermission] }), signal: AbortSignal.timeout(30_000),
+      }).catch(error => {
+        // A refusal means the account may not run the Job with overrides: it runs without the
+        // correlation variable. A check that could not be answered (429 or 5xx after its retries)
+        // stops here instead of starting the Job on a guess.
+        if (error instanceof GcpApiError && isTransientAnswer(error.status)) throw error;
+        return null;
+      })
       : null;
     const body = hooks?.correlationId && supported?.permissions?.includes(overridePermission)
       ? { overrides: { containerOverrides: [{ env: [{ name: 'SOLDECK_MIGRATION_CORRELATION_ID', value: hooks.correlationId }] }] } }
@@ -2167,6 +2334,31 @@ export class GcpDeploymentExecutionAdapter implements DeploymentExecutionPort {
     hooks: JobRolloutHooks,
   ): Promise<{ revisionName: string }> {
     if (execution.resourceType === 'service') throw new Error('Managed Service rollouts require a durable candidate checkpoint.');
+    for (const line of await this.options.imageCleanup?.beforeRollout(execution, hooks.checkpoint?.image ?? image) ?? []) await log(`${line}\n`);
+    try {
+      return await this.rolloutJob(execution, image, log, hooks);
+    } finally {
+      await this.afterImageRollout(execution, hooks.checkpoint?.image ?? image, log);
+    }
+  }
+
+  /** Image cleanup after a rollout, whatever its outcome: log lines only, never a failure of the deploy. */
+  private async afterImageRollout(execution: DeploymentExecution, image: string, log: DeploymentLog) {
+    if (!this.options.imageCleanup) return;
+    try {
+      for (const line of await this.options.imageCleanup.afterRollout(execution, image)) await log(`${line}\n`);
+    } catch (error) {
+      await log(`Image cleanup could not check the images after this deploy: ${error instanceof Error ? error.message : String(error)}
+`);
+    }
+  }
+
+  private async rolloutJob(
+    execution: DeploymentExecution,
+    image: string,
+    log: DeploymentLog,
+    hooks: JobRolloutHooks,
+  ): Promise<{ revisionName: string }> {
 
     const { projectId, resourceName } = execution;
     const url = `https://run.googleapis.com/v2/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(execution.region)}/jobs/${encodeURIComponent(resourceName)}`;
@@ -2258,6 +2450,16 @@ export class GcpDeploymentExecutionAdapter implements DeploymentExecutionPort {
   }
 
   async rolloutService(execution: DeploymentExecution, image: string, log: DeploymentLog, hooks: ServiceRolloutHooks):
+    Promise<{ revisionName: string; promoted: boolean; reason?: RolloutReason }> {
+    for (const line of await this.options.imageCleanup?.beforeRollout(execution, image) ?? []) await log(`${line}\n`);
+    try {
+      return await this.rolloutServiceRevision(execution, image, log, hooks);
+    } finally {
+      await this.afterImageRollout(execution, image, log);
+    }
+  }
+
+  private async rolloutServiceRevision(execution: DeploymentExecution, image: string, log: DeploymentLog, hooks: ServiceRolloutHooks):
     Promise<{ revisionName: string; promoted: boolean; reason?: RolloutReason }> {
     const { projectId, region, resourceName, deploymentId } = execution;
     const url = cloudRunServiceUrl(projectId, region, resourceName);
@@ -2414,6 +2616,24 @@ const TARGET_NETWORK_NOT_READY_MESSAGE =
 
 class CloneLabelCleanupNotNeeded extends Error {}
 class CloneLabelCleanupWarning extends Error {}
+
+/**
+ * The storage growth limit to give a clone: the one asked for, or the default for its disk size, never
+ * below that size (0 stays no limit). Cloud SQL copies the source's setting, "no limit" too. Undefined
+ * when the clone already has it or its disk does not grow by itself.
+ */
+function cloneGrowthLimit(clone: CloudSqlInstanceResource, requested: number | undefined): number | undefined {
+  if (clone.settings?.storageAutoResize !== true) return undefined;
+  const size = Number(clone.settings.dataDiskSizeGb);
+  const knownSize = Number.isFinite(size) && size > 0 ? size : 0;
+  const wanted = requested ?? defaultDiskGrowthLimitGb(knownSize || 10);
+  const limit = wanted === 0 ? 0 : Math.max(wanted, knownSize);
+  return Number(clone.settings.storageAutoResizeLimit ?? 0) === limit ? undefined : limit;
+}
+
+function describeGrowthLimit(limit: number) {
+  return limit === 0 ? 'no limit' : `${limit} GB`;
+}
 
 function environmentNetworkName(organizationId: string, environmentId: string): string {
   const hash = createHash('sha256')
@@ -3295,6 +3515,11 @@ export class GcpDay2OperationsAdapter implements Day2OperationsPort, SecretValue
       ],
     });
 
+    // The same PATCH removes inherited ownership labels and sets the clone's storage growth limit.
+    // On a resumed run prepare does not run again: labels count as inherited, the limit is read back below.
+    let labelsInherited = true;
+    let growthLimit: number | undefined;
+    let keptLimit: number | undefined;
     try {
       await context.runCloudSqlStep('clone_label_cleanup', {
         prepare: async () => {
@@ -3306,10 +3531,13 @@ export class GcpDay2OperationsAdapter implements Day2OperationsPort, SecretValue
             );
           } catch {
             throw new CloneLabelCleanupWarning(
-              `Cloud SQL created clone "${destinationInstanceName}", but Soldeck could not read its labels to verify inherited ownership removal. Inspect labels in Cloud SQL.`,
+              `Cloud SQL created clone "${destinationInstanceName}", but Soldeck could not read its labels to verify inherited ownership removal, nor set its storage growth limit. Inspect labels and the storage growth limit in Cloud SQL.`,
             );
           }
-          if (!isSoldeckManaged(cloned.settings?.userLabels ?? {})) {
+          labelsInherited = isSoldeckManaged(cloned.settings?.userLabels ?? {});
+          growthLimit = cloneGrowthLimit(cloned, input.storageGrowthLimitGb);
+          keptLimit = cloned.settings?.storageAutoResize === true ? Number(cloned.settings.storageAutoResizeLimit ?? 0) : undefined;
+          if (!labelsInherited && growthLimit === undefined) {
             throw new CloneLabelCleanupNotNeeded();
           }
         },
@@ -3320,13 +3548,17 @@ export class GcpDay2OperationsAdapter implements Day2OperationsPort, SecretValue
             method: 'PATCH',
             body: JSON.stringify({
               settings: {
-                userLabels: {
-                  [SOLDECK_MANAGED_BY_LABEL]: null,
-                  [SOLDECK_ENV_LABEL]: null,
-                  'soldeck-org': null,
-                  // A clone must not claim the source's install either.
-                  'soldeck-install': null,
-                },
+                ...(labelsInherited ? {
+                  userLabels: {
+                    [SOLDECK_MANAGED_BY_LABEL]: null,
+                    [SOLDECK_ENV_LABEL]: null,
+                    'soldeck-org': null,
+                    // A clone must not claim the source's install either.
+                    'soldeck-install': null,
+                  },
+                } : {}),
+                // int64 in the Cloud SQL Admin API, sent as a string.
+                ...(growthLimit === undefined ? {} : { storageAutoResizeLimit: String(growthLimit) }),
               },
             }),
           },
@@ -3339,8 +3571,10 @@ export class GcpDay2OperationsAdapter implements Day2OperationsPort, SecretValue
           ...baseResult,
           ownershipLabelCleanup: 'not_needed',
           warnings: [],
+          ...(keptLimit === undefined ? {} : { storageGrowthLimitGb: keptLimit }),
           logs: [
             ...logs,
+            ...(keptLimit === undefined ? [] : [`Storage growth limit of the clone: ${describeGrowthLimit(keptLimit)}.`]),
             `Database clone "${destinationInstanceName}" into Environment "${input.targetEnvironmentName}" completed successfully.`,
           ],
         };
@@ -3357,7 +3591,8 @@ export class GcpDay2OperationsAdapter implements Day2OperationsPort, SecretValue
         error instanceof InvalidOperationError
       ) {
         return cleanupWarning(
-          `Cloud SQL created clone "${destinationInstanceName}", but removing inherited Soldeck ownership labels failed. Remove the managed-by, soldeck-org, soldeck-env, and soldeck-install labels in Cloud SQL if needed.`,
+          `Cloud SQL created clone "${destinationInstanceName}", but removing inherited Soldeck ownership labels failed. Remove the managed-by, soldeck-org, soldeck-env, and soldeck-install labels in Cloud SQL if needed.`
+          + (growthLimit === undefined ? '' : ` Its storage growth limit was not set to ${describeGrowthLimit(growthLimit)} either; set it in Cloud SQL.`),
         );
       }
       // Unexpected errors (e.g., durable handle-persistence failure or lease loss) must propagate
@@ -3366,6 +3601,7 @@ export class GcpDay2OperationsAdapter implements Day2OperationsPort, SecretValue
     }
 
     // Verify labels were actually cleared after the cleanup PATCH reached DONE.
+    let appliedLimit: number | undefined;
     try {
       const verified = await this.tokenProvider.requestJson<CloudSqlInstanceResource>(
         input.targetProjectId,
@@ -3376,6 +3612,7 @@ export class GcpDay2OperationsAdapter implements Day2OperationsPort, SecretValue
           `Cloud SQL created clone "${destinationInstanceName}", but Soldeck ownership labels remain present after cleanup. Remove them manually in Cloud SQL.`,
         );
       }
+      appliedLimit = verified.settings?.storageAutoResize === true ? Number(verified.settings.storageAutoResizeLimit ?? 0) : undefined;
     } catch {
       return cleanupWarning(
         `Cloud SQL created clone "${destinationInstanceName}" and label cleanup completed, but Soldeck could not re-read the clone to verify labels. Inspect labels in Cloud SQL.`,
@@ -3384,11 +3621,13 @@ export class GcpDay2OperationsAdapter implements Day2OperationsPort, SecretValue
 
     return {
       ...baseResult,
-      ownershipLabelCleanup: 'succeeded',
+      ownershipLabelCleanup: labelsInherited ? 'succeeded' : 'not_needed',
       warnings: [],
+      ...(appliedLimit === undefined ? {} : { storageGrowthLimitGb: appliedLimit }),
       logs: [
         ...logs,
-        `Database clone "${destinationInstanceName}" into Environment "${input.targetEnvironmentName}" completed successfully (inherited ownership labels removed).`,
+        ...(appliedLimit === undefined ? [] : [`Storage growth limit of the clone: ${describeGrowthLimit(appliedLimit)}.`]),
+        `Database clone "${destinationInstanceName}" into Environment "${input.targetEnvironmentName}" completed successfully${labelsInherited ? ' (inherited ownership labels removed)' : ''}.`,
       ],
     };
   }
@@ -3438,25 +3677,16 @@ export class GcpDay2OperationsAdapter implements Day2OperationsPort, SecretValue
   }
 }
 
-function estimateMonthlyUsd(resource: ScannedGcpResource): number {
-  switch (resource.resourceType) {
-    case 'database': {
-      const tier = String(resource.metadata.tier ?? '').toLowerCase();
-      if (tier.includes('f1-micro')) return 10;
-      if (tier.includes('g1-small')) return 30;
-      if (tier.includes('custom-1')) return 45;
-      if (tier.includes('custom-2')) return 90;
-      return 50;
-    }
-    case 'service':
-      return 12;
-    case 'job':
-      return 2;
-    case 'bucket':
-      return 2;
-    case 'secret':
-      return 0;
-  }
+/** From the bundled price table (docs/adr/0011); undefined for what is charged only by use or has no list price. */
+function estimateMonthlyUsd(resource: ScannedGcpResource): number | undefined {
+  return estimateScannedCost(resource).monthlyUsd;
+}
+
+/** The item's note, followed by why it has no amount when it has a fixed charge Soldeck cannot price. */
+function withCostNote(resource: ScannedGcpResource, notes?: string): { notes?: string } {
+  const reason = estimateScannedCost(resource).unpricedReason;
+  const text = [notes, reason].filter(Boolean).join(' ');
+  return text ? { notes: text } : {};
 }
 
 export class GcpCloudAuditAdapter implements CloudAuditPort {
@@ -3511,14 +3741,11 @@ export class GcpCloudAuditAdapter implements CloudAuditPort {
           driftOrOrphan: isOrphan || isFailed,
           estimatedMonthlyUsd: estimateMonthlyUsd(resource),
           environmentId: envId,
-          ...(isOrphan
-            ? {
-                notes:
-                  'Labeled managed-by=soldeck in GCP but not tracked as an active Managed Resource in Soldeck (potential orphan).',
-              }
+          ...withCostNote(resource, isOrphan
+            ? 'Labeled managed-by=soldeck in GCP but not tracked as an active Managed Resource in Soldeck (potential orphan).'
             : isFailed
-              ? { notes: 'Managed Resource is in failed state and may have partial drift.' }
-              : {}),
+              ? 'Managed Resource is in failed state and may have partial drift.'
+              : undefined),
         });
       } else {
         items.push({
@@ -3530,6 +3757,7 @@ export class GcpCloudAuditAdapter implements CloudAuditPort {
           driftOrOrphan: false,
           estimatedMonthlyUsd: estimateMonthlyUsd(resource),
           environmentId: null,
+          ...withCostNote(resource),
         });
       }
     }
@@ -3584,7 +3812,7 @@ export class GcpCloudAuditAdapter implements CloudAuditPort {
         driftOrOrphan: true,
         estimatedMonthlyUsd: estimateMonthlyUsd(resource),
         environmentId: context.environmentId,
-        notes: `Resource still exists in GCP after Environment "${context.environmentName}" teardown.`,
+        ...withCostNote(resource, `Resource still exists in GCP after Environment "${context.environmentName}" teardown.`),
       });
     }
 

@@ -17,7 +17,7 @@ import {
 import {
   CloudSqlDeletionRefusedError, CloudSqlHttpError, deleteCloudSqlInstances, type CloudSqlHttp,
 } from './cloud-sql-instance-deletion';
-import { GcpApiError, GcpCredentialsError, GcpUserTokenProvider } from './gcp-ops-adapter';
+import { GcpApiError, GcpCredentialsError, GcpReadUnavailableError, GcpUserTokenProvider } from './gcp-ops-adapter';
 import { sleepWithSignal } from './structural-transient-retry';
 
 const RUN_API = 'https://run.googleapis.com/v2/';
@@ -69,6 +69,10 @@ export class GcpResourceDeletionAdapter implements GoogleResourceDeletionPort {
     if (!(error instanceof GcpApiError)) return error;
     // A 403 already reads "Your Google account doesn't have <permission> on <resource>." (gcp-denied.ts).
     if (error.status === 403) return new GoogleResourceDeletionError('permission_denied', error.message);
+    // A read (the resource, or the progress of its deletion) that Google still did not answer: say which.
+    if (error instanceof GcpReadUnavailableError) {
+      return new GoogleResourceDeletionError('unavailable', `${error.message} Check ${target.nativeName} in Google Cloud before deleting it again.`);
+    }
     if (error.status === 429 || error.status >= 500) {
       return new GoogleResourceDeletionError('unavailable',
         `Google Cloud could not be reached to delete ${target.nativeName}. Check it in Google Cloud, then delete it again.`);

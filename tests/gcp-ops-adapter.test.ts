@@ -8,11 +8,13 @@ import {
   GcpExternalResourceDiscoveryAdapter,
   GcpCredentialsError,
   GcpUserTokenProvider,
+  LOCATION_POLICY_GAP,
   SOLDECK_ENV_LABEL,
   SOLDECK_MANAGED_BY_LABEL,
   SOLDECK_MANAGED_BY_VALUE,
   type GcpFetch,
 } from '../apps/worker/src/gcp-ops-adapter';
+import { EU_ONLY_POLICY, NO_LOCATION_POLICY } from './location-policy-answers';
 import { SignInRequiredError, resetQuotaProjectMemory, userCredentials } from '../apps/worker/src/gcp-user-credentials';
 import {
   JobRolloutPending, JobRolloutRejected, type JobRolloutCheckpoint,
@@ -392,9 +394,19 @@ describe('GcpExternalResourceDiscoveryAdapter', () => {
       defaultRegion: sampleTarget.defaultRegion, managedResources: [], externalResources: [],
     };
 
-    function inventoryFetch(regional: (region: string, kind: 'services' | 'jobs', url: URL) => Response, jobRegions: string[] = []) {
+    /** Resource Manager v1 projects.getEffectiveOrgPolicy, as Google answers it (location-policy-answers.ts). */
+    const noLocationPolicy = () => jsonResponse(NO_LOCATION_POLICY);
+    const euOnlyPolicy = () => jsonResponse(EU_ONLY_POLICY);
+    const policyRequests = (requests: { url: string }[]) => requests.filter(req => req.url.endsWith(':getEffectiveOrgPolicy'));
+
+    function inventoryFetch(regional: (region: string, kind: 'services' | 'jobs', url: URL) => Response, jobRegions: string[] = [],
+      locationPolicy: () => Response = noLocationPolicy) {
       return createMockFetch(withUserAuth(req => {
         const url = new URL(req.url);
+        if (url.hostname === 'cloudresourcemanager.googleapis.com' && url.pathname.endsWith(':getEffectiveOrgPolicy')) {
+          expect(req).toMatchObject({ method: 'POST', body: { constraint: 'constraints/gcp.resourceLocations' } });
+          return locationPolicy();
+        }
         // Cloud Scheduler is read in the same sync (round 19): this project has no scheduler jobs.
         if (url.hostname === 'cloudscheduler.googleapis.com') return jsonResponse({});
         const regionalMatch = /\/v2\/projects\/[^/]+\/locations\/([a-z0-9-]+)\/(services|jobs)$/.exec(url.pathname);
@@ -423,7 +435,80 @@ describe('GcpExternalResourceDiscoveryAdapter', () => {
       for (const region of closedRegions) {
         expect(requests.some(req => req.url.endsWith(`/locations/${region}/services`))).toBe(true);
       }
+      // Five closed regions, one read of the location policy.
+      expect(policyRequests(requests)).toHaveLength(1);
       await expect(new GcpCloudAuditAdapter({ fetchImpl }).auditCloudTarget(auditTarget)).resolves.toEqual(expect.any(Array));
+    });
+
+    test.each([
+      ['a location policy applies', euOnlyPolicy],
+      ['the location policy cannot be read', () => jsonResponse({ error: { code: 403, status: 'PERMISSION_DENIED',
+        message: 'The caller does not have permission' } }, 403)],
+    ])('when %s, closed regions are named gaps, never complete and empty', async (_label, locationPolicy) => {
+      const { fetchImpl, requests } = inventoryFetch((region, kind) => kind === 'jobs' && region === 'europe-west1'
+        ? jsonResponse({ jobs: [] })
+        : policyViolation(region), ['europe-west1', 'me-central2'], locationPolicy);
+      const scan = await new GcpExternalResourceDiscoveryAdapter({ fetchImpl }).discoverExternalResources(sampleTarget);
+      expect(scan.coverage).toEqual(expect.arrayContaining([
+        { resourceType: 'service', scope: '*', status: 'partial', count: 1,
+          message: `Not read in ${[...closedRegions].sort().join(', ')}: closed to this project by a location policy.` },
+        { resourceType: 'job', scope: 'me-central2', status: 'denied', count: 0, message: LOCATION_POLICY_GAP },
+        { resourceType: 'job', scope: 'europe-west1', status: 'complete', count: 0, message: null },
+      ]));
+      // One read for the whole sync: services and jobs share it.
+      expect(policyRequests(requests)).toHaveLength(1);
+      await expect(new GcpCloudAuditAdapter({ fetchImpl }).auditCloudTarget(auditTarget))
+        .rejects.toThrow('GCP inventory is incomplete.');
+    });
+
+    test('jobs are read in every region the services list names as unreachable, also those the locations list leaves out', async () => {
+      // Live: the locations list named one closed region, the services list five.
+      const answer = (region: string, kind: 'services' | 'jobs') => kind === 'jobs' && region === 'europe-west1'
+        ? jsonResponse({ jobs: [] }) : policyViolation(region);
+      const plain = inventoryFetch(answer, ['europe-west1', 'me-central2']);
+      const scan = await new GcpExternalResourceDiscoveryAdapter({ fetchImpl: plain.fetchImpl }).discoverExternalResources(sampleTarget);
+      for (const region of closedRegions) {
+        expect(plain.requests.some(req => req.url.endsWith(`/v2/projects/soldeck-demo-proj/locations/${region}/jobs`))).toBe(true);
+        expect(scan.coverage).toContainEqual({ resourceType: 'job', scope: region, status: 'complete', count: 0, message: null });
+      }
+      expect(scan.coverage).toContainEqual(expect.objectContaining({ resourceType: 'job', scope: '*', status: 'complete', count: 6 }));
+      // Under a location policy each is a named gap, never left unread.
+      const limited = inventoryFetch(answer, ['europe-west1', 'me-central2'], euOnlyPolicy);
+      const gaps = await new GcpExternalResourceDiscoveryAdapter({ fetchImpl: limited.fetchImpl }).discoverExternalResources(sampleTarget);
+      for (const region of closedRegions) {
+        expect(gaps.coverage).toContainEqual({ resourceType: 'job', scope: region, status: 'denied', count: 0, message: LOCATION_POLICY_GAP });
+      }
+    });
+
+    test('when the services list cannot be read, the job regions are not known to be complete', async () => {
+      const { fetchImpl } = createMockFetch(withUserAuth(req => {
+        const url = new URL(req.url);
+        if (url.pathname.endsWith('/locations/-/services')) return jsonResponse({ error: { code: 503, message: 'unavailable' } }, 503);
+        if (url.pathname.endsWith('/locations')) return jsonResponse({ locations: [{ locationId: 'europe-west1' }] });
+        if (url.pathname.endsWith('/jobs') || url.pathname.endsWith('/instances')) return jsonResponse({});
+        if (url.pathname.endsWith('/secrets')) return jsonResponse({ secrets: [], totalSize: 0 });
+        if (url.hostname === 'storage.googleapis.com' || url.hostname === 'cloudscheduler.googleapis.com') return jsonResponse({});
+        throw new Error(`Unexpected request: ${req.url}`);
+      }));
+      const scan = await new GcpExternalResourceDiscoveryAdapter({ fetchImpl, readRetry: { sleep: async () => {} } })
+        .discoverExternalResources(sampleTarget);
+      expect(scan.coverage).toContainEqual(expect.objectContaining({ resourceType: 'job', scope: '*', status: 'partial',
+        message: 'Soldeck could not read which regions Cloud Run names as unreachable, so jobs there may be missing.' }));
+    });
+
+    test('a project with no closed region never reads the location policy', async () => {
+      const { fetchImpl, requests } = createMockFetch(withUserAuth(req => {
+        const url = new URL(req.url);
+        if (url.pathname.endsWith('/locations/-/services')) return jsonResponse({ services: [] });
+        if (url.pathname.endsWith('/locations')) return jsonResponse({ locations: [{ locationId: 'europe-west1' }] });
+        if (url.pathname.endsWith('/jobs') || url.pathname.endsWith('/instances')) return jsonResponse({});
+        if (url.pathname.endsWith('/secrets')) return jsonResponse({ secrets: [], totalSize: 0 });
+        if (url.hostname === 'storage.googleapis.com' || url.hostname === 'cloudscheduler.googleapis.com') return jsonResponse({});
+        throw new Error(`Unexpected request: ${req.url}`);
+      }));
+      const scan = await new GcpExternalResourceDiscoveryAdapter({ fetchImpl }).discoverExternalResources(sampleTarget);
+      expect(scan.coverage.every(entry => entry.status === 'complete')).toBe(true);
+      expect(policyRequests(requests)).toEqual([]);
     });
 
     test('merges services from an unreachable region that answers the direct listing, following pagination', async () => {

@@ -1,5 +1,5 @@
 import type { ActorContext } from '../../../packages/core/src/actor';
-import { DatabaseAdminError, type AdminMutationResult, type DatabaseAdminExecutionDependencies } from '../../../packages/core/src/database-admin';
+import { DatabaseAdminError, unavailableReadMessage, type AdminMutationResult, type DatabaseAdminExecutionDependencies } from '../../../packages/core/src/database-admin';
 import type { Pool } from 'pg';
 import { databaseAdministration } from '../../../packages/db/src/database-admin';
 import { findStateRowFor } from '../../../packages/db/src/state-location';
@@ -79,7 +79,12 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 const answer = (run: () => Promise<Response>) => respond(run, {
   failure: 'Database administration request failed.',
-  errors: error => error instanceof DatabaseAdminError ? jsonResponse({ error: error.message }, error.status) : null,
+  errors: error => {
+    if (error instanceof DatabaseAdminError) return jsonResponse({ error: error.message }, error.status);
+    // A Google read still busy after the shared retries: name what could not be read.
+    const busy = unavailableReadMessage(error);
+    return busy ? jsonResponse({ error: busy }, 503) : null;
+  },
 });
 
 function respondMutationResult(result: AdminMutationResult, completedStatus: 200 | 201): Response {

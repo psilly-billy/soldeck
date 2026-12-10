@@ -62,6 +62,11 @@ export const ADMIN_RECOVERY_CODES = {
   CUTOVER_APPROVAL_REQUIRED: 'CUTOVER_APPROVAL_REQUIRED',
   CUTOVER_ROLLOUT_FAILED: 'CUTOVER_ROLLOUT_FAILED',
   MANUAL_CUTOVER_REQUIRED: 'MANUAL_CUTOVER_REQUIRED',
+  /**
+   * On a failed change: a read of Google Cloud it needed was still limited or unavailable after the
+   * shared retries, so it stopped before changing Cloud SQL. `busyRead` says what could not be read.
+   */
+  GOOGLE_READ_BUSY: 'GOOGLE_READ_BUSY',
 } as const;
 export type AdminRecoveryCode = (typeof ADMIN_RECOVERY_CODES)[keyof typeof ADMIN_RECOVERY_CODES];
 
@@ -140,6 +145,8 @@ export interface AdminMutationRecord {
   cutoverApprovedBy?: string;
   cutoverApprovedAt?: string;
   failureReason?: string;
+  /** With recovery code GOOGLE_READ_BUSY: which read stayed busy, and to wait a minute and try again. */
+  busyRead?: string;
   nextAttemptAt?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -181,10 +188,38 @@ export interface DatabaseAdminPort {
   verifyNoMatchingOperation?(target: DatabaseTarget, kind: AdminMutationKind, context: OperationVerificationContext): Promise<UnsubmittedVerificationResult>;
 }
 
-/** A definitive error means the provider did not accept the write. */
+/**
+ * The message of a Google read that still failed after its retries (429 or 5xx), or null. The
+ * worker's Google client marks such an error (`unavailableRead`); its message already names what
+ * could not be read and says to wait a minute, so it is shown as it is, never replaced.
+ */
+export function unavailableReadMessage(error: unknown): string | null {
+  return error instanceof Error && (error as { unavailableRead?: unknown }).unavailableRead === true ? error.message : null;
+}
+
+/**
+ * What to tell the user about a failed database change. A change stopped by a read that stayed busy
+ * (GOOGLE_READ_BUSY) says which read and to wait a minute and try again; any other failure points
+ * at the Cloud SQL operation history.
+ */
+export function failedMutationMessage(mutation: Pick<AdminMutationRecord, 'recoveryCode' | 'busyRead'>): string {
+  if (mutation.recoveryCode === ADMIN_RECOVERY_CODES.GOOGLE_READ_BUSY) {
+    return mutation.busyRead
+      ?? 'Soldeck could not read what this change needed from Google Cloud, because Google Cloud was busy, also after trying again for a while. Wait a minute, then try again.';
+  }
+  return 'Cloud SQL database administration failed. Check Cloud SQL operation history.';
+}
+
+/**
+ * A definitive error means the provider did not accept the write. With `cause` a Google read that
+ * still failed after its retries, the error keeps that read's plain message (and stays marked).
+ */
 export class DatabaseAdminProviderError extends Error {
-  constructor(readonly definitive: boolean) {
-    super('Database administration provider request failed.');
+  readonly unavailableRead: boolean;
+  constructor(readonly definitive: boolean, cause?: unknown) {
+    const read = unavailableReadMessage(cause);
+    super(read ?? 'Database administration provider request failed.', cause === undefined ? undefined : { cause });
+    this.unavailableRead = read !== null;
   }
 }
 export class DatabaseAdminError extends Error {

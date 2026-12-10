@@ -1,19 +1,33 @@
 # Billing and cost
 
-This page covers the **Cost & Billing** tab of a project. It has two separate views: a rough estimate that Soldeck works out by scanning the project, and your actual spend as Google reports it through a billing export. It also explains what Soldeck does not tell you about cost.
+This page covers the approximate cost Soldeck shows before you create or change something, and the **Cost & Billing** tab of a project. The tab has two separate views: an approximate estimate that Soldeck works out by scanning the project, and your actual spend as Google reports it through a billing export. It also explains what Soldeck does not tell you about cost.
 
 ## In short
 
-- Soldeck offers two read-only views: a rough monthly estimate from a project scan, and actual spend read from a BigQuery billing export.
-- The estimate uses a small fixed price table per resource to help you spot billable items, not to forecast your invoice.
+- Soldeck offers two read-only views: an approximate monthly estimate from a project scan, and actual spend read from a BigQuery billing export.
+- The scan prices what it finds from the same bundled list prices as the forms. It helps you spot billable items; it does not forecast your invoice.
 - To see actual spend, you enable Cloud Billing export to BigQuery in Google Cloud and point Soldeck at the table.
-- Soldeck does not show prices before you create resources, and it does not set budgets or spending limits.
+- Before you create or change something, the forms, the blueprint launch and the change preview show an approximate monthly cost from Google's list prices, bundled with Soldeck and dated.
+- Soldeck does not set budgets or spending limits.
+- Old deployment images, and old revisions with no traffic, are deleted by image cleanup, so Artifact Registry storage does not grow without end. Rollback then reaches only the newest ready revisions. See [Services](services.md#image-cleanup).
+
+## Approximate cost before you create something
+
+The forms for a database, a service and a deploy from an image, the blueprint launch form, and the preview of every change show about what a month costs, in US dollars, for the project's region:
+
+- **Cloud SQL database**: the machine size, the storage, Regional HA (about twice the price of zonal), and each read replica in its own region. With automatic storage increases, also the growth limit and what the disk costs at that size, or that it has no limit.
+- **Cloud Run service**: each minimum instance above 0, kept warm all month at Google's idle price. A service with 0 minimum instances says "charged by use".
+- **Job with a schedule**: the Cloud Scheduler job, $0.10 a month (the first 3 in a billing account are free). **Secret** with a stored value: about $0.06 a month per version (the first 6 are free). **Bucket** and a job without a schedule: "charged by use".
+
+When you edit something, the form shows the cost now and after the change. The change preview lists each resource whose fixed charge the change makes different, before and after, the total of the environment before and after, and every database whose storage grows without a limit.
+
+The figures come from a price table inside Soldeck (`packages/core/src/gcp-prices.ts`), copied from Google's public pricing pages on the date shown under each estimate. They are list prices: no discounts, no committed use, no free allowances, no taxes. They leave out what you pay by use: requests, CPU and memory while handling them, network traffic, backups, and storage a bucket uses. Prices differ by region. For a region Soldeck has no prices for, it says so and shows no figure. Check a plan with [Google's pricing calculator](https://cloud.google.com/products/calculator). Why a bundled table and not Google's price API: [the decision record](adr/0011-approximate-prices-from-a-bundled-table.md).
 
 ## Two views, two sources
 
 | View | Where the numbers come from | How exact |
 |---|---|---|
-| **Estimated monthly cost** | A scan of the resources in the project, priced from a small fixed table inside Soldeck | Rough. Not Google's prices. |
+| **Estimated monthly cost** | A scan of the resources in the project, priced from Google's list prices bundled with Soldeck | Approximate. Fixed charges only, no usage. |
 | **Billing export** | Cloud Billing, your budgets, and a BigQuery table that Google fills with your charges | Google's own figures, hours behind |
 
 Neither view changes anything in Google Cloud. Soldeck reads billing data and never changes it.
@@ -35,19 +49,15 @@ The result shows four figures:
 
 ### How the estimate is worked out
 
-The estimate uses a fixed figure per resource. It ignores usage, traffic, storage size, region and discounts.
+The scan uses the same price table as the forms, for the region each resource is in. It counts the fixed charges only. It ignores usage, traffic and discounts.
 
-| Resource | Figure used, per month |
+| Resource | What is counted, per month |
 |---|---|
-| Service | $12 |
-| Job | $2 |
-| Bucket | $2 |
-| Secret | $0 |
-| Database, tier name contains `f1-micro` | $10 |
-| Database, tier name contains `g1-small` | $30 |
-| Database, tier name contains `custom-1` | $45 |
-| Database, tier name contains `custom-2` | $90 |
-| Database, any other size | $50 |
+| Database | Its machine (from the tier Google reports: `db-f1-micro`, `db-g1-small`, `db-custom-…`, `db-n1-standard-…`, `db-n1-highmem-…`, `db-perf-optimized-N-…`), at Regional HA rates when it has a standby, and its disk at its current size. A stopped database is counted as if it ran. |
+| Service with minimum instances | The minimum instances kept warm while idle, for their CPU and memory |
+| Service without minimum instances, job, bucket, secret | No amount: shown as **Billable**, charged by use |
+
+An Enterprise Plus database of the N2 series (`db-perf-optimized-N-…`) is priced at its own Enterprise Plus rates. A machine type Soldeck has no list price for (such as the Enterprise Plus C4, C4A and C4D series), or a database or service in a region it has no prices for, shows **Billable** with no amount and a note that says why. A multi-region bucket is charged by use and has no amount either.
 
 A secret and a suspended resource do not count as billable. Use the estimate to spot billable items that exist, such as a database you forgot. Do not use it as a forecast of your invoice.
 
@@ -103,8 +113,8 @@ The **Billing** capability on the **Access & setup** tab (see [Access](access.md
 
 ## What Soldeck does not tell you
 
-- No price is shown before you create a service, a database, a bucket or a replica. Blueprints carry a note such as "Cloud SQL incurs charges while the instance runs", without a figure.
-- The estimate is not based on Google's price list or on your usage.
+- The price shown before you create something is approximate: list prices of the date shown, for the fixed charges only.
+- The scan's estimate counts fixed charges only, from the list prices of the date shown. It does not include your usage.
 - Soldeck sets no budgets and no spending limits, and it stops nothing when a budget is passed.
 - A new service starts with a minimum of 0 instances. A database has no such setting: Cloud SQL charges while the instance runs.
 

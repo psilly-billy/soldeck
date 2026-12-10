@@ -27,7 +27,6 @@ function fakeGoogle(answer: (call: Call) => unknown) {
     },
     sleep: async ms => { sleeps.push(ms); },
     pollIntervalMs: 10,
-    rateLimitDelayMs: 1,
   });
   return { adapter, calls, sleeps };
 }
@@ -164,14 +163,18 @@ describe('where a project can go and which billing accounts can be linked (read-
     await expect(signedOut.adapter.canCreateProjectsIn(['organizations/1'])).rejects.toBeInstanceOf(SignInRequiredError);
   });
 
-  it('a read answered "slow down" is retried with back-off', async () => {
+  it('a read answered "slow down" is tried again by the token provider (one retry for every read)', async () => {
     let attempts = 0;
-    const { adapter, sleeps } = fakeGoogle(() => {
-      if (++attempts < 3) throw refused(429, 'Quota exceeded for quota metric');
-      return { permissions: ['resourcemanager.projects.create'] };
-    });
+    const fetchImpl = async () => {
+      // Google's answer to a used-up per-minute read quota.
+      if (++attempts < 3) return Response.json({ error: { code: 429, message: 'Quota exceeded for quota metric', status: 'RESOURCE_EXHAUSTED' } }, { status: 429 });
+      return Response.json({ permissions: ['resourcemanager.projects.create'] });
+    };
+    const waits: number[] = [];
+    const adapter = new GcpProjectCreationAdapter({ fetchImpl, accessToken: 'token', readRetry: { sleep: async (ms: number) => { waits.push(ms); } } });
     expect(await adapter.canCreateProjectsIn(['organizations/1'])).toEqual({ 'organizations/1': true });
-    expect(sleeps).toEqual([1, 2]);
+    expect(attempts).toBe(3);
+    expect(waits).toEqual([2_000, 5_000]);
   });
 });
 

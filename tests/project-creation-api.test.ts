@@ -59,7 +59,6 @@ function simulatedGoogle(script: GoogleScript = {}) {
   let looks = 0;
   const creator = new GcpProjectCreationAdapter({
     pollIntervalMs: 1,
-    rateLimitDelayMs: 1,
     sleep: async () => {},
     tokens: {
       async requestJson<T>(quotaProject: string | null, rawUrl: string, init: RequestInit = {}): Promise<T> {

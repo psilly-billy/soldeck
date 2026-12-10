@@ -1,4 +1,6 @@
 import { isUuid } from './applications';
+import { estimateCosts, formatUsd, type CostEstimate } from './cost-estimate';
+import { PRICED_REGIONS, regionPrices } from './gcp-prices';
 import {
   DEFAULT_SERVICE_EXPOSURE, exposureServiceFields, parseServiceSpec, serviceUrlEnvVarName,
   type ManagedResource, type ServiceExposure, type ServiceSpec, type StructuralChange,
@@ -26,6 +28,7 @@ export type BlueprintCategory = 'applications' | 'automation' | 'content' | 'ana
 export interface BlueprintCostEstimate {
   currency: 'USD';
   period: 'month';
+  /** In general terms; the preview's `cost` has the numbers for the project's region. */
   notes: string;
 }
 
@@ -86,6 +89,8 @@ export interface BlueprintPreviewResponse {
   resources: BlueprintResource[];
   canLaunch: boolean;
   blockers: BlueprintErrorBody[];
+  /** The approximate monthly cost of `resources` in the project's region (cost-estimate.ts). */
+  cost: CostEstimate;
 }
 export interface BlueprintLaunchResponse {
   launchId: string;
@@ -101,6 +106,17 @@ export class BlueprintError extends Error {
 }
 
 const defaultSchedule = '0 * * * *';
+
+/** The cheapest smallest database in any priced region: a micro instance with 10 GB of storage. */
+const cheapestDatabase = Math.min(...PRICED_REGIONS.map(region => {
+  const prices = regionPrices(region)!;
+  return prices.sqlMicro + 10 * prices.sqlSsdGib;
+}));
+
+/** The approximate monthly cost of a Blueprint's resources in `region`. */
+export function blueprintCost(resources: readonly BlueprintResource[], region: string): CostEstimate {
+  return estimateCosts(resources, region);
+}
 
 /**
  * How many characters of the launch's requestId end each bucket name. Bucket names are unique across
@@ -168,8 +184,9 @@ export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([i
         : []),
     ],
     costEstimate: { currency: 'USD', period: 'month', notes: db
-      ? 'Cloud SQL incurs charges while the instance runs. Compute, storage and network charges depend on usage.'
-      : 'Compute, storage and network charges depend on usage.' },
+      ? `The Cloud SQL database is charged all month, from about ${formatUsd(cheapestDatabase)} a month (micro, 10 GB) depending on the region. `
+        + 'The launch form shows the estimate for the project\'s region. Services, buckets and traffic are charged by use.'
+      : 'Charged by use: nothing is kept running when idle. The launch form shows the estimate for the project\'s region.' },
   };
 });
 

@@ -200,6 +200,7 @@ export function GitHubDeployForm({ environmentId, cloudTargetId, protectedName, 
             </fieldset>}
             <InlineAlert tone="info" title="Google Cloud charges may apply">
               Deploy creates a Cloud Run service that listens on port 8080, builds the repository with Cloud Build and stores the image in this project.
+              {' '}How many of its images and revisions are kept is set in this environment&apos;s Settings, under Image cleanup.
               {waitsForApproval && ' Creating the service also needs your approval in the workspace.'}
             </InlineAlert>
             {failure && <InlineAlert>{failure}</InlineAlert>}

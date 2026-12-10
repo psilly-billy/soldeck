@@ -1,5 +1,6 @@
 import { isValidCloudRunRevisionName, type ObservedServiceTrafficAllocation } from './external-resources';
 import type { StartedBy } from './started-by';
+import { DEFAULT_DISK_GROWTH_LIMIT_FLOOR_GB, defaultDiskGrowthLimitGb } from './managed-extras';
 
 export const DATABASE_OPERATION_TYPES = [
   'db_start',
@@ -264,11 +265,18 @@ export interface DatabaseCloneExecutionInput {
   targetNativeName: string;
   targetProjectId: string;
   targetRegion: string;
+  /**
+   * How far the clone's storage may grow by itself, in GB; 0 is no limit. Absent: the default for
+   * its size (defaultDiskGrowthLimitGb). Cloud SQL copies the source's setting, so Soldeck sets it after the clone.
+   */
+  storageGrowthLimitGb?: number;
 }
 
 export interface DatabaseCloneExecutionResult {
   pointInTime?: string;
   logs: string[];
+  /** The storage growth limit the clone was given, in GB (0 is no limit); absent when its disk does not grow by itself. */
+  storageGrowthLimitGb?: number;
   created: true;
   clonedAt: string;
   ownershipLabelCleanup: 'pending' | 'not_needed' | 'succeeded' | 'failed';
@@ -961,12 +969,33 @@ export function buildDatabaseClonePreview(
   sourceOwnership: OperationOwnership,
   targetEnvironmentName: string,
   targetDatabaseName: string,
+  storageGrowthLimitGb?: number,
 ): string {
   return [
     `Clone ${sourceOwnership === 'managed' ? 'Managed' : 'External'} Database "${sourceDatabaseName}" into "${targetDatabaseName}"`,
     `Target Environment: ${targetEnvironmentName}`,
     'Impact: Cloud SQL will create a new instance from the source snapshot.',
+    describeCloneStorageGrowth(storageGrowthLimitGb),
   ].join('\n');
+}
+
+/** The preview line for the clone's storage growth limit. */
+export function describeCloneStorageGrowth(storageGrowthLimitGb?: number): string {
+  if (storageGrowthLimitGb === 0) return 'Storage growth limit of the clone: no limit. Its storage increases on its own and can never be made smaller.';
+  if (storageGrowthLimitGb !== undefined) {
+    return `Storage growth limit of the clone: ${storageGrowthLimitGb} GB (or its disk size, if that is larger).`;
+  }
+  return `Storage growth limit of the clone: twice its disk size, at least ${DEFAULT_DISK_GROWTH_LIMIT_FLOOR_GB} GB. `
+    + "Cloud SQL would copy the source's setting; Soldeck sets this one after the clone.";
+}
+
+/** Reads the optional storage growth limit of a clone request: a whole number of GB up to 65536, 0 for no limit. */
+export function parseCloneStorageGrowthLimit(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 65536) {
+    throw new InvalidOperationError('Storage growth limit must be a whole number of GB from 0 (no limit) to 65536.');
+  }
+  return value;
 }
 
 export class FakeDay2OperationsAdapter implements Day2OperationsPort {
@@ -1171,6 +1200,7 @@ export class FakeDay2OperationsAdapter implements Day2OperationsPort {
       clonedAt: new Date().toISOString(),
       ownershipLabelCleanup: 'not_needed' as const,
       warnings: [],
+      storageGrowthLimitGb: input.storageGrowthLimitGb ?? defaultDiskGrowthLimitGb(10),
     };
     await context.recordProgress(progress, []);
     return {

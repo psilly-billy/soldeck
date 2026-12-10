@@ -1,0 +1,116 @@
+/**
+ * Google Cloud list prices in US dollars, bundled with Soldeck for its approximate monthly cost
+ * (cost-estimate.ts). Read by hand from Google's public pricing pages on the date below:
+ * https://cloud.google.com/sql/pricing (Cloud SQL for MySQL and PostgreSQL, monthly prices: Enterprise
+ * edition shared-core and general-purpose, Enterprise Plus edition N2 machine series; HA prices for
+ * Regional instances), https://cloud.google.com/run/pricing (services with
+ * request-based billing, idle minimum instances), https://cloud.google.com/secret-manager/pricing and
+ * https://cloud.google.com/scheduler/pricing. No discounts, committed use or free allowances.
+ *
+ * Cloud Run's idle rate depends on the region's pricing tier (Tier 1: 0.0000025, Tier 2: 0.0000035 per
+ * vCPU-second and per GiB-second). The tier of each region is the one Cloud Run's locations page lists
+ * (https://cloud.google.com/run/docs/locations). The pricing page's own table starts with a block that
+ * repeats Tier 1 under africa-south1, which the locations page lists as Tier 2; Tier 2 is used.
+ * asia-southeast4 and us-west8 are not on the locations page; their tier is the pricing page's.
+ *
+ * To refresh: read the same tables again, replace the rows and the date, and run the cost tests
+ * (they check every region Soldeck offers and every database size has a price). docs/adr/0011.
+ */
+export const GCP_PRICES_AS_OF = '2026-12-10';
+
+/** Hours in a month, as Google's pricing pages count them. */
+export const HOURS_PER_MONTH = 730;
+
+export interface RegionPrices {
+  /** Cloud SQL shared-core db-f1-micro, a month (zonal, Regional HA). */
+  sqlMicro: number; sqlMicroHa: number;
+  /** Cloud SQL dedicated-core vCPU, a month (zonal, Regional HA). */
+  sqlVcpu: number; sqlVcpuHa: number;
+  /** Cloud SQL memory, per GiB a month (zonal, Regional HA). */
+  sqlMemoryGib: number; sqlMemoryGibHa: number;
+  /** Cloud SQL SSD storage, per GiB a month (zonal, Regional HA). */
+  sqlSsdGib: number; sqlSsdGibHa: number;
+  /** Cloud SQL backups, per GiB used a month. */
+  sqlBackupGib: number;
+  /** Cloud Run service with request-based billing: an idle minimum instance, per vCPU-second and per GiB-second. */
+  runIdleVcpuSecond: number; runIdleGibSecond: number;
+  /** Cloud SQL shared-core db-g1-small, a month (zonal, Regional HA). */
+  sqlSmall: number; sqlSmallHa: number;
+  /** Cloud SQL Enterprise Plus, N2 machine series (db-perf-optimized-N-*): vCPU a month, memory per GiB a month (zonal, Regional HA). */
+  sqlPlusVcpu: number; sqlPlusVcpuHa: number; sqlPlusMemoryGib: number; sqlPlusMemoryGibHa: number;
+}
+
+/** Prices that are the same in every region. */
+export const GLOBAL_PRICES = {
+  /** Secret Manager, one active secret version a month (the first 6 in a billing account are free). */
+  secretVersion: 0.06,
+  /** Cloud Scheduler, one job a month (the first 3 in a billing account are free). */
+  schedulerJob: 0.1,
+} as const;
+
+type Row = [
+  number, number, number, number, number, number, number, number, number, number, number,
+  number, number, number, number, number, number,
+];
+
+/** Columns in the order of `RegionPrices`. */
+const ROWS: Record<string, Row> = {
+  'africa-south1': [7.665, 15.33, 30.149, 60.298, 5.11, 10.22, 0.17, 0.34, 0.08, 0.0000035, 0.0000035, 25.55, 51.1, 39.201, 78.402, 6.643, 13.286],
+  'asia-east1': [7.665, 15.33, 30.149, 60.298, 5.11, 10.22, 0.17, 0.34, 0.08, 0.0000025, 0.0000025, 25.55, 51.1, 39.201, 78.402, 6.643, 13.286],
+  'asia-east2': [11.534, 22.995, 45.26, 90.447, 7.665, 15.33, 0.255, 0.51, 0.12, 0.0000035, 0.0000035, 38.325, 76.65, 58.765, 117.603, 10.001, 19.929],
+  'asia-northeast1': [10.22, 19.929, 39.201, 78.402, 6.643, 13.286, 0.221, 0.442, 0.104, 0.0000025, 0.0000025, 33.58, 66.43, 50.954, 101.908, 8.614, 17.301],
+  'asia-northeast2': [10.001, 19.929, 39.201, 78.402, 6.643, 13.286, 0.221, 0.442, 0.104, 0.0000025, 0.0000025, 33.215, 66.43, 50.954, 101.908, 8.614, 17.301],
+  'asia-northeast3': [10.001, 19.929, 39.201, 78.402, 6.643, 13.286, 0.221, 0.442, 0.104, 0.0000035, 0.0000035, 33.215, 66.43, 50.954, 101.908, 8.614, 17.301],
+  'asia-south1': [9.198, 18.396, 36.208, 72.343, 6.132, 12.264, 0.204, 0.408, 0.096, 0.0000025, 0.0000025, 30.66, 61.32, 47.012, 94.097, 7.957, 15.914],
+  'asia-south2': [9.198, 18.396, 36.208, 72.343, 6.132, 12.264, 0.204, 0.408, 0.096, 0.0000035, 0.0000035, 30.66, 61.32, 47.012, 94.097, 7.957, 15.914],
+  'asia-southeast1': [10.731, 21.462, 42.194, 84.388, 7.154, 14.308, 0.238, 0.476, 0.112, 0.0000035, 0.0000035, 35.77, 71.54, 54.896, 109.719, 9.271, 18.615],
+  'asia-southeast2': [10.001, 19.929, 39.201, 78.402, 6.643, 13.286, 0.221, 0.442, 0.104, 0.0000035, 0.0000035, 33.215, 66.43, 50.954, 101.908, 8.614, 17.301],
+  'asia-southeast3': [8.04825, 16.0965, 31.65645, 63.3129, 5.3655, 10.731, 0.1785, 0.357, 0.084, 0.0000025, 0.0000025, 26.8275, 53.655, 41.16105, 82.3221, 6.97515, 13.9503],
+  'asia-southeast4': [8.04825, 16.0965, 31.65645, 63.3129, 5.3655, 10.731, 0.1785, 0.357, 0.084, 0.0000025, 0.0000025, 26.8275, 53.655, 41.16105, 82.3221, 6.97515, 13.9503],
+  'australia-southeast1': [10.366, 20.732, 40.734, 81.395, 6.935, 13.797, 0.2295, 0.459, 0.108, 0.0000035, 0.0000035, 34.529, 68.985, 52.925, 105.85, 8.979, 17.958],
+  'australia-southeast2': [10.366, 20.732, 40.734, 81.395, 6.935, 13.797, 0.2295, 0.459, 0.108, 0.0000035, 0.0000035, 34.529, 68.985, 52.925, 105.85, 8.979, 17.958],
+  'europe-central2': [9.198, 18.396, 36.208, 72.343, 6.132, 12.264, 0.204, 0.408, 0.096, 0.0000035, 0.0000035, 30.66, 61.32, 47.012, 94.097, 7.957, 15.914],
+  'europe-north1': [8.468, 16.863, 33.142, 66.357, 5.621, 11.242, 0.187, 0.374, 0.088, 0.0000025, 0.0000025, 28.105, 56.21, 43.143, 86.213, 7.3, 14.6],
+  'europe-north2': [8.03, 16.133, 31.682, 63.291, 5.402, 10.731, 0.1785, 0.357, 0.084, 0.0000025, 0.0000025, 26.864, 53.655, 41.172, 82.271, 7.008, 13.943],
+  'europe-southwest1': [9.198, 18.396, 36.208, 72.343, 6.132, 12.264, 0.204, 0.408, 0.096, 0.0000025, 0.0000025, 30.66, 61.32, 47.012, 94.097, 7.957, 15.914],
+  'europe-west1': [7.665, 15.33, 30.149, 60.298, 5.11, 10.22, 0.17, 0.34, 0.08, 0.0000025, 0.0000025, 25.55, 51.1, 39.201, 78.402, 6.643, 13.286],
+  'europe-west10': [11.826, 23.579, 46.428, 92.856, 7.884, 15.768, 0.2618, 0.5236, 0.1232, 0.0000035, 0.0000035, 39.347, 78.694, 60.371, 120.742, 10.22, 20.44],
+  'europe-west12': [9.198, 18.396, 36.208, 72.343, 6.132, 12.264, 0.204, 0.408, 0.096, 0.0000035, 0.0000035, 30.66, 61.32, 47.012, 94.097, 7.957, 15.914],
+  'europe-west2': [9.198, 18.396, 36.208, 72.343, 6.132, 12.264, 0.204, 0.408, 0.096, 0.0000035, 0.0000035, 30.66, 61.32, 47.012, 94.097, 7.957, 15.914],
+  'europe-west3': [9.198, 18.396, 36.208, 72.343, 6.132, 12.264, 0.204, 0.408, 0.096, 0.0000035, 0.0000035, 30.66, 61.32, 47.012, 94.097, 7.957, 15.914],
+  'europe-west4': [8.468, 16.863, 33.142, 66.357, 5.621, 11.242, 0.187, 0.374, 0.088, 0.0000025, 0.0000025, 28.105, 56.21, 43.143, 86.213, 7.3, 14.6],
+  'europe-west6': [10.001, 19.929, 39.201, 78.402, 6.643, 13.286, 0.221, 0.442, 0.104, 0.0000035, 0.0000035, 33.215, 66.43, 50.954, 101.908, 8.614, 17.301],
+  'europe-west8': [8.906, 17.812, 34.967, 69.934, 5.913, 11.826, 0.1972, 0.3944, 0.0928, 0.0000025, 0.0000025, 29.638, 59.276, 45.479, 90.958, 7.738, 15.403],
+  'europe-west9': [8.906, 17.812, 34.967, 69.934, 5.913, 11.826, 0.1972, 0.3944, 0.0928, 0.0000025, 0.0000025, 29.638, 59.276, 45.479, 90.958, 7.738, 15.403],
+  'me-central1': [9.312975, 18.615, 36.646, 73.292, 6.205, 12.41, 0.2066, 0.4131, 0.0972, 0.0000035, 0.0000035, 31.025, 62.123, 47.596, 95.265, 8.103, 16.133],
+  'me-central2': [12.264, 24.528, 48.253, 96.506, 8.176, 16.352, 0.272, 0.544, 0.128, 0.0000035, 0.0000035, 40.88, 81.76, 62.707, 125.414, 10.658, 21.243],
+  'me-west1': [8.468, 16.863, 33.142, 66.357, 5.621, 11.242, 0.187, 0.374, 0.088, 0.0000025, 0.0000025, 28.105, 56.21, 43.143, 86.213, 7.3, 14.6],
+  'northamerica-northeast1': [8.468, 16.863, 33.142, 66.357, 5.621, 11.242, 0.187, 0.374, 0.088, 0.0000035, 0.0000035, 28.105, 56.21, 43.143, 86.213, 7.3, 14.6],
+  'northamerica-northeast2': [8.468, 16.863, 33.142, 66.357, 5.621, 11.242, 0.187, 0.374, 0.088, 0.0000035, 0.0000035, 28.105, 56.21, 43.143, 86.213, 7.3, 14.6],
+  'northamerica-south1': [8.322, 16.717, 32.86241, 65.7, 5.548, 11.169, 0.1853, 0.3706, 0.0872, 0.0000025, 0.0000025, 27.886, 55.699, 42.705, 85.41, 7.227, 14.454],
+  'southamerica-east1': [11.534, 22.995, 45.26, 90.447, 7.665, 15.33, 0.255, 0.51, 0.12, 0.0000035, 0.0000035, 38.325, 76.65, 58.765, 117.603, 10.001, 19.929],
+  'southamerica-west1': [10.731, 21.462, 42.194, 84.388, 7.154, 14.308, 0.238, 0.476, 0.112, 0.0000035, 0.0000035, 35.77, 71.54, 54.896, 109.719, 9.271, 18.615],
+  'us-central1': [7.665, 15.33, 30.149, 60.298, 5.11, 10.22, 0.17, 0.34, 0.08, 0.0000025, 0.0000025, 25.55, 51.1, 39.201, 78.402, 6.643, 13.286],
+  'us-east1': [7.665, 15.33, 30.149, 60.298, 5.11, 10.22, 0.17, 0.34, 0.08, 0.0000025, 0.0000025, 25.55, 51.1, 39.201, 78.402, 6.643, 13.286],
+  'us-east4': [8.176, 16.425, 32.266, 64.532, 5.475, 10.95, 0.1819, 0.3638, 0.0856, 0.0000025, 0.0000025, 27.375, 54.677, 41.902, 83.877, 7.081, 14.235],
+  'us-east5': [7.665, 15.33, 30.149, 60.298, 5.11, 10.22, 0.17, 0.34, 0.08, 0.0000025, 0.0000025, 25.55, 51.1, 39.201, 78.402, 6.643, 13.286],
+  'us-south1': [9.198, 18.396, 36.208, 72.343, 6.132, 12.264, 0.204, 0.408, 0.096, 0.0000025, 0.0000025, 30.66, 61.32, 47.012, 94.097, 7.957, 15.914],
+  'us-west1': [7.665, 15.33, 30.149, 60.298, 5.11, 10.22, 0.17, 0.34, 0.08, 0.0000025, 0.0000025, 25.55, 51.1, 39.201, 78.402, 6.643, 13.286],
+  'us-west2': [9.198, 18.396, 36.208, 72.343, 6.132, 12.264, 0.204, 0.408, 0.096, 0.0000035, 0.0000035, 30.66, 61.32, 47.012, 94.097, 7.957, 15.914],
+  'us-west3': [9.198, 18.396, 36.208, 72.343, 6.132, 12.264, 0.204, 0.408, 0.096, 0.0000035, 0.0000035, 30.66, 61.32, 47.012, 94.097, 7.957, 15.914],
+  'us-west4': [8.176, 16.425, 32.266, 64.532, 5.475, 10.95, 0.1819, 0.3638, 0.0856, 0.0000035, 0.0000035, 27.375, 54.677, 41.902, 83.877, 7.081, 14.235],
+  'us-west8': [7.665, 15.33, 30.149, 60.298, 5.11, 10.22, 0.17, 0.34, 0.08, 0.0000025, 0.0000025, 25.55, 51.1, 39.201, 78.402, 6.643, 13.286],
+};
+
+/** Prices for a region, or null when Soldeck has no prices for it. */
+export function regionPrices(region: string): RegionPrices | null {
+  const row = Object.prototype.hasOwnProperty.call(ROWS, region) ? ROWS[region] : undefined;
+  if (!row) return null;
+  const [sqlMicro, sqlMicroHa, sqlVcpu, sqlVcpuHa, sqlMemoryGib, sqlMemoryGibHa, sqlSsdGib, sqlSsdGibHa, sqlBackupGib,
+    runIdleVcpuSecond, runIdleGibSecond, sqlSmall, sqlSmallHa, sqlPlusVcpu, sqlPlusVcpuHa, sqlPlusMemoryGib, sqlPlusMemoryGibHa] = row;
+  return { sqlMicro, sqlMicroHa, sqlVcpu, sqlVcpuHa, sqlMemoryGib, sqlMemoryGibHa, sqlSsdGib, sqlSsdGibHa, sqlBackupGib,
+    runIdleVcpuSecond, runIdleGibSecond, sqlSmall, sqlSmallHa, sqlPlusVcpu, sqlPlusVcpuHa, sqlPlusMemoryGib, sqlPlusMemoryGibHa };
+}
+
+/** Every region with prices. */
+export const PRICED_REGIONS: readonly string[] = Object.keys(ROWS);

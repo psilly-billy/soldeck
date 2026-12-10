@@ -6,6 +6,7 @@ import { GcpExternalResourceDiscoveryAdapter, type GcpFetch } from '../apps/work
 import { resetQuotaProjectMemory, SignInRequiredError, userCredentials } from '../apps/worker/src/gcp-user-credentials';
 import { projectDeletionRoutes } from '../apps/web/src/project-deletion-api';
 import { createHarness } from './harness';
+import { EU_ONLY_POLICY } from './location-policy-answers';
 
 // "Delete project" read through the real Google adapter, with Google simulated by `fetchImpl`: a read
 // that fails must never look like a live, empty project.
@@ -135,6 +136,33 @@ describe('a "Delete project" read that Google does not answer', () => {
     expect(body.recordsBuckets).toEqual(expect.arrayContaining([
       { name: `${projectId}-soldeck-state`, current: true }, { name: `${projectId}-tfstate`, current: false },
     ]));
+  });
+
+  test('a region a location policy closes is not shown as empty: jobs are incomplete and the job the sync found there is listed', async () => {
+    vi.spyOn(userCredentials, 'getAccessToken').mockResolvedValue('user-token');
+    const { target, projectId } = await projectWithSync();
+    await harness.pool.query(`INSERT INTO external_resources (organization_id, cloud_target_id, resource_type, native_name, region, metadata)
+      VALUES ($1, $2, 'job', 'nightly-export', 'me-central2', '{}')`, [DEFAULT_ORGANIZATION_ID, target.id]);
+    // Google's answer for a region closed to the project, as read live.
+    const closed = () => json({ error: { code: 403, status: 'PERMISSION_DENIED',
+      message: "Permission denied on 'locations/me-central2' (or it may not exist).", details: [{
+        '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'LOCATION_POLICY_VIOLATED', domain: 'googleapis.com',
+        metadata: { service: 'run.googleapis.com' } }] } }, 403);
+    const { status, body } = await contentsWith(google(url => {
+      if (url.endsWith(':getEffectiveOrgPolicy')) {
+        return json(EU_ONLY_POLICY);
+      }
+      if (url === `https://run.googleapis.com/v1/projects/${projectId}/locations`) {
+        return json({ locations: [{ locationId: 'europe-west1' }, { locationId: 'me-central2' }] });
+      }
+      if (url.includes('/locations/me-central2/')) return closed();
+      return undefined;
+    }), target.id);
+    expect(status).toBe(200);
+    expect(body).toMatchObject({
+      source: 'google', readProblem: null, incomplete: ['job'], lastSyncAt: '2026-12-01T10:00:00.000Z',
+      notSoldeck: [{ resourceType: 'job', count: 1 }],
+    });
   });
 });
 

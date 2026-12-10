@@ -957,4 +957,46 @@ describe('GcpCloudAuditAdapter.cleanupEnvironmentArtifacts', () => {
       ),
     ).rejects.toThrow('Teardown worker lease lost.');
   });
+  it("removes Soldeck's own image cleanup mark before deleting a version, but keeps a version with any other tag", async () => {
+    const mark = 'soldeck-unused-' + 'a'.repeat(64);
+    const base = 'https://artifactregistry.googleapis.com/v1/projects/my-proj/locations/us-central1/repositories/soldeck/packages/api';
+    let otherTag = false;
+    let markPresent = true;
+    const { adapter, calls } = makeAdapter((method, url) => {
+      const tagName = (tag: string) => `projects/my-proj/locations/us-central1/repositories/soldeck/packages/api/tags/${tag}`;
+      const version = `projects/my-proj/locations/us-central1/repositories/soldeck/packages/api/versions/${DIGEST_A}`;
+      if (method === 'GET' && url === `${base}/tags/dep-1`) return Response.json({ name: tagName('dep-1'), version });
+      if (method === 'DELETE' && url === `${base}/tags/dep-1`) return Response.json({});
+      if (method === 'GET' && url.startsWith(`${base}/tags?filter=`)) {
+        return Response.json({ tags: [
+          ...(markPresent ? [{ name: tagName(mark), version }] : []),
+          ...(otherTag ? [{ name: tagName('release'), version }] : []),
+        ] });
+      }
+      if (method === 'DELETE' && url === `${base}/tags/${mark}`) {
+        markPresent = false;
+        return Response.json({});
+      }
+      if (method === 'DELETE' && url === `${base}/versions/${encodeURIComponent(DIGEST_A)}`) {
+        expect(markPresent).toBe(false);
+        return Response.json({ name: 'projects/12345/locations/us-central1/operations/del', done: true });
+      }
+      if (method === 'GET' && url.endsWith('/versions?pageSize=1')) return Response.json({ versions: [] });
+      if (method === 'GET' && url.endsWith('/tags?pageSize=1')) return Response.json({ tags: [] });
+      if (method === 'DELETE' && url === base) return Response.json({ name: 'projects/12345/locations/us-central1/operations/pkg', done: true });
+      throw new Error(`Unexpected GCP call: ${method} ${url}`);
+    });
+    const images = [{
+      deploymentId: 'dep-1', resourceType: 'service' as const, projectId: 'my-proj', region: 'us-central1',
+      repository: 'soldeck', packageName: 'api', tag: 'dep-1', digest: DIGEST_A,
+    }];
+    const result = await adapter.cleanupEnvironmentArtifacts(baseContext({ images }));
+    expect(result).toEqual({ removedCount: 3, leftoverItems: [] });
+    expect(calls.some(call => call.method === 'DELETE' && call.url === `${base}/tags/${mark}`)).toBe(true);
+
+    otherTag = true;
+    markPresent = true;
+    const kept = await adapter.cleanupEnvironmentArtifacts(baseContext({ images }));
+    expect(kept.leftoverItems).toEqual([expect.objectContaining({ notes: 'Kept: Artifact Registry image digest still has other tag(s): release.' })]);
+  });
 });

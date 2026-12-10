@@ -6,6 +6,7 @@ import { FOREIGN_INSTALL_REFUSAL, hasSoldeckOwnershipLabels } from '../../../pac
 import { CLAIM_LABELS_CHANGED_REFUSAL, type ResourceClaimRecord } from '../../../packages/core/src/resource-claim';
 import { GoogleCallError, googleRefusalMessage } from './gcp-denied';
 import { getUserAccessToken } from './gcp-user-credentials';
+import { googleFetch, isTransientAnswer, transientReadReason } from './transient-read';
 
 interface LiveService {
   name?: string;
@@ -55,14 +56,11 @@ type ClaimLabels = Pick<ResourceClaimRecord, 'labelEnvironmentId' | 'labelInstal
 
 /**
  * The one way this reader calls Google, as the signed-in account: the token goes to the address
- * asked for and nowhere else (a redirect is an error), and no quota project is sent.
+ * asked for and nowhere else (a redirect is an error), and no quota project is sent. Every call
+ * here reads, so a 429 or 5xx answer is tried again after a short wait (transient-read.ts).
  */
 function readGoogle(url: string, token: string, timeoutMs: number): Promise<Response> {
-  return fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-    redirect: 'error',
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  return googleFetch(fetch, url, { headers: { Authorization: `Bearer ${token}` } }, { timeoutMs });
 }
 
 export async function readCloudRunService(identity: ServiceNativeIdentity, readDependencies = false, claim?: ClaimLabels | null) {
@@ -74,6 +72,8 @@ export async function readCloudRunService(identity: ServiceNativeIdentity, readD
   if (!response.ok) {
     // What Google said: the missing permission, the API that is off, the service that does not exist.
     const payload: unknown = await response.json().catch(() => null);
+    // Still 429 or 5xx after its retries: why, and what to do.
+    if (isTransientAnswer(response.status, payload)) throw new GoogleCallError(`${what} ${transientReadReason(response.status)}`, response.status);
     throw new GoogleCallError(`${what} ${googleRefusalMessage(response.status, payload)}`, response.status);
   }
   const live = describeLiveService(identity, await response.json() as LiveService, claim);

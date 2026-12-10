@@ -84,18 +84,21 @@ describe('listHierarchy', () => {
     await expect(new GcpAccountAccessAdapter({ tokens }).listHierarchy()).rejects.toBeInstanceOf(SignInRequiredError);
   });
 
-  it('backs off and retries when Google says "slow down"', async () => {
+  it('a read Google answers "slow down" is tried again by the token provider, not here', async () => {
     let attempts = 0;
-    const waits: number[] = [];
-    const { tokens } = fakeTokens(({ url }) => {
-      if (url.pathname !== '/v3/projects:search') return {};
+    const fetchImpl = async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname !== '/v3/projects:search') return Response.json({});
       attempts += 1;
-      if (attempts < 3) throw new GcpApiError('Quota exceeded: RATE_LIMIT_EXCEEDED', 429, 'x');
-      return { projects: [{ name: 'projects/1', projectId: 'p-1' }] };
-    });
-    const adapter = new GcpAccountAccessAdapter({ tokens, rateLimitDelayMs: 10, sleep: async ms => { waits.push(ms); } });
+      // Google's answer to a used-up per-minute read quota.
+      if (attempts < 3) return Response.json({ error: { code: 429, message: 'Quota exceeded for quota metric', status: 'RESOURCE_EXHAUSTED' } }, { status: 429 });
+      return Response.json({ projects: [{ name: 'projects/1', projectId: 'p-1' }] });
+    };
+    const waits: number[] = [];
+    const adapter = new GcpAccountAccessAdapter({ fetchImpl, accessToken: 'token', account: 'you@example.com',
+      readRetry: { sleep: async (ms: number) => { waits.push(ms); } } });
     expect((await adapter.listHierarchy()).projects).toHaveLength(1);
-    expect(waits).toEqual([10, 20]);
+    expect(waits).toEqual([2_000, 5_000]);
   });
 });
 

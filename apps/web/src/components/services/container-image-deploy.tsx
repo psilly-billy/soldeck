@@ -19,6 +19,7 @@ import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { cpuPresets, memoryPresets } from '@/components/workspace/model';
+import { CostEstimatePanel } from '@/components/workspace/cost-estimate-panel';
 import { Field, InlineAlert, Panel } from '@/components/workspace/primitives';
 import { errorMessage, fetchJson, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
 import { plainMessage } from '@/lib/plain-messages';
@@ -61,11 +62,13 @@ function wait(ms: number) {
 }
 
 export function ContainerImageDeploy({
-  environmentId, cloudTargetId, protectedName, reviewChanges = false, pollIntervalMs = 3000, target = null, promote: controlledPromote,
+  environmentId, cloudTargetId, region, protectedName, reviewChanges = false, pollIntervalMs = 3000, target = null, promote: controlledPromote,
   onPromoteChange, servicePicker,
 }: {
   environmentId: string;
   cloudTargetId: string;
+  /** The project's region, for the cost estimate of a new service. Without it no estimate is shown. */
+  region?: string;
   /** Name of the Environment when it is Protected. The deploy then needs it typed. */
   protectedName?: string;
   /** The environment reviews changes to resources: creating a new service waits for approval in the workspace. */
@@ -347,7 +350,7 @@ export function ContainerImageDeploy({
                     <Input type="number" inputMode="numeric" min={1} max={3600} value={sizing.requestTimeoutSeconds}
                       onChange={event => setField('requestTimeoutSeconds', event.target.value)} className={MONO} />
                   </Field>
-                  <Field label="Minimum instances" hint="0 scales to zero when idle.">
+                  <Field label="Minimum instances" hint="0 scales to zero when idle. Each instance above 0 is kept warm and charged all month.">
                     <Input type="number" inputMode="numeric" min={0} max={1000} value={sizing.minInstances}
                       onChange={event => setField('minInstances', event.target.value)} className={MONO} />
                   </Field>
@@ -393,6 +396,11 @@ export function ContainerImageDeploy({
               <Input value={confirmationText} onChange={event => setConfirmationText(event.target.value)} required
                 autoComplete="off" spellCheck={false} className={MONO} />
             </Field>
+          )}
+          {!target && region && (
+            <CostEstimatePanel region={region} resources={[{ resourceType: 'service', spec: {
+              name, minInstances: Number(sizing.minInstances) || 0, cpuPreset: sizing.cpuPreset, memoryPreset: sizing.memoryPreset,
+            } }]} />
           )}
           {!target && (
             <InlineAlert tone="info" title="Google Cloud charges may apply">

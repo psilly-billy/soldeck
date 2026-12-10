@@ -31,6 +31,8 @@ test.each(configurations)('validates $postgresVersion $tierPreset $availabilityT
 test('supplies database defaults and normalizes the backup retention alias', () => {
   expect(parseDatabaseSpec(primary)).toEqual({
     ...primary, ...databaseDefaults, privateNetworking: true, boundWorkloads: [], readReplicas: [],
+    // A new database grows on its own up to twice its size, at least 100 GB.
+    diskAutoresizeLimitGb: 100,
   });
   expect(parseDatabaseSpec({ ...primary, backupRetention: 1 })).toMatchObject({ backupRetentionCount: 1 });
   expect(parseDatabaseSpec({ ...primary, backupRetention: 365, backupRetentionCount: 365 }))

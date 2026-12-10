@@ -4,6 +4,7 @@ import { IamError, type ApiState, type IamPort, type IamServiceAccountCreateRequ
 import { GCP_PERMISSION_DENIED_CODE } from '../../../packages/core/src/gcp-permissions';
 import { explainGoogleRefusal } from './gcp-denied';
 import { GcpUserTokenProvider } from './gcp-ops-adapter';
+import { googleFetch, isGoogleRead, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
 
 export type { IamPort } from '../../../packages/core/src/iam';
 
@@ -16,7 +17,12 @@ const serviceUsage = 'https://serviceusage.googleapis.com/v1/projects';
  * `gcp_permission_denied` with Google's own reason in plain words; an organisation policy refusal
  * keeps Google's explanation too, and any other rejected change keeps Google's own words.
  */
-function providerStatus(status: number, payload?: unknown) {
+function providerStatus(status: number, payload?: unknown, readUrl?: string) {
+  // A read that still failed after its retries (429, 5xx): name what could not be read and what to do.
+  if (readUrl && isTransientAnswer(status, payload)) {
+    return new IamError(status === 429 || status === 403 ? 'provider_rate_limited' : 'provider_unavailable',
+      transientReadMessage(readUrl, status), status === 429 || status === 403 ? 429 : 502);
+  }
   const explained = explainGoogleRefusal(status, payload);
   if (status === 401 || status === 403) {
     return new IamError(GCP_PERMISSION_DENIED_CODE,
@@ -40,25 +46,31 @@ export class GcpIamAdapter implements IamPort {
   constructor(
     private readonly tokens: Pick<GcpUserTokenProvider, 'getAccessToken'> = new GcpUserTokenProvider(),
     private readonly fetcher: typeof fetch = (...args) => fetch(...args),
+    /** Waits between tries of a read answered 429 or 5xx (tests shorten them). */
+    private readonly readRetry: Omit<TransientReadOptions, 'signal'> = {},
   ) {}
 
+  /**
+   * Each try has its own 10 s timeout; reads are tried again after 429 or 5xx (transient-read.ts). A
+   * policy write that carries its etag is tried again only after 429/503; other writes are sent once.
+   */
   private async request<T>(projectId: string, url: string, signal?: AbortSignal, body?: unknown,
     etagWrite = false): Promise<T> {
-    const timeout = AbortSignal.timeout(10_000);
-    const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    const token = await this.tokens.getAccessToken(projectId, deadline);
-    const response = await this.fetcher(url, {
-      method: body === undefined ? 'GET' : 'POST',
+    const token = await this.tokens.getAccessToken(projectId, signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000));
+    const method = body === undefined ? 'GET' : 'POST';
+    const response = await googleFetch(this.fetcher, url, {
+      method,
       headers: { Authorization: `Bearer ${token}`, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
-      redirect: 'error',
       cache: 'no-store',
-      signal: deadline,
-    });
+      ...(signal ? { signal } : {}),
+    }, { ...this.readRetry, timeoutMs: 10_000 });
     if (etagWrite && [409, 412].includes(response.status)) {
       throw new IamError('etag_conflict', 'Project IAM policy changed. Refresh and retry.', 409);
     }
-    if (!response.ok) throw providerStatus(response.status, await response.json().catch(() => undefined));
+    if (!response.ok) {
+      throw providerStatus(response.status, await response.json().catch(() => undefined), isGoogleRead(method, url) ? url : undefined);
+    }
     if (response.status === 204) return undefined as T;
     return await response.json() as T;
   }

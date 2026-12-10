@@ -23,6 +23,7 @@ import {
   blueprintPermissions, blueprintResourceSummary, defaultBlueprintParams, newBlueprintRequestId,
 } from './blueprints-model';
 import { InlineAlert, StatusPill } from './primitives';
+import { CostEstimatePanel } from './cost-estimate-panel';
 
 const PREVIEW_DEBOUNCE_MS = 220;
 
@@ -444,6 +445,10 @@ export function BlueprintLaunchSheet({
                   })}
                 </ul>
               </section>
+            )}
+
+            {preview && preview.resources.length > 0 && preview.cost && (
+              <CostEstimatePanel region={preview.cost.region} resources={preview.resources} />
             )}
 
             <section className="grid gap-1.5 rounded-lg border border-border bg-muted/20 p-3 text-xs">

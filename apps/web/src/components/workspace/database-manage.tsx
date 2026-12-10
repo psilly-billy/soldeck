@@ -17,8 +17,10 @@ import {
   type ObservedDatabaseOverview,
   type OperationType,
   type StructuralChange,
+  defaultDiskGrowthLimitGb,
 } from '@soldeck/core';
 import {
+  ADMIN_RECOVERY_CODES,
   LOGICAL_DATABASE_CHARSETS,
   type AdminMutationRecord,
   type AdminMutationResult,
@@ -224,7 +226,7 @@ export function databaseInstanceFacts(
       ? `${diskSizeGb} GB${diskAutoresize === true ? ' · automatic growth' : diskAutoresize === false ? ' · fixed' : ''}`
       : undefined],
     ['Storage growth limit', diskAutoresize && diskAutoresizeLimitGb !== undefined
-      ? diskAutoresizeLimitGb === 0 ? 'Unlimited' : `${diskAutoresizeLimitGb} GB` : undefined],
+      ? diskAutoresizeLimitGb === 0 ? 'No limit' : `${diskAutoresizeLimitGb} GB` : undefined],
     ['Private IP', privateIp ?? 'None'],
     ['Public IP', publicIp ?? 'Disabled'],
     ['Connection name', connectionName || undefined],
@@ -287,6 +289,9 @@ export function DatabaseInstanceOverview({ resource, details, observed, queue, b
     !details || busy || !canChangeState || (type === 'db_start' ? !stopped : stopped) ||
     (type === 'db_failover' && details.availabilityType !== 'REGIONAL');
   const info = databaseInstanceFacts(details, observed);
+  // Storage that grows on its own with no limit: said here, because Soldeck keeps it until someone sets one.
+  const unlimitedGrowth = (details ? details.diskAutoresize : observed?.diskAutoresize) === true
+    && (details ? details.diskAutoresizeLimitGb : observed?.diskAutoresizeLimitGb) === 0;
   const bound = specList(resource.managed?.spec?.boundWorkloads);
   const recentOperations = observed?.recentOperations ?? [];
   const activePending = pending && !actionDisabled(pending.type) ? pending : null;
@@ -316,6 +321,14 @@ export function DatabaseInstanceOverview({ resource, details, observed, queue, b
           );
         })}
       </dl>
+      {unlimitedGrowth && (
+        <p className="text-xs leading-relaxed text-warning" data-testid="unlimited-storage-growth">
+          Storage on this database increases on its own with no limit, and Cloud SQL storage can never be made smaller.
+          {resource.managed
+            ? ' Soldeck keeps it this way until you set a storage growth limit in the database settings; new databases get a limit by default.'
+            : ' Set a storage growth limit in Google Cloud to cap it.'}
+        </p>
+      )}
       {bound.length > 0 && <BoundWorkloadsFact resource={resource} />}
       {details && (
         <div className="flex flex-wrap gap-2 border-t border-border pt-3">
@@ -938,7 +951,10 @@ export function AdminMutationBanner({
   onRefreshWorkspace?: () => Promise<void>;
 }) {
   const notable = mutations.filter(
-    item =>
+    (item, index) =>
+      // A change stopped by a busy read of Google Cloud stays visible until the same change is tried again.
+      (item.status === 'failed' && item.recoveryCode === ADMIN_RECOVERY_CODES.GOOGLE_READ_BUSY &&
+        mutations.findIndex(other => other.kind === item.kind && other.name === item.name) === index) ||
       item.status === 'running' ||
       item.status === 'recovery_required' ||
       item.cleanupState === 'pending' ||
@@ -957,7 +973,7 @@ export function AdminMutationBanner({
             change.status === 'recovery_required' &&
             (change.id === item.rolloutChangeId || change.id === item.cutoverPlanChangeId),
         );
-        const tone = display.needsRecovery || item.rolloutChangeStatus === 'failed' || Boolean(linkedRecoveryChange)
+        const tone = display.needsRecovery || display.failedOnBusyRead || item.rolloutChangeStatus === 'failed' || Boolean(linkedRecoveryChange)
           ? 'warning'
           : display.pending
             ? 'info'
@@ -976,6 +992,7 @@ export function AdminMutationBanner({
                   This change is still running in the background. Soldeck is checking Cloud SQL and will refresh automatically.
                 </p>
               )}
+              {display.failedOnBusyRead && display.failureNote && <p>{display.failureNote}</p>}
               {display.rolloutNote && <p>{display.rolloutNote}</p>}
               {display.cleanupWarning && <p>{display.cleanupWarning}</p>}
               {linkedRecoveryChange && environmentName && onRefreshWorkspace && (
@@ -1543,6 +1560,7 @@ function Backups({ data, liveBackups, liveBackupsError, sourceProjectId, details
   const [clone, setClone] = useState('');
   const [cloneMode, setCloneMode] = useState<CloneMode>('current');
   const [pointInTime, setPointInTime] = useState('');
+  const [cloneGrowthLimit, setCloneGrowthLimit] = useState('');
   const [cloneValidationError, setCloneValidationError] = useState('');
   const recovery = describeRecoveryWindow(details);
   const [confirmingBackup, setConfirmingBackup] = useState(false);
@@ -1692,11 +1710,13 @@ function Backups({ data, liveBackups, liveBackupsError, sourceProjectId, details
             pointInTime,
             recoveryWindow: details?.recoveryWindow,
             pitrEnabled: details?.pointInTimeRecovery,
+            storageGrowthLimitGb: cloneGrowthLimit,
           });
           void queue('db_clone', payload as unknown as Record<string, unknown>).then(queued => {
             if (queued) {
               setClone('');
               setPointInTime('');
+              setCloneGrowthLimit('');
             }
           });
         } catch (err) {
@@ -1751,6 +1771,20 @@ function Backups({ data, liveBackups, liveBackupsError, sourceProjectId, details
             />
           </Field>
         )}
+        <Field
+          label="Storage growth limit of the clone (GB)"
+          hint={'Empty: twice the clone\'s disk size, at least 100 GB'
+            + (details && details.diskSizeGb > 0 ? ` (${defaultDiskGrowthLimitGb(details.diskSizeGb)} GB for this database's ${details.diskSizeGb} GB)` : '')
+            + '. 0 means no limit. Cloud SQL storage can never be made smaller.'}
+        >
+          <Input
+            value={cloneGrowthLimit}
+            onChange={event => setCloneGrowthLimit(event.target.value)}
+            inputMode="numeric"
+            placeholder="Default"
+            autoComplete="off"
+          />
+        </Field>
         {cloneValidationError && <InlineAlert>{cloneValidationError}</InlineAlert>}
         <Button type="submit" size="sm" className="justify-self-start" disabled={busy || !clone.trim() || (cloneMode === 'pitr' && !pointInTime.trim())}>
           {cloneMode === 'pitr' ? 'Clone to point in time' : 'Clone instance'}

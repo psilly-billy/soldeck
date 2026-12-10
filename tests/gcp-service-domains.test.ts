@@ -98,11 +98,12 @@ test('distinguishes verification and throttling from a submission timeout withou
   await expect(adapter.create(target, 'example.test')).rejects.toMatchObject({ status: 502, code: 'submission_unknown' });
   fetchImpl.mockResolvedValueOnce(new Response(null, { status: 503 }));
   await expect(adapter.create(target, 'example.test')).rejects.toMatchObject({ status: 502, code: 'submission_unknown' });
-  fetchImpl.mockResolvedValueOnce(new Response(null, { status: 503 }));
-  await expect(adapter.list(target)).rejects.toMatchObject({ status: 503, code: 'unavailable' });
+  // A read is tried again after 503 (transient-read.ts): four answers in all, then it says what could not be read.
+  for (let i = 0; i < 4; i += 1) fetchImpl.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await expect(adapter.list(target)).rejects.toMatchObject({ status: 503, code: 'unavailable', message: expect.stringContaining('Wait a minute') });
   fetchImpl.mockResolvedValueOnce(Response.json({ error: { status: 'UNIMPLEMENTED', message: 'Not supported' } }, { status: 501 }));
   await expect(adapter.list(target)).rejects.toMatchObject({ status: 422, code: 'unsupported_region' });
-  expect(fetchImpl).toHaveBeenCalledTimes(6);
+  expect(fetchImpl).toHaveBeenCalledTimes(9);
 });
 
 test('fake readiness and removal follow the injected clock with target-scoped reads', async () => {

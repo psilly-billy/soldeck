@@ -170,16 +170,17 @@ afterEach(() => {
 });
 
 describe('SettingsTab scope split and sub-navigation', () => {
-  it('Environment settings: a sub-nav of General, Change protection and Danger zone, one section at a time', async () => {
+  it('Environment settings: a sub-nav of General, Change protection, Image cleanup and Danger zone, one section at a time', async () => {
     stubSettingsFetch();
     const { container, rerender } = renderWithProviders(<SettingsTab scope="environment" />);
 
     const nav = subNav('Environment settings sections');
     const links = nav.getAllByRole('link');
-    expect(links.map(link => link.textContent)).toEqual(['General', 'Change protection', 'Danger zone']);
+    expect(links.map(link => link.textContent)).toEqual(['General', 'Change protection', 'Image cleanup', 'Danger zone']);
     expect(links.map(link => link.getAttribute('href'))).toEqual([
       '/projects/target-1/environments/env-1?tab=settings&section=environment',
       '/projects/target-1/environments/env-1?tab=settings&section=protection',
+      '/projects/target-1/environments/env-1?tab=settings&section=images',
       '/projects/target-1/environments/env-1?tab=settings&section=danger',
     ]);
     // No section asked for: the first one, and only it, is shown.

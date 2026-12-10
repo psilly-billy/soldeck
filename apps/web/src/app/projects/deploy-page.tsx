@@ -107,7 +107,7 @@ export async function renderDeployPage({ params, searchParams, canonicalHref, de
         </PageHeading>
         {blocked
           ? <InlineAlert tone="warning">{blocked}</InlineAlert>
-          : <DeployFlow cloudTargetId={cloudTarget.id} environmentId={environment.id} environments={environments}
+          : <DeployFlow cloudTargetId={cloudTarget.id} region={cloudTarget.defaultRegion} environmentId={environment.id} environments={environments}
               initialSource={source} protectedName={protectedName} reviewChanges={reviewChanges} canInstall
               githubSetup={githubSetup} githubUnavailable={githubUnavailable} services={services}
               initialTarget={initialTarget} initialPromote={firstParam(query?.traffic) !== NO_TRAFFIC_PARAM}

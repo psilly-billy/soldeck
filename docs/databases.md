@@ -13,7 +13,7 @@ This guide explains how you create, configure, connect, operate, back up, clone 
 
 In an environment workspace, choose **New resource → Database** (requires `cloudsql.instances.create`). Soldeck creates a Cloud SQL Enterprise PostgreSQL instance on a private VPC network through OpenTofu.
 
-Soldeck does not show a price estimate before you create a database; see [Known limits](known-limits.md).
+The form shows an approximate monthly cost while you choose: the instance, its storage, Regional HA and each read replica, and what the disk costs if it grows to its limit. When you edit a database, it shows the cost now and after the change. The figure comes from Google's list prices bundled with Soldeck (see [Billing and cost](billing-and-cost.md#approximate-cost-before-you-create-something)). The change preview names it again. Backups are not in the figure: Cloud SQL charges for the GB the backups store, and after the first full one each backup stores only what changed, so their size depends on how much your data changes. The form gives the price per GB instead (about $0.08 a month in us-central1).
 
 | Setting | Allowed values | Default |
 |---|---|---|
@@ -29,11 +29,21 @@ Soldeck does not show a price estimate before you create a database; see [Known 
 | **Backups retained** | Integer `1` to `365` backup snapshots (count, not days). | `7` |
 | **Point-in-time recovery** | Enabled or disabled (requires automated backups). Transaction logs are kept for `min(retained backups, 7)` days. Required for Regional HA, read replicas, and point-in-time clones. | Disabled |
 | **Automatic storage increases** | Enabled or disabled. | Enabled |
-| **Storage growth limit** | `0` (No limit) or integer from current storage size up to `65536` GB (when automatic storage increases is enabled). | `0` (No limit) |
+| **Storage growth limit** | `0` (No limit) or integer from current storage size up to `65536` GB (when automatic storage increases is enabled). | Twice the storage size, at least `100` GB (new databases) |
 | **IAM database authentication** | Enabled or disabled. Grants bound workloads `roles/cloudsql.instanceUser`. | Disabled |
 | **Deletion protection** | Enabled or disabled on Standard environments; always enabled on Protected environments. | Disabled (Standard) / Enabled (Protected) |
 | **Database flags** | Optional **Maximum connections** (`14`–`262140`), **Slow query logging** (`-1`–`2147483647` ms), **Work memory (work_mem, KB)** (`64`–`2147483647`), **Maintenance work memory (maintenance_work_mem, KB)** (`1024`–`2147483647`), and **Query statistics (pg_stat_statements)**. | Cloud SQL defaults |
 | **Bound workloads** | Optional managed services and jobs in the same environment. | None |
+
+### Storage growth limit
+
+Cloud SQL storage can grow, but it can never be made smaller. Without a limit, a runaway (a log table nobody prunes, a stuck replication slot) keeps adding disk you pay for every month. So a new database gets a limit by default: twice the storage you choose, and at least 100 GB. A 10 GB database can grow to 100 GB; a 300 GB database to 600 GB. The form and the change preview show what the disk costs at that size.
+
+You can change the limit at any time, or set it to `0` for no limit. When the disk reaches the limit, it stops growing. A database whose disk is full can go offline, so raise the limit before it is reached; the database page shows the disk size.
+
+Databases created before this default keep what they have. A database with no limit keeps no limit: Soldeck does not add one on its own. Every change preview of its environment says so ("storage increases on its own with no limit, as before"), and the database page says so too, until you set a limit in its settings. An edit that does not name a limit keeps the database's own. An edit that makes the disk larger than its limit is refused; raise the limit too.
+
+Read replicas grow with their primary, up to the same limit (or their own size when that is larger). Cloud SQL gives a clone the settings of the database it was cloned from, a growth limit of "no limit" too. Soldeck then sets the clone's limit: the one you enter under **Clone to a new instance**, or by default twice the clone's disk size, at least 100 GB. Enter 0 to keep no limit. The preview of the clone names the limit.
 
 ## The Database page
 
@@ -77,7 +87,7 @@ Open **Backups & restore**, or choose **Back up** in the header:
 
 - **On-demand backups**: choose **Back up now** (requires `cloudsql.backupRuns.create`; unavailable while the instance is stopped) and confirm **Back up now**. You can delete an on-demand backup from the list by typing its backup ID.
 - **Restore**: choose **Restore** on a successful backup, select a **Restore destination** (a managed database in the project), review the source-to-destination summary, and choose **Restore backup**.
-- **Clone**: under **Clone to a new instance**, choose **Current state** or **Point in time (UTC)**. Point-in-time cloning requires point-in-time recovery enabled and an explicit UTC RFC3339 timestamp ending in `Z`. Enter a **New Cloud SQL instance name**, then choose **Clone instance** or **Clone to point in time**.
+- **Clone**: under **Clone to a new instance**, choose **Current state** or **Point in time (UTC)**. Point-in-time cloning requires point-in-time recovery enabled and an explicit UTC RFC3339 timestamp ending in `Z`. Enter a **New Cloud SQL instance name**. **Storage growth limit of the clone (GB)** is empty for the default (twice the clone's disk size, at least 100 GB), 0 for no limit, or a size in GB. Then choose **Clone instance** or **Clone to point in time**.
 - **Import / Export**: export to or import from a Cloud Storage bucket with uniform bucket-level access.
 
 See [Database recovery](database-recovery.md) for backup, clone and transfer internals.

@@ -225,7 +225,7 @@ describe('projectHref, workspaceHref, redirects, and applyLocation', () => {
 
 describe('Settings sections (?tab=settings&section=…)', () => {
   it('lists each scope\'s sections in sub-navigation order', () => {
-    expect([...ENVIRONMENT_SETTINGS_SECTIONS]).toEqual(['environment', 'protection', 'danger']);
+    expect([...ENVIRONMENT_SETTINGS_SECTIONS]).toEqual(['environment', 'protection', 'images', 'danger']);
     expect([...PROJECT_SETTINGS_SECTIONS]).toEqual(['project', 'sync', 'environments', 'danger']);
     expect(settingsSectionsFor('environment')).toBe(ENVIRONMENT_SETTINGS_SECTIONS);
     expect(settingsSectionsFor('project')).toBe(PROJECT_SETTINGS_SECTIONS);

@@ -25,7 +25,12 @@ export interface ArchitectureEdge {
 export interface ArchitectureCoverageIssue {
   scope?: string;
   status: 'denied' | 'unavailable' | 'failed' | 'policy_restricted';
-  reason?: 'api_disabled' | 'access_denied' | 'endpoint_unavailable' | 'request_failed' | 'location_policy_restricted';
+  /**
+   * `region_not_opened`: a region Google has not opened to the project, with no location policy
+   * (status `policy_restricted`, holds nothing). `location_policy_restricted`: a region a location
+   * policy closes (status `denied`, a gap); older snapshots also used it with `policy_restricted`.
+   */
+  reason?: 'api_disabled' | 'access_denied' | 'endpoint_unavailable' | 'request_failed' | 'location_policy_restricted' | 'region_not_opened';
   message?: string;
   remedy?: string;
 }
@@ -41,8 +46,9 @@ export interface ArchitectureCoverage {
 }
 
 /**
- * Policy-restricted scopes are closed by GCP organisation policy rather than unread due to a
- * permissions or request failure, so they do not make a source incomplete.
+ * `policy_restricted` scopes are regions Google has not opened to the project while no location
+ * policy applies: they hold nothing, so they do not make a source incomplete. A region a location
+ * policy closes is `denied` instead, and is a gap.
  */
 export function isCompleteArchitectureCoverage(entry: Pick<ArchitectureCoverage, 'status'>): boolean {
   return entry.status === 'complete' || entry.status === 'policy_restricted';

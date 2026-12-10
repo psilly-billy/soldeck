@@ -18,7 +18,9 @@ import {
   type DatabaseUser,
   type LogicalDatabase,
 } from '../../../packages/core/src/database-admin';
-import { GcpApiError, GcpCredentialsError, GcpUserTokenProvider, readCloudSqlRecoveryWindow, type GcpOpsAdapterOptions } from './gcp-ops-adapter';
+import {
+  GcpApiError, GcpCredentialsError, GcpReadUnavailableError, GcpUserTokenProvider, readCloudSqlRecoveryWindow, type GcpOpsAdapterOptions,
+} from './gcp-ops-adapter';
 
 interface SqlOperation {
   name?: string;
@@ -316,7 +318,7 @@ export class GcpDatabaseAdminAdapter implements DatabaseAdminPort {
         method, ...(body && { body: JSON.stringify(body) }),
       }, password ? [password] : []);
     } catch (error) {
-      throw new DatabaseAdminProviderError(error instanceof GcpCredentialsError || isDefinitiveRejection(error));
+      throw new DatabaseAdminProviderError(error instanceof GcpCredentialsError || isDefinitiveRejection(error), error);
     }
     if (!operation.name || !/^[a-zA-Z0-9._-]+$/.test(operation.name)) throw new DatabaseAdminProviderError(false);
     return { projectId: t.projectId, operationName: operation.name };
@@ -328,7 +330,7 @@ export class GcpDatabaseAdminAdapter implements DatabaseAdminPort {
   }
 
   async getCloudSqlOperation(handle: CloudSqlOperationHandle): Promise<CloudSqlOperationSnapshot> {
-    const operation = await this.readOperation(handle).catch(() => { throw new DatabaseAdminProviderError(false); });
+    const operation = await this.readOperation(handle).catch(error => { throw new DatabaseAdminProviderError(false, error); });
     const status = operation.status;
     if (status === 'PENDING' || status === 'RUNNING') return { status, handle };
     if (status !== 'DONE') throw new DatabaseAdminProviderError(false);
@@ -405,7 +407,9 @@ export class GcpDatabaseAdminAdapter implements DatabaseAdminPort {
             }),
           },
         );
-      } catch {
+      } catch (error) {
+        // Google still busy after the retries: say so, not that the audit logs are off.
+        if (error instanceof GcpReadUnavailableError) throw new DatabaseAdminError(error.message, 503);
         throw new DatabaseAdminError(
           'Unable to verify Cloud Audit Log evidence against Google Cloud Logging. Ensure DATA_WRITE Data Access Audit Logs for cloudsql.googleapis.com and private audit log read access (logging.logEntries.list / roles/logging.privateLogViewer) are enabled.',
           409,
@@ -676,7 +680,7 @@ export class GcpDatabaseAdminAdapter implements DatabaseAdminPort {
       await this.ensureDestinationSecret(t, secretId, confirmation);
     } catch (error) {
       if (error instanceof DatabaseAdminError) throw error;
-      throw new DatabaseAdminProviderError(true);
+      throw new DatabaseAdminProviderError(true, error);
     }
     return this.addVersion(t, secretId, password);
   }
@@ -703,8 +707,8 @@ export class GcpDatabaseAdminAdapter implements DatabaseAdminPort {
           {},
           [expectedPassword],
         );
-      } catch {
-        throw new DatabaseAdminProviderError(true);
+      } catch (error) {
+        throw new DatabaseAdminProviderError(true, error);
       }
       if (!accessed.payload?.data) throw new DatabaseAdminProviderError(true);
       const actualPassword = Buffer.from(accessed.payload.data, 'base64').toString('utf8');
@@ -780,7 +784,7 @@ export class GcpDatabaseAdminAdapter implements DatabaseAdminPort {
         method: 'POST', body: JSON.stringify({ payload: { data: Buffer.from(password).toString('base64') } }),
       }, [password]);
     } catch (error) {
-      throw new DatabaseAdminProviderError(error instanceof GcpCredentialsError || isDefinitiveRejection(error));
+      throw new DatabaseAdminProviderError(error instanceof GcpCredentialsError || isDefinitiveRejection(error), error);
     }
     return versionReference(secretId, added.name);
   }

@@ -23,7 +23,7 @@ This is the list of every documentation page. If you are new, read the first thr
 | [Secrets](secrets.md) | Secret Manager secrets: creating, setting and rotating a value, how a value reaches a service |
 | [Access](access.md) | Who has access to a project, roles and service accounts |
 | [APIs](apis.md) | The project's Google Cloud APIs, turning one on or off, the APIs Soldeck turns on by itself |
-| [Billing and cost](billing-and-cost.md) | The rough estimate, budgets, and actual spend from a billing export |
+| [Billing and cost](billing-and-cost.md) | The cost scan estimate, budgets, and actual spend from a billing export |
 | [Deploys from GitHub](github-deploys.md) | Deploying a repository, what a build creates, how Soldeck picks up pushes |
 | [The project map](project-map.md) | The diagram of a project and how to read it |
 | [Blueprints](blueprints.md) | The nine ready-made sets of resources and what each creates |
@@ -71,6 +71,8 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0008](adr/0008-access-key-for-the-local-port.md) | Every request to the local port carries an access key |
 | [ADR 0009](adr/0009-nothing-changes-before-approval.md) | Nothing changes in Google Cloud before you approve the change |
 | [ADR 0010](adr/0010-show-what-goes-and-what-stays.md) | Before a project is deleted or disconnected, Soldeck shows what goes and what stays |
+| [ADR 0011](adr/0011-approximate-prices-from-a-bundled-table.md) | About what a month costs before something billable is created, from a dated, bundled price table; new databases get a storage growth limit |
+| [ADR 0012](adr/0012-image-cleanup-keeps-what-revisions-use.md) | Image cleanup deletes only deployment images Soldeck checked no revision or job uses, after an applied preview |
 
 ## Project pages
 

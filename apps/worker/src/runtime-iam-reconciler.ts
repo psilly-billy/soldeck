@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { OpenTofuEnvironment, PlannedResource } from '@soldeck/core';
 import { getUserAccessToken } from './gcp-user-credentials';
 import { artifactJson, readArtifact, runtimeIamLedgerKey, writtenGeneration, type StructuralArtifactStore } from './structural-artifact-store';
-import { readWithRetry, type TransientReadOptions } from './transient-read';
+import { googleFetch, type TransientReadOptions } from './transient-read';
 
 export type WorkloadType = 'service' | 'job';
 export type RuntimeIamTarget = Pick<OpenTofuEnvironment, 'organizationId' | 'environmentId' | 'projectId'>;
@@ -378,16 +378,15 @@ export async function reconcileRuntimeCloudSqlIamMembers(
 
   for (let attempt = 0; attempt < maxRetries; attempt += 1) {
     // A read: a quota answer (429) or a brief server error (5xx) is tried again after a short wait.
-    const getRes = await readWithRetry(() => fetchImpl(
+    const getRes = await googleFetch(fetchImpl,
       `https://cloudresourcemanager.googleapis.com/v1/projects/${encodedProject}:getIamPolicy`,
       {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ options: { requestedPolicyVersion: 3 } }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(8000),
       },
-    ), options.readRetry);
+      { ...options.readRetry, timeoutMs: 8_000 },
+    );
     if (!getRes.ok) {
       throw new Error(
         `Could not inspect project IAM policy for "${target.projectId}" to reconcile ${role} (HTTP ${getRes.status}).`,
@@ -439,15 +438,16 @@ export async function reconcileRuntimeCloudSqlIamMembers(
       bindings: nextBindings,
     };
 
-    const setRes = await fetchImpl(
+    // Carries the policy's etag, so it is tried again only after 429/503 (transient-read.ts); a 409/412
+    // below reads the policy again and recomputes.
+    const setRes = await googleFetch(fetchImpl,
       `https://cloudresourcemanager.googleapis.com/v1/projects/${encodedProject}:setIamPolicy`,
       {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ policy: updatedPolicy }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
       },
+      { timeoutMs: 10_000 },
     );
 
     if (setRes.ok) {

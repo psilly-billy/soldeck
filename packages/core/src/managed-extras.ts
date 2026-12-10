@@ -12,9 +12,23 @@ export const databaseDefaults = {
   backupRetentionCount: 7,
   pointInTimeRecovery: false,
   diskAutoresize: true,
-  diskAutoresizeLimitGb: 0,
   iamAuthEnabled: false,
 } as const;
+
+/** The smallest default storage growth limit, in GB. */
+export const DEFAULT_DISK_GROWTH_LIMIT_FLOOR_GB = 100;
+
+/**
+ * The storage growth limit a new database gets when none is chosen: twice the chosen size, and at
+ * least 100 GB. Cloud SQL storage that grew can never be made smaller, so growth without a limit is a
+ * cost without a ceiling; twice the size leaves room for real growth and stops a runaway (a stuck
+ * replication slot, a log table nobody prunes) at a size whose price is known. The limit can be
+ * changed, or set to 0 for no limit, at any time. Databases created before the default keep what they
+ * have: see `upsertDatabase` and docs/databases.md.
+ */
+export function defaultDiskGrowthLimitGb(storageGb: number): number {
+  return Math.min(65536, Math.max(DEFAULT_DISK_GROWTH_LIMIT_FLOOR_GB, storageGb * 2));
+}
 export const bucketStorageClasses = ['STANDARD', 'NEARLINE', 'ARCHIVE'] as const;
 export const managedExtraTypes = ['database', 'secret', 'bucket', 'job'] as const;
 export type ManagedExtraType = typeof managedExtraTypes[number];
@@ -271,7 +285,7 @@ export function parseDatabaseSpec(input: unknown): DatabaseSpec {
     backupStartTime = databaseDefaults.backupStartTime, backupRetention,
     backupRetentionCount = backupRetention === undefined ? databaseDefaults.backupRetentionCount : backupRetention,
     pointInTimeRecovery = databaseDefaults.pointInTimeRecovery, diskAutoresize = databaseDefaults.diskAutoresize,
-    diskAutoresizeLimitGb = databaseDefaults.diskAutoresizeLimitGb, iamAuthEnabled = databaseDefaults.iamAuthEnabled,
+    diskAutoresizeLimitGb, iamAuthEnabled = databaseDefaults.iamAuthEnabled,
     maxConnections, logMinDurationMs, pgStatStatements, readReplicas = [], databaseFlags, deletionProtection,
   } = inputFields;
   if (postgresMajorVersion(postgresVersion) === null) {
@@ -300,7 +314,9 @@ export function parseDatabaseSpec(input: unknown): DatabaseSpec {
     throw new InvalidManagedResource('Provide either backupRetentionCount or backupRetention, not conflicting values.');
   }
   const autoresize = databaseBoolean(diskAutoresize, 'Automatic storage increases');
-  const limit = diskAutoresizeLimitGb === 0 ? 0 : databaseInteger(diskAutoresizeLimitGb, storageGb, 65536, 'storage limit in GB');
+  // Not given: a new database's default limit (an edit keeps the stored one, see upsertDatabase).
+  const limit = diskAutoresizeLimitGb === undefined ? (autoresize ? defaultDiskGrowthLimitGb(storageGb) : 0)
+    : diskAutoresizeLimitGb === 0 ? 0 : databaseInteger(diskAutoresizeLimitGb, storageGb, 65536, 'storage limit in GB');
   if (!autoresize && limit > 0) {
     throw new InvalidManagedResource('Enable automatic storage increases to set a storage growth limit, or set the limit to 0.');
   }

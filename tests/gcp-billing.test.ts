@@ -161,12 +161,13 @@ test('validates identifiers and months before requesting credentials', async () 
 test('cancels a known timed-out job in its region without starting another query', async () => {
   const { billing, fetcher } = adapter(
     Response.json({ jobComplete: false, jobReference: { jobId: 'slow-job', location: 'EU' } }),
-    Response.json({}, { status: 504 }),
+    // The poll is a read: tried again after 504 (transient-read.ts), here four times in all.
+    ...Array.from({ length: 4 }, () => Response.json({}, { status: 504 })),
     Response.json({}),
   );
   await expect(billing.readCosts(target, config, '202601')).rejects.toMatchObject({ code: 'provider_timeout' });
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
-    expect.stringContaining('/queries'), expect.stringContaining('/queries/slow-job?'),
+    expect.stringContaining('/queries'), ...Array.from({ length: 4 }, () => expect.stringContaining('/queries/slow-job?')),
     expect.stringContaining('/jobs/slow-job/cancel?location=EU'),
   ]);
 });

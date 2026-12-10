@@ -4,7 +4,7 @@ import {
   type ProjectCreationPort, type ProjectCreationRefusalKind, type ProjectCreationRequest,
 } from '@soldeck/core';
 import { explainGoogleRefusal } from './gcp-denied';
-import { GcpApiError, GcpUserTokenProvider, type GcpOpsAdapterOptions } from './gcp-ops-adapter';
+import { GcpApiError, GcpReadUnavailableError, GcpUserTokenProvider, type GcpOpsAdapterOptions } from './gcp-ops-adapter';
 import { GcpCredentialsError, isSignInRequiredError } from './gcp-user-credentials';
 
 const CRM = 'https://cloudresourcemanager.googleapis.com';
@@ -22,10 +22,6 @@ export interface GcpProjectCreationOptions extends GcpOpsAdapterOptions {
   pollIntervalMs?: number;
   /** How long Soldeck waits for Google to finish creating the project (default 3 minutes). */
   pollTimeoutMs?: number;
-  /** Retries of one read call answered 429 (default 3). */
-  rateLimitRetries?: number;
-  /** First back-off wait, doubled each retry (default 1 s). */
-  rateLimitDelayMs?: number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   now?: () => number;
 }
@@ -140,6 +136,8 @@ function refusalFromOperation(error: RpcStatus): ProjectCreationRefused {
 function plainReadFailure(error: unknown): string {
   if (error instanceof GcpCredentialsError) return error.message;
   if (error instanceof GcpApiError) {
+    // A read Google still answered 429 or 5xx after its retries already names what and what to do.
+    if (error instanceof GcpReadUnavailableError) return error.message;
     return error.status >= 500 ? 'Google Cloud did not answer. Try again in a minute.' : error.message;
   }
   return 'Soldeck could not ask Google Cloud. Try again in a minute.';
@@ -159,8 +157,6 @@ export class GcpProjectCreationAdapter implements ProjectCreationPort {
   private readonly tokens: Tokens;
   private readonly pollIntervalMs: number;
   private readonly pollTimeoutMs: number;
-  private readonly rateLimitRetries: number;
-  private readonly rateLimitDelayMs: number;
   private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   private readonly now: () => number;
 
@@ -168,8 +164,6 @@ export class GcpProjectCreationAdapter implements ProjectCreationPort {
     this.tokens = options.tokens ?? new GcpUserTokenProvider(options);
     this.pollIntervalMs = options.pollIntervalMs ?? 1_500;
     this.pollTimeoutMs = options.pollTimeoutMs ?? 3 * 60_000;
-    this.rateLimitRetries = options.rateLimitRetries ?? 3;
-    this.rateLimitDelayMs = options.rateLimitDelayMs ?? 1_000;
     this.sleep = options.sleep ?? abortableSleep;
     this.now = options.now ?? Date.now;
   }
@@ -178,17 +172,12 @@ export class GcpProjectCreationAdapter implements ProjectCreationPort {
     return this.tokens.requestJson<T>(null, url, { ...init, ...(signal ? { signal } : {}) });
   }
 
-  /** A read-only call, retried with back-off while Google says "slow down". */
-  private async read<T>(url: string, init: RequestInit, signal?: AbortSignal): Promise<T> {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await this.send<T>(url, init, signal);
-      } catch (error) {
-        const limited = error instanceof GcpApiError && error.status === 429;
-        if (!limited || attempt >= this.rateLimitRetries) throw error;
-        await this.sleep(this.rateLimitDelayMs * 2 ** attempt, signal);
-      }
-    }
+  /**
+   * A read-only call. While Google says "slow down" (429) or is briefly unavailable, the token
+   * provider tries it again (transient-read.ts), so nothing retries here.
+   */
+  private read<T>(url: string, init: RequestInit, signal?: AbortSignal): Promise<T> {
+    return this.send<T>(url, init, signal);
   }
 
   /** Whether the account holds `permission` on the resource. Null when Google could not be asked. */

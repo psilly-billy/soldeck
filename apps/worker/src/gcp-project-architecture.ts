@@ -1,5 +1,6 @@
 import type { ArchitectureCoverage, ArchitectureCoverageIssue, ProjectArchitecture } from '@soldeck/core';
 import { ArchitectureGraph, type GcpRecord, type ListedResource, list, object, string } from './gcp-architecture-graph';
+import { LOCATION_POLICY_GAP, locationPolicyCheck, REGION_NOT_OPENED, type LocationPolicyCheck } from './gcp-ops-adapter';
 
 interface ArchitectureSource {
   name: string;
@@ -10,6 +11,11 @@ interface ArchitectureSource {
   collection: string;
   scope?: 'global' | 'aggregated' | 'regional';
   locationEndpoint?: string;
+  /**
+   * A list over all regions whose `unreachable` names more regions to read: the locations list is
+   * not stable (live, it left out closed regions Cloud Run's services list named).
+   */
+  unreachableEndpoint?: string;
   parentSource?: string;
   fields?: string;
 }
@@ -33,6 +39,7 @@ function sources(projectId: string): ArchitectureSource[] {
     name: 'run.' + collection, api: 'run.googleapis.com', permission: 'run.' + collection + '.list', kind,
     endpoint: '/v2/' + project + '/locations/{location}/' + collection,
     collection, scope: 'regional', locationEndpoint: '/v1/' + project + '/locations',
+    unreachableEndpoint: '/v2/' + project + '/locations/-/services',
   });
 
   return [
@@ -107,7 +114,34 @@ function warn(value: unknown): boolean {
   return Boolean(warning && warning.code !== 'NO_RESULTS_ON_PAGE');
 }
 
-const POLICY_CLOSED_MESSAGE = 'Not available under organisation policy.';
+/**
+ * Every region a list over all regions names as unreachable, on every page. Null when that is not
+ * known: a page failed, or named something that is not a region.
+ */
+async function readUnreachable(request: (url: string) => Promise<GcpRecord>, url: URL): Promise<string[] | null> {
+  const regions = new Set<string>();
+  const seen = new Set<string>();
+  try {
+    for (let pageNumber = 0; pageNumber < 200; pageNumber++) {
+      const page = await request(url.toString());
+      if (!object(page)) return null;
+      const unreachable = page.unreachable ?? [];
+      if (!Array.isArray(unreachable)) return null;
+      for (const region of unreachable) {
+        if (typeof region !== 'string' || !/^[a-z]+-[a-z]+[0-9]+$/.test(region)) return null;
+        regions.add(region);
+      }
+      const next = string(page.nextPageToken);
+      if (!next) return [...regions].sort();
+      if (seen.has(next)) return null;
+      seen.add(next);
+      url.searchParams.set('pageToken', next);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 /**
  * Conservatively identifies errors where GCP closed a region via an organisation location policy
@@ -185,6 +219,7 @@ async function readPages(
   request: (url: string) => Promise<GcpRecord>,
   source: ArchitectureSource,
   projectId: string,
+  closedRegions: LocationPolicyCheck,
   region?: string,
 ): Promise<PageResult> {
   const prefix = 'https://' + source.api;
@@ -213,13 +248,20 @@ async function readPages(
       page = await request(url.toString());
       if (!object(page)) throw new Error('Invalid listing response');
     } catch (error) {
+      // A closed region holds nothing only when no location policy applies to the project
+      // (`readLocationPolicy`). Otherwise it may hold resources made before the policy: a named gap.
+      if (source.scope === 'regional' && region && isPolicyClosedRegionError(error) && (await closedRegions()).kind !== 'none') {
+        result.incomplete = true;
+        (result.issues ??= []).push({ scope: region, status: 'denied', reason: 'location_policy_restricted', message: LOCATION_POLICY_GAP });
+        return result;
+      }
       if (source.scope === 'regional' && region && isPolicyClosedRegionError(error)) {
         result.policyRestricted = true;
         (result.issues ??= []).push({
           scope: region,
           status: 'policy_restricted',
-          reason: 'location_policy_restricted',
-          message: POLICY_CLOSED_MESSAGE,
+          reason: 'region_not_opened',
+          message: REGION_NOT_OPENED,
         });
         return result;
       }
@@ -298,7 +340,13 @@ export async function discoverGcpProjectArchitecture(
     })) };
   }
   const request = limitRequests(8, (url: string) => client.requestJson<GcpRecord>(projectId, url, { signal }));
+  // Read once for the whole map, and only when a region answers as closed. A read the time limit
+  // stopped counts as unreadable: the region is a gap, like any other read the limit stopped.
+  const policyCheck = locationPolicyCheck(client, projectId, signal);
+  const closedRegions: LocationPolicyCheck = () => policyCheck().catch((error: unknown) =>
+    ({ kind: 'unreadable' as const, reason: error instanceof Error ? error.message : String(error) }));
   const locationLists = new Map<string, Promise<PageResult>>();
+  const unreachableLists = new Map<string, Promise<string[] | null>>();
   const pending = new Map<string, Promise<PageResult>>();
   const readSource = async (source: ArchitectureSource): Promise<PageResult> => {
     if (source.parentSource) {
@@ -309,14 +357,14 @@ export async function discoverGcpProjectArchitecture(
         const name = string(value.name);
         return name && /^[a-z][a-z0-9-]+$/.test(name) ? [name] : [];
       }));
-      const scopedResults = await Promise.all([...names].map(name => readPages(request, source, projectId, name)));
+      const scopedResults = await Promise.all([...names].map(name => readPages(request, source, projectId, closedRegions, name)));
       return combineResults(scopedResults, { ...parentResult, incomplete: parentResult.incomplete || names.size !== parentResult.resources.length });
     }
-    if (!source.locationEndpoint) return readPages(request, source, projectId);
+    if (!source.locationEndpoint) return readPages(request, source, projectId, closedRegions);
     const locationKey = `${source.api}:${source.locationEndpoint}`;
     let locations = locationLists.get(locationKey);
     if (!locations) {
-      locations = readPages(request, { ...source, scope: undefined, endpoint: source.locationEndpoint, collection: 'locations' }, projectId);
+      locations = readPages(request, { ...source, scope: undefined, endpoint: source.locationEndpoint, collection: 'locations' }, projectId, closedRegions);
       locationLists.set(locationKey, locations);
     }
     const locationResult = await locations;
@@ -324,9 +372,29 @@ export async function discoverGcpProjectArchitecture(
       const region = string(value.locationId);
       return region && /^[a-z][a-z0-9-]+$/.test(region) ? [region] : [];
     }));
-    const regions = await Promise.all([...regionIds].map(region => readPages(request, source, projectId, region)));
-    return combineResults(regions, { ...locationResult,
-      incomplete: locationResult.incomplete || regionIds.size !== locationResult.resources.length });
+    const listedCount = regionIds.size;
+    let unknownUnreachable = false;
+    if (source.unreachableEndpoint) {
+      let unreachable = unreachableLists.get(source.unreachableEndpoint);
+      if (!unreachable) {
+        unreachable = readUnreachable(request, new URL('https://' + source.api + source.unreachableEndpoint));
+        unreachableLists.set(source.unreachableEndpoint, unreachable);
+      }
+      const named = await unreachable;
+      if (named) for (const region of named) regionIds.add(region);
+      else unknownUnreachable = true;
+    }
+    const regions = await Promise.all([...regionIds].map(region => readPages(request, source, projectId, closedRegions, region)));
+    const combined = combineResults(regions, { ...locationResult,
+      incomplete: locationResult.incomplete || listedCount !== locationResult.resources.length });
+    if (unknownUnreachable) {
+      combined.incomplete = true;
+      combined.policyRestricted = false;
+      (combined.issues ??= []).push({ status: 'failed', reason: 'request_failed',
+        message: 'Soldeck could not read which regions Cloud Run names as unreachable, so resources there may be missing.',
+        remedy: 'Retry discovery to read this scope.' });
+    }
+    return combined;
   };
   const results = await Promise.all(inventory.map(source => {
     const result = readSource(source);
@@ -355,9 +423,9 @@ export async function discoverGcpProjectArchitecture(
       return {
         source: source.name,
         status: 'policy_restricted',
-        reason: 'location_policy_restricted',
+        reason: 'region_not_opened',
         count,
-        message: POLICY_CLOSED_MESSAGE,
+        message: REGION_NOT_OPENED,
         ...(result.issues?.length ? { issues: result.issues } : {}),
       };
     }

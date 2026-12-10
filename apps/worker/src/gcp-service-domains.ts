@@ -11,6 +11,7 @@ import {
   type ServiceDomainTarget,
 } from '@soldeck/core';
 import { GcpCredentialsError, GcpUserTokenProvider, type GcpOpsAdapterOptions } from './gcp-ops-adapter';
+import { googleFetch, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
 
 interface DomainMappingResource {
   metadata?: { name?: string; uid?: string; generation?: string | number; deletionTimestamp?: string };
@@ -112,11 +113,13 @@ export class GcpServiceDomainsAdapter implements ServiceDomainsPort {
   private readonly fetchImpl: typeof fetch;
   private readonly getAccessToken: NonNullable<AdapterOptions['getAccessToken']>;
   private readonly requestTimeoutMs: number;
+  private readonly readRetry: Omit<TransientReadOptions, 'signal'>;
 
   constructor(options: AdapterOptions = {}) {
     this.now = options.now ?? Date.now;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000;
+    this.readRetry = options.readRetry ?? {};
     const tokens = new GcpUserTokenProvider(options);
     this.getAccessToken = options.getAccessToken ?? ((projectId, signal) => tokens.getAccessToken(projectId, signal));
   }
@@ -138,14 +141,21 @@ export class GcpServiceDomainsAdapter implements ServiceDomainsPort {
     const submitting = method !== 'GET';
     let response: Response;
     try {
-      response = await this.fetchImpl(url, {
-        method, headers, body: body && JSON.stringify(body), redirect: 'error',
-        signal: AbortSignal.timeout(this.requestTimeoutMs),
-      });
+      // Each try has its own timeout; a GET is tried again after 429 or 5xx (transient-read.ts), a change is sent once.
+      response = await googleFetch(this.fetchImpl, url, {
+        method, headers, body: body && JSON.stringify(body),
+      }, { ...this.readRetry, timeoutMs: this.requestTimeoutMs });
     } catch {
       throw submitting ? submissionUnknown() : new ServiceDomainError('provider_failure', 'Could not reach Cloud Run.');
     }
-    if (!response.ok) throw providerError(response.status, await response.json().catch(() => null), submitting);
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null);
+      // A read still failing after its retries: name what could not be read and what to do.
+      if (!submitting && isTransientAnswer(response.status, payload)) {
+        throw new ServiceDomainError('unavailable', transientReadMessage(url, response.status));
+      }
+      throw providerError(response.status, payload, submitting);
+    }
     if (method === 'DELETE') return undefined as T;
     try {
       return await response.json() as T;

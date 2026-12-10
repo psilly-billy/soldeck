@@ -22,6 +22,8 @@ import {
   type DatabaseTarget,
   type DatabaseUserType,
   type OperationAuditEvidence,
+  failedMutationMessage,
+  unavailableReadMessage,
 } from '../../core/src/database-admin';
 import type { ActorContext } from '../../core/src/actor';
 import { requireOverrides, type OverridableWarning } from '../../core/src/overrides';
@@ -261,9 +263,10 @@ export function databaseAdministration(
     });
     const row = await readAdminMutation(pool, organizationId, id, mutationId);
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const processing = processAdminMutation(pool, port, boss, row, options.password, dependencies);
     try {
       await Promise.race([
-        processAdminMutation(pool, port, boss, row, options.password, dependencies),
+        processing,
         new Promise<void>(resolve => { timer = setTimeout(resolve, 1500); }),
       ]);
     } finally {
@@ -271,7 +274,19 @@ export function databaseAdministration(
     }
     const mutation = toAdminMutation(await readAdminMutation(pool, organizationId, id, mutationId));
     if (mutation.status === 'failed') {
-      throw new DatabaseAdminError('Cloud SQL database administration failed. Check Cloud SQL operation history.', 502);
+      // The change failed after the 1.5 s window: the worker has written the failure and is only
+      // releasing its lease. Its own reason (a refused request, 400/404/409) is the answer, as when it
+      // fails within the window; a slow machine must not turn it into a generic 502.
+      // Waited for at most 5 s more (cleanup after a failure can still be running).
+      let settle: ReturnType<typeof setTimeout> | undefined;
+      const reason = await Promise.race([
+        processing.then(() => null, (error: unknown) => error),
+        new Promise<null>(resolve => { settle = setTimeout(() => resolve(null), 5_000); }),
+      ]).finally(() => clearTimeout(settle));
+      if (reason instanceof DatabaseAdminError) throw reason;
+      // A read that stayed busy: 503 with which read and to wait a minute; anything else as before.
+      const busy = mutation.recoveryCode === ADMIN_RECOVERY_CODES.GOOGLE_READ_BUSY;
+      throw new DatabaseAdminError(failedMutationMessage(mutation), busy ? 503 : 502);
     }
     return { name, type: options.type, secretId: mutation.secretId, secretVersion: mutation.secretVersion,
       secretRollout: mutation.secretRollout, mutation };
@@ -376,6 +391,7 @@ export function databaseAdministration(
           );
         } catch (error) {
           if (error instanceof DatabaseAdminError) throw error;
+          throwIfBusyRead(error);
           throw new DatabaseAdminError('Soldeck could not match that Cloud SQL operation to this database change.', 409);
         }
         recovery = {
@@ -523,6 +539,7 @@ export function databaseAdministration(
             [organizationId, databaseId, mutationId, claimToken],
           );
           if (error instanceof DatabaseAdminError) throw error;
+          throwIfBusyRead(error);
           throw new DatabaseAdminError('Cloud SQL operation verification failed; cannot release unknown submission.', 409);
         }
       } else if (action === 'cancel') {
@@ -625,7 +642,8 @@ export function databaseAdministration(
             secretId: row.staging_secret_id,
             secretVersion: row.staging_secret_version,
           });
-        } catch {
+        } catch (error) {
+          throwIfBusyRead(error);
           throw new DatabaseAdminError('Unable to read staged password to verify candidate Secret Manager version.', 409);
         }
         try {
@@ -634,7 +652,8 @@ export function databaseAdministration(
             { secretId: row.destination_secret_id, secretVersion },
             stagedPassword,
           );
-        } catch {
+        } catch (error) {
+          throwIfBusyRead(error);
           throw new DatabaseAdminError('Soldeck could not confirm that this Secret Manager version holds the staged password for this change.', 409);
         }
         const adoptedProvenance = makeDestinationVersionProvenance(
@@ -726,7 +745,8 @@ export function databaseAdministration(
               secretId: row.staging_secret_id,
               secretVersion: row.staging_secret_version,
             });
-          } catch {
+          } catch (error) {
+            throwIfBusyRead(error);
             throw new DatabaseAdminError('Unable to read staged password to verify candidate secret before rollout retry.', 409);
           }
         }
@@ -736,7 +756,8 @@ export function databaseAdministration(
             { secretId: row.destination_secret_id, secretVersion: row.destination_secret_version },
             expectedPassword,
           );
-        } catch {
+        } catch (error) {
+          throwIfBusyRead(error);
           throw new DatabaseAdminError('Candidate Secret Manager version could not be verified as enabled and matching before rollout retry.', 409);
         }
         const leaseToken = randomUUID();
@@ -925,4 +946,10 @@ export function databaseAdministration(
       });
     },
   };
+}
+
+/** A Google read that stayed busy after the shared retries: say what could not be read, not a misleading reason. */
+function throwIfBusyRead(error: unknown): void {
+  const message = unavailableReadMessage(error);
+  if (message) throw new DatabaseAdminError(message, 503);
 }

@@ -243,6 +243,31 @@ test('explains regional denials and summarizes disabled APIs once', () => {
   expect(screen.getByText('1 source read successfully')).toBeTruthy();
 });
 
+test('a region Google has not opened is not called an organisation policy; one a location policy closes is a gap', () => {
+  const snapshot: ProjectArchitecture = {
+    ...project,
+    coverage: [
+      {
+        source: 'run.services', status: 'complete', count: 1,
+        issues: [{ scope: 'me-central2', status: 'policy_restricted', reason: 'region_not_opened', message: 'Google has not opened this region to this project.' }],
+      },
+      {
+        source: 'run.jobs', status: 'partial', count: 0,
+        message: 'Some discovery requests failed. Successful results are shown; the unread scopes are listed below.',
+        issues: [{ scope: 'us-east7', status: 'denied', reason: 'location_policy_restricted', message: 'Not read: closed to this project by a location policy.' }],
+      },
+    ],
+  };
+  render(<ProjectArchitectureMap architecture={snapshot} projectId={snapshot.projectId} ready syncing={false} />);
+  expect(screen.queryByText(/organisation policy/)).toBeNull();
+  fireEvent.click(screen.getByText('Not fully read · 1 source'));
+  expect(screen.getByText('us-east7 · Closed by a location policy')).toBeTruthy();
+  expect(screen.getByText('Not read: closed to this project by a location policy.')).toBeTruthy();
+  fireEvent.click(screen.getByText('1 source read successfully'));
+  expect(screen.getByText('me-central2 · Not opened to this project by Google')).toBeTruthy();
+  expect(screen.queryByText(/organisation policy/)).toBeNull();
+});
+
 test('shows policy-closed regions under What Soldeck checked instead of Not fully read', () => {
   const snapshot: ProjectArchitecture = {
     ...project,

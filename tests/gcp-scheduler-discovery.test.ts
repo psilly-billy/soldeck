@@ -5,11 +5,12 @@
  */
 import { describe, expect, test } from 'vitest';
 import {
-  GcpExternalResourceDiscoveryAdapter, GcpUserTokenProvider, scanSchedulerJobs, type GcpFetch,
+  GcpExternalResourceDiscoveryAdapter, GcpUserTokenProvider, LOCATION_POLICY_GAP, scanSchedulerJobs, type GcpFetch,
 } from '../apps/worker/src/gcp-ops-adapter';
 import { GcpResourceDeletionAdapter } from '../apps/worker/src/gcp-resource-deletion';
 import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
 import type { CloudTarget, ExternalResource } from '../packages/core/src/index';
+import { EU_ONLY_POLICY, NO_LOCATION_POLICY } from './location-policy-answers';
 
 const PROJECT = 'acme-prod';
 const BASE = `https://cloudscheduler.googleapis.com/v1/projects/${PROJECT}`;
@@ -34,6 +35,15 @@ function google(handler: (url: URL) => Response) {
     return handler(url);
   };
   return { tokens: new GcpUserTokenProvider({ fetchImpl, accessToken: 'user-token', account: 'you@example.com' }), fetchImpl, requests };
+}
+
+/**
+ * Resource Manager v1 projects.getEffectiveOrgPolicy, as Google answers it (location-policy-answers.ts):
+ * `policy`, or Google's answer when none applies. Null for any other address.
+ */
+function locationPolicy(url: URL, policy: object | null): Response | null {
+  if (url.hostname !== 'cloudresourcemanager.googleapis.com' || !url.pathname.endsWith(':getEffectiveOrgPolicy')) return null;
+  return json(policy ?? NO_LOCATION_POLICY);
 }
 
 /** A project with Cloud Scheduler on: the given jobs per location, every other location empty. */
@@ -145,11 +155,31 @@ describe('listing Cloud Scheduler jobs', () => {
       // An answer naming another location than the one asked for is not trusted.
       'us-east1': () => json({ jobs: [job('europe-west3', 'misplaced'), job('us-east1', 'in-place')] }),
     });
-    const scan = await scanSchedulerJobs(google(url => answer(url)!).tokens, PROJECT);
+    const scan = await scanSchedulerJobs(google(url => locationPolicy(url, null) ?? answer(url)!).tokens, PROJECT);
     expect(scan.resources.map(item => `${item.nativeName}@${item.region}`)).toEqual(['in-place@us-east1']);
     expect(scan.coverage).toMatchObject({ status: 'partial', count: 1 });
-    const onlyClosed = await scanSchedulerJobs(google(url => scheduler({ 'me-central2': closed })(url)!).tokens, PROJECT);
+    // No location policy applies: the closed location holds nothing.
+    const onlyClosed = await scanSchedulerJobs(
+      google(url => locationPolicy(url, null) ?? scheduler({ 'me-central2': closed })(url)!).tokens, PROJECT);
     expect(onlyClosed.coverage).toMatchObject({ status: 'complete', count: 0 });
+  });
+
+  test.each([
+    ['a location policy applies', (url: URL) => locationPolicy(url, EU_ONLY_POLICY)],
+    ['the location policy cannot be read', (url: URL) => url.hostname === 'cloudresourcemanager.googleapis.com' ? forbidden() : null],
+  ])('when %s, closed locations are named gaps, and the policy is read once', async (_label, policy) => {
+    const closed = () => json({ error: { code: 403, status: 'PERMISSION_DENIED',
+      message: "Permission denied on 'locations/me-central2' (or it may not exist).", details: [{
+        '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'LOCATION_POLICY_VIOLATED', domain: 'googleapis.com',
+      }] } }, 403);
+    const answer = scheduler({ 'me-central2': closed, 'me-west1': closed, 'europe-west3': () => json({ jobs: [job('europe-west3', 'report')] }) });
+    const { tokens, requests } = google(url => policy(url) ?? answer(url)!);
+    const scan = await scanSchedulerJobs(tokens, PROJECT);
+    expect(scan.coverage).toEqual({ resourceType: 'schedule', scope: '*', status: 'partial', count: 1,
+      message: 'Not read in me-central2, me-west1: closed to this project by a location policy.' });
+    expect(requests.filter(req => req.url.endsWith(':getEffectiveOrgPolicy'))).toEqual([{ method: 'POST',
+      url: `https://cloudresourcemanager.googleapis.com/v1/projects/${PROJECT}:getEffectiveOrgPolicy` }]);
+    expect(LOCATION_POLICY_GAP).toBe('Not read: closed to this project by a location policy.');
   });
 });
 

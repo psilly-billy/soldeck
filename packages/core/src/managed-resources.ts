@@ -1,6 +1,7 @@
 import type { ServiceAdoptionSummary, ServiceManagementCapabilities } from './resource-adoption';
 import type { ManageableResourceType } from './external-resources';
 import type { BucketSpec, DatabaseSpec, JobSpec, SecretMetadata } from './managed-extras';
+import { describePlanCosts } from './cost-estimate';
 import type { ProtectionTier } from './applications';
 import type { CloudSqlInstanceDeletion } from './database-deletion';
 
@@ -713,6 +714,8 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
     }
     this.saved.set(environment.changeId, structuredClone({ environment, resources }));
     lines.push(`Plan: ${diffSummary.toAdd} to add, ${diffSummary.toChange} to change, ${diffSummary.toDestroy} to destroy.`);
+    // The same cost lines as the real runner's preview.
+    lines.push(...describePlanCosts(environment.appliedDatabaseWorkloads ?? [...previous?.values() ?? []], resources, environment.region));
     return { planRef: environment.changeId, planOutput: lines.join('\n'), diffSummary };
   }
 

@@ -23,6 +23,7 @@ import { createSign } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { readWithRetry, type TransientReadOptions } from './transient-read';
 
 const CLOUD_PLATFORM_SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -83,6 +84,8 @@ export interface UserCredentialsOptions {
   now?: () => number;
   requestTimeoutMs?: number;
   metadataTimeoutMs?: number;
+  /** The shared retry of a token refresh (tests pass one that does not wait). */
+  readRetry?: Pick<TransientReadOptions, 'sleep' | 'delaysMs' | 'now'>;
 }
 
 interface AdcFile {
@@ -242,15 +245,20 @@ export class UserCredentials {
   }
 
   private async postToken(url: string, body: URLSearchParams, signal?: AbortSignal) {
-    const timeout = AbortSignal.timeout(this.options.requestTimeoutMs ?? 15_000);
+    const timeoutMs = this.options.requestTimeoutMs ?? 15_000;
     let response: Response;
     try {
-      response = await this.fetchImpl(url, {
-        method: 'POST', redirect: 'error',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString(),
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      });
+      // Asking for a token again is safe: a 429 or 5xx from Google's token server, or a dropped
+      // connection, is tried again like a read, within the shared read budget (transient-read.ts).
+      response = await readWithRetry(tryMs => {
+        const timeout = AbortSignal.timeout(Math.min(timeoutMs, tryMs));
+        return this.fetchImpl(url, {
+          method: 'POST', redirect: 'error',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: body.toString(),
+          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        });
+      }, { ...this.options.readRetry, signal });
     } catch {
       signal?.throwIfAborted();
       throw new GcpCredentialsError('Soldeck could not reach Google to refresh your sign-in. Check the internet connection and try again.', 503);

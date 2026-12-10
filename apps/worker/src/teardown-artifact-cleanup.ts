@@ -3,6 +3,7 @@ import {
   formatArtifactRegistryDigestRef,
   formatArtifactRegistryPackageRef,
   formatArtifactRegistryTagRef,
+  isUnusedImageTag,
   parseArtifactRegistryDigestRef,
   runtimeIamLedgerObjectKey,
   type CloudAuditItem,
@@ -209,7 +210,8 @@ async function listRemainingTagsForVersion(
         if (name) found.push(name);
       }
     }
-    if (found.length > 0 || !response.nextPageToken) {
+    // Soldeck's own "unused" mark (image cleanup) does not keep an image: look further for other tags.
+    if (found.some(tag => !isUnusedImageTag(tag)) || !response.nextPageToken) {
       return { missing: false, tags: found };
     }
     pageToken = response.nextPageToken;
@@ -569,9 +571,10 @@ export async function cleanupGcpEnvironmentArtifacts(
       continue;
     }
 
-    if (tagCheck.tags.length > 0) {
+    const otherTags = tagCheck.tags.filter(tag => !isUnusedImageTag(tag));
+    if (otherTags.length > 0) {
       markPackageSkipped(candidate);
-      const preview = tagCheck.tags.slice(0, 5).join(', ') + (tagCheck.tags.length > 5 ? ', ...' : '');
+      const preview = otherTags.slice(0, 5).join(', ') + (otherTags.length > 5 ? ', ...' : '');
       leftoverItems.push({
         resourceType: candidate.resourceType,
         artifactKind: 'image',
@@ -585,6 +588,34 @@ export async function cleanupGcpEnvironmentArtifacts(
       });
       continue;
     }
+
+    // Only Soldeck's unused mark is left: it goes first, because a tagged version is not deleted.
+    let markRemoved = true;
+    for (const mark of tagCheck.tags) {
+      try {
+        await tokenProvider.requestJson<Record<string, unknown>>(candidate.projectId,
+          `${ARTIFACT_REGISTRY_API}/${packagePath}/tags/${encodeURIComponent(mark)}`, { method: 'DELETE', ...(signal ? { signal } : {}) });
+      } catch (error) {
+        if (signal?.aborted) throw signal.reason ?? error;
+        if (isNotFound(error)) continue;
+        markRemoved = false;
+        markPackageSkipped(candidate);
+        leftoverItems.push({
+          resourceType: candidate.resourceType,
+          artifactKind: 'image',
+          nativeName: digestRef,
+          region: candidate.region,
+          ownership: 'managed',
+          billable: true,
+          driftOrOrphan: true,
+          environmentId: context.environmentId,
+          notes: formatCleanupError('Could not remove the image cleanup mark before deleting the image version during teardown',
+            error, 'artifactregistry.tags.delete', candidate.projectId),
+        });
+        break;
+      }
+    }
+    if (!markRemoved) continue;
 
     const versionUrl = `${ARTIFACT_REGISTRY_API}/${packagePath}/versions/${encodeURIComponent(candidate.digest)}`;
     try {

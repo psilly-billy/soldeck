@@ -16,9 +16,10 @@ afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 interface Sent { url: string; method: string; body: string; headers: Headers }
 const jwt = (claims: object) => `e30.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.sig`;
 
-function google(options: { metadata?: boolean; tokenStatus?: number; tokenError?: string; idEmail?: string } = {}) {
+function google(options: { metadata?: boolean; tokenStatus?: number; tokenError?: string; idEmail?: string; tokenFailures?: number } = {}) {
   const sent: Sent[] = [];
   let minted = 0;
+  let failures = options.tokenFailures ?? 0;
   const fetchImpl = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = String(input);
     sent.push({ url, method: init.method ?? 'GET', body: String(init.body ?? ''), headers: new Headers(init.headers) });
@@ -30,6 +31,11 @@ function google(options: { metadata?: boolean; tokenStatus?: number; tokenError?
     }
     if (url === 'https://oauth2.googleapis.com/token') {
       if (options.tokenStatus) return Response.json({ error: options.tokenError }, { status: options.tokenStatus });
+      // Google's token server, briefly failing (seen live: HTTP 500 internal_failure, fine 6 s later).
+      if (failures > 0) {
+        failures -= 1;
+        return Response.json({ error: 'internal_failure', error_description: 'Internal Failure' }, { status: 500 });
+      }
       minted += 1;
       return Response.json({
         access_token: `user-token-${minted}`, expires_in: 3599,
@@ -46,7 +52,9 @@ const userFile = (extra: object = {}) => JSON.stringify({
 });
 
 function creds(env: Record<string, string | undefined>, fetchImpl: typeof fetch, now?: () => number) {
-  return new UserCredentials({ env: { CLOUDSDK_CONFIG: join(dir, 'gcloud'), ...env }, fetchImpl, now, platform: 'linux', homeDir: dir });
+  return new UserCredentials({
+    env: { CLOUDSDK_CONFIG: join(dir, 'gcloud'), ...env }, fetchImpl, now, platform: 'linux', homeDir: dir, readRetry: { sleep: async () => {} },
+  });
 }
 
 describe('Application Default Credentials order', () => {
@@ -143,6 +151,18 @@ describe('failure messages', () => {
     expect(error).toBeInstanceOf(GcpCredentialsError);
     expect(isSignInRequiredError(error)).toBe(false);
     expect(error.status).toBe(503);
+  });
+
+  it('a token refresh that Google answers 500 or 429 is tried again, as a read is', async () => {
+    const file = join(dir, 'adc.json');
+    await writeFile(file, userFile());
+    const g = google({ tokenFailures: 2 });
+    expect(await creds({ GOOGLE_APPLICATION_CREDENTIALS: file }, g.fetchImpl).getAccessToken()).toBe('user-token-1');
+    expect(g.sent.filter(entry => entry.url === 'https://oauth2.googleapis.com/token')).toHaveLength(3);
+    // A refusal is answered at once.
+    const refused = google({ tokenStatus: 400, tokenError: 'invalid_grant' });
+    await expect(creds({ GOOGLE_APPLICATION_CREDENTIALS: file }, refused.fetchImpl).getAccessToken()).rejects.toBeInstanceOf(SignInRequiredError);
+    expect(refused.sent.filter(entry => entry.url === 'https://oauth2.googleapis.com/token')).toHaveLength(1);
   });
 });
 

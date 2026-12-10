@@ -238,6 +238,27 @@ test('rejects managed_maintenance when bound secret or consumer pins latest', as
   expect(submitSpy).not.toHaveBeenCalled();
 });
 
+test('a refusal found after the 1.5 s answer window is still answered with its own reason, not a generic 502', async () => {
+  // On a busy machine the worker can write the failure just after the window closes. Model that by
+  // holding back its last step (releasing its lease) past the window.
+  const f = await setupCutoverEnv('reject-latest-slow', { secretVersion: 'latest' });
+  const query = harness.pool.query.bind(harness.pool);
+  const slow = vi.spyOn(harness.pool, 'query').mockImplementation((async (sql: unknown, values?: unknown[]) => {
+    if (typeof sql === 'string' && sql.includes('SET worker_lease_token=NULL, worker_lease_expires_at=NULL')) {
+      await new Promise(resolve => setTimeout(resolve, 1_800));
+    }
+    return query(sql as string, values);
+  }) as typeof harness.pool.query);
+  try {
+    await expect(f.service.rotatePassword(f.dbId, {
+      name: 'app_user', password, secretId: 'db-password', confirmation: 'prod',
+      cutoverStrategy: 'managed_maintenance', maintenanceAcknowledged: true,
+    })).rejects.toMatchObject({ status: 400, message: expect.stringContaining('numeric secret versions') });
+  } finally {
+    slow.mockRestore();
+  }
+}, 15_000);
+
 test('approval becomes invalid if consumer snapshot or protection tier drifts before SQL execution', async () => {
   const f = await setupCutoverEnv('drift-invalidates', { protectionTier: 'standard' });
   const { tofu } = f;
@@ -866,7 +887,8 @@ test('M3: abandoned destination disable retries cleanly preserving terminal stat
   expect(unk.recoveryCode).toBe('SQL_SUBMISSION_UNKNOWN');
   expect(disableSpy2).not.toHaveBeenCalled();
   expect(f2.port.isSecretVersionDisabled(f2.projectId, 'db-password', '2')).toBe(false);
-});
+  // Two whole rotations (each with its cutover preparation) and two recoveries, like the file's other multi-rotation tests.
+}, 20_000);
 
 test('H2 integrated E2E: structural recovery_required -> abandon_for_replan -> retry_rollout succeeds with SQL called ONCE', async () => {
   const f = await setupCutoverEnv('h2-e2e-abandon-retry', { protectionTier: 'protected' });

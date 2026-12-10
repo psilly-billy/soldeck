@@ -91,6 +91,12 @@ function matchAuditItemResource(
  */
 export function plainAuditNote(note: string | null | undefined): string | null {
   if (!note) return null;
+  // The scan adds why a resource has no amount ("No amount: …") after any other note.
+  const noAmount = note.indexOf('No amount: ');
+  if (noAmount > 0) {
+    const head = plainAuditNote(note.slice(0, noAmount).trim());
+    return head ? `${head} ${note.slice(noAmount)}` : note.slice(noAmount);
+  }
   if (note === 'Observed External Resource outside Soldeck structural management.') return null;
   if (note === 'Exists in GCP and is not managed by Soldeck.') return null;
   if (note.startsWith('Labeled managed-by=soldeck in GCP but not tracked')) {

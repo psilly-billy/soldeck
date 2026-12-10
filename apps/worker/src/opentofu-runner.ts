@@ -12,6 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  describePlanCosts,
   PREVIEW_MAX_AGE_MS,
   PreviewOutdatedError,
   StructuralApplyReconciliationError,
@@ -30,6 +31,7 @@ import {
   type TeardownSavedPlan,
 } from '@soldeck/core';
 import { googleRefusalMessage } from './gcp-denied';
+import { googleFetch, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
 import { changedSincePreview, describeOutsideChanges } from './outside-changes';
 import { planNameMap, planResourceLabel, planResourceName, resourceLabels } from './plan-names';
 import {
@@ -231,6 +233,8 @@ export interface RunnerGoogleFetchOptions {
   contentType?: string;
   timeoutMs: number;
   fetchImpl?: typeof fetch;
+  /** Waits between tries of a read answered 429 or 5xx (tests shorten them). */
+  readRetry?: Omit<TransientReadOptions, 'signal'>;
 }
 
 /**
@@ -243,6 +247,9 @@ export interface RunnerGoogleFetchOptions {
  * the consumer. The header would only add a requirement (`serviceusage.services.use` on the project)
  * to the calls that turn a project's APIs on. The OpenTofu provider these calls run beside sends none
  * either. tests/opentofu-adapter.test.ts pins the headers.
+ *
+ * A read (GET) is tried again after 429 or 5xx, each try with its own timeout (transient-read.ts);
+ * turning APIs on is sent once.
  */
 export function fetchGoogleApi(
   url: string,
@@ -254,23 +261,22 @@ export function fetchGoogleApi(
     Authorization: `Bearer ${accessToken}`,
     ...(options.contentType ? { 'Content-Type': options.contentType } : {}),
   };
-  return fetchImpl(url, {
+  return googleFetch(fetchImpl, url, {
     ...(options.method ? { method: options.method } : {}),
     headers,
     ...(options.body !== undefined ? { body: options.body } : {}),
-    redirect: 'error',
-    signal: AbortSignal.timeout(options.timeoutMs),
-  });
+  }, { ...options.readRetry, timeoutMs: options.timeoutMs });
 }
 
 export async function readDatabaseDiskSize(projectId: string, instanceName: string, accessToken: string): Promise<number | null> {
-  const response = await fetchGoogleApi(
-    `https://sqladmin.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/instances/${encodeURIComponent(instanceName)}`,
-    accessToken,
-    { timeoutMs: 15_000 },
-  );
+  const url = `https://sqladmin.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/instances/${encodeURIComponent(instanceName)}`;
+  const response = await fetchGoogleApi(url, accessToken, { timeoutMs: 15_000 });
   if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`Could not read the current Cloud SQL disk size (HTTP ${response.status}).`);
+  if (!response.ok) {
+    const payload = await response.json().catch(() => undefined);
+    if (isTransientAnswer(response.status, payload)) throw new Error(transientReadMessage(url, response.status));
+    throw new Error(`Could not read the current Cloud SQL disk size (HTTP ${response.status}).`);
+  }
   const instance = await response.json() as { settings?: { dataDiskSizeGb?: string | number } };
   const size = Number(instance.settings?.dataDiskSizeGb);
   if (!Number.isSafeInteger(size) || size < 10 || size > 65536) throw new Error('Cloud SQL returned an invalid disk size.');
@@ -394,6 +400,7 @@ export async function readMissingGcpApis(
   const response = await fetchGoogleApi(url, accessToken, { timeoutMs: 8_000, fetchImpl: options.fetchImpl });
   if (!response.ok) {
     const payload = await response.json().catch(() => undefined);
+    if (isTransientAnswer(response.status, payload)) throw new Error(transientReadMessage(url, response.status));
     throw new Error(`Soldeck could not check which APIs are on in ${projectId}. ${googleRefusalMessage(response.status, payload)}`);
   }
   const payload = (await response.json()) as {
@@ -497,12 +504,13 @@ export function apisTurnedOnNote(projectId: string, apis: readonly string[]): st
 type ExternalIdentity = NonNullable<OpenTofuEnvironment['externalDatabaseIdentities']>[number];
 
 export async function inspectExternalDatabase(identity: ExternalIdentity, token: string) {
-  const response = await fetchGoogleApi(
-    `https://sqladmin.googleapis.com/sql/v1beta4/projects/${encodeURIComponent(identity.projectId)}/instances/${encodeURIComponent(identity.instanceName)}`,
-    token,
-    { timeoutMs: 15_000 },
-  );
-  if (!response.ok) throw new Error(`Cannot inspect external database ${identity.instanceName} (HTTP ${response.status}).`);
+  const url = `https://sqladmin.googleapis.com/sql/v1beta4/projects/${encodeURIComponent(identity.projectId)}/instances/${encodeURIComponent(identity.instanceName)}`;
+  const response = await fetchGoogleApi(url, token, { timeoutMs: 15_000 });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => undefined);
+    if (isTransientAnswer(response.status, payload)) throw new Error(transientReadMessage(url, response.status));
+    throw new Error(`Cannot inspect external database ${identity.instanceName} (HTTP ${response.status}).`);
+  }
   return response.json() as Promise<{
     connectionName: string; region: string; databaseVersion: string;
     ipAddresses?: { type: string; ipAddress: string }[];
@@ -1023,11 +1031,13 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
       if (!(error instanceof RecordsBucketMissingError)) throw error;
       return { ...recordsBucketSetupPlan(error, apisToTurnOn), outsideChanges: undefined };
     }
+    // Live disk sizes: the plan keeps disks that grew on their own, and the cost lines compare at these sizes.
+    const liveDiskSizes = new Map<string, number>();
     // With the Cloud SQL Admin API off there is no instance to read; it is turned on when the change is applied.
     if (this.readDiskSize && !apisToTurnOn.includes('sqladmin.googleapis.com') &&
         resources.some(resource => resource.resourceType === 'database')) {
       const token = await this.accessToken(environment.projectId);
-      const sizes = new Map<string, number>();
+      const sizes = liveDiskSizes;
       for (const resource of resources) {
         if (resource.resourceType !== 'database') continue;
         const size = await this.readDiskSize(environment.projectId, String(resource.spec.name), token);
@@ -1118,6 +1128,9 @@ ${describeServiceRollout(rollout)}`).join('');
       if (retainedUsers.length) {
         diff.planOutput += retainedUsers.map(user => `\nRetain Cloud SQL IAM user ${user.name} on ${user.instanceName}.`).join('');
       }
+      // What the change does to the fixed monthly charges, and every database whose storage grows without a limit.
+      diff.planOutput += describePlanCosts(environment.appliedDatabaseWorkloads ?? [], resources, environment.region, liveDiskSizes)
+        .map(line => `\n${line}`).join('');
       if (setupNotes.length) diff.planOutput += setupNotes.map(note => `\n${note}`).join('');
       const planRef = randomUUID();
       const variables = await readFile(join(cwd, varsFile));

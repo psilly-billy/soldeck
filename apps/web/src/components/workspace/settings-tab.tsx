@@ -3,7 +3,7 @@
 import { useEffect, useId, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Cloud, LoaderCircle, Pencil, RefreshCw, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import { Boxes, Cloud, LoaderCircle, Pencil, RefreshCw, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { cn } from 'cn';
 import type { ProtectionTier } from '@soldeck/core';
 import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
@@ -30,6 +30,7 @@ import { StateLocationPanel } from './state-location-panel';
 import { useWorkspace } from './workspace-context';
 import { ForeignInstallNotice, foreignInstallCount } from './system-resources';
 import { ProjectNameEditor } from './project-name-editor';
+import { ImageCleanupPanel } from './image-cleanup-panel';
 
 
 function Detail({ label, children }: { label: string; children: ReactNode }) {
@@ -491,6 +492,17 @@ export function SettingsTab({
                 )}
               </div>
             </Panel>
+          </section>
+        )}
+
+        {activeSection === 'images' && (
+          <section id="images" className="grid gap-5 scroll-mt-6" aria-label={SETTINGS_SECTION_LABELS.images}>
+            <SectionHeader
+              title={SETTINGS_SECTION_LABELS.images}
+              icon={<Boxes size={15} className="text-muted-foreground" aria-hidden="true" />}
+              description="How many deployment images Soldeck keeps in this project's Artifact Registry repository, and when it deletes unused ones."
+            />
+            <ImageCleanupPanel environmentId={environment.id} disconnected={disconnected} />
           </section>
         )}
 

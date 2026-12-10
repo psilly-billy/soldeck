@@ -13,6 +13,8 @@ import { migrateProjectDeletion } from './migrations/055-project-deletion';
 import { migrateGitHubConnections } from './migrations/056-github-connections';
 import { migrateReviewChanges } from './migrations/057-review-changes';
 import { migrateDiscardWaitingChanges } from './migrations/058-discard-waiting-changes';
+import { migrateImageCleanup } from './migrations/059-image-cleanup';
+import { ensureImageCleanupQueue } from './image-cleanup';
 import { ensureInstallIdentity } from './install-identity';
 import { migrateSavedPlanTeardown } from './migrations/043-saved-plan-teardown';
 import { migrateHardeningPr3 } from './migrations/042-hardening-pr3';
@@ -240,6 +242,7 @@ export async function migrate(pool: Pool) {
   await migrateGitHubConnections(pool);
   await migrateReviewChanges(pool);
   await migrateDiscardWaitingChanges(pool);
+  await migrateImageCleanup(pool);
   // Every start (web and worker): create the install id once, and take a new one when this
   // database turns out to be a copy or restore of another install's (see ensureInstallIdentity).
   await ensureInstallIdentity(pool);
@@ -257,6 +260,7 @@ export async function startQueue(connectionString: string, maxConnections?: numb
     await ensureDeploymentQueue(boss);
     await ensureOperationsQueue(boss);
     await ensureOwnershipQueue(boss);
+    await ensureImageCleanupQueue(boss);
     return boss;
   } catch (error) {
     await boss.stop();
@@ -604,4 +608,5 @@ export { migrateProjectDeletion } from './migrations/055-project-deletion';
 export { migrateGitHubConnections } from './migrations/056-github-connections';
 export { migrateReviewChanges } from './migrations/057-review-changes';
 export { migrateDiscardWaitingChanges } from './migrations/058-discard-waiting-changes';
+export { migrateImageCleanup } from './migrations/059-image-cleanup';
 export * from './soldeck-session';

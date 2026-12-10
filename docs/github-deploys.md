@@ -53,7 +53,7 @@ The first GitHub deploy in a project sets up what the build needs. Each item is 
 | What | Details |
 |---|---|
 | APIs turned on | Artifact Registry, Cloud Build, Cloud Resource Manager, IAM, Cloud Run, Cloud Storage |
-| A Docker repository in Artifact Registry | Named `soldeck`, in the project's region, created if it is missing |
+| A Docker repository in Artifact Registry | Named `soldeck`, in the project's region, created if it is missing, with the image cleanup rules of the environments there (see [Services](services.md#image-cleanup)) |
 | A role for Cloud Build | `roles/artifactregistry.writer` on that repository for the project's default Cloud Build service account, if it cannot push yet |
 | A source bucket | `<project-id>-github-app-source`, private, with public access prevention. Objects are deleted after 3 days. |
 | A build in Cloud Build | Runs `docker build`, or `pack build` with Google's Buildpacks builder |

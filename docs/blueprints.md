@@ -7,7 +7,7 @@ A blueprint is a ready-made set of resources that Soldeck creates together in on
 - A blueprint creates a ready-made set of managed resources (resources created by Soldeck) in one change.
 - Blueprints create infrastructure only: services and jobs run a placeholder image, secrets start empty, and no application software is installed.
 - Everything a blueprint creates becomes an ordinary managed resource that you can edit, deploy to, or delete on its own.
-- Any blueprint with a database incurs Cloud SQL charges as soon as the instance exists, before you deploy your own code.
+- Any blueprint with a database is charged for Cloud SQL as soon as the instance exists, before you deploy your own code. The launch form shows about how much a month.
 
 ## What a blueprint is, and is not
 
@@ -110,12 +110,9 @@ Google's client libraries do the same, for example `google.oauth2.id_token.fetch
 
 ## Cost
 
-A blueprint shows a note, not a price:
+Once you choose a project and a name prefix, the launch form shows the approximate monthly cost of what the blueprint creates, in that project's region: each resource, and the total. The services start at zero instances and are charged by use, as are buckets. A database is charged all month from the moment it exists, before you deploy anything; it is the main fixed cost, with the storage growth limit and what the disk costs at that size. The preview of the change names it again. The figures are approximate; see [Billing and cost](billing-and-cost.md#approximate-cost-before-you-create-something).
 
-- With a database: "Cloud SQL incurs charges while the instance runs. Compute, storage and network charges depend on usage."
-- Without one: "Compute, storage and network charges depend on usage."
-
-The note about Cloud SQL applies from the moment the database exists, before you deploy anything. To see what a project holds afterwards, use **Run cost scan** in [Billing and cost](billing-and-cost.md).
+The blueprint list shows a short note instead: with a database, the lowest monthly price of the smallest database in any region Soldeck has prices for; without one, that everything is charged by use. To see what a project holds afterwards, use **Run cost scan** in [Billing and cost](billing-and-cost.md).
 
 ## Permissions
 

@@ -19,6 +19,7 @@
  */
 import type { CloudSqlInstanceDeletion, DatabaseDeletionBackup } from '../../../packages/core/src/database-deletion';
 import { sleepWithSignal } from './structural-transient-retry';
+import { googleFetch, isGoogleRead, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
 import type { TofuPlanView } from './structural-apply-recovery';
 
 const SQL_INSTANCE = 'google_sql_database_instance';
@@ -111,21 +112,26 @@ export interface CloudSqlHttp {
   json<T>(url: string, init?: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown; signal?: AbortSignal }): Promise<T>;
 }
 
-export function fetchCloudSqlHttp(token: string, fetcher: typeof fetch = (...args) => fetch(...args)): CloudSqlHttp {
+export function fetchCloudSqlHttp(token: string, fetcher: typeof fetch = (...args) => fetch(...args),
+  readRetry: Omit<TransientReadOptions, 'signal'> = {}): CloudSqlHttp {
   return {
     async json<T>(url: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}) {
-      const response = await fetcher(url, {
-        method: init.method ?? 'GET',
+      const method = init.method ?? 'GET';
+      // The token goes to the address asked for only (a redirect is an error, never followed). A GET
+      // is tried again after 429 or 5xx (transient-read.ts); a change is sent once.
+      const response = await googleFetch(fetcher, url, {
+        method,
         headers: { authorization: `Bearer ${token}`, ...(init.body === undefined ? {} : { 'content-type': 'application/json' }) },
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
         ...(init.signal ? { signal: init.signal } : {}),
-        // The token goes to the address asked for only: a redirect is an error, never followed.
-        redirect: 'error',
-      });
+      }, { ...readRetry, timeoutMs: isGoogleRead(method, url) ? 30_000 : 0 });
       const text = await response.text();
       let parsed: unknown = undefined;
       try { parsed = text ? JSON.parse(text) : undefined; } catch { /* not JSON */ }
       if (!response.ok) {
+        if (isGoogleRead(method, url) && isTransientAnswer(response.status, parsed)) {
+          throw new CloudSqlHttpError(response.status, transientReadMessage(url, response.status));
+        }
         const message = (parsed as { error?: { message?: unknown } } | undefined)?.error?.message;
         throw new CloudSqlHttpError(response.status, typeof message === 'string' && message ? message : `HTTP ${response.status}`);
       }

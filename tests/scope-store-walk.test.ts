@@ -112,7 +112,7 @@ const NOT_AN_ID: Record<string, string> = {
   secretValueInput: A_NAME, targetInstanceNameInput: A_NAME, enabled: A_NAME, google: A_NAME, operationType: A_NAME,
   displayName: A_NAME, windowInput: A_NAME, imageInput: A_NAME, pointInTimeInput: A_NAME, portOverride: A_NAME, status: A_NAME,
   kind: A_NAME, outcome: A_NAME, action: A_NAME, mutationType: A_NAME, resourceType: A_NAME, computeDriver: A_NAME, command: A_NAME,
-  promote: A_NAME, recoveryAction: A_NAME, approvedBy: A_NAME, _argsInput: A_NAME,
+  promote: A_NAME, recoveryAction: A_NAME, approvedBy: A_NAME, _argsInput: A_NAME, storageGrowthLimitInput: A_NAME,
   origin: AN_ORIGIN, ownership: AN_ORIGIN, ownershipInput: AN_ORIGIN, sourceOwnershipInput: AN_ORIGIN, _ownershipInput: AN_ORIGIN,
   confirmOverrides: 'The codes of the warnings the user accepted.',
   confirmationText: CONFIRMATION, confirmation: CONFIRMATION, confirmationName: CONFIRMATION, expectedPlanDigest: CONFIRMATION,
@@ -212,6 +212,8 @@ const inputs = (): Record<string, Record<string, unknown>> => ({
   'day2Operations.requestDatabaseOperation': { operationType: 'db_backup', parameterInput: {} },
   'day2Operations.requestDatabaseRestore': { backup: visible.rows.database_backups },
   'day2Operations.requestDatabaseClone': { targetInstanceNameInput: 'walked-clone' },
+  // A complete choice, so that a reachable Environment gets as far as saving it.
+  'imageCleanupStore.save': { input: { keepCount: 12, keepDays: 45, dryRun: false } },
   'day2Operations.resolveUnknownTrafficOperation': { resolution: { mode: 'recheck' } },
   // The Service the walk's traffic Operation belongs to.
   'day2Operations.cancelPendingTrafficOperation': { resourceId: visible.rows['managed_resources: failed service'] },

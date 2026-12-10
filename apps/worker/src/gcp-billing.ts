@@ -7,6 +7,7 @@ import {
 } from '../../../packages/core/src/billing';
 import { GCP_SERVICE_NAME_PATTERN } from '../../../packages/core/src/apis';
 import { GcpCredentialsError, GcpUserTokenProvider } from './gcp-ops-adapter';
+import { googleFetch, isGoogleRead, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
 
 export type { BillingPort } from '../../../packages/core/src/billing';
 
@@ -233,25 +234,40 @@ export class GcpBillingAdapter implements BillingPort {
   constructor(
     private readonly tokens: Pick<GcpUserTokenProvider, 'getAccessToken'> = new GcpUserTokenProvider(),
     private readonly fetcher: typeof fetch = fetch,
+    /** Waits between tries of a read answered 429 or 5xx (tests shorten them). */
+    private readonly readRetry: Omit<TransientReadOptions, 'signal'> = {},
   ) {}
 
+  /**
+   * One billing call within `signal` (the deadline of the whole read). Reads, and BigQuery queries
+   * (Google deduplicates them by their `requestId`), are tried again after 429 or 5xx while the
+   * deadline allows (transient-read.ts); cancelling a query is sent once.
+   */
   private async request<T>(projectId: string, api: string, path: string, signal: AbortSignal, init: RequestInit = {}, consumerProjectId = projectId): Promise<T> {
+    const url = `https://${api}${path}`;
+    const idempotent = api === bigQueryApi && /\/queries$/.test(path) && init.method === 'POST';
+    const read = idempotent || isGoogleRead(init.method, url);
     try {
       const token = await this.tokens.getAccessToken(projectId, signal);
-      const response = await this.fetcher(`https://${api}${path}`, {
+      const response = await googleFetch(this.fetcher, url, {
         ...init, signal, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      });
+      }, { ...this.readRetry, idempotent });
       if (!response.ok) {
         const body = await response.json().catch(() => null);
+        if (read && isTransientAnswer(response.status, body)) {
+          // Still failing after its retries: name what could not be read and what to do.
+          throw new BillingError(response.status === 408 || response.status === 504 ? 'provider_timeout' : 'provider_unavailable',
+            transientReadMessage(url, response.status), response.status === 408 || response.status === 504 ? 504 : 503);
+        }
         const rawError: GoogleError = body?.error && typeof body.error === 'object' ? body.error : {};
         const rawConsumer = extractErrorConsumer(rawError);
         const numberMatch = rawConsumer ? CONSUMER_PROJECT_NUMBER_PATTERN.exec(rawConsumer) : null;
         if (numberMatch) {
           let resolvedId: string | undefined;
           try {
-            const lookup = await this.fetcher(
+            const lookup = await googleFetch(this.fetcher,
               `https://${projectsApi}/v3/projects/${encodeURIComponent(numberMatch[1])}`,
-              { signal, headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, redirect: 'error' },
+              { signal, headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } }, this.readRetry,
             );
             if (lookup.ok) {
               const proj = (await lookup.json().catch(() => null)) as { projectId?: unknown } | null;

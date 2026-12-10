@@ -254,7 +254,7 @@ export function createOperationHandler(
         return jsonNoStore(op, { status: 202 });
       }
       case 'db_clone': {
-        validateFields(body, ['operationType', 'resourceId', 'ownership', 'sourceOwnership', 'sourceDatabaseId', 'targetEnvironmentId', 'targetInstanceName', 'pointInTime']);
+        validateFields(body, ['operationType', 'resourceId', 'ownership', 'sourceOwnership', 'sourceDatabaseId', 'targetEnvironmentId', 'targetInstanceName', 'pointInTime', 'storageGrowthLimitGb']);
         const sourceDatabaseId = requireStringField(body, 'sourceDatabaseId', 'sourceDatabaseId');
         const targetEnvironmentId = requireStringField(body, 'targetEnvironmentId', 'targetEnvironmentId');
         const targetInstanceName = requireStringField(body, 'targetInstanceName', 'Cloud SQL instance name');
@@ -264,6 +264,7 @@ export function createOperationHandler(
           targetEnvironmentId,
           targetInstanceName,
           body.pointInTime,
+          body.storageGrowthLimitGb,
         );
         return jsonNoStore(op, { status: 202 });
       }

@@ -65,7 +65,7 @@ Select a resource to open its details: **Incoming connections**, **Outgoing depe
 
 Soldeck reports each source separately, so one failed read does not hide the rest.
 
-- A source Soldeck could not read fully is counted in "sources not fully read". This can happen when your account lacks a permission or a Google endpoint does not answer. A source closed by an organisation policy is not counted as a gap.
+- A source Soldeck could not read fully is counted in "sources not fully read". This can happen when your account lacks a permission or a Google endpoint does not answer. A region Google has not opened to the project is not a gap. A region that a location policy closes is a gap, named "Not read: closed to this project by a location policy", because it can still hold resources created before the policy. See [Project architecture](gcp-project-architecture.md).
 - A resource from a source that could not be refreshed keeps its last known state, marked "Last known configuration. This source could not refresh."
 - An API that is not enabled in the project is not a gap. There is nothing to read there.
 

@@ -104,7 +104,8 @@ describe('what the reader says when Google refuses', () => {
     ['an organization policy', 400,
       { error: { code: 400, status: 'FAILED_PRECONDITION', message: 'Constraint constraints/gcp.resourceLocations violated for projects/example-project.' } },
       'An organization policy (constraints/gcp.resourceLocations) does not allow this. Google said: Constraint constraints/gcp.resourceLocations violated for projects/example-project.'],
-    ['an answer that is not JSON', 503, 'Service Unavailable', 'Google Cloud answered HTTP 503.'],
+    // (A 503 is tried again first: tests/google-read-retry.test.ts.)
+    ['an answer that is not JSON', 400, 'Bad Request', 'Google Cloud answered HTTP 400.'],
   ];
 
   it.each(cases)('%s', async (_name, status, body, said) => {

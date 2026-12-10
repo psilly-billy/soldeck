@@ -5,6 +5,7 @@
  */
 import {
   ADMIN_RECOVERY_CODES,
+  failedMutationMessage,
   type AdminMutationRecord,
   type AdminMutationResult,
   type DatabaseDetails,
@@ -472,6 +473,10 @@ export interface AdminMutationDisplay {
   rolloutNote: string | null;
   cleanupWarning: string | null;
   recoveryNote: string | null;
+  /** A failed change: why, and what to do (a read that stayed busy names the read and says to wait a minute). */
+  failureNote: string | null;
+  /** Failed because a read of Google Cloud stayed busy (recovery code GOOGLE_READ_BUSY): worth showing until it is tried again. */
+  failedOnBusyRead: boolean;
 }
 
 export function describeAdminMutation(mutation: AdminMutationRecord): AdminMutationDisplay {
@@ -522,6 +527,10 @@ export function describeAdminMutation(mutation: AdminMutationRecord): AdminMutat
       ? 'Temporary staging secret cleanup is pending retry.'
       : null;
   const recoveryNote = needsRecovery ? recoveryInstructionsForCode(mutation.recoveryCode) : null;
+  const failedOnBusyRead = mutation.status === 'failed' && mutation.recoveryCode === ADMIN_RECOVERY_CODES.GOOGLE_READ_BUSY;
+  const failureNote = mutation.status !== 'failed' ? null
+    : failedOnBusyRead ? `${failedMutationMessage(mutation)} Cloud SQL was not changed.`
+      : failedMutationMessage(mutation);
 
   return {
     id: mutation.id,
@@ -541,6 +550,8 @@ export function describeAdminMutation(mutation: AdminMutationRecord): AdminMutat
     rolloutNote,
     cleanupWarning,
     recoveryNote,
+    failureNote,
+    failedOnBusyRead,
   };
 }
 
@@ -574,6 +585,15 @@ export function classifyAdminMutationResult(result: AdminMutationResult): AdminM
       tone: 'warning',
       title: `${display.title} requires recovery`,
       description: display.recoveryNote ?? 'Check this change before it can continue.',
+    };
+  }
+  if (result.mutation.status === 'failed') {
+    return {
+      pending: false,
+      recoveryRequired: false,
+      tone: 'warning',
+      title: `${display.title} failed`,
+      description: display.failureNote ?? failedMutationMessage(result.mutation),
     };
   }
   return {
@@ -679,6 +699,8 @@ export interface CloneRequestInput {
   pointInTime?: string;
   recoveryWindow?: DatabaseRecoveryWindow | null;
   pitrEnabled?: boolean;
+  /** As typed: empty for the default (twice the clone's size, at least 100 GB), 0 for no limit. */
+  storageGrowthLimitGb?: string;
 }
 
 export interface CloneRequestPayload {
@@ -687,6 +709,7 @@ export interface CloneRequestPayload {
   targetEnvironmentId: string;
   targetInstanceName: string;
   pointInTime?: string;
+  storageGrowthLimitGb?: number;
 }
 
 /**
@@ -700,11 +723,17 @@ export function buildCloneRequestPayload(input: CloneRequestInput): CloneRequest
   if (!targetInstanceName) {
     throw new Error('Enter a new Cloud SQL instance name for the clone.');
   }
+  const limitText = (input.storageGrowthLimitGb ?? '').trim();
+  const limit = limitText === '' ? undefined : Number(limitText);
+  if (limit !== undefined && (!/^\d+$/.test(limitText) || limit > 65536)) {
+    throw new Error('Enter the storage growth limit as a whole number of GB up to 65536, 0 for no limit, or leave it empty for the default.');
+  }
   const base: CloneRequestPayload = {
     sourceOwnership: input.sourceOwnership,
     sourceDatabaseId: input.sourceDatabaseId,
     targetEnvironmentId: input.targetEnvironmentId,
     targetInstanceName,
+    ...(limit === undefined ? {} : { storageGrowthLimitGb: limit }),
   };
   if (input.mode === 'current') {
     return base;

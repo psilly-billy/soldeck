@@ -4,6 +4,7 @@ import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
 import { ArchitectureGraph, type GcpRecord } from '../apps/worker/src/gcp-architecture-graph';
 import { discoverGcpProjectArchitecture, isPolicyClosedRegionError } from '../apps/worker/src/gcp-project-architecture';
 import { retainIncompleteArchitecture } from '../packages/db/src/project-architecture';
+import { EU_ONLY_POLICY, NO_LOCATION_POLICY } from './location-policy-answers';
 
 const projectId = 'architecture-project';
 const hostProject = 'shared-vpc-host';
@@ -155,7 +156,8 @@ test('pages through whole-project inventory, preserves host-project identities a
   expect(maxActive).toBeLessThanOrEqual(8);
   expect(requested.filter(url => url.pathname.endsWith('/global/networks')).map(url => url.searchParams.get('pageToken')))
     .toEqual([null, 'next page']);
-  expect(requested.some(url => url.pathname.endsWith('/locations/-/services'))).toBe(false);
+  // The list over all regions is read once, only for the regions it names as unreachable (shared by services and jobs).
+  expect(requested.filter(url => url.pathname.endsWith('/locations/-/services'))).toHaveLength(1);
   expect(architecture.nodes).toEqual(expect.arrayContaining([
     expect.objectContaining({ id: vmId, networkId, kind: 'vm' }),
     expect.objectContaining({ id: networkId, kind: 'external-reference' }),
@@ -261,11 +263,13 @@ test('conservatively classifies organisation-policy location restrictions withou
   expect(isPolicyClosedRegionError(new GcpApiError('Internal server error', 500, url))).toBe(false);
 });
 
+
 test('records policy-closed regions as non-failure coverage without marking the sync partial', async () => {
   const architecture = await discoverGcpProjectArchitecture({
     async getAccessToken() { return 'unused'; },
     async requestJson<T>(_project: string, rawUrl: string): Promise<T> {
       const url = new URL(rawUrl);
+      if (rawUrl.endsWith(':getEffectiveOrgPolicy')) return NO_LOCATION_POLICY as T;
       if (url.hostname === 'run.googleapis.com' && url.pathname.endsWith('/locations')) {
         return { locations: [{ locationId: 'us-central1' }, { locationId: 'me-central2' }] } as T;
       }
@@ -283,6 +287,7 @@ test('records policy-closed regions as non-failure coverage without marking the 
   }, projectId);
 
   const runServices = architecture.coverage.find(item => item.source === 'run.services');
+  // No location policy applies: the region is one Google has not opened, never called an organisation policy.
   expect(runServices).toEqual({
     source: 'run.services',
     status: 'complete',
@@ -290,17 +295,18 @@ test('records policy-closed regions as non-failure coverage without marking the 
     issues: [{
       scope: 'me-central2',
       status: 'policy_restricted',
-      reason: 'location_policy_restricted',
-      message: 'Not available under organisation policy.',
+      reason: 'region_not_opened',
+      message: 'Google has not opened this region to this project.',
     }],
   });
   const vpcConnectors = architecture.coverage.find(item => item.source === 'vpcaccess.connectors');
   expect(vpcConnectors).toMatchObject({
     source: 'vpcaccess.connectors',
     status: 'policy_restricted',
-    reason: 'location_policy_restricted',
+    reason: 'region_not_opened',
     count: 0,
   });
+  expect(JSON.stringify(architecture)).not.toMatch(/organisation policy/);
   expect(architecture.coverage.every(isCompleteArchitectureCoverage)).toBe(true);
   expect(JSON.stringify(architecture)).not.toContain('raw org policy message');
 
@@ -309,6 +315,7 @@ test('records policy-closed regions as non-failure coverage without marking the 
     async getAccessToken() { return 'unused'; },
     async requestJson<T>(_project: string, rawUrl: string): Promise<T> {
       const url = new URL(rawUrl);
+      if (rawUrl.endsWith(':getEffectiveOrgPolicy')) return NO_LOCATION_POLICY as T;
       if (url.hostname === 'run.googleapis.com' && url.pathname.endsWith('/locations')) {
         return { locations: [{ locationId: 'us-central1' }, { locationId: 'me-central2' }, { locationId: 'europe-west1' }] } as T;
       }
@@ -324,7 +331,7 @@ test('records policy-closed regions as non-failure coverage without marking the 
   expect(mixed.coverage.find(item => item.source === 'run.services')).toMatchObject({
     status: 'partial',
     issues: expect.arrayContaining([
-      expect.objectContaining({ scope: 'me-central2', status: 'policy_restricted', reason: 'location_policy_restricted' }),
+      expect.objectContaining({ scope: 'me-central2', status: 'policy_restricted', reason: 'region_not_opened' }),
       expect.objectContaining({ scope: 'europe-west1', status: 'denied', reason: 'access_denied' }),
     ]),
   });
@@ -335,4 +342,99 @@ test('records policy-closed regions as non-failure coverage without marking the 
     nodes: [{ id: '//vpcaccess.googleapis.com/projects/architecture-project/locations/me-central2/connectors/old', kind: 'vpc-connector', name: 'old', source: 'vpcaccess.connectors' }],
   });
   expect(merged.nodes.some(node => node.name === 'old')).toBe(false);
+});
+
+/** A map client: the locations list names us-central1 only; the services list over all regions names `unreachable` as unreachable. */
+function mapClient(policy: () => unknown, unreachable: (() => unknown) | null, asked: string[] = []) {
+  return {
+    async getAccessToken() { return 'unused'; },
+    async requestJson<T>(_project: string, rawUrl: string): Promise<T> {
+      asked.push(rawUrl);
+      const url = new URL(rawUrl);
+      if (rawUrl.endsWith(':getEffectiveOrgPolicy')) return policy() as T;
+      if (url.hostname === 'run.googleapis.com' && url.pathname.endsWith('/locations/-/services')) {
+        if (!unreachable) throw new GcpApiError('The service is currently unavailable.', 503, rawUrl);
+        return unreachable() as T;
+      }
+      if (url.pathname.endsWith('/locations')) return { locations: [{ locationId: 'us-central1' }] } as T;
+      if (/\/locations\/(me-west1|us-east7)\//.test(url.pathname)) {
+        throw new GcpApiError("Permission denied on 'locations/me-west1' (or it may not exist).", 403, rawUrl, 'LOCATION_POLICY_VIOLATED');
+      }
+      if (url.pathname.endsWith('/locations/us-central1/services')) {
+        return { services: [{ name: `projects/${projectId}/locations/us-central1/services/api` }] } as T;
+      }
+      return {} as T;
+    },
+  };
+}
+
+test('the map reads Cloud Run in every region the services list names as unreachable, by the closed-region rule', async () => {
+  const listed = () => ({ services: [{ name: `projects/${projectId}/locations/us-central1/services/api` }], unreachable: ['me-west1', 'us-east7'] });
+  const asked: string[] = [];
+  const open = await discoverGcpProjectArchitecture(mapClient(() => NO_LOCATION_POLICY, listed, asked), projectId);
+  for (const source of ['run.services', 'run.jobs']) {
+    expect(open.coverage.find(item => item.source === source)?.issues).toEqual([
+      { scope: 'me-west1', status: 'policy_restricted', reason: 'region_not_opened', message: 'Google has not opened this region to this project.' },
+      { scope: 'us-east7', status: 'policy_restricted', reason: 'region_not_opened', message: 'Google has not opened this region to this project.' },
+    ]);
+  }
+  expect(asked.filter(url => url.includes('/locations/-/services'))).toHaveLength(1);
+  expect(asked.some(url => url.endsWith('/locations/us-east7/jobs'))).toBe(true);
+
+  const limited = await discoverGcpProjectArchitecture(mapClient(() => EU_ONLY_POLICY, listed), projectId);
+  for (const source of ['run.services', 'run.jobs']) {
+    expect(limited.coverage.find(item => item.source === source)).toMatchObject({ status: 'partial', issues: [
+      { scope: 'me-west1', status: 'denied', reason: 'location_policy_restricted', message: 'Not read: closed to this project by a location policy.' },
+      { scope: 'us-east7', status: 'denied', reason: 'location_policy_restricted', message: 'Not read: closed to this project by a location policy.' },
+    ] });
+  }
+
+  // Without the services list, Soldeck cannot know those regions: the Cloud Run sources are not fully read.
+  const unknown = await discoverGcpProjectArchitecture(mapClient(() => NO_LOCATION_POLICY, null), projectId);
+  expect(unknown.coverage.find(item => item.source === 'run.services')).toMatchObject({ status: 'partial', count: 1, issues: [
+    expect.objectContaining({ status: 'failed', reason: 'request_failed',
+      message: 'Soldeck could not read which regions Cloud Run names as unreachable, so resources there may be missing.' }),
+  ] });
+});
+
+test.each([
+  ['a location policy applies', () => EU_ONLY_POLICY],
+  ['the location policy cannot be read', () => { throw new GcpApiError('The caller does not have permission', 403, 'policy'); }],
+])('when %s, a closed region is a named gap on the map, and the policy is read once', async (_label, policy) => {
+  const asked: string[] = [];
+  const architecture = await discoverGcpProjectArchitecture({
+    async getAccessToken() { return 'unused'; },
+    async requestJson<T>(_project: string, rawUrl: string, init?: RequestInit): Promise<T> {
+      asked.push(`${init?.method ?? 'GET'} ${rawUrl}`);
+      const url = new URL(rawUrl);
+      if (rawUrl.endsWith(':getEffectiveOrgPolicy')) return policy() as T;
+      if (url.pathname.endsWith('/locations')) {
+        return { locations: [{ locationId: 'us-central1' }, { locationId: 'me-central2' }, { locationId: 'me-west1' }] } as T;
+      }
+      if (/\/locations\/me-(central2|west1)\//.test(url.pathname)) {
+        throw new GcpApiError("Permission denied on 'locations/me-central2' (or it may not exist).", 403, rawUrl, 'LOCATION_POLICY_VIOLATED');
+      }
+      if (url.pathname.endsWith('/locations/us-central1/services')) {
+        return { services: [{ name: `projects/${projectId}/locations/us-central1/services/api` }] } as T;
+      }
+      return {} as T;
+    },
+  }, projectId);
+
+  const runServices = architecture.coverage.find(item => item.source === 'run.services');
+  expect(runServices).toMatchObject({ status: 'partial', count: 1, issues: [
+    { scope: 'me-central2', status: 'denied', reason: 'location_policy_restricted', message: 'Not read: closed to this project by a location policy.' },
+    { scope: 'me-west1', status: 'denied', reason: 'location_policy_restricted', message: 'Not read: closed to this project by a location policy.' },
+  ] });
+  expect(architecture.coverage.filter(item => item.status === 'policy_restricted')).toEqual([]);
+  expect(architecture.coverage.every(isCompleteArchitectureCoverage)).toBe(false);
+  // Many sources and regions, one read of the policy.
+  expect(asked.filter(entry => entry.endsWith(':getEffectiveOrgPolicy'))).toEqual(
+    [`POST https://cloudresourcemanager.googleapis.com/v1/projects/${projectId}:getEffectiveOrgPolicy`]);
+  // A map kept from an earlier sync keeps what it showed in a region not read now.
+  const merged = retainIncompleteArchitecture(architecture, {
+    ...architecture,
+    nodes: [{ id: `//run.googleapis.com/projects/${projectId}/locations/me-central2/services/old`, kind: 'cloud-run-service', name: 'old', source: 'run.services' }],
+  });
+  expect(merged.nodes.some(node => node.name === 'old')).toBe(true);
 });

@@ -97,6 +97,8 @@ it('keeps the standard-environment review unchanged: 100% of traffic and no prot
   await chooseRepository();
   expect(screen.queryByTestId('protected-no-traffic')).toBeNull();
   expect(screen.getByTestId('deploy-summary').textContent).toMatch(/sends 100% of traffic to the new revision/);
+  // The review says where the images and revisions this deploy adds are cleaned up.
+  expect(screen.getByText(/How many of its images and revisions are kept is set in this environment's Settings, under Image cleanup\./)).toBeTruthy();
 });
 
 it('offers first-time setup when the organization has no GitHub accounts', async () => {

@@ -3,6 +3,7 @@ import {
 } from '../../../packages/core/src/buckets';
 import { explainGoogleRefusal } from './gcp-denied';
 import { GcpCredentialsError, GcpUserTokenProvider } from './gcp-ops-adapter';
+import { googleFetch, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
 
 const STORAGE_API = 'https://storage.googleapis.com/storage/v1/b';
 
@@ -30,26 +31,34 @@ export class GcpBucketsAdapter implements BucketsPort {
   constructor(
     private readonly tokens: Pick<GcpUserTokenProvider, 'getAccessToken'> = new GcpUserTokenProvider(),
     private readonly fetcher: typeof fetch = fetch,
+    /** Waits between tries of a read answered 429 or 5xx (tests shorten them). */
+    private readonly readRetry: Omit<TransientReadOptions, 'signal'> = {},
   ) {}
 
+  /** Each try has its own 10 s timeout; a GET is tried again after 429 or 5xx (transient-read.ts), a DELETE is sent once. */
   private async request(projectId: string, url: string, method: 'GET' | 'DELETE', signal?: AbortSignal): Promise<Response> {
-    const timeout = AbortSignal.timeout(10_000);
-    const bounded = signal ? AbortSignal.any([signal, timeout]) : timeout;
     let response: Response;
     try {
-      const token = await this.tokens.getAccessToken(projectId, bounded);
-      response = await this.fetcher(url, {
-        method, signal: bounded, headers: { Authorization: `Bearer ${token}` },
-      });
+      const token = await this.tokens.getAccessToken(projectId, signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000));
+      response = await googleFetch(this.fetcher, url, {
+        method, ...(signal ? { signal } : {}), headers: { Authorization: `Bearer ${token}` },
+      }, { ...this.readRetry, timeoutMs: 10_000 });
     } catch (error) {
       if (error instanceof GcpCredentialsError && (error.status === 401 || error.status === 403)) {
         throw new BucketError('provider_permission_denied', error.message, 403);
       }
-      if (bounded.aborted) throw new BucketError('provider_timeout', 'Cloud Storage request timed out.', 504);
+      if (signal?.aborted || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))) {
+        throw new BucketError('provider_timeout', 'Cloud Storage request timed out.', 504);
+      }
       throw new BucketError('provider_unavailable', 'Cloud Storage could not be reached.', 503);
     }
     if (response.ok) return response;
     const body = await response.json().catch(() => null);
+    if (method === 'GET' && isTransientAnswer(response.status, body)) {
+      // A read that still failed after its retries: name what could not be read and what to do.
+      throw new BucketError(response.status === 408 || response.status === 504 ? 'provider_timeout' : 'provider_unavailable',
+        transientReadMessage(url, response.status), response.status === 408 || response.status === 504 ? 504 : 503);
+    }
     const reason = body?.error?.errors?.[0]?.reason;
     if (reason === 'objectUnderActiveHold') throw new BucketError('object_hold', 'An object has an active hold.');
     if (reason === 'retentionPolicyNotMet' || reason === 'objectUnderRetention') {

@@ -20,7 +20,7 @@ describe('Cloud SQL structural settings', () => {
   it('applies defaults to database specs created by existing callers', () => {
     expect(parseDatabaseSpec(database)).toMatchObject({
       availabilityType: 'ZONAL', backupEnabled: true, backupStartTime: '03:00', backupRetentionCount: 7,
-      pointInTimeRecovery: false, diskAutoresize: true, diskAutoresizeLimitGb: 0,
+      pointInTimeRecovery: false, diskAutoresize: true, diskAutoresizeLimitGb: 100,
       privateNetworking: true, iamAuthEnabled: false, boundWorkloads: [],
     });
     expect(parseDatabaseSpec({ ...database, backupRetention: 37 }).backupRetentionCount).toBe(37);

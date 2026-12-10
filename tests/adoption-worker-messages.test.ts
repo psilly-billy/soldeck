@@ -190,7 +190,10 @@ describe('a failed "This is mine" shows what Google said', () => {
       [errorInfo('USER_PROJECT_DENIED', { consumer: 'projects/example-other-project' })]) },
     'Your Google account can\'t use example-other-project for API quota (it doesn\'t have serviceusage.services.use there).'],
     ['no-answer', 'network', 'Cloud Run did not answer. Check the internet connection and try again.'],
-    ['odd-answer', { status: 502, body: 'Bad Gateway' }, 'Google Cloud answered HTTP 502.'],
+    ['odd-answer', { status: 400, body: 'Bad Request' }, 'Google Cloud answered HTTP 400.'],
+    // A 502 is tried again first (transient-read.ts); still 502, the message says so and what to do.
+    ['bad-gateway', { status: 502, body: 'Bad Gateway' },
+      'Google Cloud was briefly unavailable (HTTP 502), also after trying again for a while. Wait a minute, then try again.'],
   ];
 
   it('a very long answer of Google is stored cut to the limit', async () => {

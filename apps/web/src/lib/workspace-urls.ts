@@ -66,7 +66,7 @@ export function parseMapView(raw: string | null | undefined): MapView | undefine
  * Sections of Environment settings, in sub-navigation order (`?tab=settings&section=…`). The first
  * one opens when the URL names none, or names one this scope does not have.
  */
-export const ENVIRONMENT_SETTINGS_SECTIONS = ['environment', 'protection', 'danger'] as const;
+export const ENVIRONMENT_SETTINGS_SECTIONS = ['environment', 'protection', 'images', 'danger'] as const;
 /** Sections of Project settings, in sub-navigation order. */
 export const PROJECT_SETTINGS_SECTIONS = ['project', 'sync', 'environments', 'danger'] as const;
 
@@ -74,7 +74,7 @@ export const PROJECT_SETTINGS_SECTIONS = ['project', 'sync', 'environments', 'da
  * Every Settings section id a URL can name, on either scope: the sections of both scopes plus
  * `access` and `apis`, which are their own Project tabs (old `#access` / `#apis` links).
  */
-export const SETTINGS_SECTIONS = ['environment', 'protection', 'project', 'sync', 'environments', 'access', 'apis', 'danger'] as const;
+export const SETTINGS_SECTIONS = ['environment', 'protection', 'images', 'project', 'sync', 'environments', 'access', 'apis', 'danger'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 export type EnvironmentSettingsSection = (typeof ENVIRONMENT_SETTINGS_SECTIONS)[number];
 export type ProjectSettingsSection = (typeof PROJECT_SETTINGS_SECTIONS)[number];
@@ -83,6 +83,7 @@ export type ProjectSettingsSection = (typeof PROJECT_SETTINGS_SECTIONS)[number];
 export const SETTINGS_SECTION_LABELS: Readonly<Record<EnvironmentSettingsSection | ProjectSettingsSection, string>> = {
   environment: 'General',
   protection: 'Change protection',
+  images: 'Image cleanup',
   project: 'Connection',
   sync: 'Sync schedule',
   environments: 'Environments',
@@ -179,7 +180,7 @@ export function isEnvironmentTab(tab: string | null | undefined): tab is Environ
  * Maps a Settings section that Environment settings does not have to the Project area tab that
  * holds it: `access` and `apis` are their own Project tabs, and `project`, `sync` and
  * `environments` are Project settings sections. Returns `null` for sections that stay on
- * Environment settings (`environment`, `protection`, `danger`). Accepts an old `#hash` too.
+ * Environment settings (`environment`, `protection`, `images`, `danger`). Accepts an old `#hash` too.
  */
 export function projectTabForSettingsSection(section: string | null | undefined): ProjectTabId | null {
   const clean = section?.replace(/^#/, '').trim();

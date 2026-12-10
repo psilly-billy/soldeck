@@ -14,8 +14,8 @@ import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import {
-  databaseAvailabilityTypes, databaseDefaults, parseBucketSpec, parseDatabaseSpec, parseJobSpec, postgresMajorVersion,
-  secretEnvVarName, secretNameProblem, type BucketSpec, type JobSpec,
+  databaseAvailabilityTypes, databaseDefaults, defaultDiskGrowthLimitGb, parseBucketSpec, parseDatabaseSpec, parseJobSpec,
+  postgresMajorVersion, secretEnvVarName, secretNameProblem, type BucketSpec, type JobSpec,
 } from '../../../../../packages/core/src/managed-extras';
 import {
   bucketEditRisks, jobEditRisks, sameManagedSpec, type EditRisk,
@@ -34,6 +34,7 @@ import {
 } from './model';
 import { generateNextReplicaName } from './database-manage-model';
 import { Field, InlineAlert, KindIcon } from './primitives';
+import { CostEstimatePanel } from './cost-estimate-panel';
 import { NEW_SERVICE_DEFAULTS } from './service-defaults';
 import { serviceEnvFromRows, serviceEnvProblem, ServiceEnvFields } from './service-env-fields';
 import { ExposureChoice } from '@/components/services/exposure-choice';
@@ -219,9 +220,11 @@ function initialValues(resource?: WorkspaceResource): FormValues {
     backupRetention: String(specNumber(spec.backupRetentionCount) ?? specNumber(spec.backupRetention) ?? databaseDefaults.backupRetentionCount),
     pointInTimeRecovery: spec.pointInTimeRecovery === true,
     diskAutoresize: typeof spec.diskAutoresize === 'boolean' ? spec.diskAutoresize : databaseDefaults.diskAutoresize,
+    // A new database starts at the default limit (''), which follows the chosen size. An existing one
+    // shows what it has: a database stored without a limit has none (0), and keeps none until changed.
     diskAutoresizeLimitGb: spec.diskAutoresize === false
       ? '0'
-      : String(specNumber(spec.diskAutoresizeLimitGb) ?? databaseDefaults.diskAutoresizeLimitGb),
+      : resource ? String(specNumber(spec.diskAutoresizeLimitGb) ?? 0) : '',
     iamAuthEnabled: spec.iamAuthEnabled === true,
     maxConnections: String(specNumber(spec.maxConnections) ?? ''),
     logMinDurationMs: String(specNumber(spec.logMinDurationMs) ?? ''),
@@ -271,6 +274,12 @@ function lines(text: string): string[] {
 
 function wholeNumber(text: string): number {
   return /^\d+$/.test(text.trim()) ? Number(text.trim()) : Number.NaN;
+}
+
+/** The default growth limit for the size in the form, or undefined while the size is not a number. */
+function defaultGrowthLimit(storageGb: string): number | undefined {
+  const size = wholeNumber(storageGb);
+  return Number.isFinite(size) ? defaultDiskGrowthLimitGb(size) : undefined;
 }
 
 function signedWholeNumber(text: string): number {
@@ -328,7 +337,8 @@ function buildSpec(kind: ResourceKind, values: FormValues): Record<string, unkno
         backupRetentionCount: values.backupEnabled ? wholeNumber(values.backupRetention) : databaseDefaults.backupRetentionCount,
         pointInTimeRecovery: values.backupEnabled && values.pointInTimeRecovery,
         diskAutoresize: values.diskAutoresize,
-        diskAutoresizeLimitGb: values.diskAutoresize ? wholeNumber(values.diskAutoresizeLimitGb) : 0,
+        diskAutoresizeLimitGb: !values.diskAutoresize ? 0
+          : values.diskAutoresizeLimitGb === '' ? defaultGrowthLimit(values.storageGb) : wholeNumber(values.diskAutoresizeLimitGb),
         iamAuthEnabled: values.iamAuthEnabled,
         maxConnections: maxConnectionsText === '' ? undefined : wholeNumber(maxConnectionsText),
         logMinDurationMs: logMinDurationText === '' ? undefined : signedWholeNumber(logMinDurationText),
@@ -796,7 +806,7 @@ function ToggleRow({
 }
 
 const STORAGE_LIMIT_PRESETS: readonly PresetOption[] = [
-  { value: '0', label: 'No limit (recommended)' },
+  { value: '0', label: 'No limit' },
   { value: '25', label: '25 GB' },
   { value: '50', label: '50 GB' },
   { value: '100', label: '100 GB' },
@@ -843,12 +853,16 @@ function DatabaseSettingsFields({ values, set, region, protectedEnvironment }: {
     { value: `${region}-c`, label: `${region}-c` },
   ];
   const requestedStorage = wholeNumber(values.storageGb);
-  const storageLimitPresets: readonly PresetOption[] = STORAGE_LIMIT_PRESETS.map(option => {
-    const gb = Number(option.value);
-    return gb > 0 && Number.isFinite(requestedStorage) && gb < requestedStorage
-      ? { ...option, disabled: true }
-      : option;
-  });
+  const defaultLimit = defaultGrowthLimit(values.storageGb);
+  const storageLimitPresets: readonly PresetOption[] = [
+    { value: '', label: defaultLimit === undefined ? 'Default (twice the size, at least 100 GB)' : `Default: ${defaultLimit} GB (twice the size, at least 100 GB)` },
+    ...STORAGE_LIMIT_PRESETS.map(option => {
+      const gb = Number(option.value);
+      return gb > 0 && Number.isFinite(requestedStorage) && gb < requestedStorage
+        ? { ...option, disabled: true }
+        : option;
+    }),
+  ];
 
   return (
     <div className="space-y-4 sm:col-span-2">
@@ -858,7 +872,7 @@ function DatabaseSettingsFields({ values, set, region, protectedEnvironment }: {
           <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Availability & zone</h4>
         </div>
         <div className="grid items-start gap-3 sm:grid-cols-2">
-          <Field label="Deployment" hint="Regional HA uses a standby zone and lets you recover to a point in time.">
+          <Field label="Deployment" hint="Regional HA keeps a standby in a second zone, lets you recover to a point in time, and costs about twice as much.">
             <NativeSelect value={values.availabilityType} onChange={event => {
               const availability = pick(event.target.value, databaseAvailabilityTypes, 'ZONAL');
               set('availabilityType', availability);
@@ -951,7 +965,7 @@ function DatabaseSettingsFields({ values, set, region, protectedEnvironment }: {
             <div className="sm:max-w-xs">
               <PresetSelectField
                 label="Storage growth limit"
-                hint="Cap how large automatic storage expansion can grow."
+                hint="How large automatic increases may make the disk. Cloud SQL storage can never be made smaller. 0 means no limit."
                 value={values.diskAutoresizeLimitGb}
                 options={storageLimitPresets}
                 onChange={next => set('diskAutoresizeLimitGb', next)}
@@ -1461,7 +1475,7 @@ function ResourceForm({ state, submitting, setSubmitting }: {
                     value={values.requestTimeoutSeconds} onChange={event => set('requestTimeoutSeconds', event.target.value)}
                     className={MONO_INPUT} />
                 </Field>
-                <Field label="Minimum instances" hint="0 scales to zero when idle.">
+                <Field label="Minimum instances" hint="0 scales to zero when idle. Each instance above 0 is kept warm and charged all month.">
                   <Input
                     type="number" inputMode="numeric" min={0} max={1000} step={1} required
                     value={values.minInstances}
@@ -1653,6 +1667,12 @@ function ResourceForm({ state, submitting, setSubmitting }: {
           </div>
 
           <EditRiskConfirmations risks={risks} confirmed={confirmedRisks} onChange={setConfirmedRisks} disabled={submitting} />
+
+          <CostEstimatePanel
+            region={target.defaultRegion}
+            resources={[{ resourceType: kind, spec: { ...storedSpec, ...buildSpec(kind, values) } }]}
+            before={editing && resource.managed?.appliedSpec ? [{ resourceType: kind, spec: resource.managed.appliedSpec }] : undefined}
+          />
 
           {kind === 'secret' && !editing && (
             <InlineAlert tone="info" title="The value is set afterwards">

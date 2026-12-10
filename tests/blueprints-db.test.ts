@@ -20,6 +20,13 @@ test('preview is read-only and concurrent replay creates one complete launch', a
       pool.query(`SELECT * FROM ${table} WHERE organization_id = $1 AND environment_id = $2`, ids);
     const baseline = (await rows('audit_log')).rowCount;
     await expect(service.previewBlueprint(env.id, preview)).resolves.toMatchObject({ canLaunch: true, blockers: [] });
+    // The approximate monthly cost of what it creates, in the project's region: the database is the fixed charge.
+    const { cost } = await service.previewBlueprint(env.id, preview);
+    expect(cost).toMatchObject({ region: 'us-central1', incomplete: false });
+    expect(cost.totalMonthlyUsd).toBeCloseTo(7.665 + 10 * 0.17, 2);
+    expect(cost.resources.find(item => item.resourceType === 'database')).toMatchObject({
+      name: 'demo-db', storageGrowth: { limitGb: 100, maxStorageMonthlyUsd: 17 },
+    });
     expect((await rows('managed_resources')).rowCount).toBe(0);
     expect((await rows('audit_log')).rowCount).toBe(baseline);
 

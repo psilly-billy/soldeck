@@ -42,6 +42,11 @@ import {
   GcpUserTokenProvider,
 } from './gcp-ops-adapter';
 import { ensureImageBuildDependencies } from './image-build-dependencies';
+import { applyImageCleanup, checkImageMarks, IMAGE_MARK_CHECK_INTERVAL_MS, ImageCleanupUnavailable, rolloutImageCleanup } from './image-cleanup';
+import {
+  imageCleanupForRepository, imageCleanupReferences, imageRepositoriesToCheck, runImageCleanupWorker, withImageRepositoryLock,
+} from '../../../packages/db/src/image-cleanup';
+import { backgroundHiddenTargets } from '../../../packages/db/src/background-work';
 import { GcpOpenTofuStructuralAdapter } from './opentofu-runner';
 import { getUserAccessToken } from './gcp-user-credentials';
 import { GcsStructuralArtifactStore, InMemoryStructuralArtifactStore } from './structural-artifact-store';
@@ -92,11 +97,15 @@ const auditAdapter = useFake
       // Teardown cleanup only reads the recorded location; it never creates a bucket.
       stateBucketFor: async target => (await findStateRowFor(pool, target))?.bucket ?? null,
     }, tokenProvider);
-const prepareImageBuild = (projectId: string, region: string) => ensureImageBuildDependencies(projectId, region, tokenProvider);
+// A repository the first deploy creates gets the image cleanup of the environments in its project and region.
+const prepareImageBuild = async (projectId: string, region: string) =>
+  ensureImageBuildDependencies(projectId, region, tokenProvider, await imageCleanupForRepository(pool, projectId, region));
 const deployAdapter = useFake
   ? new FakeDeploymentExecutionAdapter()
   : new GcpDeploymentExecutionAdapter({
       prepareImageBuild, githubApp,
+      imageCleanup: rolloutImageCleanup(tokenProvider, (projectId, region, run) => withImageRepositoryLock(pool, projectId, region, run),
+        (projectId, region) => imageCleanupReferences(pool, projectId, region)),
       githubAppSourceBucket: process.env.SOLDECK_GITHUB_APP_SOURCE_BUCKET?.trim(),
       githubAppSourceBucketProject: process.env.SOLDECK_GITHUB_APP_SOURCE_BUCKET_PROJECT?.trim(),
     }, tokenProvider);
@@ -188,6 +197,13 @@ try {
     // from Google Cloud, then removes Soldeck's records.
     await runApplicationDeletionWorker(pool, boss, auditAdapter, resourceDeletion);
     await runDeploymentWorker(pool, boss, deployAdapter);
+    // Image cleanup applies, queued from Settings → Image cleanup, run here in the background.
+    await runImageCleanupWorker(pool, boss, useFake
+      ? async () => { throw new ImageCleanupUnavailable('There is no image repository in the fake cloud.'); }
+      : ({ projectId, region, settings, previewToken, scope, readReferences, onRevisionDeleted, locationPolicy }) =>
+        applyImageCleanup(tokenProvider, { projectId, region }, settings, previewToken, new Date(),
+          { scope, readReferences, onRevisionDeleted, locationPolicy }),
+    () => backgroundHiddenTargets(boss));
     await runOperationsWorker(pool, boss, opsAdapter, useFake ? new FakeBucketsAdapter() : new GcpBucketsAdapter(tokenProvider),
       useFake ? undefined : stateStorage, resourceDeletion);
     await runDatabaseAdminWorker(
@@ -223,6 +239,26 @@ try {
         });
       }
     })();
+    // Image cleanup: the marks of every repository with Soldeck's rules are checked again every hour,
+    // so that an image a revision made outside Soldeck uses loses its mark soon (docs/services.md).
+    const imageMarkCheck = !useFake && (async () => {
+      while (!stop.signal.aborted) {
+        await delay(IMAGE_MARK_CHECK_INTERVAL_MS, undefined, { signal: stop.signal }).catch(error => {
+          if (!stop.signal.aborted) throw error;
+        });
+        if (stop.signal.aborted) break;
+        try {
+          if (!(await backgroundWorkAllowed(boss))) continue;
+          const repositories = await imageRepositoriesToCheck(pool, await backgroundHiddenTargets(boss));
+          const lines = await checkImageMarks(tokenProvider, repositories,
+            (projectId, region, run) => withImageRepositoryLock(pool, projectId, region, run), stop.signal,
+            (projectId, region) => imageCleanupReferences(pool, projectId, region));
+          for (const line of lines) console.log(line);
+        } catch {
+          if (!stop.signal.aborted) console.error('Image cleanup could not list the image repositories to check.');
+        }
+      }
+    })();
     const webhookStore = deployments(pool, boss, {
       actor: 'github-webhook',
       organizationId: DEFAULT_ORGANIZATION_ID,
@@ -253,7 +289,7 @@ try {
         await stopHeartbeat?.();
       } finally {
         stop.abort();
-        await Promise.all([webhookConsumer, appWebhookConsumer, branchPoller, discoveryScheduler]);
+        await Promise.all([webhookConsumer, appWebhookConsumer, branchPoller, discoveryScheduler, imageMarkCheck]);
       }
     }
   } finally {

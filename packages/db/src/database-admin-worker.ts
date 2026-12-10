@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import {
   ADMIN_RECOVERY_CODES,
+  unavailableReadMessage,
   DatabaseAdminError,
   DatabaseAdminProviderError,
   type AdminMutationRecord,
@@ -405,6 +406,8 @@ export function toAdminMutation(row: MutationRow): AdminMutationRecord {
     cutoverApprovedBy: row.cutover_approved_by ?? undefined,
     cutoverApprovedAt: row.cutover_approved_at?.toISOString(),
     failureReason: row.failure_reason ?? undefined,
+    ...(row.recovery_code === ADMIN_RECOVERY_CODES.GOOGLE_READ_BUSY && typeof row.recovery_evidence?.busyRead === 'string'
+      ? { busyRead: row.recovery_evidence.busyRead } : {}),
     nextAttemptAt: row.reconcile_after?.toISOString(),
     createdAt: row.created_at.toISOString(), updatedAt: row.updated_at.toISOString(),
     completedAt: row.completed_at?.toISOString(),
@@ -697,7 +700,11 @@ export async function processAdminMutation(
 
   async function finish(
     status: 'failed' | 'succeeded',
-    options?: { abandonedDestinationReason?: DestinationCandidateCleanupDecision['reason'] },
+    options?: {
+      abandonedDestinationReason?: DestinationCandidateCleanupDecision['reason'];
+      /** The failure was a read that stayed busy after the shared retries: its message (recovery code GOOGLE_READ_BUSY). */
+      busyRead?: string | null;
+    },
   ) {
     await adminTransaction(pool, async client => {
       // H1: Cancel held, unapplied candidate plan and restore its secret spec BEFORE checking active references.
@@ -731,16 +738,21 @@ export async function processAdminMutation(
       const evaluated = status === 'failed' && options?.abandonedDestinationReason
         ? await evaluateDestinationCandidateCleanup(client, row, options.abandonedDestinationReason)
         : { decision: undefined, holdReservation: false };
-      const nextEvidence = evaluated.decision
-        ? { ...(row.recovery_evidence ?? {}), destinationCandidateCleanup: evaluated.decision }
-        : row.recovery_evidence ?? null;
+      const busyRead = status === 'failed' ? options?.busyRead ?? null : null;
+      const evidence = {
+        ...(row.recovery_evidence ?? {}),
+        ...(evaluated.decision ? { destinationCandidateCleanup: evaluated.decision } : {}),
+        ...(busyRead ? { busyRead } : {}),
+      };
+      const nextEvidence = Object.keys(evidence).length ? evidence : row.recovery_evidence ?? null;
       const scheduleCleanup = Boolean(evaluated.decision?.eligible);
       await save(`status=$4, stage='complete', completed_at=clock_timestamp(),
         reservation_released_at=CASE WHEN $7::boolean THEN reservation_released_at ELSE COALESCE(reservation_released_at,clock_timestamp()) END,
         reconcile_after=NULL,
         recovery_evidence=$5::jsonb,
+        recovery_code=CASE WHEN $8::boolean THEN '${ADMIN_RECOVERY_CODES.GOOGLE_READ_BUSY}' ELSE recovery_code END,
         cleanup_state=CASE WHEN staging_secret_id IS NOT NULL OR $6::boolean THEN 'pending' ELSE 'not_required' END`,
-      [status, nextEvidence ? JSON.stringify(nextEvidence) : null, scheduleCleanup, evaluated.holdReservation], client);
+      [status, nextEvidence ? JSON.stringify(nextEvidence) : null, scheduleCleanup, evaluated.holdReservation, Boolean(busyRead)], client);
       await auditAdminMutation(client, target, row.requested_by, row.kind, status, row.object_name, row.id);
     });
   }
@@ -808,7 +820,8 @@ export async function processAdminMutation(
     } catch (error) {
       if (error instanceof DatabaseAdminError || (error instanceof DatabaseAdminProviderError && error.definitive)) {
         if (onDefinitiveFailure === 'fail_before_sql') {
-          await finish('failed');
+          // Cloud SQL has not changed. A read that stayed busy says which read, so the user waits and tries again.
+          await finish('failed', { busyRead: unavailableReadMessage(error) });
         } else {
           await save(`stage='sql_succeeded', ${retry}`);
         }

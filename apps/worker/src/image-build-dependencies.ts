@@ -1,4 +1,4 @@
-import { soldeckArtifactRepository } from '@soldeck/core';
+import { soldeckArtifactRepository, soldeckCleanupPolicies, type ImageCleanupSettings } from '@soldeck/core';
 import { GcpApiError, type GcpUserTokenProvider } from './gcp-ops-adapter';
 import { apisTurnedOnNote, checkRequiredGcpApis } from './opentofu-runner';
 
@@ -44,9 +44,15 @@ interface IamPolicy {
 /**
  * Gets a project ready for building images, as the signed-in Google account, as part of a deploy
  * the user started. Returns one log line per API it turned on.
+ *
+ * A repository it creates gets Soldeck's image cleanup rules for `cleanup` (the settings of the
+ * environments in this project and region). Those rules delete only images Soldeck later marks as
+ * unused (see image-cleanup.ts), so a new repository loses nothing until such a check has run. An
+ * existing repository's rules are never changed here: that is the environment's image cleanup
+ * preview, applied by the user.
  */
 export async function ensureImageBuildDependencies(
-  projectId: string, region: string, tokens: GcpUserTokenProvider,
+  projectId: string, region: string, tokens: GcpUserTokenProvider, cleanup?: ImageCleanupSettings,
 ): Promise<string[]> {
   const notes = apisTurnedOnNote(projectId, await checkRequiredGcpApis(projectId, requiredApis, await tokens.getAccessToken(projectId)));
 
@@ -102,7 +108,10 @@ export async function ensureImageBuildDependencies(
   if (!repository) {
     let operation = await request<RepositoryOperation>(
       `${repositoriesUrl}?repositoryId=${repositoryId}`, 'artifactregistry.repositories.create',
-      { method: 'POST', body: JSON.stringify({ format: 'DOCKER', mode: 'STANDARD_REPOSITORY', description: 'Soldeck deployment images' }) },
+      { method: 'POST', body: JSON.stringify({
+        format: 'DOCKER', mode: 'STANDARD_REPOSITORY', description: 'Soldeck deployment images',
+        ...(cleanup ? { cleanupPolicies: soldeckCleanupPolicies(cleanup), cleanupPolicyDryRun: cleanup.dryRun } : {}),
+      }) },
     ).catch(error => {
       if (error instanceof GcpApiError && error.status === 409) return undefined;
       throw error;

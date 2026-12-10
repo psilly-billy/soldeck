@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readWithRetry } from './transient-read';
+import { googleFetch, MAX_GOOGLE_READ_MS, type TransientReadOptions } from './transient-read';
 import {
   runtimeIamLedgerObjectKey,
   structuralArtifactSegment,
@@ -65,17 +65,24 @@ export function writtenGeneration(result: Found<string> | Conflict | StorageErro
   return result.value;
 }
 
-// Only an explicit HTTP 401 allows a retry, including for mutation requests.
+/**
+ * One request with the signed-in account's token. An explicit HTTP 401 refreshes the token and
+ * sends it once more, also for a mutation. A read (GET) is tried again after 429 or 5xx
+ * (transient-read.ts); a mutation is sent once here (the callers retry their guarded writes).
+ */
 export async function requestWithRefresh(
   resolveToken: (refresh: boolean) => Promise<string>,
   fetchImpl: typeof fetch,
   url: string,
   init: RequestInit = {},
+  readRetry: Omit<TransientReadOptions, 'signal'> = {},
 ) {
+  // One time budget for the request and its re-send after a sign-in refresh (transient-read.ts).
+  const deadlineAt = (readRetry.now ?? Date.now)() + MAX_GOOGLE_READ_MS;
   const request = async (refresh: boolean) => {
     const headers = new Headers(init.headers);
     headers.set('Authorization', 'Bearer ' + await resolveToken(refresh));
-    return fetchImpl(url, { ...init, headers, redirect: 'error', signal: AbortSignal.timeout(15_000) });
+    return googleFetch(fetchImpl, url, { ...init, headers }, { ...readRetry, timeoutMs: 15_000, deadlineAt });
   };
   const response = await request(false);
   if (response.status !== 401) return response;
@@ -156,15 +163,16 @@ export class GcsStructuralArtifactStore implements StructuralArtifactStore {
     this.forbiddenRetryUntil = Math.max(this.forbiddenRetryUntil, grantedAtMs + ACCESS_PROPAGATION_WINDOW_MS);
   }
 
+  /** Reads (GET) are tried again after 429 or 5xx; uploads and deletes are retried by `put` and `remove`. */
   private request(url: string, init?: RequestInit) {
-    return requestWithRefresh(this.resolveToken, this.fetchImpl, url, init);
+    return requestWithRefresh(this.resolveToken, this.fetchImpl, url, init, { sleep: this.sleep });
   }
 
   async get(key: string): ReturnType<StructuralArtifactStore['get']> {
     try {
       const url = this.objectsUrl + '/' + encodeURIComponent(key);
       // Reads are tried again after 429 or 5xx (transient-read.ts); a 412 (the object changed) is not.
-      const read = (target: string) => readWithRetry(() => this.request(target), { sleep: this.sleep });
+      const read = (target: string) => this.request(target);
       const metadata = await read(url + '?fields=generation');
       if (metadata.status === 404) return { kind: 'not_found' };
       if (!metadata.ok) throw new Error(`GCS object metadata returned HTTP ${metadata.status}.`);

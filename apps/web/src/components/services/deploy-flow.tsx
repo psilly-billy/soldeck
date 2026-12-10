@@ -40,10 +40,12 @@ const SOURCES: { id: DeploySource; title: string; description: string; icon: typ
 ];
 
 export function DeployFlow({
-  cloudTargetId, environmentId, environments, initialSource = 'github', protectedName, reviewChanges = false, canInstall, githubSetup, githubUnavailable,
+  cloudTargetId, region, environmentId, environments, initialSource = 'github', protectedName, reviewChanges = false, canInstall, githubSetup, githubUnavailable,
   services = [], initialTarget = NEW_SERVICE_TARGET, initialPromote = true, targetNotice,
 }: {
   cloudTargetId: string;
+  /** The project's region: where a new service goes, and the prices its cost estimate uses. */
+  region?: string;
   environmentId: string;
   /** Environments of the project, for the environment picker. Must include the current one. */
   environments: DeployEnvironmentOption[];
@@ -172,7 +174,7 @@ export function DeployFlow({
       ))}
 
       {source === 'image' && (
-        <ContainerImageDeploy environmentId={environmentId} cloudTargetId={cloudTargetId}
+        <ContainerImageDeploy environmentId={environmentId} cloudTargetId={cloudTargetId} region={region}
           protectedName={protectedName} reviewChanges={reviewChanges} target={existing ? { id: existing.id, name: existing.name, exposure: existing.exposure } : null}
           promote={promote} onPromoteChange={choosePromote} servicePicker={servicePicker} />
       )}

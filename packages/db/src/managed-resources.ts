@@ -1,7 +1,7 @@
 import { hasPhysicalCollision, isWebhookServiceName, physicalJobLockKey, webhookServiceNameWarning } from './physical-ownership';
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  BlueprintError, blueprintHasPublicService, expandBlueprint, getBlueprintDefinition, parseBlueprintLaunchRequest, parseBlueprintPreviewRequest,
+  BlueprintError, blueprintCost, blueprintHasPublicService, expandBlueprint, getBlueprintDefinition, parseBlueprintLaunchRequest, parseBlueprintPreviewRequest,
   type BlueprintLaunchResponse, type BlueprintPreviewResponse,
 } from '../../core/src/blueprints';
 import { checkBlueprintResources, isBlueprintMember, lockBlueprintResources } from './blueprints';
@@ -54,7 +54,9 @@ export const STRUCTURAL_CHANGE_QUEUE = 'structural-change';
  */
 export const FIRST_GITHUB_DEPLOY_SETUP_NOTE = 'When you apply this change, Soldeck also gets the project ready to build images from GitHub, as you: ' +
   'it turns on any of artifactregistry, cloudbuild, cloudresourcemanager, iam, run and storage (each .googleapis.com) that are off, ' +
-  'creates its Artifact Registry repository in this region if it is missing, lets the Cloud Build account push images to it, ' +
+  'creates its Artifact Registry repository in this region if it is missing (with image cleanup rules that keep the newest images ' +
+  'of each service and every image a revision uses, and delete unused images after the days set in Settings, Image cleanup), ' +
+  'lets the Cloud Build account push images to it, ' +
   'and creates the private bucket for GitHub source archives if it is missing.';
 
 type StructuralJob = { organizationId: string; changeId: string } & (
@@ -748,7 +750,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       for (const { message, code } of (await checkBlueprintResources(pool, environment, resources)).blockers) {
         blockers.push({ error: message, code });
       }
-      return { blueprint, requestId, resources, canLaunch: blockers.length === 0, blockers };
+      return { blueprint, requestId, resources, canLaunch: blockers.length === 0, blockers, cost: blueprintCost(resources, environment.region) };
     },
 
     async launchBlueprint(environmentId: string, input: unknown): Promise<BlueprintLaunchResponse> {

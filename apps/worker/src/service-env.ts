@@ -16,7 +16,7 @@ import {
 } from '../../../packages/core/src/managed-resources';
 import { secretEnvVarName } from '../../../packages/core/src/managed-extras';
 import type { TofuPlanView } from './structural-apply-recovery';
-import { readWithRetry, type TransientReadOptions } from './transient-read';
+import { googleFetch, type TransientReadOptions } from './transient-read';
 
 /** One variable on the live service: a plain value, or a Secret Manager reference as Cloud Run returned it. */
 export interface LiveEnvVar {
@@ -67,11 +67,9 @@ export async function readLiveServiceEnv(
 ): Promise<LiveEnvVar[] | null> {
   const path = [projectId, region, serviceName].map(encodeURIComponent);
   // A quota answer (429) or a brief server error (5xx) is tried again before the plan is stopped.
-  const response = await readWithRetry(() => fetchImpl(`https://run.googleapis.com/v2/projects/${path[0]}/locations/${path[1]}/services/${path[2]}`, {
+  const response = await googleFetch(fetchImpl, `https://run.googleapis.com/v2/projects/${path[0]}/locations/${path[1]}/services/${path[2]}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
-    redirect: 'error',
-    signal: AbortSignal.timeout(15_000),
-  }), retry);
+  }, { ...retry, timeoutMs: 15_000 });
   if (response.status === 404) {
     await response.body?.cancel();
     return null;

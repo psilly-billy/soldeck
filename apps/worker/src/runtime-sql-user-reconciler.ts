@@ -2,7 +2,7 @@ import { setTimeout } from 'node:timers/promises';
 import type { OpenTofuEnvironment, PlannedResource } from '@soldeck/core';
 import { workloadRuntimeServiceAccountEmail } from './runtime-iam-reconciler';
 import { artifactDigest, artifactJson, readArtifact, requestWithRefresh, writtenGeneration, type StructuralArtifactStore } from './structural-artifact-store';
-import { readWithRetry, type TransientReadOptions } from './transient-read';
+import type { TransientReadOptions } from './transient-read';
 
 export interface DesiredRuntimeSqlUser {
   projectId: string;
@@ -43,14 +43,13 @@ export function cloudSqlRuntimeUserPort(
   resolveToken: (refresh: boolean) => Promise<string>, fetchImpl = fetch, readRetry?: TransientReadOptions,
 ): RuntimeSqlUserPort {
   async function request<T>(user: DesiredRuntimeSqlUser, path: string, body?: object): Promise<T> {
-    const send = () => requestWithRefresh(resolveToken, fetchImpl,
+    // Reads (users, operations) are tried again after 429 or 5xx (transient-read.ts); creating a user is sent once.
+    const response = await requestWithRefresh(resolveToken, fetchImpl,
       `https://sqladmin.googleapis.com/v1/projects/${encodeURIComponent(user.projectId)}/${path}`, {
       method: body ? 'POST' : 'GET',
       headers: { 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
-    });
-    // Reads (users, operations) are tried again after 429 or 5xx; creating a user is sent once.
-    const response = body ? await send() : await readWithRetry(send, readRetry);
+    }, readRetry);
     if (!response.ok) throw new Error(`Cloud SQL runtime user request failed for ${user.instanceName} (HTTP ${response.status}).`);
     return response.json() as Promise<T>;
   }

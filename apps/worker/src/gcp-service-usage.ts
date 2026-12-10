@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { GCP_SERVICE_NAME_PATTERN, ProjectApiError, type ProjectApiService, type ServiceUsagePort } from '../../../packages/core/src/apis';
 import { GcpCredentialsError, GcpUserTokenProvider } from './gcp-ops-adapter';
 import { explainGoogleRefusal } from './gcp-denied';
+import { googleFetch, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
 
 const serviceUsage = 'https://serviceusage.googleapis.com/v1';
 const resourceManager = 'https://cloudresourcemanager.googleapis.com/v1/projects';
@@ -57,28 +58,36 @@ export class GcpServiceUsageAdapter implements ServiceUsagePort {
   constructor(
     private readonly tokens: Pick<GcpUserTokenProvider, 'getAccessToken'> = new GcpUserTokenProvider(),
     private readonly fetcher: typeof fetch = (...args) => fetch(...args),
+    /** Waits between tries of a read answered 429 or 5xx (tests shorten them). */
+    private readonly readRetry: Omit<TransientReadOptions, 'signal'> = {},
   ) {}
 
+  /** Within `signal` (the deadline of the whole call): a GET is tried again after 429 or 5xx (transient-read.ts), a change is sent once. */
   private request(url: string, token: string, signal: AbortSignal, body?: object) {
     signal.throwIfAborted();
-    return this.fetcher(url, {
+    return googleFetch(this.fetcher, url, {
       method: body === undefined ? 'GET' : 'POST',
       headers: { Authorization: `Bearer ${token}`, ...(body && { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
-      redirect: 'error', cache: 'no-store', signal,
-    });
+      cache: 'no-store', signal,
+    }, this.readRetry);
   }
 
-  private async responseError(response: Response, projectId: string, action: Action, serviceName?: string) {
+  private async responseError(response: Response, projectId: string, action: Action, serviceName?: string, readUrl?: string) {
     const body = await response.json().catch(() => undefined);
+    // A read still failing after its retries: name what could not be read and what to do.
+    if (readUrl && isTransientAnswer(response.status, body)) {
+      return new ProjectApiError('provider_error', 503, transientReadMessage(readUrl, response.status), { projectId, serviceName });
+    }
     return providerError(projectId, action, serviceName, response.status, body?.error);
   }
 
   private async resolve(projectId: string, action: Action, signal: AbortSignal, serviceName?: string) {
     try {
       const token = await this.tokens.getAccessToken(projectId, signal);
-      const response = await this.request(`${resourceManager}/${encodeURIComponent(projectId)}`, token, signal);
-      if (!response.ok) throw await this.responseError(response, projectId, action, serviceName);
+      const projectUrl = `${resourceManager}/${encodeURIComponent(projectId)}`;
+      const response = await this.request(projectUrl, token, signal);
+      if (!response.ok) throw await this.responseError(response, projectId, action, serviceName, projectUrl);
       const { projectNumber } = await response.json();
       if (typeof projectNumber !== 'string' || !/^\d+$/.test(projectNumber) || projectNumber.trim() !== projectNumber) {
         throw providerError(projectId, action, serviceName);
@@ -103,8 +112,9 @@ export class GcpServiceUsageAdapter implements ServiceUsagePort {
       for (let page = 0; page < 10; page++) {
         const query = new URLSearchParams({ filter: 'state:ENABLED', pageSize: '200' });
         if (pageToken) query.set('pageToken', pageToken);
-        const response = await this.request(`${base}?${query}`, token, budget);
-        if (!response.ok) throw await this.responseError(response, projectId, 'list');
+        const pageUrl = `${base}?${query}`;
+        const response = await this.request(pageUrl, token, budget);
+        if (!response.ok) throw await this.responseError(response, projectId, 'list', undefined, pageUrl);
         const result: ServicePage = await response.json();
         if (budget.aborted) break;
         for (const service of result.services ?? []) {
@@ -119,10 +129,9 @@ export class GcpServiceUsageAdapter implements ServiceUsagePort {
         seen.add(pageToken);
       }
     } catch (error) {
-      if (!budget.aborted) {
-        if (error instanceof ProjectApiError && error.code !== 'provider_error') throw error;
-        if (!seen.size) throw providerError(projectId, 'list');
-      }
+      // Nothing read at all is an error, never an empty list; a later page that failed leaves the list marked incomplete.
+      if (!seen.size) throw error instanceof ProjectApiError ? error : providerError(projectId, 'list');
+      if (!budget.aborted && error instanceof ProjectApiError && error.code !== 'provider_error') throw error;
     }
     return { services: [...services.values()], complete: false };
   }

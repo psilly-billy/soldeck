@@ -72,6 +72,7 @@ Google Cloud SQL writes `cloudsql.databases.create`, `cloudsql.databases.delete`
 - **`PASSWORD_REENTRY_REQUIRED`**: A password-only request stopped before submission. Cancel with `{"action":"cancel"}` or supply the password again with `{"action":"retry_with_password","password":"..."}`.
 - **`SECRET_PUBLICATION_AMBIGUOUS`**: The Secret Manager `addVersion` response was lost. Adopt a verified numeric version with `{"action":"adopt_destination_version","secretVersion":"<n>"}`. Soldeck checks the destination ownership labels, confirms the `ENABLED` state, verifies **constant-time byte equality (`timingSafeEqual`) against the staged password**, and marks provenance as `adopted_existing` so cleanup never disables it.
 - **`STAGING_SECRET_AMBIGUOUS`**: Multiple versions exist on the staging secret before Cloud SQL submission. Cancel with `{"action":"cancel"}` to clean up staged versions and release the lock.
+- **`GOOGLE_READ_BUSY`** (on a `failed` change, not a recovery): a read of Google Cloud the change needed before Cloud SQL (for a password rotation, the destination secret in Secret Manager) was still limited or unavailable (HTTP 429/503) after Soldeck's retries, so the change stopped without changing Cloud SQL. The change's `busyRead` says which read; the request that started it answered HTTP 503 with the same text. Staging secrets are cleaned up as for any failed change. Wait a minute, then start the change again.
 
 ## Structural Apply Recovery (`recovery_required`)
 

@@ -3,7 +3,7 @@ import {
   type AccountAccessPort, type GcpAccountFolder, type GcpAccountHierarchy, type GcpAccountOrganization,
   type GcpAccountProject, type GcpProjectAccess,
 } from '@soldeck/core';
-import { GcpApiError, GcpUserTokenProvider, type GcpOpsAdapterOptions } from './gcp-ops-adapter';
+import { GcpApiError, GcpReadUnavailableError, GcpUserTokenProvider, type GcpOpsAdapterOptions } from './gcp-ops-adapter';
 import { GcpCredentialsError, isSignInRequiredError } from './gcp-user-credentials';
 
 const CRM = 'https://cloudresourcemanager.googleapis.com';
@@ -16,31 +16,15 @@ export interface GcpAccountAccessOptions extends GcpOpsAdapterOptions {
   tokens?: Tokens;
   /** Page size for the search calls (default 500, Google's maximum). */
   pageSize?: number;
-  /** Retries of one call answered 429 / RATE_LIMIT_EXCEEDED (default 4). */
-  rateLimitRetries?: number;
-  /** First back-off wait, doubled each retry (default 1 s). */
-  rateLimitDelayMs?: number;
   /** Permissions per testIamPermissions call (default and maximum: Google's limit of 100). */
   permissionBatchSize?: number;
-  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
-}
-
-function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    signal?.throwIfAborted();
-    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
-    const onAbort = () => { clearTimeout(timer); reject(signal!.reason ?? new DOMException('Request aborted', 'AbortError')); };
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
-function isRateLimited(error: unknown) {
-  return error instanceof GcpApiError && (error.status === 429 || /RATE_LIMIT_EXCEEDED|rate limit|quota exceeded/i.test(error.message));
 }
 
 function plainFailure(error: unknown): string {
   if (error instanceof GcpCredentialsError) return error.message;
   if (error instanceof GcpApiError) {
+    // A read Google still answered 429 or 5xx after its retries already names what and what to do.
+    if (error instanceof GcpReadUnavailableError) return error.message;
     if (error.status >= 500 || error.status === 502) return 'Google Cloud did not answer. Try again in a minute.';
     return error.message;
   }
@@ -56,18 +40,12 @@ function plainFailure(error: unknown): string {
 export class GcpAccountAccessAdapter implements AccountAccessPort {
   private readonly tokens: Tokens;
   private readonly pageSize: number;
-  private readonly rateLimitRetries: number;
-  private readonly rateLimitDelayMs: number;
   private readonly batchSize: number;
-  private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
 
   constructor(options: GcpAccountAccessOptions = {}) {
     this.tokens = options.tokens ?? new GcpUserTokenProvider(options);
     this.pageSize = options.pageSize ?? 500;
-    this.rateLimitRetries = options.rateLimitRetries ?? 4;
-    this.rateLimitDelayMs = options.rateLimitDelayMs ?? 1_000;
     this.batchSize = Math.min(TEST_IAM_PERMISSIONS_BATCH, Math.max(1, Math.floor(options.permissionBatchSize ?? TEST_IAM_PERMISSIONS_BATCH)));
-    this.sleep = options.sleep ?? abortableSleep;
   }
 
   async signedInAccount(signal?: AbortSignal): Promise<string | null> {
@@ -79,17 +57,13 @@ export class GcpAccountAccessAdapter implements AccountAccessPort {
     }
   }
 
-  /** One call, retried with exponential back-off while Google says "slow down". */
-  private async call<T>(url: string, init: RequestInit, signal?: AbortSignal): Promise<T> {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        // Discovery names no quota project: it covers many projects and must work in read-only ones.
-        return await this.tokens.requestJson<T>(null, url, { ...init, ...(signal ? { signal } : {}) });
-      } catch (error) {
-        if (!isRateLimited(error) || attempt >= this.rateLimitRetries) throw error;
-        await this.sleep(this.rateLimitDelayMs * 2 ** attempt, signal);
-      }
-    }
+  /**
+   * One read call. Every call here only reads; while Google says "slow down" (429) or is briefly
+   * unavailable, the token provider tries it again (transient-read.ts), so nothing retries here.
+   */
+  private call<T>(url: string, init: RequestInit, signal?: AbortSignal): Promise<T> {
+    // Discovery names no quota project: it covers many projects and must work in read-only ones.
+    return this.tokens.requestJson<T>(null, url, { ...init, ...(signal ? { signal } : {}) });
   }
 
   private async searchAll<T>(path: string, field: string, query: string | null, signal?: AbortSignal): Promise<T[]> {
