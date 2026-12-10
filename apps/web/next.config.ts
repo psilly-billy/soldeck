@@ -18,14 +18,15 @@ const API_REFERRER_POLICY = 'no-referrer';
 // The one API address whose handler answers with a page and that page's own policy (API_ADDRESSES_WITH_OWN_PAGE).
 const API_ADDRESS_WITH_OWN_PAGE = 'github/app/start';
 
-const allowedDevOrigins = process.env.SOLDECK_ALLOWED_DEV_ORIGINS
-  ?.split(',')
-  .map(origin => origin.trim())
-  .filter(Boolean);
+// `pnpm start` builds the web app when its files changed, and checks no types while it does: what it
+// builds was type-checked before it was published (`pnpm typecheck`, and CI), and the check would add
+// about half a minute to that start. `pnpm build` and CI build with the check.
+const SKIP_TYPE_CHECK_SETTING = 'SOLDECK_BUILD_SKIP_TYPE_CHECK';
 
 const config: NextConfig = {
   agentRules,
-  output: 'standalone',
+  // No `output: 'standalone'`: `pnpm start` serves the build from this folder with `next start`
+  // (scripts/soldeck/next-dev.mjs), so a separate copy of the server and its dependencies is never used.
   outputFileTracingRoot: fileURLToPath(new URL('../..', import.meta.url)),
   transpilePackages: ['@soldeck/core', '@soldeck/db'],
   serverExternalPackages: ['pg', 'pg-boss'],
@@ -40,7 +41,7 @@ const config: NextConfig = {
     // Turbopack's cache writes can trigger repeated dev reloads on Windows.
     ...(process.platform === 'win32' ? { turbopackFileSystemCacheForDev: false } : {}),
   },
-  ...(allowedDevOrigins?.length ? { allowedDevOrigins } : {}),
+  typescript: { ignoreBuildErrors: process.env[SKIP_TYPE_CHECK_SETTING] === '1' },
   // The security headers every answer carries are set per request by the proxy (src/proxy.ts) and
   // by `apiRoute` (src/api-route.ts). This is the fixed baseline for what Next.js answers without
   // running either: its own redirects and the development server's internal addresses. Where the

@@ -12,7 +12,8 @@ server.on('upgrade', (request, socket) => {
 server.on('connect', (request, socket) => {
   socket.end(['HTTP/1.1 200 Connection Established', '', ''].join(String.fromCharCode(13, 10)));
 });
-server.listen(0, '127.0.0.1', () => {
+// SOLDECK_TEST_LISTEN_HOST: where to listen (a test of a server started on every address by mistake).
+server.listen(0, process.env.SOLDECK_TEST_LISTEN_HOST || '127.0.0.1', () => {
   const marker = globalThis[Symbol.for('soldeck.front-check')] === true;
   console.log(JSON.stringify({ port: server.address().port, marker }));
 });

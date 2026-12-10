@@ -4,9 +4,10 @@
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Yes     installs missing tools without asking
 #
 # What it does:
-#   1. Checks for Node.js 22, pnpm 11, Docker, the Google Cloud CLI and OpenTofu.
+#   1. Checks for Node.js (24, or 22.13 and later), pnpm 11, Docker, the Google Cloud CLI and OpenTofu.
 #      Missing tools are installed with winget, after you agree.
-#   2. Runs `pnpm install` (the project's own dependencies; they are not part of the repository).
+#   2. Runs `pnpm install --frozen-lockfile` (the project's own dependencies, exactly the versions in
+#      pnpm-lock.yaml; they are not part of the repository).
 #   3. Runs `pnpm setup:local` (creates .env and starts the local database).
 # It is safe to run again at any time. It never changes anything in Google Cloud.
 param([switch]$Yes)
@@ -68,14 +69,15 @@ Write-Host ''
 Write-Host 'Step 1 of 3: tools'
 
 $node = Get-NodeVersion
-if ($node -and $node.Major -eq 22 -and $node -ge [version]'22.13.0') {
+# package.json "engines": ^22.13.0 || ^24.0.0
+if ($node -and (($node.Major -eq 22 -and $node -ge [version]'22.13.0') -or $node.Major -eq 24)) {
   Write-Host "  ok       Node.js $node"
 } elseif ($node) {
-  Write-Host "  wrong    Node.js $node found. Soldeck needs 22.13 or later in the Node 22 line."
-  Write-Host '           Install Node.js 22 (https://nodejs.org/en/download, or `nvm install 22`) and run this script again.'
+  Write-Host "  wrong    Node.js $node found. Soldeck needs Node.js 24, or 22.13 or later in the Node 22 line."
+  Write-Host '           Install Node.js 24 (https://nodejs.org/en/download, or `nvm install 24`) and run this script again.'
   exit 1
 } else {
-  Install-WithWinget 'Node.js 22' 'node' 'OpenJS.NodeJS.22' 'https://nodejs.org/en/download'
+  Install-WithWinget 'Node.js 24' 'node' 'OpenJS.NodeJS.24' 'https://nodejs.org/en/download'
   if (-not (Test-Tool 'node')) {
     Write-Host ''
     Write-Host 'Node.js is required for the next steps. Install it, open a new terminal and run this script again.'
@@ -114,8 +116,8 @@ Install-WithWinget 'Google Cloud CLI' 'gcloud' 'Google.CloudSDK' 'https://cloud.
 Install-WithWinget 'OpenTofu' 'tofu' 'OpenTofu.Tofu' 'https://opentofu.org/docs/intro/install/'
 
 Write-Host ''
-Write-Host 'Step 2 of 3: project dependencies (pnpm install)'
-pnpm install
+Write-Host 'Step 2 of 3: project dependencies (pnpm install --frozen-lockfile)'
+pnpm install --frozen-lockfile
 if ($LASTEXITCODE -ne 0) { Write-Host 'pnpm install failed. Fix the error above and run this script again.'; exit 1 }
 
 if ($script:restartNeeded) {
@@ -139,4 +141,5 @@ if ($setupExit -ne 0) {
   exit $setupExit
 }
 Write-Host 'Done. Start Soldeck with:  pnpm start'
-Write-Host 'Then open http://127.0.0.1:3000 and sign in with Google.'
+Write-Host 'The first start builds Soldeck, which takes one to three minutes. Then it opens Soldeck in your'
+Write-Host 'browser, where you sign in with Google.'

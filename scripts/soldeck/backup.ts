@@ -6,9 +6,9 @@ import { createWriteStream, mkdirSync, renameSync, rmSync, statSync } from 'node
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { loadRootEnv } from './env.mjs';
-import { describeDatabaseUrl, findExecutable, rootDirFrom, runCommand, usesComposeDatabase } from './checks';
+import { checkDatabaseUrlSetting, composeContainerState, describeDatabaseUrl, findExecutable, rootDirFrom, usesComposeDatabase } from './checks';
 import {
-  backupPath, COMPOSE_SERVICE, databaseTarget, displayPath, dumpCommand, formatSize, restoreInstructions, type DatabaseTarget, type DumpCommand,
+  backupPath, chooseBackupRoute, databaseTarget, displayPath, dumpCommand, formatSize, restoreInstructions, type DatabaseTarget, type DumpCommand,
 } from './backup-commands';
 import { databaseUrlFromEnv } from '../../packages/db/src/local-database-url';
 
@@ -37,6 +37,8 @@ if (argv.length) {
 
 const rootDir = rootDirFrom(import.meta.url);
 const env = loadRootEnv(rootDir);
+const emptyUrl = checkDatabaseUrlSetting(env);
+if (emptyUrl) fail(`DATABASE_URL ${emptyUrl.detail}, so it is not clear which database Soldeck uses.`, emptyUrl.fix);
 const connectionString = databaseUrlFromEnv(env);
 const composeDb = usesComposeDatabase(env);
 let target: DatabaseTarget;
@@ -48,33 +50,18 @@ try {
 const file = backupPath(rootDir, target.database, new Date());
 // Written under a temporary name first, so a failed run never leaves a file that looks like a backup.
 const partial = `${file}.partial`;
-const command = dumpCommand({ composeDb, rootDir, target, file: partial });
 
-let program: string;
-if (composeDb) {
-  const docker = findExecutable('docker', env);
-  if (!docker) fail('Docker was not found, and the database runs in Docker.', ['Install Docker, or set DATABASE_URL to your own PostgreSQL.']);
-  // One call answers both "is Docker running" and "is this checkout's database container running".
-  // A busy Docker Desktop can take well over 15 s to answer, so wait longer than the doctor checks do.
-  const running = await runCommand(docker, ['compose', '--project-directory', rootDir, 'ps', '--status', 'running', '-q', COMPOSE_SERVICE], 90_000);
-  if (!running.ok) {
-    const said = running.timedOut ? 'it did not answer within 90 seconds' : (running.stderr.split(/\r?\n/)[0] || 'no details');
-    fail(`Docker did not answer (${said}). Is Docker running?`, ['Start Docker Desktop (or the Docker service), then run pnpm backup again.']);
-  }
-  if (!running.stdout) {
-    fail('the Soldeck database container is not running.', ['Start it with pnpm setup:local (or docker compose up -d --wait), then run pnpm backup again.']);
-  }
-  program = docker;
-} else {
-  const pgDump = findExecutable('pg_dump', env);
-  if (!pgDump) {
-    fail(`pg_dump was not found. Your DATABASE_URL points at your own PostgreSQL (${describeDatabaseUrl(connectionString)}), so pnpm backup needs the PostgreSQL client tools on this machine.`,
-      ['Install them in the same major version as the server, or newer (for example `winget install PostgreSQL.PostgreSQL`, `brew install libpq`, `apt install postgresql-client`), then run pnpm backup again.']);
-  }
-  program = pgDump;
-}
+const docker = composeDb ? findExecutable('docker', env) : null;
+const container = composeDb && docker ? await composeContainerState(docker, rootDir) : null;
+const pgDump = findExecutable('pg_dump', env);
+const route = chooseBackupRoute({ composeDb, target, container, pgDumpFound: !!pgDump });
+if (route.kind === 'refuse') fail(route.message, route.fix);
+if (route.kind === 'host' && route.why) console.log(`Note: ${route.why}`);
+const inContainer = route.kind === 'container';
+const command = dumpCommand({ composeDb: inContainer, rootDir, target, file: partial });
+const program = inContainer ? docker! : pgDump!;
 
-console.log(`Backing up ${describeDatabaseUrl(connectionString)}${composeDb ? ' (the bundled PostgreSQL container)' : ''}...`);
+console.log(`Backing up ${describeDatabaseUrl(connectionString)}${inContainer ? " (this checkout's PostgreSQL container)" : ''}...`);
 mkdirSync(dirname(file), { recursive: true });
 const started = Date.now();
 const stderr = await runDump(program, command, partial).catch((error: Error) => {
@@ -94,10 +81,10 @@ console.log(`\nBackup written: ${shown}`);
 console.log(`Size: ${formatSize(size)}, took ${((Date.now() - started) / 1000).toFixed(1)} s${version === null ? '' : `, schema version ${version}`}.`);
 if (version !== null) console.log(`Restore it with a Soldeck version that uses schema version ${version} (the one you have now), not an older one.`);
 console.log('\nTo restore it later (this REPLACES the whole database): stop Soldeck, then run from this folder:');
-const shells: ('powershell' | 'posix')[] = !composeDb ? ['posix'] : process.platform === 'win32' ? ['powershell', 'posix'] : ['posix'];
+const shells: ('powershell' | 'posix')[] = !inContainer ? ['posix'] : process.platform === 'win32' ? ['powershell', 'posix'] : ['posix'];
 for (const shell of shells) {
   if (shells.length > 1) console.log(shell === 'powershell' ? '  In PowerShell:' : '  In bash (Git Bash):');
-  for (const line of restoreInstructions({ composeDb, target, file: shown, shell })) console.log(`    ${line}`);
+  for (const line of restoreInstructions({ composeDb: inContainer, target, file: shown, shell })) console.log(`    ${line}`);
 }
 console.log('If pg_restore reports an error, nothing was loaded: do not start Soldeck, fix the cause and restore again.');
 console.log('Then start Soldeck. A restored database counts as a copy: confirm with pnpm doctor --take-over');

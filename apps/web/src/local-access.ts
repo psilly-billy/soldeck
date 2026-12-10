@@ -58,19 +58,21 @@ export function frontCheckInPlace(): boolean {
 
 /**
  * Refuses (HTTP 503) a way of running Soldeck that could reach beyond this computer or this user:
- * a production build, a declared bind address that is not loopback, or a development server
- * started without the check in front of it (`next dev` by hand instead of `pnpm start`). Reads
- * server settings only, never caller-controlled request headers (Host, X-Forwarded-*). Nothing
- * here can widen access.
+ * a server started without the check in front of it (`next start` or `next dev` by hand instead
+ * of `pnpm start` or `pnpm dev`), or an address to listen on that is not loopback. The production
+ * build that `pnpm start` serves and the development server of `pnpm dev` pass alike: what
+ * matters is where the server listens, not how it was built. The check in front of the server
+ * also refuses every connection that reached a non-loopback address of this computer
+ * (scripts/soldeck/front-check.mjs), and the wrapper that starts Next.js passes the address it
+ * listens on here (scripts/soldeck/next-dev.mjs). Reads server settings only, never
+ * caller-controlled request headers (Host, X-Forwarded-*). Nothing here can widen access.
  */
 export function assertLocalOnlyConfiguration(env: NodeJS.ProcessEnv = process.env): void {
   const nodeEnv = (env.NODE_ENV ?? '').trim().toLowerCase();
-  if (nodeEnv !== '' && nodeEnv !== 'development' && nodeEnv !== 'test') {
-    throw new AuthConfigurationError('Soldeck runs on your own computer only. Start it with pnpm start.');
-  }
   // Every server needs the check in front of it, whatever NODE_ENV says: `NODE_ENV=test next dev`
-  // is a development server too. Only a test runner, which serves nothing, runs app code without it.
-  if (!frontCheckInPlace() && (nodeEnv === 'development' || !isTestRunner())) {
+  // is a server too. Only a test runner, which serves nothing, runs app code without it, and only
+  // as a test (NODE_ENV unset or `test`).
+  if (!frontCheckInPlace() && !(isTestRunner() && (nodeEnv === '' || nodeEnv === 'test'))) {
     throw new AuthConfigurationError('Soldeck was started without its request check. Stop it and start it with pnpm start.');
   }
   const bindAddress = env.SOLDECK_LOCAL_BIND_ADDRESS?.trim() || '127.0.0.1';

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { samePath } from '../scripts/soldeck/checks';
-import { startCommands } from '../scripts/soldeck/start-commands';
+import { buildCommand, startCommands } from '../scripts/soldeck/start-commands';
 
 const rootDir = join(__dirname, '..');
 const script = (app: string, name: string) =>
@@ -11,12 +11,28 @@ const script = (app: string, name: string) =>
 describe('pnpm start commands', () => {
   const [web, worker] = startCommands(rootDir, 3014);
 
-  test('web runs the same command as `pnpm dev`, on the chosen port', () => {
-    // "node ../../scripts/soldeck/next-dev.mjs dev --hostname 127.0.0.1"
-    const [, wrapper, ...rest] = script('web', 'dev').split(' ');
+  test('web runs the production server, the same command as apps/web `start`, on the chosen port', () => {
+    // "node ../../scripts/soldeck/next-dev.mjs start --hostname 127.0.0.1"
+    const [, wrapper, ...rest] = script('web', 'start').split(' ');
+    expect(rest[0]).toBe('start');
     expect(web.cwd).toBe(join(rootDir, 'apps', 'web'));
     expect(web.args).toContain(join(web.cwd, wrapper));
     expect(web.args.slice(-rest.length - 2)).toEqual([...rest, '--port', '3014']);
+    expect(web.args).not.toContain('dev');
+  });
+
+  test('`pnpm dev` stays the development server, through the same wrapper and on 127.0.0.1', () => {
+    expect(script('web', 'dev')).toBe('node ../../scripts/soldeck/next-dev.mjs dev --hostname 127.0.0.1');
+  });
+
+  test('the build is apps/web `build` without the type check, with the parent guard', () => {
+    // "node ../../scripts/soldeck/next-dev.mjs build"
+    const [, wrapper, ...rest] = script('web', 'build').split(' ');
+    const build = buildCommand(rootDir);
+    expect(build.cwd).toBe(join(rootDir, 'apps', 'web'));
+    expect(build.args.slice(-rest.length - 1)).toEqual([join(build.cwd, wrapper), ...rest]);
+    expect(build.env).toEqual({ SOLDECK_BUILD_SKIP_TYPE_CHECK: '1' });
+    expect(build.args[build.args.indexOf('--import') + 1]).toMatch(/^file:\/\/.*\/scripts\/soldeck\/parent-guard\.mjs$/);
   });
 
   test('worker runs the same entry point and env file as `pnpm worker`', () => {

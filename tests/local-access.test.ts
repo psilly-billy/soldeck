@@ -64,8 +64,40 @@ describe('the two checks', () => {
   });
 
   test('a setup that could reach beyond this computer is refused before anything else', () => {
-    const refusal = checkThisComputerAndUser(request('/', { cookie: accessCookie() }), { NODE_ENV: 'production' });
-    expect(refusal).toMatchObject({ reason: 'configuration', status: 503 });
+    for (const env of [{ SOLDECK_LOCAL_BIND_ADDRESS: '0.0.0.0' }, { NODE_ENV: 'production' }] as NodeJS.ProcessEnv[]) {
+      const refusal = checkThisComputerAndUser(request('/', { cookie: accessCookie() }), env);
+      expect(refusal, JSON.stringify(env)).toMatchObject({ reason: 'configuration', status: 503 });
+    }
+  });
+
+  test('the production server pnpm start runs passes every check exactly as the development server does', () => {
+    const holder = globalThis as unknown as Record<symbol, unknown>;
+    const marker = Symbol.for('soldeck.front-check');
+    holder[marker] = true;
+    try {
+      for (const nodeEnv of ['production', 'development']) {
+        const env = { NODE_ENV: nodeEnv, SOLDECK_LOCAL_BIND_ADDRESS: '127.0.0.1' } as NodeJS.ProcessEnv;
+        expect(checkThisComputerAndUser(request('/api/anything', { cookie: accessCookie() }), env), nodeEnv).toBeNull();
+        // The Host of another site (DNS rebinding), with the key: 403.
+        expect(checkThisComputerAndUser(request('/api/anything', { host: 'evil.example:3000', cookie: accessCookie() }), env))
+          .toMatchObject({ reason: 'host', status: 403 });
+        // Without the key: 401.
+        expect(checkThisComputerAndUser(request('/api/anything'), env)).toMatchObject({ reason: 'access_link_required', status: 401 });
+        // Another site's page, and a page on another port of this computer, with the key: 403.
+        for (const headers of [
+          { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' },
+          { origin: 'http://127.0.0.1:9999', 'sec-fetch-site': 'same-site' },
+        ]) {
+          expect(checkThisComputerAndUser(request('/api/anything', { ...headers, cookie: accessCookie() }, 'POST'), env))
+            .toMatchObject({ reason: 'cross_site', status: 403 });
+        }
+        // A listening address beyond this computer: 503 for everything.
+        expect(checkThisComputerAndUser(request('/', { cookie: accessCookie() }), { ...env, SOLDECK_LOCAL_BIND_ADDRESS: '0.0.0.0' }))
+          .toMatchObject({ reason: 'configuration', status: 503 });
+      }
+    } finally {
+      delete holder[marker];
+    }
   });
 
   test('no address is exempt from the key by its own name: only the caller that answers the access address says so', () => {
@@ -439,9 +471,15 @@ describe('a server needs the check in front of it', () => {
     }
     // A value passed in by the caller does not make the process a test runner.
     expect(() => assertLocalOnlyConfiguration({ NODE_ENV: 'test', VITEST: 'true' } as NodeJS.ProcessEnv)).toThrow(AuthConfigurationError);
+    // A production server needs it too.
+    vi.stubEnv('VITEST', 'true');
+    expect(() => assertLocalOnlyConfiguration({ NODE_ENV: 'production' } as NodeJS.ProcessEnv)).toThrow('Soldeck was started without its request check');
+    vi.stubEnv('VITEST', '');
     holder[marker] = true;
     try {
-      for (const env of [{}, { NODE_ENV: 'test' }, { NODE_ENV: 'development' }] as NodeJS.ProcessEnv[]) expect(() => assertLocalOnlyConfiguration(env)).not.toThrow();
+      for (const env of [{}, { NODE_ENV: 'test' }, { NODE_ENV: 'development' }, { NODE_ENV: 'production' }] as NodeJS.ProcessEnv[]) {
+        expect(() => assertLocalOnlyConfiguration(env)).not.toThrow();
+      }
     } finally {
       delete holder[marker];
     }

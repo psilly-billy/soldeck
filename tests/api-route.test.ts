@@ -130,7 +130,7 @@ describe('apiRoute: the order of the checks', () => {
   });
 
   test('a setup that could reach beyond this computer is refused (503)', async () => {
-    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('SOLDECK_LOCAL_BIND_ADDRESS', '0.0.0.0');
     const response = await ok()(request());
     expect(response.status).toBe(503);
     expect(hasSecurityHeaders(response.headers)).toBe(true);

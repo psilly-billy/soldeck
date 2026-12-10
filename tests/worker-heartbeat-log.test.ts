@@ -1,0 +1,77 @@
+import { inject, expect, test } from 'vitest';
+import { heartbeatErrorReason, heartbeatFailureLog, startHeartbeat } from '../apps/worker/src/heartbeat';
+import { createDatabase } from '../packages/db/src/index';
+import { createTestDatabase } from './test-database';
+
+const URL_WITH_PASSWORD = 'postgres://soldeck:Sup3r-Secret-Value@127.0.0.1:5439/soldeck';
+
+test('the reason is printed, at most once a minute while it keeps failing, and recovery is one line', () => {
+  let clock = 1_000_000;
+  const lines: string[] = [];
+  const log = heartbeatFailureLog({ connectionString: URL_WITH_PASSWORD, log: line => lines.push(line), now: () => clock });
+  const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5439'), { code: 'ECONNREFUSED' });
+
+  log.failed(refused);
+  expect(lines).toEqual(['Worker heartbeat could not be updated: connect ECONNREFUSED 127.0.0.1:5439']);
+  for (let i = 0; i < 3; i++) {
+    clock += 15_000;
+    log.failed(refused);
+  }
+  expect(lines).toHaveLength(1);
+  clock += 15_000;
+  log.failed(refused);
+  expect(lines).toHaveLength(2);
+  expect(lines[1]).toBe('Worker heartbeat could not be updated: connect ECONNREFUSED 127.0.0.1:5439 (failing for 60 s, 5 attempts)');
+
+  clock += 15_000;
+  log.succeeded();
+  expect(lines[2]).toBe('Worker heartbeat is updated again (it failed 5 times over 75 s).');
+  log.succeeded();
+  expect(lines).toHaveLength(3);
+
+  // A new failure after a recovery is printed at once.
+  clock += 1_000;
+  log.failed(new Error('Connection terminated due to connection timeout'));
+  expect(lines[3]).toBe('Worker heartbeat could not be updated: Connection terminated due to connection timeout');
+});
+
+test('the reason never carries the connection string or its password', () => {
+  const reasons = [
+    heartbeatErrorReason(new Error(`could not connect with ${URL_WITH_PASSWORD}: refused`), URL_WITH_PASSWORD),
+    heartbeatErrorReason(new Error('bad url postgresql://a:other-pass@db.internal:5432/x'), URL_WITH_PASSWORD),
+    heartbeatErrorReason(new Error('the server said Sup3r-Secret-Value is wrong'), URL_WITH_PASSWORD),
+    heartbeatErrorReason(new Error('password authentication failed for user "soldeck"\nsecond line'), URL_WITH_PASSWORD),
+  ];
+  for (const reason of reasons) {
+    expect(reason).not.toContain('Sup3r-Secret-Value');
+    expect(reason).not.toContain('other-pass');
+    expect(reason).not.toMatch(/postgres(ql)?:\/\//);
+  }
+  expect(reasons[0]).toBe('could not connect with [connection string]: refused');
+  expect(reasons[3]).toBe('password authentication failed for user "soldeck"');
+  expect(heartbeatErrorReason(Object.assign(new Error(''), { code: 'ETIMEDOUT' }), URL_WITH_PASSWORD)).toBe('ETIMEDOUT');
+  expect(heartbeatErrorReason('plain text', URL_WITH_PASSWORD)).toBe('plain text');
+});
+
+test('a running heartbeat says why it fails, once, and says when it works again', async () => {
+  const database = await createTestDatabase({ template: inject('soldeckTemplateDatabase') });
+  const admin = createDatabase(database.url);
+  const lines: string[] = [];
+  let stop: (() => Promise<void>) | null = null;
+  try {
+    stop = await startHeartbeat(database.url, false, { intervalMs: 25, log: line => lines.push(line) });
+    await admin.query('ALTER TABLE worker_heartbeats RENAME TO worker_heartbeats_away');
+    await expect.poll(() => lines.length, { timeout: 5_000 }).toBeGreaterThan(0);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^Worker heartbeat could not be updated: .*worker_heartbeats.* does not exist/);
+    expect(lines[0]).not.toContain(database.url);
+    await admin.query('ALTER TABLE worker_heartbeats_away RENAME TO worker_heartbeats');
+    await expect.poll(() => lines.length, { timeout: 5_000 }).toBe(2);
+    expect(lines[1]).toMatch(/^Worker heartbeat is updated again \(it failed \d+ times? over \d+ s\)\.$/);
+  } finally {
+    await stop?.();
+    await admin.end();
+    await database.drop();
+  }
+});

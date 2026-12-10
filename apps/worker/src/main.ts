@@ -4,7 +4,7 @@ import { FakeBucketsAdapter, GcpBucketsAdapter } from './gcp-buckets';
 import { GcpResourceDeletionAdapter } from './gcp-resource-deletion';
 import { FakeGoogleResourceDeletionAdapter } from '../../../packages/core/src/external-resources';
 import { discoverGcpProjectArchitecture } from './gcp-project-architecture';
-import { startHeartbeat } from './heartbeat';
+import { repeatedFailureLog, startHeartbeat } from './heartbeat';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
@@ -26,7 +26,7 @@ import {
 } from '@soldeck/core';
 import { githubAppClientFromEnv } from '@soldeck/core/github-app';
 import {
-  backfillLegacyStateBuckets, backgroundWorkAllowed, createBackgroundWorkGate, createDatabase, DEFAULT_ORGANIZATION_ID, deployments, dispatchGitHubAppWebhook, findStateRowFor, getInstallIdentity, LOCAL_DATABASE_URL, migrate,
+  backfillLegacyStateBuckets, backgroundWorkAllowed, createBackgroundWorkGate, createDatabase, DEFAULT_ORGANIZATION_ID, deployments, dispatchGitHubAppWebhook, findStateRowFor, getInstallIdentity, databaseUrlFromEnv, migrate,
   gateBackgroundWork, pollGitHubBranches, readSoldeckSession, resolveProjectReach, runAuditTeardownWorker, runDeploymentWorker, runDiscoveryWorker,
   runDatabaseAdminWorker, runDiscoverySchedulerTick, runOperationsWorker, runStructuralWorker, runVerificationWorker, startQueue,
 } from '@soldeck/db';
@@ -57,7 +57,7 @@ import { consumeGitHubWebhookSubscription, githubWebhookSubscriptionConfig } fro
 import { logWorkerStartupSummary } from './startup-summary';
 import { runApplicationDeletionWorker } from '../../../packages/db/src/application-deletion';
 
-const connectionString = process.env.DATABASE_URL ?? LOCAL_DATABASE_URL;
+const connectionString = databaseUrlFromEnv();
 logWorkerStartupSummary(process.env, connectionString);
 const pool = createDatabase(connectionString);
 const useFake = process.env.SOLDECK_USE_FAKE_CLOUD === 'true';
@@ -214,12 +214,21 @@ try {
     );
 
     const stop = new AbortController();
+    const failureLog = (failure: string, recovered: string) =>
+      repeatedFailureLog({ failure, recovered, connectionString, log: console.error });
+    const discoveryFailures = failureLog(
+      'Scheduled discovery could not reconcile jobs or enqueue a scan', 'Scheduled discovery works again');
+    const branchPollFailures = failureLog(
+      'GitHub branch polling could not read or update its schedule', 'GitHub branch polling works again');
+    const imageMarkFailures = failureLog(
+      'Image cleanup could not list the image repositories to check', 'Image cleanup can list the image repositories again');
     const discoveryScheduler = (async () => {
       while (!stop.signal.aborted) {
         try {
           await runDiscoverySchedulerTick(pool, boss, stop.signal);
-        } catch {
-          if (!stop.signal.aborted) console.error('Scheduled discovery could not reconcile jobs or enqueue a scan.');
+          discoveryFailures.succeeded();
+        } catch (error) {
+          if (!stop.signal.aborted) discoveryFailures.failed(error);
         }
         await delay(30_000, undefined, { signal: stop.signal }).catch(error => {
           if (!stop.signal.aborted) throw error;
@@ -231,8 +240,9 @@ try {
       while (!stop.signal.aborted) {
         try {
           await pollGitHubBranches(pool, boss, git, stop.signal);
-        } catch {
-          if (!stop.signal.aborted) console.error('GitHub branch polling could not read or update its schedule.');
+          branchPollFailures.succeeded();
+        } catch (error) {
+          if (!stop.signal.aborted) branchPollFailures.failed(error);
         }
         await delay(30_000, undefined, { signal: stop.signal }).catch(error => {
           if (!stop.signal.aborted) throw error;
@@ -254,8 +264,9 @@ try {
             (projectId, region, run) => withImageRepositoryLock(pool, projectId, region, run), stop.signal,
             (projectId, region) => imageCleanupReferences(pool, projectId, region));
           for (const line of lines) console.log(line);
-        } catch {
-          if (!stop.signal.aborted) console.error('Image cleanup could not list the image repositories to check.');
+          imageMarkFailures.succeeded();
+        } catch (error) {
+          if (!stop.signal.aborted) imageMarkFailures.failed(error);
         }
       }
     })();

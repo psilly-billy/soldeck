@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import config from '../apps/web/next.config';
 import { MAX_BODY_LIMIT_BYTES } from '../apps/web/src/json-body';
 import {
@@ -92,5 +92,31 @@ describe('the request body Next.js keeps before the proxy runs', () => {
     expect(kept as number).toBeLessThanOrEqual(4 * 1024 * 1024);
     // What is left of a cut-off body is more than every route's limit.
     expect((kept as number) - LARGEST_CHUNK_BYTES).toBeGreaterThan(MAX_BODY_LIMIT_BYTES);
+  });
+});
+
+describe('how pnpm start builds and serves the web app', () => {
+  test('no standalone copy: pnpm start serves the build from this folder with next start', () => {
+    expect(config.output).toBeUndefined();
+  });
+
+  test('no setting lets other origins use the development server', () => {
+    expect(config.allowedDevOrigins).toBeUndefined();
+    const source = fs.readFileSync(path.join(import.meta.dirname, '..', 'apps', 'web', 'next.config.ts'), 'utf8');
+    expect(source).not.toContain('SOLDECK_ALLOWED_DEV_ORIGINS');
+  });
+
+  test('the type check is left out only when pnpm start asks for it (pnpm build and CI keep it)', async () => {
+    expect(config.typescript?.ignoreBuildErrors).toBe(false);
+    const previous = process.env.SOLDECK_BUILD_SKIP_TYPE_CHECK;
+    process.env.SOLDECK_BUILD_SKIP_TYPE_CHECK = '1';
+    try {
+      vi.resetModules();
+      const fresh = (await import('../apps/web/next.config')).default;
+      expect(fresh.typescript?.ignoreBuildErrors).toBe(true);
+    } finally {
+      if (previous === undefined) delete process.env.SOLDECK_BUILD_SKIP_TYPE_CHECK;
+      else process.env.SOLDECK_BUILD_SKIP_TYPE_CHECK = previous;
+    }
   });
 });

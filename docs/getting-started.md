@@ -13,7 +13,7 @@ This page takes you from nothing to a running service. You install and start Sol
 
 | Tool | Version | What it is for |
 |---|---|---|
-| [Node.js](https://nodejs.org/en/download) | 22.13 or later in the Node 22 line | Runs the web app and the worker. Soldeck refuses any other major version. |
+| [Node.js](https://nodejs.org/en/download) | 24, or 22.13 or later in the Node 22 line | Runs the web app and the worker. Soldeck refuses any other major version, Node 23 and 25 included. |
 | [pnpm](https://pnpm.io/installation) | 11 | Installs packages and runs Soldeck's commands. Another major version shows a warning instead of failing. Run `corepack enable` to get the right version. On Linux with a system-wide Node.js install, run `sudo corepack enable`. |
 | [Docker](https://docs.docker.com/get-docker/) with Compose v2 | any current version | Runs the local PostgreSQL database. Docker must be running. On Linux, your user must be in the `docker` group. You do not need Docker if you set `DATABASE_URL` to your own PostgreSQL (see [Settings](settings.md)). |
 | [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) (`gcloud`) | any current version | Soldeck uses it to sign you in with Google. You do not need to sign in before you start. |
@@ -43,8 +43,8 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 The installer works in three steps:
 
-1. **Tools.** It checks for Node.js 22, pnpm, Docker, the Google Cloud CLI and OpenTofu. On Windows, it installs missing tools with winget. On macOS, it uses Homebrew. On Linux, it installs pnpm and prints the official install page for anything else that is missing. It stops if Node.js is the wrong version or is still missing after this step.
-2. **Dependencies.** It runs `pnpm install` to download the packages Soldeck needs, as they are not part of the repository.
+1. **Tools.** It checks for Node.js (24, or 22.13 or later), pnpm, Docker, the Google Cloud CLI and OpenTofu. On Windows, it installs missing tools with winget. On macOS, it uses Homebrew. On Linux, it installs pnpm and prints the official install page for anything else that is missing. When Node.js is missing it installs Node.js 24. It stops if Node.js is the wrong version or is still missing after this step.
+2. **Dependencies.** It runs `pnpm install --frozen-lockfile` to download the packages Soldeck needs, exactly the versions listed in `pnpm-lock.yaml`, as they are not part of the repository.
 3. **Local setup.** It runs `pnpm setup:local`. That command creates `.env` from `.env.example` when none exists and starts PostgreSQL in Docker.
 
 A few things to expect while the installer runs:
@@ -57,7 +57,7 @@ A few things to expect while the installer runs:
 If you already have the tools, you can run the setup steps yourself:
 
 ```sh
-pnpm install
+pnpm install --frozen-lockfile
 pnpm setup:local
 ```
 
@@ -67,7 +67,11 @@ pnpm setup:local
 pnpm start
 ```
 
-This starts the web app and the worker in one terminal. Wait for this line:
+This starts the web app and the worker in one terminal.
+
+The first start builds the web app first, which takes one to three minutes (41 seconds on a fast laptop). The terminal says `Building Soldeck for its first start` and prints a line every 30 seconds. Later starts skip this and are ready in a few seconds; after an update, or after you change a file in the folder, Soldeck builds once more and says `Soldeck's files changed since it was last built`. Files your system or editor leave in the folder (`.DS_Store`, `Thumbs.db`, backup and swap files) do not count. If the build fails, Soldeck stops and prints the end of the build output and where the whole of it is (`.local/logs/web-build.log`).
+
+Wait for this line:
 
 ```text
 Soldeck is ready: it is opening in your browser.

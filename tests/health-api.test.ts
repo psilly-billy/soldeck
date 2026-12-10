@@ -30,7 +30,7 @@ test('readiness requires a contiguous schema, fresh worker and valid auth while 
     // Provisioning is configured when a Google account is signed in (Vitest's default session is).
     expect(await (await checkHealth(pool, env)).json()).toMatchObject({ provisioning: { status: 'configured' } });
 
-    const badAuth = await checkHealth(pool, { NODE_ENV: 'production' });
+    const badAuth = await checkHealth(pool, { NODE_ENV: 'test', SOLDECK_LOCAL_BIND_ADDRESS: '0.0.0.0' });
     expect(badAuth.status).toBe(503);
     expect(await badAuth.json()).toMatchObject({ authentication: { status: 'misconfigured' } });
 

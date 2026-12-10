@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
-  backupFileName, backupPath, databaseTarget, displayPath, dumpCommand, formatSize, restoreInstructions,
+  backupFileName, backupPath, chooseBackupRoute, databaseTarget, displayPath, dumpCommand, formatSize, parsePublishedPort, restoreInstructions,
 } from '../scripts/soldeck/backup-commands';
+import { composeContainerState, type CommandResult } from '../scripts/soldeck/checks';
 
 const rootDir = join(__dirname, '..');
 
@@ -111,4 +112,62 @@ describe('restoreInstructions (printed, never run)', () => {
 test('pnpm backup is wired in package.json', () => {
   const pkg = JSON.parse(readFileSync(join(rootDir, 'package.json'), 'utf8')) as { scripts: Record<string, string> };
   expect(pkg.scripts.backup).toBe('node --import tsx scripts/soldeck/backup.ts');
+});
+
+describe('pnpm backup: which pg_dump', () => {
+  const bundled = databaseTarget('postgres://soldeck:secret@127.0.0.1:5439/soldeck');
+  const route = (container: Parameters<typeof chooseBackupRoute>[0]['container'], pgDumpFound: boolean, target = bundled) =>
+    chooseBackupRoute({ composeDb: true, target, container, pgDumpFound });
+
+  test("the container's pg_dump only when DATABASE_URL leads to this checkout's running container", () => {
+    expect(route({ state: 'running', host: '127.0.0.1', port: 5439 }, false)).toEqual({ kind: 'container' });
+    expect(route({ state: 'running', host: '0.0.0.0', port: 5439 }, false)).toEqual({ kind: 'container' });
+    expect(route({ state: 'running', host: '127.0.0.1', port: 5439 }, true, databaseTarget('postgres://u:p@localhost:5439/soldeck'))).toEqual({ kind: 'container' });
+  });
+
+  test("a database on the bundled port that is not this checkout's container is never dumped from the container", () => {
+    // This checkout's container still publishes the old port; DATABASE_URL names another server.
+    const moved = databaseTarget('postgres://soldeck:secret@127.0.0.1:55439/other');
+    const stale = route({ state: 'running', host: '127.0.0.1', port: 5439 }, false, moved);
+    expect(stale.kind).toBe('refuse');
+    expect(stale.kind === 'refuse' && stale.message).toContain("this checkout's database container publishes 127.0.0.1:5439, not 127.0.0.1:55439");
+    expect(route({ state: 'running', host: '127.0.0.1', port: 5439 }, true, moved)).toMatchObject({ kind: 'host', why: expect.stringContaining('pg_dump on this computer') });
+    // Not running here: another checkout's container or a PostgreSQL on this computer serves the port.
+    for (const container of [{ state: 'not_running' } as const, { state: 'docker_unavailable', reason: 'no answer' } as const, null]) {
+      const refused = route(container, false);
+      expect(refused.kind).toBe('refuse');
+      expect(refused.kind === 'refuse' && refused.message).not.toContain('secret');
+      expect(route(container, true).kind).toBe('host');
+    }
+    expect(route({ state: 'running', host: '', port: null }, false).kind).toBe('refuse');
+  });
+
+  test('your own PostgreSQL: the pg_dump on this computer, or a clear refusal', () => {
+    const own = databaseTarget('postgres://u:p@db.internal:5432/prod');
+    expect(chooseBackupRoute({ composeDb: false, target: own, container: null, pgDumpFound: true })).toEqual({ kind: 'host' });
+    const missing = chooseBackupRoute({ composeDb: false, target: own, container: null, pgDumpFound: false });
+    expect(missing.kind === 'refuse' && missing.message).toContain('pg_dump was not found');
+  });
+
+  test('published port parsing', () => {
+    expect(parsePublishedPort('127.0.0.1:5439\n')).toEqual({ host: '127.0.0.1', port: 5439 });
+    expect(parsePublishedPort('[::1]:5440')).toEqual({ host: '::1', port: 5440 });
+    expect(parsePublishedPort('0.0.0.0:5439\n:::5439')).toEqual({ host: '0.0.0.0', port: 5439 });
+    expect(parsePublishedPort('')).toEqual({ host: '', port: null });
+  });
+
+  test("the container is asked about in this checkout's Compose project only", async () => {
+    const calls: string[][] = [];
+    const answer = (stdout: string, ok = true, timedOut = false): CommandResult => ({ ok, stdout, stderr: ok ? '' : 'boom', timedOut });
+    const run = (answers: CommandResult[]) => async (_file: string, args: string[]) => { calls.push(args); return answers.shift()!; };
+    expect(await composeContainerState('docker', '/work/a', run([answer('abc123'), answer('127.0.0.1:5439')])))
+      .toEqual({ state: 'running', host: '127.0.0.1', port: 5439 });
+    expect(calls).toEqual([
+      ['compose', '--project-directory', '/work/a', 'ps', '--status', 'running', '-q', 'postgres'],
+      ['compose', '--project-directory', '/work/a', 'port', 'postgres', '5432'],
+    ]);
+    expect(await composeContainerState('docker', '/work/a', run([answer('')]))).toEqual({ state: 'not_running' });
+    expect(await composeContainerState('docker', '/work/a', run([answer('', false, true)])))
+      .toEqual({ state: 'docker_unavailable', reason: 'no answer within 90 seconds' });
+  });
 });

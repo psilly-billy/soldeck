@@ -3,10 +3,13 @@ services:
     image: postgres:16
     environment:
       POSTGRES_USER: soldeck
-      POSTGRES_PASSWORD: soldeck
+      # Random, from SOLDECK_DB_PASSWORD in the repo-root .env (`pnpm setup:local` writes it).
+      # PostgreSQL reads it only when it creates its data, the first time. Without it, a new database
+      # refuses to start, and an existing one keeps the password it already has.
+      POSTGRES_PASSWORD: ${SOLDECK_DB_PASSWORD:-}
       POSTGRES_DB: soldeck
     ports:
-      # Host port comes from SOLDECK_DB_PORT in the repo-root .env (Compose reads that file).
+      # This computer only. Host port from SOLDECK_DB_PORT in the repo-root .env (Compose reads that file).
       - "127.0.0.1:${SOLDECK_DB_PORT:-5439}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data

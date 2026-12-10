@@ -1,6 +1,8 @@
 // Prerequisite and health checks shared by `pnpm setup:local` and `pnpm doctor`.
-// Every check here is read-only. Pure helpers (version parsing, formatting) are unit tested in tests/local-tooling.test.ts.
-import { execFile } from 'node:child_process';
+// Every check here is read-only; the one exception is the bundled database's password at the end
+// (`ensureBundledDatabasePassword`), which only setup uses. Pure helpers are unit tested in tests/local-tooling.test.ts.
+import { execFile, spawn } from 'node:child_process';
+import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { Agent, request as httpRequest } from 'node:http';
 import { createRequire } from 'node:module';
@@ -14,7 +16,9 @@ import {
 import {
   resolveTofuBinary, TofuBinaryError, tofuStartFailureCode, tofuStartFailureMessage, type TofuBinary,
 } from '../../packages/core/src/tofu-binary';
-import { localDatabasePort, parsePort } from '../../packages/db/src/local-database-url';
+import { databaseUrlFromEnv, localDatabasePort, parsePort } from '../../packages/db/src/local-database-url';
+import { parseEnvText } from './env.mjs';
+import { COMPOSE_SERVICE, parsePublishedPort, type ComposeContainerState } from './backup-commands';
 import { DATABASE_SCHEMA_VERSION } from '../../packages/db/src/schema-version';
 
 /** Same value as `DEFAULT_ORGANIZATION_ID` in packages/db (a local install has one organization). */
@@ -22,6 +26,8 @@ const DEFAULT_ORGANIZATION_ID = '00000000-0000-4000-8000-000000000001';
 
 export const DEFAULT_WEB_PORT = 3000;
 export const MIN_NODE = { major: 22, minor: 13, patch: 0 };
+/** The Node.js lines Soldeck is tested on (CI), with the lowest release of each: package.json engines "^22.13.0 || ^24.0.0". */
+export const SUPPORTED_NODE_LINES = [MIN_NODE, { major: 24, minor: 0, patch: 0 }] as const;
 export const PNPM_MAJOR = 11;
 
 export type CheckStatus = 'pass' | 'warn' | 'fail' | 'skip';
@@ -60,10 +66,10 @@ export function formatVersion(v: Version): string {
   return `${v.major}.${v.minor}.${v.patch}`;
 }
 
-/** package.json engines: ">=22.13 <23". */
+/** package.json engines: "^22.13.0 || ^24.0.0". */
 export function nodeVersionSupported(version: string): boolean {
   const v = parseVersion(version);
-  return !!v && v.major === MIN_NODE.major && compareVersions(v, MIN_NODE) >= 0;
+  return !!v && SUPPORTED_NODE_LINES.some(line => v.major === line.major && compareVersions(v, line) >= 0);
 }
 
 /** pnpm version from `npm_config_user_agent` ("pnpm/11.2.2 npm/? node/v22.23.2 win32 x64"). */
@@ -149,6 +155,23 @@ export function findExecutable(name: string, env: Env = process.env): string | n
 }
 
 export interface CommandResult { ok: boolean; stdout: string; stderr: string; timedOut: boolean }
+
+/**
+ * How long the local tooling (doctor, setup, backup) waits for any one Docker command. A busy or
+ * starting Docker Desktop can take well over 15 s to answer even `docker info`; a command that does
+ * not answer in this time is reported as "did not answer", never as "not running" or "not found".
+ */
+export const DOCKER_TIMEOUT_MS = 90_000;
+
+/** Runs a Docker command with the shared wait (`DOCKER_TIMEOUT_MS`). */
+export function runDocker(docker: string, args: string[], timeoutMs = DOCKER_TIMEOUT_MS): Promise<CommandResult> {
+  return runCommand(docker, args, timeoutMs);
+}
+
+/** "90 seconds" */
+export function dockerWaitText(timeoutMs = DOCKER_TIMEOUT_MS): string {
+  return `${Math.round(timeoutMs / 1000)} seconds`;
+}
 
 /** Runs a resolved executable with a timeout. .cmd/.bat files (gcloud on Windows) go through the shell. */
 export function runCommand(file: string, args: string[], timeoutMs = 20_000): Promise<CommandResult> {
@@ -359,8 +382,8 @@ export function checkNode(version = process.versions.node): CheckResult {
   const ok = nodeVersionSupported(version);
   return {
     title: 'Node.js', status: ok ? 'pass' : 'fail', need: 'now',
-    detail: ok ? version : `${version} found; Soldeck needs 22.13 or later in the Node 22 line`,
-    fix: ['Install Node.js 22 LTS (22.13+): https://nodejs.org/en/download (or `nvm install 22` / `fnm install 22`)'],
+    detail: ok ? version : `${version} found; Soldeck needs Node.js 24, or 22.13 or later in the Node 22 line`,
+    fix: ['Install Node.js 24: https://nodejs.org/en/download (or `nvm install 24` / `fnm install 24`)'],
   };
 }
 
@@ -382,23 +405,56 @@ export interface DockerState {
   docker: string | null; running: boolean; composeVersion: string | null;
   /** Linux: the daemon runs but this user may not use its socket (not in the `docker` group). */
   permissionDenied?: boolean;
+  /** `docker info` did not answer within `DOCKER_TIMEOUT_MS`: Docker is busy or starting, not known to be stopped. */
+  timedOut?: boolean;
+  /** `docker compose version` did not answer within `DOCKER_TIMEOUT_MS`. */
+  composeTimedOut?: boolean;
+  /** The wait that was used, for the messages. */
+  timeoutMs?: number;
 }
 
-export async function inspectDocker(env: Env = process.env): Promise<DockerState> {
+export async function inspectDocker(env: Env = process.env, timeoutMs = DOCKER_TIMEOUT_MS,
+  run: (file: string, args: string[], timeoutMs: number) => Promise<CommandResult> = runCommand): Promise<DockerState> {
   const docker = findExecutable('docker', env);
   if (!docker) return { docker: null, running: false, composeVersion: null };
   const [info, compose] = await Promise.all([
-    runCommand(docker, ['info', '--format', '{{.ServerVersion}}'], 20_000),
-    runCommand(docker, ['compose', 'version', '--short'], 15_000),
+    run(docker, ['info', '--format', '{{.ServerVersion}}'], timeoutMs),
+    run(docker, ['compose', 'version', '--short'], timeoutMs),
   ]);
-  const running = info.ok && !!info.stdout;
-  const permissionDenied = !running && /permission denied/i.test(`${info.stderr}\n${info.stdout}`);
-  return { docker, running, composeVersion: compose.ok ? compose.stdout : null, permissionDenied };
+  return dockerStateFrom(docker, info, compose, timeoutMs);
 }
 
-export function checkDocker(state: DockerState, needed: boolean): CheckResult[] {
+/** What the answers of `docker info` and `docker compose version` say. Pure. */
+export function dockerStateFrom(docker: string, info: CommandResult, compose: CommandResult, timeoutMs = DOCKER_TIMEOUT_MS): DockerState {
+  const running = info.ok && !!info.stdout;
+  const permissionDenied = !running && !info.timedOut && /permission denied/i.test(`${info.stderr}\n${info.stdout}`);
+  return {
+    docker, running, composeVersion: compose.ok ? compose.stdout : null, permissionDenied,
+    timedOut: !running && info.timedOut, composeTimedOut: !compose.ok && compose.timedOut, timeoutMs,
+  };
+}
+
+/**
+ * Docker and Compose results. `databaseAnswers`: the database Soldeck uses already answers on its
+ * port, so a Docker that is slow to answer is a warning (Soldeck can run), not a failure.
+ */
+export function checkDocker(state: DockerState, needed: boolean, databaseAnswers = false): CheckResult[] {
   const need: CheckNeed = 'now';
   const off = !needed;
+  const wait = dockerWaitText(state.timeoutMs);
+  const slow = (title: string, command: string): CheckResult => off
+    ? { title, status: 'skip', detail: `\`${command}\` did not answer within ${wait} (not needed: DATABASE_URL points at your own database)` }
+    : databaseAnswers
+      ? {
+          title, status: 'warn',
+          detail: `\`${command}\` did not answer within ${wait}; Docker is busy or still starting. The database already answers on its port, so Soldeck can run`,
+          fix: ['If this lasts, restart Docker Desktop (Linux: `sudo systemctl restart docker`), then run this command again'],
+        }
+      : {
+          title, status: 'fail', need,
+          detail: `\`${command}\` did not answer within ${wait}; Docker is busy or still starting (this does not mean it is stopped)`,
+          fix: ['Wait until Docker Desktop says it is running, or restart it (Linux: `sudo systemctl restart docker`), then run this command again'],
+        };
   if (!state.docker) {
     return [{
       title: 'Docker', status: off ? 'skip' : 'fail', need,
@@ -411,6 +467,7 @@ export function checkDocker(state: DockerState, needed: boolean): CheckResult[] 
   }
   const results: CheckResult[] = [state.running
     ? { title: 'Docker', status: 'pass', detail: 'running' }
+    : state.timedOut ? slow('Docker', 'docker info')
     : state.permissionDenied ? {
         title: 'Docker', status: off ? 'skip' : 'fail', need,
         detail: 'the Docker daemon is running, but your user may not use it (permission denied on the Docker socket)',
@@ -422,7 +479,9 @@ export function checkDocker(state: DockerState, needed: boolean): CheckResult[] 
         fix: ['Start Docker Desktop (Linux: `sudo systemctl start docker`), then run this command again'],
       }];
   const compose = parseVersion(state.composeVersion ?? undefined);
-  if (!compose || compose.major < 2) {
+  if (!state.composeVersion && state.composeTimedOut) {
+    results.push(slow('Docker Compose', 'docker compose version'));
+  } else if (!compose || compose.major < 2) {
     results.push({
       title: 'Docker Compose', status: off ? 'skip' : 'fail', need,
       detail: state.composeVersion ? `${state.composeVersion} found; Compose v2 is required` : 'the `docker compose` plugin was not found',
@@ -551,20 +610,132 @@ export async function checkTofu(
     : warn(`${binary.file} did not report a version`);
 }
 
-export async function checkDatabasePort(env: Env, docker: DockerState, composeDir: string): Promise<CheckResult> {
-  const port = localDatabasePort(env);
+/** A database check that also says when the database on the port belongs to another folder's Compose project. */
+export type DatabasePortResult = CheckResult & {
+  /** The database there is not this folder's container but this folder uses it: setup must not start Compose here. */
+  notOurs?: { folder: string | null };
+};
+
+/** Whose PostgreSQL holds the port: answers of Docker and of a sign-in with this folder's settings. */
+export interface DatabasePortFacts {
+  port: number;
+  inUse: boolean;
+  /** `docker compose port` of this folder's project names exactly this port. */
+  ours: boolean;
+  /** Docker did not answer in time, so whose port it is could not be asked. */
+  dockerTimedOut: boolean;
+  /** The Compose container of another folder that publishes the port, when Docker says so. */
+  owner: { project: string; folder: string } | null;
+  /** Signing in with this folder's settings (DATABASE_URL or the bundled database's user and password). */
+  signIn: LoginAnswer | null;
+}
+
+/** Steps to change the shared database's password from the folder that owns its container. */
+export function rotateFromOwnerSteps(folder: string): string[] {
+  return [
+    `To change that database's password, run it from the folder that owns the container: cd "${folder}", then pnpm setup:local (stop every Soldeck that uses the database first)`,
+    `Then copy the SOLDECK_DB_PASSWORD line from "${join(folder, '.env')}" into this folder's .env (if this folder has DATABASE_URL, put the new password into it instead)`,
+  ];
+}
+
+/**
+ * The database port check, from its facts. Pure. A port that holds a database this folder's settings
+ * already sign in to is never answered with "pick another port": that would give this folder a new,
+ * empty database and hide the data in the one it uses.
+ */
+export function databasePortResult(facts: DatabasePortFacts): DatabasePortResult {
+  const { port } = facts;
   const title = `Database port ${port}`;
-  if (!await portInUse(port)) return { title, status: 'pass', detail: 'free' };
-  if (docker.docker && docker.running) {
-    const mapped = await runCommand(docker.docker, ['compose', '--project-directory', composeDir, 'port', 'postgres', '5432'], 15_000);
-    if (mapped.ok && parsePort(mapped.stdout.split(':').pop()) === port) {
-      return { title, status: 'pass', detail: "in use by this checkout's PostgreSQL container" };
+  if (!facts.inUse) return { title, status: 'pass', detail: 'free' };
+  if (facts.ours) return { title, status: 'pass', detail: "in use by this checkout's PostgreSQL container" };
+  const signsIn = facts.signIn === 'ok';
+  if (facts.dockerTimedOut) {
+    return {
+      title, status: 'warn',
+      detail: `in use; Docker did not answer within ${dockerWaitText()}, so it is not known whose database that is`
+        + (signsIn ? ". This folder's settings sign in to it" : ''),
+      fix: ['Run this command again once Docker answers (Docker Desktop shows it is running). Do not change SOLDECK_DB_PORT for this: the database you use is probably the one on this port'],
+    };
+  }
+  if (facts.owner) {
+    const where = `the PostgreSQL container of the Compose project "${facts.owner.project}" in ${facts.owner.folder}`;
+    if (signsIn) {
+      return {
+        title, status: 'warn', notOurs: { folder: facts.owner.folder },
+        detail: `in use by ${where}. This folder's settings sign in to it, so this folder uses that database; it is not started or changed from here`,
+        fix: rotateFromOwnerSteps(facts.owner.folder),
+      };
     }
+    const why = facts.signIn === 'wrong_password' ? 'the password is not the one that database has'
+      : facts.signIn && typeof facts.signIn === 'object' ? facts.signIn.error : 'not asked';
+    return {
+      title, status: 'fail', need: 'now', notOurs: { folder: facts.owner.folder },
+      detail: `in use by ${where}, and this folder's settings do not sign in to it (${why})`,
+      fix: [
+        `If this folder should use that database: copy the SOLDECK_DB_PASSWORD line from "${join(facts.owner.folder, '.env')}" into this folder's .env (or put that password into DATABASE_URL), then run this command again`,
+        `Only if this folder should have a separate, new and empty database: add SOLDECK_DB_PORT=${port + 1} and COMPOSE_PROJECT_NAME=<a name of its own> to .env, then run this command again`,
+      ],
+    };
+  }
+  if (signsIn) {
+    return {
+      title, status: 'warn', notOurs: { folder: null },
+      detail: "in use by a PostgreSQL that is not this folder's container (another program, or a container Docker did not name). This folder's settings sign in to it, so this folder uses that database; it is not started or changed from here",
+    };
   }
   return {
     title, status: 'fail', need: 'now', detail: 'already in use by another program or another Soldeck checkout',
-    fix: [`Pick a free port: add SOLDECK_DB_PORT=${port + 1} to .env (Compose and Soldeck both read it), then run this command again`],
+    fix: [
+      'If that is the database this folder should use, fix the password in .env (SOLDECK_DB_PASSWORD, or DATABASE_URL) so this folder signs in to it',
+      `Otherwise, for a separate, new and empty database: add SOLDECK_DB_PORT=${port + 1} to .env (Compose and Soldeck both read it), then run this command again`,
+    ],
   };
+}
+
+export async function checkDatabasePort(env: Env, docker: DockerState, composeDir: string,
+  signIn: (connectionString: string) => Promise<LoginAnswer> = url => signInToDatabase(composeDir, url)): Promise<DatabasePortResult> {
+  const port = localDatabasePort(env);
+  if (!await portInUse(port)) return databasePortResult({ port, inUse: false, ours: false, dockerTimedOut: false, owner: null, signIn: null });
+  let ours = false;
+  let owner: DatabasePortFacts['owner'] = null;
+  let dockerTimedOut = !!(docker.docker && (docker.timedOut || docker.composeTimedOut));
+  if (docker.docker && docker.running) {
+    const mapped = await runDocker(docker.docker, ['compose', '--project-directory', composeDir, 'port', COMPOSE_SERVICE, '5432']);
+    dockerTimedOut ||= mapped.timedOut;
+    ours = mapped.ok && parsePort(mapped.stdout.split(':').pop()) === port;
+    if (!ours && !dockerTimedOut) owner = await composeOwnerOfPort(docker.docker, port, composeDir);
+  }
+  const answer = ours ? null : await signIn(databaseUrlFromEnv(env));
+  return databasePortResult({ port, inUse: true, ours, dockerTimedOut, owner, signIn: answer });
+}
+
+/** The Compose project and folder of another folder's container that publishes `port`, or null. */
+async function composeOwnerOfPort(docker: string, port: number, composeDir: string): Promise<{ project: string; folder: string } | null> {
+  const ids = await runDocker(docker, ['ps', '-q', '--filter', `publish=${port}`]);
+  const id = ids.ok ? ids.stdout.split(/\r?\n/).map(l => l.trim()).find(Boolean) : undefined;
+  if (!id) return null;
+  const labels = await runDocker(docker, ['inspect', '--format',
+    '{{ index .Config.Labels "com.docker.compose.project" }}|{{ index .Config.Labels "com.docker.compose.project.working_dir" }}', id]);
+  const [project, folder] = labels.ok ? labels.stdout.split('|').map(part => part.trim()) : [];
+  if (!project || !folder || samePath(folder, composeDir)) return null;
+  return { project, folder };
+}
+
+/**
+ * This checkout's own database container: running or not, and the address it publishes. One
+ * `docker compose ps` answers both "is Docker running" and "is the container running"; then
+ * `docker compose port` says where it listens. Both are scoped to the Compose project in `composeDir`.
+ */
+export async function composeContainerState(docker: string, composeDir: string,
+  run: (file: string, args: string[]) => Promise<CommandResult> = runDocker): Promise<ComposeContainerState> {
+  const running = await run(docker, ['compose', '--project-directory', composeDir, 'ps', '--status', 'running', '-q', COMPOSE_SERVICE]);
+  if (!running.ok) {
+    return { state: 'docker_unavailable', reason: running.timedOut ? `no answer within ${dockerWaitText()}` : firstLine(running.stderr) || 'no details' };
+  }
+  if (!running.stdout) return { state: 'not_running' };
+  const mapped = await run(docker, ['compose', '--project-directory', composeDir, 'port', COMPOSE_SERVICE, '5432']);
+  if (!mapped.ok) return { state: 'running', host: '', port: null };
+  return { state: 'running', ...parsePublishedPort(mapped.stdout) };
 }
 
 /** Same directory? Case-insensitive on Windows (Docker Desktop may report C:\WORK for C:\work). */
@@ -580,19 +751,36 @@ export function samePath(a: string, b: string, platform = process.platform): boo
  * Setup: the Compose project name (by default the folder name, e.g. `soldeck`) must not already belong to
  * another checkout. Otherwise `docker compose up` here would recreate that checkout's database container.
  */
-export async function checkComposeProject(docker: DockerState, composeDir: string): Promise<CheckResult | null> {
+export async function checkComposeProject(docker: DockerState, composeDir: string, env: Env = {},
+  signIn: (connectionString: string) => Promise<LoginAnswer> = url => signInToDatabase(composeDir, url)): Promise<DatabasePortResult | null> {
   if (!docker.docker || !docker.running) return null;
-  const ids = await runCommand(docker.docker, ['compose', '--project-directory', composeDir, 'ps', '-a', '-q'], 15_000);
+  const ids = await runDocker(docker.docker, ['compose', '--project-directory', composeDir, 'ps', '-a', '-q']);
   const id = ids.ok ? ids.stdout.split(/\r?\n/).map(l => l.trim()).find(Boolean) : undefined;
   if (!id) return null;
-  const labels = await runCommand(docker.docker, ['inspect', '--format',
-    '{{ index .Config.Labels "com.docker.compose.project" }}|{{ index .Config.Labels "com.docker.compose.project.working_dir" }}', id], 15_000);
+  const labels = await runDocker(docker.docker, ['inspect', '--format',
+    '{{ index .Config.Labels "com.docker.compose.project" }}|{{ index .Config.Labels "com.docker.compose.project.working_dir" }}', id]);
   const [project, workingDir] = labels.ok ? labels.stdout.split('|') : [];
   if (!workingDir?.trim() || samePath(workingDir.trim(), composeDir)) return null;
+  return composeProjectResult(project.trim(), workingDir.trim(), await signIn(databaseUrlFromEnv(env)));
+}
+
+/** The Compose project name belongs to another folder. Pure. */
+export function composeProjectResult(project: string, folder: string, signIn: LoginAnswer): DatabasePortResult {
+  const title = 'Compose project';
+  if (signIn === 'ok') {
+    return {
+      title, status: 'warn', notOurs: { folder },
+      detail: `the Compose project "${project}" belongs to ${folder}, and this folder's settings sign in to its database, so this folder uses that database; it is not started or changed from here`,
+      fix: rotateFromOwnerSteps(folder),
+    };
+  }
   return {
-    title: 'Compose project', status: 'fail', need: 'now',
-    detail: `the Compose project "${project}" belongs to another checkout (${workingDir.trim()}); starting it here would replace that checkout's database container`,
-    fix: ['Add COMPOSE_PROJECT_NAME=<a name of its own> to .env in this checkout (with its own SOLDECK_DB_PORT and SOLDECK_WEB_PORT), then run this command again'],
+    title, status: 'fail', need: 'now', notOurs: { folder },
+    detail: `the Compose project "${project}" belongs to ${folder}; starting it here would replace that folder's database container`,
+    fix: [
+      `If this folder should use that database: copy the SOLDECK_DB_PASSWORD line from "${join(folder, '.env')}" into this folder's .env, then run this command again`,
+      'Only if this folder should have a separate, new and empty database: add COMPOSE_PROJECT_NAME=<a name of its own> to .env in this folder (with its own SOLDECK_DB_PORT and SOLDECK_WEB_PORT), then run this command again',
+    ],
   };
 }
 
@@ -614,7 +802,7 @@ export async function checkWebPort(env: Env): Promise<{ result: CheckResult; run
             'HTTP 401 can be a Soldeck that was started before an update: stop it and start it again',
             'HTTP 401 can also be a Soldeck that uses another access key: started by another user of this computer, or with another SOLDECK_ACCESS_DIR',
           ] : []),
-          `Otherwise add SOLDECK_WEB_PORT=${port === DEFAULT_WEB_PORT ? 3001 : port + 1} to .env (used by pnpm start), or run pnpm dev --port <free port>`,
+          `Otherwise add SOLDECK_WEB_PORT=${port === DEFAULT_WEB_PORT ? 3001 : port + 1} to .env, or run pnpm start --port <free port>`,
         ],
       },
       running: null,
@@ -623,14 +811,14 @@ export async function checkWebPort(env: Env): Promise<{ result: CheckResult; run
   return {
     result: {
       title, status: 'fail', need: 'now', detail: 'already in use by another program',
-      fix: [`Add SOLDECK_WEB_PORT=${port === DEFAULT_WEB_PORT ? 3001 : port + 1} to .env (used by pnpm start), or run pnpm dev --port <free port>`],
+      fix: [`Add SOLDECK_WEB_PORT=${port === DEFAULT_WEB_PORT ? 3001 : port + 1} to .env, or run pnpm start --port <free port>`],
     },
     running: null,
   };
 }
 
 /** Doctor: can we reach the database, and is its schema current? */
-export async function checkDatabase(connectionString: string, rootDir: string): Promise<CheckResult> {
+export async function checkDatabase(connectionString: string, rootDir: string, composeDb = usesComposeDatabase({ DATABASE_URL: connectionString })): Promise<CheckResult> {
   const where = describeDatabaseUrl(connectionString);
   const title = 'Database';
   let pg: typeof import('pg');
@@ -659,18 +847,21 @@ export async function checkDatabase(connectionString: string, rootDir: string): 
     return { title, status: 'fail', need: 'now', detail: `${where}, schema version ${version} is newer than this checkout (${DATABASE_SCHEMA_VERSION})`, fix: ['git pull and pnpm install to update this checkout, or restore the backup you took before upgrading (docs/upgrading.md)'] };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    const wrongPassword = ['28P01', '28000'].includes(String((error as { code?: unknown }).code));
     return {
       title, status: 'fail', need: 'now', detail: `cannot connect to ${where} (${firstLine(message)})`,
-      fix: usesComposeDatabase({ DATABASE_URL: connectionString })
-        ? ['pnpm setup:local   (or: docker compose up -d --wait)']
-        : ['Check DATABASE_URL in .env and that the database server is running'],
+      fix: composeDb && wrongPassword
+        ? [`pnpm setup:local   (makes the bundled database's password match ${DB_PASSWORD_SETTING} in .env, or says why it cannot)`]
+        : composeDb
+          ? ['pnpm setup:local']
+          : ['Check DATABASE_URL in .env and that the database server is running'],
     };
   } finally {
     await client.end().catch(() => undefined);
   }
 }
 
-/** What `pnpm doctor` reads about this install's id (round 14). */
+/** What `pnpm doctor` reads about this install's id. */
 export interface InstallState {
   installId: string;
   storedFingerprint: string | null;
@@ -686,7 +877,7 @@ export function installCheckResults(state: InstallState): CheckResult[] {
     : 'copy detection on';
   if (state.storedFingerprint && state.liveFingerprint && state.storedFingerprint !== state.liveFingerprint) {
     results.push({
-      title: 'Install id', status: 'warn', need: 'now',
+      title: 'Install id', status: 'warn',
       detail: `${state.installId}; this database was copied or restored since it was last started, so the next start takes a new install id`,
       fix: ['See docs/multiple-installs.md before starting it, if the original install is still running'],
     });
@@ -698,8 +889,9 @@ export function installCheckResults(state: InstallState): CheckResult[] {
     const names = state.conflicts.slice(0, 5).map(c => `${c.environmentName} (${c.projectId})`).join(', ');
     const more = state.conflicts.length > 5 ? ` and ${state.conflicts.length - 5} more` : '';
     results.push({
-      title: 'Copied environments', status: 'warn', need: 'now',
-      detail: `${state.conflicts.length} environment(s) came from a copy of another install's database (install ${others}): ${names}${more}. Soldeck will not change or delete their resources from here.`,
+      title: 'Copied environments', status: 'warn',
+      detail: `${state.conflicts.length} environment(s) came from a copy of another install's database (install ${others}): ${names}${more}. `
+        + 'Every change to them asks you to confirm first, because the original install may still be running their resources',
       fix: ['If the original install is stopped for good: answer "Yes, this install replaces the original" in Soldeck (Settings → Install), or run pnpm doctor --take-over', 'See docs/multiple-installs.md'],
     });
   }
@@ -852,4 +1044,362 @@ export async function takeOverFromTerminal(connectionString: string, rootDir: st
     lines.close();
     await pool.end().catch(() => undefined);
   }
+}
+
+// ---------------------------------------------------------------------------
+// The bundled database's password
+// ---------------------------------------------------------------------------
+// The one part of this file that changes something; only `pnpm setup:local` calls it.
+
+/** The setting in .env that holds the bundled database's password (Compose and Soldeck read it). */
+export const DB_PASSWORD_SETTING = 'SOLDECK_DB_PASSWORD';
+/** The user and database of the bundled PostgreSQL (docker-compose.yml). */
+export const BUNDLED_DB_USER = 'soldeck';
+/** The password every install had before `SOLDECK_DB_PASSWORD`: the same on every computer. */
+export const LEGACY_DB_PASSWORD = 'soldeck';
+
+/** 32 random characters from A-Z, a-z, 0-9, - and _: nothing that needs quoting in .env, a URL or a shell. */
+export function newDatabasePassword(): string {
+  return randomBytes(24).toString('base64url');
+}
+
+/**
+ * The SCRAM-SHA-256 verifier PostgreSQL stores for `password` (RFC 5802, RFC 7677). `ALTER ROLE ...
+ * PASSWORD '<verifier>'` sets the password without the password itself reaching the server, so it
+ * cannot end up in a server log. Only for passwords of printable ASCII (SASLprep leaves them as they are).
+ */
+export function scramSha256Verifier(password: string, salt: Buffer = randomBytes(16), iterations = 4096): string {
+  if (!/^[\x21-\x7e]+$/.test(password)) throw new Error('The database password must be printable ASCII without spaces.');
+  const salted = pbkdf2Sync(password, salt, iterations, 32, 'sha256');
+  const clientKey = createHmac('sha256', salted).update('Client Key').digest();
+  const storedKey = createHash('sha256').update(clientKey).digest();
+  const serverKey = createHmac('sha256', salted).update('Server Key').digest();
+  return `SCRAM-SHA-256$${iterations}:${salt.toString('base64')}$${storedKey.toString('base64')}:${serverKey.toString('base64')}`;
+}
+
+/**
+ * .env text with `NAME=value` set. An existing uncommented line for that name has its text replaced,
+ * keeping its line ending; otherwise the line is added at the end (after `comment`, when given),
+ * with the line ending the file already uses. Every other byte of the file stays as it is.
+ */
+export function setEnvLine(text: string, name: string, value: string, comment?: string): string {
+  const existing = new RegExp(`^[ \\t]*(?:export[ \\t]+)?${name}[ \\t]*=[^\\r\\n]*`, 'm');
+  if (existing.test(text)) return text.replace(existing, () => `${name}=${value}`);
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  // One blank line before the new line: none added when the file is empty or already ends with one.
+  const separator = !text || /\r?\n\r?\n$/.test(text) ? '' : /\r?\n$/.test(text) ? eol : eol + eol;
+  return `${text}${separator}${comment ? `# ${comment}${eol}` : ''}${name}=${value}${eol}`;
+}
+
+/**
+ * `DATABASE_URL=` with nothing after it. The tooling would use the bundled database, while the web app
+ * and the worker read the empty value as an address. Reported so both never disagree. Pure.
+ */
+export function checkDatabaseUrlSetting(env: Env): CheckResult | null {
+  if (env.DATABASE_URL === undefined || env.DATABASE_URL.trim()) return null;
+  return {
+    title: 'DATABASE_URL', status: 'fail', need: 'now',
+    detail: 'is set but empty',
+    fix: ['Delete the whole DATABASE_URL line from .env (and from your shell) to use the bundled database, or give it a full postgres:// address'],
+  };
+}
+
+/** The password in a postgres:// URL, or null. */
+export function urlPassword(raw: string | undefined): string | null {
+  if (!raw?.trim()) return null;
+  try {
+    return decodeURIComponent(new URL(raw.trim()).password);
+  } catch {
+    return null;
+  }
+}
+
+/** Doctor: whether the bundled database still has the password that is the same on every computer. Pure; never shows a password. */
+export function checkDatabasePassword(env: Env): CheckResult | null {
+  if (!usesComposeDatabase(env)) return null;
+  const title = 'Database password';
+  if (env.DATABASE_URL?.trim()) {
+    return urlPassword(env.DATABASE_URL) === LEGACY_DB_PASSWORD
+      ? {
+          title, status: 'warn',
+          detail: 'DATABASE_URL uses the password the bundled database had in older versions, which is the same on every computer',
+          fix: ['Remove DATABASE_URL from .env, then run pnpm setup:local: it gives the bundled database a random password and keeps your data'],
+        }
+      : { title, status: 'pass', detail: 'from DATABASE_URL' };
+  }
+  if (!env[DB_PASSWORD_SETTING]) {
+    return {
+      title, status: 'warn',
+      detail: 'the bundled database still has the password of older versions, which is the same on every computer',
+      fix: ['pnpm setup:local   (replaces it with a random password kept in .env; your data stays)'],
+    };
+  }
+  return { title, status: 'pass', detail: `a random password (${DB_PASSWORD_SETTING} in .env)` };
+}
+
+/** Doctor: this checkout's database container must be published on this computer's own address only. Pure. */
+export function checkContainerAddress(state: ComposeContainerState | null): CheckResult | null {
+  if (state?.state !== 'running' || !state.host) return null;
+  if (['127.0.0.1', '::1', 'localhost'].includes(state.host)) return null;
+  return {
+    title: 'Database address', status: 'warn',
+    detail: `this checkout's PostgreSQL container listens on ${state.host}:${state.port}, so other computers on your network may reach it`,
+    fix: ['pnpm setup:local   (recreates it from docker-compose.yml, which publishes it on 127.0.0.1 only; your data stays)'],
+  };
+}
+
+export type LoginAnswer = 'ok' | 'wrong_password' | { error: string };
+
+/** Whether the Compose volume that holds the database's data exists yet. */
+export type DataVolumeState = 'new' | 'existing' | 'unknown';
+
+export interface PasswordSetupSteps {
+  /** The .env file's text ('' when there is none) and how to write it back (whole or not at all). */
+  readEnvFile(): string;
+  writeEnvFile(text: string): void;
+  /** Whether the database's data volume exists (asked before anything starts). */
+  dataVolume(): Promise<DataVolumeState>;
+  /** `docker compose up -d --wait`, with `password` given to Compose. True when it worked. */
+  composeUp(password: string): Promise<boolean>;
+  /** Signs in to the bundled database over TCP, as Soldeck does. */
+  login(password: string): Promise<LoginAnswer>;
+  /** Sets the password of the database user from inside the container (no password needed there). */
+  setPassword(password: string): Promise<{ ok: true } | { ok: false; error: string }>;
+  /** Builds Soldeck's connection string from settings (the app's own `databaseUrlFromEnv`). */
+  connectionString(env: Env): string;
+  print(line: string): void;
+  /** Waits between sign-in attempts (tests pass a function that does not wait). */
+  pause?(ms: number): Promise<void>;
+}
+
+export interface PasswordSetupResult {
+  results: CheckResult[];
+  /** The database is up (started here, or already running). */
+  started: boolean;
+  /** A step was left for a later run (setup is not complete, though Soldeck can run). */
+  incomplete?: boolean;
+}
+
+/** Sign-in attempts when the answer is not about the password (a database still starting, a reset connection). */
+const LOGIN_ATTEMPTS = 4;
+
+/**
+ * `pnpm setup:local`: starts the bundled database, and makes sure it has a random password that is
+ * kept in .env (`SOLDECK_DB_PASSWORD`) and that Soldeck uses.
+ *
+ * The rule throughout: .env and the database end up with the same password. .env gets the new
+ * password only when the database has it (or is created with it), and the database keeps its old
+ * password until the new one is safely on its way into .env.
+ *
+ * - New install (no data volume yet): the password is written to .env first, so PostgreSQL creates
+ *   its data with it.
+ * - Install from before this setting (data volume exists): nothing is written until the database's
+ *   password has been changed (from inside the container) and the change is proved by signing in.
+ *   If any step fails before that, .env stays as it was and the database keeps the old password.
+ * - Soldeck must not be running while the password changes: its open connections hold the old one.
+ * - A password only in the shell's environment is written to .env too, so every reader agrees.
+ * - A database that takes neither password is not changed: the message says what to do.
+ */
+export async function ensureBundledDatabasePassword(
+  env: Env, steps: PasswordSetupSteps, options: { soldeckRunning?: boolean } = {},
+): Promise<PasswordSetupResult> {
+  const title = 'Database password';
+  const fail = (detail: string, fix: string[] = FIX_PASSWORD, started = true): PasswordSetupResult =>
+    ({ started, results: [{ title, status: 'fail', need: 'now', detail, fix }] });
+  const pause = steps.pause ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  /** Signs in; repeats an answer that is not about the password a few times. */
+  const login = async (password: string): Promise<LoginAnswer> => {
+    let answer: LoginAnswer = { error: 'not asked' };
+    for (let attempt = 1; attempt <= LOGIN_ATTEMPTS; attempt++) {
+      answer = await steps.login(password);
+      if (answer === 'ok' || answer === 'wrong_password') return answer;
+      if (attempt < LOGIN_ATTEMPTS) await pause(2_000);
+    }
+    return answer;
+  };
+
+  const explicit = env.DATABASE_URL?.trim();
+  if (explicit) {
+    // DATABASE_URL names the bundled database itself: Compose gets that password for a new container.
+    const password = urlPassword(explicit) ?? '';
+    const started = await steps.composeUp(password);
+    const check = checkDatabasePassword(env);
+    return { started, results: started && check ? [check] : [] };
+  }
+  // Soldeck must read the setting, or a new password would lock it out of its own database.
+  const probe = 'probe-Value_1';
+  if (urlPassword(steps.connectionString({ ...env, [DB_PASSWORD_SETTING]: probe })) !== probe) {
+    const started = await steps.composeUp(LEGACY_DB_PASSWORD);
+    return {
+      started,
+      results: [{
+        title, status: 'warn', detail: `this version of Soldeck does not read ${DB_PASSWORD_SETTING}, so the database keeps the password of older versions`,
+      }],
+    };
+  }
+
+  const original = steps.readEnvFile();
+  const inFile = parseEnvText(original)[DB_PASSWORD_SETTING] ?? '';
+  const inShell = env[DB_PASSWORD_SETTING] ?? '';
+  if (inFile && inShell && inFile !== inShell) {
+    return fail(`${DB_PASSWORD_SETTING} is set in your shell and in .env with different values, so Soldeck and Compose could use different passwords`,
+      [`Remove ${DB_PASSWORD_SETTING} from your shell's environment (.env holds it), then run pnpm setup:local again`], false);
+  }
+  if (!inFile && options.soldeckRunning) {
+    return {
+      started: true, incomplete: true,
+      results: [{
+        title, status: 'warn',
+        detail: 'not changed while Soldeck is running: its open connections hold the current password, and the database container would be restarted under it',
+        fix: ['Stop Soldeck (Ctrl+C where pnpm start runs), then run pnpm setup:local again, then start Soldeck'],
+      }],
+    };
+  }
+  const password = inFile || inShell || newDatabasePassword();
+  const chosenHere = !inFile && !inShell;
+  const writeEnv = () => {
+    if (!inFile) {
+      steps.writeEnvFile(setEnvLine(original, DB_PASSWORD_SETTING, password,
+        'Password of the bundled PostgreSQL, made by pnpm setup:local. Do not change it by hand (see docs/settings.md).'));
+    }
+  };
+  const kept = chosenHere ? `a new random password, kept in .env (${DB_PASSWORD_SETTING})` : `the password in .env (${DB_PASSWORD_SETTING})`;
+
+  const volume = inFile ? 'existing' : await steps.dataVolume();
+  if (volume === 'new') {
+    // PostgreSQL creates its data with the password Compose gives it: .env must have it from now on,
+    // also when `compose up` fails part-way (the data may already be created with it).
+    writeEnv();
+    if (!await steps.composeUp(password)) return { started: false, results: [] };
+    const answer = await login(password);
+    if (answer === 'ok') return { started: true, results: [{ title, status: 'pass', detail: kept }] };
+    return fail(`could not sign in to the new database with the password in .env (${answer === 'wrong_password' ? 'wrong password' : answer.error})`,
+      ['docker compose logs postgres', 'Then run pnpm setup:local again']);
+  }
+
+  // The data exists (or nobody could say): .env is written only once the database has the password.
+  if (!await steps.composeUp(password)) return { started: false, results: [] };
+  const first = await login(password);
+  if (first === 'ok') {
+    writeEnv();
+    return { started: true, results: [{ title, status: 'pass', detail: kept }] };
+  }
+  if (first !== 'wrong_password') {
+    return fail(`could not sign in to the database to check its password (${first.error}); nothing was changed`,
+      ['docker compose logs postgres', 'Then run pnpm setup:local again']);
+  }
+  const legacy = await login(LEGACY_DB_PASSWORD);
+  if (legacy !== 'ok') {
+    return fail(inFile
+      ? `the database does not take the password in .env (${DB_PASSWORD_SETTING}), and not the password of older versions either; nothing was changed`
+      : `the database takes neither the password of older versions nor ${inShell ? `the ${DB_PASSWORD_SETTING} from your shell` : 'a new one'}; nothing was changed`);
+  }
+  steps.print('The database still has the password of older versions. Giving it the random password (your data stays)...');
+  const changed = await steps.setPassword(password);
+  if (!changed.ok) {
+    return fail(`could not change the database password (${changed.error}); nothing was changed, the database keeps the password of older versions`);
+  }
+  // From here the database has the new password (psql confirmed the change).
+  const proved = await login(password);
+  if (proved === 'wrong_password') {
+    // The change did not take: put the old one back, and keep .env as it was only if that worked.
+    const back = await steps.setPassword(LEGACY_DB_PASSWORD);
+    if (back.ok) {
+      return fail('the new database password was refused right after it was set, so the old one was put back; nothing was changed');
+    }
+    writeEnv();
+    return fail(`the new database password was refused right after it was set, and putting the old one back failed (${back.error}). `
+      + `${DB_PASSWORD_SETTING} in .env holds the password the database was given`);
+  }
+  writeEnv();
+  if (proved !== 'ok') {
+    return {
+      started: true,
+      results: [{
+        title, status: 'warn',
+        detail: `the database was given a new random password, kept in .env (${DB_PASSWORD_SETTING}), but signing in with it could not be tried (${proved.error})`,
+        fix: ['pnpm doctor   (checks that Soldeck signs in to the database)'],
+      }],
+    };
+  }
+  return { started: true, results: [{ title, status: 'pass', detail: `replaced the password of older versions with a random one, kept in .env (${DB_PASSWORD_SETTING})` }] };
+}
+
+const FIX_PASSWORD = [
+  `If you know the database's password, set ${DB_PASSWORD_SETTING}=<that password> in .env, then run pnpm setup:local again`,
+  'See "Database password" in docs/troubleshooting.md',
+];
+
+/** Signs in with a connection string (the same way Soldeck does) and runs one query. */
+export async function signInToDatabase(rootDir: string, connectionString: string): Promise<LoginAnswer> {
+  let pg: typeof import('pg');
+  try {
+    const required = createRequire(join(rootDir, 'packages/db/package.json'))('pg') as typeof import('pg') & { default?: typeof import('pg') };
+    pg = required.default ?? required;
+  } catch {
+    return { error: 'the pg module is missing; run pnpm install' };
+  }
+  const client = new pg.Client({ connectionString, connectionTimeoutMillis: 10_000 });
+  try {
+    await client.connect();
+    await client.query('SELECT 1');
+    return 'ok';
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    // 28P01: wrong password; 28000: no pg_hba entry or role (the same answer for a stranger).
+    if (code === '28P01' || code === '28000') return 'wrong_password';
+    return { error: firstLine(error instanceof Error ? error.message : String(error)) || 'no details' };
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}
+
+/** Signs in to the bundled database on 127.0.0.1 with `password`. */
+export function loginToBundledDatabase(rootDir: string, port: number, password: string): Promise<LoginAnswer> {
+  return signInToDatabase(rootDir,
+    `postgres://${BUNDLED_DB_USER}:${encodeURIComponent(password)}@127.0.0.1:${port}/${BUNDLED_DB_USER}`);
+}
+
+/**
+ * Whether this folder's Compose project already has the volume with the database's data. Asks
+ * Compose for the volume's full name (it depends on the project name), then Docker for the volume.
+ */
+export async function composeDataVolume(docker: string, composeDir: string,
+  run: (file: string, args: string[]) => Promise<CommandResult> = runDocker): Promise<DataVolumeState> {
+  const config = await run(docker, ['compose', '--project-directory', composeDir, 'config', '--format', 'json']);
+  if (!config.ok) return 'unknown';
+  let name: string | undefined;
+  try {
+    name = (JSON.parse(config.stdout) as { volumes?: Record<string, { name?: string }> }).volumes?.['postgres-data']?.name;
+  } catch {
+    return 'unknown';
+  }
+  if (!name) return 'unknown';
+  const volume = await run(docker, ['volume', 'inspect', '--format', '{{.Name}}', name]);
+  if (volume.ok) return 'existing';
+  return /no such volume/i.test(volume.stderr) ? 'new' : 'unknown';
+}
+
+/**
+ * Sets the bundled database user's password from inside this checkout's container, where the local
+ * socket needs no password. The statement goes in on stdin (never a command-line argument) and
+ * carries only the SCRAM verifier, not the password.
+ */
+export function setBundledDatabasePassword(docker: string, composeDir: string, password: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const sql = `ALTER ROLE ${BUNDLED_DB_USER} WITH PASSWORD '${scramSha256Verifier(password)}';\n`;
+  return new Promise(resolve => {
+    const child = spawn(docker, ['compose', '--project-directory', composeDir, 'exec', '-T', COMPOSE_SERVICE,
+      'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '--username', BUNDLED_DB_USER, '--dbname', BUNDLED_DB_USER], {
+      stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true,
+    });
+    let errors = '';
+    const timer = setTimeout(() => child.kill(), DOCKER_TIMEOUT_MS);
+    child.stderr!.on('data', chunk => { errors += String(chunk); });
+    child.on('error', error => { clearTimeout(timer); resolve({ ok: false, error: error.message }); });
+    child.on('close', code => {
+      clearTimeout(timer);
+      resolve(code === 0 ? { ok: true } : { ok: false, error: firstLine(errors) || `psql exited with code ${code}` });
+    });
+    child.stdin!.end(sql);
+  });
 }

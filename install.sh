@@ -5,11 +5,12 @@
 #   ./install.sh --yes    installs missing tools without asking
 #
 # What it does:
-#   1. Checks for Node.js 22, pnpm 11, Docker, the Google Cloud CLI and OpenTofu.
+#   1. Checks for Node.js (24, or 22.13 and later), pnpm 11, Docker, the Google Cloud CLI and OpenTofu.
 #      On macOS, missing tools are installed with Homebrew, after you agree.
 #      On Linux, it prints the official install page for each missing tool,
 #      because the right command depends on your distribution.
-#   2. Runs `pnpm install` (the project's own dependencies; they are not part of the repository).
+#   2. Runs `pnpm install --frozen-lockfile` (the project's own dependencies, exactly the versions in
+#      pnpm-lock.yaml; they are not part of the repository).
 #   3. Runs `pnpm setup:local` (creates .env and starts the local database).
 # It is safe to run again at any time. It never changes anything in Google Cloud.
 set -u
@@ -65,7 +66,8 @@ install_tool() {
 
 node_ok() {
   has node || return 1
-  node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a===22 && b>=13 ? 0 : 1)'
+  # package.json "engines": ^22.13.0 || ^24.0.0
+  node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit((a===22 && b>=13) || a===24 ? 0 : 1)'
 }
 
 echo
@@ -74,16 +76,16 @@ echo "Step 1 of 3: tools"
 if node_ok; then
   echo "  ok       Node.js $(node --version)"
 elif has node; then
-  echo "  wrong    Node.js $(node --version) found. Soldeck needs 22.13 or later in the Node 22 line."
-  echo "           Install Node.js 22 (https://nodejs.org/en/download, or 'nvm install 22') and run this script again."
+  echo "  wrong    Node.js $(node --version) found. Soldeck needs Node.js 24, or 22.13 or later in the Node 22 line."
+  echo "           Install Node.js 24 (https://nodejs.org/en/download, or 'nvm install 24') and run this script again."
   exit 1
 else
-  if [ "$os" = mac ] && has brew && confirm "Node.js 22"; then
-    echo "  installing Node.js 22 (brew install node@22) ..."
-    brew install node@22 && brew link --overwrite --force node@22
+  if [ "$os" = mac ] && has brew && confirm "Node.js 24"; then
+    echo "  installing Node.js 24 (brew install node@24) ..."
+    brew install node@24 && brew link --overwrite --force node@24
   fi
   if ! node_ok; then
-    echo "  missing  Node.js 22. Install it (https://nodejs.org/en/download, or 'nvm install 22') and run this script again."
+    echo "  missing  Node.js 24. Install it (https://nodejs.org/en/download, or 'nvm install 24') and run this script again."
     exit 1
   fi
   echo "  ok       Node.js $(node --version)"
@@ -110,8 +112,8 @@ install_tool "Google Cloud CLI" gcloud "--cask google-cloud-sdk" "https://cloud.
 install_tool "OpenTofu" tofu "opentofu" "https://opentofu.org/docs/intro/install/"
 
 echo
-echo "Step 2 of 3: project dependencies (pnpm install)"
-if ! pnpm install; then
+echo "Step 2 of 3: project dependencies (pnpm install --frozen-lockfile)"
+if ! pnpm install --frozen-lockfile; then
   echo "pnpm install failed. Fix the error above and run this script again."
   exit 1
 fi
@@ -128,4 +130,5 @@ if [ "$setup_exit" -ne 0 ]; then
   exit "$setup_exit"
 fi
 echo "Done. Start Soldeck with:  pnpm start"
-echo "Then open http://127.0.0.1:3000 and sign in with Google."
+echo "The first start builds Soldeck, which takes one to three minutes. Then it opens Soldeck in your"
+echo "browser, where you sign in with Google."

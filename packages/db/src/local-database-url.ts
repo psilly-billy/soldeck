@@ -16,9 +16,12 @@ export function localDatabasePort(env: Env = process.env): number {
   return parsePort(env.SOLDECK_DB_PORT) ?? DEFAULT_LOCAL_DB_PORT;
 }
 
-/** Connection string for the local Compose database, honouring `SOLDECK_DB_PORT`. */
+/** Connection string for the local Compose database, honouring `SOLDECK_DB_PORT` and `SOLDECK_DB_PASSWORD`
+ *  (`pnpm setup:local` writes a random one; installs from before that setting still have `soldeck`).
+ *  The password is used as it is, not trimmed, because Compose passes it on unchanged. */
 export function localDatabaseUrl(env: Env = process.env): string {
-  return `postgres://soldeck:soldeck@127.0.0.1:${localDatabasePort(env)}/soldeck`;
+  const password = env.SOLDECK_DB_PASSWORD || 'soldeck';
+  return `postgres://soldeck:${encodeURIComponent(password)}@127.0.0.1:${localDatabasePort(env)}/soldeck`;
 }
 
 /** `DATABASE_URL` when set, else the local Compose database. */

@@ -1,8 +1,12 @@
-// pnpm start — runs the web app and the worker together with prefixed output.
-// Ctrl-C stops both (a second Ctrl-C forces it). Web port: SOLDECK_WEB_PORT (default 3000) or `pnpm start --port N`.
+// pnpm start — builds the web app when needed, then runs its production server and the worker together with
+// prefixed output. Ctrl-C stops both (a second Ctrl-C forces it).
+// The build: when there is no production build yet, or it was made from other files than the ones in this
+// folder now (start-build.ts), the web app is built first, with its output in .local/logs/web-build.log. A build
+// that fails stops the start with the end of that log. The web server listens on 127.0.0.1 only (next-dev.mjs). Web port: SOLDECK_WEB_PORT (default 3000) or `pnpm start --port N`.
 // When Soldeck is ready it prints a one-time link, and opens it in your default browser while no browser has
 // been linked yet (`--open` always, `--no-open` or SOLDECK_OPEN_BROWSER=0 never): see start-open.ts.
-// `pnpm dev` and `pnpm worker` still work on their own in separate terminals.
+// `pnpm dev` (the development server, for changing Soldeck itself) and `pnpm worker` still work on their own in
+// separate terminals.
 //
 // How stopping works, so that no process is left behind:
 // - macOS/Linux: each child runs in its own process group. On Ctrl-C (or SIGTERM/SIGHUP, or when one child exits,
@@ -12,10 +16,15 @@
 //   We wait for them, then `taskkill /T /F` whatever is left. When a child exits on its own, the other one's
 //   tree is killed with `taskkill /T /F` straight away.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { createWriteStream, mkdirSync, readFileSync, type WriteStream } from 'node:fs';
+import { dirname, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import { loadRootEnv } from './env.mjs';
 import { describeDatabaseUrl, fetchHealth, newAccessLink, portInUse, rootDirFrom, usesComposeDatabase, webPort } from './checks';
-import { startCommands } from './start-commands';
+import {
+  buildState, buildLogPath, lastLines, noteRunningStart, otherRunningStarts, sourceFingerprint, startsDir, writeBuildStamp,
+} from './start-build';
+import { buildCommand, startCommands, type StartCommand } from './start-commands';
 import { openChoiceFromArgs, readyLines, repeatUntilDone, shouldOpenBrowser } from './start-open';
 import { accessDirectory, browserWasLinked } from '../../packages/core/src/local-access-key';
 import { browserOpeningUnavailable, openInBrowser } from '../../packages/core/src/local-access-open';
@@ -48,7 +57,7 @@ if (await portInUse(port)) {
   process.exit(1);
 }
 if (usesComposeDatabase(env) && !await portInUse(localDatabasePort(env))) {
-  console.error(`PostgreSQL is not running on 127.0.0.1:${localDatabasePort(env)}. Run pnpm setup:local (or docker compose up -d --wait) first.`);
+  console.error(`PostgreSQL is not running on 127.0.0.1:${localDatabasePort(env)}. Run pnpm setup:local first.`);
   process.exit(1);
 }
 
@@ -70,12 +79,20 @@ let stopAnnouncing: () => void = () => undefined;
 let forced = false;
 let exitCode = 0;
 
-function run(name: string, colorCode: string, cwd: string, nodeArgs: string[]): Proc {
+interface RunOptions {
+  /** Where the output goes instead of this terminal. */
+  log?: WriteStream;
+  /** Called when the process ends while Soldeck is not stopping, instead of stopping the other processes. */
+  onExit?: (code: number) => void;
+}
+
+function run(command: StartCommand, colorCode: string, options: RunOptions = {}): Proc {
+  const { name, cwd, args: nodeArgs } = command;
   // Children inherit the real environment only. Each reads the env files itself, so apps/web/.env.local
   // keeps precedence over the root .env for the web app.
   const child = spawn(process.execPath, nodeArgs, {
     cwd,
-    env: childEnv,
+    env: command.env ? { ...childEnv, ...command.env } : childEnv,
     // Windows: an inherited stdin keeps the children on this console (with no inherited stdio, Node gives them
     // a hidden console of their own), so Ctrl-C reaches them. macOS/Linux: they get no terminal input at all.
     stdio: [isWindows ? 'inherit' : 'ignore', 'pipe', 'pipe'],
@@ -84,20 +101,31 @@ function run(name: string, colorCode: string, cwd: string, nodeArgs: string[]): 
   });
   const proc: Proc = { name, prefix: tag(name, colorCode), child, pid: child.pid, exited: false };
   for (const stream of [child.stdout!, child.stderr!]) {
-    createInterface({ input: stream }).on('line', line => console.log(`${proc.prefix} ${line}`));
+    createInterface({ input: stream }).on('line', line => {
+      if (options.log) options.log.write(`${line}\n`);
+      else console.log(`${proc.prefix} ${line}`);
+    });
   }
   child.on('exit', (code, signal) => {
     proc.exited = true;
+    // Whoever waits for the result reads the output: wait until all of it arrived ('close', below).
+    if (options.onExit) return;
     if (!stopping) {
       console.log(`${proc.prefix} exited (${signal ?? `code ${code}`}); stopping the other process.`);
       exitCode = code || 1;
       stopAll('child-exit');
     }
   });
+  // 'close' comes after 'exit', once the output pipes are drained, so the log holds every line.
+  child.on('close', code => {
+    if (!stopping && options.onExit) options.onExit(code ?? 1);
+  });
   child.on('error', error => {
     proc.exited = true;
     console.error(`${proc.prefix} could not start: ${error.message}`);
-    if (!stopping) {
+    if (!stopping && options.onExit) {
+      options.onExit(1);
+    } else if (!stopping) {
       exitCode = 1;
       stopAll('child-exit');
     }
@@ -162,7 +190,8 @@ function stopAll(reason: StopReason) {
   }
   stopping = true;
   stopAnnouncing();
-  console.log(`Stopping web and worker...${reason === 'signal' ? ' (Ctrl-C again to force)' : ''}`);
+  const running = procs.filter(p => !finished(p)).map(p => p.name === 'build' ? 'the build' : p.name);
+  console.log(`Stopping ${running.join(' and ') || 'Soldeck'}...${reason === 'signal' ? ' (Ctrl-C again to force)' : ''}`);
   if (isWindows) {
     // After a console Ctrl-C the children are already stopping by themselves. Otherwise they got no signal,
     // and Windows has no gentle way to stop a console process from outside: end the trees now.
@@ -194,8 +223,71 @@ setInterval(() => {
 }, 1_000).unref();
 
 console.log(`Starting Soldeck: web ${url}, worker; database ${describeDatabaseUrl(databaseUrlFromEnv(env))}. Press Ctrl-C to stop both.`);
+
+/**
+ * Builds the web app when there is no production build or it was made from other files (start-build.ts).
+ * Its output goes to the build log only; this terminal gets a line now and then. A failed build ends the start
+ * with the end of the log and where the whole log is.
+ */
+async function buildIfNeeded(): Promise<void> {
+  const fingerprint = sourceFingerprint(rootDir);
+  const state = buildState(rootDir, fingerprint);
+  if (!state.needed) return;
+  // `next build` empties the folder another start of this folder builds into or serves from.
+  const others = otherRunningStarts(rootDir);
+  if (others.length) {
+    console.error(`Soldeck must be built again, but another pnpm start of this folder is still running (process ${others.join(', ')}). `
+      + 'Building now would break it. Stop it (Ctrl-C in its terminal), then run pnpm start again.');
+    console.error(`If no other Soldeck runs from this folder, delete the folder ${startsDir(rootDir)} and start again.`);
+    process.exit(1);
+  }
+  const logPath = buildLogPath(rootDir);
+  mkdirSync(dirname(logPath), { recursive: true });
+  const log = createWriteStream(logPath);
+  const shownLog = relative(rootDir, logPath);
+  console.log(state.reason === 'none'
+    ? `Building Soldeck for its first start. This takes one to three minutes; later starts skip it. Output: ${shownLog}`
+    : `Soldeck's files changed since it was last built (an update, an edit or pnpm install): building it again. This takes one to three minutes. Output: ${shownLog}`);
+  const began = Date.now();
+  const seconds = () => Math.round((Date.now() - began) / 1000);
+  const progress = setInterval(() => console.log(`Still building (${seconds()} s)...`), 30_000);
+  const code = await new Promise<number>(resolve => run(buildCommand(rootDir), '33', { log, onExit: resolve }));
+  clearInterval(progress);
+  await new Promise<void>(resolve => log.end(resolve));
+  // On Windows a Ctrl-C reaches the build and this process at the same moment: the build may end first.
+  await new Promise(resolve => setTimeout(resolve, 300));
+  if (stopping) return;
+  if (code !== 0) {
+    let tail: string[] = [];
+    try {
+      tail = lastLines(readFileSync(logPath, 'utf8'));
+    } catch {
+      // The log could not be read; its path is printed below.
+    }
+    console.error(`\nSoldeck could not be built (exit code ${code}). The end of the build output:\n`);
+    for (const line of tail) console.error(`  ${line}`);
+    console.error(`\nThe whole output is in ${logPath}.`);
+    console.error('If you changed files in this folder, undo the change. Otherwise run pnpm install, then pnpm start again.');
+    process.exit(1);
+  }
+  try {
+    writeBuildStamp(rootDir, fingerprint);
+  } catch (error) {
+    console.error(`The build worked, but Soldeck could not note it, so the next start builds again: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  console.log(`Built in ${seconds()} s.`);
+}
+
+// Noted while this start runs, so that a second start of this folder does not build under it (start-build.ts).
+const forgetThisStart = noteRunningStart(rootDir);
+process.on('exit', forgetThisStart);
+
+// Stopped (Ctrl-C) during the build: stopAll ends this process once the build has stopped.
+await buildIfNeeded();
+if (stopping) await new Promise(() => undefined);
+
 const colors = { web: '36', worker: '35' } as const;
-for (const command of startCommands(rootDir, port)) run(command.name, colors[command.name], command.cwd, command.args);
+for (const command of startCommands(rootDir, port)) run(command, colors[command.name as keyof typeof colors]);
 
 /**
  * Where to open Soldeck: a one-time link that also links the browser (packages/core/src/local-access-key.ts).
@@ -219,7 +311,7 @@ ${error instanceof Error ? error.message : 'Soldeck could not make a link for yo
 };
 
 // Tell the user when the app is actually up (the worker needs a few seconds to report in). One look at a
-// time, and one announcement: a look at a server that is still compiling can take longer than the pause
+// time, and one announcement: a look at a server that is still starting can take longer than the pause
 // between looks.
 const started = Date.now();
 let firstAnswer = 0;

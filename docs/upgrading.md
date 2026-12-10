@@ -7,7 +7,8 @@ If you are upgrading from an older version that acted through a service account 
 ## In short
 
 - Back up Soldeck's local PostgreSQL database with `pnpm backup` before you stop Soldeck.
-- Pull or unpack the new version, run `pnpm install` and `pnpm doctor`, then run `pnpm start`.
+- Pull or unpack the new version, run `pnpm install --frozen-lockfile`, `pnpm setup:local` and `pnpm doctor`, then run `pnpm start`.
+- The first start after an upgrade builds Soldeck, which takes one to three minutes.
 - Soldeck upgrades its database schema automatically when it starts.
 - If you need to go back, stop Soldeck, return to the old code, restore the backup, and answer the take-over question.
 - Upgrading Soldeck never changes the resources or data in your Google Cloud projects.
@@ -93,9 +94,14 @@ You can also download the new release and unpack it. If you unpack it into a **n
 ## 4. Install
 
 ```sh
-pnpm install
+pnpm install --frozen-lockfile
+pnpm setup:local
 pnpm doctor
 ```
+
+`--frozen-lockfile` installs exactly the versions in `pnpm-lock.yaml` and stops if the file does not match `package.json`, instead of choosing new versions on your computer.
+
+Run `pnpm setup:local` with Soldeck stopped. On an install from before Soldeck gave the bundled database its own password, it gives the database a random password, keeps it in `.env` (`SOLDECK_DB_PASSWORD`) and keeps all your data. If anything fails, it puts everything back as it was. On an install that already has its own password it changes nothing. See [Backup and restore](backup-and-restore.md) for the database itself.
 
 `pnpm doctor` checks Node, pnpm, Docker and other requirements against what the new version needs. Before you start the new version for the first time, it reports the database as `schema version 55; this checkout expects 56` with the fix "Restart the worker or web app (pnpm start); they apply migrations at startup". That message is expected.
 
@@ -104,6 +110,18 @@ pnpm doctor
 ```sh
 pnpm start
 ```
+
+Before it starts, `pnpm start` checks whether the web app was built from the files now in the folder. After an upgrade it was not, so it builds it first. That takes one to three minutes. It prints `Soldeck's files changed since it was last built … building it again` when the folder holds an older build, or `Building Soldeck for its first start` when it holds none (a folder that only ever ran the development server has none). Then it prints a line every 30 seconds, then `Built in … s`. The next start skips it. If the build fails, Soldeck does not start: it prints the end of the build output and the path of the whole log (`.local/logs/web-build.log`). The usual cause is a `pnpm install` that was skipped; run it and start again.
+
+An upgrade from a version whose `pnpm start` ran the development server needs nothing else. Three things are different from then:
+
+- Pages and API addresses no longer get compiled on their first visit, and the web process uses about a fifth of the memory.
+- Soldeck no longer reads `apps/web/.env.development` or `apps/web/.env.development.local`. If either holds a setting, `pnpm start` says so; move the setting to `.env`. `apps/web/.env.local` is read as before.
+- `SOLDECK_ALLOWED_DEV_ORIGINS` is gone and is ignored if it is still in `.env`.
+
+Stop every running Soldeck of the folder before you start the new version. A `pnpm start` that has to build refuses while another `pnpm start` of the same folder still runs, because the build would replace the files the other one serves; it names that process.
+
+Node.js 24 is supported from this version on, as well as Node.js 22.13 and later. To move to Node.js 24, install it, then run `pnpm install --frozen-lockfile` again; the next `pnpm start` builds once more.
 
 Soldeck upgrades ("migrated") the database automatically on startup. The worker applies every missing migration (database update step) as soon as it starts, before it does anything else. The web app does the same on the first page that needs the database.
 

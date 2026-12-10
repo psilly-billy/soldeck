@@ -5,7 +5,7 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 ## In short
 
 - Soldeck works only with Google Cloud and manages a small set of serverless and storage resources for one person at a time.
-- It runs locally as a development server, with no hosted version, no team roles and no automatic backups.
+- It runs locally from a clone of the repository, with no hosted version, no team roles and no automatic backups.
 - You cannot edit the configuration of existing resources Soldeck did not create.
 - Prices shown before you create something are approximate list prices bundled with Soldeck, and viewing real spend requires setting up a Cloud Billing export.
 
@@ -34,8 +34,9 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 
 ## Running it
 
-- **The web app runs as a development server.** `pnpm start` starts Next.js in development mode. Soldeck refuses to work when started as a production build.
-- **Node.js 22 only.** The supported range is 22.13 or later, below 23. The setup check fails on any other version.
+- **The first start after installing or updating builds the web app.** That takes one to three minutes, once. `pnpm start` builds again whenever a file the web app is made from changed, so an edit in the folder costs a build at the next start; `pnpm dev` is the way to work on Soldeck itself. A build that fails stops the start.
+- **Node.js 22 and 24 only.** The supported versions are 22.13 or later in the Node 22 line, and Node 24. The setup check fails on any other version, Node 23, 25 and 26 included.
+- **One `pnpm start` per folder while files change.** Two `pnpm start` from the same folder on two ports work. But when the files changed in between, the second one has to build, and it refuses while the first one still runs, because the build would replace the files the first one serves: stop the first one, then start again. A `pnpm build` by hand is not held back this way; do not run one while Soldeck runs from the same folder.
 - **No container image of Soldeck.** You run it from a clone of the repository. Only the optional webhook receiver has a Dockerfile.
 - **OpenTofu reaches the records bucket with your sign-in file's quota project.** gcloud writes a `quota_project_id` into its application sign-in file. Soldeck's own Google calls and the Google provider do not send it, but OpenTofu sends it with every read and write of a project's records bucket. If your account may not use that project for quota, or the project is gone, changes fail at the records bucket. The message names the quota project and the `quota_project_id` setting of your sign-in file. `gcloud auth application-default set-quota-project <project>` picks another one.
 - **A worker stopped in the middle of an OpenTofu command leaves the lock on the records.** Soldeck removes its lock on the records when its command ends, also after a cancel or a time limit. When the worker loses its connection right then, its next preview, apply or check of those records removes the lock. When the worker itself is stopped, the lock stays, and Soldeck cannot tell it from the lock of a program that is still working. The message names the lock; [Troubleshooting](troubleshooting.md#opentofus-lock-on-the-records-is-held) says how to release it.
@@ -114,6 +115,5 @@ See [Blueprints](blueprints.md).
 These are intended, with no dates:
 
 - Keeping sidecars, volumes, probes and other service settings made outside Soldeck, and the same for jobs.
-- A production build served by `pnpm start`.
 - Automatic backup of the local database.
 - More resource kinds and sizes.

@@ -6,7 +6,7 @@ Thanks for helping. This page covers the development setup, how to run the tests
 
 You need:
 
-- **Node.js** 22.13 or later in the Node 22 line (`"engines": { "node": ">=22.13 <23" }` in `package.json`).
+- **Node.js** 24, or 22.13 or later in the Node 22 line (`"engines": { "node": "^22.13.0 || ^24.0.0" }` in `package.json`).
 - **pnpm** 11 (`"packageManager": "pnpm@11.2.2"`). `corepack enable` gives you the right version.
 - **Docker** with Compose v2, for the local PostgreSQL. Or your own PostgreSQL via `DATABASE_URL`.
 - **Google Cloud CLI** (`gcloud`), if you want to use a real Google account. Soldeck's start page signs you in through it (`gcloud auth application-default login`).
@@ -15,12 +15,12 @@ You need:
 ```sh
 pnpm install
 pnpm setup:local   # checks tools, creates .env, starts PostgreSQL in Docker (safe to re-run)
-pnpm start         # web app and worker in one terminal; open http://127.0.0.1:3000
+pnpm start         # builds the web app when its files changed, then runs it and the worker; open http://127.0.0.1:3000
 pnpm doctor        # re-runs the checks without changing anything
 pnpm backup        # backs up the database to backups/ (read-only; restore steps in docs/upgrading.md)
 ```
 
-`pnpm dev` (web only) and `pnpm worker` (worker only) run the two processes separately. [docs/settings.md](docs/settings.md) has the details, including ports and running a second copy. [docs/how-it-works.md](docs/how-it-works.md) describes the parts and how a change travels.
+`pnpm start` serves a production build and builds it again whenever files in the folder changed, which takes a minute or more. While you work on Soldeck, use `pnpm dev` (the web app's development server, which picks up changes at once) and `pnpm worker` (worker only) instead; they run the two processes separately. [docs/settings.md](docs/settings.md) has the details, including ports and running a second copy. [docs/how-it-works.md](docs/how-it-works.md) describes the parts and how a change travels.
 
 The web app is Next.js. Its version differs from what you may know: read the guides in `node_modules/next/dist/docs/` before changing routing or rendering code.
 
@@ -38,7 +38,7 @@ pnpm build                              # typecheck, then the production web bui
 ```
 
 - The suite runs as three groups, one after another, quickest first: `unit`, `ui`, `database`. A test file is put in its group by what it contains (`vitest.config.ts`): the line `// @vitest-environment jsdom` makes it `ui`, an import of `tests/harness.ts` or `tests/test-database.ts` makes it `database`, anything else is `unit`. Nothing has to be registered. Run `pnpm test` before a pull request; the quicker commands are for while you work.
-- Tests never use your dev database. Each test that needs PostgreSQL gets its own throw-away `soldeck_test_*` database (`tests/test-database.ts`; `createHarness()` in `tests/harness.ts` wraps it) and drops it afterwards. `tests/database-guard.ts` refuses any other connection. `TEST_DATABASE_URL` overrides the server used to create those databases; the default is the bundled database, on `SOLDECK_DB_PORT` when that is set in the environment. The database user must be allowed to create databases. Each run also drops leftover `soldeck_test_*` databases that are older than six hours and that nothing is connected to.
+- Tests never use your dev database. Each test that needs PostgreSQL gets its own throw-away `soldeck_test_*` database (`tests/test-database.ts`; `createHarness()` in `tests/harness.ts` wraps it) and drops it afterwards. `tests/database-guard.ts` refuses any other connection. `TEST_DATABASE_URL` overrides the server used to create those databases; the default is the bundled database, with `SOLDECK_DB_PORT` and `SOLDECK_DB_PASSWORD` from the environment or, when unset there, from the root `.env`. The database user must be allowed to create databases. Each run also drops leftover `soldeck_test_*` databases that are older than six hours and that nothing is connected to.
 - To keep that fast, the migrations run once per run of the suite, into a template database (`soldeck_test_template_<hash>`), and `createHarness()` copies it. The template is rebuilt by itself when anything under `packages/db/src` or the lockfile changes, and it is safe to drop by hand. Tests of the migrations themselves (`tests/schema-upgrade.test.ts` and the tests that rewind a migration) still migrate for real. The harness also asks the job queue for work twice a second instead of once, so worker tests wait less.
 - Integration tests use `FakeCloudExecutionAdapter` and never call Google Cloud. They never use your Google sign-in: they run signed in as a fake `you@example.com`.
 - Tests never start the real `gcloud` or a browser, and never send a request to Google: `tests/process-guard.ts` refuses all three. Pass your own `spawn`, and use a local fake server on 127.0.0.1, an in-memory store or a stubbed `fetch`.
@@ -47,7 +47,7 @@ pnpm build                              # typecheck, then the production web bui
 
 ### Continuous integration
 
-Every pull request and every push to `main` runs `.github/workflows/ci.yml` on GitHub Actions: `pnpm install --frozen-lockfile`, `pnpm typecheck`, the production web build and `pnpm test`, on Linux with Node 22 and a PostgreSQL 16 service container that matches `docker-compose.yml`. It uses no Google credentials and no secrets, so it also runs for pull requests from forks. The repository has no lint step. A pull request needs a green run; run the same commands locally first (see above).
+Every pull request and every push to `main` runs `.github/workflows/ci.yml` on GitHub Actions: `pnpm install --frozen-lockfile`, `pnpm typecheck`, the production web build, which it then starts once and checks that it answers, and `pnpm test`, on Linux with Node 22 and Node 24 and a PostgreSQL 16 service container that matches `docker-compose.yml`. It uses no Google credentials and no secrets, so it also runs for pull requests from forks. The repository has no lint step. A pull request needs a green run; run the same commands locally first (see above).
 
 ### Live tests against real GCP
 

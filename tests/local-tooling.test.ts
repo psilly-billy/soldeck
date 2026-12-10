@@ -1,8 +1,11 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { rootEnvOverlay } from '../scripts/soldeck/env.mjs';
 import {
-  checkGcloud, checkGoogleSignIn, checkNode, checkRunningApp, describeDatabaseUrl, formatResult, formatSummary, nodeVersionSupported,
-  parseVersion, pnpmVersionFromUserAgent, projectAccessResult, usesComposeDatabase, webPort, type GoogleSignInState,
+  checkDocker, checkGcloud, checkGoogleSignIn, checkNode, checkRunningApp, describeDatabaseUrl, DOCKER_TIMEOUT_MS, dockerStateFrom, formatResult,
+  formatSummary, inspectDocker, installCheckResults, nodeVersionSupported, parseVersion, pnpmVersionFromUserAgent, projectAccessResult,
+  usesComposeDatabase, webPort, type CommandResult, type GoogleSignInState,
 } from '../scripts/soldeck/checks';
 import { databaseUrlFromEnv, localDatabasePort, localDatabaseUrl, parsePort } from '../packages/db/src/local-database-url';
 import { describeConnection, signedInLine, workerStartupSummary } from '../apps/worker/src/startup-summary';
@@ -35,6 +38,8 @@ describe('ports and database URL', () => {
     expect(localDatabasePort({})).toBe(5439);
     expect(localDatabaseUrl({})).toBe('postgres://soldeck:soldeck@127.0.0.1:5439/soldeck');
     expect(localDatabaseUrl({ SOLDECK_DB_PORT: '5459' })).toBe('postgres://soldeck:soldeck@127.0.0.1:5459/soldeck');
+    expect(localDatabaseUrl({ SOLDECK_DB_PASSWORD: 'a/b@c' })).toBe('postgres://soldeck:a%2Fb%40c@127.0.0.1:5439/soldeck');
+    expect(localDatabaseUrl({ SOLDECK_DB_PASSWORD: '' })).toContain('soldeck:soldeck@');
     expect(localDatabaseUrl({ SOLDECK_DB_PORT: 'nope' })).toContain(':5439/');
   });
 
@@ -72,11 +77,15 @@ describe('versions', () => {
     expect(parseVersion('none')).toBeNull();
   });
 
-  test('Node must be 22.13+ within Node 22', () => {
+  test('Node must be 22.13+ within Node 22, or Node 24', () => {
     expect(nodeVersionSupported('22.13.0')).toBe(true);
     expect(nodeVersionSupported('22.23.2')).toBe(true);
+    expect(nodeVersionSupported('v24.0.0')).toBe(true);
+    expect(nodeVersionSupported('24.24.0')).toBe(true);
     expect(nodeVersionSupported('22.12.9')).toBe(false);
     expect(nodeVersionSupported('23.1.0')).toBe(false);
+    expect(nodeVersionSupported('25.0.0')).toBe(false);
+    expect(nodeVersionSupported('26.1.0')).toBe(false);
     expect(nodeVersionSupported('20.18.0')).toBe(false);
     expect(checkNode('20.1.0').status).toBe('fail');
   });
@@ -172,5 +181,71 @@ describe('worker startup summary', () => {
       .toBe('Google account: me@example.com (gcloud sign-in file /h/adc.json)');
     expect(signedInLine({ source: 'metadata_server', path: null, fileType: null, quotaProject: null }, 'vm@p.iam.gserviceaccount.com'))
       .toContain("this Google Cloud machine's own identity");
+  });
+});
+
+describe('Docker that is slow to answer', () => {
+  const answered = (stdout: string): CommandResult => ({ ok: true, stdout, stderr: '', timedOut: false });
+  const timedOut: CommandResult = { ok: false, stdout: '', stderr: '', timedOut: true };
+  const failed = (stderr: string): CommandResult => ({ ok: false, stdout: '', stderr, timedOut: false });
+
+  test('a timeout is reported as a timeout, never as "not running" or "plugin not found"', () => {
+    const state = dockerStateFrom('docker', timedOut, timedOut);
+    const results = checkDocker(state, true);
+    const text = results.map(r => formatResult(r)).join('\n');
+    expect(results.map(r => [r.title, r.status])).toEqual([['Docker', 'fail'], ['Docker Compose', 'fail']]);
+    expect(text).toContain('`docker info` did not answer within 90 seconds');
+    expect(text).toContain('`docker compose version` did not answer within 90 seconds');
+    expect(text).not.toMatch(/daemon is not running|plugin was not found|permission denied/);
+  });
+
+  test('when the database already answers, a slow Docker is a warning', () => {
+    const results = checkDocker(dockerStateFrom('docker', timedOut, timedOut), true, true);
+    expect(results.map(r => r.status)).toEqual(['warn', 'warn']);
+    expect(results[0].detail).toContain('The database already answers on its port, so Soldeck can run');
+    expect(results.some(r => r.need === 'now')).toBe(false);
+    // Only Compose slow; the daemon answered.
+    expect(checkDocker(dockerStateFrom('docker', answered('27.3.1'), timedOut), true, true).map(r => r.status)).toEqual(['pass', 'warn']);
+  });
+
+  test('real answers keep their own messages', () => {
+    const stopped = checkDocker(dockerStateFrom('docker', failed('Cannot connect to the Docker daemon'), answered('2.30.3')), true);
+    expect(stopped[0].detail).toBe('installed but the Docker daemon is not running');
+    expect(stopped[1]).toMatchObject({ status: 'pass', detail: '2.30.3' });
+    const denied = checkDocker(dockerStateFrom('docker', failed('permission denied while trying to connect'), answered('2.30.3')), true);
+    expect(denied[0].detail).toContain('permission denied on the Docker socket');
+    const noPlugin = checkDocker(dockerStateFrom('docker', answered('27.3.1'), failed("docker: 'compose' is not a docker command.")), true);
+    expect(noPlugin[1].detail).toBe('the `docker compose` plugin was not found');
+    // Not needed (own database): skipped either way.
+    expect(checkDocker(dockerStateFrom('docker', timedOut, timedOut), false).map(r => r.status)).toEqual(['skip', 'skip']);
+  });
+
+  test('doctor and setup wait as long as pnpm backup does: one shared wait', async () => {
+    const waits: number[] = [];
+    const run = async (_file: string, _args: string[], timeoutMs: number) => { waits.push(timeoutMs); return answered('1.0.0'); };
+    await inspectDocker({ PATH: process.env.PATH, Path: process.env.Path, PATHEXT: process.env.PATHEXT }, undefined, run);
+    if (waits.length) expect(waits).toEqual([DOCKER_TIMEOUT_MS, DOCKER_TIMEOUT_MS]);
+    expect(DOCKER_TIMEOUT_MS).toBe(90_000);
+    const backup = readFileSync(join(__dirname, '..', 'scripts/soldeck/backup.ts'), 'utf8');
+    const checks = readFileSync(join(__dirname, '..', 'scripts/soldeck/checks.ts'), 'utf8');
+    for (const source of [backup, checks.slice(checks.indexOf('export const DOCKER_TIMEOUT_MS'))]) {
+      // Every Docker command goes through runDocker (DOCKER_TIMEOUT_MS), none through its own timeout.
+      expect(source).not.toMatch(/runCommand\(docker[^,]*, \[/);
+      expect(source).not.toMatch(/\['compose'[^\]]*\][^)]*,\s*\d[\d_]*\)/);
+    }
+  });
+});
+
+describe('doctor: copied environments', () => {
+  test('describes the confirmation that is asked today, and is not "required to run Soldeck"', () => {
+    const results = installCheckResults({
+      installId: '11111111-1111-4111-8111-111111111111', storedFingerprint: 'a', liveFingerprint: 'b',
+      conflicts: [{ environmentName: 'prod', projectId: 'p1', otherInstallId: '22222222-2222-4222-8222-222222222222' }],
+    });
+    const text = results.map(r => formatResult(r)).join('\n');
+    expect(text).not.toContain('will not change or delete');
+    expect(text).not.toContain('required to run Soldeck');
+    expect(text).toContain('Every change to them asks you to confirm first');
+    expect(results.every(r => r.status === 'warn' && r.need === undefined)).toBe(true);
   });
 });

@@ -13,7 +13,7 @@ This page explains the parts of Soldeck, how a change moves from a click to Goog
 
 | Part | Where it lives | What it does |
 |---|---|---|
-| Web app | `apps/web` | A Next.js app that serves the pages you see and the API routes they call. It listens on `127.0.0.1` only. It saves what you ask for and puts work on the queue. For some pages, such as access, billing, buckets and jobs, it calls Google Cloud APIs directly. |
+| Web app | `apps/web` | A Next.js app that serves the pages you see and the API routes they call. `pnpm start` serves a production build of it, made on the first start and again after each update. It listens on `127.0.0.1` only. It saves what you ask for and puts work on the queue. For some pages, such as access, billing, buckets and jobs, it calls Google Cloud APIs directly. |
 | Worker | `apps/worker` | A background process. It takes work from the queue, runs OpenTofu, and calls Google Cloud APIs. |
 | Queue | `packages/db` | A job queue (pg-boss) stored in the same PostgreSQL database. There is no separate queue server. |
 | Local database | `packages/db`, `docker-compose.yml` | PostgreSQL 16 in Docker, or your own PostgreSQL. It stores Soldeck's records. Numbered migration files in `packages/db/src/migrations` define its schema. |
@@ -22,7 +22,7 @@ This page explains the parts of Soldeck, how a change moves from a click to Goog
 | gcloud sign-in | outside the repository | gcloud's application sign-in on this computer. The web app, the worker and OpenTofu all act as that Google account. See [Signing in](signing-in.md). |
 | Records bucket | in each project | One private Cloud Storage bucket per project, `<project-id>-soldeck-state`, holding Soldeck's record of what it created there. |
 
-Run `pnpm start` to launch the web app and the worker together. The commands live in `scripts/soldeck`; see [Settings](settings.md#commands).
+Run `pnpm start` to launch the web app and the worker together. When the web app's files changed since it was last built (or it was never built), `pnpm start` builds it first; the decision record is [ADR 0013](adr/0013-serve-a-production-build.md). `pnpm dev` runs the development server instead, for work on Soldeck itself. The commands live in `scripts/soldeck`; see [Settings](settings.md#commands).
 
 ```mermaid
 flowchart LR

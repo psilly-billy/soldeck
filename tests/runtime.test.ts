@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../packages/db/src/index', () => ({
   ...mocks,
   DEFAULT_ORGANIZATION_ID: 'org',
-  LOCAL_DATABASE_URL: 'postgres://unused',
+  databaseUrlFromEnv: () => 'postgres://unused',
   DATABASE_SCHEMA_VERSION: 44,
 }));
 

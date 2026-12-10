@@ -75,13 +75,15 @@ describe('Soldeck serves this computer only', () => {
     await expect(authorizeRequest(request, LOCAL_ENV)).rejects.toMatchObject({ status: 403 });
   });
 
-  test('a production build or a bind address beyond this computer is refused whatever the request says', async () => {
+  test('a server without its request check, or a bind address beyond this computer, is refused whatever the request says', async () => {
     const request = new Request(`${ORIGIN}/api/applications`, {
       headers: { host: 'localhost:3000', 'x-forwarded-host': '127.0.0.1:3000', 'x-forwarded-for': '127.0.0.1' },
     });
     for (const env of [
+      // A production or development server in this process (it has no check in front of it).
       { NODE_ENV: 'production', SOLDECK_LOCAL_BIND_ADDRESS: '127.0.0.1' },
       { NODE_ENV: 'staging' },
+      { NODE_ENV: 'test', SOLDECK_LOCAL_BIND_ADDRESS: '0.0.0.0' },
       { NODE_ENV: 'development', SOLDECK_LOCAL_BIND_ADDRESS: '0.0.0.0' },
       { NODE_ENV: 'development', SOLDECK_LOCAL_BIND_ADDRESS: '10.1.2.3' },
       { NODE_ENV: 'development', SOLDECK_LOCAL_BIND_ADDRESS: '::' },
@@ -97,6 +99,11 @@ describe('Soldeck serves this computer only', () => {
     try {
       for (const env of [{}, { NODE_ENV: 'development' }, { NODE_ENV: 'test', SOLDECK_LOCAL_BIND_ADDRESS: '::1' }, { SOLDECK_LOCAL_BIND_ADDRESS: 'localhost' }] as NodeJS.ProcessEnv[]) {
         expect(() => assertLocalOnlyConfiguration(env)).not.toThrow();
+      }
+      // The production build `pnpm start` serves is this computer only on the same terms: what counts is where it listens.
+      expect(() => assertLocalOnlyConfiguration({ NODE_ENV: 'production', SOLDECK_LOCAL_BIND_ADDRESS: '127.0.0.1' } as NodeJS.ProcessEnv)).not.toThrow();
+      for (const address of ['0.0.0.0', '::', '192.168.1.20']) {
+        expect(() => assertLocalOnlyConfiguration({ NODE_ENV: 'production', SOLDECK_LOCAL_BIND_ADDRESS: address } as NodeJS.ProcessEnv)).toThrow(AuthConfigurationError);
       }
     } finally {
       undo();

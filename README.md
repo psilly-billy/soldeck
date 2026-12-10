@@ -8,7 +8,7 @@ Soldeck is a control panel for your own Google Cloud projects that runs on your 
 
 - **A good fit:** one person with a few projects that use Cloud Run, Cloud SQL for PostgreSQL, Cloud Storage and Secret Manager. It gives you one place to see and change them.
 - **Not a fit:** a team. Soldeck has no user accounts, no roles of its own and no second-person approval. It does not replace Terraform, `gcloud` or the Google Cloud console for resources outside the list below.
-- **Know before you start:** you run it from a clone of this repository, as a development server, at version 0.1.0. Read the [known limits](docs/known-limits.md) first.
+- **Know before you start:** you run it from a clone of this repository, at version 0.1.0. Read the [known limits](docs/known-limits.md) first.
 
 ## What it does
 
@@ -78,7 +78,7 @@ Everything in this list works today. Each line links to its guide.
 
 ## Install
 
-You need [Node.js 22](https://nodejs.org/en/download), [Docker](https://docs.docker.com/get-docker/), the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and [OpenTofu](https://opentofu.org/docs/intro/install/). The installer checks for them and, on Windows and macOS, offers to install what is missing.
+You need [Node.js 24](https://nodejs.org/en/download) (22.13 or later works too), [Docker](https://docs.docker.com/get-docker/), the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and [OpenTofu](https://opentofu.org/docs/intro/install/). The installer checks for them and, on Windows and macOS, offers to install what is missing.
 
 ```sh
 git clone https://github.com/psilly-billy/soldeck.git soldeck
@@ -97,7 +97,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 pnpm start
 ```
 
-Wait for "Soldeck is ready", open the link it prints and click **Sign in with Google**. The link connects your browser to your Soldeck once; after that http://127.0.0.1:3000 is enough. Nothing changes in Google Cloud until you ask for it: choosing a project only reads.
+The first start builds Soldeck, which takes one to three minutes; later starts take seconds. Wait for "Soldeck is ready", open the link it prints and click **Sign in with Google**. The link connects your browser to your Soldeck once; after that http://127.0.0.1:3000 is enough. Nothing changes in Google Cloud until you ask for it: choosing a project only reads.
 
 [Getting started](docs/getting-started.md) walks through the install, signing in, your first project and your first service.
 
@@ -120,7 +120,6 @@ The full list, with a guide for each feature, is in the [documentation index](do
 These are plans, not promises, and have no dates.
 
 - Plain environment variables on services. Today a service gets its configuration from secrets and from what you connect to it.
-- A production build. Today `pnpm start` runs a development server.
 - Automatic backup of the local database. Today you run `pnpm backup` yourself.
 - A cost estimate before you create something that is billed.
 - More kinds of resource.

@@ -53,8 +53,11 @@ pnpm backup
 - It writes one file, `backups/soldeck-<database>-<date>-<time>.dump`, in the Soldeck folder using PostgreSQL's custom dump format. Git ignores `backups/`.
 - It takes no arguments other than `--help`. It backs up the database in `DATABASE_URL`, or the bundled container when that is not set.
 - For the bundled database, it runs `pg_dump` inside the container, so Docker and the container must be running and you need no PostgreSQL tools. For your own PostgreSQL, you need `pg_dump` on this computer in the same major version as the server or newer.
+- It uses the container only when the database address really is this folder's own container: the container is running and publishes exactly the port in the address. Another program can use the same port, such as another Soldeck folder's container, a PostgreSQL installed on this computer, or this folder's container still on a port you have since changed. Then `pnpm backup` uses `pg_dump` on this computer and says why, or, when there is none, stops and says what it found. It never backs up a different database than the one Soldeck uses.
 - It prints the file name, its size, the schema version, and the commands to restore that file.
-- If it fails, it says why and exits with an error, for example "Backup failed: the Soldeck database container is not running." A failed run leaves no file that looks like a backup.
+- If it fails, it says why and exits with an error, for example "Backup failed: Soldeck's database is 127.0.0.1:5439/soldeck, but this checkout's database container is not running." A failed run leaves no file that looks like a backup.
+- Docker can be slow to answer while it starts or is busy. `pnpm backup`, `pnpm doctor` and `pnpm setup:local` wait up to 90 seconds for each Docker command.
+- The backup holds the database, not the database user's password. A restore into the bundled container keeps that container's own password (`SOLDECK_DB_PASSWORD` in its `.env`).
 
 The file stays on this computer. Copy it somewhere else in case this computer fails.
 

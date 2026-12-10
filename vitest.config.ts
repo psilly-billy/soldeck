@@ -3,8 +3,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
+import { readEnvFile } from './scripts/soldeck/env.mjs';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
+
+// The bundled database's port and password come from the repo-root .env (`pnpm setup:local` writes a
+// random password there), unless the real environment sets them. Set here, before the global setup and
+// the test processes start, so both reach the same server as Soldeck itself (`localDatabaseUrl`).
+const rootEnv = readEnvFile(path.join(rootDir, '.env'));
+for (const key of ['SOLDECK_DB_PORT', 'SOLDECK_DB_PASSWORD'] as const) {
+  if (process.env[key] === undefined && rootEnv[key] !== undefined) process.env[key] = rootEnv[key];
+}
 
 /**
  * The suite runs as three groups ("projects"), so a quick subset exists:

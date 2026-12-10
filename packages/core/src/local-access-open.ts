@@ -150,7 +150,8 @@ export function openInBrowser(url: string, options: OpenInBrowserOptions = {}): 
         target = pathToFileURL(file, { windows: false }).href;
       }
       const command = openCommand(target, env, platform);
-      const child = (options.spawn ?? nodeSpawn)(command.file, command.args, { stdio: 'ignore', detached: true, windowsHide: true });
+      // The comment keeps Next.js from tracing the whole project for this call: it runs a browser opener, no file of ours.
+      const child = (options.spawn ?? nodeSpawn)(/*turbopackIgnore: true*/ command.file, command.args, { stdio: 'ignore', detached: true, windowsHide: true });
       child.once('error', () => done(false));
       child.once('spawn', () => {
         child.unref();

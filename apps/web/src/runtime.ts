@@ -9,7 +9,7 @@ import {
   jobs,
   iam,
   projectApis,
-  LOCAL_DATABASE_URL,
+  databaseUrlFromEnv,
   DATABASE_SCHEMA_VERSION,
   migrate,
   resourceAdoption,
@@ -145,7 +145,7 @@ export async function getExternalResourceDeletionRuntime(actor: ActorContext) {
 const RUNTIME_SCHEMA_VERSION = DATABASE_SCHEMA_VERSION;
 
 async function initialize() {
-  const connectionString = process.env.DATABASE_URL ?? LOCAL_DATABASE_URL;
+  const connectionString = databaseUrlFromEnv();
   const pool = createDatabase(connectionString);
   try {
     await migrate(pool);

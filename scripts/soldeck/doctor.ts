@@ -4,7 +4,7 @@
 // the original" (database only). Asks y/N first; see docs/multiple-installs.md.
 import { loadRootEnv } from './env.mjs';
 import {
-  checkAccessKey, checkDatabase, checkDatabasePort, checkDocker, checkInstall, checkGcloud, checkGoogleSignIn, checkNode, checkPnpm,
+  checkAccessKey, checkContainerAddress, checkDatabaseUrlSetting, checkDatabase, checkDatabasePassword, checkDatabasePort, composeContainerState, checkDocker, checkInstall, checkGcloud, checkGoogleSignIn, checkNode, checkPnpm,
   checkProjectAccess, checkRunningApp, checkTofu, checkWebPort, fetchHealth, formatResult, formatSummary, inspectDocker,
   inspectGcloud, inspectGoogleSignIn, rootDirFrom, takeOverFromTerminal, usesComposeDatabase, webPort, type CheckResult,
 } from './checks';
@@ -54,9 +54,11 @@ const heading = (text: string) => console.log(`\n${color ? '\x1b[1m' : ''}${text
 heading('Tools');
 show(checkNode());
 show(await checkPnpm());
-const [docker, gcloud] = await Promise.all([inspectDocker(), inspectGcloud()]);
+// The database check runs first (shown below): when the database already answers, a Docker that is
+// slow to answer is a warning, not a failure.
 const composeDb = usesComposeDatabase(env);
-for (const result of checkDocker(docker, composeDb)) show(result);
+const [docker, gcloud, database] = await Promise.all([inspectDocker(), inspectGcloud(), checkDatabase(databaseUrlFromEnv(env), rootDir, composeDb)]);
+for (const result of checkDocker(docker, composeDb, database.status !== 'fail')) show(result);
 show(checkGcloud(gcloud));
 show(await checkTofu(env));
 
@@ -65,10 +67,17 @@ const signIn = await inspectGoogleSignIn();
 show(checkGoogleSignIn(signIn));
 
 heading('Database');
-const database = await checkDatabase(databaseUrlFromEnv(env), rootDir);
+const urlSetting = checkDatabaseUrlSetting(env);
+if (urlSetting) show(urlSetting);
 show(database);
 // Not reachable: say whether something else holds the Compose port.
 if (composeDb && database.status === 'fail') show(await checkDatabasePort(env, docker, rootDir));
+const password = checkDatabasePassword(env);
+if (password) show(password);
+if (composeDb && docker.docker && docker.running) {
+  const address = checkContainerAddress(await composeContainerState(docker.docker, rootDir));
+  if (address) show(address);
+}
 if (database.status !== 'fail') for (const result of await checkInstall(databaseUrlFromEnv(env), rootDir)) show(result);
 
 heading('Web app and worker');

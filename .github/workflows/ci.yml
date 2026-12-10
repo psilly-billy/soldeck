@@ -19,17 +19,23 @@ concurrency:
 
 jobs:
   check:
-    name: Typecheck, build and test
+    name: Typecheck, build and test (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # The Node.js lines package.json "engines" accepts.
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
 
     services:
-      # Same image, user, password and database as docker-compose.yml.
+      # Same image, user and database as docker-compose.yml. The password is a throw-away one that is
+      # not the old shared default, so a test that still assumed that default would fail here.
       postgres:
         image: postgres:16
         env:
           POSTGRES_USER: soldeck
-          POSTGRES_PASSWORD: soldeck
+          POSTGRES_PASSWORD: ci-throwaway-password
           POSTGRES_DB: soldeck
         ports:
           - 5439:5432
@@ -41,7 +47,7 @@ jobs:
 
     env:
       # The server tests create their own soldeck_test_* databases on this server; this user may create databases.
-      TEST_DATABASE_URL: postgres://soldeck:soldeck@127.0.0.1:5439/soldeck
+      TEST_DATABASE_URL: postgres://soldeck:ci-throwaway-password@127.0.0.1:5439/soldeck
       NEXT_TELEMETRY_DISABLED: '1'
 
     steps:
@@ -52,7 +58,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
 
       # pnpm-workspace.yaml keeps the package store inside the checkout (.local/pnpm-store).
       - uses: actions/cache@v6
@@ -69,6 +75,21 @@ jobs:
 
       - name: Build
         run: pnpm --filter @soldeck/web build
+
+      # The build `pnpm start` serves: it starts, listens on 127.0.0.1 and asks for the access key
+      # (401 without it). The server stays up only for this step.
+      - name: Serve the production build
+        run: |
+          cd apps/web
+          node ../../scripts/soldeck/next-dev.mjs start --port 3100 > ../../serve.log 2>&1 &
+          for attempt in $(seq 1 60); do
+            status=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/api/health || true)
+            [ "$status" = 401 ] && break
+            sleep 1
+          done
+          kill %1 || true
+          cat ../../serve.log
+          [ "$status" = 401 ] || { echo "Expected 401 from the production server, got $status"; exit 1; }
 
       - name: Test
         run: pnpm test

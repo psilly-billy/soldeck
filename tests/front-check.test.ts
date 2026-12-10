@@ -10,7 +10,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http, { type IncomingHttpHeaders, type IncomingMessage } from 'node:http';
 import net from 'node:net';
-import { tmpdir } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { inspect } from 'node:util';
@@ -449,27 +449,64 @@ describe('the app and the front check', () => {
 });
 
 describe('next-dev.mjs', () => {
-  test('starts Next.js with the front check loaded into its process', () => {
-    // A stand-in for the `next` program that reports how it was started.
+  /** Runs next-dev.mjs with a stand-in for the `next` program that reports how it was started. */
+  function runWrapper(args: string[], env: Record<string, string | undefined> = {}) {
+    // Neither setting comes from the environment the tests run in; `undefined` leaves a setting out.
+    const childEnv = {} as NodeJS.ProcessEnv;
+    for (const [name, value] of Object.entries({ ...process.env, NODE_OPTIONS: '--no-warnings', ...env })) {
+      if (value !== undefined && name !== 'SOLDECK_LOCAL_BIND_ADDRESS' && name !== 'NEXT_TELEMETRY_DISABLED') childEnv[name] = value;
+    }
+    for (const name of ['SOLDECK_LOCAL_BIND_ADDRESS', 'NEXT_TELEMETRY_DISABLED']) if (env[name] !== undefined) childEnv[name] = env[name]!;
     const app = mkdtempSync(join(tmpdir(), 'soldeck-next-dev-'));
     try {
       const bin = join(app, 'node_modules', 'next', 'dist', 'bin');
       mkdirSync(bin, { recursive: true });
       writeFileSync(join(app, 'package.json'), '{"name":"app","private":true}');
       writeFileSync(join(app, 'node_modules', 'next', 'package.json'), '{"name":"next","version":"0.0.0"}');
-      writeFileSync(join(bin, 'next'),
-        "console.log(JSON.stringify({ marker: globalThis[Symbol.for('soldeck.front-check')] === true, options: process.env.NODE_OPTIONS, args: process.argv.slice(2) }));\n");
-      const run = spawnSync(process.execPath, [join(rootDir, 'scripts', 'soldeck', 'next-dev.mjs'), 'dev', '--port', '1'], {
-        cwd: app, encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '--no-warnings' },
+      writeFileSync(join(bin, 'next'), "console.log(JSON.stringify({ marker: globalThis[Symbol.for('soldeck.front-check')] === true, "
+        + 'options: process.env.NODE_OPTIONS, args: process.argv.slice(2), bind: process.env.SOLDECK_LOCAL_BIND_ADDRESS ?? null, '
+        + 'telemetry: process.env.NEXT_TELEMETRY_DISABLED ?? null }));' + String.fromCharCode(10));
+      const run = spawnSync(process.execPath, [join(rootDir, 'scripts', 'soldeck', 'next-dev.mjs'), ...args], {
+        cwd: app, encoding: 'utf8', env: childEnv,
       });
-      expect(run.status, run.stderr).toBe(0);
-      const report = JSON.parse(run.stdout.trim().split('\n').at(-1)!) as { marker: boolean; options: string; args: string[] };
-      expect(report.marker).toBe(true);
-      expect(report.options).toMatch(/^--no-warnings --import file:\/\/.*\/scripts\/soldeck\/front-check\.mjs$/);
-      expect(report.args).toEqual(['dev', '--port', '1']);
+      const last = run.stdout.trim().split(String.fromCharCode(10)).at(-1);
+      const report = run.status === 0 && last ? JSON.parse(last) as { marker: boolean; options: string; args: string[]; bind: string | null; telemetry: string | null } : null;
+      return { status: run.status, stderr: run.stderr, report };
     } finally {
       rmSync(app, { recursive: true, force: true });
     }
+  }
+
+  test.each(['start', 'dev'])('`%s` starts Next.js on 127.0.0.1 with the front check loaded into its process', command => {
+    const { status, stderr, report } = runWrapper([command, '--port', '1'], {});
+    expect(status, stderr).toBe(0);
+    expect(report!.marker).toBe(true);
+    expect(report!.options).toMatch(/^--no-warnings --import file:\/\/.*\/scripts\/soldeck\/front-check\.mjs$/);
+    expect(report!.args).toEqual([command, '--hostname', '127.0.0.1', '--port', '1']);
+    // The app is told the address the server really listens on.
+    expect(report!.bind).toBe('127.0.0.1');
+  }, 60_000);
+
+  test('another loopback name is kept; an address other computers can reach is refused before Next.js starts', () => {
+    expect(runWrapper(['start', '--hostname', '::1']).report).toMatchObject({ args: ['start', '--hostname', '::1'], bind: '::1' });
+    expect(runWrapper(['start', '-H::1', '-p', '1']).report).toMatchObject({ args: ['start', '--hostname', '::1', '-p', '1'], bind: '::1' });
+    expect(runWrapper(['dev', '-H=localhost']).report).toMatchObject({ args: ['dev', '--hostname', 'localhost'], bind: 'localhost' });
+    for (const args of [['start', '--hostname', '0.0.0.0'], ['dev', '-H', '::'], ['start', '--hostname=192.168.1.20'], ['start', '-H', '127.0.0.1', '-H', '0.0.0.0'], ['start', '-H0.0.0.0', '.', '--']]) {
+      const { status, stderr, report } = runWrapper(args);
+      expect(report, args.join(' ')).toBeNull();
+      expect(status, args.join(' ')).toBe(2);
+      expect(stderr).toMatch(/this computer only|once|"--"/);
+    }
+    // A setting cannot widen it: the address Next.js is given wins.
+    expect(runWrapper(['start'], { SOLDECK_LOCAL_BIND_ADDRESS: '0.0.0.0' }).report).toMatchObject({ bind: '127.0.0.1' });
+  }, 60_000);
+
+  test('`build` runs without the front check (it serves nothing) and with Next.js telemetry off unless asked for', () => {
+    const { status, stderr, report } = runWrapper(['build'], {});
+    expect(status, stderr).toBe(0);
+    expect(report).toMatchObject({ marker: false, options: '--no-warnings', args: ['build'], telemetry: '1' });
+    expect(runWrapper(['build'], { NEXT_TELEMETRY_DISABLED: '0' }).report).toMatchObject({ telemetry: '0' });
+    expect(runWrapper(['serve']).status).toBe(2);
   }, 60_000);
 });
 
@@ -815,4 +852,47 @@ describe('the front check, called as a function', () => {
     }
     forgetPrintedAccessLink();
   });
+});
+
+describe('only connections to a loopback address of this computer are served', () => {
+  test('the addresses that count as this computer', () => {
+    // In a process of its own: loading front-check.mjs changes every server of the process it is loaded into.
+    const yes = ['127.0.0.1', '127.1.2.3', '::1', '::ffff:127.0.0.1', '::FFFF:127.0.0.1'];
+    const no = ['0.0.0.0', '::', '192.168.1.20', '10.0.0.1', '::ffff:192.168.1.20', 'fe80::1', '127.0.0.1.example', '', null];
+    const script = `import { isLoopbackAddress } from ${JSON.stringify(pathToFileURL(preload).href)};
+      console.log(JSON.stringify(${JSON.stringify([...yes, ...no])}.map(isLoopbackAddress)));`;
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env: { ...process.env, NODE_OPTIONS: '' } });
+    expect(run.status, run.stderr).toBe(0);
+    expect(JSON.parse(run.stdout)).toEqual([...yes.map(() => true), ...no.map(() => false)]);
+  });
+
+  /** A non-loopback IPv4 address of this computer, or null (a machine with no network). */
+  const networkAddress = Object.values(networkInterfaces()).flat().find(entry => entry && !entry.internal && entry.family === 'IPv4')?.address ?? null;
+
+  test('a server started on every address by mistake answers 127.0.0.1 and closes a connection to any other address unanswered', async context => {
+    if (!networkAddress) {
+      context.skip('Skipped: this computer has no network address to connect to.');
+      return;
+    }
+    const server = await start(preload, { SOLDECK_TEST_LISTEN_HOST: '0.0.0.0' });
+    try {
+      expect(server.marker).toBe(true);
+      // On 127.0.0.1 the checks run as always: with the key the request reaches the server.
+      expect((await send(server.port, { path: '/', headers: { Cookie: accessCookie() } })).body).toContain('reached');
+      // On the network address the connection is closed before anything reads it, key or not.
+      const outside = await new Promise<string>(resolve => {
+        const request = http.request({
+          host: networkAddress, port: server.port, path: '/', agent: false, headers: { Host: `127.0.0.1:${server.port}`, Cookie: accessCookie() },
+        }, response => resolve(`answered ${response.statusCode}`));
+        request.on('error', error => resolve(`closed: ${(error as NodeJS.ErrnoException).code}`));
+        request.end();
+      });
+      expect(outside).toMatch(/^closed: (ECONNRESET|EPIPE|ECONNREFUSED)/);
+      // It says so where Soldeck runs.
+      expect(server.output()).toContain('which other computers can reach');
+    } finally {
+      server.child.removeAllListeners('exit');
+      server.child.kill();
+    }
+  }, 60_000);
 });

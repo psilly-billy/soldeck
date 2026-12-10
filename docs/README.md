@@ -73,6 +73,7 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0010](adr/0010-show-what-goes-and-what-stays.md) | Before a project is deleted or disconnected, Soldeck shows what goes and what stays |
 | [ADR 0011](adr/0011-approximate-prices-from-a-bundled-table.md) | About what a month costs before something billable is created, from a dated, bundled price table; new databases get a storage growth limit |
 | [ADR 0012](adr/0012-image-cleanup-keeps-what-revisions-use.md) | Image cleanup deletes only deployment images Soldeck checked no revision or job uses, after an applied preview |
+| [ADR 0013](adr/0013-serve-a-production-build.md) | `pnpm start` serves a production build on 127.0.0.1 and builds it when its files changed |
 
 ## Project pages
 
