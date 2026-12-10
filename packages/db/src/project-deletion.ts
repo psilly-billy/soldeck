@@ -22,8 +22,17 @@ import {
   projectRestorableUntil,
   type DeletedProjectStatus, type GoogleProjectLifecycle, type GoogleProjectState, type ProjectDeletionBlocker,
   type ProjectDeletionPreview, type ProjectLifecyclePort, type UnmanagedResourceCount,
+  summarizeProjectContents, type ClassifiedProjectResource, type ProjectContents,
 } from '../../core/src/project-deletion';
 import { isUuid } from '../../core/src/applications';
+import type { ManagedResourceCount } from '../../core/src/project-disconnect';
+import type { DiscoveredExternalResource, ExternalResourceScan } from '../../core/src/external-resources';
+import { isForeignInstallMetadata } from '../../core/src/external-resources';
+import { classifyResourceOwnership } from '../../core/src/install-identity';
+import { classifySystemResource, type SystemResourceConfig } from '../../core/src/system-resources';
+import { installOwnershipContext } from './install-identity';
+import { knownEnvironmentIds, managedScheduleNames } from './physical-ownership';
+import { systemResourceConfig } from './state-location';
 import { requestTransaction } from './change-queue';
 
 /** The queue of read-only connection checks (worked in `runVerificationWorker`, packages/db/src/index.ts). */
@@ -49,12 +58,13 @@ interface TargetRow {
   dismissedAt: Date | null;
   stateBucket: string | null;
   stateBucketSource: 'project' | 'legacy' | null;
+  defaultRegion: string;
 }
 
 const targetColumns = `id, organization_id AS "organizationId", project_id AS "projectId", display_name AS "displayName",
   disconnected_at AS "disconnectedAt", google_deleted_at AS "googleDeletedAt", google_deleted_from AS "googleDeletedFrom",
   google_deleted_by AS "googleDeletedBy", google_purged_at AS "googlePurgedAt", deleted_dismissed_at AS "dismissedAt",
-  state_bucket AS "stateBucket", state_bucket_source AS "stateBucketSource"`;
+  state_bucket AS "stateBucket", state_bucket_source AS "stateBucketSource", default_region AS "defaultRegion"`;
 
 /** A deleted project as stored. The API layer adds what Google says now (`DeletedProject`). */
 export interface DeletedProjectRecord {
@@ -109,6 +119,42 @@ const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ?
 const LIVE_RESOURCE = `mr.released_at IS NULL AND NOT (mr.status = 'healthy' AND mr.applied_spec IS NULL)`;
 
 /**
+ * Work that is running, queued or waiting for a confirmation in project `$2` (`envs`: its
+ * environments, `active`: one row per piece of work, with its environment when it has one).
+ * `$3`: the projects the reader cannot reach.
+ */
+const ACTIVE_WORK_CTE = `
+    WITH envs AS (SELECT id, name FROM environments WHERE organization_id = $1 AND cloud_target_id = $2),
+    active AS (
+      SELECT environment_id FROM environment_teardowns WHERE organization_id = $1
+        AND environment_id IN (SELECT id FROM envs)
+        AND status IN ('planning', 'awaiting_confirmation', 'destroying', 'auditing', 'recovery_required')
+      UNION ALL
+      SELECT environment_id FROM structural_changes WHERE organization_id = $1
+        AND environment_id IN (SELECT id FROM envs)
+        AND status IN ('planning', 'awaiting_confirmation', 'applying', 'recovery_required')
+      UNION ALL
+      SELECT environment_id FROM deployments WHERE organization_id = $1
+        AND environment_id IN (SELECT id FROM envs)
+        AND status IN ('queued', 'building', 'migrating', 'rolling_out')
+      UNION ALL
+      SELECT environment_id FROM operations WHERE organization_id = $1 AND cloud_target_id = $2
+        AND status IN ('awaiting_confirmation', 'queued', 'running')
+      UNION ALL
+      SELECT environment_id FROM database_admin_mutations WHERE organization_id = $1
+        AND environment_id IN (SELECT id FROM envs) AND reservation_released_at IS NULL
+      UNION ALL
+      SELECT environment_id FROM resource_ownership_changes WHERE organization_id = $1 AND cloud_target_id = $2
+        AND status NOT IN ('succeeded', 'failed', 'cancelled', 'expired')
+      UNION ALL
+      SELECT NULL::uuid FROM application_deletions ad WHERE ${UNFINISHED_DELETION_HERE}
+        AND NOT ${DELETION_OUT_OF_REACH}
+      UNION ALL
+      SELECT NULL::uuid FROM iam_mutation_requests WHERE organization_id = $1 AND cloud_target_id = $2
+        AND status = 'requested' AND created_at > clock_timestamp() - interval '2 minutes'
+    )`;
+
+/**
  * What must be gone before the project can be deleted: resources Soldeck manages, and work that
  * is running, queued or waiting for a confirmation. Empty when the project can be deleted.
  * Call it while holding the project row, so nothing can start between the check and the deletion.
@@ -141,35 +187,7 @@ export async function projectDeletionBlockers(
   }
 
   const { rows: work } = await db.query<{ environmentId: string | null; environmentName: string | null; count: number }>(`
-    WITH envs AS (SELECT id, name FROM environments WHERE organization_id = $1 AND cloud_target_id = $2),
-    active AS (
-      SELECT environment_id FROM environment_teardowns WHERE organization_id = $1
-        AND environment_id IN (SELECT id FROM envs)
-        AND status IN ('planning', 'awaiting_confirmation', 'destroying', 'auditing', 'recovery_required')
-      UNION ALL
-      SELECT environment_id FROM structural_changes WHERE organization_id = $1
-        AND environment_id IN (SELECT id FROM envs)
-        AND status IN ('planning', 'awaiting_confirmation', 'applying', 'recovery_required')
-      UNION ALL
-      SELECT environment_id FROM deployments WHERE organization_id = $1
-        AND environment_id IN (SELECT id FROM envs)
-        AND status IN ('queued', 'building', 'migrating', 'rolling_out')
-      UNION ALL
-      SELECT environment_id FROM operations WHERE organization_id = $1 AND cloud_target_id = $2
-        AND status IN ('awaiting_confirmation', 'queued', 'running')
-      UNION ALL
-      SELECT environment_id FROM database_admin_mutations WHERE organization_id = $1
-        AND environment_id IN (SELECT id FROM envs) AND reservation_released_at IS NULL
-      UNION ALL
-      SELECT environment_id FROM resource_ownership_changes WHERE organization_id = $1 AND cloud_target_id = $2
-        AND status NOT IN ('succeeded', 'failed', 'cancelled', 'expired')
-      UNION ALL
-      SELECT NULL::uuid FROM application_deletions ad WHERE ${UNFINISHED_DELETION_HERE}
-        AND NOT ${DELETION_OUT_OF_REACH}
-      UNION ALL
-      SELECT NULL::uuid FROM iam_mutation_requests WHERE organization_id = $1 AND cloud_target_id = $2
-        AND status = 'requested' AND created_at > clock_timestamp() - interval '2 minutes'
-    )
+    ${ACTIVE_WORK_CTE}
     SELECT a.environment_id AS "environmentId", envs.name AS "environmentName", count(*)::int AS count
     FROM active a LEFT JOIN envs ON envs.id = a.environment_id
     GROUP BY a.environment_id, envs.name ORDER BY envs.name NULLS FIRST`, [...keys, [...hiddenCloudTargetIds]]);
@@ -189,18 +207,185 @@ export async function projectDeletionBlockers(
   return blockers;
 }
 
-/** What else goes with the project: things Soldeck found there and did not create, by kind, from the latest sync. */
-async function unmanagedCounts(db: Queryable, organizationId: string, targetId: string, recordsBucket: string | null) {
-  const { rows } = await db.query<UnmanagedResourceCount>(`
-    SELECT resource_type AS "resourceType", count(*)::int AS count FROM external_resources
-    WHERE organization_id = $1 AND cloud_target_id = $2
-      AND NOT (resource_type = 'bucket' AND native_name = COALESCE($3, ''))
-    GROUP BY resource_type ORDER BY resource_type`, [organizationId, targetId, recordsBucket]);
+/**
+ * What a disconnect leaves behind in project `targetId`: the resources Soldeck manages there, by
+ * kind over every environment (the same rule as the deletion blockers), and how many changes are
+ * still running or waiting. Call it while holding the project row.
+ */
+export async function projectManagedSummary(
+  db: Queryable, organizationId: string, targetId: string, hiddenCloudTargetIds: readonly string[] = [],
+): Promise<{ managed: ManagedResourceCount[]; waitingChanges: number }> {
+  const keys = [organizationId, targetId];
+  const { rows: managed } = await db.query<ManagedResourceCount>(`
+    SELECT mr.resource_type AS "resourceType", count(*)::int AS count
+    FROM managed_resources mr
+    JOIN environments e ON (e.organization_id, e.id) = (mr.organization_id, mr.environment_id)
+    WHERE e.organization_id = $1 AND e.cloud_target_id = $2 AND ${LIVE_RESOURCE}
+    GROUP BY mr.resource_type ORDER BY mr.resource_type`, keys);
+  const { rows: [work] } = await db.query<{ count: number }>(`
+    ${ACTIVE_WORK_CTE}
+    SELECT count(*)::int AS count FROM active`, [...keys, [...hiddenCloudTargetIds]]);
+  // A deletion that also covers a project the reader cannot reach counts once, as the blocker does.
+  const { rowCount: outOfReach } = await db.query(`SELECT 1 FROM application_deletions ad
+    WHERE ${UNFINISHED_DELETION_HERE} AND ${DELETION_OUT_OF_REACH} LIMIT 1`, [...keys, [...hiddenCloudTargetIds]]);
+  return { managed, waitingChanges: (work?.count ?? 0) + (outOfReach ? 1 : 0) };
+}
+
+/** When the latest sync of the project's resources ended (ISO), or null when none finished. */
+async function lastSyncAt(db: Queryable, organizationId: string, targetId: string): Promise<string | null> {
   const { rows: [sync] } = await db.query<{ at: string | null }>(`
     SELECT max((inventory->>'completedAt')::timestamptz)::text AS at FROM discovery_runs
     WHERE organization_id = $1 AND cloud_target_id = $2 AND inventory->>'status' IN ('succeeded', 'partial')`,
   [organizationId, targetId]);
-  return { unmanaged: rows, lastSyncedAt: sync?.at ? new Date(sync.at).toISOString() : null };
+  return sync?.at ? new Date(sync.at).toISOString() : null;
+}
+
+/**
+ * Reads everything in the project now, as the signed-in account, read-only (the real one is
+ * `GcpExternalResourceDiscoveryAdapter.readProjectContents`). Null: no live read (the fake cloud),
+ * so the latest sync is shown.
+ */
+export type ProjectContentsReader = (target: { projectId: string; defaultRegion: string }) => Promise<ExternalResourceScan>;
+
+export interface ProjectContentsOptions {
+  read: ProjectContentsReader | null;
+  /** Whether a failed read means the account is signed out: the dialog then asks the user to sign in again. */
+  isSignInError?: (error: unknown) => boolean;
+}
+
+/** Shown when Google could not be read just now. */
+export const CONTENTS_READ_PROBLEM =
+  'Soldeck could not read this project from Google Cloud just now, so this is what the latest sync found. There may be more.';
+
+/** Shown when Google could not be read because the account is signed out. */
+export const CONTENTS_SIGN_IN_PROBLEM =
+  'Google no longer accepts your sign-in, so Soldeck could not read this project just now. Sign in with Google again to see '
+  + 'what is in it now. This is what the latest sync found. There may be more.';
+
+/**
+ * Sorts resources found in a project: which install made each one (the one ownership rule,
+ * `classifyResourceOwnership`, or this install's records for an adopted resource and for a
+ * schedule of a Job it manages), and whether it is one of Soldeck's system resources. Reads the
+ * database only; writes nothing.
+ */
+async function classifyFound(db: Pool | PoolClient, projectId: string, resources: readonly DiscoveredExternalResource[],
+  systemConfig: SystemResourceConfig): Promise<ClassifiedProjectResource[]> {
+  const labelsOf = (resource: DiscoveredExternalResource) => {
+    const labels = resource.metadata?.labels;
+    return labels && typeof labels === 'object' && !Array.isArray(labels) ? labels as Record<string, unknown> : null;
+  };
+  const envs = resources.flatMap(resource => {
+    const env = labelsOf(resource)?.['soldeck-env'] ?? scheduleEnvironment(resource);
+    return typeof env === 'string' ? [env.toLowerCase()] : [];
+  });
+  const context = { ...await installOwnershipContext(db), knownEnvironmentIds: await knownEnvironmentIds(db, envs) };
+  const ownSchedules = await managedScheduleNames(db, projectId);
+  const { rows: adopted } = await db.query<{ key: string }>(`SELECT mr.resource_type || '/' ||
+      COALESCE(mr.adoption #>> '{identity,region}', '') || '/' || (mr.adoption #>> '{identity,nativeName}') AS key
+    FROM managed_resources mr WHERE mr.released_at IS NULL AND mr.adoption IS NOT NULL
+      AND mr.adoption #>> '{identity,projectId}' = $1`, [projectId]);
+  const adoptedKeys = new Set(adopted.map(row => row.key));
+  const classified = resources.map(resource => {
+    const metadata = resource.metadata ?? {};
+    let owner: ClassifiedProjectResource['owner'] = 'none';
+    if (resource.resourceType === 'schedule') {
+      if (ownSchedules.has(resource.nativeName)) owner = 'this_install';
+    } else if (adoptedKeys.has(`${resource.resourceType}/${resource.region}/${resource.nativeName}`)) {
+      owner = 'this_install';
+    } else {
+      // This install's labels (an environment it no longer has a record of included) count as its own.
+      const ownership = classifyResourceOwnership(labelsOf(resource), context);
+      if (ownership.owner === 'this_install') owner = 'this_install';
+      else if (ownership.owner === 'other_install' || isForeignInstallMetadata(metadata)) owner = 'other_install';
+    }
+    const system = classifySystemResource({
+      projectId, kind: resource.resourceType, name: resource.nativeName, labels: labelsOf(resource),
+      holdsSoldeckState: metadata.holdsSoldeckState === true,
+    }, systemConfig);
+    return { resourceType: resource.resourceType, nativeName: resource.nativeName, owner, systemRole: system?.role ?? null };
+  });
+  // A Cloud Scheduler job has no labels. One a Soldeck install made says so in its description (its
+  // environment), and runs a Cloud Run job of the same install: either one tells whose it is.
+  const jobOwners = new Map(resources.flatMap((resource, index) => resource.resourceType === 'job'
+    ? [[`${resource.region}/${resource.nativeName}`, classified[index].owner] as const] : []));
+  for (const [index, resource] of resources.entries()) {
+    if (resource.resourceType !== 'schedule' || classified[index].owner !== 'none') continue;
+    const target = resource.metadata?.targetJob as { region?: unknown; name?: unknown } | null | undefined;
+    const targetOwner = target && typeof target.name === 'string' ? jobOwners.get(`${target.region}/${target.name}`) : undefined;
+    const env = scheduleEnvironment(resource);
+    if (targetOwner && targetOwner !== 'none') classified[index].owner = targetOwner;
+    else if (env) classified[index].owner = context.knownEnvironmentIds.has(env) ? 'this_install' : 'other_install';
+  }
+  return classified;
+}
+
+/** The environment a Soldeck-made Cloud Scheduler job names in its description (`managed-by=soldeck, ..., soldeck-env=<id>`), or null. */
+function scheduleEnvironment(resource: DiscoveredExternalResource): string | null {
+  if (resource.resourceType !== 'schedule') return null;
+  const description = resource.metadata?.description;
+  if (typeof description !== 'string' || !/(?:^|,\s*)managed-by=soldeck(?:,|$)/.test(description)) return null;
+  return /(?:^|,\s*)soldeck-env=([0-9a-f-]{36})(?:,|$)/i.exec(description)?.[1]?.toLowerCase() ?? null;
+}
+
+/**
+ * What the latest sync found in the project, sorted like a live read: the resources it stored
+ * (another install's are kept there, flagged), plus what this install's records say it manages
+ * there now, plus this project's records bucket as recorded. Reads the database only.
+ */
+async function lastSyncContents(db: Pool | PoolClient, organizationId: string,
+  row: Pick<TargetRow, 'id' | 'projectId' | 'stateBucket' | 'stateBucketSource'>, hidden: readonly string[]) {
+  const found = await lastSyncFound(db, organizationId, row, hidden);
+  return { ...summarizeProjectContents(found, row.stateBucket), readAt: await lastSyncAt(db, organizationId, row.id) };
+}
+
+/**
+ * The resources behind `lastSyncContents`, classified; only the given kinds when `kinds` is set.
+ * Each resource this install manages there counts once (it has no name here).
+ */
+async function lastSyncFound(db: Pool | PoolClient, organizationId: string,
+  row: Pick<TargetRow, 'id' | 'projectId' | 'stateBucket' | 'stateBucketSource'>, hidden: readonly string[],
+  kinds?: ReadonlySet<string>): Promise<ClassifiedProjectResource[]> {
+  const systemConfig = await systemResourceConfig(db, { hiddenCloudTargetIds: hidden });
+  const { rows: stored } = await db.query<DiscoveredExternalResource>(`SELECT resource_type AS "resourceType",
+      native_name AS "nativeName", region, status, metadata FROM external_resources
+    WHERE organization_id = $1 AND cloud_target_id = $2`, [organizationId, row.id]);
+  const found = await classifyFound(db, row.projectId, stored.filter(item => !kinds || kinds.has(item.resourceType)), systemConfig);
+  const { managed } = await projectManagedSummary(db, organizationId, row.id, hidden);
+  for (const entry of managed) {
+    if (kinds && !kinds.has(entry.resourceType)) continue;
+    for (let index = 0; index < entry.count; index++) {
+      found.push({ resourceType: entry.resourceType, nativeName: '', owner: 'this_install', systemRole: null });
+    }
+  }
+  if (!kinds || kinds.has('bucket')) addRecordedRecordsBucket(found, row);
+  return found;
+}
+
+/** This project's records bucket as Soldeck recorded it, when the list does not name it already. */
+function addRecordedRecordsBucket(found: ClassifiedProjectResource[], row: Pick<TargetRow, 'stateBucket' | 'stateBucketSource'>) {
+  if (row.stateBucket && row.stateBucketSource === 'project' && !found.some(item => item.nativeName === row.stateBucket)) {
+    found.push({ resourceType: 'bucket', nativeName: row.stateBucket, owner: 'none', systemRole: 'state_bucket' });
+  }
+}
+
+/**
+ * A live read with some kinds not shown completely: for those kinds, adds what the latest sync
+ * found and Soldeck's records hold that the read did not name. A resource this install manages has
+ * no name in the records, so for each kind it adds only as many as the read is short of.
+ */
+function addMissingFromLastSync(found: ClassifiedProjectResource[], fromSync: readonly ClassifiedProjectResource[]) {
+  const named = new Set(found.map(item => `${item.resourceType}/${item.nativeName}`));
+  const ownFound = new Map<string, number>();
+  for (const item of found) if (item.owner === 'this_install') ownFound.set(item.resourceType, (ownFound.get(item.resourceType) ?? 0) + 1);
+  for (const item of fromSync) {
+    if (item.nativeName) {
+      if (!named.has(`${item.resourceType}/${item.nativeName}`)) found.push(item);
+    } else if ((ownFound.get(item.resourceType) ?? 0) > 0) {
+      ownFound.set(item.resourceType, ownFound.get(item.resourceType)! - 1);
+    } else {
+      found.push(item);
+    }
+  }
 }
 
 export interface ProjectDeletionDependencies {
@@ -236,18 +421,58 @@ export function projectDeletions(pool: Pool, boss: PgBoss, scope: string | Actor
   }
 
   return {
-    /** What "Delete project" shows: what blocks it, and what else is in the project. Read-only. */
+    /** What the "Delete project" row shows: what blocks the deletion. Read-only, from Soldeck's records only. */
     async preview(targetId: string): Promise<ProjectDeletionPreview> {
       const row = await findRow(pool, targetId);
       if (row.disconnectedAt) throw new CloudTargetNotFound('Project not found.');
-      const recordsBucket = row.stateBucketSource === 'project' ? row.stateBucket : null;
-      const [blockers, counts] = await Promise.all([
-        projectDeletionBlockers(pool, organizationId, targetId, hidden),
-        unmanagedCounts(pool, organizationId, targetId, recordsBucket),
-      ]);
       return {
         cloudTargetId: row.id, projectId: row.projectId, displayName: row.displayName,
-        blockers, ...counts, recordsBucket, restoreDays: PROJECT_RESTORE_DAYS,
+        blockers: await projectDeletionBlockers(pool, organizationId, targetId, hidden), restoreDays: PROJECT_RESTORE_DAYS,
+      };
+    },
+
+    /**
+     * What "Delete project" lists before the user confirms: everything in the project, read now
+     * from Google Cloud as the signed-in account (read-only), sorted into what this install made,
+     * what another Soldeck install made, every bucket holding Soldeck's records, Soldeck's other
+     * system resources, and what was made outside Soldeck. When Google cannot be read, the latest
+     * sync is shown and says so.
+     */
+    async contents(targetId: string, options: ProjectContentsOptions): Promise<ProjectContents> {
+      const row = await findRow(pool, targetId);
+      if (row.disconnectedAt) throw new CloudTargetNotFound('Project not found.');
+      const base = { cloudTargetId: row.id, projectId: row.projectId };
+      let readProblem: string | null = null;
+      let signInRequired = false;
+      if (options.read) {
+        let scan: ExternalResourceScan | null = null;
+        try {
+          scan = await options.read({ projectId: row.projectId, defaultRegion: row.defaultRegion });
+        } catch (error) {
+          // Never an empty-looking project: the latest sync, said to be one, and why.
+          signInRequired = options.isSignInError?.(error) === true;
+          readProblem = signInRequired ? CONTENTS_SIGN_IN_PROBLEM : CONTENTS_READ_PROBLEM;
+        }
+        if (scan) {
+          const systemConfig = await systemResourceConfig(pool, { hiddenCloudTargetIds: hidden });
+          const found = await classifyFound(pool, row.projectId, scan.resources, systemConfig);
+          const incomplete = [...new Set(scan.coverage.filter(entry => entry.status !== 'complete').map(entry => entry.resourceType))].sort();
+          // Kinds Google did not show completely: what the latest sync and the records knew of them is listed too.
+          if (incomplete.length) {
+            addMissingFromLastSync(found, await lastSyncFound(pool, organizationId, row, hidden, new Set(incomplete)));
+          }
+          return {
+            ...base, source: 'google', readAt: now().toISOString(), readProblem: null, signInRequired: false, incomplete,
+            lastSyncAt: incomplete.length ? await lastSyncAt(pool, organizationId, row.id) : null,
+            uncheckedBuckets: scan.resources.filter(resource => resource.resourceType === 'bucket' &&
+              resource.metadata?.holdsSoldeckStateUnknown === true && resource.metadata?.holdsSoldeckState !== true).length,
+            ...summarizeProjectContents(found, row.stateBucket),
+          };
+        }
+      }
+      const { readAt, ...summary } = await lastSyncContents(pool, organizationId, row, hidden);
+      return {
+        ...base, source: 'last_sync', readAt, readProblem, signInRequired, incomplete: [], lastSyncAt: null, uncheckedBuckets: 0, ...summary,
       };
     },
 
@@ -266,8 +491,8 @@ export function projectDeletions(pool: Pool, boss: PgBoss, scope: string | Actor
           if (confirmProjectId !== row.projectId) throw new InvalidProjectDeletion('Type the project ID exactly to confirm.');
           const blockers = await projectDeletionBlockers(client, organizationId, targetId, hidden);
           if (blockers.length) throw new ProjectNotEmptyError(blockers);
-          const recordsBucket = row.stateBucketSource === 'project' ? row.stateBucket : null;
-          const counts = await unmanagedCounts(client, organizationId, targetId, recordsBucket);
+          // What went with the project, as the latest sync and Soldeck's records knew it, for Activity.
+          const gone = await lastSyncContents(client, organizationId, row, hidden);
 
           locked = row;
           await deps.lifecycle.deleteProject(row.projectId);
@@ -287,8 +512,10 @@ export function projectDeletions(pool: Pool, boss: PgBoss, scope: string | Actor
             WHERE organization_id = $1 AND id = $2 RETURNING ${targetColumns}`, [organizationId, targetId, deletedAt, actorName]);
           await audit(client, row, actorName, PROJECT_DELETED_ACTION, 'succeeded', {
             projectId: row.projectId, name: row.displayName, restorableUntil: projectRestorableUntil(deletedAt).toISOString(),
-            ...(recordsBucket ? { recordsBucket } : {}),
-            notCreatedBySoldeck: Object.fromEntries(counts.unmanaged.map(entry => [entry.resourceType, entry.count])),
+            ...(gone.recordsBuckets.length ? { recordsBuckets: gone.recordsBuckets.map(bucket => bucket.name) } : {}),
+            ...(gone.otherInstalls.length
+              ? { madeByOtherInstalls: Object.fromEntries(gone.otherInstalls.map(entry => [entry.resourceType, entry.count])) } : {}),
+            notCreatedBySoldeck: Object.fromEntries(gone.notSoldeck.map(entry => [entry.resourceType, entry.count])),
             startedBy: { kind: 'operator', name: actorName },
           });
           return toRecord(updated);

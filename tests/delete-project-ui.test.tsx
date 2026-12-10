@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AppRouterContext, type AppRouterInstance,
 } from '../apps/web/node_modules/next/dist/shared/lib/app-router-context.shared-runtime';
-import type { DeletedProject, ProjectDeletionPreview } from '../packages/core/src/project-deletion';
+import type { DeletedProject, ProjectContents, ProjectDeletionPreview } from '../packages/core/src/project-deletion';
 import { PROJECT_DELETE_PERMISSION, PROJECT_UNDELETE_PERMISSION } from '../packages/core/src/project-deletion';
 import { DeletedProjects, restoreDeadline } from '../apps/web/src/app/deleted-projects';
 import { ProjectAccessProvider, resetProjectAccessCache } from '../apps/web/src/components/project-access';
@@ -30,9 +30,18 @@ vi.mock('../apps/web/src/components/workspace/workspace-context', () => ({
 }));
 
 const emptyPreview: ProjectDeletionPreview = {
-  cloudTargetId: 'target-1', projectId: PROJECT_ID, displayName: 'Project', blockers: [],
-  unmanaged: [{ resourceType: 'bucket', count: 2 }, { resourceType: 'schedule', count: 1 }],
-  lastSyncedAt: '2026-12-06T10:00:00.000Z', recordsBucket: 'example-project-soldeck-state', restoreDays: 30,
+  cloudTargetId: 'target-1', projectId: PROJECT_ID, displayName: 'Project', blockers: [], restoreDays: 30,
+};
+
+/** What the dialog reads live from Google Cloud: another install's resources and every records bucket. */
+const liveContents: ProjectContents = {
+  cloudTargetId: 'target-1', projectId: PROJECT_ID, source: 'google', readAt: '2026-12-09T10:00:00.000Z', readProblem: null, signInRequired: false, lastSyncAt: '2026-12-01T10:00:00.000Z',
+  incomplete: ['database'], uncheckedBuckets: 1,
+  thisInstall: [],
+  otherInstalls: [{ resourceType: 'database', count: 1 }, { resourceType: 'service', count: 2 }],
+  recordsBuckets: [{ name: 'example-project-soldeck-state', current: true }, { name: 'example-project-tfstate', current: false }],
+  soldeckSystem: [],
+  notSoldeck: [{ resourceType: 'bucket', count: 2 }, { resourceType: 'schedule', count: 1 }],
 };
 
 function shown(ui: ReactElement, preferences: { hideSensitive?: boolean; hideProjectIds?: boolean } = { hideSensitive: false }) {
@@ -45,9 +54,12 @@ function shown(ui: ReactElement, preferences: { hideSensitive?: boolean; hidePro
   );
 }
 
-interface Stub { preview?: ProjectDeletionPreview; granted?: string[]; onDelete?: (body: unknown) => Response; deleted?: DeletedProject[] }
+interface Stub {
+  preview?: ProjectDeletionPreview; granted?: string[]; onDelete?: (body: unknown) => Response; deleted?: DeletedProject[];
+  contents?: () => Promise<Response>;
+}
 
-function stub({ preview = emptyPreview, granted, onDelete, deleted = [] }: Stub = {}) {
+function stub({ preview = emptyPreview, granted, onDelete, deleted = [], contents }: Stub = {}) {
   const fetchMock = vi.fn(async (input: string | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes('/access')) return Response.json(accessAnswer({ granted, projectId: PROJECT_ID }));
@@ -55,6 +67,7 @@ function stub({ preview = emptyPreview, granted, onDelete, deleted = [] }: Stub 
       return onDelete?.(JSON.parse(String(init.body))) ?? Response.json({ project: deleted[0] ?? null });
     }
     if (url.endsWith('/deletion')) return Response.json(preview);
+    if (url.endsWith('/deletion/contents')) return contents ? contents() : Response.json(liveContents);
     if (url.endsWith('/api/deleted-projects')) return Response.json({ projects: deleted });
     if (url.endsWith('/deletion/restore') || url.endsWith('/deletion/dismiss')) return Response.json({ project: { id: 'target-1' } });
     return Response.json({});
@@ -86,17 +99,26 @@ describe('Delete project in the Danger zone', () => {
     await act(async () => { fireEvent.click(deleteButton()); });
 
     const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('The project and everything in it stops working at once.');
+    await within(dialog).findByTestId('project-contents');
     const text = dialog.textContent ?? '';
-    expect(text).toContain('The project and everything in it stops working at once.');
-    expect(text).toContain("Soldeck's records bucket (example-project-soldeck-state)");
+    expect(text).toContain('whoever made it: this Soldeck install, another Soldeck install, or people outside Soldeck');
+    // One bucket could not be looked into, so there may be other records buckets.
+    expect(text).toContain("every bucket holding Soldeck's records (example-project-soldeck-state, example-project-tfstate, and any other)");
     expect(text).toContain('Google keeps the project for 30 days.');
     expect(text).toContain('The project ID can never be used again, not even by you.');
     expect(text).toContain('still counts against your project quota');
     expect(text).toContain('Billing for the project stops');
     expect(text).toContain('It is not the same as Disconnect project, which changes nothing in Google Cloud.');
-    const others = within(dialog).getByRole('list', { name: 'Resources Soldeck did not create' });
-    expect([...others.querySelectorAll('li')].map(item => item.textContent)).toEqual(['2 buckets', '1 Cloud Scheduler job']);
+    expect(text).toContain('Read from Google Cloud just now, as your Google account.');
+    const items = (name: string) => [...within(dialog).getByRole('list', { name }).querySelectorAll('li')].map(item => item.textContent);
+    expect(items('Resources another Soldeck install made')).toEqual(['1 Cloud SQL database', '2 Cloud Run services']);
+    expect(items("Buckets holding Soldeck's records")).toEqual(["example-project-soldeck-state (this project's records)", 'example-project-tfstate']);
+    expect(items('Resources Soldeck did not create')).toEqual(['2 buckets', '1 Cloud Scheduler job']);
+    expect(text).toContain('Google Cloud did not show Soldeck all of the Cloud SQL databases in this project. For those, the list also has what the latest sync found');
+    expect(text).toContain('Soldeck could not look into 1 bucket for its records.');
     expect(text).toContain('Anything else in the project (virtual machines, networks, other data) is deleted as well.');
+    expect(fetchMock).toHaveBeenCalledWith('/api/cloud-targets/target-1/deletion/contents', expect.anything());
 
     const confirm = within(dialog).getByRole('button', { name: 'Delete project' }) as HTMLButtonElement;
     const input = within(dialog).getByRole('textbox');
@@ -111,6 +133,51 @@ describe('Delete project in the Danger zone', () => {
     expect(fetchMock).toHaveBeenCalledWith('/api/cloud-targets/target-1/deletion', expect.objectContaining({ method: 'POST' }));
     await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/'));
     expect(notifyMock).toHaveBeenCalledWith(expect.objectContaining({ title: 'Project deleted' }));
+  });
+
+  it('cannot be confirmed before it has shown what goes; when Google could not be read it says so and lists the latest sync', async () => {
+    let answer: (response: Response) => void = () => {};
+    stub({ contents: () => new Promise<Response>(resolve => { answer = resolve; }) });
+    shown(<DeleteProject disconnected={false} />);
+    await waitFor(() => expect(isBlocked(deleteButton())).toBe(false));
+    await act(async () => { fireEvent.click(deleteButton()); });
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('Reading what is in this project from Google Cloud');
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: PROJECT_ID } });
+    const confirm = within(dialog).getByRole('button', { name: 'Delete project' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    await act(async () => {
+      answer(Response.json({
+        ...liveContents, source: 'last_sync', readAt: '2026-12-01T10:00:00.000Z',
+        readProblem: 'Soldeck could not read this project from Google Cloud just now, so this is what the latest sync found. There may be more.',
+        incomplete: [], uncheckedBuckets: 0,
+      } satisfies ProjectContents));
+    });
+    await within(dialog).findByTestId('project-contents');
+    expect(dialog.textContent).toContain('Soldeck could not read this project from Google Cloud just now');
+    expect(dialog.textContent).toContain('Not read just now: as of the latest sync');
+    expect(within(dialog).getByTestId('contents-read-problem')).toBeTruthy();
+    expect(confirm.disabled).toBe(false);
+  });
+
+  it('a signed-out account is asked to sign in; a project it could not read never looks empty', async () => {
+    stub({
+      contents: async () => Response.json({
+        ...liveContents, source: 'last_sync', readAt: '2026-12-01T10:00:00.000Z', lastSyncAt: null, signInRequired: true,
+        readProblem: 'Google no longer accepts your sign-in, so Soldeck could not read this project just now. Sign in with Google again to see what is in it now. This is what the latest sync found. There may be more.',
+        incomplete: [], uncheckedBuckets: 0, thisInstall: [], otherInstalls: [], recordsBuckets: [], soldeckSystem: [], notSoldeck: [],
+      } satisfies ProjectContents),
+    });
+    shown(<DeleteProject disconnected={false} />);
+    await waitFor(() => expect(isBlocked(deleteButton())).toBe(false));
+    await act(async () => { fireEvent.click(deleteButton()); });
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByTestId('project-contents');
+    expect(within(dialog).getByTestId('contents-sign-in').textContent).toContain('Sign in with Google again');
+    expect(dialog.textContent).toContain('Not read just now: as of the latest sync');
+    expect(dialog.textContent).not.toContain('Soldeck found nothing in it');
+    // Nothing was read, so the records buckets are not said to be none.
+    expect(dialog.textContent).toContain("and Soldeck's records buckets, if the project has any.");
   });
 
   it('is disabled only for the missing Google permission, with the usual sentence', async () => {
@@ -153,6 +220,7 @@ describe('Delete project in the Danger zone', () => {
       if (init?.method === 'POST') {
         return Response.json({ error: 'This project still has things Soldeck manages.', code: 'project_not_empty', blockers: withBlocker.blockers }, { status: 409 });
       }
+      if (url.endsWith('/deletion/contents')) return Response.json(liveContents);
       // The preview: empty when the page opens and when the dialog opens, then with the blocker.
       return Response.json(++asked <= 2 ? emptyPreview : withBlocker);
     }));
@@ -160,6 +228,7 @@ describe('Delete project in the Danger zone', () => {
     await waitFor(() => expect(isBlocked(deleteButton())).toBe(false));
     await act(async () => { fireEvent.click(deleteButton()); });
     const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByTestId('project-contents');
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: PROJECT_ID } });
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Delete project' })); });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

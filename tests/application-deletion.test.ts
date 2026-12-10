@@ -438,7 +438,7 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
     const stranded = await harness.targets.register({ projectId: 'delete-app-stranded', displayName: 'Stranded', defaultRegion: 'us-central1' });
     const strandedEnv = await addEnvironment(app.id, 'stranded', stranded.id);
     await addResource(strandedEnv.id, 'service', 'stranded-api');
-    await harness.targets.disconnect(stranded.id);
+    await harness.targets.disconnect(stranded.id, { confirmProjectId: stranded.projectId });
     expect((await preview(app.id)).blockers.map(blocker => blocker.message)).toContain(
       'Stranded is disconnected. Reconnect it so Soldeck can delete what stranded has in Google Cloud.');
   });

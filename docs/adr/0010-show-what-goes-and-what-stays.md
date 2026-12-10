@@ -1,0 +1,26 @@
+# Show What Goes and What Stays Before a Project Leaves Soldeck
+
+Before a project is deleted, Soldeck reads it again from Google Cloud and lists everything that goes with it, whoever made it. Before a project is disconnected while Soldeck still manages resources in it, the server asks for the project ID (decided 2026-12-09; builds on [ADR 0005](0005-act-as-the-signed-in-google-account.md) and [ADR 0006](0006-show-only-reachable-projects.md)).
+
+Before this decision, the **Delete project** dialog counted what was in the project from this install's own database: the latest sync and this install's records. A second install, a restored backup or a fresh install saw nothing of what another install ran there, and named a records bucket only when it had created it itself. **Disconnect project** asked "Are you sure?" only in the page. A request without the page disconnected a project with running services at once.
+
+## Decision
+
+- **Delete project reads the project live.** Opening the dialog calls `GET /api/cloud-targets/{id}/deletion/contents`. The worker's discovery adapter reads the project as the signed-in account with the same listings as a sync (services, jobs, databases, secrets, buckets, Cloud Scheduler jobs). It only reads. Unlike a sync, it looks into every bucket for Soldeck's record files, not only the first 50.
+- **One rule sorts what was found.** Labels decide which install made a resource (`classifyResourceOwnership`, the rule discovery uses). A Cloud Scheduler job has no labels: one an install made names its environment in its description and starts that install's Cloud Run job, and either one tells whose it is. A bucket is a records bucket when it is this project's recorded records bucket, carries the state-bucket labels, or contains Soldeck's record files (`classifySystemResource`). The dialog lists other installs' resources by kind, every records bucket by name, Soldeck's other system resources by name, this install's resources by kind, and resources made outside Soldeck by kind. It says plainly that all of it is deleted. Reading changes nothing in Soldeck's database either: no conflict is recorded and no sync result is stored.
+- **A read that fails never looks like an empty project.** The adapter first reads the project itself; a network failure, a refusal (403) or a sign-in Google no longer accepts (401) fails the whole read, and so does a read in which no listing answered. Then the dialog shows what the latest sync found, sorted the same way, labelled as the latest sync with its time, and says why the project could not be read now. A signed-out account is also asked to sign in again. "Soldeck found nothing in it" appears only after a live read that answered every listing. When Google shows a kind only in part, the dialog adds what the latest sync and Soldeck's records knew of that kind (so another install's resources and the records buckets are still named) and says there may be more; it says the same when a bucket cannot be looked into. The confirm button stays off until the list, or the reason it is missing, is shown.
+- **The row stays cheap.** `GET /api/cloud-targets/{id}/deletion` answers only what blocks the deletion, from Soldeck's records, so opening the settings page asks Google nothing.
+- **Disconnect asks on the server.** `DELETE /api/cloud-targets/{id}` checks, while holding the project row, what Soldeck manages in every environment and which changes are running or waiting. When there is anything, it answers `409 disconnect_confirmation_required` with that list and a sentence that names the project, says nothing is deleted in Google Cloud, and that the resources keep running and keep being billed. The same request with `{"confirmProjectId": "<project ID>"}` disconnects. A wrong project ID is refused. A project with nothing managed in it disconnects with no body. Activity records what was left running and that the user confirmed it.
+- **Account scoping holds.** Both reads find a project the account cannot reach as not found, before Google is asked. The records-bucket rule uses the scoped system-resource configuration, so nothing of a hidden project is named.
+
+## Considered Options
+
+- **A blocker for another install's resources.** Refusing **Delete project** while another install manages something would let a stale label or a dead install block the owner of the project for good. Google Cloud decides who may delete a project; Soldeck shows what goes and asks once.
+- **An "in use" warning for Disconnect.** The generic `confirmOverrides: ["in_use"]` is easy to send without reading anything. Typing the project ID is the same confirmation **Delete project** uses, and names exactly what is disconnected.
+- **Reading live on every page view.** A full read of a project takes many Google calls. It runs only when the user opens the dialog.
+
+## Consequences
+
+- Opening the **Delete project** dialog sends a few dozen read requests to Google Cloud and can take some seconds on a large project.
+- Scripts that disconnect projects with running resources must send the project ID.
+- Tests: `tests/project-deletion-contents.test.ts`, `tests/gcp-project-contents.test.ts`, `tests/project-disconnect.test.ts`, `tests/delete-project-ui.test.tsx`, `tests/disconnect-project-ui.test.tsx`.

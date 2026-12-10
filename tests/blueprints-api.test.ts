@@ -16,7 +16,7 @@ test('catalog, preview and launch accept any signed-in account and validate inpu
   const catalog = await listBlueprints(request());
   expect(catalog.status).toBe(200);
   expect(catalog.headers.get('cache-control')).toBe('no-store');
-  expect((await catalog.json()).blueprints).toHaveLength(10);
+  expect((await catalog.json()).blueprints).toHaveLength(9);
 
   const environmentId = randomUUID();
   const preview = { blueprintId: 'scheduled-etl', params: { stackPrefix: 'demo' } };

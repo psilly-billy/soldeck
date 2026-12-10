@@ -24,6 +24,7 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 - **A job keeps only the environment variables set in Soldeck.** A variable added to a job in the Google Cloud console is removed by the next change to the environment. The change preview names it first, and the change waits for your approval.
 - **Database and bucket settings made outside Soldeck are set back.** A database flag, maintenance window or network setting, or a bucket lifecycle rule, CORS rule or retention policy, changed in the Google Cloud console is set back by the next change to the environment. The preview names each one first, and the change waits for your approval.
 - **After an upgrade of the Google provider, a setting may be named once.** A setting the new provider version reads for the first time can look changed outside Soldeck in the first preview after the upgrade.
+- **Only services Soldeck created in the same environment can be allowed to call a service.** A job, an existing (adopted) service, or a service in another environment cannot be chosen; grant them the Cloud Run invoker role in Google Cloud yourself. An Internal service cannot be called this way at all, because Soldeck gives services no route through the project's network.
 - **Sizes are presets.** A service or job gets 1 or 2 CPUs and 512Mi, 1Gi, 2Gi or 4Gi of memory. Choosing 4Gi needs 2 CPUs.
 - **PostgreSQL only.** Databases are Cloud SQL for PostgreSQL, versions 13 to 18. There is no MySQL and no SQL Server.
 - **Three database sizes.** `micro`, `small` and `medium`. Read replicas are `small` or `medium`.
@@ -59,6 +60,8 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 
 - **Turning reviewing off skips approval.** A Standard environment with **Review changes to resources before they are applied** off applies each change as soon as its preview is ready, unless the change would undo something changed outside Soldeck. While preparing that preview, Soldeck turns on the APIs the change needs and, on a project's first change, creates the records bucket. Environments that review changes, and Protected ones, change nothing before you approve.
 - **Operations wait only in Protected environments.** Deploys, rollbacks, traffic moves and other Operations show what they do before you send them, so the review setting does not hold them a second time. An automatic deploy after a GitHub push moves traffic only while the service's auto-promotion is on; pause it on the service page to keep new revisions at 0% until you promote them.
+- **A settings change moves traffic like a deploy.** Once a service's new revision is ready, it gets the traffic of the revisions that run the same image, in an environment without review as soon as the change is applied. Pause auto-promotion to keep the traffic where it is. A service whose traffic follows the latest revision is moved by Cloud Run itself. Traffic stays where it is when the image is a tag rather than a digest, or when the move would need more than 10 traffic entries. A revision that fails once it gets traffic has its traffic put back; for a service that followed the latest revision, that pins it to the revision that served. See [Services](services.md#settings-changes-and-traffic).
+- **A failed new revision ends the change as failed with its settings applied.** Traffic stays on the earlier revisions, which keep the earlier settings. Applying the same settings again makes no new revision; correct the settings or deploy again.
 - **One change at a time.** Each environment runs one change to resources at a time. Any request that touches a project waits for a running change there.
 - **Access shows direct project bindings only.** Soldeck does not evaluate roles inherited from a folder or organisation, or group membership. Bindings with a condition are read-only. See [Access](access.md).
 - **Turning off an API never turns off the APIs that depend on it.** Disable those first. See [APIs](apis.md).
@@ -100,9 +103,8 @@ See [Deploys from GitHub](github-deploys.md).
 ## Blueprints
 
 - **Infrastructure only.** No application is installed. Services run a placeholder image and secrets stay empty until you act.
-- **The WordPress starter creates a PostgreSQL database.**
+- **No WordPress blueprint.** WordPress needs MySQL or MariaDB; Soldeck creates PostgreSQL only.
 - **No queue or topic** in "API with async worker" and "Webhook receiver".
-- **Bucket names are used as shown**, so a common prefix can collide with a bucket that already exists somewhere in Google Cloud.
 
 See [Blueprints](blueprints.md).
 

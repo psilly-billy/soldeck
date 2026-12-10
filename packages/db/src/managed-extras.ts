@@ -5,7 +5,7 @@ import { parseManagedBucketDeleteRequest } from '../../core/src/buckets';
 import { parseDatabaseDeleteRequest } from '../../core/src/database-deletion';
 import { changesWaitForReview, isUuid } from '../../core/src/applications';
 import {
-  parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretInput, postgresMajorVersion, secretEnvClash, secretEnvVarName,
+  parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretInput, postgresMajorVersion, secretEnvClash, secretEnvVarName, secretNameProblem,
   type BucketSpec, type DatabaseSpec, type JobSpec, type ManagedExtraType, type SecretMetadata, type SecretValuePort,
 } from '../../core/src/managed-extras';
 import {
@@ -136,6 +136,9 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
       await assertReachable(environmentId);
       return resources.upsertResource(environmentId, 'secret', spec.name, null, async (environment, existing, confirm) => {
         const previous = existing?.spec as Partial<SecretMetadata> | undefined;
+        // A new Secret only: one that exists keeps its name and the variable it is injected as.
+        const nameProblem = existing ? null : secretNameProblem(spec.name);
+        if (nameProblem) throw new InvalidManagedResource(nameProblem);
         await assertNoPlainEnvCollision(environment.id, spec.name, spec.boundWorkloads, previous?.boundWorkloads ?? []);
         if (value === undefined) {
           return { ...spec, hasValue: previous?.hasValue === true, version: previous?.version };

@@ -84,7 +84,7 @@ test('one structural plan includes every member and completes success, failures 
     }
 
     expect(planned.get(success.change.id)?.map(resource => resource.spec.name).sort())
-      .toEqual(['success-config', 'success-data', 'success-etl']);
+      .toEqual(['success-config', expect.stringMatching(/^success-data-[0-9a-z]{5}$/), 'success-etl']);
     for (const [result, applied] of [[stuck, false], [failure, false], [abandoned, false], [success, true], [resumed, true]] as const) {
       const { rows } = await pool.query(`
         SELECT status, spec, applied_spec, name, resource_type, console_url FROM managed_resources

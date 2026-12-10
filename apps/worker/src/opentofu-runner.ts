@@ -1,4 +1,8 @@
-import { checkStructuralServiceTraffic } from './structural-service-traffic';
+import {
+  checkKeptRevisionNames, checkStructuralServiceTraffic, cloudRunRolloutPort, revisionNameOnlyServices, describeServiceRollout, pinServicesBeforeApply, planServiceRollouts,
+  rollOutServiceSettings, type RolloutContext, type ServiceRolloutPort,
+} from './structural-service-traffic';
+import { ServiceRolloutIncompleteError, type ServiceRolloutResult } from '../../../packages/core/src/managed-resources';
 import {
   DEFAULT_TRANSIENT_RETRY_DELAYS_MS, isTransientSchedulerFailure, pendingChanges, remainderWithinApproved,
   retryTransientApply, sleepWithSignal, type TransientRetryOutcome,
@@ -149,6 +153,14 @@ export interface OpenTofuRunnerOptions {
    * (see service-env.ts). Default: Cloud Run as the signed-in account; tests inject one.
    */
   readServiceEnv?: ReadServiceEnv;
+  /**
+   * Reads a service's traffic and revisions and moves its traffic, for a change that gives a service
+   * a new revision (see structural-service-traffic.ts). Default: Cloud Run as the signed-in account; tests inject one.
+   */
+  serviceRollout?: ServiceRolloutPort;
+  /** How long to wait for such a new revision to become ready, and how often to look (tests). */
+  rolloutReadyTimeoutMs?: number;
+  rolloutPollIntervalMs?: number;
   reconcileIamUser?: ReconcileIamMembersFn;
   reconcileRuntimeIam?: (target: Target, bindings: readonly RuntimeSqlBinding[], revokeOnly: boolean) => Promise<void>;
   runtimeSqlUserPort?: RuntimeSqlUserPort;
@@ -556,6 +568,8 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           // Left out when empty, so a Service without variables plans exactly as before.
           ...(spec.env?.length ? { env: spec.env.map(({ name, value }) => ({ name, value })) } : {}),
           ...(keptEnvVariables(spec).length ? { kept_env: keptEnvVariables(spec) } : {}),
+          // Services that may call this one (each gets the invoker role on it). Left out when none.
+          ...(spec.invokers?.length ? { invokers: [...spec.invokers] } : {}),
         };
         break;
       case 'job':
@@ -892,6 +906,7 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
   private readonly listMissingApis?: NonNullable<OpenTofuRunnerOptions['listMissingApis']>;
   private readonly readDiskSize?: NonNullable<OpenTofuRunnerOptions['readDatabaseDiskSize']>;
   private readonly readServiceEnv?: ReadServiceEnv;
+  private readonly serviceRollout?: ServiceRolloutPort;
   private readonly reconcileIamUser?: NonNullable<OpenTofuRunnerOptions['reconcileIamUser']>;
   private readonly moduleDirectory: string;
   private readonly executorLeaseDurationMs: number;
@@ -918,6 +933,7 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
     this.listMissingApis = options.listMissingApis ?? (options.execute ? undefined : readMissingGcpApis);
     this.readDiskSize = options.readDatabaseDiskSize ?? (options.execute ? undefined : readDatabaseDiskSize);
     this.readServiceEnv = options.readServiceEnv ?? (options.execute ? undefined : readLiveServiceEnv);
+    this.serviceRollout = options.serviceRollout ?? (options.execute ? undefined : cloudRunRolloutPort());
     this.reconcileIamUser = options.reconcileIamUser;
     this.moduleDirectory = options.moduleDirectory ??
       fileURLToPath(new URL('../../../infra/opentofu/serverless-core/', import.meta.url));
@@ -1040,11 +1056,21 @@ export class GcpOpenTofuStructuralAdapter implements OpenTofuExecutionPort, Envi
     if (createdNote) setupNotes.push(createdNote);
     const backend = statePrefix(environment);
     await assertInstallMarkerAllows(store, environment, environment.confirmedOverrides);
-    return this.run(environment, this.moduleDirectory, resources, async (cwd, run) => {
+    return this.run(environment, this.moduleDirectory, resources, async (cwd, run, token) => {
       await assertBackendUnlocked(store, backend);
       const plannedState = await readBackendStateVersion(store, backend);
-      const stdout = await run(['plan', '-json', '-input=false', '-lock-timeout=60s', '-out=' + planFile]);
-      const view = await run(['show', '-json', planFile]);
+      let stdout = await run(['plan', '-json', '-input=false', '-lock-timeout=60s', '-out=' + planFile]);
+      let view = await run(['show', '-json', planFile]);
+      // A service whose plan would only clear its deployed revision's name keeps that name: planned
+      // again, it has no change, so Cloud Run makes no new, identical revision.
+      const keptNames = revisionNameOnlyServices(parseTofuPlanView(view));
+      if (keptNames.size) {
+        const variables = JSON.parse(await readFile(join(cwd, varsFile), 'utf8')) as { services?: Record<string, Record<string, unknown>> };
+        for (const [key, name] of keptNames) if (variables.services?.[key]) variables.services[key].revision = name;
+        await writePrivateFile(join(cwd, varsFile), JSON.stringify(variables));
+        stdout = await run(['plan', '-json', '-input=false', '-lock-timeout=60s', '-out=' + planFile]);
+        view = await run(['show', '-json', planFile]);
+      }
       const approved = parseTofuPlanView(view);
       // Named by what the user called them, also a resource this change deletes (last applied, or as OpenTofu has it).
       const named = [...resources, ...environment.appliedDatabaseWorkloads ?? []];
@@ -1074,6 +1100,11 @@ ${line}`).join('');
       // A Cloud SQL instance is only deleted with a confirmed backup choice; the preview says which.
       diff.planOutput += this.sqlDeletionPreview(plannedSqlDeletions(approved), environment.databaseDeletions);
       await checkStructuralServiceTraffic(approved, environment.projectId, environment.region);
+      // A service whose settings change gets a new revision: the preview says what happens to its traffic.
+      const serviceRollouts = apisToTurnOn.includes('run.googleapis.com') ? []
+        : await planServiceRollouts(approved, environment, this.serviceRollout, token);
+      diff.planOutput += serviceRollouts.map(rollout => `
+${describeServiceRollout(rollout)}`).join('');
       if (diff.diffSummary.toDestroy > 0 || requiresExistingNetwork ||
           planLines.some(line => /^(- Delete|-\/\+ Replace) Database( |$)/.test(line))) {
         assertSqlDeletionAllowed(approved, true, requiresExistingNetwork);
@@ -1103,6 +1134,7 @@ ${line}`).join('');
         legacyRuntimeMember: iamPlan.legacyMember,
         disks: plannedDiskSizes(approved, variables),
         ...(apisToTurnOn.length ? { apisToTurnOn } : {}),
+        ...(serviceRollouts.length ? { serviceRollouts } : {}),
         plannedAt: new Date(this.now()).toISOString(),
       });
       return { planRef, ...diff, ...(outsideChanges.length ? { outsideChanges } : {}) };
@@ -1200,11 +1232,11 @@ ${line}`).join('');
     await assertUnchanged();
     const applied: ApplyCheckpoint = hasApplyReceipt ? checkpoint : { ...checkpoint, phase: 'applied' };
     if (!hasApplyReceipt) await record(applied);
-    await this.reconcileAfterApply(environment, prefix, bundle.metadata, applied, record);
-    return { outcome: 'resumed', nativeName: bundle.metadata.nativeName, state };
+    const serviceRollouts = await this.reconcileAfterApply(environment, prefix, bundle.metadata, applied, record);
+    return { outcome: 'resumed', nativeName: bundle.metadata.nativeName, state, ...(serviceRollouts.length ? { serviceRollouts } : {}) };
   }
 
-  async applyEnvironment(environment: OpenTofuEnvironment, planRef: string) {
+  async applyEnvironment(environment: OpenTofuEnvironment, planRef: string): Promise<{ nativeName: string; serviceRollouts?: ServiceRolloutResult[] }> {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(planRef)) {
       throw new Error('Saved OpenTofu plan is unavailable.');
     }
@@ -1266,7 +1298,14 @@ ${line}`).join('');
       await this.run(environment, files, null, async (_cwd, run, token) => {
         const preApplyState = await assertSavedPlanStateCurrent(store, backend, plan.plannedState);
         await this.revalidateDiskSizes(environment, plan.disks, token);
-        await checkStructuralServiceTraffic(approved, environment.projectId, environment.region, token);
+        await checkStructuralServiceTraffic(approved, environment.projectId, environment.region, token, this.serviceRollout ?? fetch, plan.serviceRollouts ?? []);
+        if (this.serviceRollout) await checkKeptRevisionNames(files.get(approvedVarsFile), this.rolloutContext(environment, token));
+        // Traffic that follows the latest revision, where the new revision must not get it, is pinned first.
+        // OpenTofu writes a service's traffic back as it was planned, so the change is then previewed again.
+        const pinned = plan.serviceRollouts?.length ? await pinServicesBeforeApply(plan.serviceRollouts, this.rolloutContext(environment, token)) : [];
+        if (pinned.length) {
+          throw new PreviewOutdatedError(`${pinned.join(' ')} Nothing else was applied. Soldeck makes a new preview of the change; review it again.`);
+        }
         const started: ApplyCheckpoint = {
           phase: 'apply_started', planDigest: digest, changeId: environment.changeId, runId: randomUUID(), preApplyState,
           executorStatus: 'pending',
@@ -1340,13 +1379,13 @@ ${line}`).join('');
       await this.recordApplied(planRef, current, record);
     }
 
-    await this.reconcileAfterApply(environment, prefix, plan, current!, record);
+    const serviceRollouts = await this.reconcileAfterApply(environment, prefix, plan, current!, record);
     // Lazy backfill: a successful apply writes (or refreshes) this environment's install marker.
     // Best effort: the apply already succeeded, and the next one tries again.
     await refreshInstallMarker(store, environment).catch(() => {
       console.error('The environment install marker could not be written after a successful apply.');
     });
-    return result;
+    return { ...result, ...(serviceRollouts.length ? { serviceRollouts } : {}) };
   }
 
   private now() {
@@ -1431,11 +1470,22 @@ ${line}`).join('');
     return { previouslyOwned, ownedBefore };
   }
 
+  private rolloutContext(environment: OpenTofuEnvironment, token: string): RolloutContext {
+    if (!this.serviceRollout) throw new Error('This worker cannot read or move Cloud Run traffic.');
+    const sleep = this.options.sleep ?? sleepWithSignal;
+    return {
+      projectId: environment.projectId, region: environment.region, port: this.serviceRollout, token,
+      pausedServices: environment.pausedServices ?? [], sleep: ms => sleep(ms),
+      readyTimeoutMs: this.options.rolloutReadyTimeoutMs, pollIntervalMs: this.options.rolloutPollIntervalMs,
+    };
+  }
+
   private async reconcileAfterApply(
     environment: OpenTofuEnvironment, prefix: string, plan: PlanMetadata,
     applied: ApplyCheckpoint, record: (next: ApplyCheckpoint) => Promise<void>,
-  ) {
-    if (applied.phase === 'complete') return;
+  ): Promise<ServiceRolloutResult[]> {
+    if (applied.phase === 'complete') return [];
+    let rollouts: ServiceRolloutResult[] = [];
     const store = await this.store(environment);
     try {
       if (applied.phase === 'applied') {
@@ -1456,14 +1506,22 @@ ${line}`).join('');
         await this.reconcileIamUser(environment, plan.desiredCloudSqlIamMembers, ownedBefore);
         await writeOwnedCloudSqlIamMembers(store, environment, plan.desiredCloudSqlIamMembers, this.options.planDirectory);
       }
+      // Last: each service whose settings changed gets its traffic like a deploy of the same image.
+      if (plan.serviceRollouts?.length && this.serviceRollout) {
+        rollouts = await rollOutServiceSettings(plan.serviceRollouts,
+          this.rolloutContext(environment, await this.accessToken(environment.projectId)));
+      }
       await record({ ...applied, phase: 'complete' });
     } catch (error) {
+      // Not retried: the message says where traffic is and how to recover.
+      if (error instanceof ServiceRolloutIncompleteError) throw error;
       // OpenTofu already applied the plan: say so, so a failed follow-up step is not read as a failed change.
       const detail = error instanceof Error && error.message ? error.message : 'Cloud SQL runtime reconciliation failed.';
       throw new StructuralApplyReconciliationError(
         `The change was applied in Google Cloud, but a follow-up step did not finish: ${detail} ` +
         'Make the change again to finish; what was already applied is not repeated.', { cause: error });
     }
+    return rollouts;
   }
 
   private async recordApplied(

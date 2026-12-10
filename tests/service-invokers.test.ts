@@ -1,0 +1,214 @@
+import { randomUUID } from 'node:crypto';
+import { describe, expect, it, test } from 'vitest';
+import {
+  FakeOpenTofuExecutionAdapter, InvalidManagedResource, parseServiceSpec, serviceUrlEnvVarName,
+  type OpenTofuEnvironment, type PlannedResource, type ServiceSpec,
+} from '../packages/core/src/managed-resources';
+import { buildOpenTofuVariables, parseOpenTofuPlan } from '../apps/worker/src/opentofu-runner';
+import { describeServiceChanges, keepOutsideServiceEnv } from '../apps/worker/src/service-env';
+import type { TofuPlanView } from '../apps/worker/src/structural-apply-recovery';
+import { applications, DEFAULT_ORGANIZATION_ID, managedResources, runStructuralWorker } from '../packages/db/src';
+import { createHarness } from './harness';
+import { approvalOf } from './change-approval';
+
+// Services that may call a service: the caller's own service account gets the Cloud Run invoker role
+// on that one service, and the caller gets the service's address in SOLDECK_SERVICE_URL_<NAME>.
+
+const base = {
+  port: 8080, cpuPreset: '1', memoryPreset: '512Mi', minInstances: 0, maxInstances: 3, computeDriver: 'cloud_run',
+} as const;
+const authenticated = { ...base, ingress: 'public' } as const;
+
+const environment: OpenTofuEnvironment = {
+  organizationId: 'org-1', environmentId: 'env-1', projectId: 'example-project', region: 'us-central1',
+  changeId: 'change-1', resourceId: 'worker',
+};
+
+const api: PlannedResource = { id: 'api', resourceType: 'service', spec: parseServiceSpec({ ...authenticated, name: 'shop-api' }) };
+const worker = (invokers?: string[]): PlannedResource => ({
+  id: 'worker', resourceType: 'service', spec: parseServiceSpec({ ...authenticated, name: 'shop-worker', ...(invokers ? { invokers } : {}) }),
+});
+
+describe('the Service spec', () => {
+  it('keeps the services that may call it, each once and sorted, and nothing when there are none', () => {
+    expect(parseServiceSpec({ ...authenticated, name: 'w', invokers: ['b', 'a', 'b'] }).invokers).toEqual(['a', 'b']);
+    expect(parseServiceSpec({ ...authenticated, name: 'w', invokers: [] })).not.toHaveProperty('invokers');
+    expect(parseServiceSpec({ ...authenticated, name: 'w' })).not.toHaveProperty('invokers');
+    // Public may name callers too (they need no grant now, but keep it if the service becomes Authenticated).
+    expect(parseServiceSpec({ ...authenticated, name: 'w', allowUnauthenticated: true, invokers: ['a'] }).invokers).toEqual(['a']);
+  });
+
+  it('refuses callers for an Internal service, itself, and anything that is not a service name', () => {
+    expect(() => parseServiceSpec({ ...base, ingress: 'private', name: 'w', invokers: ['a'] })).toThrow(/Authenticated or Public/);
+    expect(() => parseServiceSpec({ ...authenticated, name: 'w', invokers: ['w'] })).toThrow(InvalidManagedResource);
+    for (const invokers of ['a', ['A'], ['a b'], [1], Array.from({ length: 21 }, (_, index) => `s${index}`)]) {
+      expect(() => parseServiceSpec({ ...authenticated, name: 'w', invokers })).toThrow(InvalidManagedResource);
+    }
+    // Internal without callers stays valid, and clearing them is how a service becomes Internal.
+    expect(parseServiceSpec({ ...base, ingress: 'private', name: 'w', invokers: [] })).not.toHaveProperty('invokers');
+  });
+
+  it('names the address variable after the called service', () => {
+    expect(serviceUrlEnvVarName('shop-worker')).toBe('SOLDECK_SERVICE_URL_SHOP_WORKER');
+  });
+});
+
+describe('the runner', () => {
+  it('passes the callers to OpenTofu, and nothing for a service without any', () => {
+    const variables = buildOpenTofuVariables(environment, [api, worker(['shop-api'])]);
+    expect(variables.services.worker).toMatchObject({ invokers: ['shop-api'], ingress: 'public', allow_unauthenticated: false });
+    expect(variables.services.api).not.toHaveProperty('invokers');
+  });
+
+  it('names each permission to call a service in the preview, by the two services', () => {
+    const output = parseOpenTofuPlan([
+      JSON.stringify({ type: 'planned_change', change: { action: 'create', resource: {
+        addr: 'google_cloud_run_v2_service_iam_member.service_invoker["worker/service/api"]',
+        resource_type: 'google_cloud_run_v2_service_iam_member', resource_key: 'worker/service/api', resource_name: 'service_invoker' } } }),
+      JSON.stringify({ type: 'change_summary', changes: { add: 1, change: 0, remove: 0 } }),
+    ].join('\n'), [api, worker(['shop-api'])]).planOutput;
+    expect(output).toBe('+ Create Permission to call (Cloud Run invoker) Service shop-worker for Service shop-api\n'
+      + 'Plan: 1 to add, 0 to change, 0 to destroy.');
+  });
+
+  it('treats the address of a called service as its own variable: never kept as set outside Soldeck', () => {
+    const live = new Map([['api', [
+      { name: 'SOLDECK_SERVICE_URL_SHOP_WORKER', value: 'https://shop-worker-1.us-central1.run.app' }, { name: 'MINE', value: 'x' },
+    ]]]);
+    const [planned] = keepOutsideServiceEnv([api, worker(['shop-api'])], [], live);
+    expect((planned.spec as ServiceSpec & { keptEnv?: { name: string }[] }).keptEnv?.map(item => item.name)).toEqual(['MINE']);
+    // Also while the permission is being removed: it was Soldeck's at the last apply.
+    const [removing] = keepOutsideServiceEnv([api, worker()], [api, worker(['shop-api'])], live);
+    expect((removing.spec as ServiceSpec & { keptEnv?: { name: string }[] }).keptEnv?.map(item => item.name)).toEqual(['MINE']);
+  });
+
+  it('says in the preview which address a service gets or loses, not that it was set outside Soldeck', () => {
+    const container = (env: unknown[]) => ({
+      template: [{ labels: {}, scaling: [{ min_instance_count: 0, max_instance_count: 3 }], containers: [{ env }], volumes: [] }],
+    });
+    const view = (before: unknown[], after: unknown[]): TofuPlanView => ({
+      format_version: '1.2', planned_values: { root_module: { resources: [] } },
+      resource_changes: [{
+        address: 'google_cloud_run_v2_service.services["api"]', type: 'google_cloud_run_v2_service', mode: 'managed',
+        name: 'services', index: 'api', change: { actions: ['update'], before: container(before), after: container(after) },
+      } as never],
+    });
+    const address = { name: 'SOLDECK_SERVICE_URL_SHOP_WORKER', value: 'https://shop-worker-1.us-central1.run.app', value_source: [] };
+    const added = describeServiceChanges(view([], [address]), [api, worker(['shop-api'])], [api, worker()]);
+    expect(added.lines).toEqual(['Service shop-api, environment variables: adds SOLDECK_SERVICE_URL_SHOP_WORKER (the address of Service shop-worker).']);
+    expect(added.outsideChanges).toEqual([]);
+    const removed = describeServiceChanges(view([address], []), [api, worker()], [api, worker(['shop-api'])]);
+    expect(removed.lines).toEqual(['Service shop-api, environment variables: removes SOLDECK_SERVICE_URL_SHOP_WORKER (it may no longer call Service shop-worker).']);
+    expect(removed.outsideChanges).toEqual([]);
+  });
+});
+
+test('fake cloud: the preview names each permission to call a service, and its removal', async () => {
+  const tofu = new FakeOpenTofuExecutionAdapter();
+  const first = await tofu.planEnvironment(environment, [api, worker(['shop-api', 'gone'])]);
+  expect(first.planOutput).toContain('+ Permission to call Service shop-worker for Service shop-api');
+  expect(first.planOutput).not.toContain('for Service gone');
+  await tofu.applyEnvironment(environment, first.planRef);
+  const second = await tofu.planEnvironment({ ...environment, changeId: 'change-2' }, [api, worker()]);
+  expect(second.planOutput).toContain('- Permission to call Service shop-worker for Service shop-api');
+});
+
+test('a launched "API with async worker" lets only the API call the worker, and a Service accepts only services of its environment', async () => {
+  const { pool, boss, targets, close } = await createHarness();
+  try {
+    const target = await targets.register({ projectId: 'service-invokers-test', displayName: 'Test', defaultRegion: 'us-central1' });
+    const organizationId = DEFAULT_ORGANIZATION_ID;
+    const apps = applications(pool, organizationId);
+    const app = await apps.createApplication({ name: 'Test app' });
+    const env = await apps.createEnvironment(app.id, { name: 'Protected', cloudTargetId: target.id, protectionTier: 'protected' });
+    const other = await apps.createEnvironment(app.id, { name: 'Other', cloudTargetId: target.id, protectionTier: 'standard' });
+    const service = managedResources(pool, boss, { actor: 'Admin', organizationId });
+
+    const preview = await service.previewBlueprint(env.id, { blueprintId: 'api-async-worker', params: { stackPrefix: 'shop' } });
+    expect(preview.resources.find(resource => resource.key === 'worker')?.spec).toMatchObject({ ingress: 'public', invokers: ['shop-api'] });
+    expect(preview.resources.find(resource => resource.key === 'worker')?.spec).not.toHaveProperty('allowUnauthenticated');
+
+    const launch = await service.launchBlueprint(env.id, { blueprintId: 'api-async-worker', params: { stackPrefix: 'shop' }, requestId: randomUUID() });
+    await runStructuralWorker(pool, boss, new FakeOpenTofuExecutionAdapter());
+    await expect.poll(async () => (await service.getChange(launch.change.id)).status, { timeout: 10_000, interval: 100 })
+      .toBe('awaiting_confirmation');
+    expect((await service.getChange(launch.change.id)).planOutput)
+      .toContain('+ Permission to call Service shop-worker for Service shop-api');
+
+    // Edit configuration: a caller must be a service Soldeck created in this environment.
+    const spec = { ...authenticated, name: 'lonely' };
+    await expect(service.upsertService(other.id, { ...spec, invokers: ['no-such-service'] }))
+      .rejects.toThrow(/no-such-service is not a service Soldeck created in this environment/);
+    await expect(service.upsertService(other.id, { ...spec, invokers: ['shop-api'] }))
+      .rejects.toThrow(/shop-api is not a service Soldeck created in this environment/);
+    // Refused while the request is read, before anything is stored.
+    expect(() => service.upsertService(other.id, { ...base, ingress: 'private', name: 'lonely', invokers: ['shop-api'] }))
+      .toThrow(/Authenticated or Public/);
+    expect(await service.listForEnvironment(other.id)).toEqual([]);
+
+    // A service of the same environment is accepted.
+    const caller = await service.upsertService(other.id, { ...authenticated, name: 'caller' });
+    await expect.poll(async () => (await service.getChange(caller.change.id)).status, { timeout: 10_000, interval: 100 }).toBe('succeeded');
+    const callee = await service.upsertService(other.id, { ...authenticated, name: 'callee', invokers: ['caller'] });
+    await expect.poll(async () => (await service.getChange(callee.change.id)).status, { timeout: 10_000, interval: 100 }).toBe('succeeded');
+    expect((await service.getChange(callee.change.id)).planOutput).toContain('+ Permission to call Service callee for Service caller');
+    expect((await service.listForEnvironment(other.id)).find(resource => resource.name === 'callee')?.spec)
+      .toMatchObject({ invokers: ['caller'] });
+  } finally {
+    await close();
+  }
+}, 30_000);
+
+test('a caller must be a service Soldeck manages here now, and a deleted caller\'s name grants nothing to a new service of that name', async () => {
+  const { pool, boss, targets, close } = await createHarness();
+  try {
+    const target = await targets.register({ projectId: 'service-callers-test', displayName: 'Test', defaultRegion: 'us-central1' });
+    const organizationId = DEFAULT_ORGANIZATION_ID;
+    const apps = applications(pool, organizationId);
+    const app = await apps.createApplication({ name: 'Callers app' });
+    const env = await apps.createEnvironment(app.id, { name: 'Callers', cloudTargetId: target.id, protectionTier: 'standard' });
+    const service = managedResources(pool, boss, { actor: 'Admin', organizationId });
+    await runStructuralWorker(pool, boss, new FakeOpenTofuExecutionAdapter());
+    const settled = async (changeId: string) => {
+      await expect.poll(async () => (await service.getChange(changeId)).status, { timeout: 10_000, interval: 100 })
+        .toMatch(/^(succeeded|awaiting_confirmation)$/);
+      if ((await service.getChange(changeId)).status === 'awaiting_confirmation') {
+        await service.confirmChange(changeId, await approvalOf(service, changeId, env.name), new Set(['permanent_delete']));
+        await expect.poll(async () => (await service.getChange(changeId)).status, { timeout: 10_000, interval: 100 }).toBe('succeeded');
+      }
+      return service.getChange(changeId);
+    };
+    const named = async (name: string) => (await service.listForEnvironment(env.id)).find(resource => resource.name === name)!;
+
+    // A caller that is deleted is taken off the list; a new service of its name gets nothing.
+    const caller = await service.upsertService(env.id, { ...authenticated, name: 'caller' });
+    await settled(caller.change.id);
+    const callee = await service.upsertService(env.id, { ...authenticated, name: 'callee', invokers: ['caller'] });
+    await settled(callee.change.id);
+    const removal = await service.removeService(env.id, (await named('caller')).id, new Set(['permanent_delete'])) as { change: { id: string } };
+    const removed = await settled(removal.change.id);
+    expect(removed.planOutput).toContain('- Permission to call Service callee for Service caller');
+    expect((await named('callee')).spec).not.toHaveProperty('invokers');
+    expect((await named('callee')).appliedSpec ?? {}).not.toHaveProperty('invokers');
+
+    const again = await service.upsertService(env.id, { ...authenticated, name: 'caller' });
+    const recreated = await settled(again.change.id);
+    expect(recreated.planOutput).not.toContain('Permission to call');
+
+    // A service Soldeck adopted, or one it released, has no service account Soldeck made: refused as a caller.
+    const adoptedEnv = await apps.createEnvironment(app.id, { name: 'Adopted', cloudTargetId: target.id, protectionTier: 'standard' });
+    const adopted = await service.upsertService(adoptedEnv.id, { ...authenticated, name: 'adopted' });
+    await settled(adopted.change.id);
+    await pool.query(`UPDATE managed_resources SET adoption = $2 WHERE environment_id = $1 AND name = 'adopted'`,
+      [adoptedEnv.id, { identity: { projectId: 'service-callers-test', region: 'us-central1', nativeName: 'adopted' } }]);
+    await expect(service.upsertService(adoptedEnv.id, { ...authenticated, name: 'callee', invokers: ['adopted'] }))
+      .rejects.toThrow(/adopted is not a service Soldeck created in this environment/);
+    await pool.query(`UPDATE managed_resources SET released_at = clock_timestamp()
+      WHERE environment_id = $1 AND name = 'adopted'`, [adoptedEnv.id]);
+    await expect(service.upsertService(adoptedEnv.id, { ...authenticated, name: 'callee', invokers: ['adopted'] }))
+      .rejects.toThrow(/adopted is not a service Soldeck created in this environment/);
+
+  } finally {
+    await close();
+  }
+}, 60_000);

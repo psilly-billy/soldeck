@@ -32,7 +32,32 @@ export interface ServiceSpec {
    * set; a variable set outside Soldeck (Cloud Console, gcloud) is kept as it is.
    */
   env?: WorkloadEnvVar[];
+  /**
+   * Services in the same Environment that may call this one, by name, sorted. Soldeck grants each
+   * one's service account the Cloud Run invoker role on this service only, and gives each one this
+   * service's address in `serviceUrlEnvVarName(this name)`. Missing means none. Needs Authenticated
+   * or Public: an Internal service does not accept calls from another Cloud Run service.
+   */
+  invokers?: string[];
   computeDriver: ComputeDriver;
+}
+
+/** How many services may be allowed to call one service. */
+export const MAX_SERVICE_INVOKERS = 20;
+
+/**
+ * The variable under which a service that may call `serviceName` gets that service's address,
+ * for example `SOLDECK_SERVICE_URL_SHOP_WORKER`. Plain variables may not start with `SOLDECK_`,
+ * so it never takes the name of one.
+ */
+export function serviceUrlEnvVarName(serviceName: string): string {
+  return 'SOLDECK_SERVICE_URL_' + serviceName.replace(/-/g, '_').toUpperCase();
+}
+
+/** The services that may call a Service spec (its `invokers`), or none. */
+export function serviceInvokers(spec: unknown): string[] {
+  const invokers = spec && typeof spec === 'object' ? (spec as { invokers?: unknown }).invokers : undefined;
+  return Array.isArray(invokers) ? invokers.filter((name): name is string => typeof name === 'string') : [];
 }
 
 /** One plain environment variable of a Service or Job. */
@@ -296,6 +321,8 @@ export type StructuralRecoveryResult =
       outcome: 'resumed';
       nativeName: string;
       state: StructuralStateVersion;
+      /** Where the traffic of each service with new settings went (see `ServiceRolloutResult`). */
+      serviceRollouts?: ServiceRolloutResult[];
     }
   | {
       outcome: 'abandoned';
@@ -383,6 +410,11 @@ export interface OpenTofuEnvironment {
    * instead of creating it. Missing means true. Not part of the saved plan's scope.
    */
   mayCreateRecordsBucket?: boolean;
+  /**
+   * Services of this environment whose automatic promotion is paused (a rollback paused it). A
+   * change to their settings gives them a new revision without traffic. Not part of the saved plan's scope.
+   */
+  pausedServices?: string[];
 }
 
 export interface OpenTofuPlan {
@@ -419,7 +451,7 @@ export function undoesOutsideChanges(planOutput: string | null | undefined): boo
 export interface OpenTofuExecutionPort {
   planEnvironment(environment: OpenTofuEnvironment, resources: readonly PlannedResource[]): Promise<OpenTofuPlan>;
   /** Apply the saved plan. Repeated calls for a change must return the same result after success. */
-  applyEnvironment(environment: OpenTofuEnvironment, planRef: string): Promise<{ nativeName: string }>;
+  applyEnvironment(environment: OpenTofuEnvironment, planRef: string): Promise<{ nativeName: string; serviceRollouts?: ServiceRolloutResult[] }>;
   /** Verify the saved plan bundle without planning or applying. */
   verifyPlanBundle?: VerifyStructuralPlanBundle;
   /** Reconcile an interrupted apply in recovery_required without replaying tofu apply. */
@@ -432,6 +464,33 @@ export interface OpenTofuExecutionPort {
 
 export class InvalidManagedResource extends Error {}
 export class StructuralApplyReconciliationError extends Error {}
+
+/**
+ * What happened to the traffic of a service whose settings a change gave a new revision:
+ * `moved` (the new revision serves `percent`), `kept` (traffic stays, the sentence says why),
+ * `unchanged` (no new revision), `not_ready` (the new revision did not become ready; traffic stays),
+ * `not_moved` (the move could not be made or confirmed).
+ */
+export interface ServiceRolloutResult {
+  service: string;
+  revision?: string;
+  outcome: 'moved' | 'kept' | 'unchanged' | 'not_ready' | 'not_moved';
+  percent?: number;
+  from?: string[];
+  sentence: string;
+}
+
+/**
+ * The change was applied, but a new revision did not become ready or its traffic move could not be
+ * made. Traffic stays where it was (or the message says to check it). Not retried: the message says
+ * how to recover.
+ */
+export class ServiceRolloutIncompleteError extends Error {
+  constructor(message: string, readonly results: ServiceRolloutResult[]) {
+    super(message);
+    this.name = 'ServiceRolloutIncompleteError';
+  }
+}
 export class StructuralApplyOutcomeUnknownError extends Error {
   constructor(
     message: string,
@@ -496,6 +555,7 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
   if (allowUnauthenticated === true && ingress !== 'public') {
     throw new InvalidManagedResource('A Public service must accept traffic from the internet. Choose public ingress, or turn off access without sign-in.');
   }
+  const invokers = parseServiceInvokers((input as { invokers?: unknown }).invokers, name, ingress);
   return {
     ...(externalDatabaseIds === undefined ? {} : { externalDatabaseIds }),
     ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
@@ -505,8 +565,31 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
     ...(allowUnauthenticated === true ? { allowUnauthenticated: true } : {}),
     // Stored only when there are some, so specs stored before this field existed compare equal.
     ...(env ? { env } : {}),
+    // Stored only when there are some, so specs stored before this field existed compare equal.
+    ...(invokers ? { invokers } : {}),
     computeDriver,
   };
+}
+
+/**
+ * The services that may call a service: names of other services, each once, sorted. Undefined when
+ * there are none. An Internal service accepts requests only from the project's network, and a
+ * Cloud Run service calls another over the internet, so the grant would never be used: refused.
+ */
+function parseServiceInvokers(input: unknown, serviceName: string, ingress: ServiceSpec['ingress']): string[] | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (!Array.isArray(input) || input.length > MAX_SERVICE_INVOKERS ||
+      input.some(item => typeof item !== 'string' || !/^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$/.test(item))) {
+    throw new InvalidManagedResource(`Choose up to ${MAX_SERVICE_INVOKERS} services, by name, that may call this service.`);
+  }
+  if (input.includes(serviceName)) throw new InvalidManagedResource('A service does not need permission to call itself.');
+  const invokers = [...new Set(input as string[])].sort();
+  if (!invokers.length) return undefined;
+  if (ingress !== 'public') {
+    throw new InvalidManagedResource('Other services can call this service only when it is Authenticated or Public. '
+      + 'An Internal service accepts requests only from the project\'s network, and a Cloud Run service calls another over the internet.');
+  }
+  return invokers;
 }
 
 /** "adds A; changes B; removes C" by name. Values are left out of a plan. */
@@ -612,6 +695,21 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
         diffSummary.toDestroy++;
         lines.push(`- ${resource.resourceType} ${resource.spec.name}`);
       }
+    }
+    // Each permission to call a service, like the real runner's preview: granted only to services that exist.
+    const grants = (list: Iterable<PlannedResource>) => {
+      const all = [...list];
+      const services = new Set(all.filter(resource => resource.resourceType === 'service').map(resource => resource.spec.name));
+      return new Set(all.flatMap(resource => resource.resourceType !== 'service' ? []
+        : serviceInvokers(resource.spec).filter(caller => services.has(caller)).map(caller => `${resource.spec.name} for Service ${caller}`)));
+    };
+    const grantsBefore = grants(previous?.values() ?? []);
+    const grantsAfter = grants(resources);
+    for (const grant of grantsAfter) {
+      if (!grantsBefore.has(grant)) { diffSummary.toAdd++; lines.push(`+ Permission to call Service ${grant}`); }
+    }
+    for (const grant of grantsBefore) {
+      if (!grantsAfter.has(grant)) { diffSummary.toDestroy++; lines.push(`- Permission to call Service ${grant}`); }
     }
     this.saved.set(environment.changeId, structuredClone({ environment, resources }));
     lines.push(`Plan: ${diffSummary.toAdd} to add, ${diffSummary.toChange} to change, ${diffSummary.toDestroy} to destroy.`);

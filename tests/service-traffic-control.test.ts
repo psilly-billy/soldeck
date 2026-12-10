@@ -303,7 +303,7 @@ test('recovers interrupted traffic submission, saves pinned previous traffic, an
     expect(pending.previewSummary).toContain('Current traffic');
     expect(pending.previewSummary).toContain(`Proposed traffic is ${previous.revision} (100%), ${previous.revision} (0%, tag prod)`);
     await admin.setExternalServiceWritesEnabled(id, false);
-    await harness.targets.disconnect(cloud.id);
+    await harness.targets.disconnect(cloud.id, { confirmProjectId: cloud.projectId });
     const attempts = await Promise.allSettled([
       admin.cancelPendingTrafficOperation('managed', managedId, pending.id),
       admin.cancelPendingTrafficOperation('external', id, pending.id),

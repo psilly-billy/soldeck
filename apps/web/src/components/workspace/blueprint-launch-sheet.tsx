@@ -112,8 +112,9 @@ export function BlueprintLaunchSheet({
   }, [blueprint, initialEnvironmentId, initialTargetId, targets]);
 
   const currentSelectionKey = useMemo(
-    () => (blueprint && selectedEnv ? JSON.stringify([blueprint.id, selectedTargetId, selectedEnv.id, params]) : ''),
-    [blueprint, selectedTargetId, selectedEnv, params],
+    // The requestId is part of the key: bucket names end in characters taken from it.
+    () => (blueprint && selectedEnv ? JSON.stringify([blueprint.id, selectedTargetId, selectedEnv.id, params, requestId]) : ''),
+    [blueprint, selectedTargetId, selectedEnv, params, requestId],
   );
 
   // Debounced server preview whenever an Environment is selected and stackPrefix is non-empty.
@@ -140,7 +141,8 @@ export function BlueprintLaunchSheet({
 
       void sendJson<BlueprintPreviewResponse>(
         `/api/environments/${encodeURIComponent(envIdSnapshot)}/blueprints/preview`,
-        { blueprintId: blueprint.id, params },
+        // The same requestId the launch sends, so the preview names exactly what the launch creates.
+        { blueprintId: blueprint.id, params, ...(requestId ? { requestId } : {}) },
         { signal: controller.signal },
       )
         .then(result => {
@@ -166,7 +168,7 @@ export function BlueprintLaunchSheet({
       clearTimeout(timer);
       previewControllerRef.current?.abort();
     };
-  }, [blueprint, selectedEnv, params, currentSelectionKey]);
+  }, [blueprint, selectedEnv, params, requestId, currentSelectionKey]);
 
   const protectedEnvironment = selectedEnv?.protectionTier === 'protected';
   // What the signed-in Google account may do in the chosen project decides; nothing else.

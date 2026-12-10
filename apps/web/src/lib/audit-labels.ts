@@ -79,6 +79,7 @@ const ACTION_LABELS: Record<string, string> = {
   structural_change_failed: 'Apply resource change',
   structural_change_reconciled: 'Recover resource change',
   structural_change_recovery_requested: 'Request change recovery',
+  structural_service_traffic: 'Send traffic to new settings',
   structural_mutation_blocked: 'Block change to existing resource',
 
   // Deployments
@@ -166,6 +167,10 @@ const OUTCOME_LABELS: Record<string, string> = {
   destroyed: 'Destroyed',
   resolved: 'Resolved',
   error: 'Error',
+  moved: 'Traffic moved',
+  kept: 'Traffic kept',
+  not_ready: 'Revision not ready',
+  not_moved: 'Traffic not moved',
 };
 
 /** Kept upper-case when an unknown enum falls back to sentence case. */
@@ -295,6 +300,7 @@ const ACTION_CATEGORIES: Record<string, ActivityEventCategory> = {
   structural_setup_required: 'infrastructure',
   structural_setup_approved: 'infrastructure',
   structural_outside_changes_held: 'infrastructure',
+  structural_service_traffic: 'infrastructure',
   structural_change_discarded: 'infrastructure',
   structural_preview_outdated: 'infrastructure',
   structural_change_applied: 'infrastructure',
@@ -404,7 +410,7 @@ const ACTION_FILTER_GROUPS: Record<string, { label?: string; members: readonly s
     label: 'Recover environment teardown', members: ['environment_teardown_recovery_required'],
   },
   structural_change_applied: {
-    members: ['structural_plan_requested', 'structural_change_confirmed', 'structural_change_failed'],
+    members: ['structural_plan_requested', 'structural_change_confirmed', 'structural_change_failed', 'structural_service_traffic'],
   },
   structural_change_recovery_requested: {
     label: 'Recover resource change', members: ['structural_change_reconciled'],

@@ -346,6 +346,19 @@ export function parseDatabaseSpec(input: unknown): DatabaseSpec {
   };
 }
 
+/**
+ * Why a new Secret cannot have this name, or null: the variable it is injected as
+ * (`secretEnvVarName`) would be one the plain-variable rule refuses (`PORT`, names starting with
+ * `K_`, `CLOUD_RUN_`, `SOLDECK_` or `X_GOOGLE_`). A Secret is injected as an ordinary Cloud Run
+ * variable, so the same names are Cloud Run's or Soldeck's. Asked only when a Secret is created:
+ * an existing Secret keeps the name, and the variable, it has.
+ */
+export function secretNameProblem(secretName: string): string | null {
+  const variable = secretName.replace(/-/g, '_').toUpperCase();
+  return workloadEnvVarNameProblem(variable) === null ? null
+    : `A secret named ${secretName} would be injected as ${variable}, a name Cloud Run or Soldeck sets. Choose another name.`;
+}
+
 export function parseSecretSpec(input: unknown): SecretSpec {
   const { name, boundWorkloads } = fields(input);
   return { name: nameOf(name), boundWorkloads: bindings(boundWorkloads) };
@@ -412,6 +425,15 @@ function optionalInteger(input: unknown, limits: { min: number; max: number }, m
 }
 
 /**
+ * Google refuses bucket names that start with "goog" or contain "google" or a close misspelling
+ * (https://cloud.google.com/storage/docs/buckets#naming). Checked before anything is planned, so the
+ * name is refused with a plain reason instead of failing when the change is applied.
+ */
+export function googleRefusesBucketName(bucketName: string): boolean {
+  return /^goog/.test(bucketName) || /g[o0][o0]g(?:le|l3|1e)/.test(bucketName);
+}
+
+/**
  * Validates a Bucket spec. `previous` is the stored spec when editing: it decides whether a
  * submitted `versioning: false` is stored (versioning was managed before, so turning it off must be
  * applied) or left out (versioning was never managed, so the edit is not a change).
@@ -420,6 +442,9 @@ export function parseBucketSpec(input: unknown, previous?: Partial<BucketSpec> |
   const { name, storageClass, boundWorkloads, labels, versioning, publicAccessPrevention, lifecycle } = fields(input);
   const bucketName = nameOf(name);
   if (bucketName.length < 3) throw new InvalidManagedResource('Use at least three characters for the Bucket name.');
+  if (googleRefusesBucketName(bucketName)) {
+    throw new InvalidManagedResource('Google Cloud does not accept bucket names that start with "goog" or contain "google". Choose another name.');
+  }
   if (versioning !== undefined && typeof versioning !== 'boolean') {
     throw new InvalidManagedResource('Object versioning must be enabled or disabled.');
   }

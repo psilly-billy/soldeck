@@ -125,9 +125,9 @@ export function operationTitle(operationType: string | null | undefined): string
   return (operationType && OPERATION_TITLES[operationType as OperationRecord['operationType']]) || 'Operation';
 }
 
-const SUCCESS = new Set(['succeeded', 'healthy', 'accepted', 'completed', 'destroyed', 'adopted', 'released', 'live', 'resolved']);
+const SUCCESS = new Set(['succeeded', 'healthy', 'accepted', 'completed', 'destroyed', 'adopted', 'released', 'live', 'resolved', 'moved']);
 const PROGRESS = new Set(['queued', 'requested', 'running', 'pending', 'planning', 'applying', 'building', 'migrating', 'rolling_out', 'destroying', 'auditing', 'executing']);
-const WARNING = new Set(['awaiting_confirmation', 'recovery_required', 'blocked', 'partial', 'unknown']);
+const WARNING = new Set(['awaiting_confirmation', 'recovery_required', 'blocked', 'partial', 'unknown', 'not_ready', 'not_moved']);
 const DANGER = new Set(['failed', 'error', 'rejected', 'unhealthy']);
 
 export function toneForOutcome(outcome: string | null | undefined): ActivityTone {

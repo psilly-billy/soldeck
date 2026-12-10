@@ -966,6 +966,9 @@ async function readInventoryListing<T extends object>(
   return { items, coverage };
 }
 
+/** "Delete project" could read none of the project's listings: nothing it shows would be true. */
+export class ProjectContentsUnreadableError extends Error {}
+
 /** Google's answer for an API that is not turned on in the project (ErrorInfo reason, or the older message). */
 function isApiDisabledError(error: unknown): boolean {
   return error instanceof GcpApiError && error.status === 403 &&
@@ -1332,6 +1335,45 @@ export class GcpExternalResourceDiscoveryAdapter implements ExternalResourceDisc
       coverage: [...coverage, schedules.coverage],
       resources: [...resources, ...schedules.resources].map(stripLabels),
       snapshotResources: resources.map(stripLabels),
+    };
+  }
+
+  /**
+   * Everything in the project that "Delete project" lists, read now as the signed-in account.
+   * Read-only. The same listings as a sync, but every bucket is looked into for Soldeck's records
+   * (a sync stops after the first 50): a bucket that could not be looked into says so
+   * (`metadata.holdsSoldeckStateUnknown`). Labels stay in `metadata.labels`, and this install's
+   * own resources stay in: the caller sorts them.
+   */
+  async readProjectContents(target: Readonly<Pick<CloudTarget, 'projectId' | 'defaultRegion'>>, signal?: AbortSignal): Promise<ExternalResourceScan> {
+    // First the project itself. The listings below turn a failed request into "not complete", so a
+    // read that cannot work at all must fail here: signed out (also a 401 Google keeps answering)
+    // throws SignInRequiredError, anything else (network, 403) throws, and the caller shows the
+    // latest sync instead of a project that looks empty.
+    await this.tokenProvider.requestJson(target.projectId,
+      `https://cloudresourcemanager.googleapis.com/v1/projects/${encodeURIComponent(target.projectId)}`, { signal });
+    const [{ resources, coverage }, schedules] = await Promise.all([
+      scanProjectResources(this.tokenProvider, target.projectId, target.defaultRegion, signal),
+      scanSchedulerJobs(this.tokenProvider, target.projectId, signal),
+    ]);
+    const buckets = resources.filter(resource => resource.resourceType === 'bucket');
+    const concurrency = 10;
+    for (let offset = 0; offset < buckets.length; offset += concurrency) {
+      signal?.throwIfAborted();
+      await Promise.all(buckets.slice(offset, offset + concurrency).map(async bucket => {
+        const holds = await bucketHoldsSoldeckState(this.tokenProvider, target.projectId, bucket.nativeName);
+        if (holds === true) bucket.metadata.holdsSoldeckState = true;
+        if (holds === null) bucket.metadata.holdsSoldeckStateUnknown = true;
+      }));
+    }
+    const allCoverage = [...coverage, schedules.coverage];
+    if (!allCoverage.some(entry => entry.status === 'complete')) {
+      throw new ProjectContentsUnreadableError('Google Cloud answered none of the listings of this project.');
+    }
+    return {
+      coverage: allCoverage,
+      resources: [...resources, ...schedules.resources].map(({ resourceType, nativeName, region, status, metadata }) =>
+        ({ resourceType, nativeName, region, status, metadata })),
     };
   }
 

@@ -88,7 +88,7 @@ describe('GET /api/databases/[id]/metrics authorization, isolation, and pool non
        VALUES ($1, $2, $3, 'database', $4, '{"tier":"db-f1-micro"}'::jsonb, '{"tier":"db-f1-micro","region":"us-central1"}'::jsonb, 'healthy')`,
       [ORG_A, disconnectedDbId, envDisc.id, `metrics-dc-db-${randomUUID().slice(0, 6)}`],
     );
-    await targetsA.disconnect(targetDisc.id);
+    await targetsA.disconnect(targetDisc.id, { confirmProjectId: targetDisc.projectId });
   });
 
   afterAll(async () => {

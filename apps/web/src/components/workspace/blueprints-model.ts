@@ -15,14 +15,13 @@ export const BLUEPRINT_CATEGORY_LABELS: Record<'all' | BlueprintCategory, string
 
 export const BLUEPRINT_DESCRIPTIONS: Record<BlueprintId, string> = {
   'web-app-postgres': 'Cloud Run web service, PostgreSQL database, and a secret for app configuration.',
-  'api-async-worker': 'Cloud Run API service paired with a background worker job and configuration secret.',
+  'api-async-worker': 'Cloud Run API service, a worker service only the API may call, and a configuration secret.',
   'scheduled-etl': 'Scheduled Cloud Run job, Cloud Storage data bucket, and configuration secret.',
-  'internal-admin-tool': 'Private Cloud Run admin service, PostgreSQL database, and configuration secret.',
-  'wordpress-cms': 'Cloud Run service, PostgreSQL database, media bucket, and config secret (install WordPress separately).',
+  'internal-admin-tool': 'Cloud Run admin service for signed-in callers only, PostgreSQL database, and configuration secret.',
   'n8n-automation': 'Cloud Run service, PostgreSQL database, and encryption key secret for workflow automation.',
   'self-hosted-analytics': 'Cloud Run analytics service, PostgreSQL database, and configuration secret.',
   'static-site-spa': 'Cloud Run web service paired with a Cloud Storage bucket for static site assets.',
-  'webhook-receiver': 'Cloud Run webhook service, background processor job, and signing key secret.',
+  'webhook-receiver': 'Cloud Run webhook service, a processor service only the webhook may call, and a signing key secret.',
   'ai-rag-service': 'Cloud Run API service, PostgreSQL database, document storage bucket, and config secret.',
 };
 
@@ -60,7 +59,9 @@ export function blueprintResourceSummary(resource: BlueprintResource): {
       return {
         name: resource.spec.name,
         kindLabel: 'Cloud Run Service',
-        detail: `${reach} · ${resource.spec.cpuPreset} vCPU · ${resource.spec.memoryPreset}`,
+        detail: `${reach} · ${resource.spec.cpuPreset} vCPU · ${resource.spec.memoryPreset}` +
+          // The permission the launch grants: each caller's service account may invoke this service.
+          (resource.spec.invokers?.length ? ` · ${resource.spec.invokers.join(', ')} may call it (Cloud Run invoker on this service)` : ''),
       };
     }
     case 'job':

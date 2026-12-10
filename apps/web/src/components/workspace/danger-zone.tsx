@@ -1,8 +1,8 @@
 'use client';
 
 /**
- * Danger Zone: Environment teardown, disconnecting the project and deleting it in Google Cloud,
- * kept apart from day-to-day settings.
+ * Danger Zone: Environment teardown, disconnecting the project (disconnect-project.tsx) and deleting
+ * it in Google Cloud (delete-project.tsx), kept apart from day-to-day settings.
  *
  * The trigger opens a dialog. A Standard Environment asks for the Environment name
  * and starts destroying at once, unless it reviews changes to resources; a Protected Environment
@@ -11,14 +11,11 @@
  */
 import { useId, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { ChevronDown, LoaderCircle, Lock, Trash2, TriangleAlert, Unplug } from 'lucide-react';
+import { ChevronDown, LoaderCircle, Lock, Trash2, TriangleAlert } from 'lucide-react';
 import { cn } from 'cn';
 import type { EnvironmentTeardownRun } from '@soldeck/core';
-import { ConfirmDialog } from '@/components/confirm-dialog';
 import { ElapsedTime, RelativeTime } from '@/components/relative-time';
-import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
-import { fetchWhenFree } from '@/lib/change-queue';
 import { GatedButton } from '@/components/ui/gated-button';
 import {
   Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -37,6 +34,7 @@ import { teardownPermissions } from './resource-permissions';
 import { backupFromChoice, DatabaseBackupChoice, INITIAL_BACKUP_CHOICE, type BackupChoiceState } from './database-backup-choice';
 import { DeleteApplications } from './delete-application';
 import { DeleteProject } from './delete-project';
+import { DisconnectProject } from './disconnect-project';
 
 const SETTLED = new Set<EnvironmentTeardownRun['status']>(['destroyed', 'failed', 'discarded']);
 
@@ -195,73 +193,6 @@ function TeardownRow({ run }: { run: EnvironmentTeardownRun }) {
         </div>
       )}
     </li>
-  );
-}
-
-/** Cloud Target disconnect goes through `DELETE /api/cloud-targets/{id}`. It only changes Soldeck's records. */
-async function disconnectCloudTarget(targetId: string) {
-  const response = await fetchWhenFree(`/api/cloud-targets/${encodeURIComponent(targetId)}`, { method: 'DELETE', cache: 'no-store' });
-  if (!response.ok) {
-    const body = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error || 'Could not disconnect the project. Try again.');
-  }
-}
-
-/** Stops Soldeck from managing this GCP project. Nothing in GCP is deleted. */
-function DisconnectProject({ disconnected, bordered = true }: { disconnected: boolean; bordered?: boolean }) {
-  const { target } = useWorkspace();
-  const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const reason = disconnected ? 'This project is already disconnected.' : null;
-
-  return (
-    <div className={cn('flex flex-wrap items-center justify-between gap-x-6 gap-y-3 p-4', bordered && 'border-t border-border')}>
-      <div className="min-w-0 flex-1 basis-72">
-        <p className="text-[13px] font-medium text-foreground">Disconnect project</p>
-        <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
-          Removes <span className="font-mono text-foreground"><Sensitive value={target.projectId} what="project ID" kind="project-id" /></span> from Soldeck. Nothing changes in
-          Google Cloud: the project and its resources stay in place and keep running.
-        </p>
-        {reason && (
-          <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground" role="status">
-            <Lock size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
-            {reason}
-          </p>
-        )}
-      </div>
-      <GatedButton
-        type="button"
-        variant="destructive"
-        reason={reason}
-        onClick={() => setOpen(true)}
-        className="border-destructive/30"
-      >
-        <Unplug aria-hidden="true" />
-        Disconnect project
-      </GatedButton>
-      <ConfirmDialog
-        open={open}
-        onOpenChange={setOpen}
-        title={<>Disconnect <Sensitive value={target.projectId} what="project ID" kind="project-id" />?</>}
-        description={(
-          <>
-            <p>Soldeck stops syncing, deploying, and changing resources in this GCP project.</p>
-            <p className="mt-2">
-              <span className="font-medium text-foreground">Nothing in GCP is deleted.</span> Your services, databases,
-              and other resources stay in place and keep running. Environments and history are kept, and you can reconnect this project from Projects at any time.
-            </p>
-          </>
-        )}
-        confirmLabel="Disconnect project"
-        pendingLabel="Disconnecting…"
-        destructive
-        onConfirm={async () => {
-          await disconnectCloudTarget(target.id);
-          setOpen(false);
-          router.push('/');
-        }}
-      />
-    </div>
   );
 }
 

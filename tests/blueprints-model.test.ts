@@ -10,7 +10,11 @@ import {
 describe('blueprints-model', () => {
   it('names the GCP permissions a blueprint needs, each one a permission Soldeck checks', () => {
     const withAll = BLUEPRINT_CATALOG.find(blueprint => blueprint.id === 'ai-rag-service')!;
-    expect(blueprintPermissions(withAll)).toEqual(['run.services.create', 'cloudsql.instances.create', 'storage.buckets.create']);
+    expect(blueprintPermissions(withAll)).toEqual([
+      'run.services.create', 'cloudsql.instances.create', 'storage.buckets.create', 'secretmanager.secrets.create',
+    ]);
+    const etl = BLUEPRINT_CATALOG.find(blueprint => blueprint.id === 'scheduled-etl')!;
+    expect(blueprintPermissions(etl)).toEqual(['run.jobs.create', 'storage.buckets.create', 'secretmanager.secrets.create']);
     expect(blueprintPermissions({ requiredPermissions: ['run.services.create', 'run.services.create'] })).toEqual(['run.services.create']);
     for (const blueprint of BLUEPRINT_CATALOG) {
       for (const permission of blueprintPermissions(blueprint)) expect(ALL_CHECKED_PERMISSIONS).toContain(permission);

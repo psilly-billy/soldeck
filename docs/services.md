@@ -45,6 +45,7 @@ You choose these settings when creating or editing a managed service. In the Dep
 | **Request timeout** | Optional integer `1` to `3600` seconds. | Blank (Cloud Run default) |
 | **Who can reach it** | **Internal**, **Authenticated**, or **Public** (see below). | **Authenticated** |
 | **External databases** | Optional, up to 16 synced external Cloud SQL databases in the project. | None |
+| **Services that may call it** | Optional, up to 20 other services Soldeck created in the same environment. Not offered for an Internal service. See [below](#services-that-may-call-it). | None |
 | **Environment variables** | Up to 100 name and value pairs. A name has letters, numbers and underscores and does not start with a number. `PORT` and names starting with `K_`, `CLOUD_RUN_`, `SOLDECK_` or `X_GOOGLE_` are reserved. A value is up to 32 KiB. | None |
 
 ### Access options (**Who can reach it**)
@@ -54,6 +55,25 @@ These options control ingress (which network traffic can reach the service) and 
 - **Internal**: Cloud Run accepts traffic only from inside your project's internal network (`INGRESS_TRAFFIC_INTERNAL_ONLY`).
 - **Authenticated** (default): the service gets a public URL (`INGRESS_TRAFFIC_ALL`). Callers must authenticate with Google Cloud IAM (Google Cloud's permission system) permission to invoke it.
 - **Public**: the service accepts internet traffic (`INGRESS_TRAFFIC_ALL`). Soldeck grants `roles/run.invoker` to `allUsers` so anyone on the internet can call it without signing in. Turning **Public** on requires `run.services.setIamPolicy` and ticking the confirmation checkbox (**Anyone on the internet can open this service without signing in.**).
+
+### Services that may call it
+
+One service of an environment can be allowed to call another one directly. Choose the callers under **Services that may call it** in the called service's **Edit configuration**. For each one, Soldeck:
+
+- grants the caller's own service account the Cloud Run invoker role (`roles/run.invoker`) on this one service. Nothing else is granted, and nobody else gets access;
+- sets the variable `SOLDECK_SERVICE_URL_<NAME>` on the caller, where `<NAME>` is the called service's name in upper case with `_` for `-`. For the service `shop-worker` it is `SOLDECK_SERVICE_URL_SHOP_WORKER`. The value is the service's address, `https://<name>-<project number>.<region>.run.app`.
+
+The caller sends a Google ID token for that address in the `Authorization: Bearer <token>` header. On Cloud Run it gets the token from the metadata server: `GET http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=<the address>` with the header `Metadata-Flavor: Google`. Google's client libraries do the same.
+
+The called service must be **Authenticated** (or **Public**). An **Internal** service accepts requests only from the project's network, and one Cloud Run service calls another over the internet, so Soldeck refuses callers for it. Choosing **Internal** in the form clears the list.
+
+The change preview names each permission, for example "Create Permission to call (Cloud Run invoker) Service shop-worker for Service shop-api", and the variable the caller gets or loses. Removing a caller from the list removes its permission and its variable. When a caller is deleted, the deletion preview names the permission that goes with it, and Soldeck takes the caller's name off every list in the environment. A new service that later takes the same name gets no permission until you choose it again. The Service page shows the callers under **Access & networking**. It says a caller may call the service only once that change is applied; a caller chosen in a change that is not applied yet is shown as pending.
+
+Choosing callers needs the `run.services.setIamPolicy` permission, like **Public**: without it the list cannot be changed.
+
+The caller gets a new variable, so adding it to the list changes the caller too: it gets a new revision with the address. Once that revision is ready it gets the caller's traffic, like any other settings change (see [Settings changes and traffic](#settings-changes-and-traffic)), so the running caller has the address. The form says so before you save, and the preview says what happens to the caller's traffic.
+
+The blueprints "API with async worker" and "Webhook receiver" use this setting to let the main service call the second one.
 
 ## Configuration, bindings and workload service accounts
 
@@ -67,7 +87,7 @@ Managed services get runtime configuration through plain environment variables a
 
 ### Changes made outside Soldeck
 
-Soldeck changes only the environment variables it set: the ones listed on the service in Soldeck, the ones it injects for secrets bound to this service, and the external databases variable. A variable named like a secret that is bound to a different service is not Soldeck's on this one and is kept. A variable Soldeck injects from a bound secret that was changed in Google Cloud (to a typed value or another secret) is named in the preview, which sets it back to the secret. Before each change it reads the live service. Every other variable, for example one added in the Cloud Console or with `gcloud run services update --update-env-vars`, is passed back unchanged, so applying the change keeps it. To take over such a variable, add it in Soldeck with the same name; from then on Soldeck manages its value.
+Soldeck changes only the environment variables it set: the ones listed on the service in Soldeck, the ones it injects for secrets bound to this service, the address of each service it may call (`SOLDECK_SERVICE_URL_<NAME>`), and the external databases variable. A variable named like a secret that is bound to a different service is not Soldeck's on this one and is kept. A variable Soldeck injects from a bound secret that was changed in Google Cloud (to a typed value or another secret) is named in the preview, which sets it back to the secret. Before each change it reads the live service. Every other variable, for example one added in the Cloud Console or with `gcloud run services update --update-env-vars`, is passed back unchanged, so applying the change keeps it. To take over such a variable, add it in Soldeck with the same name; from then on Soldeck manages its value.
 
 The change preview says, in plain words:
 
@@ -78,11 +98,39 @@ The change preview says, in plain words:
 
 How Soldeck tells: before each preview OpenTofu reads every resource from Google Cloud and records what differs from what Soldeck last applied. A setting that changed in Google Cloud since then, and that the change would set again, was changed outside Soldeck. Your own edit in Soldeck is not one, and neither are values Google Cloud keeps for itself (the etag, timestamps, which tool made the last change), the revision name and image of Soldeck's own deploys, or variables that only come back in another order.
 
+When the change is applied, the new settings reach the running service the same way as any other settings change: see [Settings changes and traffic](#settings-changes-and-traffic). If the traffic stays where it is (for example because automatic promotion is paused), the preview says so, and the revisions serving now keep the settings changed outside Soldeck until traffic moves.
+
 Settings Soldeck shows are Soldeck's: a value changed in the Cloud Console is set back to the value saved in Soldeck at the next change to the environment, and the preview says so. Such a change always waits for you; to keep what was changed outside Soldeck, click **Discard this change** and make the same edit in Soldeck instead. Change them in Soldeck instead. Settings Soldeck does not show are not kept yet; see [Known limits](known-limits.md).
 
 A change that would set back or remove something changed outside Soldeck always waits for your approval, also in a Standard environment that does not review its changes. Its preview starts by saying so and names each setting. Nothing is undone until you choose **Apply change**. In a Standard environment one click applies it; a Protected environment asks for its name as usual.
 
-Each managed service runs as its own service account (`sdw-<26 hex characters>`) created by Soldeck. Soldeck grants it only the IAM roles needed for its bound secrets, buckets and databases. See [Services and Jobs internals](service-operations.md#workload-service-accounts).
+### Settings changes and traffic
+
+Changing a setting that is part of the service's revision (memory, CPU, scaling, concurrency, request timeout, port, environment variables, bound secrets and databases, the address of a service it may call, the runtime service account) makes Cloud Run create a new revision. The new revision runs the same image as the last deploy. Soldeck rolls it out like a deploy of that image: after the change is applied (and approved, where the environment reviews changes), the new revision gets the traffic once Cloud Run reports it ready. The change preview says what happens to each service's traffic, in a sentence such as "Service api gets a new revision with these settings. Once Cloud Run reports it ready, Soldeck sends it the 100% that api-00004 (100%) serves now (same image), like a deploy of the same image."
+
+Only the share of revisions that run the same image moves. Traffic stays where it is, and the preview says why, when:
+
+- automatic promotion is paused for the service (after a rollback). Send traffic to the new revision yourself, or resume auto-promotion;
+- the revisions serving now run another image than the new revision would. This is the case after **Stage a revision** or a deploy without traffic (the new revision would run the staged image), and after a rollback. The new revision then has both the staged image and the new settings: send it traffic in **Traffic controls** when you are ready to release both. Promoting the earlier staged revision does not carry the new settings;
+- the image is a tag (such as `:latest`) rather than a digest (`@sha256:…`). Cloud Run resolves a tag again for each new revision, so the new revision may run newer code. Soldeck's own deploys always use digests. Cloud Run reports each revision's image as the digest it resolved, so Soldeck compares digests. A service that was never deployed runs the module's placeholder image (Google's `us-docker.pkg.dev/cloudrun/container/hello` sample, which holds none of your code); it counts as the same image whatever digest Cloud Run resolved it to, so such a service gets its new settings, for example the address of a service it may call;
+- the move would need more than 10 traffic entries (revisions and tags), Cloud Run's limit. Remove tags you no longer use in **Traffic controls** first;
+- Soldeck cannot read which image a serving revision runs.
+
+With split traffic (for example a canary), only the share of the revision that runs the same image moves to the new revision; the other revisions keep their shares. Tags stay on their revisions at 0%.
+
+A service whose traffic follows the latest revision (one never deployed through Soldeck) is left to Cloud Run: Cloud Run sends all traffic to the new revision once it is ready. When that would put another image live (the last revision created failed and runs another image) or automatic promotion is paused, Soldeck says so in the preview. When you apply the change it first checks every service of the change, then pins the traffic of each such service to the revisions serving now (no traffic moves), applies nothing else, and previews the change again with the pinned traffic; where the environment reviews changes, you approve that preview too. If a pin fails after others were made, the message names each pin made. A service whose traffic follows the latest revision but that has no ready revision (nothing serves) can be changed: Cloud Run sends the new revision all traffic once it is ready.
+
+If the new revision does not become ready, no traffic moves: it stays on the revisions that served before, which keep the earlier settings. The change ends as failed with a message naming the revision, why Cloud Run did not start it, and where traffic is. The settings are applied; correct them and apply again, or deploy again.
+
+A revision can be ready and still fail once it gets traffic: Cloud Run checks some things only then, such as access to a bound secret's version (a disabled version, for example). So after moving traffic Soldeck waits until Cloud Run reports the service ready with the new revision serving. If the revision fails, Soldeck puts the traffic back where it was (for a service whose traffic followed the latest revision, it pins it to the revision that served, because "latest" would still point at the failed one), and the change ends as failed with Cloud Run's reason. A revision that fails *before* it gets any traffic needs nothing put back: a service that follows the latest revision keeps following it, Cloud Run keeps serving the latest ready revision, and the message says so. Correct the settings (for example enable the secret version, or bind another) and apply again.
+
+When a service's traffic is set to a revision that failed (Cloud Run then keeps serving the revisions that served before), the next preview says so: "Its traffic is set to web-00005 (100%), but web-00005 failed (…), so Cloud Run serves web-00004 (100%) instead." Applying a corrected change sends the new revision the share set on the failed one, and Activity says it was set on the failed revision, not that it served. This holds also when Cloud Run reports the revision that serves as a "latest" entry, which it does for a service that followed the latest revision before its traffic was moved by hand. If the traffic changed after the preview, Soldeck does not move it. If Cloud Run is still updating the service when the new revision is ready, Soldeck waits for it within the same time limit; if it does not finish, the change ends as failed, saying that traffic was not moved. **Activity** records where each service's traffic went (**Send traffic to new settings**), and the Service page shows under **Traffic routing** which revision serves and whether it has the latest settings. Only the newest revision is known to have them; the page says the serving revisions *may* have earlier settings, because a deploy of a new image keeps the same settings. When the newest revision gets no traffic, the page says why from what Cloud Run reports: still being prepared; failed, with Cloud Run's reason and how to recover; or ready with no traffic yet (a staged deploy, kept or paused traffic), with a hint to send it traffic in **Traffic controls**.
+
+### Changes after a deploy
+
+A Soldeck deploy names its revision. The next change to the environment keeps that name when nothing else in the service's revision changes, so the service has no change in the preview and Cloud Run makes no new revision. When the service's settings do change, the name is left out and Cloud Run names the new revision, so a name is never used twice. If the service gets a newer revision in Google Cloud between the preview and applying it, nothing is applied and the change is previewed again.
+
+Each managed service runs as its own service account (`sdw-<26 hex characters>`) created by Soldeck. Soldeck grants it only the IAM roles needed for its bound secrets, buckets and databases, and the invoker role on each service that lists it under **Services that may call it**. See [Services and Jobs internals](service-operations.md#workload-service-accounts).
 
 ## The Service page and its tabs
 

@@ -22,6 +22,7 @@ When you create an environment, Soldeck gives it a random id. That id is the onl
 
 - **The project's records bucket.** A second install reuses the existing `<project>-soldeck-state` bucket instead of creating a new one, and writes only under its own environment ids. It adds no IAM binding: each install accesses the bucket using its own Google account's project permissions.
 - **The project's APIs and IAM.** Disconnecting a project in one install updates only that install's database. Nothing is removed in GCP.
+- **Deleting the project.** **Delete project** in any install deletes the whole project, with what every other install made there. Before you confirm, the dialog reads the project from Google Cloud and lists the other installs' resources by kind and every bucket holding Soldeck's records by name.
 
 ## What each install shows
 

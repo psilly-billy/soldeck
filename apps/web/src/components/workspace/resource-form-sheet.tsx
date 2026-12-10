@@ -15,11 +15,12 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet';
 import {
   databaseAvailabilityTypes, databaseDefaults, parseBucketSpec, parseDatabaseSpec, parseJobSpec, postgresMajorVersion,
-  secretEnvVarName, type BucketSpec, type JobSpec,
+  secretEnvVarName, secretNameProblem, type BucketSpec, type JobSpec,
 } from '../../../../../packages/core/src/managed-extras';
 import {
   bucketEditRisks, jobEditRisks, sameManagedSpec, type EditRisk,
 } from '../../../../../packages/core/src/managed-edits';
+import { serviceUrlEnvVarName } from '../../../../../packages/core/src/managed-resources';
 import { useProjectAccess } from '@/components/project-access';
 import {
   BucketSettingsFields, EditRiskConfirmations, JobRunSettingsFields, type JobBucketValues, type KeyValueRow,
@@ -141,6 +142,8 @@ interface FormValues extends JobBucketValues {
   storageClass: typeof bucketStorageClasses[number];
   boundWorkloads: string[];
   externalDatabaseIds: string[];
+  /** Services of this Environment that may call this service (`invokers`). */
+  invokers: string[];
 }
 
 function pick<T extends string>(value: unknown, options: readonly T[], fallback: T): T {
@@ -234,6 +237,7 @@ function initialValues(resource?: WorkspaceResource): FormValues {
     storageClass: pick(spec.storageClass, bucketStorageClasses, 'STANDARD'),
     boundWorkloads: [...new Set(specList(spec.boundWorkloads))],
     externalDatabaseIds: [...new Set(specList(spec.externalDatabaseIds))],
+    invokers: [...new Set(specList(spec.invokers))],
     env: Array.isArray(spec.env)
       ? spec.env.flatMap(item => item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string'
         ? [{ key: (item as { name: string }).name, value: String((item as { value?: unknown }).value ?? '') }] : [])
@@ -290,6 +294,8 @@ function buildSpec(kind: ResourceKind, values: FormValues): Record<string, unkno
         ...(values.externalDatabaseIds.length > 0 ? { externalDatabaseIds: values.externalDatabaseIds } : {}),
         // Always sent, so removing the last variable removes it in Google Cloud too.
         env: serviceEnvFromRows(values.env),
+        // Always sent, so clearing the last one removes its permission too. Internal allows none.
+        invokers: values.exposure === 'internal' ? [] : values.invokers,
       };
     case 'job': {
       const schedule = values.schedule.trim();
@@ -498,12 +504,15 @@ interface WorkloadOption {
 }
 
 /** Checkbox chips for the Services and Jobs a data resource is bound to. */
-function BoundWorkloads({ options, selected, onChange, hint, disabled }: {
+function BoundWorkloads({ options, selected, onChange, hint, disabled, label = 'Bound workloads', empty }: {
   options: WorkloadOption[];
   selected: string[];
   onChange: (names: string[]) => void;
-  hint: string;
+  hint: ReactNode;
   disabled: boolean;
+  label?: string;
+  /** Shown instead of the hint when there is nothing to choose. */
+  empty?: string;
 }) {
   const labelId = useId();
   const hintId = useId();
@@ -515,7 +524,7 @@ function BoundWorkloads({ options, selected, onChange, hint, disabled }: {
   return (
     <div role="group" aria-labelledby={labelId} aria-describedby={hintId} className="grid min-w-0 gap-2 sm:col-span-2">
       <span id={labelId} className="text-[13px] font-medium text-foreground">
-        Bound workloads
+        {label}
         <span className="ml-1 font-normal text-muted-foreground">(optional)</span>
       </span>
       {options.length > 0 && (
@@ -567,7 +576,7 @@ function BoundWorkloads({ options, selected, onChange, hint, disabled }: {
       <span id={hintId} className="text-xs leading-relaxed text-muted-foreground">
         {options.length > 0
           ? hint
-          : 'There are no Managed Services or Jobs in this Environment yet. Create one first, then edit this resource to bind it.'}
+          : empty ?? 'There are no Managed Services or Jobs in this Environment yet. Create one first, then edit this resource to bind it.'}
       </span>
     </div>
   );
@@ -1211,6 +1220,23 @@ function ResourceForm({ state, submitting, setSubmitting }: {
   }
   const workloadOptions = [...workloads.values()].sort((a, b) => a.name.localeCompare(b.name));
 
+  // Services that may call this one: the other services Soldeck created here, and any chosen before
+  // (shown as removed when that service is gone).
+  const [initialInvokers] = useState(values.invokers);
+  const callers = new Map<string, WorkloadOption>();
+  for (const item of managed) {
+    if (item.resourceType === 'service' && !item.releasedAt && !item.adoption && item.name !== values.name) {
+      callers.set(item.name, { name: item.name, kind: 'service' });
+    }
+  }
+  for (const caller of initialInvokers) if (!callers.has(caller)) callers.set(caller, { name: caller, kind: null });
+  const callerOptions = [...callers.values()].sort((a, b) => a.name.localeCompare(b.name));
+  // Allowing a service to call this one is an IAM grant on this service, as Public is.
+  const callersReason = publicExposureGate(gate);
+  // Each newly chosen caller gets a new variable, so it changes too (a new revision, which the preview describes).
+  const addedCallers = values.exposure === 'internal' ? []
+    : values.invokers.filter(caller => !initialInvokers.includes(caller) && callers.get(caller)?.kind === 'service');
+
   // External databases on the active Cloud Target plus any retained unresolved selections.
   const [initiallyBoundExternal] = useState(values.externalDatabaseIds);
   const externalDatabasesMap = new Map<string, ExternalDatabaseOption>();
@@ -1275,6 +1301,12 @@ function ResourceForm({ state, submitting, setSubmitting }: {
     );
     if (problem) {
       fail(problem);
+      return;
+    }
+    // A new Secret is injected under a variable named after it, which may not be a reserved name.
+    const secretProblem = kind === 'secret' && !editing ? secretNameProblem(name) : null;
+    if (secretProblem) {
+      fail(secretProblem);
       return;
     }
     if (confirmsPublic && !values.publicConfirmed) {
@@ -1459,6 +1491,38 @@ function ResourceForm({ state, submitting, setSubmitting }: {
                   onChange={ids => set('externalDatabaseIds', ids)}
                   disabled={submitting}
                 />
+                {values.exposure === 'internal' ? (
+                  <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2" data-testid="invokers-internal">
+                    Other services cannot call an Internal service: it accepts requests only from the project&apos;s network.
+                    Choose Authenticated to let services of this environment call it.
+                  </p>
+                ) : (
+                  <>
+                    <BoundWorkloads
+                      label="Services that may call it"
+                      options={callerOptions}
+                      selected={values.invokers}
+                      onChange={names => set('invokers', names)}
+                      hint={callersReason
+                        ? <span data-testid="invokers-denied">{callersReason}</span>
+                        : <>Each one may call this service: its service account gets the Cloud Run invoker role on this service only. It finds the address in <span className="font-mono">{serviceUrlEnvVarName(values.name || 'name')}</span> and sends a Google ID token for that address.</>}
+                      empty="There are no other services in this environment yet."
+                      disabled={submitting || callersReason !== null}
+                    />
+                    {addedCallers.length > 0 && (
+                      <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2" role="status" data-testid="invokers-traffic-warning">
+                        {addedCallers.map(caller => (
+                          <span key={caller} className="block">
+                            Service <span className="font-mono">{caller}</span> gets the variable{' '}
+                            <span className="font-mono">{serviceUrlEnvVarName(values.name || 'name')}</span>, so this change gives it a new
+                            revision too. Once that revision is ready it gets the traffic, like a deploy of the same image; the preview
+                            says when it stays where it is instead.
+                          </span>
+                        ))}
+                      </p>
+                    )}
+                  </>
+                )}
               </>
             )}
 

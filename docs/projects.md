@@ -119,7 +119,25 @@ Both renames touch only Soldeck's database and need no Google Cloud permissions.
 **Disconnect project** and **Delete project** are both in project **Settings → Danger zone**, and they do very different things.
 
 - **Disconnect project**: removes the project from Soldeck's active list and stops syncing, deploying and changing resources there. Nothing changes in Google Cloud: all resources keep running, and your environments and activity history stay in Soldeck's local database. No Google Cloud permission is needed. You can reconnect at any time using **Reconnect** on the Projects page (under **Disconnected projects with environments** or in **Add projects**) or in the banner at the top of a disconnected workspace.
-- **Delete project** (**Delete project from Google Cloud**): asks Google Cloud (`projects.delete`) to delete the GCP project itself, as your signed-in account. Everything in the project stops working at once, including resources Soldeck did not create and Soldeck's records bucket. Billing stops, the project ID can never be used again, and the project counts against your project quota for 30 days.
+- **Delete project** (**Delete project from Google Cloud**): asks Google Cloud (`projects.delete`) to delete the GCP project itself, as your signed-in account. Everything in the project stops working at once, whoever made it: this Soldeck install, another Soldeck install, or people outside Soldeck. That includes every bucket holding Soldeck's records. Billing stops, the project ID can never be used again, and the project counts against your project quota for 30 days.
+
+### What Disconnect project asks
+
+The dialog first shows what Soldeck still manages in the project, in every environment, and how many changes are still running or waiting there. When there is anything, it says that those resources keep running in Google Cloud and Google keeps billing for them, and you type the project ID to disconnect anyway. When there is nothing, one click disconnects.
+
+Soldeck checks this again when the request arrives, so a request from a script is asked too: `DELETE /api/cloud-targets/{id}` answers `409 disconnect_confirmation_required` with the same list until the body names the project, `{"confirmProjectId": "<project ID>"}`. Activity records what was left running and that you confirmed it. Changes that were waiting do not run while the project is disconnected.
+
+### What Delete project lists
+
+When you open the dialog, Soldeck reads the project from Google Cloud again, as your signed-in account. It only reads. It lists:
+
+- resources another Soldeck install made, by kind (that install stops working for them);
+- every bucket holding Soldeck's records, by name, whoever's records they are: this project's records bucket, a bucket labelled as one, and any bucket that contains Soldeck's record files;
+- Soldeck's other own resources, such as the GitHub source bucket;
+- resources this install made, by kind;
+- resources made outside Soldeck, by kind.
+
+Soldeck looks for services, jobs, databases, secrets, buckets and Cloud Scheduler jobs. Anything else in the project (virtual machines, networks, other data) is deleted too, and the dialog says so. When Google shows only part of a kind, the dialog also lists what the latest sync found of that kind and says there may be more; it says the same when Soldeck cannot look into a bucket. When Google cannot be read at all (no network, a refused request, or a sign-in Google no longer accepts), the dialog shows what the latest sync found, labelled with the time of that sync, and says why. It still names another install's resources and the records buckets the sync knew. If your sign-in has expired, it asks you to sign in with Google again. It says it found nothing only when Google answered every listing. A Cloud Scheduler job another install made is listed under that install. You cannot confirm before the list (or the reason it is missing) is shown. Activity records the records buckets, the other installs' resources and the resources made outside Soldeck that went with the project, as Soldeck last knew them.
 
 Soldeck allows **Delete project** only when:
 

@@ -155,7 +155,10 @@ describe('a change that sets back settings changed outside Soldeck', () => {
     expect(result.planOutput).toContain('Service api keeps the variable OUTSIDE_FLAG, set outside Soldeck.');
     // Soldeck's own edit (maximum instances), the tool that made the last change, output-only fields,
     // the kept variable and a value the provider filled in (startup CPU boost) are not outside changes.
-    expect(result.planOutput).not.toMatch(/maximum instances|client|etag|generation|revision|condition|startup CPU|OUTSIDE_FLAG was/);
+    // The last line says what happens to the service's traffic (see service-settings-rollout.test.ts); the rest names no revision.
+    const lines = result.planOutput.split('\n');
+    expect(lines.at(-1)).toMatch(/^Service api gets a new revision with these settings\./);
+    expect(lines.slice(0, -1).join('\n')).not.toMatch(/maximum instances|client|etag|generation|revision|condition|startup CPU|OUTSIDE_FLAG was/);
     expect(result.planOutput).not.toContain('set-by-gcloud');
   });
 

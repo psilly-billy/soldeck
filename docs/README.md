@@ -26,7 +26,7 @@ This is the list of every documentation page. If you are new, read the first thr
 | [Billing and cost](billing-and-cost.md) | The rough estimate, budgets, and actual spend from a billing export |
 | [Deploys from GitHub](github-deploys.md) | Deploying a repository, what a build creates, how Soldeck picks up pushes |
 | [The project map](project-map.md) | The diagram of a project and how to read it |
-| [Blueprints](blueprints.md) | The ten ready-made sets of resources and what each creates |
+| [Blueprints](blueprints.md) | The nine ready-made sets of resources and what each creates |
 | [Existing resources](existing-resources.md) | Resources Soldeck did not create, taking over a service, changes made outside Soldeck |
 
 ## Running Soldeck
@@ -70,6 +70,7 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0007](adr/0007-github-connections-belong-to-a-google-account.md) | A GitHub connection belongs to the Google account that made it |
 | [ADR 0008](adr/0008-access-key-for-the-local-port.md) | Every request to the local port carries an access key |
 | [ADR 0009](adr/0009-nothing-changes-before-approval.md) | Nothing changes in Google Cloud before you approve the change |
+| [ADR 0010](adr/0010-show-what-goes-and-what-stays.md) | Before a project is deleted or disconnected, Soldeck shows what goes and what stays |
 
 ## Project pages
 

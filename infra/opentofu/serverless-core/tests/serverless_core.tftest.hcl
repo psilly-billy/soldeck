@@ -11,6 +11,12 @@ mock_provider "google" {
       id = "projects/example-project/global/networks/mock-private-vpc"
     }
   }
+
+  mock_data "google_project" {
+    defaults = {
+      number = "123456789012"
+    }
+  }
 }
 
 variables {
@@ -214,6 +220,42 @@ run "public_service_grants_all_users_invoker" {
       google_cloud_run_v2_service.services["api"].ingress == "INGRESS_TRAFFIC_ALL"
     )
     error_message = "Only the Public service gets the allUsers invoker grant; an Authenticated service keeps all ingress without it."
+  }
+}
+
+run "deployed_revision_name_kept_only_when_set" {
+  command = plan
+
+  variables {
+    services = {
+      deployed = {
+        name          = "deployed"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "private"
+        revision      = "deployed-6603e169d9648"
+      }
+      fresh = {
+        name          = "fresh"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "private"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.services["deployed"].template[0].revision == "deployed-6603e169d9648" &&
+      google_cloud_run_v2_service.services["fresh"].template[0].revision == null
+    )
+    error_message = "A service keeps the revision name the runner passes; without one, Cloud Run names the new revision."
   }
 }
 
@@ -1521,6 +1563,133 @@ run "reject_service_env_named_like_bound_secret" {
     }
     secrets = {
       db_pass = { name = "db-password", bound_workloads = ["api"], has_value = true, version = "3" }
+    }
+  }
+
+  expect_failures = [google_cloud_run_v2_service.services]
+}
+
+run "service_invoker_grants_and_address" {
+  command = plan
+
+  variables {
+    services = {
+      api = {
+        name = "shop-api", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public"
+      }
+      worker = {
+        name = "shop-worker", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public"
+        invokers = ["shop-api", "deleted-service"]
+      }
+      other = {
+        name = "other", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "private"
+      }
+    }
+    jobs = {
+      shop_api_job = { name = "shop-job", cpu = "1", memory = "512Mi", command = [], args = [] }
+    }
+  }
+
+  assert {
+    condition = (
+      toset(keys(google_cloud_run_v2_service_iam_member.service_invoker)) == toset(["worker/service/api"]) &&
+      google_cloud_run_v2_service_iam_member.service_invoker["worker/service/api"].name == "shop-worker" &&
+      google_cloud_run_v2_service_iam_member.service_invoker["worker/service/api"].role == "roles/run.invoker" &&
+      google_cloud_run_v2_service_iam_member.service_invoker["worker/service/api"].location == var.region &&
+      length(google_cloud_run_v2_service_iam_member.public_invoker) == 0 &&
+      google_cloud_run_v2_service.services["worker"].ingress == "INGRESS_TRAFFIC_ALL"
+    )
+    error_message = "Only the named caller gets the invoker role, on the one service it may call; no public access is added."
+  }
+
+  assert {
+    condition = (
+      [for e in google_cloud_run_v2_service.services["api"].template[0].containers[0].env : { name = e.name, value = e.value }] == [
+        { name = "SOLDECK_SERVICE_URL_SHOP_WORKER", value = "https://shop-worker-123456789012.us-central1.run.app" },
+      ] &&
+      length(google_cloud_run_v2_service.services["worker"].template[0].containers[0].env) == 0 &&
+      length(google_cloud_run_v2_service.services["other"].template[0].containers[0].env) == 0
+    )
+    error_message = "The caller, and only the caller, gets the called service's address."
+  }
+}
+
+run "services_may_call_each_other" {
+  command = plan
+
+  variables {
+    services = {
+      a = {
+        name = "a", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public", invokers = ["b"]
+      }
+      b = {
+        name = "b", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public", invokers = ["a"]
+      }
+    }
+  }
+
+  assert {
+    condition     = toset(keys(google_cloud_run_v2_service_iam_member.service_invoker)) == toset(["a/service/b", "b/service/a"])
+    error_message = "Two services that call each other each get one grant, without a cycle between them."
+  }
+}
+
+run "no_project_read_without_invokers" {
+  command = plan
+
+  variables {
+    services = {
+      api = { name = "api", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public" }
+    }
+  }
+
+  assert {
+    condition     = length(data.google_project.current) == 0 && length(google_cloud_run_v2_service_iam_member.service_invoker) == 0
+    error_message = "Without callers the module reads nothing more and grants nothing."
+  }
+}
+
+run "reject_invokers_on_internal_service" {
+  command = plan
+
+  variables {
+    services = {
+      api = { name = "api", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public" }
+      worker = {
+        name = "worker", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "private", invokers = ["api"]
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "reject_service_invoking_itself" {
+  command = plan
+
+  variables {
+    services = {
+      api = {
+        name = "api", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public", invokers = ["api"]
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "reject_kept_variable_named_like_service_address" {
+  command = plan
+
+  variables {
+    services = {
+      api = {
+        name = "api", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public"
+        kept_env = [{ name = "SOLDECK_SERVICE_URL_WORKER", value = "https://elsewhere.example" }]
+      }
+      worker = {
+        name = "worker", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public", invokers = ["api"]
+      }
     }
   }
 

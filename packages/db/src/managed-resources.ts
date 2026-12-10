@@ -1,5 +1,5 @@
 import { hasPhysicalCollision, isWebhookServiceName, physicalJobLockKey, webhookServiceNameWarning } from './physical-ownership';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   BlueprintError, blueprintHasPublicService, expandBlueprint, getBlueprintDefinition, parseBlueprintLaunchRequest, parseBlueprintPreviewRequest,
   type BlueprintLaunchResponse, type BlueprintPreviewResponse,
@@ -38,7 +38,8 @@ import {
   ConfirmationRequiredError, EnvironmentLockedError, InvalidConfirmationError, InvalidManagedResource, StalePreviewError,
   PreviewOutdatedError, PREVIEWED_AGAIN_NOTE, type ChangeApproval,
   StructuralApplyOutcomeUnknownError, StructuralApplyReconciliationError, StructuralRecoveryConflictError,
-  ManagedResourceNotFound, parseServiceSpec, authorizePublicAccess, exposureServiceFields, serviceExposure, withoutPlainEnv, withEnvNamesOnly, OUTSIDE_CHANGES_REVIEW_NOTE,
+  ServiceRolloutIncompleteError, type ServiceRolloutResult,
+  ManagedResourceNotFound, parseServiceSpec, serviceInvokers, authorizePublicAccess, exposureServiceFields, serviceExposure, withoutPlainEnv, withEnvNamesOnly, OUTSIDE_CHANGES_REVIEW_NOTE,
   DEFAULT_SERVICE_EXPOSURE, type ServiceExposure,
   type ManagedResource, type OpenTofuEnvironment, type OpenTofuExecutionPort, type OpenTofuPlan,
   type ManagedResourceType, type PlannedResource, type StructuralChange, type StructuralRecoveryAccepted,
@@ -220,7 +221,8 @@ async function assertUnlocked(
 type AuditAction = 'structural_plan_requested' | 'structural_change_confirmed' | 'structural_change_applied' |
   'structural_setup_required' | 'structural_setup_approved' | 'structural_outside_changes_held' |
   'structural_change_discarded' | 'structural_preview_outdated' |
-  'structural_change_failed' | 'structural_change_recovery_requested' | 'structural_change_reconciled' | 'blueprint_launch';
+  'structural_change_failed' | 'structural_change_recovery_requested' | 'structural_change_reconciled' | 'blueprint_launch' |
+  'structural_service_traffic';
 
 async function appendAudit(client: PoolClient, environment: TargetEnvironment, change: StructuralChange,
   actor: string, action: AuditAction, outcome: string, details: object) {
@@ -720,9 +722,10 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
 
   return {
     async previewBlueprint(environmentId: string, input: unknown): Promise<BlueprintPreviewResponse> {
-      const { blueprintId, params } = parseBlueprintPreviewRequest(input);
+      const { blueprintId, params, requestId = randomUUID() } = parseBlueprintPreviewRequest(input);
       const blueprint = getBlueprintDefinition(blueprintId)!;
-      const resources = expandBlueprint(blueprintId, params);
+      // Named for the launch that will carry this requestId, so the preview shows the exact names.
+      const resources = expandBlueprint(blueprintId, params, requestId);
       const environment = await findEnvironment(pool, scope, environmentId);
       const blockers: BlueprintPreviewResponse['blockers'] = [];
       try {
@@ -745,7 +748,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       for (const { message, code } of (await checkBlueprintResources(pool, environment, resources)).blockers) {
         blockers.push({ error: message, code });
       }
-      return { blueprint, resources, canLaunch: blockers.length === 0, blockers };
+      return { blueprint, requestId, resources, canLaunch: blockers.length === 0, blockers };
     },
 
     async launchBlueprint(environmentId: string, input: unknown): Promise<BlueprintLaunchResponse> {
@@ -753,7 +756,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       const { body, confirmed } = splitConfirmOverrides(input);
       const { blueprintId, params, requestId, confirmPublicAccess } = parseBlueprintLaunchRequest(body);
       const blueprint = getBlueprintDefinition(blueprintId)!;
-      const expanded = expandBlueprint(blueprintId, params);
+      const expanded = expandBlueprint(blueprintId, params, requestId);
       // A new Public service needs the explicit confirmation, as for a Deploy.
       authorizePublicAccess({ wasPublic: false, isPublic: blueprintHasPublicService(expanded), confirmPublicAccess });
       const paramsHash = createHash('sha256').update(JSON.stringify({ blueprintId, version: blueprint.version, params })).digest('hex');
@@ -946,6 +949,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         // Keeping an already-Public service Public (any later edit) needs no new confirmation.
         authorizePublicAccess({ wasPublic: serviceExposure(existing?.spec) === 'public', isPublic, confirmPublicAccess });
         await assertNoBoundSecretEnvClash(pool, organizationId, environment.id, spec);
+        await assertInvokersAreServices(pool, organizationId, environment.id, spec.invokers ?? [], serviceInvokers(existing?.spec));
         return spec;
       }, undefined, { confirmOverrides });
     },
@@ -963,6 +967,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         if (resource.status !== 'failed') throw new EnvironmentLockedError('This Managed Service is still being provisioned.');
         await client.query(`DELETE FROM managed_resources
           WHERE organization_id = $1 AND environment_id = $2 AND id = $3`, [organizationId, environmentId, serviceId]);
+        await forgetCallers(client, organizationId, environmentId, [resource.name]);
         await client.query(`INSERT INTO audit_log (organization_id, application_id, environment_id, cloud_target_id,
           actor, action, outcome, details)
           VALUES ($1, $2, $3, $4, $5, 'managed_service_deleted', 'succeeded', $6)`,
@@ -1182,6 +1187,8 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         if (removed.length) {
           await client.query(`DELETE FROM managed_resources WHERE organization_id = $1 AND environment_id = $2
             AND id = ANY($3::uuid[])`, [...keys, removed.map(resource => resource.id)]);
+          await forgetCallers(client, organizationId, waiting.environmentId,
+            removed.filter(resource => resource.resourceType === 'service').map(resource => resource.name));
         }
         return { ...discarded, ...(removed.length ? { removedFromSoldeck } : {}) };
       }, requestQueue(pending.environmentId));
@@ -1214,6 +1221,47 @@ async function assertNoBoundSecretEnvClash(db: Pool | PoolClient, organizationId
   const injected = new Map(rows.map(row => [secretEnvVarName(row.name), row.name]));
   const clash = spec.env.find(variable => injected.has(variable.name));
   if (clash) throw new InvalidManagedResource(secretEnvClash.variable(clash.name, injected.get(clash.name)!));
+}
+
+/**
+ * Removes services that are gone from every other service's "Services that may call it", in the
+ * saved and the applied settings. Their permission already went with them (a plan names only the
+ * services that exist), so the applied settings stay true; a new service that later takes the
+ * name is not given a permission nobody asked for it.
+ */
+async function forgetCallers(db: Pool | PoolClient, organizationId: string, environmentId: string, names: readonly string[]) {
+  if (!names.length) return;
+  for (const column of ['spec', 'applied_spec'] as const) {
+    await db.query(`UPDATE managed_resources SET ${column} = CASE
+        WHEN NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(${column}->'invokers') AS caller(caller_name)
+          WHERE caller.caller_name <> ALL($3::text[])) THEN ${column} - 'invokers'
+        ELSE jsonb_set(${column}, '{invokers}', (SELECT jsonb_agg(caller.caller_name ORDER BY caller.caller_name)
+          FROM jsonb_array_elements_text(${column}->'invokers') AS caller(caller_name)
+          WHERE caller.caller_name <> ALL($3::text[]))) END
+      WHERE organization_id = $1 AND environment_id = $2 AND resource_type = 'service'
+        AND jsonb_typeof(${column}->'invokers') = 'array' AND ${column}->'invokers' ?| $3::text[]`,
+    [organizationId, environmentId, names]);
+  }
+}
+
+/**
+ * Each service newly allowed to call a service must be a service Soldeck created in the same
+ * Environment: the grant goes to its own service account, which only such a service has. Only new
+ * names are checked, so a service whose caller was deleted since can still be edited.
+ */
+async function assertInvokersAreServices(db: Pool | PoolClient, organizationId: string, environmentId: string,
+  invokers: readonly string[], previous: readonly string[]) {
+  const added = invokers.filter(name => !previous.includes(name));
+  if (!added.length) return;
+  const { rows } = await db.query<{ name: string }>(`SELECT name FROM managed_resources
+    WHERE organization_id = $1 AND environment_id = $2 AND resource_type = 'service' AND name = ANY($3::text[])
+      AND adoption IS NULL AND released_at IS NULL AND status <> 'destroyed'`, [organizationId, environmentId, added]);
+  const found = new Set(rows.map(row => row.name));
+  const missing = added.find(name => !found.has(name));
+  if (missing) {
+    throw new InvalidManagedResource(`${missing} is not a service Soldeck created in this environment. `
+      + 'Choose services of this environment that may call this one.');
+  }
 }
 
 async function loadDesiredResources(client: PoolClient, execution: OpenTofuEnvironment, plan = false) {
@@ -1259,10 +1307,15 @@ async function finish(client: PoolClient, environment: TargetEnvironment, change
       WHERE organization_id = $1 AND environment_id = $2 AND (id = $3 OR ${isBlueprintMember('$6')})`,
     [...resourceKeys, result.structuralApplyCompleted === true, change.action === 'destroy', change.id]);
   } else {
-    await client.query(`UPDATE managed_resources SET status = 'healthy',
+    const { rows: [done] } = await client.query<{ name: string; resourceType: ManagedResourceType }>(`UPDATE managed_resources SET status = 'healthy',
       applied_spec = CASE WHEN $5::boolean THEN NULL ELSE spec END, console_url = $4,
-      updated_at = clock_timestamp() WHERE organization_id = $1 AND environment_id = $2 AND id = $3`,
+      updated_at = clock_timestamp() WHERE organization_id = $1 AND environment_id = $2 AND id = $3
+      RETURNING name, resource_type AS "resourceType"`,
     [...resourceKeys, result.consoleUrl, change.action === 'destroy']);
+    // A deleted service is no longer anybody's caller: a service that later takes its name gets nothing.
+    if (change.action === 'destroy' && done?.resourceType === 'service') {
+      await forgetCallers(client, change.organizationId, change.environmentId, [done.name]);
+    }
     const { rows: members } = await client.query<{ id: string; name: string; resourceType: ManagedResourceType }>(`
       SELECT id, name, resource_type AS "resourceType" FROM managed_resources
       WHERE organization_id = $1 AND environment_id = $2 AND id <> $3 AND ${isBlueprintMember('$4')}`,
@@ -1338,6 +1391,14 @@ async function reconcileStructuralApply(
     result = await tofu.reconcileEnvironment(execution, change.planRef, command);
   } catch (error) {
     const errorMessage = executionError(error);
+    if (error instanceof ServiceRolloutIncompleteError) {
+      // Applied, but a new revision did not become ready or its traffic did not move: final, with where traffic is.
+      await client.query(`UPDATE structural_changes SET recovery_reason = NULL, recovery_plan_ref = NULL
+        WHERE organization_id = $1 AND id = $2`, keys);
+      await finish(client, environment, change, { errorMessage, structuralApplyCompleted: true }, 'apply');
+      await recordServiceTraffic(client, environment, change, error.results);
+      return;
+    }
     await client.query(`UPDATE structural_changes SET error_message = $3 WHERE organization_id = $1 AND id = $2`,
       [...keys, errorMessage]);
     await appendAudit(client, environment, change, command.actor, 'structural_change_reconciled', 'recovery_required',
@@ -1348,6 +1409,7 @@ async function reconcileStructuralApply(
   if (result.outcome === 'resumed') {
     const consoleUrl = await applyConsoleUrl(client, execution, change, result.nativeName);
     await finish(client, environment, change, { consoleUrl }, 'apply');
+    await recordServiceTraffic(client, environment, change, result.serviceRollouts ?? []);
     if (change.hasGitHubDeploy) await queueProvisionedGitHubDeployment(client, boss, change.organizationId, environment, change.id, change.resourceId);
     // Invalidate a polling lease that may have read the old, interrupted rollout status.
     await client.query(`UPDATE database_admin_mutations
@@ -1403,6 +1465,8 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
       execution.installId = install.installId;
       execution.ownPreviousInstallIds = install.ownPreviousInstallIds;
       execution.databaseDeletions = await confirmedDatabaseDeletions(client, organizationId, environment.id);
+      // A service whose automatic promotion is paused keeps its traffic when its settings change.
+      execution.pausedServices = await pausedServices(client, organizationId, environment.projectId, environment.region);
       // Worker-side gate: an environment from a copy of another install's database is never
       // planned, applied or reconciled here, unless the user accepted the warning for this change.
       const confirmedOverrides = await changeConfirmedOverrides(client, organizationId, changeId);
@@ -1488,13 +1552,14 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
       }
 
       let nativeName: string;
+      let serviceRollouts: ServiceRolloutResult[] | undefined;
       try {
         if (!change.planRef || change.confirmationToken) {
           throw new ConfirmationRequiredError('Apply requires a saved plan and completed confirmation.');
         }
         await loadDesiredResources(client, execution);
         if (change.hasGitHubDeploy) await prepareFirstDeployment?.(execution);
-        ({ nativeName } = await tofu.applyEnvironment(execution, change.planRef));
+        ({ nativeName, serviceRollouts } = await tofu.applyEnvironment(execution, change.planRef));
       } catch (error) {
         if (error instanceof StructuralApplyOutcomeUnknownError) {
           await markRecoveryRequired(client, environment, change, error);
@@ -1508,12 +1573,14 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
         await recordMarkerConflict(client, execution, error);
         await finish(client, environment, change, {
           errorMessage: executionError(error),
-          structuralApplyCompleted: error instanceof StructuralApplyReconciliationError,
+          structuralApplyCompleted: error instanceof StructuralApplyReconciliationError || error instanceof ServiceRolloutIncompleteError,
         }, phase);
+        if (error instanceof ServiceRolloutIncompleteError) await recordServiceTraffic(client, environment, change, error.results);
         return;
       }
       const consoleUrl = await applyConsoleUrl(client, execution, change, nativeName);
       await finish(client, environment, change, { consoleUrl }, phase);
+      await recordServiceTraffic(client, environment, change, serviceRollouts ?? []);
       if (change.hasGitHubDeploy) await queueProvisionedGitHubDeployment(client, boss, change.organizationId, environment, change.id, change.resourceId);
     });
   }
@@ -1533,6 +1600,27 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
 }
 
 export { PREVIEWED_AGAIN_NOTE } from '../../core/src/managed-resources';
+
+/** The services of a project and region whose automatic promotion is paused. */
+async function pausedServices(client: PoolClient, organizationId: string, projectId: string, region: string) {
+  const { rows } = await client.query<{ name: string }>(`SELECT native_name AS name FROM service_traffic_controls
+    WHERE organization_id = $1 AND project_id = $2 AND region = $3 AND auto_promote_paused ORDER BY native_name`,
+  [organizationId, projectId, region]);
+  return rows.map(row => row.name);
+}
+
+/** One Activity entry per service whose settings change gave it a new revision: where its traffic went. */
+async function recordServiceTraffic(client: PoolClient, environment: TargetEnvironment, change: ChangeRow,
+  results: readonly ServiceRolloutResult[]) {
+  for (const result of results) {
+    if (result.outcome === 'unchanged') continue;
+    await appendAudit(client, environment, change, 'structural worker', 'structural_service_traffic', result.outcome, {
+      serviceName: result.service, ...(result.revision ? { revision: result.revision } : {}),
+      ...(result.percent !== undefined ? { percent: result.percent } : {}), ...(result.from ? { from: result.from } : {}),
+      summary: result.sentence,
+    });
+  }
+}
 
 /**
  * The saved preview no longer describes Google Cloud (something changed after it was made, or it is

@@ -125,6 +125,8 @@ Soldeck uses OpenTofu for the structure of managed resources and calls Google AP
 
 Deployments change a service outside OpenTofu. To avoid undoing a deploy, the OpenTofu module ignores the image a service or job runs and a service's traffic split. Soldeck never gives secret values to OpenTofu.
 
+A change to a service's settings gives it a new revision that runs the image of the last deploy. Soldeck rolls it out like a deploy of that image: once Cloud Run reports the new revision ready, it gets the traffic of the revisions that run the same image. Traffic stays where it is when automatic promotion is paused, when the image would differ (a staged or rolled-back image) or is a tag rather than a digest, when the traffic changed after the preview, or when the new revision does not become ready. The preview says which, and Activity records where the traffic went. See [Settings changes and traffic](services.md#settings-changes-and-traffic).
+
 ## Where state and records are kept
 
 | Place | What is there |

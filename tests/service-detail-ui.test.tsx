@@ -273,6 +273,9 @@ describe('ServiceDetail UI (PR 1)', () => {
     await waitFor(() => {
       expect(screen.getByText('All ingress (internet + internal)')).toBeTruthy();
     });
+    // Which revision serves, and that the newest one (the latest settings) is among them.
+    expect(screen.getByTestId('serving-settings').textContent).toBe(
+      'Serving: checkout-api-00002-new (80%), checkout-api-00001-old (20%). Revision checkout-api-00002-new has the latest settings; the others may have earlier ones.');
     const trail = screen.getByRole('navigation', { name: 'Breadcrumb' });
     expect(within(trail).getByRole('link', { name: 'Projects' }).getAttribute('href')).toBe('/');
     expect(within(trail).getByRole('link', { name: 'demo-proj' }).getAttribute('href')).toBe('/projects/tgt-1');

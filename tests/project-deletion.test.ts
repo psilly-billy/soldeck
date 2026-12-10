@@ -14,6 +14,7 @@ import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
 import { GcpProjectLifecycleAdapter } from '../apps/worker/src/gcp-project-lifecycle';
 import { reconnectCloudTarget } from '../apps/web/src/cloud-target-api';
 import { projectDeletionRoutes } from '../apps/web/src/project-deletion-api';
+import type { ProjectContentsReader } from '../packages/db/src/project-deletion';
 import { createHarness } from './harness';
 
 const ACCOUNT = 'you@example.com';
@@ -86,7 +87,7 @@ function simulatedGoogle(script: GoogleScript = {}) {
   return { lifecycle, calls, states };
 }
 
-function setup(script: GoogleScript = {}, options: { now?: () => Date } = {}) {
+function setup(script: GoogleScript = {}, options: { now?: () => Date; readContents?: ProjectContentsReader | null } = {}) {
   const google = simulatedGoogle(script);
   const deletions = (actor: ActorContext | string = DEFAULT_ORGANIZATION_ID) =>
     projectDeletions(harness.pool, harness.boss, actor, { lifecycle: google.lifecycle, now: options.now });
@@ -96,11 +97,13 @@ function setup(script: GoogleScript = {}, options: { now?: () => Date } = {}) {
       return deletions(actor);
     },
     lifecycle: google.lifecycle,
+    readContents: options.readContents ?? null,
   }));
   // The route files pass the `{id}` of the path; here it is read from the request's URL.
   const idOf = (request: Request) => /\/cloud-targets\/([^/]+)\//.exec(new URL(request.url).pathname)?.[1] ?? '';
   const routes = {
     PREVIEW: (request: Request) => raw.PREVIEW(request, idOf(request)),
+    CONTENTS: (request: Request) => raw.CONTENTS(request, idOf(request)),
     DELETE_PROJECT: (request: Request) => raw.DELETE_PROJECT(request, idOf(request)),
     RESTORE: (request: Request) => raw.RESTORE(request, idOf(request)),
     DISMISS: (request: Request) => raw.DISMISS(request, idOf(request)),
@@ -153,41 +156,20 @@ async function listed(routes: ReturnType<typeof setup>['routes']) {
 }
 
 describe('what the dialog shows', () => {
-  test('an empty project can be deleted; what Soldeck did not create is counted by kind from the latest sync', async () => {
+  test('an empty project can be deleted; the row asks Google nothing (what goes with the project is read when the dialog opens)', async () => {
     const { routes, calls } = setup();
     const { target, projectId } = await newProject();
     await newEnvironment(target.id);
-    await harness.pool.query(`UPDATE cloud_targets SET state_bucket = $2, state_bucket_source = 'project' WHERE id = $1`,
-      [target.id, `${projectId}-soldeck-state`]);
-    await harness.pool.query(`INSERT INTO external_resources (organization_id, cloud_target_id, resource_type, native_name, region)
-      VALUES ($1, $2, 'bucket', 'uploads', 'eu'), ($1, $2, 'bucket', 'logs', 'eu'), ($1, $2, 'bucket', $3, 'eu'),
-        ($1, $2, 'service', 'legacy-api', 'europe-west1'), ($1, $2, 'schedule', 'nightly', 'europe-west1')`,
-    [DEFAULT_ORGANIZATION_ID, target.id, `${projectId}-soldeck-state`]);
-    await harness.pool.query(`INSERT INTO discovery_runs (organization_id, cloud_target_id, discovery_id, inventory, architecture)
-      VALUES ($1, $2, gen_random_uuid(), $3, '{"status":"skipped"}')`,
-    [DEFAULT_ORGANIZATION_ID, target.id, { status: 'succeeded', completedAt: '2026-12-01T10:00:00.000Z' }]);
-
     const response = await routes.PREVIEW(previewRequest(target.id));
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toContain('no-store');
     const preview = await response.json() as ProjectDeletionPreview;
-    expect(preview).toEqual({
-      cloudTargetId: target.id, projectId, displayName: target.displayName, blockers: [],
-      // Soldeck's own records bucket is named separately, not counted with the rest.
-      unmanaged: [
-        { resourceType: 'bucket', count: 2 }, { resourceType: 'schedule', count: 1 }, { resourceType: 'service', count: 1 },
-      ],
-      lastSyncedAt: '2026-12-01T10:00:00.000Z', recordsBucket: `${projectId}-soldeck-state`, restoreDays: 30,
-    });
-    // Reading the preview asks Google nothing.
+    expect(preview).toEqual({ cloudTargetId: target.id, projectId, displayName: target.displayName, blockers: [], restoreDays: 30 });
     expect(calls).toEqual([]);
   });
 
-  test('a project that was never synced says so (no date), and an unknown project is not found', async () => {
+  test('an unknown project is not found', async () => {
     const { routes } = setup();
-    const { target } = await newProject();
-    const preview = await (await routes.PREVIEW(previewRequest(target.id))).json() as ProjectDeletionPreview;
-    expect(preview).toMatchObject({ blockers: [], unmanaged: [], lastSyncedAt: null, recordsBucket: null });
     expect((await routes.PREVIEW(previewRequest('00000000-0000-4000-8000-00000000dead'))).status).toBe(404);
     expect((await routes.PREVIEW(previewRequest('not-an-id'))).status).toBe(404);
   });
@@ -322,8 +304,9 @@ describe('deleting', () => {
     const environment = await newEnvironment(target.id);
     await harness.pool.query(`UPDATE cloud_targets SET status = 'healthy', state_bucket = $2, state_bucket_source = 'project',
       state_bucket_ensured_at = now() WHERE id = $1`, [target.id, `${projectId}-soldeck-state`]);
-    await harness.pool.query(`INSERT INTO external_resources (organization_id, cloud_target_id, resource_type, native_name, region)
-      VALUES ($1, $2, 'bucket', 'uploads', 'eu')`, [DEFAULT_ORGANIZATION_ID, target.id]);
+    await harness.pool.query(`INSERT INTO external_resources (organization_id, cloud_target_id, resource_type, native_name, region, metadata)
+      VALUES ($1, $2, 'bucket', 'uploads', 'eu', '{}'), ($1, $2, 'database', 'orders', 'europe-west1', $3)`,
+    [DEFAULT_ORGANIZATION_ID, target.id, { labels: { 'managed-by': 'soldeck', 'soldeck-install': '11111111-1111-4111-8111-111111111111' } }]);
 
     const response = await routes.DELETE_PROJECT(deleteRequest(target.id, { confirmProjectId: projectId }));
     expect(response.status).toBe(200);
@@ -356,7 +339,7 @@ describe('deleting', () => {
     const entry = entries.find(item => item.action === 'project_deleted')!;
     expect(entry).toMatchObject({ actor: ACCOUNT, outcome: 'succeeded', cloudTargetId: target.id });
     expect(entry.details).toMatchObject({
-      projectId, recordsBucket: `${projectId}-soldeck-state`, notCreatedBySoldeck: { bucket: 1 },
+      projectId, recordsBuckets: [`${projectId}-soldeck-state`], madeByOtherInstalls: { database: 1 }, notCreatedBySoldeck: { bucket: 1 },
       restorableUntil: new Date(deletedAt.getTime() + 30 * DAY_MS).toISOString(),
       startedBy: { kind: 'operator', name: ACCOUNT },
     });

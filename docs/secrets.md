@@ -53,6 +53,8 @@ Soldeck derives the environment variable name from the secret name by replacing 
 | Starts with `CLOUD_RUN_` | `cloud-run-token` | `SOLDECK_SECRET_CLOUD_RUN_TOKEN` |
 | Starts with `SOLDECK_SECRET_` | `soldeck-secret-key` | `SOLDECK_SECRET_SOLDECK_SECRET_KEY` |
 
+A new secret cannot have a name whose variable is one Cloud Run or Soldeck sets, the same rule as for plain variables: `PORT`, or a name starting with `K_`, `CLOUD_RUN_`, `SOLDECK_` or `X_GOOGLE_` after the change to upper case. For example `k-config` (`K_CONFIG`) and `x-google-key` (`X_GOOGLE_KEY`) are refused when you create the secret; Cloud Run refuses variables starting with `X_GOOGLE_`, from a secret or not. A blueprint refuses a prefix that would give its secret such a name. A secret created before this rule keeps its name and its variable; the escaped rows of the table above apply only to such secrets.
+
 A plain environment variable of a managed service or job cannot use the same name as a bound secret's injected variable. Soldeck refuses it whichever you save second: a variable named like a secret already bound to the workload, or binding a secret to a service or job that already has a plain variable of that name. Rename the variable or unbind the secret (see [Services](services.md) and [Jobs and schedules](jobs-and-schedules.md)). A secret that was already bound keeps its binding when you save it again, for example to set a new value.
 
 ## What the Secret page shows

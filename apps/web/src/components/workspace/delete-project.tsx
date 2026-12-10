@@ -7,13 +7,18 @@
  * The button is disabled only when Google would refuse (`resourcemanager.projects.delete`) or
  * while Soldeck still manages something in the project. That second rule protects Soldeck's
  * records, so it cannot be confirmed away: the row says what to remove first, with links.
+ *
+ * Opening the dialog reads the project again from Google Cloud, as the signed-in account
+ * (`/deletion/contents`, read-only), and lists everything that goes with it, whoever made it:
+ * another Soldeck install, every bucket holding Soldeck's records, people outside Soldeck. The
+ * project cannot be deleted from the dialog before that list, or the reason it is missing, is shown.
  */
 import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { LoaderCircle, Lock, Trash2, TriangleAlert } from 'lucide-react';
 import { cn } from 'cn';
-import type { ProjectDeletionBlocker, ProjectDeletionPreview } from '@soldeck/core';
+import type { ProjectContents, ProjectDeletionBlocker, ProjectDeletionPreview } from '@soldeck/core';
 import { PROJECT_DELETE_PERMISSION, PROJECT_NOT_EMPTY_CODE, PROJECT_RESTORE_DAYS } from '@soldeck/core';
 import { useProjectAccess } from '@/components/project-access';
 import { RelativeTime } from '@/components/relative-time';
@@ -26,22 +31,13 @@ import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
 import { ApiError, errorMessage, fetchJson, sendJson } from '@/lib/api';
 import { isWaitingStopped } from '@/lib/change-queue';
+import { resourceCountLabel } from '../../../../../packages/core/src/project-disconnect';
 import { InlineAlert } from './primitives';
 import { useWorkspace } from './workspace-context';
 
-/** "2 Buckets", "1 Cloud Scheduler job": the kinds Soldeck lists, in plain words. */
-const KIND_WORDS: Record<string, [string, string]> = {
-  service: ['Cloud Run service', 'Cloud Run services'],
-  job: ['Cloud Run job', 'Cloud Run jobs'],
-  database: ['Cloud SQL database', 'Cloud SQL databases'],
-  secret: ['secret', 'secrets'],
-  bucket: ['bucket', 'buckets'],
-  schedule: ['Cloud Scheduler job', 'Cloud Scheduler jobs'],
-};
-
+/** "2 buckets", "1 Cloud Scheduler job": the kinds Soldeck lists, in plain words. */
 export function unmanagedCountLabel(resourceType: string, count: number): string {
-  const [one, many] = KIND_WORDS[resourceType] ?? [resourceType, `${resourceType}s`];
-  return `${count} ${count === 1 ? one : many}`;
+  return resourceCountLabel(resourceType, count);
 }
 
 function Blockers({ blockers }: { blockers: ProjectDeletionBlocker[] }) {
@@ -65,15 +61,24 @@ function Blockers({ blockers }: { blockers: ProjectDeletionBlocker[] }) {
 }
 
 /** The plain list of what Google does when a project is deleted. Also used by the tests. */
-export function ProjectDeletionConsequences({ recordsBucket }: { recordsBucket: string | null }) {
+export function ProjectDeletionConsequences({ recordsBuckets, mayBeMore = false }: {
+  recordsBuckets: readonly string[] | null;
+  /** Not every bucket was looked at: there may be records buckets the list does not name. */
+  mayBeMore?: boolean;
+}) {
   return (
     <ul className="grid list-disc gap-1.5 pl-5 text-[13px] leading-relaxed text-muted-foreground">
       <li>
         <span className="font-medium text-foreground">The project and everything in it stops working at once.</span>{' '}
-        That includes everything Soldeck did not create
-        {recordsBucket
-          ? <> and Soldeck&apos;s records bucket (<span className="break-all font-mono text-foreground">{recordsBucket}</span>).</>
-          : <> and Soldeck&apos;s records bucket, if the project has one.</>}
+        That is everything in it, whoever made it: this Soldeck install, another Soldeck install, or people outside
+        Soldeck
+        {recordsBuckets && recordsBuckets.length > 0
+          ? <>, and every bucket holding Soldeck&apos;s records ({recordsBuckets.map((name, index) => (
+            <span key={name}>{index > 0 && ', '}<span className="break-all font-mono text-foreground">{name}</span></span>
+          ))}{mayBeMore ? ', and any other' : ''}).</>
+          : recordsBuckets && !mayBeMore
+            ? <>.</>
+            : <>, and Soldeck&apos;s records buckets, if the project has any.</>}
       </li>
       <li>
         Google keeps the project for {PROJECT_RESTORE_DAYS} days. Until then you can restore it, from Soldeck or from
@@ -89,30 +94,93 @@ export function ProjectDeletionConsequences({ recordsBucket }: { recordsBucket: 
   );
 }
 
-function AlsoInProject({ preview }: { preview: ProjectDeletionPreview }) {
+const KIND_PLURALS: Record<string, string> = {
+  service: 'Cloud Run services', job: 'Cloud Run jobs', database: 'Cloud SQL databases', secret: 'secrets',
+  bucket: 'buckets', schedule: 'Cloud Scheduler jobs',
+};
+
+function Counts({ label, counts }: { label: string; counts: ProjectContents['notSoldeck'] }) {
   return (
-    <div className="grid gap-1.5 rounded-xl border border-border bg-muted/40 p-3 text-[13px] leading-relaxed">
-      <p className="font-medium text-foreground">What Soldeck can see in this project that it did not create</p>
-      {preview.lastSyncedAt === null ? (
-        <p className="text-muted-foreground">
-          Soldeck has not finished a sync of this project, so it cannot say what else is in it. Whatever is there is
-          deleted too.
+    <ul className="grid list-disc gap-0.5 pl-5 text-foreground" aria-label={label}>
+      {counts.map(entry => <li key={entry.resourceType}>{unmanagedCountLabel(entry.resourceType, entry.count)}</li>)}
+    </ul>
+  );
+}
+
+/**
+ * Everything in the project, as the dialog lists it before the user confirms: read just now from
+ * Google Cloud, or from the latest sync when Google could not be read (and it says so).
+ */
+export function ProjectContentsList({ contents }: { contents: ProjectContents }) {
+  const nothing = !contents.thisInstall.length && !contents.otherInstalls.length && !contents.recordsBuckets.length &&
+    !contents.soldeckSystem.length && !contents.notSoldeck.length;
+  return (
+    <div className="grid gap-2 rounded-xl border border-border bg-muted/40 p-3 text-[13px] leading-relaxed" data-testid="project-contents">
+      <p className="font-medium text-foreground">Everything in this project is deleted with it</p>
+      {contents.readProblem && (
+        <p className={cn(contents.signInRequired ? 'font-medium text-warning' : 'text-muted-foreground')} role="status"
+          data-testid={contents.signInRequired ? 'contents-sign-in' : 'contents-read-problem'}>
+          {contents.readProblem}
         </p>
-      ) : preview.unmanaged.length === 0 ? (
-        <p className="text-muted-foreground">
-          Nothing, at the last sync (<RelativeTime value={preview.lastSyncedAt} />).
-        </p>
-      ) : (
-        <>
-          <ul className="grid list-disc gap-0.5 pl-5 text-foreground" aria-label="Resources Soldeck did not create">
-            {preview.unmanaged.map(entry => (
-              <li key={entry.resourceType}>{unmanagedCountLabel(entry.resourceType, entry.count)}</li>
+      )}
+      {contents.source === 'google'
+        ? <p className="text-muted-foreground">Read from Google Cloud just now, as your Google account.</p>
+        : contents.readAt === null
+          ? <p className="text-muted-foreground">Soldeck has not finished a sync of this project, so it cannot say what is in it. Whatever is there is deleted too.</p>
+          : <p className="text-muted-foreground">Not read just now: as of the latest sync (<RelativeTime value={contents.readAt} />).</p>}
+      {/* "Nothing" only when everything was read: a list Google did not show completely is not empty. */}
+      {nothing && contents.readAt !== null && contents.source === 'google' && contents.incomplete.length === 0 &&
+        <p className="text-muted-foreground">Soldeck found nothing in it.</p>}
+      {contents.otherInstalls.length > 0 && (
+        <div className="grid gap-0.5">
+          <p className="text-foreground">Made by another Soldeck install. That install stops working for them:</p>
+          <Counts label="Resources another Soldeck install made" counts={contents.otherInstalls} />
+        </div>
+      )}
+      {contents.recordsBuckets.length > 0 && (
+        <div className="grid gap-0.5">
+          <p className="text-foreground">Buckets holding Soldeck&apos;s records (possibly another install&apos;s too):</p>
+          <ul className="grid list-disc gap-0.5 pl-5 text-foreground" aria-label="Buckets holding Soldeck's records">
+            {contents.recordsBuckets.map(bucket => (
+              <li key={bucket.name}><span className="break-all font-mono">{bucket.name}</span>
+                {bucket.current && <span className="text-muted-foreground"> (this project&apos;s records)</span>}</li>
             ))}
           </ul>
-          <p className="text-muted-foreground">
-            As of the last sync (<RelativeTime value={preview.lastSyncedAt} />). All of it is deleted with the project.
-          </p>
-        </>
+        </div>
+      )}
+      {contents.soldeckSystem.length > 0 && (
+        <div className="grid gap-0.5">
+          <p className="text-foreground">Part of Soldeck itself:</p>
+          <ul className="grid list-disc gap-0.5 pl-5 text-foreground" aria-label="Soldeck system resources">
+            {contents.soldeckSystem.map(item => <li key={`${item.resourceType}:${item.name}`} className="break-all font-mono">{item.name}</li>)}
+          </ul>
+        </div>
+      )}
+      {contents.thisInstall.length > 0 && (
+        <div className="grid gap-0.5">
+          <p className="text-foreground">Made by this Soldeck install:</p>
+          <Counts label="Resources this Soldeck install made" counts={contents.thisInstall} />
+        </div>
+      )}
+      {contents.notSoldeck.length > 0 && (
+        <div className="grid gap-0.5">
+          <p className="text-foreground">Made outside Soldeck:</p>
+          <Counts label="Resources Soldeck did not create" counts={contents.notSoldeck} />
+        </div>
+      )}
+      {contents.incomplete.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Google Cloud did not show Soldeck all of the {contents.incomplete.map(kind => KIND_PLURALS[kind] ?? kind).join(', ')} in this project.
+          {contents.lastSyncAt
+            ? <> For those, the list also has what the latest sync found (<RelativeTime value={contents.lastSyncAt} />).</>
+            : <> For those, the list also has what Soldeck&apos;s records hold.</>}{' '}
+          There may be more.
+        </p>
+      )}
+      {contents.uncheckedBuckets > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Soldeck could not look into {unmanagedCountLabel('bucket', contents.uncheckedBuckets)} for its records. They may hold Soldeck&apos;s records too.
+        </p>
       )}
       <p className="text-xs text-muted-foreground">
         Soldeck only looks for services, jobs, databases, secrets, buckets and schedules. Anything else in the project
@@ -130,6 +198,8 @@ export function DeleteProject({ disconnected }: { disconnected: boolean }) {
   const inputId = useId();
   const promptId = useId();
   const [preview, setPreview] = useState<ProjectDeletionPreview | null>(null);
+  const [contents, setContents] = useState<ProjectContents | null>(null);
+  const [contentsError, setContentsError] = useState('');
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
   const [pending, setPending] = useState(false);
@@ -155,7 +225,8 @@ export function DeleteProject({ disconnected }: { disconnected: boolean }) {
   const reason = (disconnected ? 'This project is disconnected. Reconnect it first.' : null)
     ?? gate(PROJECT_DELETE_PERMISSION)
     ?? (blockers.length ? 'Remove what Soldeck manages in this project first.' : null);
-  const canSubmit = !pending && text === target.projectId;
+  // What goes with the project is shown before the user can confirm (or why it could not be read).
+  const canSubmit = !pending && text === target.projectId && (contents !== null || contentsError !== '');
 
   async function openDialog() {
     if (reason) return;
@@ -164,7 +235,16 @@ export function DeleteProject({ disconnected }: { disconnected: boolean }) {
     // Look again: something may have been added since the page was opened.
     const fresh = await load();
     if (fresh && fresh.blockers.length) return;
+    setContents(null);
+    setContentsError('');
     setOpen(true);
+    // Read live from Google Cloud as the signed-in account: what other installs made, every records bucket.
+    try {
+      setContents(await fetchJson<ProjectContents>(`${endpoint}/contents`));
+    } catch (failure) {
+      setContentsError(errorMessage(failure,
+        'Soldeck could not list what is in this project. Everything in it is deleted with it, whoever made it.'));
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -241,8 +321,20 @@ export function DeleteProject({ disconnected }: { disconnected: boolean }) {
               </DialogDescription>
             </DialogHeader>
 
-            <ProjectDeletionConsequences recordsBucket={preview?.recordsBucket ?? null} />
-            {preview && <AlsoInProject preview={preview} />}
+            <ProjectDeletionConsequences
+              recordsBuckets={contents ? contents.recordsBuckets.map(bucket => bucket.name) : null}
+              mayBeMore={!contents || contents.source !== 'google' || contents.incomplete.includes('bucket') || contents.uncheckedBuckets > 0}
+            />
+            {contents
+              ? <ProjectContentsList contents={contents} />
+              : contentsError
+                ? <InlineAlert>{contentsError}</InlineAlert>
+                : (
+                  <p className="flex items-center gap-2 text-[13px] text-muted-foreground" role="status">
+                    <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
+                    Reading what is in this project from Google Cloud…
+                  </p>
+                )}
 
             <div className="grid gap-1.5">
               <p id={promptId} className="text-xs font-medium text-muted-foreground">

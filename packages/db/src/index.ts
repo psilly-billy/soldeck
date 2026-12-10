@@ -24,7 +24,12 @@ import { migrateIamCapabilities } from './migrations/038-iam-capabilities';
 import { migrateBillingCost } from './migrations/037-billing-cost';
 import { lockBucketProject } from './buckets';
 import { requestTransaction } from './change-queue';
-import { CONNECTION_CHECK_QUEUE, markDeletedOutside } from './project-deletion';
+import { CONNECTION_CHECK_QUEUE, markDeletedOutside, projectManagedSummary } from './project-deletion';
+import {
+  DisconnectConfirmationRequired, disconnectMessage, InvalidDisconnectRequest,
+  type ManagedResourceCount, type ProjectDisconnectPreview,
+} from '../../core/src/project-disconnect';
+import { isUuid } from '../../core/src/applications';
 import { hiddenTargetsOf } from './project-reach';
 import { auditLogExplorer } from './audit-log';
 export { buckets } from './buckets';
@@ -259,6 +264,15 @@ export async function startQueue(connectionString: string, maxConnections?: numb
   }
 }
 
+function disconnectPreviewOf(target: CloudTarget, summary: { managed: ManagedResourceCount[]; waitingChanges: number }):
+ProjectDisconnectPreview {
+  const message = disconnectMessage(target.projectId, summary.managed, summary.waitingChanges);
+  return {
+    cloudTargetId: target.id, projectId: target.projectId, displayName: target.displayName,
+    managed: summary.managed, waitingChanges: summary.waitingChanges, confirmationRequired: message !== null, message,
+  };
+}
+
 async function appendAudit(
   client: PoolClient, target: CloudTarget, actor: string,
   action: 'registered' | 'reconnected' | 'verification_requested' | 'verified' | 'disconnected' | 'discovery_requested' | 'project_renamed',
@@ -366,13 +380,46 @@ export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorCont
       });
     },
 
-    async disconnect(targetId: string) {
+    /**
+     * What disconnecting leaves behind in Google Cloud: the resources Soldeck manages in the
+     * project and the changes still running or waiting there. Read-only.
+     */
+    async disconnectPreview(targetId: string): Promise<ProjectDisconnectPreview> {
+      if (hidden.includes(targetId) || !isUuid(targetId)) throw new CloudTargetNotFound('Project not found.');
+      const { rows: [target] } = await pool.query<CloudTarget>(`SELECT ${columns} FROM cloud_targets
+        WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL`, [organizationId, targetId]);
+      if (!target) throw new CloudTargetNotFound('Project not found.');
+      return disconnectPreviewOf(target, await projectManagedSummary(pool, organizationId, targetId, hidden));
+    },
+
+    /**
+     * Stops Soldeck from managing the project; nothing changes in Google Cloud. While Soldeck still
+     * manages resources there, or changes are running or waiting, it is refused
+     * (`DisconnectConfirmationRequired`) unless `confirmProjectId` names the project. Checked while
+     * holding the project row, so nothing can be added between the check and the disconnect.
+     */
+    async disconnect(targetId: string, { confirmProjectId = null }: { confirmProjectId?: string | null } = {}) {
       await change(targetId, async client => {
+        const { rows: [locked] } = await client.query<CloudTarget>(`SELECT ${columns} FROM cloud_targets
+          WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL FOR UPDATE`, [organizationId, targetId]);
+        if (!locked) throw new CloudTargetNotFound('Project not found.');
+        if (confirmProjectId !== null && confirmProjectId !== locked.projectId) {
+          throw new InvalidDisconnectRequest('Type the project ID exactly to confirm.');
+        }
+        const preview = disconnectPreviewOf(locked, await projectManagedSummary(client, organizationId, targetId, hidden));
+        if (preview.confirmationRequired && confirmProjectId === null) throw new DisconnectConfirmationRequired(preview);
         const { rows: [target] } = await client.query<CloudTarget>(`UPDATE cloud_targets
           SET disconnected_at = clock_timestamp(), verification_id = NULL
-          WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL RETURNING ${columns}`, [organizationId, targetId]);
-        if (!target) throw new CloudTargetNotFound('Project not found.');
-        await appendAudit(client, target, actorName, 'disconnected', 'succeeded', { projectId: target.projectId });
+          WHERE organization_id = $1 AND id = $2 RETURNING ${columns}`, [organizationId, targetId]);
+        await appendAudit(client, target, actorName, 'disconnected', 'succeeded', {
+          projectId: target.projectId,
+          // What was left running in Google Cloud, and that the user confirmed it by the project ID.
+          ...(preview.confirmationRequired ? {
+            leftRunning: Object.fromEntries(preview.managed.map(entry => [entry.resourceType, entry.count])),
+            waitingChanges: preview.waitingChanges,
+            confirmedByProjectId: true,
+          } : {}),
+        });
       });
     },
 

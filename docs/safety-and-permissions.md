@@ -45,8 +45,8 @@ Soldeck keeps the answer for 15 minutes. Click **Check my access again** to ask 
 | A change on the **Access & setup** tab | Soldeck updates the project IAM policy, or creates a service account. See [Access](access.md). | `resourcemanager.projects.setIamPolicy`, `iam.serviceAccounts.create`. Google checks the permission to disable or enable a service account when you do it. |
 | Turning an API on or off | Soldeck turns that one API on or off. See [APIs](apis.md). | `serviceusage.services.enable`, `serviceusage.services.disable` |
 | **Delete from Google Cloud** on something Soldeck did not create | Soldeck deletes that one resource, after you confirm. | The delete permission for that kind of resource |
-| **Disconnect project** | Nothing. The project leaves Soldeck's list and its resources keep running. Soldeck keeps your environments and history, and you can reconnect it from the Projects page. | None |
-| **Delete project** | Google deletes the project and everything in it. | `resourcemanager.projects.delete` |
+| **Disconnect project** | Nothing. The project leaves Soldeck's list and its resources keep running, and Google keeps billing for them. Soldeck keeps your environments and history, and you can reconnect it from the Projects page. While Soldeck still manages resources there, you type the project ID first. | None |
+| **Delete project** | Google deletes the project and everything in it, including what other Soldeck installs and other people made. Before you confirm, the dialog reads the project again and lists it. | `resourcemanager.projects.delete` |
 | **Restore** on the Projects page | Google restores a deleted project. | `resourcemanager.projects.undelete` |
 
 Some notes on this table:
@@ -91,7 +91,7 @@ A few checks protect data and Soldeck's own records. You cannot confirm past the
 - **Another install's resources.** Soldeck shows any resource managed by another Soldeck install as read-only: "This resource is managed by another Soldeck install. Soldeck shows it read-only here and will not change it." It also refuses background work on an environment with an unresolved install conflict.
 - **Input checks.** Names, roles, members, regions and sizes must be valid before Soldeck sends anything to Google.
 - **Delete project.** Allowed only when nothing Soldeck manages remains in the project and no work is running or queued there: "This project still has things Soldeck manages. Remove them first, then delete the project."
-- **Typed names.** Deleting an existing resource requires its exact name. Turning off an API requires its service name. A database with deletion protection must have it turned off first.
+- **Typed names.** Deleting an existing resource requires its exact name. Disconnecting a project in which Soldeck still manages resources, or has changes running or waiting, requires the project ID, because those resources keep running and keep costing money. Turning off an API requires its service name. A database with deletion protection must have it turned off first.
 
 ## Waiting for a running change
 

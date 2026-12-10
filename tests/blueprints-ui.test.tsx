@@ -50,10 +50,12 @@ afterEach(() => {
 });
 
 describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
-  it('renders all 10 blueprints, filters by category, selects project/environment, previews, and launches to Activity', async () => {
+  it('renders every blueprint, filters by category, selects project/environment, previews, and launches to Activity', async () => {
     vi.useFakeTimers();
 
     const launchedUrls: string[] = [];
+    const previewBodies: Array<{ requestId?: string }> = [];
+    const launchBodies: Array<{ requestId?: string }> = [];
     const fetchMock = vi.fn((input: string | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/blueprints') {
@@ -61,7 +63,8 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
       }
       if (url.includes('/access')) return Promise.resolve(jsonResponse(accessAnswer()));
       if (url.endsWith('/blueprints/preview')) {
-        const body = JSON.parse(String(init?.body)) as { params: { stackPrefix: string } };
+        const body = JSON.parse(String(init?.body)) as { params: { stackPrefix: string }; requestId?: string };
+        previewBodies.push(body);
         return Promise.resolve(jsonResponse({
           blueprint: BLUEPRINT_CATALOG[0],
           resources: [{
@@ -84,6 +87,7 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
       }
       if (url.endsWith('/blueprints') && init?.method === 'POST') {
         launchedUrls.push(url);
+        launchBodies.push(JSON.parse(String(init.body)));
         return Promise.resolve(jsonResponse({ launchId: 'l-1', change: { id: 'c-1' }, resources: [], replayed: false }, 202));
       }
       return Promise.resolve(jsonResponse({}));
@@ -98,7 +102,8 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
     expect(screen.queryByText('web-app-postgres')).toBeNull();
     expect(screen.getByRole('button', { name: 'Web apps' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Applications' })).toBeNull();
-    expect(screen.getAllByRole('button', { name: /Configure & launch/i })).toHaveLength(10);
+    expect(screen.getAllByRole('button', { name: /Configure & launch/i })).toHaveLength(BLUEPRINT_CATALOG.length);
+    expect(screen.queryByText(/WordPress/)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'AI' }));
     expect(screen.getByText('AI RAG service')).toBeTruthy();
@@ -145,6 +150,9 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
     });
 
     expect(launchedUrls).toEqual(['/api/environments/env-alpha-default/blueprints']);
+    // The preview was made for the launch's requestId, so it named exactly what the launch creates (bucket names end in it).
+    expect(previewBodies.at(-1)?.requestId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(launchBodies[0]?.requestId).toBe(previewBodies.at(-1)?.requestId);
     expect(pushMock).toHaveBeenCalledWith('/projects/target-1/environments/env-alpha-default?tab=activity');
   });
 

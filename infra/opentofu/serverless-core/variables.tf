@@ -53,6 +53,14 @@ variable "services" {
     ingress                = string
     # Public: grant allUsers roles/run.invoker on the service. Requires public ingress.
     allow_unauthenticated = optional(bool, false)
+    # Names of other services of this Environment that may call this one. Each one's runtime
+    # service account gets roles/run.invoker on this service only, and the address of this service
+    # in SOLDECK_SERVICE_URL_<NAME>. Requires public ingress: internal ingress refuses calls from
+    # another Cloud Run service. A name with no service in this Environment grants nothing.
+    invokers = optional(set(string), [])
+    # The name of the revision the template has now (a Soldeck deploy names it). Set by the runner
+    # only for a service whose plan would otherwise clear just that name; null in every other case.
+    revision = optional(string)
     # Plain environment variables set in Soldeck. Secrets are injected separately from bound Secrets.
     env = optional(list(object({
       name  = string
@@ -73,6 +81,17 @@ variable "services" {
   validation {
     condition     = alltrue([for service in values(var.services) : !service.allow_unauthenticated || service.ingress == "public"])
     error_message = "A service open to unauthenticated callers must use public ingress."
+  }
+
+  validation {
+    condition = alltrue([
+      for service in values(var.services) : (
+        (length(service.invokers) == 0 || service.ingress == "public")
+        && !contains(service.invokers, service.name)
+        && length(service.invokers) <= 20
+      )
+    ])
+    error_message = "Services that may call a service need it to use public ingress, must be other services, and are at most 20."
   }
 
   validation {

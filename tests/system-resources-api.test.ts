@@ -172,20 +172,13 @@ test('a new service may take the webhook receiver name only outside the project 
     await expect(resources.upsertService(host.environment.id, spec)).rejects.toMatchObject({
       code: 'confirmation_required', message: expect.stringContaining('replaces it'),
     });
-    // A Blueprint naming its service that way is not blocked: launching it asks the same question.
+    // A Blueprint cannot name its service that way: the prefix would also give its secret a reserved variable name.
     const blueprint = { blueprintId: 'webhook-receiver', params: { stackPrefix: 'soldeck-github' } };
     const signedIn = managedResources(harness.pool, harness.boss, { organizationId: DEFAULT_ORGANIZATION_ID, actor: 'someone@example.test' });
-    await expect(signedIn.previewBlueprint(host.environment.id, blueprint)).resolves.toMatchObject({ canLaunch: true, blockers: [] });
-    const launch = { ...blueprint, requestId: randomUUID(), confirmPublicAccess: true };
-    await expect(signedIn.launchBlueprint(host.environment.id, launch)).rejects.toMatchObject({
-      code: 'confirmation_required', warnings: [expect.objectContaining({ code: 'system_resource', message: expect.stringContaining('replaces it') })],
+    await expect(signedIn.previewBlueprint(host.environment.id, blueprint)).rejects.toMatchObject({
+      code: 'invalid_blueprint_params', message: expect.stringContaining('Choose another stack prefix'),
     });
     expect(await resources.listForEnvironment(host.environment.id)).toHaveLength(0);
-    const launched = await signedIn.launchBlueprint(host.environment.id, { ...launch, confirmOverrides: ['system_resource'] });
-    expect(launched.resources.map(resource => resource.name)).toContain('soldeck-github-webhook');
-    const { rows: [audit] } = await harness.pool.query(`SELECT details FROM audit_log WHERE action = 'blueprint_launch'
-      AND details->>'launchId' = $1`, [launched.launchId]);
-    expect(audit.details).toMatchObject({ acceptedOverrides: ['system_resource'] });
 
     // Any other project: the name is an ordinary service name.
     const other = await environmentIn('test-hook-other');

@@ -101,7 +101,7 @@ test('scopes pages, preserves retry notes, and keeps disconnected history readab
     });
     expect(managedDb.id).toBeTruthy();
 
-    await harness.targets.disconnect(id);
+    await harness.targets.disconnect(id, { confirmProjectId: target.projectId });
     expect((await patch({ enabled: false })).status).toBe(409);
     expect((await update('resolved', 3, 'Reviewed.')).status).toBe(409);
     expect(await (await list('?status=resolved')).json()).toMatchObject({ items: [{ id: item.id, status: 'resolved' }] });

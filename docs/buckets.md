@@ -15,7 +15,7 @@ Open an environment, go to the **Resources** tab and choose **New resource**, th
 
 | Setting | Allowed values | Notes |
 | --- | --- | --- |
-| Bucket name | 3 to 48 lower-case letters, numbers or hyphens; starts with a letter and ends with a letter or number (for example `acme-shop-uploads`) | Must be globally unique across all of Google Cloud. Cannot be changed after creation. |
+| Bucket name | 3 to 48 lower-case letters, numbers or hyphens; starts with a letter and ends with a letter or number (for example `acme-shop-uploads`) | Must be globally unique across all of Google Cloud. Cannot start with `goog` or contain `google` (or a close misspelling such as `g00gle`): Google refuses those, so Soldeck refuses them when you save. Cannot be changed after creation. |
 | Location | Project's default region | Set automatically from the project's default region when you create the bucket. |
 | **Storage class** | `STANDARD` (default), `NEARLINE` or `ARCHIVE` | Choose based on how often the files are read and how long they are kept. |
 | **Object versioning** | Off (default) or on | When on, Google Cloud keeps older versions when a file is overwritten or deleted. Stored versions are billed. |

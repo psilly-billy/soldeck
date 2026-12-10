@@ -1,10 +1,10 @@
 import { isUuid } from './applications';
 import {
-  DEFAULT_SERVICE_EXPOSURE, exposureServiceFields, parseServiceSpec,
+  DEFAULT_SERVICE_EXPOSURE, exposureServiceFields, parseServiceSpec, serviceUrlEnvVarName,
   type ManagedResource, type ServiceExposure, type ServiceSpec, type StructuralChange,
 } from './managed-resources';
 import {
-  parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretMetadata,
+  googleRefusesBucketName, parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretMetadata, secretNameProblem,
   type BucketSpec, type DatabaseSpec, type JobSpec, type SecretMetadata,
 } from './managed-extras';
 
@@ -13,7 +13,6 @@ const entries = [
   ['api-async-worker', 'API with async worker', 'applications', 'api', '', '', 'config', 'worker'],
   ['scheduled-etl', 'Scheduled ETL', 'automation', 'etl', '', 'data', 'config'],
   ['internal-admin-tool', 'Internal admin tool', 'applications', 'admin', 'db', '', 'config'],
-  ['wordpress-cms', 'CMS infrastructure starter (WordPress)', 'content', 'cms', 'db', 'media', 'config'],
   ['n8n-automation', 'n8n automation', 'automation', 'n8n', 'db', '', 'encryption-key'],
   ['self-hosted-analytics', 'Self-hosted analytics', 'analytics', 'analytics', 'db', '', 'config'],
   ['static-site-spa', 'Static site / SPA', 'content', 'site', '', 'assets', ''],
@@ -66,7 +65,15 @@ export interface BlueprintParams {
   schedule?: string;
 }
 
-export interface BlueprintPreviewRequest { blueprintId: BlueprintId; params: BlueprintParams }
+export interface BlueprintPreviewRequest {
+  blueprintId: BlueprintId;
+  params: BlueprintParams;
+  /**
+   * The launch this preview is for. Bucket names end in a few characters taken from it, so the
+   * preview names exactly what the launch with the same requestId creates. Omitted: a new one.
+   */
+  requestId?: string;
+}
 export interface BlueprintLaunchRequest extends BlueprintPreviewRequest {
   requestId: string;
   /** The user confirmed PUBLIC_ACCESS_STATEMENT. Required when the primary service is Public. */
@@ -74,6 +81,8 @@ export interface BlueprintLaunchRequest extends BlueprintPreviewRequest {
 }
 export interface BlueprintPreviewResponse {
   blueprint: BlueprintDefinition;
+  /** The requestId the resource names were made for. Launch with it to create exactly these names. */
+  requestId: string;
   resources: BlueprintResource[];
   canLaunch: boolean;
   blockers: BlueprintErrorBody[];
@@ -92,26 +101,71 @@ export class BlueprintError extends Error {
 }
 
 const defaultSchedule = '0 * * * *';
-export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([id, name, category, , db, bucket, secret]) => {
+
+/**
+ * How many characters of the launch's requestId end each bucket name. Bucket names are unique across
+ * all of Google Cloud, so a name built from the prefix alone (`demo-data`) is often taken. Five base-36
+ * characters keep the longest name (32-character prefix, `-documents`) within Soldeck's 48.
+ */
+export const BLUEPRINT_BUCKET_SUFFIX_LENGTH = 5;
+
+/** The permission Soldeck checks before creating each kind of resource (as for a single resource). */
+const createPermission = {
+  service: 'run.services.create',
+  job: 'run.jobs.create',
+  database: 'cloudsql.instances.create',
+  bucket: 'storage.buckets.create',
+  secret: 'secretmanager.secrets.create',
+} as const;
+
+/** The permission to grant access to a Cloud Run service (Public, or another service allowed to call it). */
+export const INVOKER_GRANT_PERMISSION = 'run.services.setIamPolicy';
+
+/** The main service of these is fixed; the others offer "Who can reach it". */
+const fixedExposure: Partial<Record<BlueprintId, ServiceExposure>> = {
+  // Authenticated, not Internal: Internal accepts requests only from the project's own network, so
+  // nobody could open the tool from a browser or with `gcloud run services proxy`. Callers still
+  // need a Google account allowed to invoke it.
+  'internal-admin-tool': 'authenticated',
+};
+
+export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([id, name, category, , db, bucket, secret, secondary]) => {
   const parameters: BlueprintParameter[] = [{ key: 'stackPrefix', label: 'Stack prefix', required: true, maxLength: 32 }];
-  if (id !== 'scheduled-etl' && id !== 'internal-admin-tool') {
+  const job = id === 'scheduled-etl';
+  if (!job && !fixedExposure[id]) {
     parameters.push({
       key: 'exposure', label: 'Who can reach it', options: ['internal', 'authenticated', 'public'], default: DEFAULT_SERVICE_EXPOSURE,
     });
   }
   if (db) parameters.push({ key: 'databaseTier', label: 'Database tier', options: ['micro', 'small', 'medium'], default: 'micro' });
-  if (id === 'scheduled-etl') parameters.push({ key: 'schedule', label: 'Schedule (UTC)', default: defaultSchedule });
-  const requiredPermissions = ['run.services.create'];
-  if (db) requiredPermissions.push('cloudsql.instances.create');
-  if (bucket) requiredPermissions.push('storage.buckets.create');
+  if (job) parameters.push({ key: 'schedule', label: 'Schedule (UTC)', default: defaultSchedule });
+  // What the blueprint creates decides the permissions, as when each resource is added on its own.
+  const requiredPermissions: string[] = [job ? createPermission.job : createPermission.service];
+  if (db) requiredPermissions.push(createPermission.database);
+  if (bucket) requiredPermissions.push(createPermission.bucket);
+  if (secret) requiredPermissions.push(createPermission.secret);
+  // The main service may call the second one: a Cloud Run invoker grant on it, which Public needs too.
+  if (secondary) requiredPermissions.push(INVOKER_GRANT_PERMISSION);
   return {
     id, name, category, parameters, requiredPermissions, provisioningScope: 'infrastructure', version: 1,
-    limitations: ['Provisions infrastructure only. Application software is not installed.',
-      ...(id === 'wordpress-cms' ? ['WordPress is not installed automatically.'] : [])],
+    limitations: [
+      'Provisions infrastructure only. Application software is not installed.',
+      ...(secondary ? [`The ${secondary} service is Authenticated and has no public access: only the main service may call it ` +
+        '(it gets the Cloud Run invoker role on this one service), and anyone else needs a Google account allowed to invoke it. ' +
+        'No queue or topic is created between them.'] : []),
+      ...(bucket ? ['The bucket name ends in five characters chosen for this launch, because bucket names are unique across all of Google Cloud.'] : []),
+    ],
     postDeploySteps: [
       'In a Protected Environment, review the preview of changes and confirm it.',
       ...(secret ? ['Set each secret value from its Secret page (Set value).'] : []),
       'Deploy and configure your application or workload.',
+      ...(secondary ? [`The main service calls the ${secondary} service at the address in ${serviceUrlEnvVarName('<prefix>-' + secondary)}, ` +
+        'with a Google ID token for that address in the Authorization header (Bearer). On Cloud Run the token comes from the ' +
+        'metadata server: http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=<the address>, ' +
+        'with the header Metadata-Flavor: Google.'] : []),
+      ...(fixedExposure[id] === 'authenticated'
+        ? ['Callers sign in with a Google account allowed to invoke the service. From your computer, open it with gcloud run services proxy.']
+        : []),
     ],
     costEstimate: { currency: 'USD', period: 'month', notes: db
       ? 'Cloud SQL incurs charges while the instance runs. Compute, storage and network charges depend on usage.'
@@ -194,9 +248,13 @@ function requireBlueprint(id: unknown) {
 }
 
 export function parseBlueprintPreviewRequest(input: unknown): BlueprintPreviewRequest {
-  const { blueprintId, params } = object(input, ['blueprintId', 'params']);
+  const { blueprintId, params, requestId } = object(input, ['blueprintId', 'params', 'requestId']);
   const blueprint = requireBlueprint(blueprintId);
-  return { blueprintId: blueprint.id, params: parseParams(blueprint, params) };
+  if (requestId !== undefined && !isUuid(requestId)) throw new BlueprintError('invalid_request_id', 'Provide a UUID requestId.');
+  return {
+    blueprintId: blueprint.id, params: parseParams(blueprint, params),
+    ...(requestId === undefined ? {} : { requestId: requestId.toLowerCase() }),
+  };
 }
 
 export function parseBlueprintLaunchRequest(input: unknown): BlueprintLaunchRequest {
@@ -216,31 +274,73 @@ export function blueprintHasPublicService(resources: readonly BlueprintResource[
   return resources.some(resource => resource.resourceType === 'service' && resource.spec.allowUnauthenticated === true);
 }
 
-export function expandBlueprint(id: BlueprintId, input: unknown): BlueprintResource[] {
-  const { stackPrefix, exposure, databaseTier, schedule } = parseParams(requireBlueprint(id), input);
-  const [, , , primary, database, bucket, secret, secondary] = entries.find(entry => entry[0] === id)!;
+/**
+ * The ending of a bucket name for one launch: five base-36 characters from a hash (32-bit FNV-1a) of
+ * the requestId. The same launch always gets the same ending, so a preview and a repeated request
+ * name the same bucket; another launch, in this project or any other, gets a different one.
+ */
+export function blueprintBucketSuffix(requestId: string): string {
+  if (!isUuid(requestId)) throw new BlueprintError('invalid_request_id', 'Provide a UUID requestId.');
+  let hash = 0x811c9dc5;
+  for (const char of requestId.toLowerCase()) {
+    hash ^= char.charCodeAt(0);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return (hash % 36 ** BLUEPRINT_BUCKET_SUFFIX_LENGTH).toString(36).padStart(BLUEPRINT_BUCKET_SUFFIX_LENGTH, '0');
+}
+
+/**
+ * Google refuses bucket names that start with "goog" or contain "google" or a close misspelling
+ * (https://cloud.google.com/storage/docs/buckets#naming). Checked here so the launch is refused with
+ * a plain reason instead of failing when the change is applied.
+ */
+function assertGoogleAcceptsBucketName(bucketName: string) {
+  if (googleRefusesBucketName(bucketName)) {
+    throw new BlueprintError('invalid_blueprint_params',
+      'Google Cloud does not accept bucket names that start with "goog" or contain "google". Choose another stack prefix.');
+  }
+}
+
+/**
+ * The resources of one launch. `requestId` is the launch's: bucket names end in characters taken
+ * from it (`blueprintBucketSuffix`), because bucket names are unique across all of Google Cloud.
+ */
+export function expandBlueprint(id: BlueprintId, input: unknown, requestId: string): BlueprintResource[] {
+  const blueprint = requireBlueprint(id);
+  const { stackPrefix, exposure, databaseTier, schedule } = parseParams(blueprint, input);
+  const [, , , primary, database, bucket, secret, secondary] = entries.find(entry => entry[0] === blueprint.id)!;
   const name = (key: string) => stackPrefix + '-' + key;
   const workload = { cpuPreset: '1', memoryPreset: '512Mi' };
-  const service = (key: string, access: ServiceExposure): BlueprintResource => ({
+  const service = (key: string, access: ServiceExposure, invokers?: string[]): BlueprintResource => ({
     key, resourceType: 'service', spec: parseServiceSpec({
       ...workload, name: name(key), port: 8080, minInstances: 0, maxInstances: 3, ...exposureServiceFields(access),
+      ...(invokers ? { invokers } : {}),
     }),
   });
-  const resources: BlueprintResource[] = id === 'scheduled-etl'
+  const resources: BlueprintResource[] = blueprint.id === 'scheduled-etl'
     ? [{ key: primary, resourceType: 'job', spec: parseJobSpec({ ...workload, name: name(primary), schedule }) }]
-    : [service(primary, exposure ?? 'internal')];
-  // The background worker or processor is never reachable from outside the project.
-  if (secondary) resources.push(service(secondary, 'internal'));
+    : [service(primary, fixedExposure[blueprint.id] ?? exposure ?? 'internal')];
+  // The background worker or processor: Authenticated with no public access, and only the main
+  // service may call it. Internal would refuse the main service's calls, which come over the internet.
+  if (secondary) resources.push(service(secondary, 'authenticated', [name(primary)]));
   if (database) resources.push({ key: database, resourceType: 'database', spec: parseDatabaseSpec({
     name: name(database), postgresVersion: 'POSTGRES_16', tierPreset: databaseTier, storageGb: 10,
     boundWorkloads: [name(primary)],
   }) });
-  if (bucket) resources.push({ key: bucket, resourceType: 'bucket', spec: parseBucketSpec({
-    name: name(bucket), storageClass: 'STANDARD', boundWorkloads: [name(primary)],
-  }) });
+  if (bucket) {
+    const bucketName = name(bucket) + '-' + blueprintBucketSuffix(requestId);
+    assertGoogleAcceptsBucketName(bucketName);
+    resources.push({ key: bucket, resourceType: 'bucket', spec: parseBucketSpec({
+      name: bucketName, storageClass: 'STANDARD', boundWorkloads: [name(primary)],
+    }) });
+  }
+  if (secret) {
+    // Injected as an ordinary variable (`<PREFIX>_CONFIG`): the prefix must not make it a reserved name.
+    const problem = secretNameProblem(name(secret));
+    if (problem) throw new BlueprintError('invalid_blueprint_params', problem.replace('Choose another name.', 'Choose another stack prefix.'));
+  }
   if (secret) resources.push({ key: secret, resourceType: 'secret', spec: parseSecretMetadata({
     name: name(secret), hasValue: false, boundWorkloads: secondary ? [name(primary), name(secondary)] : [name(primary)],
   }) });
   return resources;
 }
-

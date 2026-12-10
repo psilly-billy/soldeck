@@ -2,9 +2,13 @@
  * "Delete project" and "Restore project" (round 21): a Google Cloud project deleted, and restored,
  * as the signed-in Google account.
  *
- * - `GET /api/cloud-targets/{id}/deletion` answers what the dialog shows: what still blocks the
+ * - `GET /api/cloud-targets/{id}/deletion` answers what the row shows: what still blocks the
  *   deletion (things Soldeck manages, work that is running or queued) and what else is in the
  *   project that Soldeck did not create (counts by kind, from the latest sync). Read-only.
+ * - `GET /api/cloud-targets/{id}/deletion/contents` answers what the dialog lists before the user
+ *   confirms: everything in the project, read now from Google Cloud as the signed-in account
+ *   (read-only), including what other Soldeck installs made and every bucket holding Soldeck's
+ *   records. When Google cannot be read it answers the latest sync and says so.
  * - `POST /api/cloud-targets/{id}/deletion` with `{ "confirmProjectId": "<the project ID>" }`
  *   deletes the project (Resource Manager v3 `projects.delete`). It is refused with HTTP 409
  *   `project_not_empty` while Soldeck manages anything in the project: that is a data-integrity
@@ -26,7 +30,7 @@ import {
   PROJECT_DELETION_REFUSED_CODE, PROJECT_NOT_EMPTY_CODE, PROJECT_RESTORE_REFUSED_CODE, PROJECT_UNDELETE_PERMISSION,
   type DeletedProject, type GoogleProjectLifecycle, type ProjectLifecyclePort,
 } from '../../../packages/core/src/project-deletion';
-import type { DeletedProjectRecord, projectDeletions } from '../../../packages/db/src/project-deletion';
+import type { DeletedProjectRecord, ProjectContentsReader, projectDeletions } from '../../../packages/db/src/project-deletion';
 import { isSignInRequiredError } from '../../worker/src/gcp-user-credentials';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
@@ -37,16 +41,26 @@ type ProjectDeletions = ReturnType<typeof projectDeletions>;
 export interface ProjectDeletionApiDependencies {
   deletions: (actor: ActorContext) => Promise<ProjectDeletions>;
   lifecycle: ProjectLifecyclePort;
+  /** Reads everything in a project now, as the signed-in account. Null in the fake cloud: the latest sync is shown. */
+  readContents: ProjectContentsReader | null;
 }
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const UNKNOWN: GoogleProjectLifecycle = { state: 'UNKNOWN', deleteTime: null };
+/** How long the dialog waits for Google before it shows the latest sync instead. */
+const CONTENTS_READ_TIMEOUT_MS = 60_000;
 
 async function defaultDependencies(): Promise<ProjectDeletionApiDependencies> {
   // A test must say what Google answers: the default would reach the real Google Cloud.
   if (process.env.VITEST === 'true') throw new Error('Tests of project deletion must inject their dependencies.');
   const { getProjectDeletionsRuntime, getProjectLifecyclePort } = await import('./runtime');
-  return { deletions: getProjectDeletionsRuntime, lifecycle: getProjectLifecyclePort() };
+  let readContents: ProjectContentsReader | null = null;
+  if (process.env.SOLDECK_USE_FAKE_CLOUD !== 'true') {
+    const { GcpExternalResourceDiscoveryAdapter } = await import('../../worker/src/gcp-ops-adapter');
+    const adapter = new GcpExternalResourceDiscoveryAdapter();
+    readContents = target => adapter.readProjectContents(target, AbortSignal.timeout(CONTENTS_READ_TIMEOUT_MS));
+  }
+  return { deletions: getProjectDeletionsRuntime, lifecycle: getProjectLifecyclePort(), readContents };
 }
 
 /** One deleted project as the page shows it: what Soldeck recorded plus what Google says now. */
@@ -118,6 +132,18 @@ export function projectDeletionRoutes(load?: () => Promise<ProjectDeletionApiDep
         const actor = await authorizeRequest(request);
         const deps = await dependencies();
         return jsonNoStore(await (await deps.deletions(actor)).preview(requireId(id)));
+      }, PROJECT_DELETION_REFUSED_CODE, 'Soldeck could not read what is in this project. Try again.');
+    },
+    /** `GET /api/cloud-targets/{id}/deletion/contents` */
+    CONTENTS(request: Request, id: string) {
+      return answer(async () => {
+        const actor = await authorizeRequest(request);
+        const deps = await dependencies();
+        return jsonNoStore(await (await deps.deletions(actor)).contents(requireId(id), {
+          read: deps.readContents,
+          // Signed out: the latest sync is shown, and the page asks the user to sign in again.
+          isSignInError: isSignInRequiredError,
+        }));
       }, PROJECT_DELETION_REFUSED_CODE, 'Soldeck could not read what is in this project. Try again.');
     },
     /** `POST /api/cloud-targets/{id}/deletion` */

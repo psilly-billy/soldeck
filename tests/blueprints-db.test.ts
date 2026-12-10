@@ -223,3 +223,44 @@ test('migration 041 backfills the Environment of existing Blueprint members and 
     await close();
   }
 }, 30_000);
+
+test('a second launch with the same prefix in another project works, and the preview names what the launch creates', async () => {
+  const { pool, boss, targets, close } = await createHarness();
+  try {
+    const organizationId = DEFAULT_ORGANIZATION_ID;
+    const apps = applications(pool, organizationId);
+    const app = await apps.createApplication({ name: 'Test app' });
+    const service = managedResources(pool, boss, { actor: 'Operator', organizationId });
+    const environmentIn = async (projectId: string) => {
+      const target = await targets.register({ projectId, displayName: projectId, defaultRegion: 'us-central1' });
+      return apps.createEnvironment(app.id, { name: projectId, cloudTargetId: target.id, protectionTier: 'standard' });
+    };
+    const first = await environmentIn('blueprint-bucket-one');
+    const second = await environmentIn('blueprint-bucket-two');
+    const request = { blueprintId: 'static-site-spa', params: { stackPrefix: 'demo' } };
+    const bucketOf = (resources: Array<{ resourceType: string; spec: { name: string } } | { resourceType: string; name: string }>) =>
+      resources.map(resource => 'spec' in resource ? resource.spec.name : resource.name)
+        .find(name => /^demo-assets-/.test(name));
+
+    // The preview made for a requestId names exactly the bucket the launch with that requestId creates.
+    const requestId = randomUUID();
+    const preview = await service.previewBlueprint(first.id, { ...request, requestId });
+    expect(preview).toMatchObject({ requestId, canLaunch: true, blockers: [] });
+    const launched = await service.launchBlueprint(first.id, { ...request, requestId });
+    expect(bucketOf(launched.resources)).toMatch(/^demo-assets-[0-9a-z]{5}$/);
+    expect(bucketOf(launched.resources)).toBe(bucketOf(preview.resources));
+    // A preview without a requestId gets one, and says which.
+    expect((await service.previewBlueprint(second.id, request)).requestId).toMatch(/^[0-9a-f-]{36}$/);
+
+    // The same blueprint and prefix in another project: bucket names are global, and each launch has its own.
+    const again = { ...request, requestId: randomUUID() };
+    await expect(service.previewBlueprint(second.id, again)).resolves.toMatchObject({ canLaunch: true, blockers: [] });
+    const secondLaunch = await service.launchBlueprint(second.id, again);
+    expect(bucketOf(secondLaunch.resources)).toMatch(/^demo-assets-[0-9a-z]{5}$/);
+    expect(bucketOf(secondLaunch.resources)).not.toBe(bucketOf(launched.resources));
+    // A repeated request is answered with the same launch and the same names.
+    await expect(service.launchBlueprint(second.id, again)).resolves.toMatchObject({ replayed: true, launchId: secondLaunch.launchId });
+  } finally {
+    await close();
+  }
+}, 30_000);

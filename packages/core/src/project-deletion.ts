@@ -158,27 +158,124 @@ export function parseProjectDeletionRequest(value: unknown): { confirmProjectId:
   return { confirmProjectId };
 }
 
-/** How many things Soldeck did not create it found in the project, by kind, at the last sync. */
+/** How many resources of one kind were found in the project. */
 export interface UnmanagedResourceCount {
   /** `service`, `job`, `database`, `secret`, `bucket`, `schedule`. */
   resourceType: string;
   count: number;
 }
 
-/** What "Delete project" shows before the user confirms. */
+/**
+ * What the "Delete project" row shows: what still blocks the deletion. What goes with the project
+ * is read live when the dialog opens (`ProjectContents`).
+ */
 export interface ProjectDeletionPreview {
   cloudTargetId: string;
   projectId: string;
   displayName: string;
   /** Empty when the project can be deleted. */
   blockers: ProjectDeletionBlocker[];
-  /** What else goes with the project: things Soldeck found there and did not create. */
-  unmanaged: UnmanagedResourceCount[];
-  /** When Soldeck last looked (ISO), or null when it never finished a sync. */
-  lastSyncedAt: string | null;
-  /** Soldeck's records bucket in the project, when there is one. It is deleted with the project. */
-  recordsBucket: string | null;
   restoreDays: number;
+}
+
+/*
+ * What is in the project, read live from Google Cloud as the signed-in account when the user opens
+ * the "Delete project" dialog. Everything listed goes with the project, whoever made it: this
+ * install, another Soldeck install, or somebody outside Soldeck.
+ */
+
+/** A bucket in the project that holds Soldeck's records (this install's, an older location, or another install's). */
+export interface RecordsBucketInProject {
+  name: string;
+  /** True when this install keeps this project's records in it now. */
+  current: boolean;
+}
+
+/** One of Soldeck's own system resources in the project that is not a records bucket (GitHub source bucket, webhook receiver, labelled). */
+export interface SoldeckSystemResourceInProject {
+  resourceType: string;
+  name: string;
+}
+
+export interface ProjectContents {
+  cloudTargetId: string;
+  projectId: string;
+  /** `google`: read just now from Google Cloud. `last_sync`: Google could not be read, so this is the latest sync. */
+  source: 'google' | 'last_sync';
+  /** When it was read (ISO): now, or the end of the latest sync; null when the project was never synced. */
+  readAt: string | null;
+  /** A plain sentence when Google could not be read just now, else null. */
+  readProblem: string | null;
+  /** Google could not be read because the account is signed out: the dialog asks the user to sign in again. */
+  signInRequired: boolean;
+  /**
+   * Kinds Google did not show completely (`bucket`, `database`, ...): there may be more of them. For
+   * these kinds the list also holds what the latest sync and Soldeck's records knew.
+   */
+  incomplete: string[];
+  /** When `incomplete` is not empty: the end of the latest sync whose findings were added (ISO), or null. */
+  lastSyncAt: string | null;
+  /** Buckets Soldeck could not look into for its records. */
+  uncheckedBuckets: number;
+  /** Resources this install made, by kind (they also block the deletion while Soldeck manages them). */
+  thisInstall: UnmanagedResourceCount[];
+  /** Resources another Soldeck install made, by kind. */
+  otherInstalls: UnmanagedResourceCount[];
+  /** Every bucket in the project that holds Soldeck's records. */
+  recordsBuckets: RecordsBucketInProject[];
+  /** Soldeck's own other system resources in the project. */
+  soldeckSystem: SoldeckSystemResourceInProject[];
+  /** Resources made outside Soldeck, by kind. */
+  notSoldeck: UnmanagedResourceCount[];
+}
+
+/** One resource found in the project, already classified by the caller. */
+export interface ClassifiedProjectResource {
+  resourceType: string;
+  nativeName: string;
+  /** Which Soldeck install made it, from its labels (or Soldeck's records); `none` when no Soldeck install did. */
+  owner: 'this_install' | 'other_install' | 'none';
+  /** The system role from `classifySystemResource`, or null. */
+  systemRole: string | null;
+}
+
+/** System roles of buckets that hold Soldeck's records. */
+const RECORDS_ROLES = new Set(['state_bucket', 'holds_state', 'former_state_bucket']);
+
+function countByKind(items: readonly { resourceType: string }[]): UnmanagedResourceCount[] {
+  const counts = new Map<string, number>();
+  for (const item of items) counts.set(item.resourceType, (counts.get(item.resourceType) ?? 0) + 1);
+  return [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([resourceType, count]) => ({ resourceType, count }));
+}
+
+/**
+ * Sorts what was found into the groups the dialog shows. A bucket holding Soldeck's records is
+ * always listed by name, whoever made it. `currentRecordsBucket`: this project's records bucket
+ * as this install recorded it.
+ */
+export function summarizeProjectContents(resources: readonly ClassifiedProjectResource[], currentRecordsBucket: string | null):
+Pick<ProjectContents, 'thisInstall' | 'otherInstalls' | 'recordsBuckets' | 'soldeckSystem' | 'notSoldeck'> {
+  const records: RecordsBucketInProject[] = [];
+  const system: SoldeckSystemResourceInProject[] = [];
+  const thisInstall: ClassifiedProjectResource[] = [];
+  const otherInstalls: ClassifiedProjectResource[] = [];
+  const notSoldeck: ClassifiedProjectResource[] = [];
+  for (const resource of resources) {
+    const isRecords = resource.resourceType === 'bucket' &&
+      ((resource.systemRole !== null && RECORDS_ROLES.has(resource.systemRole)) || resource.nativeName === currentRecordsBucket);
+    if (isRecords) records.push({ name: resource.nativeName, current: resource.nativeName === currentRecordsBucket });
+    else if (resource.owner === 'this_install') thisInstall.push(resource);
+    else if (resource.owner === 'other_install') otherInstalls.push(resource);
+    else if (resource.systemRole !== null) system.push({ resourceType: resource.resourceType, name: resource.nativeName });
+    else notSoldeck.push(resource);
+  }
+  return {
+    thisInstall: countByKind(thisInstall),
+    otherInstalls: countByKind(otherInstalls),
+    recordsBuckets: records.sort((a, b) => Number(b.current) - Number(a.current) || a.name.localeCompare(b.name)),
+    soldeckSystem: system.sort((a, b) => a.resourceType.localeCompare(b.resourceType) || a.name.localeCompare(b.name)),
+    notSoldeck: countByKind(notSoldeck),
+  };
 }
 
 /**

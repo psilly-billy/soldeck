@@ -58,7 +58,8 @@ const KNOWN_SENTENCES: ReadonlyArray<readonly [string, string]> = [
   ['Backend state changed during recovery inspection.', "Soldeck's record of this environment changed while it was being checked. Try again."],
   ['Environment IAM cleanup scope changed since planning. Create a fresh plan.', `Access settings in this environment changed after the teardown was prepared. ${PREPARE_TEARDOWN_AGAIN}`],
   ['Service traffic changed or is still reconciling. Refresh the Service and create a new plan.', 'Service traffic changed, or Cloud Run is still updating it. Refresh the Service and start the change again.'],
-  ['Pin Service traffic to explicit serving revisions in Traffic controls, then create a new plan.', 'Pin Service traffic to explicit serving revisions in Traffic controls, then start the change again.'],
+  // Stored on changes refused before settings changes rolled out; such a change is no longer refused.
+  ['Pin Service traffic to explicit serving revisions in Traffic controls, then create a new plan.', "An earlier version of Soldeck refused this change because the service's traffic followed its latest revision. Start the change again: no pinning is needed now."],
   // Another run, locks and leases.
   // Only the opening sentence is replaced: the worker follows it with who took the lock, when, its
   // lock ID and how to release it, and that text is shown as it is. A lock is not always another run.

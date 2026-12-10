@@ -3,7 +3,7 @@
  *
  * The rule: Soldeck manages only the plain variables it set (the ones listed on the Service in
  * Soldeck, now or at its last successful apply) and the variables it injects itself (bound Secrets,
- * SOLDECK_EXTERNAL_DATABASES). Every other variable on the live service was set outside Soldeck
+ * SOLDECK_EXTERNAL_DATABASES, and the address of each service it may call, SOLDECK_SERVICE_URL_<NAME>). Every other variable on the live service was set outside Soldeck
  * (Cloud Console, gcloud). The runner reads those before planning and passes them back unchanged
  * (`kept_env` in the OpenTofu module), so no apply removes them.
  *
@@ -11,7 +11,9 @@
  * refreshed from Google Cloud) and names, in plain words, every variable the plan adds, changes or
  * removes, and every setting changed outside Soldeck that the plan would undo or remove.
  */
-import type { PlannedResource, ServiceSpec, WorkloadEnvVar } from '../../../packages/core/src/managed-resources';
+import {
+  serviceInvokers, serviceUrlEnvVarName, type PlannedResource, type ServiceSpec, type WorkloadEnvVar,
+} from '../../../packages/core/src/managed-resources';
 import { secretEnvVarName } from '../../../packages/core/src/managed-extras';
 import type { TofuPlanView } from './structural-apply-recovery';
 import { readWithRetry, type TransientReadOptions } from './transient-read';
@@ -107,10 +109,25 @@ function secretEnvNamesFor(serviceName: string, ...lists: readonly (readonly Pla
 }
 
 /**
+ * Names under which Soldeck gives one Service the address of each service it may call: every
+ * Service of the Environment that lets this one call it, in the plan or at its last apply (so a
+ * permission being removed in this change still counts), by variable name.
+ */
+function serviceUrlEnvNamesFor(serviceName: string, ...lists: readonly (readonly PlannedResource[])[]) {
+  const names = new Map<string, string>();
+  for (const resource of lists.flat()) {
+    if (resource.resourceType !== 'service' || !serviceInvokers(resource.spec).includes(serviceName)) continue;
+    names.set(serviceUrlEnvVarName(resource.spec.name), resource.spec.name);
+  }
+  return names;
+}
+
+/**
  * Adds to each Service the variables set outside Soldeck, from `live` (service id to its live
  * variables). A variable is Soldeck's when it is listed on the Service in Soldeck now or at the last
  * successful apply, when it has the name of a Secret Soldeck binds to this Service (now or at the last
- * apply), or SOLDECK_EXTERNAL_DATABASES.
+ * apply), when it holds the address of a service this one may call (now or at the last apply), or
+ * SOLDECK_EXTERNAL_DATABASES.
  */
 export function keepOutsideServiceEnv(
   resources: readonly PlannedResource[],
@@ -123,7 +140,7 @@ export function keepOutsideServiceEnv(
     if (!variables?.length) return resource;
     const secrets = secretEnvNamesFor(resource.spec.name, resources, applied);
     const soldeck = new Set([...envNames(resource.spec.env), ...envNames(appliedService(applied, resource.id)?.env),
-      'SOLDECK_EXTERNAL_DATABASES']);
+      ...serviceUrlEnvNamesFor(resource.spec.name, resources, applied).keys(), 'SOLDECK_EXTERNAL_DATABASES']);
     const seen = new Set<string>();
     const kept = variables.filter(variable => {
       if (soldeck.has(variable.name) || seen.has(variable.name) || secrets.has(variable.name)) return false;
@@ -239,6 +256,9 @@ export function describeServiceChanges(
     const secrets = secretEnvNamesFor(spec.name, resources, applied);
     // Bound at the last apply: Soldeck had set the variable from the Secret.
     const appliedSecrets = secretEnvNamesFor(spec.name, applied);
+    // Addresses of the services this one may call, after this change.
+    const addresses = serviceUrlEnvNamesFor(spec.name, resources);
+    const anyAddresses = serviceUrlEnvNamesFor(spec.name, resources, applied);
 
     // Variables.
     const was = planEnv(before);
@@ -250,6 +270,16 @@ export function describeServiceChanges(
       const changes: string[] = [];
       const removes: string[] = [];
       for (const [name, entry] of now) {
+        const callee = addresses.get(name);
+        if (callee !== undefined) {
+          // Soldeck's own: the address of a service this one may call.
+          if (!was.has(name)) adds.push(`${name} (the address of Service ${callee})`);
+          else if (!sameEntry(was.get(name)!, entry)) {
+            outside(`${label}: the variable ${name} was changed outside Soldeck. This change sets it back to the address of Service ${callee}.`,
+              'template.containers.env');
+          }
+          continue;
+        }
         const secret = appliedSecrets.get(name);
         if (secret !== undefined && secrets.get(name) === secret) {
           // A Secret Soldeck injects, changed in Google Cloud since (another secret, a plain value).
@@ -276,6 +306,7 @@ export function describeServiceChanges(
       for (const name of was.keys()) {
         if (now.has(name)) continue;
         if (savedValues.has(name)) removes.push(name);
+        else if (anyAddresses.has(name)) removes.push(`${name} (it may no longer call Service ${anyAddresses.get(name)})`);
         else if (name === 'SOLDECK_EXTERNAL_DATABASES' || secrets.has(name)) continue;
         else outside(`${label}: removes the variable ${name}, which was set outside Soldeck.`, 'template.containers.env');
       }

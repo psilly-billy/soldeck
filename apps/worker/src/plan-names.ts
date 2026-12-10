@@ -24,10 +24,17 @@ export const resourceLabels = new Map([
   ['google_project_iam_member', 'Cloud SQL IAM login grant'],
 ]);
 
-/** The label of a resource kind; a read replica is a Database resource under its own block name. */
+/**
+ * The label of a resource kind. A read replica is a Database resource, and a permission for one
+ * service to call another an invoker grant, each under its own block name.
+ */
 export function planResourceLabel(type: string, resourceName?: string): string {
-  return type === 'google_sql_database_instance' && resourceName === 'read_replicas'
-    ? 'Database read replica' : resourceLabels.get(type) ?? type;
+  if (type === 'google_sql_database_instance' && resourceName === 'read_replicas') return 'Database read replica';
+  // "Permission to call Service worker for Service api": the caller's service account gets the invoker role.
+  if (type === 'google_cloud_run_v2_service_iam_member' && resourceName === 'service_invoker') {
+    return 'Permission to call (Cloud Run invoker) Service';
+  }
+  return resourceLabels.get(type) ?? type;
 }
 
 /** Attribute that holds a resource's own name in the plan, by resource kind. */

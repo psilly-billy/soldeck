@@ -7,7 +7,7 @@ import {
   Pencil, Rocket, ScrollText, ShieldAlert, ShieldCheck, ShieldQuestion, Tag, Trash2, Unlink,
 } from 'lucide-react';
 import { cn } from 'cn';
-import { effectiveTrafficMatches, summarizeEffectiveTraffic } from '@soldeck/core';
+import { effectiveTrafficMatches, serviceInvokers, serviceUrlEnvVarName, summarizeEffectiveTraffic } from '@soldeck/core';
 import type {
   Deployment, GitDeploymentSourceSummary, OwnershipChange, ServiceAdoptionSummary, ServiceTrafficTarget,
   ExternalResourceObservation,
@@ -223,6 +223,42 @@ function includeServingRevisions(
     revisions.set(id, { ...revision, trafficPercent: summary.weights.get(id) ?? 0, tags });
   }
   return [...revisions.values()];
+}
+
+/**
+ * Which revisions serve, and whether the newest revision (the latest settings) is among them. A
+ * settings change gives a service a new revision, and it serves only once traffic reaches it.
+ */
+export function servingSettingsNote(overview: (Pick<ObservedServiceOverview,
+  'effectiveTraffic' | 'latestReadyRevision' | 'latestCreatedRevision'> & Partial<Pick<ObservedServiceOverview, 'conditions' | 'reconciling'>>) | undefined,
+): { current: boolean; text: string } | null {
+  const latestReady = overview?.latestReadyRevision?.split('/').at(-1);
+  const newest = overview?.latestCreatedRevision?.split('/').at(-1);
+  const summary = overview ? summarizeEffectiveTraffic(overview.effectiveTraffic, latestReady) : null;
+  if (!summary || !newest) return null;
+  const serving = [...summary.weights].filter(([, weight]) => weight > 0);
+  if (!serving.length) return null;
+  const list = serving.map(([revision, weight]) => `${revision} (${weight}%)`).join(', ');
+  const share = summary.weights.get(newest) ?? 0;
+  if (share === 100) return { current: true, text: `Revision ${newest} serves all traffic and has the latest settings.` };
+  // Only the newest revision is known to have the latest settings: an older one may have the same settings
+  // (a deploy of a new image keeps them) or earlier ones, so the others are not said to differ.
+  if (share > 0) return { current: true, text: `Serving: ${list}. Revision ${newest} has the latest settings; the others may have earlier ones.` };
+  const earlier = 'The serving revisions may have earlier settings.';
+  if (overview?.reconciling) {
+    return { current: false, text: `Serving: ${list}. The newest revision, ${newest}, has the latest settings; Cloud Run is still preparing it, so it gets no traffic yet. ${earlier}` };
+  }
+  // The service's own conditions say whether its newest revision failed (ConfigurationsReady). Cloud
+  // Run does not move latestReadyRevision to a ready revision that has 0% on a pinned service (a
+  // staged one), so that field alone cannot tell a failed revision from a ready one.
+  const failing = failingConditions(overview?.conditions);
+  if (failing.length) {
+    const reason = failing.find(condition => condition.message)?.message?.replace(/\.$/, '');
+    return { current: false, text: `Serving: ${list}. The newest revision, ${newest}, has the latest settings but Cloud Run reports a failure, `
+      + `so it gets no traffic${reason ? `: ${reason}` : ''}. ${earlier} Correct the settings and apply again, or deploy again.` };
+  }
+  return { current: false, text: `Serving: ${list}. The newest revision, ${newest}, is ready with the latest settings and gets no traffic yet. `
+    + `${earlier} Send it traffic in Traffic controls when you are ready, or deploy again.` };
 }
 
 function failingConditions(conditions: readonly ObservedCondition[] | undefined): ObservedCondition[] {
@@ -826,6 +862,13 @@ function ServiceDetailBody({
   const ingress = formatIngressLabel(overview?.ingress);
   // Soldeck's own setting; an adopted Service keeps its access configuration in GCP.
   const configuredExposure = origin === 'managed' && !isAdopted ? exposureFromSpec(managedSpec) : null;
+  // Services of the same environment allowed to call this one (Soldeck setting).
+  // A caller may call the service once its grant is applied; one only in the saved settings is pending.
+  const chosenCallers = configuredExposure ? serviceInvokers(managedSpec) : [];
+  const appliedCallers = configuredExposure ? serviceInvokers(appliedSpec) : [];
+  const callers = appliedCallers.filter(name => chosenCallers.includes(name));
+  const pendingCallers = chosenCallers.filter(name => !appliedCallers.includes(name));
+  const leavingCallers = appliedCallers.filter(name => !chosenCallers.includes(name));
   const authInfo = overview?.authentication;
   const authStyle = accessPresentation(authInfo?.state ?? 'unknown', authInfo?.evidence);
   const AuthIcon = authStyle.Icon;
@@ -834,6 +877,7 @@ function ServiceDetailBody({
   const effectiveTraffic = overview?.effectiveTraffic ?? [];
   const latestReadyRevision = overview?.latestReadyRevision?.split('/').at(-1);
   const trafficDiverged = Boolean(overview && !effectiveTrafficMatches(desiredTraffic, effectiveTraffic, latestReadyRevision));
+  const servingNote = servingSettingsNote(overview);
   const revisions = useMemo(() => {
     const firstPage = data?.revisionsOrExecutions ?? [];
     const listed = mergeRevisionPages(firstPage, earlierRevisions);
@@ -1109,6 +1153,38 @@ function ServiceDetailBody({
                 </p>
               </div>
             )}
+            {configuredExposure && (configuredExposure !== 'internal' || appliedCallers.length > 0) && (
+              <div className="rounded-xl border border-border bg-muted/30 p-3.5" data-testid="service-callers">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Services that may call it (Soldeck setting)</p>
+                {callers.length > 0 && (
+                  <>
+                    <p className="mt-1 break-all font-mono text-sm font-medium text-foreground">{callers.join(', ')}</p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                      Each one&apos;s service account has the Cloud Run invoker role on this service only. They find its address in{' '}
+                      <span className="font-mono">{serviceUrlEnvVarName(serviceName)}</span> and send a Google ID token for that address.
+                      Change it in Settings.
+                    </p>
+                  </>
+                )}
+                {pendingCallers.length > 0 && (
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground" data-testid="service-callers-pending">
+                    Pending: <span className="break-all font-mono text-foreground">{pendingCallers.join(', ')}</span>{' '}
+                    {pendingCallers.length === 1 ? 'is' : 'are'} chosen but may not call it yet. The permission is granted when the change is applied.
+                  </p>
+                )}
+                {leavingCallers.length > 0 && (
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground" data-testid="service-callers-leaving">
+                    Pending removal: <span className="break-all font-mono text-foreground">{leavingCallers.join(', ')}</span>{' '}
+                    may still call it until the change is applied.
+                  </p>
+                )}
+                {!chosenCallers.length && !appliedCallers.length && (
+                  <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                    None. Choose services of this environment that may call it in Settings.
+                  </p>
+                )}
+              </div>
+            )}
             <div className="rounded-xl border border-border bg-muted/30 p-3.5">
               <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Network ingress</p>
               <p className="mt-1 text-sm font-medium text-foreground">{ingress.label}</p>
@@ -1140,6 +1216,11 @@ function ServiceDetailBody({
             <h2 className="text-sm font-semibold tracking-tight text-foreground">Traffic routing</h2>
             {trafficDiverged && <StatusPill tone="progress">Desired differs from effective</StatusPill>}
           </div>
+          {servingNote && (
+            <p data-testid="serving-settings" className={cn('text-sm', servingNote.current ? 'text-muted-foreground' : 'text-foreground')}>
+              {servingNote.text}
+            </p>
+          )}
           <TrafficAllocationList
             title="Effective traffic (serving now)"
             allocations={effectiveTraffic}

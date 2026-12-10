@@ -171,7 +171,7 @@ test('blocks unprovisioned managed Jobs and disconnected targets', async () => {
   const port = new FakeJobsAdapter();
   const ops = jobs(harness.pool, operator, port);
   await expect(ops.run('managed', managedId, {})).rejects.toMatchObject({ code: 'not_provisioned' });
-  await harness.targets.disconnect(target.id);
+  await harness.targets.disconnect(target.id, { confirmProjectId: target.projectId });
   await expect(ops.observe('external', id)).rejects.toMatchObject({ code: 'target_disconnected' });
   expect(port.calls).toHaveLength(0);
 });

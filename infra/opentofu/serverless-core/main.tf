@@ -66,12 +66,39 @@ locals {
     if(secret.has_value || (secret.version != null && secret.version != "")) && length(setintersection(secret.bound_workloads, local.workload_names)) > 0
   }
 
-  # Every variable name each service gets: plain, kept from outside Soldeck, and bound Secrets.
+  # Permission for one service to call another, keyed "<service id>/service/<caller id>": the caller
+  # is a service of this Environment named in the service's `invokers`.
+  service_invoker_bindings = merge([
+    for service_id, service in var.services : {
+      for caller_id, caller in var.services : "${service_id}/service/${caller_id}" => {
+        service_id = service_id
+        caller_id  = caller_id
+      }
+      if caller_id != service_id && contains(service.invokers, caller.name)
+    }
+  ]...)
+
+  # The project number, read only when a service may call another: it is part of a service's address.
+  project_number = one(data.google_project.current[*].number)
+
+  # The address of each service a service may call, by variable name. The address is the service's
+  # deterministic run.app URL, known before the service exists, so two services may call each other.
+  service_url_env = {
+    for caller_id, caller in var.services : caller_id => {
+      for binding in values(local.service_invoker_bindings) :
+      "SOLDECK_SERVICE_URL_${upper(replace(var.services[binding.service_id].name, "-", "_"))}" => "https://${var.services[binding.service_id].name}-${local.project_number}.${var.region}.run.app"
+      if binding.caller_id == caller_id
+    }
+  }
+
+  # Every variable name each service gets: plain, kept from outside Soldeck, bound Secrets and the
+  # addresses of the services it may call.
   service_env_names = {
     for id, service in var.services : id => concat(
       [for variable in service.env : variable.name],
       [for variable in service.kept_env : variable.name],
       [for secret in values(local.injectable_secrets) : secret.env_name if contains(secret.bound_workloads, service.name)],
+      keys(local.service_url_env[id]),
     )
   }
 
@@ -151,6 +178,9 @@ resource "google_cloud_run_v2_service" "services" {
   labels              = local.labels
 
   template {
+    # Null lets Cloud Run name a new revision. The runner sets the deployed revision's own name only
+    # when nothing else in the template changes, so an unrelated change makes no new revision.
+    revision                         = each.value.revision
     labels                           = local.ownership_labels
     service_account                  = google_service_account.runtime["service/${each.key}"].email
     max_instance_request_concurrency = each.value.max_concurrency
@@ -237,6 +267,14 @@ resource "google_cloud_run_v2_service" "services" {
           }
         }
       }
+      # The address of each service this one may call. None: no block, so the service plans as before.
+      dynamic "env" {
+        for_each = local.service_url_env[each.key]
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
     }
 
     dynamic "vpc_access" {
@@ -256,7 +294,7 @@ resource "google_cloud_run_v2_service" "services" {
 
     precondition {
       condition     = length(local.service_env_names[each.key]) == length(toset(local.service_env_names[each.key]))
-      error_message = "A plain environment variable of service ${each.value.name} has the same name as a bound Secret or a variable set outside Soldeck. Rename the variable or unbind the Secret."
+      error_message = "A plain environment variable of service ${each.value.name} has the same name as a bound Secret, a variable set outside Soldeck, or the address of a service it may call. Rename the variable or unbind the Secret."
     }
   }
 
@@ -271,6 +309,22 @@ resource "google_cloud_run_v2_service_iam_member" "public_invoker" {
   location = var.region
   role     = "roles/run.invoker"
   member   = "allUsers"
+}
+
+# Services that may call another service of this Environment: each caller's own runtime service
+# account gets the invoker role on that one service only. Non-authoritative (iam_member), like the
+# public grant, so other invoker grants on the service are never replaced.
+resource "google_cloud_run_v2_service_iam_member" "service_invoker" {
+  for_each = local.service_invoker_bindings
+  name     = google_cloud_run_v2_service.services[each.value.service_id].name
+  location = var.region
+  role     = "roles/run.invoker"
+  member   = google_service_account.runtime["service/${each.value.caller_id}"].member
+}
+
+data "google_project" "current" {
+  count      = length(local.service_invoker_bindings) > 0 ? 1 : 0
+  project_id = var.project_id
 }
 
 resource "google_cloud_run_v2_job" "jobs" {
@@ -588,9 +642,9 @@ resource "google_secret_manager_secret_iam_member" "runtime" {
 }
 
 resource "google_storage_bucket" "buckets" {
-  for_each                    = var.buckets
-  name                        = each.value.name
-  location                    = var.region
+  for_each      = var.buckets
+  name          = each.value.name
+  location      = var.region
   storage_class = each.value.storage_class
   # Soldeck's ownership labels come last, so a user label can never replace them.
   labels                      = merge(each.value.labels, local.labels)

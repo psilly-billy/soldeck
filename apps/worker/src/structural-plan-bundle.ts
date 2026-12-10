@@ -1,3 +1,4 @@
+import { validPlannedRollouts, type PlannedServiceRollout } from './structural-service-traffic';
 import {
   environmentStatePrefix,
   StructuralRecoveryConflictError,
@@ -66,6 +67,11 @@ export interface PlanMetadata {
   apisToTurnOn?: string[];
   /** When the preview was made (ISO time). Missing on plans made before previews had an age. */
   plannedAt?: string;
+  /**
+   * What the preview said happens to the traffic of each service whose settings change (it gets a
+   * new revision). Missing: none, or a plan made before settings changes rolled out.
+   */
+  serviceRollouts?: PlannedServiceRollout[];
 }
 
 export function statePrefix(target: Pick<OpenTofuEnvironment, 'organizationId' | 'environmentId'>) {
@@ -165,6 +171,7 @@ export async function loadSavedPlanBundle(
     )) ||
     typeof metadata.legacyRuntimeMember !== 'string' ||
     (metadata.plannedAt !== undefined && !(typeof metadata.plannedAt === 'string' && Number.isFinite(Date.parse(metadata.plannedAt)))) ||
+    (metadata.serviceRollouts !== undefined && !validPlannedRollouts(metadata.serviceRollouts)) ||
     (metadata.apisToTurnOn !== undefined && !(Array.isArray(metadata.apisToTurnOn) &&
       metadata.apisToTurnOn.every(api => typeof api === 'string' && /^[a-z0-9.-]+\.googleapis\.com$/.test(api)))) ||
     ![

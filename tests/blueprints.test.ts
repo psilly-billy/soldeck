@@ -1,13 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
 import {
-  BLUEPRINT_CATALOG, blueprintHasPublicService, expandBlueprint, parseBlueprintLaunchRequest, parseServiceSpec, serviceExposure,
+  BLUEPRINT_CATALOG, blueprintBucketSuffix, blueprintHasPublicService, expandBlueprint as expandFor, parseBlueprintLaunchRequest,
+  parseBlueprintPreviewRequest, parseServiceSpec, serviceExposure, type BlueprintId,
 } from '../packages/core/src';
+
+const launchId = randomUUID();
+const expandBlueprint = (id: BlueprintId, input: unknown) => expandFor(id, input, launchId);
+const suffix = blueprintBucketSuffix(launchId);
 
 test('version 1 catalog expands all stacks in order', () => {
   const layouts = [
     ['web', 'db', 'config'], ['api', 'worker', 'config'], ['etl', 'data', 'config'],
-    ['admin', 'db', 'config'], ['cms', 'db', 'media', 'config'], ['n8n', 'db', 'encryption-key'],
+    ['admin', 'db', 'config'], ['n8n', 'db', 'encryption-key'],
     ['analytics', 'db', 'config'], ['site', 'assets'], ['webhook', 'processor', 'signing-key'],
     ['api', 'db', 'documents', 'config'],
   ];
@@ -15,10 +20,10 @@ test('version 1 catalog expands all stacks in order', () => {
   for (const [index, blueprint] of BLUEPRINT_CATALOG.entries()) {
     expect(blueprint).toMatchObject({ version: 1, provisioningScope: 'infrastructure' });
     expect(expandBlueprint(blueprint.id, { stackPrefix: 'x'.repeat(32) }).map(resource => resource.spec.name))
-      .toEqual(layouts[index].map(key => 'x'.repeat(32) + '-' + key));
+      .toEqual(layouts[index].map(key => 'x'.repeat(32) + '-' + key + (['data', 'assets', 'documents'].includes(key) ? '-' + suffix : '')));
   }
   expect(expandBlueprint('api-async-worker', { stackPrefix: 'p', ingress: 'public' })).toMatchObject([
-    { resourceType: 'service', spec: { ingress: 'public' } }, { resourceType: 'service', spec: { ingress: 'private' } },
+    { resourceType: 'service', spec: { ingress: 'public' } }, { resourceType: 'service', spec: { ingress: 'public', invokers: ['p-api'] } },
     { resourceType: 'secret', spec: { hasValue: false, boundWorkloads: ['p-api', 'p-worker'] } },
   ]);
   expect(expandBlueprint('scheduled-etl', { stackPrefix: 'p' })[0]).toMatchObject({ spec: { schedule: '0 * * * *' } });
@@ -59,13 +64,14 @@ test('the main service defaults to Authenticated; older ingress requests keep th
   expect(() => expandBlueprint('web-app-postgres', { stackPrefix: 'p', ingress: 'public', exposure: 'public' })).toThrow();
   expect(() => expandBlueprint('web-app-postgres', { stackPrefix: 'p', exposure: 'everyone' })).toThrow();
 
-  // Public is a real choice; the background worker stays Internal; the admin tool has no choice and stays Internal.
+  // Public is a real choice; the background worker stays Authenticated without public access, whatever the main
+  // service is; the admin tool has no choice and is Authenticated.
   const [api, worker] = expandBlueprint('api-async-worker', { stackPrefix: 'p', exposure: 'public' });
   expect(api.spec).toMatchObject({ ingress: 'public', allowUnauthenticated: true });
-  expect(serviceExposure(worker.spec)).toBe('internal');
+  expect(serviceExposure(worker.spec)).toBe('authenticated');
   expect(blueprintHasPublicService([api, worker])).toBe(true);
   expect(blueprintHasPublicService(expandBlueprint('api-async-worker', { stackPrefix: 'p' }))).toBe(false);
-  expect(serviceExposure(expandBlueprint('internal-admin-tool', { stackPrefix: 'p' })[0].spec)).toBe('internal');
+  expect(serviceExposure(expandBlueprint('internal-admin-tool', { stackPrefix: 'p' })[0].spec)).toBe('authenticated');
   expect(() => expandBlueprint('internal-admin-tool', { stackPrefix: 'p', exposure: 'public' })).toThrow();
 });
 
@@ -84,4 +90,80 @@ test('a launch request may carry the Public confirmation, and nothing else extra
   expect(parseBlueprintLaunchRequest(base)).not.toHaveProperty('confirmPublicAccess');
   expect(parseBlueprintLaunchRequest({ ...base, confirmPublicAccess: true })).toMatchObject({ confirmPublicAccess: true });
   expect(() => parseBlueprintLaunchRequest({ ...base, confirmPublicAccess: 'yes' })).toThrow();
+});
+
+test('no blueprint offers a database engine Soldeck cannot create', () => {
+  // Soldeck creates PostgreSQL only. WordPress needs MySQL or MariaDB, so its starter is gone.
+  expect(BLUEPRINT_CATALOG.map(blueprint => blueprint.id)).not.toContain('wordpress-cms');
+  expect(BLUEPRINT_CATALOG.some(blueprint => /wordpress|mysql|mariadb/i.test(JSON.stringify(blueprint)))).toBe(false);
+  expect(() => parseBlueprintPreviewRequest({ blueprintId: 'wordpress-cms', params: { stackPrefix: 'wp' } }))
+    .toThrow(expect.objectContaining({ code: 'blueprint_not_found' }));
+});
+
+test('bucket names are unique per launch, stable for one launch, and valid in Google Cloud', () => {
+  const bucketName = (id: BlueprintId, requestId: string, stackPrefix = 'wp') =>
+    expandFor(id, { stackPrefix }, requestId).find(resource => resource.resourceType === 'bucket')!.spec.name;
+  const first = randomUUID();
+  for (const id of ['scheduled-etl', 'static-site-spa', 'ai-rag-service'] as const) {
+    // The same launch (a preview, then the launch, then a repeated request) names the same bucket.
+    expect(bucketName(id, first)).toBe(bucketName(id, first.toUpperCase()));
+    expect(bucketName(id, first)).toMatch(/^wp-[a-z]+-[0-9a-z]{5}$/);
+    // A second launch, in this project or another, gets another name.
+    expect(bucketName(id, randomUUID())).not.toBe(bucketName(id, first));
+  }
+  // Many launches with the same prefix, even with requestIds one apart: no two share a bucket name.
+  const requestIds = Array.from({ length: 1000 }, (_, i) => '00000000-0000-4000-8000-' + i.toString(16).padStart(12, '0'));
+  expect(new Set(requestIds.map(requestId => bucketName('static-site-spa', requestId))).size).toBe(1000);
+  // The longest prefix with the longest bucket key still fits Soldeck's 48 characters.
+  expect(bucketName('ai-rag-service', first, 'x'.repeat(32))).toHaveLength(48);
+  // Only the bucket gets an ending: services, databases and secrets keep the names shown in the docs.
+  expect(expandFor('ai-rag-service', { stackPrefix: 'wp' }, first).filter(r => r.resourceType !== 'bucket').map(r => r.spec.name))
+    .toEqual(['wp-api', 'wp-db', 'wp-config']);
+  // Google refuses names starting with "goog" or containing "google": refused before anything is created.
+  for (const stackPrefix of ['goog', 'googly', 'my-google', 'g00gle-app']) {
+    expect(() => expandFor('static-site-spa', { stackPrefix }, first)).toThrow(expect.objectContaining({ code: 'invalid_blueprint_params' }));
+  }
+  expect(() => expandFor('web-app-postgres', { stackPrefix: 'googly' }, first)).not.toThrow();
+  expect(() => expandFor('static-site-spa', { stackPrefix: 'p' }, 'not-a-uuid')).toThrow();
+  // A preview may name its launch; the launch request keeps requiring one.
+  expect(parseBlueprintPreviewRequest({ blueprintId: 'static-site-spa', params: { stackPrefix: 'p' }, requestId: first.toUpperCase() }))
+    .toMatchObject({ requestId: first });
+  expect(() => parseBlueprintPreviewRequest({ blueprintId: 'static-site-spa', params: { stackPrefix: 'p' }, requestId: 'x' })).toThrow();
+});
+
+test('each blueprint asks for the permission to create what it creates, and to grant a service leave to call another', () => {
+  const kindPermission = {
+    service: 'run.services.create', job: 'run.jobs.create', database: 'cloudsql.instances.create',
+    bucket: 'storage.buckets.create', secret: 'secretmanager.secrets.create',
+  };
+  for (const blueprint of BLUEPRINT_CATALOG) {
+    const resources = expandBlueprint(blueprint.id, { stackPrefix: 'p' });
+    const kinds = new Set(resources.map(resource => resource.resourceType));
+    const grants = resources.some(resource => resource.resourceType === 'service' && (resource.spec as { invokers?: string[] }).invokers?.length);
+    expect([...new Set(blueprint.requiredPermissions)].sort())
+      .toEqual([...[...kinds].map(kind => kindPermission[kind]), ...(grants ? ['run.services.setIamPolicy'] : [])].sort());
+  }
+  for (const id of ['api-async-worker', 'webhook-receiver'] as const) {
+    expect(BLUEPRINT_CATALOG.find(blueprint => blueprint.id === id)!.requiredPermissions).toContain('run.services.setIamPolicy');
+  }
+  expect(BLUEPRINT_CATALOG.find(blueprint => blueprint.id === 'scheduled-etl')!.requiredPermissions).not.toContain('run.services.create');
+});
+
+test('every blueprint service can be reached by someone, and the text says who', () => {
+  for (const blueprint of BLUEPRINT_CATALOG) {
+    const [main, ...rest] = expandBlueprint(blueprint.id, { stackPrefix: 'p' });
+    // A main service nobody outside the project's network can open (Internal by force) would not work as launched.
+    if (main.resourceType === 'service' && !blueprint.parameters.some(parameter => parameter.key === 'exposure')) {
+      expect(serviceExposure(main.spec)).not.toBe('internal');
+    }
+    const second = rest.find(resource => resource.resourceType === 'service');
+    if (second) {
+      // Reachable by the main service, and by nobody without permission: Authenticated, never Public, and
+      // the main service is the one service given the invoker role on it.
+      expect(serviceExposure(second.spec)).toBe('authenticated');
+      expect(second.resourceType === 'service' && second.spec.invokers).toEqual([main.spec.name]);
+      expect(blueprint.limitations.join(' ')).toMatch(/only the main service may call it/);
+      expect(blueprint.postDeploySteps.join(' ')).toMatch(/SOLDECK_SERVICE_URL_<PREFIX>_(WORKER|PROCESSOR).*ID token/);
+    }
+  }
 });

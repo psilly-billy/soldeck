@@ -455,7 +455,10 @@ export function activityView(event: ActivityEvent, entry: AuditLogEntry | null =
     occurredAt: event.occurredAt,
     completedAt: null,
     status,
-    summary: envDeleted ? 'The environment this happened in has since been deleted.' : null,
+    summary: envDeleted ? 'The environment this happened in has since been deleted.'
+      // Where a service's traffic went after a change gave it a new revision, in one sentence.
+      : shown?.action === 'structural_service_traffic' && typeof shown.details?.summary === 'string' ? shown.details.summary
+      : null,
     failure,
     nextAction: null,
     links,
