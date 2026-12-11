@@ -217,7 +217,7 @@ function toMetadata(object: { name?: string; generation?: string; size?: string;
 
 /**
  * Cloud Storage for Soldeck's state buckets, as the signed-in Google account. Also serves "Move
- * state to this project". There is no delete method.
+ * state to this project". There is no delete method, and the only write is the move's note.
  */
 export class GcpStateStorage implements StateStoragePort {
   constructor(private readonly tokenProvider: StateBucketTokenProvider) {}
@@ -284,5 +284,21 @@ export class GcpStateStorage implements StateStoragePort {
       if (!rewriteToken) throw new Error('Cloud Storage stopped the copy without a continuation token.');
     }
     throw new Error(`Copying ${source.name} did not finish.`);
+  }
+
+  /** Media upload of the state-move note, only at `ifGenerationMatch` ('0': only when absent). Never retried blind. */
+  async writeMovedMarker(bucket: string, name: string, bytes: Buffer, ifGenerationMatch: string) {
+    const url = new URL(`https://storage.googleapis.com/upload/storage/v1/b/${encodeURIComponent(bucket)}/o`);
+    url.searchParams.set('uploadType', 'media');
+    url.searchParams.set('name', name);
+    url.searchParams.set('ifGenerationMatch', ifGenerationMatch);
+    url.searchParams.set('fields', OBJECT_FIELDS);
+    const written = await this.tokenProvider.requestJson<StateObjectMetadata>(null, url.toString(), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: new Uint8Array(bytes),
+    }).catch(error => {
+      if (status(error) === 412) throw new Error(`${name} was written by someone else at the same time`);
+      throw error;
+    });
+    return toMetadata(written);
   }
 }

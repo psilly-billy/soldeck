@@ -1,3 +1,4 @@
+import { installInstanceScope } from './environment-records';
 import { soldeckArtifactRepository } from '../../core/src/system-resources';
 import { installConflictFromDatabaseError } from '../../core/src/install-identity';
 import { randomUUID } from 'node:crypto';
@@ -1280,11 +1281,12 @@ export async function runAuditTeardownWorker(
           );
 
         const install = await getInstallIdentity(client);
-        return { teardown, environment, managedRows, install, confirmedOverrides };
+        const instance = await installInstanceScope(client);
+        return { teardown, environment, managedRows, install, instance, confirmedOverrides };
       });
 
       if (!loaded) return;
-      const { teardown: loadedTeardown, environment, managedRows, install, confirmedOverrides } = loaded;
+      const { teardown: loadedTeardown, environment, managedRows, install, instance, confirmedOverrides } = loaded;
 
       const persisted = splitPersistedAuditResources(loadedTeardown.auditResources);
       const auditResources = [...new Map([
@@ -1338,7 +1340,7 @@ export async function runAuditTeardownWorker(
             const choice = row.resourceType === 'database' ? parseStoredDeletionChoice(row.deletionChoice) : null;
             return choice ? [{ instanceName: row.name, backup: choice.backup }] : [];
           }),
-          installId: install.installId, ownPreviousInstallIds: install.ownPreviousInstallIds, confirmedOverrides,
+          installId: install.installId, ownPreviousInstallIds: install.ownPreviousInstallIds, instance, confirmedOverrides,
           // A destroy preview that waits for approval changes nothing in Google Cloud.
           mayCreateRecordsBucket: autoConfirm,
         };
@@ -1415,6 +1417,7 @@ export async function runAuditTeardownWorker(
               await recordInstallConflict(client, {
                 organizationId, environmentId: environment.id, kind: 'state_marker',
                 otherInstallId: error.conflict.otherInstallId, evidence: { source: 'teardown_worker', teardownId },
+                seenRunningAt: error.conflict.seenRunningAt ?? null,
               });
             }
             const updated = await client.query(

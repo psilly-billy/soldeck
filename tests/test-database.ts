@@ -139,19 +139,9 @@ export async function sweepStaleTestDatabases(admin: Pool, now = Date.now(), max
   for (const { datname, connections } of rows) {
     if (!isTestDatabaseName(datname) || connections > 0) continue;
     let createdAt = testDatabaseCreatedAt(datname);
-    if (createdAt === null) {
-      // Older harness names carry no timestamp: use the database directory's creation time when the
-      // role may read it (superuser, as in the Compose database). Otherwise leave it alone.
-      try {
-        const stat = await admin.query<{ created: Date }>(
-          `SELECT (pg_stat_file('base/' || oid || '/PG_VERSION')).modification AS created FROM pg_database WHERE datname = $1`,
-          [datname],
-        );
-        createdAt = stat.rows[0]?.created?.getTime() ?? null;
-      } catch {
-        createdAt = null;
-      }
-    }
+    // Older harness names carry no timestamp: use the database directory's creation time when the role may
+    // read it. Otherwise leave it alone.
+    if (createdAt === null) createdAt = await databaseCreatedAt(admin, datname);
     if (createdAt === null || now - createdAt < maxAgeMs) continue;
     try {
       await admin.query(`DROP DATABASE IF EXISTS ${quoteIdentifier(datname)}`);
@@ -185,14 +175,15 @@ export function templateDatabaseName(root: string): string {
  * dropped and built again. Templates of other schema versions that nobody is connected to are
  * dropped. A failing migration fails here, loudly.
  */
-export async function ensureTemplateDatabase(admin: Pool, root: string): Promise<string | null> {
+export async function ensureTemplateDatabase(admin: Pool, root: string, now = Date.now()): Promise<string | null> {
   const template = templateDatabaseName(root);
   const existing = await admin.query<{ datname: string; connections: number }>(
     `SELECT d.datname, (SELECT count(*)::int FROM pg_stat_activity a WHERE a.datname = d.datname) AS connections
        FROM pg_database d WHERE d.datname LIKE 'soldeck%test%template%'`,
   );
-  for (const { datname, connections } of existing.rows) {
-    if (datname === template || !isTemplateDatabaseName(datname) || connections > 0) continue;
+  const others = await Promise.all(existing.rows.filter(row => row.datname !== template && isTemplateDatabaseName(row.datname))
+    .map(async row => ({ ...row, createdAt: await databaseCreatedAt(admin, row.datname) })));
+  for (const datname of oldTemplatesToDrop(others, now)) {
     await admin.query(`DROP DATABASE IF EXISTS ${quoteTemplate(datname)}`).catch(() => {});
   }
   const url = new URL(adminDatabaseUrl().href);
@@ -220,6 +211,32 @@ export async function ensureTemplateDatabase(admin: Pool, root: string): Promise
     await pool.end();
   }
   return template;
+}
+
+/**
+ * The other templates the global setup may drop: built for other schema code, nobody connected, and made
+ * longer ago than a run of the suite lasts (`STALE_TEST_DATABASE_AGE_MS`). Another run that is still going,
+ * started before the schema code here changed, copies its own template between tests: nobody is connected to it
+ * at that moment, so "nobody connected" alone would take it away under that run. A template whose age cannot be
+ * read is left alone.
+ */
+export function oldTemplatesToDrop(templates: Array<{ datname: string; connections: number; createdAt: number | null }>, now: number,
+  maxAgeMs = STALE_TEST_DATABASE_AGE_MS): string[] {
+  return templates.filter(row => isTemplateDatabaseName(row.datname) && row.connections === 0 && row.createdAt !== null && now - row.createdAt >= maxAgeMs)
+    .map(row => row.datname);
+}
+
+/** When a database was made: its directory's PG_VERSION file, when the role may read it (superuser, as in the Compose database). */
+async function databaseCreatedAt(admin: Pool, datname: string): Promise<number | null> {
+  try {
+    const stat = await admin.query<{ created: Date }>(
+      `SELECT (pg_stat_file('base/' || oid || '/PG_VERSION')).modification AS created FROM pg_database WHERE datname = $1`,
+      [datname],
+    );
+    return stat.rows[0]?.created?.getTime() ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** The last step of building a template leaves a marker table; a template without it was interrupted. */

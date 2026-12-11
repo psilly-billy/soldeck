@@ -118,7 +118,8 @@ The message says who took the lock (a Soldeck worker or an OpenTofu command, on 
 | `pnpm doctor`: "schema version N; this checkout expects M" | The database is older than the code, which is normal after an update. Start Soldeck with `pnpm start`, and the web app and worker will bring the database up to date. |
 | "This database already has 12 tables but was never set up by Soldeck, so Soldeck will not add its own tables to it. ..." | `DATABASE_URL` points at a database holding something else. Point it at an empty database, remove `DATABASE_URL` to use the bundled one, or restore a Soldeck backup into it. |
 | "This database was restored or copied. Is this install replacing the original?" at the top of every page | Soldeck found that its database was restored from a backup or copied. Click **Yes, this install replaces the original** only when the original no longer runs; otherwise click **No, this is a copy**. See [Multiple installs](multiple-installs.md#after-a-restore-or-copy-one-question). |
-| "From a copy of another Soldeck install's database" on an environment | Same cause. Every change to that environment asks you to confirm first until you answer the question above. |
+| "Made by another Soldeck install" on an environment | Same cause, or the environment was rebuilt from another install's records copy. Every change to that environment asks you to confirm first until you answer the question above. |
+| "Soldeck stopped changing … until you decide" at the top of every page | The records copy of an environment in its bucket is newer than this database (a restore from an older backup), or another running copy of this install writes it. Nothing in that environment changes until you answer the notice. See [Multiple installs](multiple-installs.md#when-soldeck-stops-changing-an-environment-until-you-decide). |
 
 ## Refused requests
 

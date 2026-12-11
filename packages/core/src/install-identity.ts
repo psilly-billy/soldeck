@@ -35,10 +35,16 @@ export const INSTALL_COPY_ANSWER_LABEL = 'This is a copy';
  */
 export const INSTALL_CONFLICT_TRIGGER_SQLSTATE = 'SD409';
 /**
- * How recently another install must have been seen (its state marker, or a resource labelled with
- * its id, on one of the environments to take over) for the one-click take-over to be refused. Within
- * this window the original install may still be running, so the user must type its id instead.
- * Evidence is refreshed whenever the worker or discovery sees it again.
+ * How recently another install must have been seen running on one of the environments to take
+ * over for the one-click take-over to be refused. Within this window the original install may still
+ * be running, so the user must type its id instead.
+ *
+ * "Seen running" means something only a running install does, timed by Google (see
+ * `seenRunningAt`): its OpenTofu lock object present, its install marker's heartbeat
+ * (`lastSeenAt`, rewritten every few hours by a running install), the Cloud Storage update time of
+ * its marker, records copy or state, or a resource labelled with its id that Google created within
+ * the window. A label alone is not: labels stay on resources after an install stops, so they say
+ * only that resources labelled for that install exist.
  */
 export const LIVE_INSTALL_WINDOW_HOURS = 24;
 
@@ -48,7 +54,24 @@ export type InstallConflictKind =
   /** The environment's state marker names another install. */
   | 'state_marker'
   /** Discovery found a resource labelled with this environment's id and another install's id. */
-  | 'resource_label';
+  | 'resource_label'
+  /**
+   * The environment's records copy in its bucket is newer than this database (a restore, or another
+   * database wrote it). Not a warning that can be confirmed: nothing changes until the user decides.
+   */
+  | 'records_copy_newer'
+  /**
+   * Another database runs under this same install id (the marker or the copy names another instance
+   * id). Not a warning that can be confirmed: nothing changes until the user says the other one stopped.
+   */
+  | 'another_running_copy';
+
+/** The kinds that hold every change until the user decides (no "Are you sure?" lets work through). */
+export const RECORDS_COPY_HOLD_KINDS: readonly InstallConflictKind[] = ['records_copy_newer', 'another_running_copy'];
+
+export function isRecordsCopyHold(kind: InstallConflictKind): boolean {
+  return RECORDS_COPY_HOLD_KINDS.includes(kind);
+}
 
 export interface InstallConflict {
   kind: InstallConflictKind;
@@ -58,6 +81,11 @@ export interface InstallConflict {
   otherInstallShortId: string;
   /** The one refusal sentence. */
   reason: string;
+  /**
+   * When Google's own times last showed that install running (ISO), when the evidence has such a
+   * time; see `LIVE_INSTALL_WINDOW_HOURS`. Absent or null: the evidence says nothing about whether it runs.
+   */
+  seenRunningAt?: string | null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -71,14 +99,39 @@ export function shortInstallId(installId: string): string {
   return installId.slice(0, 8);
 }
 
+/**
+ * Where an environment of another install came from, in one sentence. True for both ways it gets
+ * here: a copy (or restore) of that install's database, and a rebuild from that install's records copy.
+ */
+export function otherInstallOriginText(otherInstallId: string): string {
+  return `This environment was made by another Soldeck install (install ${shortInstallId(otherInstallId)}): ` +
+    'it came from a copy of its database or was rebuilt from its records.';
+}
+
+/** The sentence of a records-copy hold: what Soldeck found, and that changes wait for the user's decision. */
+export function recordsCopyHoldText(kind: 'records_copy_newer' | 'another_running_copy', otherId: string): string {
+  if (kind === 'records_copy_newer') {
+    return 'The records copy of this environment in its bucket is newer than this database: this database was probably restored ' +
+      'from an older backup. Soldeck changes nothing in this environment until you decide what to do (see the notice at the top of the page), ' +
+      'so nothing made since that backup is deleted by mistake.';
+  }
+  return `Another running copy of this install (database ${shortInstallId(otherId)}) works on this environment. ` +
+    'Two databases with one install id would undo each other\'s work, so Soldeck changes nothing here until you stop one of them ' +
+    'and say so (see the notice at the top of the page).';
+}
+
 /** The refusal sentence of `InstallConflictError` (the guard trigger and the worker's marker check). */
-export function installConflictRefusal(otherInstallId: string): string {
-  return `This environment came from a copy of another Soldeck install's database (install ${shortInstallId(otherInstallId)}). ` +
+export function installConflictRefusal(otherInstallId: string, kind: InstallConflictKind = 'copied_database'): string {
+  if (kind === 'records_copy_newer' || kind === 'another_running_copy') return recordsCopyHoldText(kind, otherInstallId);
+  return `${otherInstallOriginText(otherInstallId)} ` +
     'Soldeck will not change or delete its resources from here, because the original install may still be running them.';
 }
 
-export function installConflict(kind: InstallConflictKind, otherInstallId: string): InstallConflict {
-  return { kind, otherInstallId, otherInstallShortId: shortInstallId(otherInstallId), reason: installConflictRefusal(otherInstallId) };
+export function installConflict(kind: InstallConflictKind, otherInstallId: string, seenRunningAt?: string | null): InstallConflict {
+  return {
+    kind, otherInstallId, otherInstallShortId: shortInstallId(otherInstallId), reason: installConflictRefusal(otherInstallId, kind),
+    ...(seenRunningAt !== undefined ? { seenRunningAt } : {}),
+  };
 }
 
 /**
@@ -88,8 +141,10 @@ export function installConflict(kind: InstallConflictKind, otherInstallId: strin
 export function installConflictWarning(conflict: Pick<InstallConflict, 'kind' | 'otherInstallId'>): OverridableWarning {
   const other = `install ${shortInstallId(conflict.otherInstallId)}`;
   const message = conflict.kind === 'copied_database'
-    ? `This environment came from a copy of another Soldeck install's database (${other}). If that install still runs, both may change the same resources.`
-    : `Another Soldeck install (${other}) was seen working on this environment. If it still runs, both may change the same resources.`;
+    ? `${otherInstallOriginText(conflict.otherInstallId)} If that install still runs, both may change the same resources.`
+    : conflict.kind === 'resource_label'
+      ? `Resources of this environment are labelled with another Soldeck install's id (${other}). If that install still runs, both may change the same resources.`
+      : `The state marker of this environment names another Soldeck install (${other}). If that install still runs, both may change the same resources.`;
   return {
     code: 'copied_database',
     message: `${message} To stop this question, choose "${INSTALL_TAKE_OVER_LABEL}" in Settings.`,
@@ -124,7 +179,7 @@ export function installConflictFromDatabaseError(error: unknown): InstallConflic
   const pg = error as { code?: unknown; detail?: unknown } | null;
   if (!pg || typeof pg !== 'object' || pg.code !== INSTALL_CONFLICT_TRIGGER_SQLSTATE || typeof pg.detail !== 'string') return null;
   const [kind, otherInstallId] = pg.detail.split(':');
-  const known: InstallConflictKind[] = ['copied_database', 'state_marker', 'resource_label'];
+  const known: InstallConflictKind[] = ['copied_database', 'state_marker', 'resource_label', 'records_copy_newer', 'another_running_copy'];
   return new InstallConflictError(installConflict(known.includes(kind as InstallConflictKind)
     ? kind as InstallConflictKind : 'copied_database', otherInstallId ?? ''));
 }
@@ -233,6 +288,19 @@ export interface InstallMarker {
   lastAppliedAt: string;
 }
 
+/**
+ * The heartbeat of a marker: a running install rewrites its markers every few hours with
+ * `lastSeenAt` (apps/worker/src/install-marker.ts). Null when the marker has none (older markers).
+ */
+export function installMarkerHeartbeat(bytes: Buffer | string): string | null {
+  try {
+    const value = JSON.parse(typeof bytes === 'string' ? bytes : bytes.toString('utf8')) as { lastSeenAt?: unknown } | null;
+    return value && typeof value.lastSeenAt === 'string' && Number.isFinite(Date.parse(value.lastSeenAt)) ? value.lastSeenAt : null;
+  } catch {
+    return null;
+  }
+}
+
 export const INSTALL_MARKER_FILE = 'install.json';
 
 /**
@@ -296,11 +364,17 @@ export interface InstallIdentitySummary {
    */
   takeOverCandidates: InstallTakeOverCandidate[];
   /**
-   * Another install was seen recently (within `LIVE_INSTALL_WINDOW_HOURS`) on one of the
-   * environments to take over: its state marker or a resource labelled with its id. The one-click
+   * Another install was seen running recently (within `LIVE_INSTALL_WINDOW_HOURS`, by Google's
+   * times: see `LIVE_INSTALL_WINDOW_HOURS`) on one of the environments to take over. The one-click
    * take-over is refused; the user must type the previous install id. Null otherwise.
    */
   liveInstall: { lastSeenAt: string; environmentCount: number; windowHours: number } | null;
+  /**
+   * Environments whose changes are held because of their records copy (`records_copy_newer`,
+   * `another_running_copy`), shown on every page until the user decides. Only environments of
+   * projects the account reaches.
+   */
+  recordsCopyHolds?: RecordsCopyHold[];
   /** The "No, this is a copy" answer, when it still covers every candidate. */
   copyAnswer: { answeredAt: string; actor: string } | null;
   /** Whether the user should be asked "Is this install replacing the original?" on every page. */
@@ -313,3 +387,24 @@ export interface InstallTakeOverCandidate {
   environmentCount: number;
   environments: { environmentId: string; environmentName: string; cloudTargetId: string; projectId: string }[];
 }
+
+/** One environment held because of its records copy, as every page shows it. */
+export interface RecordsCopyHold {
+  kind: 'records_copy_newer' | 'another_running_copy';
+  environmentId: string;
+  environmentName: string;
+  cloudTargetId: string;
+  projectId: string;
+  /** The plain sentence (`recordsCopyHoldText`). */
+  message: string;
+  /** `records_copy_newer`: the copy in the bucket (its generation is what the decision names). */
+  bucketGeneration?: string | null;
+  bucketWrittenAt?: string | null;
+  /** `another_running_copy`: the other database's instance id and when it was last seen writing. */
+  otherInstanceId?: string | null;
+  seenAt?: string | null;
+}
+
+/** The two answers to a records-copy hold. */
+export const RECORDS_COPY_REPLACE_LABEL = 'Replace the copy in the bucket with this database';
+export const OTHER_COPY_STOPPED_LABEL = 'The other copy is stopped for good';

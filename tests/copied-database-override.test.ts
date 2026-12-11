@@ -73,7 +73,7 @@ describe('day-2 operations', () => {
     await conflict();
     await runOperationsWorker(harness.pool, harness.boss, ops);
     await expect.poll(async () => (await operationRow(operation.id)).status, { timeout: 15_000, interval: 200 }).toBe('failed');
-    expect((await operationRow(operation.id)).error_message).toContain('copy of another Soldeck install');
+    expect((await operationRow(operation.id)).error_message).toContain('made by another Soldeck install');
   }, 30_000);
 });
 

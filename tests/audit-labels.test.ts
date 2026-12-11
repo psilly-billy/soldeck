@@ -87,3 +87,29 @@ describe('activity categories', () => {
     ]);
   });
 });
+
+describe('actions written by the rebuild from a records copy', () => {
+  it('each has its own label under Infrastructure changes, not the sentence-case fallback', async () => {
+    const { REBUILD_AUDIT_ACTIONS } = await import('../packages/core/src/records-rebuild');
+    const labels = new Set<string>();
+    for (const action of Object.values(REBUILD_AUDIT_ACTIONS)) {
+      expect(knownAuditActions()).toContain(action);
+      expect(auditActionLabel(action)).toMatch(/^Rebuild environment from records: /);
+      expect(auditActionCategory(action)).toBe('infrastructure');
+      labels.add(auditActionLabel(action));
+    }
+    // Asked, refused and rebuilt read differently in the Activity list.
+    expect(labels.size).toBe(3);
+  });
+});
+
+describe('actions written by the answers to a records-copy hold', () => {
+  it('have their own labels', async () => {
+    const { RECORDS_COPY_REPLACED_ACTION, OTHER_COPY_STOPPED_ACTION } = await import('../packages/db/src/install-identity');
+    expect(auditActionLabel(RECORDS_COPY_REPLACED_ACTION)).toBe('Replace the records copy in the bucket with this database');
+    expect(auditActionCategory(RECORDS_COPY_REPLACED_ACTION)).toBe('infrastructure');
+    expect(auditActionLabel(OTHER_COPY_STOPPED_ACTION)).toBe('The other running copy of this install is stopped');
+    expect(auditActionCategory(OTHER_COPY_STOPPED_ACTION)).toBe('access');
+    expect(knownAuditActions()).toEqual(expect.arrayContaining([RECORDS_COPY_REPLACED_ACTION, OTHER_COPY_STOPPED_ACTION]));
+  });
+});

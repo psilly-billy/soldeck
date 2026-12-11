@@ -27,6 +27,7 @@ import { EnvironmentManagement } from './environment-management';
 import { InlineAlert, Panel, SectionHeader, StatusBadge } from './primitives';
 import { statusFromCloudTarget } from './resource-status';
 import { StateLocationPanel } from './state-location-panel';
+import { RecordsCopiesPanel } from './records-copies-panel';
 import { useWorkspace } from './workspace-context';
 import { ForeignInstallNotice, foreignInstallCount } from './system-resources';
 import { ProjectNameEditor } from './project-name-editor';
@@ -336,6 +337,8 @@ export function SettingsTab({
                 projectId={target.projectId}
                 disconnected={disconnected}
               />
+
+              <RecordsCopiesPanel targetId={target.id} disconnected={disconnected} />
 
               <p className="text-xs text-muted-foreground">
                 This install&apos;s id, and what to do after its database was restored or copied, are in{' '}

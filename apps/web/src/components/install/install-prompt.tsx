@@ -13,6 +13,7 @@ import {
   candidateEnvironmentCount, InstallTakeOverChoice, installSummary, TakeOverCandidateList, TAKE_OVER_QUESTION,
   type InstallSummaryWithNotice, type RecentInstallTakeOver,
 } from './install-take-over-choice';
+import { RecordsCopyHolds } from './records-copy-holds';
 
 /**
  * Closes the notice for the signed-in account, on the server: it is not shown to this account
@@ -47,56 +48,66 @@ export function InstallPrompt({ pathname }: { pathname: string }) {
     return () => controller.abort();
   }, [pathname]);
 
-  if (done) {
-    return (
-      <div className="install-prompt border-b border-border px-4 py-3 sm:px-7">
-        <div className="flex items-start gap-2">
-          <InlineAlert tone="success" className="flex-1">{done}</InlineAlert>
-          <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" onClick={() => setDone(null)}>
-            <X aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
-    );
-  }
-  // The server decides whether this account has a notice (none while the question is open, none once closed).
-  const notice = install?.recentTakeOver ?? null;
-  if (notice && closing !== notice.event) {
-    return (
-      <div className="install-prompt border-b border-border px-4 py-3 sm:px-7" data-testid="install-take-over-notice">
-        <div className="flex items-start gap-2">
-          <InlineAlert tone={notice.overrodeCopyAnswer ? 'warning' : 'info'} className="flex-1">
-            {notice.actor.includes('@') ? <Sensitive value={notice.actor} what="email address" /> : notice.actor}{' '}
-            took over install <code className="font-mono"><Sensitive value={notice.shortId} what="install ID" /></code> (
-            <time dateTime={notice.occurredAt} title={formatExact(notice.occurredAt)}>{formatRelative(notice.occurredAt)}</time>
-            ), which also covered environments in your projects
-            {notice.overrodeCopyAnswer
-              ? ' and ended the earlier "No, this is a copy" answer. Changes to them no longer ask you to confirm first.'
-              : '.'}{' '}
-            Recorded in Activity.
-          </InlineAlert>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Close"
-            onClick={() => {
-              setClosing(notice.event);
-              void closeNotice(notice)
-                .then(next => { if (next) setInstall(next); else setClosing(null); })
-                .catch(() => setClosing(null));
-            }}
-          >
-            <X aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
-    );
-  }
-  // The Settings page carries the same question in its Install section.
-  if (!install?.askTakeOver || pathname === '/settings') return null;
+  // Environments held by their records copy come first, on every page (Settings too): nothing in
+  // them changes until the user answers.
+  const holds = install && (install.recordsCopyHolds?.length ?? 0) > 0
+    ? <RecordsCopyHolds install={install} onChanged={next => setInstall(current => ({ ...next, recentTakeOver: current?.recentTakeOver ?? null }))} />
+    : null;
+  const rest = renderRest();
+  return holds ? <>{holds}{rest}</> : rest;
 
-  return <InstallPromptPanel install={install} onChanged={setInstall} onDone={setDone} />;
+  function renderRest() {
+    if (done) {
+      return (
+        <div className="install-prompt border-b border-border px-4 py-3 sm:px-7">
+          <div className="flex items-start gap-2">
+            <InlineAlert tone="success" className="flex-1">{done}</InlineAlert>
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" onClick={() => setDone(null)}>
+              <X aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
+      );
+    }
+    // The server decides whether this account has a notice (none while the question is open, none once closed).
+    const notice = install?.recentTakeOver ?? null;
+    if (notice && closing !== notice.event) {
+      return (
+        <div className="install-prompt border-b border-border px-4 py-3 sm:px-7" data-testid="install-take-over-notice">
+          <div className="flex items-start gap-2">
+            <InlineAlert tone={notice.overrodeCopyAnswer ? 'warning' : 'info'} className="flex-1">
+              {notice.actor.includes('@') ? <Sensitive value={notice.actor} what="email address" /> : notice.actor}{' '}
+              took over install <code className="font-mono"><Sensitive value={notice.shortId} what="install ID" /></code> (
+              <time dateTime={notice.occurredAt} title={formatExact(notice.occurredAt)}>{formatRelative(notice.occurredAt)}</time>
+              ), which also covered environments in your projects
+              {notice.overrodeCopyAnswer
+                ? ' and ended the earlier "No, this is a copy" answer. Changes to them no longer ask you to confirm first.'
+                : '.'}{' '}
+              Recorded in Activity.
+            </InlineAlert>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Close"
+              onClick={() => {
+                setClosing(notice.event);
+                void closeNotice(notice)
+                  .then(next => { if (next) setInstall(next); else setClosing(null); })
+                  .catch(() => setClosing(null));
+              }}
+            >
+              <X aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
+      );
+    }
+    // The Settings page carries the same question in its Install section.
+    if (!install?.askTakeOver || pathname === '/settings') return null;
+
+    return <InstallPromptPanel install={install} onChanged={setInstall} onDone={setDone} />;
+  }
 }
 
 /** The question itself (only rendered when there is something to decide, so pages without it need no router). */

@@ -21,7 +21,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
@@ -100,6 +100,31 @@ function untilStopped<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> 
 
 const waitFor = (ms: number, signal?: AbortSignal) => untilStopped(new Promise<void>(resolve => setTimeout(resolve, ms)), signal);
 
+/**
+ * Writes the owner file whole: a temporary file, then a rename over it. A reader (another process
+ * checking the lock) then never sees a half-written file, which it would take for "no owner" and, for
+ * a lock older than the lease, for a stale lock. Windows refuses the rename for a moment while a
+ * reader has the file open, so it is tried again a few times.
+ */
+async function writeOwner(lock: string, owner: LockOwner): Promise<void> {
+  const file = join(lock, 'owner.json');
+  const temporary = `${file}.${process.pid}.tmp`;
+  await writeFile(temporary, JSON.stringify(owner));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(temporary, file);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 4 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) {
+        await rm(temporary, { force: true }).catch(() => {});
+        throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+  }
+}
+
 async function readOwner(lock: string): Promise<LockOwner | null> {
   try {
     const owner = JSON.parse(await readFile(join(lock, 'owner.json'), 'utf8'));
@@ -160,7 +185,7 @@ async function acquireCrossProcessLock(cacheDir: string, options: ProviderCacheL
     try {
       await mkdir(lock);
       const owner = { pid: process.pid, instance: INSTANCE, at: now() };
-      await writeFile(join(lock, 'owner.json'), JSON.stringify(owner));
+      await writeOwner(lock, owner);
       return { lock, owner };
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
@@ -200,7 +225,7 @@ export async function withProviderCache<T>(cacheDir: string, work: () => Promise
     const { lock, owner } = await acquireCrossProcessLock(cacheDir, options);
     const now = options.now ?? Date.now;
     const heartbeat = setInterval(() => {
-      void writeFile(join(lock, 'owner.json'), JSON.stringify({ ...owner, at: now() })).catch(() => {});
+      void writeOwner(lock, { ...owner, at: now() }).catch(() => {});
     }, options.heartbeatMs ?? CACHE_LOCK_HEARTBEAT_MS);
     heartbeat.unref();
     try {

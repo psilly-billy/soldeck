@@ -144,6 +144,8 @@ const DECISIONS: Record<string, string> = {
   'body requestId': 'other',
   'body buildId': 'other',
   'body externalBackupId': 'other',
+  'body githubInstallationId': 'other',
+  'body githubRepositoryId': 'other',
   'body previousInstallId': 'other',
   'body expectedInstallIds': 'other',
   'body event on /api/install/take-over-notice': 'other',
@@ -169,6 +171,7 @@ const QUERY_NAMES_THAT_CARRY_NO_ID: Record<string, string> = {
   githubSetup: 'The outcome GitHub sent back, as a word.',
   includeLogs: 'A yes or no.',
   installation_id: 'The number GitHub gave an App installation, as GitHub names it.',
+  job: 'The id of a queued records request (GET /api/cloud-targets/[id]/records-copies?job=), not a row of a project. Answered only for the project in the path.',
   kind: 'A kind of resource, by name.',
   limit: 'A number.',
   link: 'The access key of this computer (docs/adr/0008). Not an id of a row.',
@@ -220,6 +223,7 @@ const BODY_NAMES_NOT_SENT_AS_ROW_IDS: Record<string, string> = {
   blueprintId: 'The name of a blueprint that ships with Soldeck, such as "web-app".',
   // The id of an install. An install is not a row of a project.
   installId: 'The id of an install, in what the server answers.',
+  instanceId: 'The id of one database of an install (in the install marker and the records copy); never sent to look up a row.',
   otherInstallId: 'The id of another install, in what the server answers.',
   ownPreviousInstallIds: 'Earlier ids of this install, inside the server.',
   labelInstallId: 'The install id read from a label in Google Cloud.',
@@ -249,6 +253,7 @@ const BODY_NAMES_NOT_SENT_AS_ROW_IDS: Record<string, string> = {
  */
 const ROUTES_WITHOUT_THE_ACCOUNT_CHECK: Record<string, string> = {
   'GET /api/health': 'Says whether the server and the database are up. Reads no stored row of a project.',
+  'GET /api/backup-status': "Says how old the newest backup of Soldeck's own database is. Reads files, no stored row of a project.",
   'GET /api/auth/session': 'Says which Google account is signed in, also when none is.',
   'POST /api/auth/session': 'Signs the Google account in.',
   'DELETE /api/auth/session': 'Signs the Google account out.',

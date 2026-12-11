@@ -390,6 +390,13 @@ export interface OpenTofuEnvironment {
   /** Earlier ids of this same install (a take-over); a marker naming one is still this install's. */
   ownPreviousInstallIds?: string[];
   /**
+   * This database's instance of the install and since when objects another database of this
+   * install wrote may be replaced. With it the runner refuses when another running copy of this
+   * install (same install id, another database) wrote the state marker since. Not part of the
+   * saved plan's scope.
+   */
+  instance?: { instanceId: string; replaceOthersBefore: Date | null };
+  /**
    * Warnings the user accepted for this work (migration 051). With `copied_database` the runner
    * goes ahead although the state marker names another install. Not part of the saved plan's scope.
    */

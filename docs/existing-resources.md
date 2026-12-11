@@ -68,7 +68,9 @@ Deletion runs as a tracked operation using your Google account. You can click **
 
 Every resource Soldeck creates carries ownership labels. If a sync finds resources labelled for an environment this install does not know, Soldeck shows a project-level notice and places them in a separate read-only group. That group is labelled **Managed by another Soldeck install**. If this install's own label appears for an environment missing from its database (for example, after restoring an older backup), the group is labelled **Made by this install, environment not recorded**. Soldeck refuses changes to those resources so two installs do not fight over them. See [Running multiple installs](multiple-installs.md).
 
-If the other Soldeck install is gone for good, you can take over an orphaned Cloud Run service in the project's default region with **This is mine**. Only Cloud Run services can be claimed:
+If the other Soldeck install is gone for good, you can take over an orphaned Cloud Run service in the project's default region with **This is mine**. Only Cloud Run services can be claimed this way. If the records bucket has a copy of that environment, rebuild the whole environment instead (see [Rebuilding an environment](rebuild-from-records.md)); the claim is then refused.
+
+To claim a service:
 
 1. Click **This is mine** on the service's row and choose an **Environment** (not one in install conflict). Type the exact service name and click **Check and preview claim**.
 2. Before preparing the import preview, and again right before importing, Soldeck checks the project's records bucket for a live install marker. If another install still has a live marker, the marker is unreadable, or the bucket cannot be read, Soldeck refuses the claim.

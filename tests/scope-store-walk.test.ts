@@ -84,6 +84,8 @@ const NOT_DECIDED_BY_THE_WALK: Record<string, string> = {
   'day2Operations.requestCandidateHealthTag deploymentId': ONLY_AMONG_ITS_OWN,
   'day2Operations.triggerJobRun _resourceId':
     'Refuses every call before it reads anything: a Job run starts through jobs.run, which the walk decides.',
+  'recordsRebuild.readJob jobId':
+    'No id of a row: the id of a pg-boss job. Its answer is given only when the data of the job names the project of cloudTargetId (which the walk decides) and this organisation; tests/records-rebuild.test.ts asks for a job of one project through another and through an account that cannot reach it, and gets the same 404 as for a job that does not exist.',
   'retainedDatabaseBackups.delete backupId':
     'No id of a row: the Cloud SQL backup ID, asked of Google in the project named by cloudTargetId, which the walk decides first.',
 };
@@ -232,6 +234,10 @@ const inputs = (): Record<string, Record<string, unknown>> => ({
   'databaseAdministration.createUser': { body: { name: 'walked', password: 'A-walked-password-of-some-length-1!' } },
   'databaseAdministration.rotatePassword': { body: { name: 'walked', password: 'A-walked-password-of-some-length-1!' } },
   'jobs.cancel': { raw: { expectedExecutionUid: 'walked-uid' } },
+  // A complete choice from the list, so that a reachable project gets as far as queuing the rebuild.
+  'recordsRebuild.requestRebuild': { body: {
+    bucket: 'example-walk-seen-0001-soldeck-state', key: `soldeck/${organizationId}/00000000-0000-4000-8000-00000000bb22/records.json`, generation: '1',
+  } },
   'jobs.schedule': { raw: { action: 'pause' } },
 });
 
@@ -253,6 +259,7 @@ const TAKE_NO_ID: Record<string, string> = {
   takeOverInstall: INSTALL_ANSWER,
   closeTakeOverNotice: INSTALL_ANSWER,
   answerInstallCopy: INSTALL_ANSWER,
+  answerOtherCopyStopped: 'Takes no id of a row: "the other copy is stopped" is about the other database, so it holds for the whole install. It refuses when the account reaches no environment held by another running copy; tests/records-copy-holds.test.ts checks it.',
 };
 
 let database: TestDatabase;

@@ -12,13 +12,22 @@ type StorageError = { kind: 'storage_error'; error: Error };
 type Missing = { kind: 'not_found' };
 type Conflict = { kind: 'conflict' };
 type Found<T> = { kind: 'ok'; value: T };
-export interface ArtifactObject { bytes: Buffer; generation: string }
+export interface ArtifactObject {
+  bytes: Buffer;
+  generation: string;
+  /** When Cloud Storage wrote this generation (its `updated` time, RFC 3339), when the store knows it. */
+  updated?: string;
+}
+/** An object's generation and Cloud Storage time, without its bytes. */
+export interface ArtifactStat { generation: string; updated?: string }
 
 export interface StructuralArtifactStore {
   get(key: string): Promise<Found<ArtifactObject> | Missing | StorageError>;
   putImmutable(key: string, bytes: Buffer): Promise<Found<string> | Conflict | StorageError>;
   put(key: string, bytes: Buffer, ifGenerationMatch: string): Promise<Found<string> | Conflict | StorageError>;
   exists(key: string): Promise<Found<boolean> | StorageError>;
+  /** The object's generation and `updated` time without reading its bytes. Optional: callers fall back to `get`. */
+  stat?(key: string): Promise<Found<ArtifactStat> | Missing | StorageError>;
   list(prefix: string): Promise<Found<string[]> | StorageError>;
   /**
    * Deletes the object only while its generation is `ifGenerationMatch`. `conflict`: it was replaced
@@ -93,6 +102,11 @@ export async function requestWithRefresh(
 function generation(value: unknown): string {
   if (typeof value !== 'string' || !/^[1-9][0-9]*$/.test(value)) throw new Error('GCS returned an invalid object generation.');
   return value;
+}
+
+/** Cloud Storage's `updated` time of an object, when it is a valid time. */
+function updatedTime(value: unknown): { updated?: string } {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? { updated: value } : {};
 }
 
 function storageError(operation: string, cause: unknown): StorageError {
@@ -173,13 +187,26 @@ export class GcsStructuralArtifactStore implements StructuralArtifactStore {
       const url = this.objectsUrl + '/' + encodeURIComponent(key);
       // Reads are tried again after 429 or 5xx (transient-read.ts); a 412 (the object changed) is not.
       const read = (target: string) => this.request(target);
-      const metadata = await read(url + '?fields=generation');
+      const metadata = await read(url + '?fields=generation,updated');
       if (metadata.status === 404) return { kind: 'not_found' };
       if (!metadata.ok) throw new Error(`GCS object metadata returned HTTP ${metadata.status}.`);
-      const match = generation((await metadata.json()).generation);
+      const fields = await metadata.json() as { generation?: unknown; updated?: unknown };
+      const match = generation(fields.generation);
       const content = await read(url + '?alt=media&ifGenerationMatch=' + match);
       if (!content.ok) throw new Error(`GCS object read returned HTTP ${content.status}.`);
-      return { kind: 'ok', value: { generation: match, bytes: Buffer.from(await content.arrayBuffer()) } };
+      return { kind: 'ok', value: { generation: match, bytes: Buffer.from(await content.arrayBuffer()), ...updatedTime(fields.updated) } };
+    } catch (error) {
+      return storageError('read', error);
+    }
+  }
+
+  async stat(key: string): Promise<Found<ArtifactStat> | Missing | StorageError> {
+    try {
+      const response = await this.request(this.objectsUrl + '/' + encodeURIComponent(key) + '?fields=generation,updated');
+      if (response.status === 404) return { kind: 'not_found' };
+      if (!response.ok) throw new Error(`GCS object metadata returned HTTP ${response.status}.`);
+      const fields = await response.json() as { generation?: unknown; updated?: unknown };
+      return { kind: 'ok', value: { generation: generation(fields.generation), ...updatedTime(fields.updated) } };
     } catch (error) {
       return storageError('read', error);
     }
@@ -306,7 +333,16 @@ export class InMemoryStructuralArtifactStore implements StructuralArtifactStore 
 
   constructor(
     private readonly failure?: (operation: 'get' | 'put' | 'exists' | 'list' | 'remove', key: string, bytes?: Buffer) => Error | undefined,
+    /** The clock for each object's `updated` time, as Cloud Storage keeps it. */
+    private readonly now: () => Date = () => new Date(),
   ) {}
+
+  async stat(key: string): Promise<Found<ArtifactStat> | Missing | StorageError> {
+    const error = this.failure?.('get', key);
+    if (error) return { kind: 'storage_error', error };
+    const object = this.objects.get(key);
+    return object ? { kind: 'ok', value: { generation: object.generation, updated: object.updated } } : { kind: 'not_found' };
+  }
 
   async get(key: string): ReturnType<StructuralArtifactStore['get']> {
     const error = this.failure?.('get', key);
@@ -326,7 +362,7 @@ export class InMemoryStructuralArtifactStore implements StructuralArtifactStore 
     if (error) return { kind: 'storage_error', error };
     if ((this.objects.get(key)?.generation ?? '0') !== ifGenerationMatch) return { kind: 'conflict' };
     const generation = String(this.nextGeneration++);
-    this.objects.set(key, { generation, bytes: Buffer.from(bytes) });
+    this.objects.set(key, { generation, bytes: Buffer.from(bytes), updated: this.now().toISOString() });
     return { kind: 'ok', value: generation };
   }
 

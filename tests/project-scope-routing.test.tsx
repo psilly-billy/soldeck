@@ -37,6 +37,25 @@ import { PLAIN_TITLE_METADATA } from '../apps/web/src/lib/page-titles';
 
 const redirectTo = (url: string) => ({ digest: `NEXT_REDIRECT;replace;${url};307;` });
 
+/** The children of the page's `<main>`: the workspace, and on an environment page its records-copy line after it. */
+function childrenOf(element: unknown): { type: unknown; props: Record<string, unknown> }[] {
+  const children = (element as { props: { children: unknown } }).props.children;
+  return (Array.isArray(children) ? children : [children]).filter(child => child && typeof child === 'object') as
+    { type: unknown; props: Record<string, unknown> }[];
+}
+
+/** The props the page hands to `Workspace` (the first child of `<main>`). */
+function workspacePropsOf(element: unknown): Record<string, unknown> {
+  const [workspace] = childrenOf(element);
+  expect(workspace, 'the page renders the workspace').toBeTruthy();
+  return workspace!.props;
+}
+
+/** Whether the page shows the environment's records-copy line (a second child after the workspace). */
+function recordsCopyLineOf(element: unknown): Record<string, unknown> | null {
+  return childrenOf(element)[1]?.props ?? null;
+}
+
 const target: CloudTarget = {
   id: 'proj-1',
   organizationId: 'org-1',
@@ -134,11 +153,13 @@ describe('Project vs Environment scope routing and redirects', () => {
         searchParams: Promise.resolve({ tab, env: envRelease.id }),
       });
       // Workspace child receives scope="project" and the validated contextEnvParam.
-      const workspaceProps = (element as { props: { children: { props: Record<string, unknown> } } }).props.children.props;
+      const workspaceProps = workspacePropsOf(element);
       expect(workspaceProps.scope).toBe('project');
       expect(workspaceProps.contextEnvParam).toBe(envRelease.id);
       expect((workspaceProps.environment as Environment).id).toBe(envRelease.id);
       expect(workspaceProps.initialTab).toBe(tab);
+      // The project area has no records-copy line (it belongs to one environment).
+      expect(recordsCopyLineOf(element)).toBeNull();
     }
 
     // Foreign / unknown ?env= is ignored and falls back to the default environment without preserving the invalid param.
@@ -146,7 +167,7 @@ describe('Project vs Environment scope routing and redirects', () => {
       params: Promise.resolve({ id: target.id }),
       searchParams: Promise.resolve({ tab: 'billing', env: 'foreign-env-999' }),
     });
-    const invalidProps = (invalidEnvElement as { props: { children: { props: Record<string, unknown> } } }).props.children.props;
+    const invalidProps = workspacePropsOf(invalidEnvElement);
     expect(invalidProps.scope).toBe('project');
     expect(invalidProps.contextEnvParam).toBeNull();
     expect((invalidProps.environment as Environment).id).toBe(envDefault.id);
@@ -182,7 +203,7 @@ describe('Project vs Environment scope routing and redirects', () => {
       params: Promise.resolve({ id: target.id }),
       searchParams: Promise.resolve({ tab: 'settings', env: envRelease.id }),
     });
-    const disconnectedProps = (disconnectedEl as { props: { children: { props: Record<string, unknown> } } }).props.children.props;
+    const disconnectedProps = workspacePropsOf(disconnectedEl);
     expect(disconnectedProps.scope).toBe('project');
     expect(disconnectedProps.disconnected).toBe(true);
 
@@ -201,7 +222,7 @@ describe('Project vs Environment scope routing and redirects', () => {
       searchParams: Promise.resolve({ tab: 'access' }),
     });
     expect(runtime.createProjectEnvironment).toHaveBeenCalledWith(target.id, { name: 'default', protectionTier: 'standard', reviewChanges: true });
-    const noEnvProps = (noEnvEl as { props: { children: { props: Record<string, unknown> } } }).props.children.props;
+    const noEnvProps = workspacePropsOf(noEnvEl);
     expect(noEnvProps.scope).toBe('project');
     expect(noEnvProps.googleEmail).toBe('ada@example.com');
   });
@@ -231,9 +252,11 @@ describe('Project vs Environment scope routing and redirects', () => {
       params: Promise.resolve({ id: target.id, envId: envRelease.id }),
       searchParams: Promise.resolve({ tab: 'settings' }),
     });
-    const settingsProps = (settingsEl as { props: { children: { props: Record<string, unknown> } } }).props.children.props;
+    const settingsProps = workspacePropsOf(settingsEl);
     expect(settingsProps.scope).toBe('environment');
     expect(settingsProps.initialTab).toBe('settings');
+    // The environment page shows its records-copy line, for this environment only.
+    expect(recordsCopyLineOf(settingsEl)).toMatchObject({ environmentId: envRelease.id, organizationId: 'org-1' });
   });
 
   it('redirects legacy /environments/{envId} directly to the project area for project tabs and to the environment workspace otherwise', async () => {
@@ -262,7 +285,7 @@ describe('Project vs Environment scope routing and redirects', () => {
   it('A2: /projects/{id}?tab=settings opens Project settings in the project area, with or without ?env=', async () => {
     for (const query of [{ tab: 'settings' }, { tab: 'settings', env: envRelease.id }]) {
       const element = await ProjectWorkspacePage({ params: Promise.resolve({ id: target.id }), searchParams: Promise.resolve(query) });
-      const props = (element as { props: { children: { props: Record<string, unknown> } } }).props.children.props;
+      const props = workspacePropsOf(element);
       expect(props.scope).toBe('project');
       expect(props.initialTab).toBe('settings');
       expect(props.contextEnvParam).toBe(query.env ?? null);

@@ -4,11 +4,12 @@
 // the original" (database only). Asks y/N first; see docs/multiple-installs.md.
 import { loadRootEnv } from './env.mjs';
 import {
-  checkAccessKey, checkContainerAddress, checkDatabaseUrlSetting, checkDatabase, checkDatabasePassword, checkDatabasePort, composeContainerState, checkDocker, checkInstall, checkGcloud, checkGoogleSignIn, checkNode, checkPnpm,
+  checkAccessKey, checkBackups, checkContainerAddress, checkDatabaseUrlSetting, checkDatabase, checkDatabasePassword, checkDatabasePort, composeContainerState, checkDocker, checkInstall, checkGcloud, checkGoogleSignIn, checkNode, checkPnpm,
   checkProjectAccess, checkRunningApp, checkTofu, checkWebPort, fetchHealth, formatResult, formatSummary, inspectDocker,
   inspectGcloud, inspectGoogleSignIn, rootDirFrom, takeOverFromTerminal, usesComposeDatabase, webPort, type CheckResult,
 } from './checks';
 import { databaseUrlFromEnv } from '../../packages/db/src/local-database-url';
+import { checkEnvFilePrivacy } from './env-privacy';
 
 const USAGE = [
   'Usage: pnpm doctor [--project <gcp-project-id>]',
@@ -74,11 +75,13 @@ show(database);
 if (composeDb && database.status === 'fail') show(await checkDatabasePort(env, docker, rootDir));
 const password = checkDatabasePassword(env);
 if (password) show(password);
+show(await checkEnvFilePrivacy(rootDir));
 if (composeDb && docker.docker && docker.running) {
   const address = checkContainerAddress(await composeContainerState(docker.docker, rootDir));
   if (address) show(address);
 }
 if (database.status !== 'fail') for (const result of await checkInstall(databaseUrlFromEnv(env), rootDir)) show(result);
+show(checkBackups(rootDir, env));
 
 heading('Web app and worker');
 const port = webPort(env);

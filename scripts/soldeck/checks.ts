@@ -3,11 +3,10 @@
 // (`ensureBundledDatabasePassword`), which only setup uses. Pure helpers are unit tested in tests/local-tooling.test.ts.
 import { execFile, spawn } from 'node:child_process';
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
-import { statSync } from 'node:fs';
 import { Agent, request as httpRequest } from 'node:http';
 import { createRequire } from 'node:module';
 import { createConnection, createServer, type Socket } from 'node:net';
-import { delimiter, isAbsolute, join, posix, win32 } from 'node:path';
+import { join, posix, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   ACCESS_LINK_PATH, ACCESS_PROOF_PARAM, ACCESS_SIGNATURE_HEADER, accessConnectionName, accessDirectory, accessLinkUrl, accessProofMatches,
@@ -18,8 +17,20 @@ import {
 } from '../../packages/core/src/tofu-binary';
 import { databaseUrlFromEnv, localDatabasePort, parsePort } from '../../packages/db/src/local-database-url';
 import { parseEnvText } from './env.mjs';
-import { COMPOSE_SERVICE, parsePublishedPort, type ComposeContainerState } from './backup-commands';
+import { COMPOSE_SERVICE, type ComposeContainerState } from './backup-commands';
 import { DATABASE_SCHEMA_VERSION } from '../../packages/db/src/schema-version';
+import { readBackupStatus } from './backup-files';
+import {
+  checkDatabaseUrlSetting, composeContainerState, DOCKER_TIMEOUT_MS, dockerWaitText, findExecutable, runCommand, runDocker, usesComposeDatabase, type CommandResult,
+} from './local-tools';
+
+export {
+  checkDatabaseUrlSetting, composeContainerState, DOCKER_TIMEOUT_MS, dockerWaitText, findExecutable, runCommand, runDocker, usesComposeDatabase, type CommandResult,
+};
+import type { BackupStatusReport } from './backup-policy';
+
+/** pnpm doctor's fix for a database whose schema is older than this checkout's. */
+export const OLDER_SCHEMA_FIX = 'Restart the worker or web app (pnpm start); they apply migrations at startup, and pnpm start backs the database up first (backups/)';
 
 /** Same value as `DEFAULT_ORGANIZATION_ID` in packages/db (a local install has one organization). */
 const DEFAULT_ORGANIZATION_ID = '00000000-0000-4000-8000-000000000001';
@@ -81,19 +92,6 @@ export function webPort(env: Env): number {
   return parsePort(env.SOLDECK_WEB_PORT) ?? DEFAULT_WEB_PORT;
 }
 
-/** True when DATABASE_URL is unset or points at the local Compose port (so `docker compose` provides the database). */
-export function usesComposeDatabase(env: Env): boolean {
-  const raw = env.DATABASE_URL?.trim();
-  if (!raw) return true;
-  try {
-    const url = new URL(raw);
-    const local = ['127.0.0.1', 'localhost', '[::1]', '::1'].includes(url.hostname);
-    return local && Number(url.port || 5432) === localDatabasePort(env);
-  } catch {
-    return false;
-  }
-}
-
 /** host:port/dbname of a connection string, without user or password. */
 export function describeDatabaseUrl(raw: string): string {
   try {
@@ -137,58 +135,6 @@ export function formatSummary(results: CheckResult[]): string {
 // ---------------------------------------------------------------------------
 // Process and network helpers
 // ---------------------------------------------------------------------------
-
-/** Finds an executable on PATH (honours PATHEXT on Windows). Absolute or relative paths are checked as given. */
-export function findExecutable(name: string, env: Env = process.env): string | null {
-  const windows = process.platform === 'win32';
-  const exts = windows ? (env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean) : [''];
-  const candidates = (base: string) => windows && !/\.\w+$/.test(base) ? exts.map(ext => base + ext.toLowerCase()) : [base];
-  const isFile = (path: string) => { try { return statSync(path).isFile(); } catch { return false; } };
-  if (isAbsolute(name) || name.includes('/') || name.includes('\\')) {
-    return candidates(name).concat(name).find(isFile) ?? null;
-  }
-  for (const dir of (env.PATH ?? env.Path ?? '').split(delimiter).filter(Boolean)) {
-    const found = candidates(join(dir, name)).find(isFile);
-    if (found) return found;
-  }
-  return null;
-}
-
-export interface CommandResult { ok: boolean; stdout: string; stderr: string; timedOut: boolean }
-
-/**
- * How long the local tooling (doctor, setup, backup) waits for any one Docker command. A busy or
- * starting Docker Desktop can take well over 15 s to answer even `docker info`; a command that does
- * not answer in this time is reported as "did not answer", never as "not running" or "not found".
- */
-export const DOCKER_TIMEOUT_MS = 90_000;
-
-/** Runs a Docker command with the shared wait (`DOCKER_TIMEOUT_MS`). */
-export function runDocker(docker: string, args: string[], timeoutMs = DOCKER_TIMEOUT_MS): Promise<CommandResult> {
-  return runCommand(docker, args, timeoutMs);
-}
-
-/** "90 seconds" */
-export function dockerWaitText(timeoutMs = DOCKER_TIMEOUT_MS): string {
-  return `${Math.round(timeoutMs / 1000)} seconds`;
-}
-
-/** Runs a resolved executable with a timeout. .cmd/.bat files (gcloud on Windows) go through the shell. */
-export function runCommand(file: string, args: string[], timeoutMs = 20_000): Promise<CommandResult> {
-  const viaShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(file);
-  const command = viaShell ? `"${file}"` : file;
-  return new Promise(resolve => {
-    execFile(command, args, { timeout: timeoutMs, windowsHide: true, shell: viaShell, maxBuffer: 4 * 1024 * 1024 },
-      (error, stdout, stderr) => {
-        resolve({
-          ok: !error,
-          stdout: String(stdout ?? '').trim(),
-          stderr: String(stderr ?? '').trim(),
-          timedOut: !!error && (error as NodeJS.ErrnoException & { killed?: boolean }).killed === true,
-        });
-      });
-  });
-}
 
 /** True when something already listens on 127.0.0.1:port. */
 export async function portInUse(port: number): Promise<boolean> {
@@ -721,23 +667,6 @@ async function composeOwnerOfPort(docker: string, port: number, composeDir: stri
   return { project, folder };
 }
 
-/**
- * This checkout's own database container: running or not, and the address it publishes. One
- * `docker compose ps` answers both "is Docker running" and "is the container running"; then
- * `docker compose port` says where it listens. Both are scoped to the Compose project in `composeDir`.
- */
-export async function composeContainerState(docker: string, composeDir: string,
-  run: (file: string, args: string[]) => Promise<CommandResult> = runDocker): Promise<ComposeContainerState> {
-  const running = await run(docker, ['compose', '--project-directory', composeDir, 'ps', '--status', 'running', '-q', COMPOSE_SERVICE]);
-  if (!running.ok) {
-    return { state: 'docker_unavailable', reason: running.timedOut ? `no answer within ${dockerWaitText()}` : firstLine(running.stderr) || 'no details' };
-  }
-  if (!running.stdout) return { state: 'not_running' };
-  const mapped = await run(docker, ['compose', '--project-directory', composeDir, 'port', COMPOSE_SERVICE, '5432']);
-  if (!mapped.ok) return { state: 'running', host: '', port: null };
-  return { state: 'running', ...parsePublishedPort(mapped.stdout) };
-}
-
 /** Same directory? Case-insensitive on Windows (Docker Desktop may report C:\WORK for C:\work). */
 export function samePath(a: string, b: string, platform = process.platform): boolean {
   const norm = (p: string) => {
@@ -842,7 +771,7 @@ export async function checkDatabase(connectionString: string, rootDir: string, c
     const version = (await client.query<{ v: number | null }>('SELECT max(version) AS v FROM soldeck_migrations')).rows[0]?.v ?? 0;
     if (version === DATABASE_SCHEMA_VERSION) return { title, status: 'pass', detail: `${where}, schema version ${version} (current)` };
     if (version < DATABASE_SCHEMA_VERSION) {
-      return { title, status: 'warn', need: 'now', detail: `${where}, schema version ${version}; this checkout expects ${DATABASE_SCHEMA_VERSION}`, fix: ['Restart the worker or web app (pnpm start); they apply migrations at startup'] };
+      return { title, status: 'warn', need: 'now', detail: `${where}, schema version ${version}; this checkout expects ${DATABASE_SCHEMA_VERSION}`, fix: [OLDER_SCHEMA_FIX] };
     }
     return { title, status: 'fail', need: 'now', detail: `${where}, schema version ${version} is newer than this checkout (${DATABASE_SCHEMA_VERSION})`, fix: ['git pull and pnpm install to update this checkout, or restore the backup you took before upgrading (docs/upgrading.md)'] };
   } catch (error) {
@@ -859,6 +788,24 @@ export async function checkDatabase(connectionString: string, rootDir: string, c
   } finally {
     await client.end().catch(() => undefined);
   }
+}
+
+/** Doctor: the newest backup of Soldeck's database, and what to warn about (backup-policy.ts). Pure. */
+export function backupCheckResult(report: BackupStatusReport): CheckResult {
+  const title = 'Backups';
+  const notes = report.notes?.length ? `. ${report.notes.join(' ')}` : '';
+  const detail = report.summary + (report.enabled ? '; automatic backups on (daily, and before each schema upgrade)' : '');
+  if (report.status === 'ok') return { title, status: 'pass', detail: `${detail}${notes}` };
+  // `pnpm backup` helps only when there is no recent backup; the other warnings (backups of an earlier
+  // database, a file dated in the future, a folder others can read) say their own fix.
+  const noRecentBackup = !report.newest || report.newest.ageMs > 2 * 24 * 60 * 60 * 1000;
+  const fix = noRecentBackup ? ['pnpm backup takes one now', 'See docs/backup-and-restore.md'] : ['See docs/backup-and-restore.md'];
+  return { title, status: 'warn', detail: `${detail}. ${report.warnings.join(' ')}${notes ? ` ${report.notes!.join(' ')}` : ''}`, fix };
+}
+
+/** Doctor: reads the backups folder (read-only). */
+export function checkBackups(rootDir: string, env: Env, now: Date = new Date()): CheckResult {
+  return backupCheckResult(readBackupStatus({ rootDir, env, now }));
 }
 
 /** What `pnpm doctor` reads about this install's id. */
@@ -890,7 +837,7 @@ export function installCheckResults(state: InstallState): CheckResult[] {
     const more = state.conflicts.length > 5 ? ` and ${state.conflicts.length - 5} more` : '';
     results.push({
       title: 'Copied environments', status: 'warn',
-      detail: `${state.conflicts.length} environment(s) came from a copy of another install's database (install ${others}): ${names}${more}. `
+      detail: `${state.conflicts.length} environment(s) were made by another Soldeck install (install ${others}), from a copy of its database or rebuilt from its records: ${names}${more}. `
         + 'Every change to them asks you to confirm first, because the original install may still be running their resources',
       fix: ['If the original install is stopped for good: answer "Yes, this install replaces the original" in Soldeck (Settings → Install), or run pnpm doctor --take-over', 'See docs/multiple-installs.md'],
     });
@@ -1089,19 +1036,6 @@ export function setEnvLine(text: string, name: string, value: string, comment?: 
   // One blank line before the new line: none added when the file is empty or already ends with one.
   const separator = !text || /\r?\n\r?\n$/.test(text) ? '' : /\r?\n$/.test(text) ? eol : eol + eol;
   return `${text}${separator}${comment ? `# ${comment}${eol}` : ''}${name}=${value}${eol}`;
-}
-
-/**
- * `DATABASE_URL=` with nothing after it. The tooling would use the bundled database, while the web app
- * and the worker read the empty value as an address. Reported so both never disagree. Pure.
- */
-export function checkDatabaseUrlSetting(env: Env): CheckResult | null {
-  if (env.DATABASE_URL === undefined || env.DATABASE_URL.trim()) return null;
-  return {
-    title: 'DATABASE_URL', status: 'fail', need: 'now',
-    detail: 'is set but empty',
-    fix: ['Delete the whole DATABASE_URL line from .env (and from your shell) to use the bundled database, or give it a full postgres:// address'],
-  };
 }
 
 /** The password in a postgres:// URL, or null. */

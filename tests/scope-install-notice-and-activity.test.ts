@@ -276,8 +276,8 @@ describe('what a take-over and an answer write per project', () => {
     await environmentsOf(taken, all);
     // Another install was seen at work in `low` only.
     await pool.query(
-      `INSERT INTO environment_install_conflicts (organization_id, environment_id, kind, other_install_id, first_detected_at, last_detected_at)
-       VALUES ($1, $2, 'state_marker', $3, clock_timestamp(), clock_timestamp())`,
+      `INSERT INTO environment_install_conflicts (organization_id, environment_id, kind, other_install_id, first_detected_at, last_detected_at, evidence)
+       VALUES ($1, $2, 'state_marker', $3, clock_timestamp(), clock_timestamp(), jsonb_build_object('seenRunningAt', clock_timestamp()))`,
       [organizationId, low.environmentId, taken],
     );
     // Zoe reaches `low` and `mid`; `high` is hidden from her.

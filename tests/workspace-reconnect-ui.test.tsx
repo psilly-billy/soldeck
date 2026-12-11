@@ -221,7 +221,7 @@ describe('Copied-database banner (round 14, moved in round 15)', () => {
       </AppRouterContext.Provider>,
     );
 
-    expect(await screen.findByText("From a copy of another Soldeck install's database")).toBeTruthy();
+    expect(await screen.findByText('Made by another Soldeck install')).toBeTruthy();
     const link = screen.getByRole('link', { name: 'Settings, under Install' });
     expect(link.getAttribute('href')).toBe('/settings#install');
     expect(screen.getByText(/make Soldeck forget this environment/)).toBeTruthy();

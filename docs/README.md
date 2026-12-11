@@ -38,6 +38,7 @@ This is the list of every documentation page. If you are new, read the first thr
 | [Backup and restore](backup-and-restore.md) | What to back up, `pnpm backup`, restoring |
 | [Upgrading](upgrading.md) | Moving to a newer version, rolling back, moving from the service-account model of earlier versions |
 | [Two installs on one project](multiple-installs.md) | Two copies of Soldeck on the same project, copied databases, taking over |
+| [Rebuilding an environment from its records copy](rebuild-from-records.md) | After a lost database: bring environments back from the records bucket |
 | [Troubleshooting](troubleshooting.md) | `pnpm doctor`, the common error messages and their fixes |
 
 ## Reference and internals
@@ -76,6 +77,8 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0013](adr/0013-serve-a-production-build.md) | `pnpm start` serves a production build on 127.0.0.1 and builds it when its files changed |
 | [ADR 0014](adr/0014-one-workspace-request-per-poll.md) | An open workspace polls one address and receives only what changed; the architecture map loads only for the map |
 | [ADR 0015](adr/0015-pinned-provider-and-shared-provider-cache.md) | The OpenTofu provider is pinned by committed checksums and every `init` is read-only; it is downloaded once into a cache per Soldeck folder |
+| [ADR 0016](adr/0016-records-copy-in-project.md) | A copy of Soldeck's records of each environment is kept next to its OpenTofu state in the project's records bucket, written only by the install that holds it |
+| [ADR 0017](adr/0017-automatic-local-backups.md) | Soldeck backs its local database up daily and before every schema upgrade, and does not upgrade without a backup; the backups and `.env` are readable by the user only |
 
 ## Project pages
 

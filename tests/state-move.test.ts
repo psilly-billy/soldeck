@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createStateLocationResolver } from '../apps/worker/src/state-location';
 import type { StructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
 import { classifySystemResource, StateLocationError, StateLocationRequestError, type ActorContext, type StateObjectMetadata, type StateStoragePort, EnvironmentLockedError } from '../packages/core/src';
+import { parseStateMovedMarker, STATE_MOVED_MARKER_FILE } from '../packages/core/src/state-location';
 import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src';
 import { assertOwnershipEnvironmentAvailable } from '../packages/db/src/ownership-reservations';
 import {
@@ -32,12 +33,20 @@ async function target(suffix: string, legacy: string | null = LEGACY) {
   return { id: registered.id, projectId, environmentId: environment.id };
 }
 
-/** In-memory Cloud Storage: generations, checksums and a record of everything done. No delete method. */
+/**
+ * In-memory Cloud Storage: generations, checksums and a record of everything done. No delete method.
+ * `writeMovedMarker` answers like a media upload (`uploadType=media`) with `ifGenerationMatch`: a new
+ * generation on success, a refusal (412 Precondition Failed) when the object's generation differs.
+ */
 class FakeStateStorage implements StateStoragePort {
   readonly buckets = new Map<string, Map<string, StateObjectMetadata>>();
+  readonly contents = new Map<string, string>();
   readonly ensured: string[] = [];
   readonly copies: string[] = [];
+  readonly notes: string[] = [];
   corrupt = new Set<string>();
+  /** Names whose note upload fails (as Cloud Storage answering 403 or 503 would). */
+  refuseNotes = new Set<string>();
   private generation = 100;
 
   put(bucket: string, name: string, content: string) {
@@ -75,6 +84,21 @@ class FakeStateStorage implements StateStoragePort {
     return { ...copy };
   }
 
+  async writeMovedMarker(bucket: string, name: string, bytes: Buffer, ifGenerationMatch: string) {
+    if (this.refuseNotes.has(name)) throw new Error('HTTP 403 Forbidden');
+    const current = this.buckets.get(bucket)?.get(name);
+    if ((current?.generation ?? '0') !== ifGenerationMatch) throw new Error('HTTP 412 Precondition Failed');
+    this.notes.push(name);
+    this.put(bucket, name, bytes.toString('utf8'));
+    this.contents.set(`${bucket}/${name}`, bytes.toString('utf8'));
+    return { ...this.buckets.get(bucket)!.get(name)! };
+  }
+
+  /** Every object but the move's notes. */
+  originals(bucket: string) {
+    return JSON.stringify([...(this.buckets.get(bucket)?.entries() ?? [])].filter(([name]) => !name.endsWith(`/${STATE_MOVED_MARKER_FILE}`)));
+  }
+
   snapshot(bucket: string) {
     return JSON.stringify([...(this.buckets.get(bucket)?.entries() ?? [])]);
   }
@@ -98,7 +122,8 @@ async function runMove(targetId: string, port: StateStoragePort) {
   return after as { status: string; errorMessage: string | null; result: Record<string, unknown> };
 }
 
-function seedLegacy(port: FakeStateStorage, environmentId: string, projectId: string) {
+/** `records`: also the install marker and the records copy beside the state. */
+function seedLegacy(port: FakeStateStorage, environmentId: string, projectId: string, options: { records?: boolean } = {}) {
   const state = `soldeck/${org}/${environmentId}/default.tfstate`;
   const plan = `soldeck-artifacts/plans/${org}/${environmentId}/${projectId}/change/plan/manifest.json`;
   const ledger = `soldeck-artifacts/iam-ledger/${org}/${environmentId}/${projectId}.json`;
@@ -107,7 +132,12 @@ function seedLegacy(port: FakeStateStorage, environmentId: string, projectId: st
   port.put(LEGACY, ledger, 'ledger');
   // Another project's state in the shared bucket is never touched.
   port.put(LEGACY, `soldeck/${org}/${randomUUID()}/default.tfstate`, 'other');
-  return [state, plan, ledger];
+  if (!options.records) return [state, plan, ledger];
+  const marker = `soldeck/${org}/${environmentId}/install.json`;
+  const records = `soldeck/${org}/${environmentId}/records.json`;
+  port.put(LEGACY, marker, 'marker');
+  port.put(LEGACY, records, 'records');
+  return [state, plan, ledger, marker, records];
 }
 
 describe('state location resolver', () => {
@@ -357,6 +387,57 @@ describe('Move state to this project', () => {
         reason: `Soldeck kept its records in this bucket before it moved them to ${projectId}-soldeck-state. It keeps a copy, and Soldeck no longer writes here. Soldeck will not delete it.`,
       });
     }
+  });
+
+  it('leaves a note beside the records copy it moved away from, in the same step as the switch; a note that fails undoes the switch', async () => {
+    const { id, projectId, environmentId } = await target('note');
+    const port = new FakeStateStorage();
+    const keys = seedLegacy(port, environmentId, projectId, { records: true });
+    const records = keys.at(-1)!;
+    const noteKey = `soldeck/${org}/${environmentId}/${STATE_MOVED_MARKER_FILE}`;
+    const before = port.snapshot(LEGACY);
+    const recordsGeneration = port.buckets.get(LEGACY)!.get(records)!.generation;
+
+    // The note cannot be written: nothing is switched, and the message says what was added.
+    port.refuseNotes.add(noteKey);
+    await service().requestMove(id, { requestId: randomUUID() });
+    const refused = await runMove(id, port);
+    expect(refused.status).toBe('failed');
+    expect(refused.errorMessage).toContain(`could not leave the note that ${records} was moved`);
+    expect(refused.errorMessage).toContain(`nothing in gs://${LEGACY} was changed or deleted`);
+    expect(await findTargetStateRow(harness.pool, org, id)).toMatchObject({ bucket: LEGACY, source: 'legacy', previousBucket: null });
+    expect(port.snapshot(LEGACY)).toBe(before);
+
+    // Written: the originals are as they were, the install marker and the copy included; one note was added.
+    port.refuseNotes.clear();
+    await service().requestMove(id, { requestId: randomUUID() });
+    const moved = await runMove(id, port);
+    expect(moved).toMatchObject({ status: 'succeeded', result: { total: 5, movedNotes: 1 } });
+    expect(port.originals(LEGACY)).toBe(before);
+    expect(port.notes).toEqual([noteKey]);
+    expect(parseStateMovedMarker(port.contents.get(`${LEGACY}/${noteKey}`)!)).toMatchObject({
+      environmentId, movedTo: `${projectId}-soldeck-state`, recordsGeneration,
+    });
+    // The note stays in the shared bucket only: it is not state, and is never copied.
+    expect(port.buckets.get(`${projectId}-soldeck-state`)!.has(noteKey)).toBe(false);
+    expect(await findTargetStateRow(harness.pool, org, id)).toMatchObject({ source: 'project', previousBucket: LEGACY });
+  });
+
+  it('a note left by an attempt whose switch was not kept is not copied, and the next move replaces it', async () => {
+    const { id, projectId, environmentId } = await target('note-again');
+    const port = new FakeStateStorage();
+    const keys = seedLegacy(port, environmentId, projectId, { records: true });
+    const noteKey = `soldeck/${org}/${environmentId}/${STATE_MOVED_MARKER_FILE}`;
+    // An earlier attempt wrote the note, then lost its database connection before the switch was kept.
+    await port.writeMovedMarker(LEGACY, noteKey, Buffer.from('{"kind":"soldeck-state-moved"}'), '0');
+    // Since then the records copy was written again in the shared bucket.
+    port.put(LEGACY, keys.at(-1)!, 'records-v2');
+    await service().requestMove(id, { requestId: randomUUID() });
+    const moved = await runMove(id, port);
+    expect(moved).toMatchObject({ status: 'succeeded', result: { total: 5, copied: 5, movedNotes: 1 } });
+    expect(port.copies).not.toContain(noteKey);
+    expect(parseStateMovedMarker(port.contents.get(`${LEGACY}/${noteKey}`)!)?.recordsGeneration)
+      .toBe(port.buckets.get(LEGACY)!.get(keys.at(-1)!)!.generation);
   });
 
   it('a checksum mismatch aborts without switching and leaves the shared bucket untouched', async () => {

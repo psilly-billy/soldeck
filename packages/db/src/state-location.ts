@@ -6,11 +6,13 @@ import { isUuid } from '../../core/src/applications';
 import { splitConfirmOverrides } from '../../core/src/overrides';
 import type { OperationRecord } from '../../core/src/operations';
 import {
-  STATE_BUCKET_MOVE_OPERATION, STATE_MOVE_IN_PROGRESS_MESSAGE, StateLocationError,
-  StateLocationRequestError, sameStateObjectContent, stateObjectSelectors,
+  STATE_BUCKET_MOVE_OPERATION, STATE_MOVE_IN_PROGRESS_MESSAGE, STATE_MOVED_MARKER_FILE, StateLocationError,
+  StateLocationRequestError, buildStateMovedMarker, sameStateObjectContent, stateObjectSelectors,
   type CloudTargetStateLocation, type StateBucketSource, type StateLocationErrorCode, type StateObjectMetadata,
   type StateStoragePort,
 } from '../../core/src/state-location';
+import { environmentStatePrefix } from '../../core/src/audit-teardown';
+import { ENVIRONMENT_RECORDS_FILE } from '../../core/src/project-records';
 import { systemResourceConfigFromEnv, type SystemResourceConfig } from '../../core/src/system-resources';
 import { activeBucketStatusesSql, bucketOperationTypesSql } from './migrations/036-bucket-operations';
 import { activeStateMoveStatusesSql } from './migrations/045-project-state-buckets';
@@ -483,7 +485,10 @@ export class StateMoveFailure extends Error {}
  * Environments from the legacy bucket into the project's own bucket (pinned to the listed
  * generation), verifies each copy by size, CRC32C and MD5, checks the originals did not change,
  * and only then switches the recorded location in one transaction. Any problem stops it without
- * switching. It never deletes or changes anything in the legacy bucket, and a re-run is safe.
+ * switching. It never deletes or changes an object it copies, and a re-run is safe. In the same
+ * transaction as the switch it leaves one note per environment that has a records copy
+ * (`moved.json`, see core state-location.ts) beside that copy in the legacy bucket, so the stale
+ * copy is never offered for a rebuild; a note that cannot be written undoes the switch.
  */
 export async function runStateMoveOperation(pool: Pool, port: StateStoragePort | undefined,
   operation: StateMoveOperation, leaseToken: string) {
@@ -536,11 +541,17 @@ export async function runStateMoveOperation(pool: Pool, port: StateStoragePort |
     const { bucket: destinationBucket } = await port.ensureProjectBucket({ projectId, region: preflight.target.region });
     progress.destinationBucket = destinationBucket;
     const selectors = stateObjectSelectors(preflight.environments.map(environmentId => ({ organizationId, environmentId, projectId })));
+    const environmentPrefixes = preflight.environments.map(environmentId => environmentStatePrefix({ organizationId, environmentId }));
+    const movedMarkerKeys = new Set(environmentPrefixes.map(prefix => `${prefix}/${STATE_MOVED_MARKER_FILE}`));
 
     const snapshot = async () => {
       const objects = new Map<string, StateObjectMetadata>();
       for (const prefix of selectors.prefixes) {
-        for (const object of await port.listObjects(sourceBucket, prefix)) objects.set(object.name, object);
+        for (const object of await port.listObjects(sourceBucket, prefix)) {
+          // An earlier attempt's note (its switch was not committed) is the move's own, not state to copy.
+          if (movedMarkerKeys.has(object.name)) continue;
+          objects.set(object.name, object);
+        }
       }
       for (const name of selectors.exact) {
         const object = await port.readObject(sourceBucket, name);
@@ -587,12 +598,30 @@ export async function runStateMoveOperation(pool: Pool, port: StateStoragePort |
         WHERE organization_id = $1 AND id = $2 AND state_bucket = $4 AND state_bucket_source = 'legacy' AND disconnected_at IS NULL`,
       [organizationId, cloudTargetId, destinationBucket, sourceBucket]);
       if (switched.rowCount !== 1) throw new StateMoveFailure('The project\'s state location changed during the move.');
+      // Inside the transaction, after the switch: a note that cannot be written rolls the switch back.
+      progress.movedNotes = 0;
+      if (destinationBucket !== sourceBucket) {
+        const movedAt = new Date().toISOString();
+        for (const prefix of environmentPrefixes) {
+          const records = originals.get(`${prefix}/${ENVIRONMENT_RECORDS_FILE}`);
+          if (!records) continue;
+          const name = `${prefix}/${STATE_MOVED_MARKER_FILE}`;
+          const existing = await port.readObject(sourceBucket, name);
+          await port.writeMovedMarker(sourceBucket, name, buildStateMovedMarker({
+            environmentId: prefix.split('/')[2], movedTo: destinationBucket, movedAt, recordsGeneration: records.generation,
+          }), existing?.generation ?? '0').catch(error => {
+            throw new StateMoveFailure(`Soldeck could not leave the note that ${records.name} was moved: ${
+              error instanceof Error && error.message ? error.message : 'unexpected error'}.`);
+          });
+          progress.movedNotes = Number(progress.movedNotes) + 1;
+        }
+      }
       await client.query(`UPDATE operations SET status = 'succeeded', completed_at = clock_timestamp(), result = $3, error_message = NULL,
           worker_lease_token = NULL, worker_lease_expires_at = NULL, reconcile_after = NULL, reconciliation = NULL
         WHERE organization_id = $1 AND id = $2`, [...keys, progress]);
       await audit(client, organizationId, cloudTargetId, 'operations worker', 'succeeded', {
         operationId: id, correlationId: id, projectId, ...progress,
-        note: 'The originals in the shared bucket were kept and not changed.',
+        note: 'The originals in the shared bucket were kept and not changed. A note beside each records copy there says it moved.',
       });
     });
   } catch (error) {
@@ -600,8 +629,11 @@ export async function runStateMoveOperation(pool: Pool, port: StateStoragePort |
       ? error.message
       : `The state move stopped: ${error instanceof Error && error.message ? error.message : 'unexpected error'}.`;
     try {
-      await finish('failed', progress,
-        `${message} The state location was not switched, and nothing in gs://${sourceBucket} was changed or deleted.`);
+      // A note written before a later one failed stays (the move has no delete); it names the copy's
+      // generation, so it stops counting as soon as that copy is written again, and a new move replaces it.
+      const notes = Number(progress.movedNotes ?? 0);
+      await finish('failed', progress, `${message} The state location was not switched, and nothing in gs://${sourceBucket} was ${
+        notes > 0 ? 'deleted; the only thing added there is a note that the records copy moved, which the next move replaces' : 'changed or deleted'}.`);
     } catch {
       // The lease was lost; the reconciliation sweep runs the move again from the start.
     }

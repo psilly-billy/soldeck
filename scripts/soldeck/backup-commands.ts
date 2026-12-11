@@ -42,14 +42,80 @@ function pad(value: number) {
 }
 
 /**
- * `soldeck-<database>-YYYYMMDD-HHMMSS.dump` in local time. Sorts by time, and has no characters that
- * need quoting in PowerShell, cmd or bash. The database name is reduced to letters, digits, - and _.
+ * What made a backup, told apart by its file name:
+ * - `manual`: `pnpm backup`, `soldeck-<database>-<stamp>.dump`. Never deleted by Soldeck.
+ * - `daily`: the worker's daily backup, `soldeck-<database>-<stamp>-daily.dump`.
+ * - `pre-migration`: taken before a start changes the schema, `soldeck-<database>-<stamp>-before-upgrade-v<N>.dump`,
+ *   where N is the schema version the backup holds (restore it with a Soldeck that uses that version).
+ *
+ * Each name also ends in `-install-<first 8 characters of the install id>` when the install id could be read
+ * (packages/core/src/install-identity.ts). A database that was lost and set up again under the same name has a
+ * new install id, so its backups are told apart from the lost one's: old automatic backups are deleted only
+ * among one install's own (backup-policy.ts `backupsToDelete`), never another's.
  */
-export function backupFileName(database: string, now: Date): string {
-  const safe = database.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 63) || 'database';
-  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-` +
+export type BackupKind = 'manual' | 'daily' | 'pre-migration';
+
+export type BackupNaming = ({ kind: 'manual' } | { kind: 'daily' } | { kind: 'pre-migration'; schemaVersion: number }) & {
+  /** The install id of the database backed up (full or short); null or absent when it could not be read. */
+  installId?: string | null;
+};
+
+/** The part of an install id a backup name carries: its first 8 characters, when it is one. */
+export function backupInstallTag(installId: string | null | undefined): string | null {
+  const short = (installId ?? '').trim().toLowerCase().slice(0, 8);
+  return /^[0-9a-f]{8}$/.test(short) ? short : null;
+}
+
+/** The database name as it appears in a file name: letters, digits, - and _ only. */
+export function safeDatabaseName(database: string): string {
+  return database.replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 63) || 'database';
+}
+
+function stampOf(now: Date): string {
+  return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-` +
     `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  return `soldeck-${safe}-${stamp}.dump`;
+}
+
+/**
+ * `soldeck-<database>-YYYYMMDD-HHMMSS[-<kind>][-install-<id>].dump` in local time. Sorts by time, and has no
+ * characters that need quoting in PowerShell, cmd or bash. The database name is reduced to letters, digits, - and _.
+ */
+export function backupFileName(database: string, now: Date, naming: BackupNaming = { kind: 'manual' }): string {
+  const suffix = naming.kind === 'daily' ? '-daily'
+    : naming.kind === 'pre-migration' ? `-before-upgrade-v${Math.trunc(naming.schemaVersion)}`
+    : '';
+  const install = backupInstallTag(naming.installId);
+  return `soldeck-${safeDatabaseName(database)}-${stampOf(now)}${suffix}${install ? `-install-${install}` : ''}.dump`;
+}
+
+export interface BackupFileInfo {
+  name: string;
+  kind: BackupKind;
+  /** When it was taken (local time, from the name). */
+  takenAt: Date;
+  /** Pre-migration backups: the schema version the backup holds. */
+  schemaVersion?: number;
+  /** The first 8 characters of the install id of the database it holds; absent in names from before it was added. */
+  install?: string;
+}
+
+/**
+ * Reads a backup's kind and time from its name, for the backups of one database only. Anything else in
+ * the folder (another database's backups, a `.partial` file still being written, a file a person put
+ * there) is not this database's backup: null.
+ */
+export function parseBackupFileName(name: string, database: string): BackupFileInfo | null {
+  // safeDatabaseName leaves only letters, digits, - and _: nothing in it means anything in a pattern.
+  const pattern = new RegExp(String.raw`^soldeck-${safeDatabaseName(database)}-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(-daily|-before-upgrade-v(\d+))?(?:-install-([0-9a-f]{8}))?\.dump$`);
+  const match = pattern.exec(name);
+  if (!match) return null;
+  const [, y, mo, d, h, mi, s, suffix, version, install] = match;
+  const takenAt = new Date(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s));
+  if (Number.isNaN(takenAt.getTime()) || takenAt.getMonth() !== Number(mo) - 1) return null;
+  const tag = install ? { install } : {};
+  if (!suffix) return { name, kind: 'manual', takenAt, ...tag };
+  if (suffix === '-daily') return { name, kind: 'daily', takenAt, ...tag };
+  return { name, kind: 'pre-migration', takenAt, schemaVersion: Number(version), ...tag };
 }
 
 export interface DumpCommand {
@@ -63,10 +129,17 @@ export interface DumpCommand {
 }
 
 /**
+ * How long pg_dump waits for the share locks it takes on each table at its start. Soldeck's own transactions
+ * are short, so a lock held this long is a stuck session: the backup fails with a reason instead of waiting
+ * for ever (and a start that waits for it never starts).
+ */
+export const DUMP_LOCK_WAIT = '60s';
+
+/**
  * The read-only command that writes a custom-format dump (`pg_dump --format=custom`, restorable with
  * pg_restore). With the bundled database, pg_dump runs inside the Compose container, so its version
  * always matches the server and nothing needs installing. Otherwise the local pg_dump connects with
- * the DATABASE_URL parts and the password in PGPASSWORD.
+ * the DATABASE_URL parts and the password in PGPASSWORD. Both give up on a table lock after DUMP_LOCK_WAIT.
  */
 export function dumpCommand(input: { composeDb: boolean; rootDir: string; target: DatabaseTarget; file: string }): DumpCommand {
   const { target } = input;
@@ -74,14 +147,14 @@ export function dumpCommand(input: { composeDb: boolean; rootDir: string; target
     return {
       program: 'docker',
       args: ['compose', '--project-directory', input.rootDir, 'exec', '-T', COMPOSE_SERVICE,
-        'pg_dump', '--format=custom', '--no-owner', '--username', target.user, '--dbname', target.database],
+        'pg_dump', '--format=custom', '--no-owner', `--lock-wait-timeout=${DUMP_LOCK_WAIT}`, '--username', target.user, '--dbname', target.database],
       env: {},
       stdoutToFile: true,
     };
   }
   return {
     program: 'pg_dump',
-    args: ['--format=custom', '--no-owner', '--host', target.host, '--port', String(target.port),
+    args: ['--format=custom', '--no-owner', `--lock-wait-timeout=${DUMP_LOCK_WAIT}`, '--host', target.host, '--port', String(target.port),
       '--username', target.user, '--dbname', target.database, '--file', input.file],
     env: target.password ? { PGPASSWORD: target.password } : {},
     stdoutToFile: false,
@@ -208,8 +281,8 @@ export function restoreInstructions(input: {
   ];
 }
 
-export function backupPath(rootDir: string, database: string, now: Date): string {
-  return join(rootDir, BACKUP_DIR, backupFileName(database, now));
+export function backupPath(rootDir: string, database: string, now: Date, naming?: BackupNaming): string {
+  return join(rootDir, BACKUP_DIR, backupFileName(database, now, naming));
 }
 
 /** "2.1 MB" */

@@ -8,7 +8,8 @@ Soldeck is a single-operator tool. Each install is one checkout with its own Pos
 - Each install sees the other install's resources as read-only and refuses to change them.
 - Never run two installs from copies of the same database at the same time.
 - If you restore a database onto a replacement install, confirm the take-over prompt only after the original install is stopped for good.
-- You can claim an orphaned Cloud Run service with **This is mine** only when the install that created it will never run again.
+- If an install is gone for good (for example, its database was lost), rebuild its environments in another install from the records copies in the records bucket. Every kind of resource is then managed again. See [Rebuilding an environment from its records copy](rebuild-from-records.md).
+- You can claim a single orphaned Cloud Run service with **This is mine** only when the install that created it will never run again and its environment has no records copy.
 
 ## What separates two installs
 
@@ -27,7 +28,7 @@ When you create an environment, Soldeck gives it a random id. That id is the onl
 ## What each install shows
 
 - **Its own deployments** appear as usual.
-- **The other install's resources, read-only.** Any resource labelled `managed-by=soldeck` for an environment this install has never owned is grouped under "Managed by another Soldeck install", with no links. Its only action is **This is mine** (see below). The project overview and Settings → Connection show how many of these resources exist. The cost audit lists them as managed by another install, not as orphans.
+- **The other install's resources, read-only.** Any resource labelled `managed-by=soldeck` for an environment this install has never owned is grouped under "Managed by another Soldeck install", with no links. A Cloud Run service there offers **This is mine** (see below); every kind comes back with its whole environment through **Rebuild this environment here** (see [Rebuilding an environment from its records copy](rebuild-from-records.md)). The project overview and Settings → Connection show how many of these resources exist. The cost audit lists them as managed by another install, not as orphans.
 - Resources belonging to this install's own environments (including deleted environments it still remembers) never appear as another install's.
 
 ## Guards
@@ -43,6 +44,7 @@ resource is managed by another Soldeck install."
 A restored backup or copied database keeps the **same environment ids** as the original. Two installs running from copies of one database share the same state objects, locks and labels. Without a guard, each install would treat the other's resources as its own, and tearing down an environment in one would destroy what the other is running.
 
 - Restore a backup only into an install that **replaces** the original, and only after the original is stopped for good. Never run a restored copy alongside the original.
+- Each backup's file name ends in the install id of the database it holds, so you can tell which backup belongs to which database, and Soldeck never deletes another database's backups. See [Which database a backup holds](backup-and-restore.md#which-database-a-backup-holds).
 - For testing or rehearsals, start a fresh install with an empty database, signed in with a Google account that cannot access production projects.
 
 ### How Soldeck detects a copied database
@@ -51,7 +53,7 @@ Every install has an **install id**. This is a random id created on first start 
 
 - **Startup check.** Each install stores a fingerprint of its Postgres database (the server's system identifier and the database's oid, or object identifier). If a later start sees a different fingerprint, the database was copied or restored. The install creates a **new** install id, keeps the old id in its history, and records "New install id (database copied)" in Activity. Existing environments in the database keep the id of the install that created them, so Soldeck knows they came from a copy.
 - **Labels.** New resources also get `soldeck-install=<install id>` (through the OpenTofu variable `install_id`). Existing resources receive this label the next time their environment is applied for another reason. Soldeck never runs an apply only to add the label, and a missing label is not shown as drift or a pending change. Cloud Run revision templates keep the old three labels, so adding the label never triggers a new revision. Cloud SQL instances are an exception: they receive the label only when created. Cloud SQL rejects settings changes on stopped instances, so adding the label later could fail a whole apply. Existing databases keep their original labels and are still matched by their environment id.
-- **State marker.** After every successful apply, the worker writes `soldeck/<org>/<environment>/install.json` in the state bucket with `installId`, `environmentId`, `writtenAt` and `lastAppliedAt`. OpenTofu ignores this file (it reads only `*.tfstate`), and a teardown deletes it. Soldeck never overwrites a marker that names another install.
+- **State marker.** After every successful apply, the worker writes `soldeck/<org>/<environment>/install.json` in the state bucket with `installId`, `environmentId`, `writtenAt` and `lastAppliedAt`, and the database's own `instanceId`. Every 3 hours it rewrites it with `lastSeenAt`, even when nothing changed, as a sign that this install is running. OpenTofu ignores this file (it reads only `*.tfstate`), and a teardown deletes it. Soldeck never overwrites a marker that names another install, or one that another running copy of this install wrote (see [When Soldeck stops changing an environment until you decide](#when-soldeck-stops-changing-an-environment-until-you-decide)).
 
 An environment counts as **from another install's database** if any of these is true:
 
@@ -59,8 +61,8 @@ An environment counts as **from another install's database** if any of these is 
 2. its state marker names another install;
 3. discovery finds a resource labelled with this environment's id and another install's id.
 
-Such an environment displays a banner. Every change (apply, deploy, replace, delete, teardown, operations and database administration) asks you to confirm on the server and again in the worker: "This environment came from a copy of another Soldeck install's database (install
-`<short id>`). The original install may still be running its resources." Confirm only when you are sure the original install is not running. One protection remains a hard refusal: two installs can never run OpenTofu against the same environment's state at the same time (enforced by the state lock).
+Such an environment displays a banner titled "Made by another Soldeck install". Every change (apply, deploy, replace, delete, teardown, operations and database administration) asks you to confirm on the server and again in the worker: "This environment was made by another Soldeck install (install
+`<short id>`): it came from a copy of its database or was rebuilt from its records." Confirm only when you are sure the original install is not running. One protection remains a hard refusal: two installs can never run OpenTofu against the same environment's state at the same time (enforced by the state lock).
 
 Resources labelled with **this** install's id for an environment this install has no record of appear read-only as "this install's, environment not recorded".
 
@@ -86,8 +88,7 @@ This command calls the same database function as the web app, so the rules and A
 
 #### When the previous install id must still be typed
 
-If another install was **seen recently** on one of those environments, the original may still be running, so one click is not enough. "Seen" means Soldeck recorded evidence of another install for that environment within the last **24 hours** (`LIVE_INSTALL_WINDOW_HOURS`). That evidence is a state marker naming another install, or a resource labelled with this environment and another install's id
-(see "How Soldeck detects a copied database"). Every new sighting resets that timer. When this happens:
+If another install was **seen running** on one of those environments, the original may still be running, so one click is not enough. "Seen running" means that, within the last **24 hours** (`LIVE_INSTALL_WINDOW_HOURS`), the other install wrote something Soldeck can date with Google's clock: its state marker (`install.json`, which a running install rewrites every few hours), its OpenTofu lock or its records in the state bucket, or it created a resource labelled with this environment and its id. A label alone is not a sign of life: resources keep their labels for years after their install is gone, so finding one again does not reset the timer. When this happens:
 
 - the web app replaces the one-click button with a warning ("Another Soldeck install appears to be
 running") and an input box where you type the previous install id (or its 8-character short form);
@@ -95,6 +96,15 @@ running") and an input box where you type the previous install id (or its 8-char
 - `pnpm doctor --take-over` asks you to type the id instead of `y`, and refuses to run without a terminal, even with `--yes`.
 
 Typing the id takes over that single earlier install. Do this only when you are sure the other install has stopped for good.
+
+### When Soldeck stops changing an environment until you decide
+
+Two situations stop every change to an environment, with no "Are you sure?" to click through. A notice at the top of every page (Settings included) names the environments and offers the one safe answer:
+
+- **The records copy in the bucket is newer than this database.** This database was probably restored from a backup older than the environment's last change. Applying from here could delete what was made since the backup. Restore a newer backup if you have one. Otherwise, **Replace the copy in the bucket with this database** (type the environment's name) lets Soldeck write this database's records again. The first change after that waits for your approval and names every resource it would delete that you did not ask to delete. Activity records "Replace the records copy in the bucket with this database".
+- **Another running copy of this install.** Two databases run with the same install id (for example a copied data folder, or a take-over while the original still ran), and the other one wrote this environment's marker or records copy after this database took over. Stop one of them, then answer **The other copy is stopped for good** (tick the box first). The answer covers the whole install: it also releases environments in projects your account cannot open, and each of those projects gets its own Activity entry. If the other copy writes again later, Soldeck stops again. Activity records "The other running copy of this install is stopped".
+
+The worker checks the same thing right before it plans, applies or tears down, so a change admitted before the notice appeared is refused too.
 
 ### Forgetting a copied environment
 
@@ -120,13 +130,19 @@ Soldeck stores your confirmation with the work it starts (the change, teardown, 
 - Some hosted Postgres services do not expose the database fingerprint. In that case copy detection is off and the install id never changes automatically; `pnpm doctor` tells you when this applies.
 - A `pg_dump` and restore (including a Postgres major version upgrade done that way) changes the fingerprint. Afterwards, the install takes a new id and warns before working on its environments until you answer **Yes, this install replaces the original** (or run `pnpm doctor --take-over`).
 
+## Rebuilding an environment from its records copy
+
+If another install is gone for good (for example, its database was lost or it was shut down without tearing down its environments), its resources stay read-only here. Each environment's records copy is in the project's records bucket, next to its state. Under **Records from another install** in the project's **Settings → Connection**, **Read records bucket** lists those copies, and **Rebuild this environment here** recreates the environment in this database with its original ids, resources and deployment sources. Nothing changes in Google Cloud and the state is not moved.
+
+A rebuilt environment keeps the writing install as its origin, so it is treated exactly like an environment from a copied database: every change asks first, and **This install replaces the original** (above) makes it this install's own. If that install was seen running within `LIVE_INSTALL_WINDOW_HOURS` (see above: its marker, lock or records were written, or it created a labelled resource, in that time), the take-over needs its id typed. The first change after a rebuild always waits for your approval, and its review names every resource it would delete that you did not ask to delete. After the take-over, all its resources (services, jobs, databases, buckets and secrets) are managed by this install again. See [Rebuilding an environment from its records copy](rebuild-from-records.md) for the details and the refusals.
+
 ## Claiming an orphaned resource ("This is mine")
 
-If another install is gone for good (for example, its database was lost or it was shut down without tearing down its environments), its resources stay read-only here and nobody can manage them. You can claim one with **This is mine** on its row under "Managed by another Soldeck install". The same button also appears for a resource labelled with **this** install's id whose environment is not recorded in this install.
+When an orphan's environment has no records copy (or one that cannot be rebuilt here), you can claim a single Cloud Run service with **This is mine** on its row under "Managed by another Soldeck install". The same button also appears for a resource labelled with **this** install's id whose environment is not recorded in this install.
 
 **When it is safe.** Claim a resource only when the install that created it will never run again. If that install is still running, both installs will try to control the same resource (two OpenTofu states would own it) and one can destroy what the other runs.
 
-**What you choose.** Pick one of this install's environments in the same project as the resource, then type the resource's exact name. If the target environment itself came from another install's database, Soldeck asks you to confirm first, like any other change there. Only Cloud Run services can be claimed today, because only they can be adopted; other resource types stay read-only and say so.
+**What you choose.** Pick one of this install's environments in the same project as the resource, then type the resource's exact name. If the target environment itself came from another install's database, Soldeck asks you to confirm first, like any other change there. Only Cloud Run services can be claimed, because only they can be adopted. A database, bucket, secret or job can be managed again only with its whole environment, through **Rebuild this environment here**; without a records copy, manage it in the Google Cloud console.
 
 **What Soldeck checks.** The web app records the claim (who requested it, the typed name checked on the server, the target environment, and the resource's `soldeck-env` and `soldeck-install` labels). Before building the preview and again right before importing, the worker checks `soldeck/<org>/<soldeck-env>/install.json` in the project's state bucket (and in this install's legacy `SOLDECK_STATE_BUCKET`, if set):
 
@@ -134,6 +150,8 @@ If another install is gone for good (for example, its database was lost or it wa
 id>`, last applied `<date>`) still manages this resource's environment. Claim it only after that
 install is shut down for good. An install gives up an environment when it tears that environment down." There is no override.
 - An unreadable object at that path, or a bucket Soldeck cannot read: **refused**. Soldeck never claims blind.
+- A records copy of that environment (`records.json`) in the bucket that can be rebuilt here: **refused**, pointing to **Rebuild this environment here**. A claim would leave the service owned by two OpenTofu states; a rebuild brings back the whole environment. When a marker of another install also refuses the claim, its sentence says the same.
+- A records copy that cannot be rebuilt here (written by a newer Soldeck, for another region or another records bucket, and so on): the claim is allowed, because it is then the only way back for the service. The preview says why the rebuild is not possible.
 - Another install's label with no marker: allowed. The preview notes that no live install was detected.
 - No install label and no marker (created before install ids existed): allowed. The preview notes that Soldeck cannot tell whether the original install is still running.
 - A marker naming this install: allowed.

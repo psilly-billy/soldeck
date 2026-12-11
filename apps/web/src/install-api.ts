@@ -10,10 +10,16 @@
  * POST /api/install/take-over-notice  `{ event }`: the signed-in account closes its notice that another
  *                                account took over an install id covering its projects. Kept per account
  *                                on the server and recorded in Activity.
+ * POST /api/install/records-copy/replace  `{ environmentId, bucketGeneration, confirmation }`: the answer to
+ *                                "the records copy in the bucket is newer than this database": this
+ *                                database's records replace it (the environment's name typed to confirm).
+ * POST /api/install/records-copy/other-stopped  the answer to "another running copy of this install":
+ *                                every other database running under this install id is stopped for good.
  */
 import type { ActorContext } from '../../../packages/core/src/actor';
 import {
-  answerInstallCopy, closeTakeOverNotice, installIdentitySummary, InstallTakeOverError, takeOverInstall,
+  answerInstallCopy, answerOtherCopyStopped, closeTakeOverNotice, installIdentitySummary, InstallTakeOverError,
+  replaceRecordsCopyWithDatabase, takeOverInstall,
 } from '../../../packages/db/src/install-identity';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
@@ -23,6 +29,8 @@ export interface InstallService {
   summary(): ReturnType<typeof installIdentitySummary>;
   takeOver(request: unknown): ReturnType<typeof takeOverInstall>;
   answerCopy(input: unknown): ReturnType<typeof answerInstallCopy>;
+  replaceRecordsCopy(environmentId: string, input: unknown): ReturnType<typeof replaceRecordsCopyWithDatabase>;
+  otherCopyStopped(): ReturnType<typeof answerOtherCopyStopped>;
 }
 
 export type GetInstallService = (actor: ActorContext) => Promise<InstallService>;
@@ -33,6 +41,8 @@ export async function getInstallService(actor: ActorContext): Promise<InstallSer
     summary: () => installIdentitySummary(pool, actor.organizationId, actor.hiddenCloudTargetIds, actor.actor),
     takeOver: request => takeOverInstall(pool, actor, request),
     answerCopy: input => answerInstallCopy(pool, actor, input),
+    replaceRecordsCopy: (environmentId, input) => replaceRecordsCopyWithDatabase(pool, actor, environmentId, input),
+    otherCopyStopped: () => answerOtherCopyStopped(pool, actor),
   };
 }
 
@@ -83,6 +93,20 @@ export function installRoute(get: GetInstallService = getInstallService, closeNo
       return answer(async () => {
         const actor = await authorizeRequest(request);
         return (await get(actor)).answerCopy(await jsonBody(request));
+      });
+    },
+    replaceRecordsCopy(request: Request) {
+      return answer(async () => {
+        const actor = await authorizeRequest(request);
+        const body = await jsonBody(request);
+        return (await get(actor)).replaceRecordsCopy(typeof body?.environmentId === 'string' ? body.environmentId : '', body);
+      });
+    },
+    otherCopyStopped(request: Request) {
+      return answer(async () => {
+        const actor = await authorizeRequest(request);
+        await jsonBody(request);
+        return (await get(actor)).otherCopyStopped();
       });
     },
     closeNotice(request: Request) {

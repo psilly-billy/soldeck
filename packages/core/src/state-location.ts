@@ -138,6 +138,67 @@ export interface StateObjectMetadata {
   md5Hash?: string;
 }
 
+/**
+ * The note a state move leaves in the shared bucket next to each environment's records copy
+ * (`soldeck/<org>/<env>/moved.json`). The move never deletes or changes the originals (the install
+ * marker and the records copy stay as they were), so without it an install reading only the shared
+ * bucket would find a records copy that looks current and is not. The note names the generation of
+ * the copy it covers: a copy written there again later (a newer generation) counts again.
+ */
+export const STATE_MOVED_MARKER_FILE = 'moved.json';
+export const STATE_MOVED_MARKER_KIND = 'soldeck-state-moved';
+
+export interface StateMovedMarker {
+  kind: typeof STATE_MOVED_MARKER_KIND;
+  environmentId: string;
+  /** The bucket the environment's state was moved to. */
+  movedTo: string;
+  movedAt: string;
+  /** Generation of `records.json` beside the note when the move switched the location. */
+  recordsGeneration: string;
+}
+
+export function buildStateMovedMarker(marker: Omit<StateMovedMarker, 'kind'>): Buffer {
+  return Buffer.from(`${JSON.stringify({ kind: STATE_MOVED_MARKER_KIND, ...marker }, null, 2)}
+`, 'utf8');
+}
+
+/** The note, or null when the bytes are not one. */
+export function parseStateMovedMarker(bytes: Buffer | string): StateMovedMarker | null {
+  try {
+    const value = JSON.parse(typeof bytes === 'string' ? bytes : bytes.toString('utf8')) as Record<string, unknown>;
+    if (!value || typeof value !== 'object' || value.kind !== STATE_MOVED_MARKER_KIND) return null;
+    const { environmentId, movedTo, movedAt, recordsGeneration } = value;
+    if (typeof environmentId !== 'string' || typeof movedTo !== 'string' || !isValidStateBucketName(movedTo)) return null;
+    if (typeof movedAt !== 'string' || !Number.isFinite(Date.parse(movedAt))) return null;
+    if (typeof recordsGeneration !== 'string' || !/^[1-9][0-9]*$/.test(recordsGeneration)) return null;
+    return { kind: STATE_MOVED_MARKER_KIND, environmentId, movedTo, movedAt, recordsGeneration };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the records copy at `recordsGeneration` is the one a state move left behind. A note that
+ * cannot be read counts as one (the copy is not offered: a stale copy offered is worse than one
+ * held back, and the copy at the new location is read anyway).
+ */
+export function recordsCopyLeftByMove(markerBytes: Buffer | null, recordsGeneration: string): StateMovedMarker | 'unreadable' | null {
+  if (markerBytes === null) return null;
+  const marker = parseStateMovedMarker(markerBytes);
+  if (!marker) return 'unreadable';
+  return marker.recordsGeneration === recordsGeneration ? marker : null;
+}
+
+/** Why a records copy left behind by a state move is not offered, rebuilt or counted. */
+export function recordsCopyMovedRefusal(left: StateMovedMarker | 'unreadable'): string {
+  if (left === 'unreadable') {
+    return 'This records copy has a state-move note beside it that Soldeck cannot read, so Soldeck does not use the copy.';
+  }
+  return `This environment's state was moved to gs://${left.movedTo} on ${left.movedAt.slice(0, 10)}. ` +
+    'This records copy was left behind by that move and is not kept up to date, so Soldeck does not use it.';
+}
+
 /** Cloud Storage access the move needs, as the signed-in Google account. */
 export interface StateStoragePort {
   /** Creates (or reuses) the per-project state bucket and returns its name. */
@@ -147,6 +208,12 @@ export interface StateStoragePort {
   readObject(bucket: string, name: string): Promise<StateObjectMetadata | null>;
   /** Server-side copy of exactly `source.generation`. Never deletes or changes the source. */
   copyObject(sourceBucket: string, source: StateObjectMetadata, destinationBucket: string): Promise<StateObjectMetadata>;
+  /**
+   * Writes the state-move note (`STATE_MOVED_MARKER_FILE`) only while the object's generation is
+   * `ifGenerationMatch` (`'0'`: only when there is none). Throws when it was not written. The move
+   * writes nothing else into the bucket it moves from.
+   */
+  writeMovedMarker(bucket: string, name: string, bytes: Buffer, ifGenerationMatch: string): Promise<StateObjectMetadata>;
 }
 
 /** Object keys belonging to a set of Environments: their prefixes and exact keys. */

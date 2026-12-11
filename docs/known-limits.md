@@ -46,10 +46,10 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 ## Your data
 
 - **The local database is the record of what belongs to what.** Soldeck's PostgreSQL database holds your projects, environments, resources and history. If you lose it, your Google Cloud resources keep running, but a new install does not treat them as its own.
-- **No automatic backup.** `pnpm backup` writes a backup when you run it. Nothing runs it for you. See [Backup and restore](backup-and-restore.md).
+- **Automatic backups are local.** Soldeck backs its database up once a day while the worker runs, and before a schema upgrade, into `backups/` in the Soldeck folder. A lost or broken disk takes those backups with it: copy them somewhere else yourself. See [Backup and restore](backup-and-restore.md).
 - **No restore command.** The backup command prints the steps to restore by hand.
 - **A restored or copied database counts as a copy.** After a restore, you confirm that this install replaces the original. See [Two installs on one project](multiple-installs.md).
-- **Claiming resources of a lost install works for Cloud Run services only.** You cannot claim another install's databases, buckets, secrets or jobs with "This is mine".
+- **Claiming resources of a lost install one by one works for Cloud Run services only.** Databases, buckets, secrets and jobs come back with their whole environment through **Rebuild this environment here**, which needs the environment's records copy. See [Rebuilding an environment](rebuild-from-records.md).
 
 ## Cost
 

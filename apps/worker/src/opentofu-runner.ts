@@ -97,7 +97,7 @@ import { describeDeletionBackup, type DatabaseDeletionBackup } from '../../../pa
 type TeardownPlan = Readonly<Pick<TeardownSavedPlan, 'planRef' | 'planDigest'>>;
 
 type Target = Pick<OpenTofuEnvironment, 'organizationId' | 'environmentId' | 'projectId' | 'region' | 'protectionTier' | 'externalDatabaseBindings' | 'cloudTargetId'
-  | 'installId' | 'ownPreviousInstallIds' | 'mayCreateRecordsBucket'>;
+  | 'installId' | 'ownPreviousInstallIds' | 'instance' | 'mayCreateRecordsBucket'>;
 type Command = TofuExecutor;
 type RunCommand = TofuRunCommand;
 

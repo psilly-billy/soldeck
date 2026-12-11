@@ -31,6 +31,14 @@ const ACTION_LABELS: Record<string, string> = {
   resource_claim_completed: 'Claim resource ("This is mine")',
   resource_claim_failed: 'Claim resource ("This is mine")',
 
+  // Rebuilding an environment from its records copy in the project's records bucket
+  environment_rebuild_requested: 'Rebuild environment from records: asked',
+  environment_rebuild_refused: 'Rebuild environment from records: refused',
+  environment_rebuilt: 'Rebuild environment from records: rebuilt',
+  // A records copy in the bucket that is newer than this database, or written by another running copy
+  records_copy_replaced: 'Replace the records copy in the bucket with this database',
+  records_copy_other_stopped: 'The other running copy of this install is stopped',
+
   // Sync / discovery
   discovery_requested: 'Request project sync',
   discovered: 'Sync project',
@@ -262,6 +270,11 @@ const ACTION_CATEGORIES: Record<string, ActivityEventCategory> = {
   resource_claim_refused: 'infrastructure',
   resource_claim_completed: 'infrastructure',
   resource_claim_failed: 'infrastructure',
+  environment_rebuild_requested: 'infrastructure',
+  environment_rebuild_refused: 'infrastructure',
+  environment_rebuilt: 'infrastructure',
+  records_copy_replaced: 'infrastructure',
+  records_copy_other_stopped: 'access',
   discovery_requested: 'sync',
   discovered: 'sync',
   outside_change_auto_resolved: 'sync',

@@ -27,8 +27,23 @@ export const CLAIM_AUDIT_ACTIONS = {
 /** Resource types a claim can adopt: those the adoption path supports. */
 export const CLAIMABLE_RESOURCE_TYPES = ['service'] as const;
 
+/** Where "Rebuild this environment here" is, in words (see records-rebuild.ts). */
+export const REBUILD_LOCATION_TEXT =
+  '"Rebuild this environment here" under Records from another install, in this project\'s Settings → Connection';
+
+/**
+ * For a database, bucket, secret or job: it can be managed again only with its whole environment,
+ * rebuilt from the copy of that environment's records in the records bucket.
+ */
 export const CLAIM_UNSUPPORTED_TYPE_REFUSAL =
-  '"This is mine" works only for Cloud Run services. Manage this one from the Soldeck install that made it, or in the Google Cloud console.';
+  '"This is mine" works only for Cloud Run services. Soldeck can manage this resource again only by rebuilding its whole environment ' +
+  `from the copy of its records in the project's records bucket: use ${REBUILD_LOCATION_TEXT}. ` +
+  'If that bucket has no copy of its environment, manage it in the Google Cloud console.';
+
+/** The live check found a records copy of the label's environment: rebuild it instead. */
+export const CLAIM_RECORDS_COPY_REFUSAL =
+  'Soldeck\'s records bucket has a copy of this resource\'s environment, so rebuild that whole environment instead of claiming one resource: ' +
+  `use ${REBUILD_LOCATION_TEXT}. A claim would leave this resource owned by two OpenTofu states. It was not claimed.`;
 export const CLAIM_NOT_ORPHAN_REFUSAL =
   'Only a resource marked "Managed by another Soldeck install" can be claimed. Use Adopt for other resources.';
 export const CLAIM_NAME_MISMATCH_REFUSAL = 'Type the resource\'s exact name to claim it.';
@@ -72,6 +87,8 @@ export type ClaimLiveCheckOutcome =
   | 'unreadable_marker'
   /** The bucket could not be read. Refused. */
   | 'check_failed'
+  /** A records copy of the environment is in the bucket: rebuild it instead. Refused. */
+  | 'records_copy'
   /** The marker names this install. */
   | 'own_install'
   /** Another install's label, no marker: no live install detected. */
@@ -100,6 +117,20 @@ export interface ClaimBucketFindings {
   /** An object exists where a marker belongs but it is not a readable marker. */
   unreadableMarker: boolean;
   stateObjectFound: boolean;
+  /** The environment's records copy (`records.json`) is in a checked bucket: it can be rebuilt whole. */
+  recordsCopyFound?: boolean;
+  /**
+   * Why no copy found can be rebuilt here (unreadable, a newer Soldeck, another region or bucket,
+   * ...). Absent or null when one can: then the claim is refused in favour of the rebuild. When set,
+   * the claim is the way back for this resource and goes on with a note.
+   */
+  recordsCopyRefusal?: string | null;
+}
+
+/** Said with an allowed claim when the environment's records copy exists but cannot be rebuilt here. */
+export function claimRecordsCopyNotRebuildableNote(refusal: string): string {
+  return ` Soldeck's records bucket has a copy of this resource's environment, but it cannot be rebuilt here: ${refusal.trim()} ` +
+    'Claiming its resources one by one is the way to take them back.';
 }
 
 function shortDate(value: string): string {
@@ -131,12 +162,21 @@ export function decideClaimLiveCheck(
       stateObjectFound: false, bucketsChecked: findings.bucketsChecked ?? [] };
   }
   const { bucketsChecked, stateObjectFound } = findings;
-  const note = stateObjectFound ? STATE_LEFT_NOTE : '';
+  // A copy that can be rebuilt here wins over a claim; one that cannot leaves the claim as the way back.
+  const rebuildable = Boolean(findings.recordsCopyFound) && !findings.recordsCopyRefusal;
+  const copyNote = findings.recordsCopyFound && findings.recordsCopyRefusal
+    ? claimRecordsCopyNotRebuildableNote(findings.recordsCopyRefusal) : '';
+  const note = (stateObjectFound ? STATE_LEFT_NOTE : '') + copyNote;
   const other = findings.markers.find(marker => !ownIds.has(marker.installId.toLowerCase()));
+  const rebuildNote = rebuildable
+    ? ` If that install is gone, rebuild its environment with ${REBUILD_LOCATION_TEXT}.` : '';
   if (other) {
     return { ...base, outcome: 'live_install', allowed: false, bucketsChecked, stateObjectFound,
       markerInstallId: other.installId, markerLastAppliedAt: other.lastAppliedAt || null,
-      message: claimLiveInstallRefusal(other.installId, other.lastAppliedAt || null) };
+      message: claimLiveInstallRefusal(other.installId, other.lastAppliedAt || null) + rebuildNote };
+  }
+  if (rebuildable) {
+    return { ...base, outcome: 'records_copy', allowed: false, bucketsChecked, stateObjectFound, message: CLAIM_RECORDS_COPY_REFUSAL };
   }
   if (findings.unreadableMarker) {
     return { ...base, outcome: 'unreadable_marker', allowed: false, bucketsChecked, stateObjectFound,

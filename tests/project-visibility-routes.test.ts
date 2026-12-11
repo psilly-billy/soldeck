@@ -34,6 +34,7 @@ const HIDDEN_PROJECT = 'example-hidden-0001';
  */
 const TAKES_NO_PROJECT: Record<string, string> = {
   'GET health': 'reports the state of the database, the worker and the sign-in; names no project',
+  'GET backup-status': "reports the newest backup of Soldeck's own database from the backups folder; names no project",
   'GET auth/session': 'reports who is signed in; must work while nobody is',
   'POST auth/session': 'signs in as the gcloud account; its body is an action and an email',
   'DELETE auth/session': 'signs out; takes no body',

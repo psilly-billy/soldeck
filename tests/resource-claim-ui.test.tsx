@@ -70,7 +70,10 @@ describe('This is mine', () => {
     // Other types are not offered: no button, a plain reason and what to do instead.
     expect(within(asAdmin.row('their-db')).queryByRole('button')).toBeNull();
     expect(asAdmin.row('their-db').textContent).toContain(CLAIM_UNSUPPORTED_TYPE_REFUSAL);
-    expect(CLAIM_UNSUPPORTED_TYPE_REFUSAL).toMatch(/Manage this one from the Soldeck install that made it/);
+    // They come back with their whole environment ("Rebuild this environment here"), or in the console.
+    expect(CLAIM_UNSUPPORTED_TYPE_REFUSAL).toMatch(/only by rebuilding its whole environment/);
+    expect(CLAIM_UNSUPPORTED_TYPE_REFUSAL).toMatch(/"Rebuild this environment here"/);
+    expect(CLAIM_UNSUPPORTED_TYPE_REFUSAL).toMatch(/Google Cloud console/);
   });
 
   it('never says "read-only; change it from that install" next to the claim', () => {

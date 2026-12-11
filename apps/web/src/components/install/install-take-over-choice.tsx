@@ -59,6 +59,7 @@ export function installSummary(value: unknown): InstallSummaryWithNotice | null 
       ? body.takeOverCandidates.map(candidate => ({ ...candidate, environments: Array.isArray(candidate.environments) ? candidate.environments : [] }))
       : [],
     liveInstall: body.liveInstall ?? null,
+    recordsCopyHolds: Array.isArray(body.recordsCopyHolds) ? body.recordsCopyHolds : [],
     copyAnswer: body.copyAnswer ?? null,
     askTakeOver: body.askTakeOver === true,
     ...(recentTakeOver ? { recentTakeOver } : {}),
@@ -144,9 +145,9 @@ export function InstallTakeOverChoice({ install, onChanged, place }: {
       {live ? (
         <>
           <InlineAlert tone="warning" title="Another Soldeck install appears to be running">
-            It was seen working on {live.environmentCount === 1 ? 'one of these environments' : `${live.environmentCount} of these environments`}{' '}
-            in the last {live.windowHours} hours (last seen:{' '}
-            <time dateTime={live.lastSeenAt} title={formatExact(live.lastSeenAt)} className="font-sans">{formatRelative(live.lastSeenAt).toLowerCase()}</time>).
+            It was seen running on {live.environmentCount === 1 ? 'one of these environments' : `${live.environmentCount} of these environments`}{' '}
+            <time dateTime={live.lastSeenAt} title={formatExact(live.lastSeenAt)} className="font-sans">{formatRelative(live.lastSeenAt).toLowerCase()}</time>{' '}
+            (within the last {live.windowHours} hours: its lock, its install marker or its records in the state bucket were written then).
             Take over only if you are sure it has stopped for good.
           </InlineAlert>
           <form

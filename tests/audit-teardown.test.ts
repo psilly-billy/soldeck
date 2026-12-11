@@ -997,6 +997,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
         `soldeck/${DEFAULT_ORGANIZATION_ID}/${env.id}/default.tflock`,
         `soldeck-artifacts/iam-ledger/${DEFAULT_ORGANIZATION_ID}/${env.id}/soldeck-audit-teardown.json`,
         `soldeck/${DEFAULT_ORGANIZATION_ID}/${env.id}/install.json`,
+        `soldeck/${DEFAULT_ORGANIZATION_ID}/${env.id}/records.json`,
       ],
       prefixes: [
         `soldeck-artifacts/plans/${DEFAULT_ORGANIZATION_ID}/${env.id}/soldeck-audit-teardown/`,

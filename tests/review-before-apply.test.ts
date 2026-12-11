@@ -137,6 +137,25 @@ describe('Review changes to resources before they are applied', () => {
     tofu.changedOutside.delete(env.projectId);
   });
 
+  it('holds the first change after a rebuild from a records copy, whatever the environment says, and only the first', async () => {
+    const env = await environment('rebuilt', { reviewChanges: false });
+    expect(changesWaitForReview(env)).toBe(false);
+    // What a rebuild leaves in Activity (packages/db/src/records-rebuild.ts).
+    await harness.pool.query(`INSERT INTO audit_log (organization_id, cloud_target_id, environment_id, actor, action, outcome, details)
+      VALUES ($1, $2, $3, 'person@example.test', 'environment_rebuilt', 'succeeded', '{}'::jsonb)`, [DEFAULT_ORGANIZATION_ID, env.targetId, env.id]);
+    const { change } = await service().upsertService(env.id, serviceSpec);
+    const waiting = await settled(change.id);
+    expect(waiting.status).toBe('awaiting_confirmation');
+    expect(waiting.planOutput).toContain('This is the first change since this environment was rebuilt from its records copy');
+    expect(waiting.planOutput).toContain('It deletes nothing you did not ask for.');
+    expect(tofu.applies).not.toContain(change.id);
+    await service().confirmChange(change.id, await approvalOf(service(), change.id));
+    expect((await settled(change.id)).status).toBe('succeeded');
+    // The next change follows the environment's setting again: applied right after its preview.
+    const { change: next } = await service().upsertService(env.id, { ...serviceSpec, maxInstances: 4 });
+    expect((await settled(next.id)).status).toBe('succeeded');
+  });
+
   it('still asks a Protected environment for its name', async () => {
     const env = await environment('guarded', { protectionTier: 'protected', reviewChanges: false });
     expect(changesWaitForReview(env)).toBe(true);

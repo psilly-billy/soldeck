@@ -123,8 +123,8 @@ describe('install identity account scoping', () => {
       [organizationId, foreignInstallId, projB.environmentId],
     );
     await pool.query(
-      `INSERT INTO environment_install_conflicts (organization_id, environment_id, kind, other_install_id, first_detected_at, last_detected_at)
-       VALUES ($1, $2, 'state_marker', $3, clock_timestamp(), clock_timestamp())`,
+      `INSERT INTO environment_install_conflicts (organization_id, environment_id, kind, other_install_id, first_detected_at, last_detected_at, evidence)
+       VALUES ($1, $2, 'state_marker', $3, clock_timestamp(), clock_timestamp(), jsonb_build_object('seenRunningAt', clock_timestamp()))`,
       [organizationId, projB.environmentId, foreignInstallId],
     );
 
@@ -212,8 +212,8 @@ describe('install identity account scoping', () => {
     );
     // Live install conflict exists ONLY on hidden projB.
     await pool.query(
-      `INSERT INTO environment_install_conflicts (organization_id, environment_id, kind, other_install_id, first_detected_at, last_detected_at)
-       VALUES ($1, $2, 'state_marker', $3, clock_timestamp(), clock_timestamp())`,
+      `INSERT INTO environment_install_conflicts (organization_id, environment_id, kind, other_install_id, first_detected_at, last_detected_at, evidence)
+       VALUES ($1, $2, 'state_marker', $3, clock_timestamp(), clock_timestamp(), jsonb_build_object('seenRunningAt', clock_timestamp()))`,
       [organizationId, projB.environmentId, sharedForeignId],
     );
 
@@ -560,8 +560,8 @@ describe('install identity account scoping', () => {
       [organizationId, foreign, [projA.environmentId, projB.environmentId]],
     );
     await pool.query(
-      `INSERT INTO environment_install_conflicts (organization_id, environment_id, kind, other_install_id, first_detected_at, last_detected_at)
-       VALUES ($1, $2, 'state_marker', $3, clock_timestamp(), clock_timestamp())`,
+      `INSERT INTO environment_install_conflicts (organization_id, environment_id, kind, other_install_id, first_detected_at, last_detected_at, evidence)
+       VALUES ($1, $2, 'state_marker', $3, clock_timestamp(), clock_timestamp(), jsonb_build_object('seenRunningAt', clock_timestamp()))`,
       [organizationId, projB.environmentId, foreign],
     );
 

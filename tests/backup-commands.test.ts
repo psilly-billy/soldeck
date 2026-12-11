@@ -18,7 +18,8 @@ describe('pnpm backup file names', () => {
     expect(backupPath(rootDir, 'soldeck', new Date(2026, 11, 5, 9, 4, 7)))
       .toBe(join(rootDir, 'backups', 'soldeck-soldeck-20261205-090407.dump'));
     const ignored = readFileSync(join(rootDir, '.gitignore'), 'utf8').split(/\r?\n/);
-    expect(ignored).toContain('backups/');
+    // Anchored to the root, so a source folder named `backups` elsewhere is never ignored.
+    expect(ignored).toContain('/backups/');
   });
 
   test('the path is shown relative to the repo root with forward slashes', () => {
@@ -55,14 +56,14 @@ describe('dumpCommand', () => {
     expect(command.program).toBe('docker');
     expect(command.stdoutToFile).toBe(true);
     expect(command.args).toEqual(['compose', '--project-directory', rootDir, 'exec', '-T', 'postgres',
-      'pg_dump', '--format=custom', '--no-owner', '--username', 'soldeck', '--dbname', 'soldeck']);
+      'pg_dump', '--format=custom', '--no-owner', '--lock-wait-timeout=60s', '--username', 'soldeck', '--dbname', 'soldeck']);
   });
 
   test('own database: local pg_dump writes the file; the password goes in PGPASSWORD, never in the arguments', () => {
     const command = dumpCommand({ composeDb: false, rootDir, target, file: '/tmp/b.dump.partial' });
     expect(command.program).toBe('pg_dump');
     expect(command.stdoutToFile).toBe(false);
-    expect(command.args).toEqual(['--format=custom', '--no-owner', '--host', '127.0.0.1', '--port', '5439',
+    expect(command.args).toEqual(['--format=custom', '--no-owner', '--lock-wait-timeout=60s', '--host', '127.0.0.1', '--port', '5439',
       '--username', 'soldeck', '--dbname', 'soldeck', '--file', '/tmp/b.dump.partial']);
     expect(command.env).toEqual({ PGPASSWORD: 'secret' });
     expect(command.args.join(' ')).not.toContain('secret');

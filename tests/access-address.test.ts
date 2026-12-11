@@ -437,7 +437,10 @@ describe('the "Link this browser" button', () => {
     expect(waits).toBe(3 * hour - opened.length);
     // Not one line for any of it: no browser was linked that was not linked before.
     expect(log.mock.calls.filter(call => String(call[0]).includes('A browser was linked'))).toEqual([]);
-  });
+    // Three hours of presses, one a second, each through the real key file: the clock moves a second per
+    // press, so the key is read from disk again every other press (ACCESS_KEY_RECHECK_MS). About 1.5 s
+    // alone, several seconds next to other test files.
+  }, 30_000);
 
   test('while it is limited the owner still links a browser: a link from the terminal works, in the field and in the address bar', async () => {
     const opened = opener();

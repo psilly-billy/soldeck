@@ -57,7 +57,7 @@ Everything in this list works today. Each line links to its guide.
 
 **What is already in your project**
 
-- Lists the resources Soldeck did not create, without changing them. It can take over a Cloud Run service, and delete a resource after you confirm. [Guide](docs/existing-resources.md)
+- Lists the resources Soldeck did not create, without changing them. It can take over a Cloud Run service, rebuild another install's environments from their records copy, and delete a resource after you confirm. [Guide](docs/existing-resources.md)
 - Shows changes that were made outside Soldeck. [Guide](docs/existing-resources.md#outside-changes-drift)
 - Starts a set of resources from one of nine blueprints, for example a web app with PostgreSQL. A blueprint creates infrastructure only. [Guide](docs/blueprints.md)
 - Keeps a history of every change under Activity. [Guide](docs/projects.md#activity)
@@ -66,6 +66,7 @@ Everything in this list works today. Each line links to its guide.
 
 - **It acts as your own Google account.** Soldeck has no service account and no roles of its own. Google Cloud IAM (Google's permission system) decides what is allowed, and Google's audit logs show your account. Soldeck stores no tokens and no passwords. [More](docs/signing-in.md#how-soldeck-uses-your-google-login)
 - **It runs only on your computer, and only for you.** The web app listens on `127.0.0.1`, so another computer cannot connect to it. It refuses requests that another website tries to send to it, and requests from other users of the same computer: your browser is linked to it once, through a link `pnpm start` prints. There is no hosted service. [More](docs/signing-in.md#only-this-computer-and-only-you-can-reach-soldeck)
+- **It backs up its own records.** Soldeck's local database is the only copy of your projects, environments and history. Soldeck backs it up every day while it runs and before each upgrade of its schema, keeps the last few, and shows the newest on the Status page. `pnpm backup` takes one whenever you want. [More](docs/backup-and-restore.md)
 - **It warns before a risky change.** Risky actions include granting Owner, making something public, turning off an API in use, or deleting a database without a final backup. Soldeck explains what could go wrong and asks first. You can still go ahead. [More](docs/safety-and-permissions.md#warnings-you-can-confirm)
 
   ![The warning before granting Owner: "Are you sure? Owner can do everything in this project, including deleting it and changing who has access."](docs/images/warning-owner.png)
@@ -120,7 +121,6 @@ The full list, with a guide for each feature, is in the [documentation index](do
 These are plans, not promises, and have no dates.
 
 - Plain environment variables on services. Today a service gets its configuration from secrets and from what you connect to it.
-- Automatic backup of the local database. Today you run `pnpm backup` yourself.
 - A cost estimate before you create something that is billed.
 - More kinds of resource.
 

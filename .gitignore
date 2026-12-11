@@ -7,7 +7,7 @@ dist/
 *.tsbuildinfo
 next-env.d.ts
 .local/
-backups/
+/backups/
 coverage/
 
 # Local working files, never published

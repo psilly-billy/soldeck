@@ -3,9 +3,10 @@ import type { Pool, PoolClient } from 'pg';
 import type { ActorContext } from '../../core/src/actor';
 import {
   INSTALL_CONFLICT_CODE, INSTALL_COPY_ANSWER_LABEL, INSTALL_TAKE_OVER_LABEL, InstallConflictError, installConflict,
-  installConflictFromDatabaseError, installConflictWarning, isInstallId, LIVE_INSTALL_WINDOW_HOURS, shortInstallId,
+  installConflictFromDatabaseError, installConflictWarning, isInstallId, LIVE_INSTALL_WINDOW_HOURS, OTHER_COPY_STOPPED_LABEL,
+  RECORDS_COPY_REPLACE_LABEL, recordsCopyHoldText, shortInstallId,
   type InstallConflict, type InstallConflictKind, type InstallIdentitySummary, type InstallTakeOverCandidate,
-  type OwnershipContext,
+  type OwnershipContext, type RecordsCopyHold,
 } from '../../core/src/install-identity';
 import {
   OverrideRequiredError, requireOverrides, splitConfirmOverrides, type OverridableWarning,
@@ -117,28 +118,93 @@ export async function installOwnershipContext(db: Queryable): Promise<Pick<Owner
  * Conflicts
  * --------------------------------------------------------------------------------------------- */
 
+/* ------------------------------------------------------------------------------------------------
+ * Records-copy holds: changes wait until the user decides (no "Are you sure?" lets work through)
+ * --------------------------------------------------------------------------------------------- */
+
+const HOLD_PROBLEM_CODES: Record<string, RecordsCopyHold['kind']> = {
+  copy_newer_than_database: 'records_copy_newer',
+  another_running_copy: 'another_running_copy',
+};
+
+interface HoldRow {
+  environmentId: string; environmentName: string; cloudTargetId: string; projectId: string;
+  problem: { code?: unknown; bucketGeneration?: unknown; bucketWrittenAt?: unknown; bucketInstanceId?: unknown;
+    otherInstanceId?: unknown; seenAt?: unknown } | null;
+}
+
+const text = (value: unknown): string | null => (typeof value === 'string' && value ? value : null);
+
+function holdOf(row: HoldRow): RecordsCopyHold | null {
+  const kind = HOLD_PROBLEM_CODES[String(row.problem?.code ?? '')];
+  if (!kind) return null;
+  const other = kind === 'another_running_copy' ? text(row.problem?.otherInstanceId) : text(row.problem?.bucketInstanceId);
+  return {
+    kind, environmentId: row.environmentId, environmentName: row.environmentName, cloudTargetId: row.cloudTargetId, projectId: row.projectId,
+    message: recordsCopyHoldText(kind, other ?? ''),
+    ...(kind === 'records_copy_newer'
+      ? { bucketGeneration: text(row.problem?.bucketGeneration), bucketWrittenAt: text(row.problem?.bucketWrittenAt) }
+      : { otherInstanceId: other, seenAt: text(row.problem?.seenAt) }),
+  };
+}
+
+/**
+ * Environments whose records copy holds their changes (the writer found the copy in the bucket newer
+ * than this database, or another running copy of this install), of this organisation. `environmentIds`
+ * narrows to those; `hiddenCloudTargetIds` leaves out projects the account cannot reach.
+ */
+export async function recordsCopyHolds(
+  db: Queryable, organizationId: string, options: { environmentIds?: readonly string[]; hiddenCloudTargetIds?: readonly string[] } = {},
+): Promise<RecordsCopyHold[]> {
+  const ids = options.environmentIds?.filter(isUuidLike).map(id => id.toLowerCase());
+  if (ids && !ids.length) return [];
+  const { rows } = await db.query<HoldRow>(`SELECT e.id::text AS "environmentId", e.name AS "environmentName",
+      e.cloud_target_id::text AS "cloudTargetId", ct.project_id AS "projectId", r.problem
+    FROM environment_records_copies r
+    JOIN environments e ON (e.organization_id, e.id) = (r.organization_id, r.environment_id)
+    JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
+    WHERE r.organization_id = $1 AND r.problem->>'code' = ANY ($2::text[])
+      AND ($3::uuid[] IS NULL OR e.id = ANY ($3::uuid[])) AND NOT (e.cloud_target_id = ANY ($4::uuid[]))
+    ORDER BY ct.project_id, e.name, e.id`,
+  [organizationId, Object.keys(HOLD_PROBLEM_CODES), ids ?? null, [...options.hiddenCloudTargetIds ?? []]]);
+  return rows.flatMap(row => holdOf(row) ?? []);
+}
+
+function holdConflict(hold: RecordsCopyHold): InstallConflict {
+  return installConflict(hold.kind, (hold.kind === 'another_running_copy' ? hold.otherInstanceId : null) ?? '');
+}
+
+/** Refuses (409, never as a warning to confirm) when one of these environments is held by its records copy. */
+export async function assertNoRecordsCopyHold(db: Queryable, organizationId: string, environmentIds: readonly string[]): Promise<void> {
+  const [hold] = await recordsCopyHolds(db, organizationId, { environmentIds });
+  if (hold) throw new InstallConflictError(holdConflict(hold));
+}
+
 /** Why this environment may not be changed from this install, or null. */
 export async function environmentInstallConflict(
   db: Queryable, organizationId: string, environmentId: string,
 ): Promise<InstallConflict | null> {
+  const [hold] = await recordsCopyHolds(db, organizationId, { environmentIds: [environmentId] });
+  if (hold) return holdConflict(hold);
   const { rows: [row] } = await db.query<{ kind: InstallConflictKind; otherInstallId: string }>(
     `SELECT kind, other_install_id AS "otherInstallId" FROM soldeck_environment_install_conflict($1::uuid, $2::uuid)`,
     [organizationId, environmentId]);
   return row ? installConflict(row.kind, row.otherInstallId) : null;
 }
 
-/** Conflicts for several environments at once (missing ones are not in conflict). */
+/** Conflicts for several environments at once (missing ones are not in conflict). A records-copy hold comes first. */
 export async function environmentInstallConflicts(
   db: Queryable, organizationId: string, environmentIds: readonly string[],
 ): Promise<Map<string, InstallConflict>> {
   const result = new Map<string, InstallConflict>();
   if (!environmentIds.length) return result;
+  for (const hold of await recordsCopyHolds(db, organizationId, { environmentIds })) result.set(hold.environmentId, holdConflict(hold));
   const { rows } = await db.query<{ environmentId: string; kind: InstallConflictKind; otherInstallId: string }>(
     `SELECT ids.id::text AS "environmentId", c.kind, c.other_install_id AS "otherInstallId"
      FROM unnest($2::uuid[]) AS ids(id)
      CROSS JOIN LATERAL soldeck_environment_install_conflict($1::uuid, ids.id) c`,
     [organizationId, [...new Set(environmentIds)]]);
-  for (const row of rows) result.set(row.environmentId, installConflict(row.kind, row.otherInstallId));
+  for (const row of rows) if (!result.has(row.environmentId)) result.set(row.environmentId, installConflict(row.kind, row.otherInstallId));
   return result;
 }
 
@@ -164,6 +230,8 @@ export async function copiedDatabaseCheck(
   db: Queryable, organizationId: string, environmentIds: readonly (string | null | undefined)[],
 ): Promise<{ warning: OverridableWarning | null; conflict: InstallConflict | null; allow: () => Promise<void> }> {
   const ids = environmentIds.filter((id): id is string => typeof id === 'string' && id.length > 0);
+  // A records-copy hold is no warning: nothing proceeds until the user decides.
+  await assertNoRecordsCopyHold(db, organizationId, ids);
   const conflicts = await environmentInstallConflicts(db, organizationId, ids);
   const [first] = conflicts.values();
   return {
@@ -209,6 +277,9 @@ export async function assertEnvironmentNotInConflict(
 export async function unconfirmedInstallConflict(
   db: Queryable, organizationId: string, environmentId: string, confirmedOverrides: readonly string[] | null | undefined,
 ): Promise<InstallConflict | null> {
+  // A records-copy hold stops admitted work too: the user's earlier "Are you sure?" did not know of it.
+  const [hold] = await recordsCopyHolds(db, organizationId, { environmentIds: [environmentId] });
+  if (hold) return holdConflict(hold);
   if (confirmedOverrides?.includes('copied_database')) return null;
   return environmentInstallConflict(db, organizationId, environmentId);
 }
@@ -231,24 +302,49 @@ export function translateInstallConflict(error: unknown): unknown {
 }
 
 /**
- * Records GCP evidence that another install runs this environment (its state marker, or a
- * resource's labels). Idempotent; keeps the first detection time. Never records this install's own ids.
+ * When the evidence of a conflict last showed the other install running, by Google's time
+ * (`evidence.seenRunningAt`, see `LIVE_INSTALL_WINDOW_HOURS`); NULL when the evidence has none.
+ * `last_detected_at` is when Soldeck looked, not when the other install ran, so it never counts.
+ */
+const SEEN_RUNNING_AT = (alias: string) => `(CASE WHEN ${alias}.evidence->>'seenRunningAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'
+  THEN (${alias}.evidence->>'seenRunningAt')::timestamptz END)`;
+
+/** An ISO time from Google (an object's update time, a heartbeat, a creation time), or null. */
+function isoTime(value: string | null | undefined): string | null {
+  const at = value ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(at) ? new Date(at).toISOString() : null;
+}
+
+/**
+ * Records GCP evidence that another install has this environment (its state marker, or a
+ * resource's labels). Idempotent. Never records this install's own ids.
+ *
+ * `seenRunningAt`: when Google's own times showed that install running (a marker heartbeat or update
+ * time, a lock object, a labelled resource it created); only this makes it count as live for the
+ * take-over (`LIVE_INSTALL_WINDOW_HOURS`). The newest such time is kept; a later sighting without
+ * one does not erase it.
  */
 export async function recordInstallConflict(db: Queryable, input: {
   /** Omitted: the environment's own organization. */
   organizationId?: string; environmentId: string; kind: Exclude<InstallConflictKind, 'copied_database'>;
-  otherInstallId: string; evidence?: Record<string, unknown>;
+  otherInstallId: string; evidence?: Record<string, unknown>; seenRunningAt?: string | null;
 }): Promise<boolean> {
   const other = input.otherInstallId.trim().toLowerCase();
   if (!/^[a-z0-9_-]{1,63}$/.test(other) || !isUuidLike(input.environmentId)) return false;
-  const { rowCount } = await db.query(`INSERT INTO environment_install_conflicts
+  const seen = isoTime(input.seenRunningAt);
+  const { seenRunningAt: _ignored, ...rest } = input.evidence ?? {};
+  const evidence = { ...rest, ...(seen ? { seenRunningAt: seen } : {}) };
+  const { rowCount } = await db.query(`INSERT INTO environment_install_conflicts AS c
       (organization_id, environment_id, kind, other_install_id, evidence)
     SELECT e.organization_id, e.id, $3, $4, $5::jsonb FROM environments e, soldeck_install me
     WHERE ($1::uuid IS NULL OR e.organization_id = $1) AND e.id = $2::uuid AND me.singleton
       AND $4 <> me.install_id::text AND NOT ($4 = ANY (me.own_previous_install_ids::text[]))
     ON CONFLICT (organization_id, environment_id, kind, other_install_id)
-    DO UPDATE SET last_detected_at = clock_timestamp(), evidence = EXCLUDED.evidence`,
-  [input.organizationId ?? null, input.environmentId, input.kind, other, JSON.stringify(input.evidence ?? {})]);
+    DO UPDATE SET last_detected_at = clock_timestamp(), evidence = EXCLUDED.evidence ||
+      CASE WHEN ${SEEN_RUNNING_AT('c')} IS NOT NULL
+             AND (${SEEN_RUNNING_AT('EXCLUDED')} IS NULL OR ${SEEN_RUNNING_AT('c')} > ${SEEN_RUNNING_AT('EXCLUDED')})
+           THEN jsonb_build_object('seenRunningAt', c.evidence->'seenRunningAt') ELSE '{}'::jsonb END`,
+  [input.organizationId ?? null, input.environmentId, input.kind, other, JSON.stringify(evidence)]);
   return Boolean(rowCount);
 }
 
@@ -280,9 +376,10 @@ async function takeOverCandidates(
 }
 
 /**
- * Recent evidence that another install still runs one of these environments: its state marker or
- * a resource labelled with its id, seen within `LIVE_INSTALL_WINDOW_HOURS` (recorded by
- * `recordInstallConflict`). Null when there is none.
+ * Recent evidence that another install still runs one of these environments: Google's times showed
+ * it running within `LIVE_INSTALL_WINDOW_HOURS` (`seenRunningAt`, recorded by
+ * `recordInstallConflict`). A label alone, however often a sync sees it, is not such evidence.
+ * Null when there is none.
  */
 async function liveInstallEvidence(
   db: Queryable, organizationId: string, candidateIds: readonly string[], own: readonly string[],
@@ -290,13 +387,13 @@ async function liveInstallEvidence(
 ): Promise<InstallIdentitySummary['liveInstall']> {
   if (!candidateIds.length) return null;
   const { rows: [row] } = await db.query<{ lastSeenAt: Date | null; environmentCount: number }>(`SELECT
-      max(c.last_detected_at) AS "lastSeenAt", count(DISTINCT c.environment_id)::int AS "environmentCount"
+      max(${SEEN_RUNNING_AT('c')}) AS "lastSeenAt", count(DISTINCT c.environment_id)::int AS "environmentCount"
     FROM environment_install_conflicts c
     JOIN environments e ON (e.organization_id, e.id) = (c.organization_id, c.environment_id)
     WHERE c.organization_id = $1 AND e.install_id::text = ANY ($2::text[])
       AND NOT (c.other_install_id = ANY ($3::text[]))
       AND NOT (e.cloud_target_id = ANY ($4::uuid[]))
-      AND c.last_detected_at > clock_timestamp() - make_interval(hours => $5::int)`,
+      AND ${SEEN_RUNNING_AT('c')} > clock_timestamp() - make_interval(hours => $5::int)`,
   [organizationId, [...candidateIds], [...own], [...hiddenCloudTargetIds], LIVE_INSTALL_WINDOW_HOURS]);
   if (!row?.lastSeenAt || !row.environmentCount) return null;
   return { lastSeenAt: row.lastSeenAt.toISOString(), environmentCount: row.environmentCount, windowHours: LIVE_INSTALL_WINDOW_HOURS };
@@ -553,6 +650,7 @@ export async function installIdentitySummary(
   const candidates = await takeOverCandidates(db, organizationId, own, hiddenCloudTargetIds);
   const liveInstall = await liveInstallEvidence(db, organizationId, candidates.map(c => c.installId), own, hiddenCloudTargetIds);
   const copyAnswer = await activeCopyAnswer(db, organizationId, candidates);
+  const holds = await recordsCopyHolds(db, organizationId, { hiddenCloudTargetIds });
   const askTakeOver = candidates.length > 0 && copyAnswer === null;
   // While the question is open it comes first; the notice follows once it is answered.
   const notice = askTakeOver ? null : await recentHiddenTakeOver(db, organizationId, own, hiddenCloudTargetIds, account);
@@ -571,6 +669,7 @@ export async function installIdentitySummary(
       cloudTargetId: row.cloudTargetId, projectId: row.projectId })),
     takeOverCandidates: candidates,
     liveInstall,
+    recordsCopyHolds: holds,
     copyAnswer,
     askTakeOver,
     ...(recentTakeOver ? { recentTakeOver } : {}),
@@ -587,13 +686,13 @@ export class InstallTakeOverError extends Error {
 /** The `copied_database` warning for a one-click take-over while another install was seen recently. */
 export function liveInstallWarning(live: NonNullable<InstallIdentitySummary['liveInstall']>): string {
   const environments = live.environmentCount === 1 ? 'one of these environments' : `${live.environmentCount} of these environments`;
-  return `Another Soldeck install was seen working on ${environments} in the last ${live.windowHours} hours, so it may still be running. ` +
+  return `Another Soldeck install was seen running on ${environments} at ${live.lastSeenAt} (within the last ${live.windowHours} hours), so it may still be running. ` +
     'If it is, both installs may change the same resources. Continue only if it has stopped for good.';
 }
 
 /** The same warning when the other install was seen only on Environments the account cannot be told about. */
 export const LIVE_INSTALL_ELSEWHERE_WARNING =
-  `Another Soldeck install was seen working with this previous install id in the last ${LIVE_INSTALL_WINDOW_HOURS} hours, ` +
+  `Another Soldeck install was seen running with this previous install id in the last ${LIVE_INSTALL_WINDOW_HOURS} hours, ` +
   "so it may still be running, and taking it over also covers environments in projects this account cannot reach " +
   "(ending any 'No, this is a copy' answer recorded for them). " +
   'If the original install is still running, both installs may change the same resources. Continue only if it has stopped for good.';
@@ -727,7 +826,7 @@ export async function takeOverInstall(pool: Pool, actor: ActorContext, raw: Inst
          WHERE c.organization_id = $1 AND e.install_id::text = ANY ($2::text[])
            AND NOT (c.other_install_id = ANY ($3::text[]))
            AND e.cloud_target_id = ANY ($4::uuid[])
-           AND c.last_detected_at > clock_timestamp() - make_interval(hours => $5::int)
+           AND ${SEEN_RUNNING_AT('c')} > clock_timestamp() - make_interval(hours => $5::int)
          LIMIT 1`,
         [actor.organizationId, taken, own, hidden, LIVE_INSTALL_WINDOW_HOURS],
       );
@@ -744,12 +843,12 @@ export async function takeOverInstall(pool: Pool, actor: ActorContext, raw: Inst
     const replay = await replayCopyAnswers(client, actor.organizationId, buildTokensByInstallId(coveredEnvironments));
     // When another install was last seen, per project: each project's entry says only its own.
     const { rows: seenRows } = await client.query<{ cloudTargetId: string; lastSeenAt: Date }>(
-      `SELECT e.cloud_target_id::text AS "cloudTargetId", max(c.last_detected_at) AS "lastSeenAt"
+      `SELECT e.cloud_target_id::text AS "cloudTargetId", max(${SEEN_RUNNING_AT('c')}) AS "lastSeenAt"
        FROM environment_install_conflicts c
        JOIN environments e ON (e.organization_id, e.id) = (c.organization_id, c.environment_id)
        WHERE c.organization_id = $1 AND e.install_id::text = ANY ($2::text[])
          AND NOT (c.other_install_id = ANY ($3::text[]))
-         AND c.last_detected_at > clock_timestamp() - make_interval(hours => $4::int)
+         AND ${SEEN_RUNNING_AT('c')} > clock_timestamp() - make_interval(hours => $4::int)
        GROUP BY e.cloud_target_id`,
       [actor.organizationId, taken, own, LIVE_INSTALL_WINDOW_HOURS],
     );
@@ -903,6 +1002,106 @@ export async function answerInstallCopy(pool: Pool, actor: ActorContext, input: 
     client.release();
   }
   // The answer names projects and environments: leave out those the account cannot reach.
+  return installIdentitySummary(pool, actor.organizationId, hidden, actor.actor);
+}
+
+/** Activity actions of the two answers to a records-copy hold (see `recordsCopyHolds`). */
+export const RECORDS_COPY_REPLACED_ACTION = 'records_copy_replaced';
+export const OTHER_COPY_STOPPED_ACTION = 'records_copy_other_stopped';
+
+/**
+ * The answer to "the records copy in the bucket is newer than this database" for one environment:
+ * this database's records replace that copy (exactly the generation the page showed). The user types
+ * the environment's name, because what was made since this database's backup is then in no record,
+ * and the next change could delete it: that change waits for review whatever the environment's
+ * settings say, and its review names every delete (see `firstChangeAfterRecordsReplaced`).
+ * An environment the account cannot reach is answered like one that does not exist.
+ */
+export async function replaceRecordsCopyWithDatabase(pool: Pool, actor: ActorContext, environmentId: string, input: unknown) {
+  const body = (input && typeof input === 'object' ? input : {}) as { bucketGeneration?: unknown; confirmation?: unknown };
+  const hidden = hiddenTargetsOf(actor);
+  const missing = () => new InstallTakeOverError('Environment not found.', 404);
+  if (!isUuidLike(environmentId)) throw missing();
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows: [environment] } = await client.query<{ name: string; cloudTargetId: string }>(`SELECT e.name,
+        e.cloud_target_id::text AS "cloudTargetId" FROM environments e
+      WHERE e.organization_id = $1 AND e.id = $2 AND NOT (e.cloud_target_id = ANY ($3::uuid[])) FOR UPDATE`,
+    [actor.organizationId, environmentId, hidden]);
+    if (!environment) throw missing();
+    const [hold] = await recordsCopyHolds(client, actor.organizationId, { environmentIds: [environmentId] });
+    if (!hold || hold.kind !== 'records_copy_newer') {
+      throw new InstallTakeOverError("This environment's records copy needs no decision now. Reload the page.", 409);
+    }
+    const generation = typeof body.bucketGeneration === 'string' ? body.bucketGeneration : '';
+    if (!hold.bucketGeneration || generation !== hold.bucketGeneration) {
+      throw new InstallTakeOverError('The records copy in the bucket changed since this page loaded. Reload the page and check again.', 409);
+    }
+    if (typeof body.confirmation !== 'string' || body.confirmation.trim() !== environment.name) {
+      throw new InstallTakeOverError("Type the environment's name exactly to confirm.");
+    }
+    const { acceptBucketCopyAsReplaced } = await import('./environment-records');
+    if (!await acceptBucketCopyAsReplaced(client, { organizationId: actor.organizationId, environmentId }, generation)) {
+      throw new InstallTakeOverError('The records copy in the bucket changed since this page loaded. Reload the page and check again.', 409);
+    }
+    await client.query(`INSERT INTO audit_log (organization_id, cloud_target_id, environment_id, actor, action, outcome, details)
+      VALUES ($1, $2, $3, $4, $5, 'succeeded', $6::jsonb)`,
+    [actor.organizationId, environment.cloudTargetId, environmentId, actor.actor, RECORDS_COPY_REPLACED_ACTION, JSON.stringify({
+      label: RECORDS_COPY_REPLACE_LABEL, bucketGeneration: generation, bucketWrittenAt: hold.bucketWrittenAt ?? null,
+      environmentName: environment.name,
+    })]);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+  return installIdentitySummary(pool, actor.organizationId, hidden, actor.actor);
+}
+
+/**
+ * The answer to "another running copy of this install": the user says every other database running
+ * under this install id is stopped for good. It is a statement about this install, like a take-over,
+ * so it ends the hold of every environment; it is allowed only while the account sees one such
+ * hold, and Activity gets one entry per project the account reaches that had one.
+ */
+export async function answerOtherCopyStopped(pool: Pool, actor: ActorContext) {
+  const hidden = hiddenTargetsOf(actor);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(64532147)');
+    const hiddenSet = new Set(hidden);
+    // The answer is about the other database, so it holds for the whole install (markOtherInstancesStopped):
+    // it also releases holds in projects this account cannot reach. Each such project gets its own entry,
+    // as a take-over writes one, so whoever reaches it sees who answered.
+    const every = (await recordsCopyHolds(client, actor.organizationId)).filter(hold => hold.kind === 'another_running_copy');
+    if (!every.some(hold => !hiddenSet.has(hold.cloudTargetId))) {
+      throw new InstallTakeOverError('No other running copy of this install was found, so there is nothing to answer.', 409);
+    }
+    const { markOtherInstancesStopped } = await import('./environment-records');
+    await markOtherInstancesStopped(client);
+    const clickedAt = await clickTime(client);
+    const byProject = new Map<string, RecordsCopyHold[]>();
+    for (const hold of every) byProject.set(hold.cloudTargetId, [...byProject.get(hold.cloudTargetId) ?? [], hold]);
+    for (const [cloudTargetId, projectHolds] of byProject) {
+      await client.query(`INSERT INTO audit_log (organization_id, cloud_target_id, actor, action, outcome, details, occurred_at)
+        VALUES ($1, $2, $3, $4, 'succeeded', $5::jsonb, $6::timestamptz)`,
+      [actor.organizationId, cloudTargetId, actor.actor, OTHER_COPY_STOPPED_ACTION, JSON.stringify({
+        label: OTHER_COPY_STOPPED_LABEL, environmentCount: projectHolds.length,
+        otherInstanceIds: [...new Set(projectHolds.flatMap(hold => hold.otherInstanceId ?? []))].sort(),
+        ...(hiddenSet.has(cloudTargetId) ? { answeredWhileHiddenFromActor: true } : {}),
+      }), clickedAt]);
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
   return installIdentitySummary(pool, actor.organizationId, hidden, actor.actor);
 }
 

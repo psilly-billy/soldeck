@@ -659,6 +659,12 @@ async function finishPhase(
   });
 }
 
+/** When Google created a discovered resource (Secret Manager `createTime`, Cloud Storage `timeCreated`), or null. */
+function createdAtOf(metadata: Record<string, unknown> | null | undefined): string | null {
+  const value = metadata?.createTime ?? metadata?.timeCreated;
+  return typeof value === 'string' && value ? value : null;
+}
+
 /**
  * Discovery's view of Soldeck-labelled resources, through the one ownership rule
  * (`classifyResourceOwnership`): this install's own resources stay out of the External list, as
@@ -707,6 +713,9 @@ export async function classifySoldeckLabelled<T extends DiscoveredExternalResour
       await recordInstallConflict(db, {
         environmentId: ownership.environmentId, kind: 'resource_label', otherInstallId: ownership.installId,
         evidence: { resourceType: resource.resourceType, nativeName: resource.nativeName, region: resource.region },
+        // A label is no sign that the other install still runs (labels stay after it stops); a
+        // resource Google created recently with its label is (LIVE_INSTALL_WINDOW_HOURS).
+        seenRunningAt: createdAtOf(resource.metadata),
       });
     }
     if (ownership.owner === 'this_install' && ownership.reason !== 'install_label_matches_unrecorded_environment') continue;

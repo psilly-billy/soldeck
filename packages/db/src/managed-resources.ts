@@ -1,3 +1,4 @@
+import { installInstanceScope } from './environment-records';
 import { hasPhysicalCollision, isWebhookServiceName, physicalJobLockKey, webhookServiceNameWarning } from './physical-ownership';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -18,6 +19,7 @@ import {
 } from './install-identity';
 import { isInstallConflictError } from '../../core/src/install-identity';
 import { resolveExternalDatabaseIdentities } from './external-database-bindings';
+import { firstChangeAfterRecords, firstChangeAfterRecordsNote } from './records-rebuild';
 import { isDeepStrictEqual } from 'node:util';
 import { hasActiveServiceTrafficOperation, queueProvisionedGitHubDeployment, reconcileOrphanedRollbacks } from './deployments';
 import { githubConnectionAccount, requireGitHubConnection } from './github-app-installations';
@@ -1466,6 +1468,8 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
       const install = await getInstallIdentity(client);
       execution.installId = install.installId;
       execution.ownPreviousInstallIds = install.ownPreviousInstallIds;
+      // Another running copy of this install (same id, another database) is refused by the runner.
+      execution.instance = await installInstanceScope(client);
       execution.databaseDeletions = await confirmedDatabaseDeletions(client, organizationId, environment.id);
       // A service whose automatic promotion is paused keeps its traffic when its settings change.
       execution.pausedServices = await pausedServices(client, organizationId, environment.projectId, environment.region);
@@ -1499,8 +1503,11 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
         // nothing in Google Cloud. The APIs it needs are named in the preview and turned on when it is
         // applied; a missing records bucket is a setup step approved on its own (below). A change that
         // will not wait was approved when it was requested, so planning may prepare the project.
+        // The first change after a rebuild from a records copy (or after this database's records
+        // replaced a newer copy) always waits: the records may know less than the state (records-rebuild.ts).
+        const afterRecords = await firstChangeAfterRecords(client, organizationId, environment.id);
         const holdForApproval = Boolean(change.heldForAdminMutationId) ||
-          (changesWaitForReview(environment) && !change.confirmedAt);
+          ((changesWaitForReview(environment) || afterRecords !== null) && !change.confirmedAt);
         execution.previewOnly = holdForApproval;
         execution.mayCreateRecordsBucket = !holdForApproval || change.setupApproved === true;
         let plan: OpenTofuPlan;
@@ -1528,6 +1535,8 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
         // environment: whoever asked for it could not have known. Its preview says why, first.
         const undoesOutside = Boolean(plan.outsideChanges?.length);
         if (undoesOutside) plan.planOutput = `${OUTSIDE_CHANGES_REVIEW_NOTE}\n${plan.planOutput}`;
+        const recordsNote = afterRecords ? await firstChangeAfterRecordsNote(client, change, plan.planOutput) : null;
+        if (recordsNote) plan.planOutput = `${recordsNote}\n${plan.planOutput}`;
         const waits = holdForApproval || undoesOutside;
         await client.query(`UPDATE structural_changes SET status = $3, diff_summary = $4, plan_output = $5, plan_ref = $6,
           confirmation_token = CASE WHEN $3 = 'awaiting_confirmation' THEN gen_random_uuid() ELSE NULL END,
@@ -1546,7 +1555,8 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
         return !waits;
       }
 
-      if (changesWaitForReview(environment) && !change.confirmedAt) {
+      if ((changesWaitForReview(environment) || await firstChangeAfterRecords(client, organizationId, environment.id)) &&
+          !change.confirmedAt) {
         // Protection or review may have been turned on after the plan queued an automatic apply.
         await client.query(`UPDATE structural_changes SET status = 'awaiting_confirmation', confirmation_token = gen_random_uuid()
           WHERE organization_id = $1 AND id = $2`, keys);
@@ -1651,6 +1661,7 @@ async function recordMarkerConflict(client: PoolClient, execution: OpenTofuEnvir
   await recordInstallConflict(client, {
     organizationId: execution.organizationId, environmentId: execution.environmentId, kind: 'state_marker',
     otherInstallId: error.conflict.otherInstallId, evidence: { source: 'structural_worker', changeId: execution.changeId },
+    seenRunningAt: error.conflict.seenRunningAt ?? null,
   });
 }
 

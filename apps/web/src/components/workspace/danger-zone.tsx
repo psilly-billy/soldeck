@@ -398,7 +398,7 @@ export function ForgetCopiedEnvironment() {
       <div className="min-w-0 flex-1 basis-72">
         <p className="text-[13px] font-medium text-foreground">{FORGET_ENVIRONMENT_TITLE}</p>
         <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
-          This environment came from a copy of another install&apos;s database. Soldeck can forget{' '}
+          This environment was made by another Soldeck install (from a copy of its database, or rebuilt from its records). Soldeck can forget{' '}
           <span className="font-mono text-foreground">{environment.name}</span> without touching its cloud resources: they stay
           exactly as they are.
         </p>

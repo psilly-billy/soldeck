@@ -12,8 +12,8 @@ import {
 import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src';
 import { cloudAuditsAndTeardown } from '../packages/db/src/audit-teardown';
 import {
-  answerInstallCopy, ensureInstallIdentity, environmentInstallConflict, getInstallIdentity, installIdentitySummary,
-  recordInstallConflict, takeOverInstall,
+  answerInstallCopy, answerOtherCopyStopped, ensureInstallIdentity, environmentInstallConflict, getInstallIdentity, installIdentitySummary,
+  recordInstallConflict, replaceRecordsCopyWithDatabase, takeOverInstall,
 } from '../packages/db/src/install-identity';
 import { managedResources } from '../packages/db/src/managed-resources';
 import { INSTALL_CONFLICT_SQLSTATE } from '../packages/db/src/migrations/047-install-id';
@@ -66,6 +66,8 @@ function serviceFor(pool: Pool) {
     summary: () => installIdentitySummary(pool, actor.organizationId),
     takeOver: request => takeOverInstall(pool, actor, request),
     answerCopy: input => answerInstallCopy(pool, actor, input),
+    replaceRecordsCopy: (environmentId, input) => replaceRecordsCopyWithDatabase(pool, actor, environmentId, input),
+    otherCopyStopped: () => answerOtherCopyStopped(pool, actor),
   });
 }
 
@@ -167,16 +169,26 @@ describe('another install seen recently: one click asks first', () => {
     const original = await getInstallIdentity(harness.pool);
     const environment = await environmentIn(harness, target.id, 'golf');
     await restore(harness);
-    // The original install's state marker was seen on the environment just now.
+    // The original install's state marker names it, but says nothing of when it last ran (its labels,
+    // or a marker without a heartbeat): that is no sign that it runs, however often Soldeck sees it.
     expect(await recordInstallConflict(harness.pool, {
       environmentId: environment.id, kind: 'state_marker', otherInstallId: original.installId,
     })).toBe(true);
-
-    // Old evidence (outside the window) does not count.
-    await harness.pool.query(`UPDATE environment_install_conflicts SET last_detected_at = clock_timestamp() - make_interval(hours => $1::int + 1)`,
-      [LIVE_INSTALL_WINDOW_HOURS]);
     expect((await installIdentitySummary(harness.pool, org)).liveInstall).toBeNull();
-    await harness.pool.query(`UPDATE environment_install_conflicts SET last_detected_at = clock_timestamp() - interval '1 hour'`);
+    // Google's time showed it running (a heartbeat in its marker), but outside the window: does not count.
+    await recordInstallConflict(harness.pool, {
+      environmentId: environment.id, kind: 'state_marker', otherInstallId: original.installId,
+      seenRunningAt: new Date(Date.now() - (LIVE_INSTALL_WINDOW_HOURS + 1) * 3_600_000).toISOString(),
+    });
+    expect((await installIdentitySummary(harness.pool, org)).liveInstall).toBeNull();
+    // An hour ago: it may still be running.
+    const seenAt = new Date(Date.now() - 3_600_000).toISOString();
+    await recordInstallConflict(harness.pool, {
+      environmentId: environment.id, kind: 'state_marker', otherInstallId: original.installId, seenRunningAt: seenAt,
+    });
+    // A later sighting without a time keeps the time Google gave.
+    await recordInstallConflict(harness.pool, { environmentId: environment.id, kind: 'state_marker', otherInstallId: original.installId });
+    expect((await installIdentitySummary(harness.pool, org)).liveInstall?.lastSeenAt).toBe(seenAt);
 
     const summary = await installIdentitySummary(harness.pool, org);
     expect(summary.liveInstall).toMatchObject({ environmentCount: 1, windowHours: LIVE_INSTALL_WINDOW_HOURS, lastSeenAt: expect.any(String) });
@@ -213,7 +225,7 @@ describe('another install seen recently: one click asks first', () => {
     const environment = await environmentIn(harness, target.id, 'kilo');
     await restore(harness);
     expect(await recordInstallConflict(harness.pool, {
-      environmentId: environment.id, kind: 'state_marker', otherInstallId: original.installId,
+      environmentId: environment.id, kind: 'state_marker', otherInstallId: original.installId, seenRunningAt: new Date().toISOString(),
     })).toBe(true);
     expect((await installIdentitySummary(harness.pool, org)).liveInstall).not.toBeNull();
 
@@ -441,11 +453,13 @@ describe('pnpm doctor --take-over', () => {
     const original = await getInstallIdentity(harness.pool);
     const environment = await environmentIn(harness, target.id, 'papa');
     await restore(harness);
-    await recordInstallConflict(harness.pool, { environmentId: environment.id, kind: 'resource_label', otherInstallId: original.installId });
+    // A resource labelled with its id that Google created just now.
+    await recordInstallConflict(harness.pool, { environmentId: environment.id, kind: 'resource_label', otherInstallId: original.installId,
+      seenRunningAt: new Date().toISOString() });
 
     const piped = terminal([], false);
     expect(await runDoctorTakeOver(harness.pool, piped.io, options(true))).toBe(1);
-    expect(piped.output.join('\n')).toContain('Warning: Another Soldeck install was seen working on one of these environments');
+    expect(piped.output.join('\n')).toContain('Warning: Another Soldeck install was seen running on one of these environments');
     expect(piped.output.at(-1)).toContain('type the previous install id');
 
     const wrongThenNothing = terminal(['y']);

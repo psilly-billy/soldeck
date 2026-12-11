@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
-  assertInstallMarkerAllows, readEnvironmentInstallMarker, refreshInstallMarker,
+  AnotherRunningCopyError, assertInstallMarkerAllows, readEnvironmentInstallMarker, refreshInstallMarker,
 } from '../apps/worker/src/install-marker';
 import { collapseInstallLabelOnlyUpdates, GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
 import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
@@ -22,6 +22,7 @@ import {
   getInstallIdentity, installIdentitySummary, recordInstallConflict, takeOverInstall, unconfirmedInstallConflict,
 } from '../packages/db/src/install-identity';
 import { ensureStructuralQueue, managedResources, runStructuralWorker, STRUCTURAL_CHANGE_QUEUE } from '../packages/db/src/managed-resources';
+import { installInstanceScope } from '../packages/db/src/environment-records';
 import { createHarness } from './harness';
 import { approvalOf } from './change-approval';
 
@@ -88,7 +89,9 @@ describe('classification', () => {
   });
 
   test('refusal sentence and error', () => {
-    expect(REFUSAL).toBe(`This environment came from a copy of another Soldeck install's database (install ${OTHER.slice(0, 8)}). ` +
+    // True for both ways such an environment gets here: a copied database and a rebuild from records.
+    expect(REFUSAL).toBe(`This environment was made by another Soldeck install (install ${OTHER.slice(0, 8)}): ` +
+      'it came from a copy of its database or was rebuilt from its records. ' +
       'Soldeck will not change or delete its resources from here, because the original install may still be running them.');
     const error = new InstallConflictError(installConflict('state_marker', OTHER));
     expect(error).toMatchObject({ code: INSTALL_CONFLICT_CODE, status: 409, message: REFUSAL });
@@ -109,7 +112,8 @@ describe('install marker (worker)', () => {
     await expect(assertInstallMarkerAllows(store, scope)).resolves.toBeUndefined();
     expect(await refreshInstallMarker(store, scope, new Date('2026-01-01T00:00:00Z'))).toBe('written');
     const first = await readEnvironmentInstallMarker(store, scope);
-    expect(first.marker).toEqual({ installId: scope.installId, environmentId: scope.environmentId,
+    // The marker also carries the heartbeat time (`lastSeenAt`); this install's instance id only when one is given.
+    expect(first.marker).toMatchObject({ installId: scope.installId, environmentId: scope.environmentId,
       writtenAt: '2026-01-01T00:00:00.000Z', lastAppliedAt: '2026-01-01T00:00:00.000Z' });
     expect(await refreshInstallMarker(store, scope, new Date('2026-02-01T00:00:00Z'))).toBe('refreshed');
     expect((await readEnvironmentInstallMarker(store, scope)).marker).toMatchObject({
@@ -135,6 +139,40 @@ describe('install marker (worker)', () => {
     await store.putImmutable(key, Buffer.from('not json'));
     expect(await refreshInstallMarker(store, scope)).toBe('unreadable');
     expect((await readEnvironmentInstallMarker(store, scope)).present).toBe(true);
+  });
+
+  test('the runner refuses to plan, apply or tear down while another running copy of this install holds the marker', async () => {
+    const store = new InMemoryStructuralArtifactStore();
+    const ours = { instanceId: '22222222-2222-4222-8222-222222222222', replaceOthersBefore: new Date('2026-03-01T00:00:00Z') };
+    const otherInstance = '33333333-3333-4333-8333-333333333333';
+    // Same install id, another database, written after this database took over (the object's update time is now).
+    await store.putImmutable(key, Buffer.from(JSON.stringify({ installId: scope.installId, instanceId: otherInstance,
+      environmentId: scope.environmentId, writtenAt: '2026-03-02T00:00:00.000Z', lastAppliedAt: '2026-03-02T00:00:00.000Z',
+      lastSeenAt: '2026-03-02T00:00:00.000Z' })));
+    let executed = 0;
+    const runner = new GcpOpenTofuStructuralAdapter({
+      artifactStore: store, stateBucket: 'soldeck-state', workDirectory: '.', accessToken: async () => 'token',
+      execute: async () => { executed += 1; return ''; }, reconcileRuntimeIam: async () => {},
+    });
+    const environment: OpenTofuEnvironment = {
+      changeId: 'change-1', organizationId: org, environmentId: scope.environmentId, projectId: 'project-1', region: 'us-central1',
+      protectionTier: 'standard', cloudTargetId: 'target-1', resourceId: 'resource-1', action: 'plan_apply',
+      installId: scope.installId, ownPreviousInstallIds: [], instance: ours,
+    };
+    const resources = [{ id: 'resource-1', resourceType: 'service', spec: service('api') }] as unknown as PlannedResource[];
+    await expect(runner.planEnvironment(environment, resources)).rejects.toBeInstanceOf(AnotherRunningCopyError);
+    await expect(runner.planEnvironment(environment, resources)).rejects.toMatchObject({ code: 'another_running_copy' });
+    const context: EnvironmentDestroyContext = {
+      teardownId: 'teardown-1', organizationId: org, environmentId: scope.environmentId, environmentName: 'dev',
+      cloudTargetId: 'target-1', projectId: 'project-1', region: 'us-central1', managedResources: [],
+      installId: scope.installId, ownPreviousInstallIds: [], instance: ours,
+    };
+    await expect(runner.planEnvironmentDestroy(context)).rejects.toBeInstanceOf(AnotherRunningCopyError);
+    await expect(runner.destroyEnvironment(context)).rejects.toBeInstanceOf(AnotherRunningCopyError);
+    expect(executed).toBe(0);
+    // Written before this database took over (or before the user said the other copy is stopped): replaceable.
+    await expect(assertInstallMarkerAllows(store, { ...scope, instance: { ...ours, replaceOthersBefore: new Date(Date.now() + 60_000) } }))
+      .resolves.toBeUndefined();
   });
 
   test('the runner refuses a teardown plan when the marker names another install, before running OpenTofu', async () => {
@@ -383,6 +421,8 @@ describe('refusals for environments in conflict', () => {
       .toBe('destroyed');
     expect(destroy.destroyCalls.find(call => call.environmentId === teardownEnvironment.id)?.confirmedOverrides).toEqual(['copied_database']);
     expect(destroy.planned.get(teardownEnvironment.id)?.confirmedOverrides).toEqual(['copied_database']);
+    // The teardown worker hands the runner this database's instance too (another running copy is refused).
+    expect(destroy.planned.get(teardownEnvironment.id)?.instance).toEqual(await installInstanceScope(harness.pool));
   }, 40_000);
 
   test('the runner\'s marker refusal is recorded, so the web app asks from then on', async () => {
@@ -396,6 +436,17 @@ describe('refusals for environments in conflict', () => {
       .toEqual({ status: 'failed', error_message: REFUSAL });
     expect(await environmentInstallConflict(harness.pool, org, environment.id)).toMatchObject({ kind: 'state_marker', otherInstallId: OTHER });
     await expect(managed.upsertService(environment.id, service('again'))).rejects.toMatchObject(asked);
+  }, 30_000);
+
+  test('the worker hands the runner this database\'s instance, so another running copy is refused', async () => {
+    const environment = await environmentIn(harness, targetId, 'worker-instance');
+    const managed = managedResources(harness.pool, harness.boss, org);
+    const { change } = await managed.upsertService(environment.id, service('instance'));
+    await startWorkers();
+    await expect.poll(async () => (await managed.getChange(change.id)).status, { timeout: 15_000, interval: 200 }).toBe('succeeded');
+    const expected = await installInstanceScope(harness.pool);
+    expect(expected.instanceId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(tofu.environments.get(environment.id)?.instance).toEqual(expected);
   }, 30_000);
 
   test('the normal environment\'s change still completes', async () => {

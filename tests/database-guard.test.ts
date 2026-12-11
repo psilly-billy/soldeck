@@ -3,7 +3,7 @@ import { createDatabase, databaseUrlFromEnv, migrate } from '../packages/db/src/
 import { adminQueryProblem, testConnectionProblem } from './database-guard';
 import {
   ADMIN_APPLICATION_NAME, adminDatabaseUrl, createAdminConnection, createTestDatabase, isTestDatabaseName,
-  sweepStaleTestDatabases, testDatabaseCreatedAt, testDatabaseName,
+  oldTemplatesToDrop, sweepStaleTestDatabases, testDatabaseCreatedAt, testDatabaseName,
 } from './test-database';
 
 const REFUSED = /Refusing to connect to database "[^"]*" from a test\. Tests must use a throw-away database: call createHarness\(\)/;
@@ -94,5 +94,22 @@ describe('test database guard against a real server (PostgreSQL)', () => {
       'SELECT datname FROM pg_database WHERE datname = ANY($1::text[])', [[stale, fresh]],
     );
     expect(rows.map(row => row.datname)).toEqual([fresh]);
+  });
+});
+
+describe('the global setup never takes away what another run that is still going uses', () => {
+  const HOUR = 60 * 60 * 1000;
+  const name = (hex: string) => `soldeck_test_template_${hex.padEnd(16, '0')}`;
+
+  test('another template is dropped only when nobody is connected and it was made longer ago than a run lasts', () => {
+    const now = Date.now();
+    expect(oldTemplatesToDrop([
+      // Made a minute ago by a run that started before the schema code here changed: it copies it between tests.
+      { datname: name('a1'), connections: 0, createdAt: now - 60 * 1000 },
+      { datname: name('b2'), connections: 0, createdAt: now - 7 * HOUR },
+      { datname: name('c3'), connections: 1, createdAt: now - 7 * HOUR },
+      { datname: name('d4'), connections: 0, createdAt: null },
+      { datname: 'soldeck', connections: 0, createdAt: now - 7 * HOUR },
+    ], now)).toEqual([name('b2')]);
   });
 });

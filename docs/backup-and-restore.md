@@ -1,12 +1,14 @@
 # Backup and restore
 
-This page explains what Soldeck's local database holds, what a backup covers, how to take one with `pnpm backup`, and how to restore it.
+This page explains what Soldeck's local database holds, what a backup covers, the backups Soldeck takes by itself, how to take one with `pnpm backup`, and how to restore it.
 
 ## In short
 
 - Soldeck's local PostgreSQL database is the only copy of your projects, environments, settings and history.
 - Running the backup command writes a database dump to your backups folder without changing the database.
-- Backups are manual, with no automatic schedule and no built-in restore command.
+- Soldeck backs the database up by itself: once a day while the worker runs, and before each start that upgrades the database schema. It keeps the newest 7 daily backups, and pre-upgrade backups for the newest 5 schema versions. It never deletes backups of an earlier database, for example one that was lost.
+- `pnpm doctor` and the Status page show the newest backup and warn when something is wrong.
+- There is no built-in restore command.
 - Only restore a backup into an install that replaces the original after the original has stopped for good.
 
 ## What the local database holds
@@ -33,13 +35,13 @@ Without this database, Soldeck no longer knows which resources it manages. The r
 
 ## What the records bucket can and cannot give back
 
-Each project has a records bucket (`<project-id>-soldeck-state`). It holds Soldeck's record of every managed resource there, saved change previews, and a small file per environment naming the install that manages it. The bucket also keeps earlier versions of its objects. See [SECURITY.md](../SECURITY.md#what-soldeck-stores).
+Each project has a records bucket (`<project-id>-soldeck-state`). It holds Soldeck's record of every managed resource there, saved change previews, a small file per environment naming the install that manages it, and a copy of each environment's records (its settings, resources and deployment sources; see [ADR 0016](adr/0016-records-copy-in-project.md)). The bucket also keeps earlier versions of its objects. See [SECURITY.md](../SECURITY.md#what-soldeck-stores).
 
-The records bucket is not a backup of your local database, and Soldeck has no command to rebuild the database from it. If you lose the database and start again with an empty one:
+The records bucket is not a backup of your local database: it has no history, Activity or settings outside the environments. If you lose the database and start again with an empty one:
 
 - the new install gets a new install id, and its environments are new;
 - resources the lost install created are listed as made by another Soldeck install, and Soldeck leaves them alone;
-- if the lost install is gone for good, you can take over a Cloud Run service with **This is mine**. Other kinds of resource stay read-only. See [Multiple installs](multiple-installs.md#claiming-an-orphaned-resource-this-is-mine).
+- if the lost install is gone for good, rebuild its environments from the records copies in the project's records bucket: see [Rebuilding an environment from its records copy](rebuild-from-records.md). Every kind of resource is then managed again.
 
 A database backup is the only way to get your projects, environments and history back as they were.
 
@@ -50,7 +52,7 @@ pnpm backup
 ```
 
 - It only reads and never changes the database.
-- It writes one file, `backups/soldeck-<database>-<date>-<time>.dump`, in the Soldeck folder using PostgreSQL's custom dump format. Git ignores `backups/`.
+- It writes one file, `backups/soldeck-<database>-<date>-<time>-install-<id>.dump`, in the Soldeck folder using PostgreSQL's custom dump format. `<id>` is the first 8 characters of the database's install id (see [Which database a backup holds](#which-database-a-backup-holds)). Git ignores `backups/`.
 - It takes no arguments other than `--help`. It backs up the database in `DATABASE_URL`, or the bundled container when that is not set.
 - For the bundled database, it runs `pg_dump` inside the container, so Docker and the container must be running and you need no PostgreSQL tools. For your own PostgreSQL, you need `pg_dump` on this computer in the same major version as the server or newer.
 - It uses the container only when the database address really is this folder's own container: the container is running and publishes exactly the port in the address. Another program can use the same port, such as another Soldeck folder's container, a PostgreSQL installed on this computer, or this folder's container still on a port you have since changed. Then `pnpm backup` uses `pg_dump` on this computer and says why, or, when there is none, stops and says what it found. It never backs up a different database than the one Soldeck uses.
@@ -61,14 +63,112 @@ pnpm backup
 
 The file stays on this computer. Copy it somewhere else in case this computer fails.
 
-Soldeck never takes backups by itself. There is no schedule and no backup before an upgrade unless you run the command.
+## Automatic backups
+
+Soldeck takes two kinds of backup by itself, with the same `pg_dump` that `pnpm backup` uses and into the same `backups/` folder. Each is a complete backup you restore the same way. The decision record is [ADR 0017](adr/0017-automatic-local-backups.md).
+
+| Kind | When | File name | Kept |
+|---|---|---|---|
+| Before a schema upgrade | When `pnpm start` (or `pnpm worker` on its own) is about to upgrade the database schema | `soldeck-<database>-<date>-<time>-before-upgrade-v<N>-install-<id>.dump` | for the newest 5 schema versions: the first and the latest of each |
+| Daily | While the worker runs: a few minutes after it starts, then whenever the newest backup is a day old | `soldeck-<database>-<date>-<time>-daily-install-<id>.dump` | the newest 7 |
+| By hand | When you run `pnpm backup` | `soldeck-<database>-<date>-<time>-install-<id>.dump` | all; Soldeck never deletes them |
+
+- `v<N>` in a pre-upgrade backup is the schema version the backup holds. Restore it with a Soldeck version that uses that schema version.
+- A backup you took with `pnpm backup` counts as the day's backup, so the worker does not take another one on top.
+- Old automatic backups are deleted after each new automatic backup. Only automatic backups of the database Soldeck uses now, with its install id, are counted and deleted.
+- An upgrade that fails and is started again does not push out the backup you need to go back. Of each schema version Soldeck keeps the first pre-upgrade backup (the database before the first try) and the latest one. A start retried within 10 minutes takes no new backup of the same version; it prints `No new backup before the schema upgrade: backups/... was taken 4 minutes ago at the same schema version (57) ...`.
+- The dump gives up after 60 seconds when another session holds a lock on a table, and is stopped after 10 minutes. The backup then fails with that reason instead of waiting for ever. A file that cannot be written (a full disk, no access) fails the backup the same way and never stops the worker.
+- A backup whose name is dated more than an hour in the future (the computer's clock was wrong, or the file was renamed) does not count as the newest and is never deleted. `pnpm doctor` and the Status page name it.
+- Each backup is written under a temporary name ending in `.partial` and renamed only when it is complete and not empty. A file left by a run that was stopped never looks like a backup, and is deleted after six hours.
+- The worker's daily backup does not need a Google sign-in and also runs while you are signed out. It reads only the local database.
+- A backup is quick and small: one of a new database with Soldeck's full schema and no projects took 0.8 seconds and was 153 KB. A database used for some weeks is a few MB.
+
+### Which database a backup holds
+
+Backups are named after the database name, which is the same for every install that uses the default (`soldeck`). So each backup's name also ends in `-install-<id>`: the first 8 characters of the install id of the database it holds (see [Multiple installs](multiple-installs.md)). A database that was lost and set up again, for example after `docker compose down -v`, is new and has a new install id.
+
+- Soldeck deletes old automatic backups only among those of the install id it runs with now. The backups of the lost database stay until you delete them.
+- `pnpm doctor` and the Status page name the backups of another install id in a note: `backups/ also holds 7 backups of an earlier database with the same name (install 1a2b3c4d), the newest from 2026-12-10 03:00.` The status stays ok: delete them when you no longer need them, and the note goes. When they are the only backups in the folder, it is a warning instead, because this database may be a new one set up after the earlier one was lost: if that database was lost, restore one of them.
+- A restored database gets a new install id at its first start (see [A restore and a second copy](#a-restore-and-a-second-copy)), so the backups taken before the restore count as an earlier database's until you delete them or the install takes its old id back.
+- Backups named before names carried the install id count as this database's and are never deleted.
+- The install id of the database is also kept in `backups/.soldeck-<database>-install.json`, so `pnpm doctor` and the Status page can tell the backups apart without reading the database. The worker updates it every hour.
+
+### Before a schema upgrade
+
+When a newer Soldeck starts for the first time, the web app and the worker upgrade the database schema. Just before that, `pnpm start` backs the database up and prints, for example:
+
+```text
+Backing up the database before upgrading its schema from version 58 to 59...
+Backed up the database before upgrading its schema from version 58 to 59: backups/soldeck-soldeck-20261211-090905-before-upgrade-v58-install-1a2b3c4d.dump (2.3 MB, 1.4 s).
+```
+
+It takes no backup when nothing changes: the database is new and empty, or its schema is already current.
+
+If the backup fails, Soldeck does not start and does not change the database. It says why and what to do, for example:
+
+```text
+Soldeck did not start: it backs up its database before upgrading the schema (from version 58 to 59), and that backup failed.
+  Reason: Soldeck's database is 127.0.0.1:5439/soldeck, but this checkout's database container is not running. ...
+  Then run pnpm start again. Nothing was changed: the database is still at schema version 58.
+```
+
+Fix the cause and run `pnpm start` again. If the backup cannot be taken and you have another backup, or accept the risk, start once without it:
+
+```powershell
+$env:SOLDECK_SKIP_BACKUP=1; pnpm start; Remove-Item Env:SOLDECK_SKIP_BACKUP
+```
+
+```sh
+SOLDECK_SKIP_BACKUP=1 pnpm start
+```
+
+Set `SOLDECK_SKIP_BACKUP` for one start only, not in `.env`.
+
+`pnpm start` also stops when it cannot read the database to decide whether a backup is needed; `pnpm doctor` shows why. `pnpm worker` and `pnpm dev` (the development server, for changing Soldeck itself) on their own take the same backup before they upgrade the schema, with the same skip flag. When it fails, the worker stops; the development server keeps running but does not upgrade the database, and answers every page with an error until you fix the cause and start it again.
+
+### If an automatic backup fails
+
+A failed daily backup never stops Soldeck. The worker prints the reason, for example `Daily backup of the database failed: pg_dump was not found ...`, and tries again an hour later. The last attempt and its reason are kept in `backups/.soldeck-<database>-automatic.json`, so they survive a lost database.
+
+### Where you see them
+
+`pnpm doctor` shows a **Backups** line, and the Status page shows **Backups of Soldeck's database**: the newest backup's file, age and kind. Both warn when:
+
+- the newest backup is older than two days;
+- the last automatic backup failed, with its reason;
+- automatic backups are off;
+- there is no backup of the database yet;
+- the folder holds backups of an earlier database with the same name and none of this database (next to this database's own backups they are only a note);
+- a backup is dated in the future;
+- Soldeck could not tell who can read the backups folder.
+
+### Turning them off
+
+Add this line to `.env` and restart Soldeck:
+
+```sh
+SOLDECK_AUTO_BACKUP=off
+```
+
+Soldeck then takes no daily backup and none before a schema upgrade, and `pnpm doctor` and the Status page say so. `pnpm backup` still works. Remove the line to turn them on again.
+
+### Who can read the backups
+
+A backup holds everything in the database except the database user's password. Soldeck keeps the `backups/` folder readable by you only, the same way it keeps its access key private, and refuses to write a backup into a folder others can read:
+
+- macOS and Linux: the folder gets mode `700` and each backup `600`.
+- Windows: the Soldeck folder often lets every user of the computer read it, for example on a second drive. Soldeck gives `backups/` its own access list with only you, the folder's owner, SYSTEM and Administrators: it turns off what it would inherit (`icacls /inheritance:r`) and removes any other account set on the folder itself. This also applies to the files already in it. It reads the list back as security ids, so it sees every other account, in every Windows language, also the groups of a Windows domain. If others can still read it, the backup fails and says so.
+- The owner keeps access so that a start from another account does not lock you out. For example, when your everyday account is a standard user and you run `pnpm start` once in a terminal of a separate administrator account, the files stay readable by your everyday account. The owner can change the access list at any time anyway, so this opens nothing.
+- On a drive that has no access control, such as an exFAT or FAT32 drive or some network shares, Soldeck cannot tell who can read the folder. It still writes the backup and warns: anyone who can use that drive can read the backups. Keep the Soldeck folder on your system drive or in your user folder.
+
+The env files hold the database password, so they are kept readable by you only in the same way: the root `.env`, and `apps/web/.env.local` when you have one (Soldeck never writes it, but the web app reads it before `.env`, so it can hold `DATABASE_URL` with a password). `pnpm setup:local` and `pnpm start` set it (also on files from before this rule), and `pnpm doctor` warns when others can read one.
 
 ## When to take one
 
-- Before every upgrade. See [Upgrading](upgrading.md).
+- Before every upgrade, if you want a backup you name and keep yourself. Soldeck also takes one by itself before it upgrades the schema. See [Upgrading](upgrading.md).
 - Before moving Soldeck to another computer or another database.
 - Before removing the Docker volume, for example with `docker compose down -v`.
-- Now and then while using Soldeck, so a lost disk costs you little history.
+- Before you copy the backups somewhere else. The daily backup covers the rest while the worker runs.
 
 ## Restore
 
@@ -79,7 +179,7 @@ There is no restore command on purpose, so you always type the commands that rep
 3. Run the Soldeck version that matches the backup's schema version. An older Soldeck refuses to run on a newer database.
 4. Start Soldeck and answer the question it asks about the restored database. See [Restoring a backup and take-over](upgrading.md#restoring-a-backup-and-take-over) for what to answer.
 
-Anything done in Soldeck after the backup is missing from its records. What it changed in Google Cloud during that time stays in Google Cloud.
+Anything done in Soldeck after the backup is missing from its records. What it changed in Google Cloud since the backup stays in Google Cloud, and the records copy in the project's bucket still names it. Soldeck does not overwrite that copy with the restored records: for an environment changed since the backup it says that the records copy of this environment in its bucket is newer than this database, and Soldeck changes nothing in it until you decide. See [When Soldeck stops changing an environment until you decide](multiple-installs.md#when-soldeck-stops-changing-an-environment-until-you-decide).
 
 ## A restore and a second copy
 

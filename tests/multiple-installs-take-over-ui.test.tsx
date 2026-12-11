@@ -23,7 +23,7 @@ const render = (ui: ReactElement) => baseRender(<AppRouterContext.Provider value
 
 const conflict = {
   kind: 'copied_database' as const, otherInstallId: 'aaaaaaaa-1111-4111-8111-111111111111', otherInstallShortId: 'aaaaaaaa',
-  reason: 'This environment came from a copy of another Soldeck install\'s database (install aaaaaaaa).',
+  reason: 'This environment was made by another Soldeck install (install aaaaaaaa): it came from a copy of its database or was rebuilt from its records.',
 };
 
 const mockWorkspace: Record<string, unknown> = {};
@@ -130,7 +130,7 @@ describe('the take-over prompt at the top of every page', () => {
     const prompt = await screen.findByTestId('install-prompt');
     expect(within(prompt).queryByRole('button', { name: TAKE_OVER_YES })).toBeNull();
     expect(prompt.textContent).toContain('Another Soldeck install appears to be running');
-    expect(prompt.textContent).toContain('in the last 24 hours (last seen: 2h ago)');
+    expect(prompt.textContent).toContain('It was seen running on one of these environments 2h ago (within the last 24 hours');
     const take = within(prompt).getByRole('button', { name: 'Take over' }) as HTMLButtonElement;
     expect(take.disabled).toBe(true);
     fireEvent.change(within(prompt).getByLabelText(/Type the previous install id/), { target: { value: 'aaaaaaaa' } });

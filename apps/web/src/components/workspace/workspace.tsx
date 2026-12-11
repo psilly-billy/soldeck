@@ -310,7 +310,8 @@ function WorkspaceOwnershipSheets() {
 export const INSTALL_SETTINGS_HREF = '/settings#install';
 
 /**
- * Shown when an environment came from a copy of another Soldeck install's database (round 14).
+ * Shown when an environment was made by another Soldeck install: it came from a copy of that
+ * install's database, or was rebuilt from its records.
  * Changes still work: the server asks "Are you sure?" (round 17). On the project area, lists
  * every such environment.
  */
@@ -322,7 +323,7 @@ function InstallConflictBanner({ scope }: { scope: WorkspaceScope }) {
   if (!affected.length) return null;
   const [first] = affected;
   return (
-    <InlineAlert tone="warning" title="From a copy of another Soldeck install's database" className="mt-4">
+    <InlineAlert tone="warning" title="Made by another Soldeck install" className="mt-4">
       <p>{first.installConflict!.reason}</p>
       {scope === 'project' && (
         <p className="mt-1">Affected: {affected.map(item => item.name).join(', ')}.</p>

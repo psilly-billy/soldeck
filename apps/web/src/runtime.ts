@@ -38,6 +38,7 @@ import { clearSoldeckSession, readSoldeckSession, saveSoldeckSession } from '../
 import { countWaitingBackgroundWork } from '../../../packages/db/src/background-work';
 import { applicationDeletions } from '../../../packages/db/src/application-deletion';
 import type { GoogleSessionDependencies } from './google-session';
+import { backupBeforeWebMigration } from './migration-backup';
 
 const bucketPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
   ? new FakeBucketsAdapter()
@@ -148,6 +149,8 @@ async function initialize() {
   const connectionString = databaseUrlFromEnv();
   const pool = createDatabase(connectionString);
   try {
+    // Backs the database up first when the schema will change, unless `pnpm start` did; throws when that fails.
+    await backupBeforeWebMigration();
     await migrate(pool);
     const boss = await startQueue(connectionString);
     return {
@@ -179,6 +182,7 @@ async function ensureDevelopmentRuntimeCurrent(cached: CachedDevelopmentRuntime)
     return cached as RuntimeState;
   }
   return developmentRuntime.__soldeckDevelopmentUpgrade ??= (async () => {
+    await backupBeforeWebMigration();
     await migrate(cached.pool);
     cached.schemaVersion = RUNTIME_SCHEMA_VERSION;
     return cached as RuntimeState;

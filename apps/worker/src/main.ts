@@ -6,6 +6,7 @@ import { FakeGoogleResourceDeletionAdapter } from '../../../packages/core/src/ex
 import { discoverGcpProjectArchitecture } from './gcp-project-architecture';
 import { SyncReads } from './gcp-sync-reads';
 import { repeatedFailureLog, startHeartbeat } from './heartbeat';
+import { startAutomaticBackups } from './automatic-backups';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
@@ -57,6 +58,8 @@ import { createStateLocationResolver, fixedStateLocation } from './state-locatio
 import { consumeGitHubWebhookSubscription, githubWebhookSubscriptionConfig } from './github-webhook-subscription';
 import { logWorkerStartupSummary } from './startup-summary';
 import { runApplicationDeletionWorker } from '../../../packages/db/src/application-deletion';
+import { runRecordsCopyWriter } from './records-copy-writer';
+import { recordsRebuildOptions, runRecordsRebuildWorker } from './records-rebuild-worker';
 
 const connectionString = databaseUrlFromEnv();
 logWorkerStartupSummary(process.env, connectionString);
@@ -140,6 +143,8 @@ process.once('SIGINT', requestShutdown);
 process.once('SIGTERM', requestShutdown);
 
 try {
+  // Automatic backups of the database: before a schema upgrade, and daily (automatic-backups.ts).
+  await startAutomaticBackups({ signal: shutdown.signal });
   await migrate(pool);
   {
     const install = await getInstallIdentity(pool);
@@ -215,6 +220,9 @@ try {
       useFake ? new FakeDatabaseAdminAdapter() : new GcpDatabaseAdminAdapter({}, tokenProvider),
       tofuAdapter.verifyPlanBundle ? { verifyPlanBundle: tofuAdapter.verifyPlanBundle.bind(tofuAdapter) } : {},
     );
+    // "Records from another install": reads the records buckets and rebuilds environments (records-rebuild-worker.ts).
+    await runRecordsRebuildWorker(pool, boss, recordsRebuildOptions({ useFake, stateLocation, legacyBucket: legacyStateBucket,
+      storeFor: bucket => new GcsStructuralArtifactStore(bucket, refresh => getUserAccessToken({ forceRefresh: refresh })) }));
 
     const stop = new AbortController();
     const failureLog = (failure: string, recovered: string) =>
@@ -273,6 +281,15 @@ try {
         }
       }
     })();
+    // The records copy of each environment in its state bucket (records-copy-writer.ts, docs/adr/0016).
+    const fakeRecordsBuckets = new Map<string, InMemoryStructuralArtifactStore>();
+    const recordsCopyWriter = runRecordsCopyWriter({
+      pool, signal: stop.signal, mayRun: mayPull, hiddenCloudTargetIds: () => backgroundHiddenTargets(boss),
+      failures: failureLog('The records copy could not be saved', 'The records copy is saved again'),
+      storeFor: useFake
+        ? bucket => fakeRecordsBuckets.get(bucket) ?? fakeRecordsBuckets.set(bucket, new InMemoryStructuralArtifactStore()).get(bucket)!
+        : bucket => new GcsStructuralArtifactStore(bucket, refresh => getUserAccessToken({ forceRefresh: refresh })),
+    });
     const webhookStore = deployments(pool, boss, {
       actor: 'github-webhook',
       organizationId: DEFAULT_ORGANIZATION_ID,
@@ -303,7 +320,7 @@ try {
         await stopHeartbeat?.();
       } finally {
         stop.abort();
-        await Promise.all([webhookConsumer, appWebhookConsumer, branchPoller, discoveryScheduler, imageMarkCheck]);
+        await Promise.all([webhookConsumer, appWebhookConsumer, branchPoller, discoveryScheduler, imageMarkCheck, recordsCopyWriter]);
       }
     }
   } finally {

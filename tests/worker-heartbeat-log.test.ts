@@ -1,6 +1,6 @@
 import { inject, expect, test } from 'vitest';
 import { heartbeatErrorReason, heartbeatFailureLog, startHeartbeat } from '../apps/worker/src/heartbeat';
-import { createDatabase } from '../packages/db/src/index';
+import { createDatabase, migrate } from '../packages/db/src/index';
 import { createTestDatabase } from './test-database';
 
 const URL_WITH_PASSWORD = 'postgres://soldeck:Sup3r-Secret-Value@127.0.0.1:5439/soldeck';
@@ -56,6 +56,8 @@ test('the reason never carries the connection string or its password', () => {
 test('a running heartbeat says why it fails, once, and says when it works again', async () => {
   const database = await createTestDatabase({ template: inject('soldeckTemplateDatabase') });
   const admin = createDatabase(database.url);
+  // No copy of the template (none was made, or another run took it away): migrate here, as the harness does.
+  if (!database.migrated) await migrate(admin);
   const lines: string[] = [];
   let stop: (() => Promise<void>) | null = null;
   try {

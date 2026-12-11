@@ -38,6 +38,9 @@ export async function createHarness() {
       // new install id, then the same last step migrate() ends with.
       await pool.query(`UPDATE soldeck_install SET install_id = gen_random_uuid(), db_fingerprint = NULL,
         created_at = clock_timestamp(), updated_at = clock_timestamp() WHERE singleton`);
+      // Likewise its database instance id (records-copy writer): every test database is its own instance.
+      await pool.query(`UPDATE soldeck_install_instance SET instance_id = gen_random_uuid(), db_fingerprint = NULL,
+        others_stopped_at = NULL, updated_at = clock_timestamp() WHERE singleton`);
       await ensureInstallIdentity(pool);
     } else {
       await migrate(pool);

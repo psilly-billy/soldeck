@@ -14,6 +14,7 @@ import {
   portInUse, rootDirFrom, setBundledDatabasePassword, usesComposeDatabase, webPort, type CheckResult,
 } from './checks';
 import { databaseUrlFromEnv, localDatabasePort } from '../../packages/db/src/local-database-url';
+import { secureEnvFile } from './env-privacy';
 
 const rootDir = rootDirFrom(import.meta.url);
 const color = !!process.stdout.isTTY && !process.env.NO_COLOR;
@@ -114,6 +115,11 @@ if (!composeDb) {
     });
   }
 }
+
+// .env holds the database password: readable by you only (also after the password step above rewrote it,
+// since a rewritten file takes the folder's access list on Windows).
+heading('Keeping .env private');
+show(await secureEnvFile(rootDir));
 
 env = loadRootEnv(rootDir);
 const failed = results.filter(r => r.status === 'fail');

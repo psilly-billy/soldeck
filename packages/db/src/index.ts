@@ -14,6 +14,7 @@ import { migrateGitHubConnections } from './migrations/056-github-connections';
 import { migrateReviewChanges } from './migrations/057-review-changes';
 import { migrateDiscardWaitingChanges } from './migrations/058-discard-waiting-changes';
 import { migrateImageCleanup } from './migrations/059-image-cleanup';
+import { migrateEnvironmentRecordsCopies } from './migrations/060-environment-records-copies';
 import { ensureImageCleanupQueue } from './image-cleanup';
 import { ensureInstallIdentity } from './install-identity';
 import { migrateSavedPlanTeardown } from './migrations/043-saved-plan-teardown';
@@ -243,6 +244,7 @@ export async function migrate(pool: Pool) {
   await migrateReviewChanges(pool);
   await migrateDiscardWaitingChanges(pool);
   await migrateImageCleanup(pool);
+  await migrateEnvironmentRecordsCopies(pool);
   // Every start (web and worker): create the install id once, and take a new one when this
   // database turns out to be a copy or restore of another install's (see ensureInstallIdentity).
   await ensureInstallIdentity(pool);
@@ -609,4 +611,6 @@ export { migrateGitHubConnections } from './migrations/056-github-connections';
 export { migrateReviewChanges } from './migrations/057-review-changes';
 export { migrateDiscardWaitingChanges } from './migrations/058-discard-waiting-changes';
 export { migrateImageCleanup } from './migrations/059-image-cleanup';
+export { migrateEnvironmentRecordsCopies } from './migrations/060-environment-records-copies';
+export * from './environment-records';
 export * from './soldeck-session';

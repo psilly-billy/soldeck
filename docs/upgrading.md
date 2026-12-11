@@ -6,7 +6,7 @@ If you are upgrading from an older version that acted through a service account 
 
 ## In short
 
-- Back up Soldeck's local PostgreSQL database with `pnpm backup` before you stop Soldeck.
+- Back up Soldeck's local PostgreSQL database with `pnpm backup` before you stop Soldeck. `pnpm start` also backs it up by itself before it upgrades the schema, and does not start when that backup fails.
 - Pull or unpack the new version, run `pnpm install --frozen-lockfile`, `pnpm setup:local` and `pnpm doctor`, then run `pnpm start`.
 - The first start after an upgrade builds Soldeck, which takes one to three minutes.
 - Soldeck upgrades its database schema automatically when it starts.
@@ -42,6 +42,8 @@ Upgrading Soldeck does not touch any of those. Soldeck's backup is not a backup 
 ```sh
 pnpm backup
 ```
+
+Soldeck also backs the database up by itself just before the new version upgrades the schema (step 5). The backup you take here is still worth having: it is taken by the version you have now, while nothing runs, and Soldeck never deletes it.
 
 This command reads the database named in `.env` (`DATABASE_URL`, or the bundled container when that variable is not set). It writes a backup file to `backups/` in the Soldeck folder and never changes the database. Example output:
 
@@ -105,7 +107,7 @@ pnpm doctor
 
 Run `pnpm setup:local` with Soldeck stopped. This version pins the PostgreSQL image to an exact digest (`docker-compose.yml`), so on its first run after the upgrade `pnpm setup:local` (through `docker compose up`) downloads that image if Docker does not have it yet and recreates the database container when it ran another image. The data stays in its Docker volume, and the PostgreSQL version is still 16. On an install from before Soldeck gave the bundled database its own password, it gives the database a random password, keeps it in `.env` (`SOLDECK_DB_PASSWORD`) and keeps all your data. If anything fails, it puts everything back as it was. On an install that already has its own password it changes nothing. See [Backup and restore](backup-and-restore.md) for the database itself.
 
-`pnpm doctor` checks Node, pnpm, Docker and other requirements against what the new version needs. Before you start the new version for the first time, it reports the database as `schema version 55; this checkout expects 56` with the fix "Restart the worker or web app (pnpm start); they apply migrations at startup". That message is expected.
+`pnpm doctor` checks Node, pnpm, Docker and other requirements against what the new version needs. Before you start the new version for the first time, it reports the database as `schema version 55; this checkout expects 56` with the fix "Restart the worker or web app (pnpm start); they apply migrations at startup, and pnpm start backs the database up first (backups/)". That message is expected.
 
 ## 5. Start
 
@@ -126,6 +128,10 @@ Stop every running Soldeck of the folder before you start the new version. A `pn
 The first change you preview after the upgrade downloads OpenTofu's Google provider once, into `.local/opentofu-providers`; later previews and applies use that copy instead of downloading it each time. Previews saved before the upgrade can still be applied: OpenTofu keeps the lock file a preview was made with inside it, and Soldeck applies the preview with that lock file. Stop Soldeck before you upgrade, so that no change is running while the files change. See [The Google provider](how-it-works.md#the-google-provider).
 
 Node.js 24 is supported from this version on, as well as Node.js 22.13 and later. To move to Node.js 24, install it, then run `pnpm install --frozen-lockfile` again; the next `pnpm start` builds once more.
+
+When the new version will upgrade the database schema, `pnpm start` first prints `Backing up the database before upgrading its schema from version 58 to 59...`, backs the database up and prints, for example, `Backed up the database before upgrading its schema from version 58 to 59: backups/soldeck-soldeck-20261211-090905-before-upgrade-v58-install-1a2b3c4d.dump (2.3 MB, 1.4 s).` If that backup fails, Soldeck does not start and does not change the database. It prints the reason, what to do, and how to start once without the backup (`SOLDECK_SKIP_BACKUP=1`). See [Backup and restore](backup-and-restore.md#before-a-schema-upgrade). The first start of a version with automatic backups takes this backup only when the schema changes; the worker takes the first daily backup a few minutes after it starts.
+
+`pnpm start` now needs to read the database before it starts anything, to decide whether that backup is needed. If the database is not running or cannot be read, it stops at once with a message, for example `Soldeck did not start: the database could not be read (connection refused).`, and tells you to run `pnpm doctor`. Earlier versions started the web app and the worker anyway, which then failed. Start the database (`pnpm setup:local` for the bundled one) and run `pnpm start` again.
 
 Soldeck upgrades ("migrated") the database automatically on startup. The worker applies every missing migration (database update step) as soon as it starts, before it does anything else. The web app does the same on the first page that needs the database.
 
@@ -181,7 +187,7 @@ To roll back to your previous version:
 
 1. Stop Soldeck.
 2. Switch back to the old code with `git checkout <the commit you noted>` (or return to the old release folder), then run `pnpm install`.
-3. Restore the backup you took in step 1 (see the next section).
+3. Restore the backup you took in step 1, or the automatic one named `...-before-upgrade-v<N>.dump`, where N is the schema version of the code you went back to (see the next section).
 4. Run `pnpm start`, then answer the take-over question (see the sections below).
 
 Anything done in Soldeck after you took the backup is lost from Soldeck's records. Changes already made in Google Cloud during that time stay in Google Cloud. Soldeck will see them as drift or as resources it did not create.
@@ -233,11 +239,11 @@ There is no `pnpm restore` command on purpose. Any command that overwrites your 
 
 Soldeck detects when its database was restored or copied (see [multiple installs](multiple-installs.md#how-soldeck-detects-a-copied-database)). Restoring a backup as shown above always triggers this check, because the new database has a new internal id.
 
-On the next start, Soldeck takes a new install id and warns before any work on an environment in the backup ("This environment came
-from a copy of another Soldeck install's database") until you answer one question. Your answer depends on how you are using the backup:
+On the next start, Soldeck takes a new install id and warns before any work on an environment in the backup ("This environment was
+made by another Soldeck install") until you answer one question. Your answer depends on how you are using the backup:
 
 - **Restored on the same machine, replacing the database it came from** (for a rollback, or recovering from a mistake). Answer **Yes, this install replaces the original** in the banner at the top of the page, or run `pnpm doctor --take-over`. Nothing else is running those environments, so this is safe.
-- **Restored onto a new machine, which replaces the old one.** First, make sure the old machine's Soldeck is stopped for good by stopping it or deleting its database. Then answer **Yes, this install replaces the original**. If Soldeck saw signs in the last 24 hours that another install is still working on those environments, it asks you to type the previous install id instead of clicking once. That prompt reminds you to confirm the old install really is stopped.
+- **Restored onto a new machine, which replaces the old one.** First, make sure the old machine's Soldeck is stopped for good by stopping it or deleting its database. Then answer **Yes, this install replaces the original**. If Soldeck saw the other install running in the last 24 hours (it wrote its marker, lock or records in the bucket in that time, or created a resource labelled with its id), it asks you to type the previous install id instead of clicking once. If a change was made after the backup was taken, Soldeck also stops changing that environment and says the records copy in the bucket is newer than this database (see [multiple installs](multiple-installs.md#when-soldeck-stops-changing-an-environment-until-you-decide)). That prompt reminds you to confirm the old install really is stopped.
 - **Running a restored copy next to the original** (to inspect old data, or to test). Answer **No, this is a copy**. Soldeck keeps warning before any change to those environments. Do not confirm those warnings in the copy, and never take over in a copy while the original is still running. Two installs managing the same cloud resources undo each other's work, and a teardown in one destroys what the other runs. Give the copy its own `COMPOSE_PROJECT_NAME`, `SOLDECK_DB_PORT` and `SOLDECK_WEB_PORT`. For anything more than a quick look, start a fresh install with an empty database instead.
 
 An ordinary upgrade (`git pull`, `pnpm install`, `pnpm start` on the same database) is not a restore and never asks this question.

@@ -18,7 +18,7 @@
 import Link from 'next/link';
 import { KeyRound, Lock, ShieldCheck } from 'lucide-react';
 import {
-  CLAIM_UNSUPPORTED_TYPE_REFUSAL, FOREIGN_INSTALL_EXPLANATION, FOREIGN_INSTALL_LABEL, type ExternalResource, type ForeignInstallMarker, type SystemResource,
+  CLAIM_UNSUPPORTED_TYPE_REFUSAL, FOREIGN_INSTALL_EXPLANATION, REBUILD_LOCATION_TEXT, FOREIGN_INSTALL_LABEL, type ExternalResource, type ForeignInstallMarker, type SystemResource,
 } from '@soldeck/core';
 import { cn } from 'cn';
 import { SensitiveServiceAccount, useSensitivePreferences } from '@/components/sensitive';
@@ -113,10 +113,14 @@ export function SystemBadge({ reason, label, className }: { reason?: string | nu
 
 /** Group intro when "This is mine" is offered: consistent with being able to take a service over. */
 export const FOREIGN_INSTALL_GROUP_CLAIM_DESCRIPTION =
-  'Another Soldeck install made these resources in this project, so Soldeck leaves them alone. If that install is gone for good, you can take over a Cloud Run service with "This is mine".';
+  'Another Soldeck install made these resources in this project, so Soldeck leaves them alone. If that install is gone for good ' +
+  '(for example, its database was lost), rebuild their environments from the records bucket under Records from another install in ' +
+  'Settings → Connection: every kind of resource is then managed here again. A Cloud Run service whose environment has no records copy ' +
+  'can be taken over alone with "This is mine".';
 /** Row text next to "This is mine". */
 export const FOREIGN_INSTALL_ROW_CLAIM_EXPLANATION =
-  'Soldeck leaves it alone. If the install that made it is gone for good, take it over with "This is mine".';
+  'Soldeck leaves it alone. If the install that made it is gone for good, rebuild its whole environment with ' +
+  `${REBUILD_LOCATION_TEXT} when the records bucket has a copy of it; otherwise take this service over with "This is mine".`;
 
 /**
  * Read-only group of resources another Soldeck install manages: no links. With `claim`, each row

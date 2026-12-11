@@ -1,5 +1,7 @@
 // pnpm start — builds the web app when needed, then runs its production server and the worker together with
 // prefixed output. Ctrl-C stops both (a second Ctrl-C forces it).
+// Before that, when the web app and worker would upgrade the database's schema, it backs the database up
+// (backup-run.ts) and does not start when that backup fails (SOLDECK_SKIP_BACKUP=1 starts without it).
 // The build: when there is no production build yet, or it was made from other files than the ones in this
 // folder now (start-build.ts), the web app is built first, with its output in .local/logs/web-build.log. A build
 // that fails stops the start with the end of that log. The web server listens on 127.0.0.1 only (next-dev.mjs). Web port: SOLDECK_WEB_PORT (default 3000) or `pnpm start --port N`.
@@ -25,6 +27,9 @@ import {
   buildState, buildLogPath, lastLines, noteRunningStart, otherRunningStarts, sourceFingerprint, startsDir, writeBuildStamp,
 } from './start-build';
 import { buildCommand, startCommands, type StartCommand } from './start-commands';
+import { backupBeforeMigration, failedMigrationBackupLines, migrationBackupLines } from './backup-run';
+import { autoBackupEnabled, MIGRATION_BACKUP_CHECKED_SETTING, SKIP_BACKUP_SETTING, skipBackupRequested } from './backup-policy';
+import { secureEnvFile } from './env-privacy';
 import { openChoiceFromArgs, readyLines, repeatUntilDone, shouldOpenBrowser } from './start-open';
 import { accessDirectory, browserWasLinked } from '../../packages/core/src/local-access-key';
 import { browserOpeningUnavailable, openInBrowser } from '../../packages/core/src/local-access-open';
@@ -245,6 +250,13 @@ async function buildIfNeeded(): Promise<void> {
   mkdirSync(dirname(logPath), { recursive: true });
   const log = createWriteStream(logPath);
   const shownLog = relative(rootDir, logPath);
+  // A log that cannot be written (a full disk, a file another program holds) must not end the start with an
+  // uncaught error: the build goes on, and only its output is lost.
+  let logFailed = false;
+  log.on('error', error => {
+    if (!logFailed) console.error(`Warning: the build output could not be written to ${shownLog} (${error.message}); building without it.`);
+    logFailed = true;
+  });
   console.log(state.reason === 'none'
     ? `Building Soldeck for its first start. This takes one to three minutes; later starts skip it. Output: ${shownLog}`
     : `Soldeck's files changed since it was last built (an update, an edit or pnpm install): building it again. This takes one to three minutes. Output: ${shownLog}`);
@@ -253,7 +265,7 @@ async function buildIfNeeded(): Promise<void> {
   const progress = setInterval(() => console.log(`Still building (${seconds()} s)...`), 30_000);
   const code = await new Promise<number>(resolve => run(buildCommand(rootDir), '33', { log, onExit: resolve }));
   clearInterval(progress);
-  await new Promise<void>(resolve => log.end(resolve));
+  if (!logFailed) await new Promise<void>(resolve => log.end(() => resolve()));
   // On Windows a Ctrl-C reaches the build and this process at the same moment: the build may end first.
   await new Promise(resolve => setTimeout(resolve, 300));
   if (stopping) return;
@@ -276,6 +288,38 @@ async function buildIfNeeded(): Promise<void> {
     console.error(`The build worked, but Soldeck could not note it, so the next start builds again: ${error instanceof Error ? error.message : String(error)}`);
   }
   console.log(`Built in ${seconds()} s.`);
+}
+
+// .env (and apps/web/.env.local, when there is one) holds the database password. An install from before this rule
+// may have one other users can read (on Windows the folder's access list applies to it): make it readable by you
+// only. A file that stays open is a warning, not a reason to stop (pnpm doctor keeps warning).
+{
+  const privacy = await secureEnvFile(rootDir);
+  if (privacy.changed && privacy.status !== 'warn') console.log(`${privacy.detail}.`);
+  if (privacy.status === 'warn') {
+    console.error(`Warning: ${privacy.detail}.`);
+    for (const step of privacy.fix ?? []) console.error(`  Fix: ${step}`);
+  }
+}
+
+// The web app and the worker upgrade the database's schema when they start. When that will change the schema,
+// back the database up first, and do not start when that fails (docs/backup-and-restore.md). The worker is
+// told this was decided here, so it does not take a second backup.
+{
+  const outcome = await backupBeforeMigration({ rootDir, env, announce: line => console.log(line) });
+  if (outcome.outcome === 'failed') {
+    for (const line of failedMigrationBackupLines(outcome, 'pnpm start')) console.error(line);
+    process.exit(1);
+  }
+  if (outcome.outcome === 'not_needed' && outcome.decision.why === 'unreachable' && autoBackupEnabled(env) && !skipBackupRequested(env)) {
+    // Not read, so not known whether the schema would change: starting could upgrade it without a backup.
+    console.error(`Soldeck did not start: ${outcome.decision.detail}.`);
+    console.error('  Run pnpm doctor to see why, fix it, then run pnpm start again.');
+    console.error(`  To start anyway (the database is upgraded without a backup if it needs it): set ${SKIP_BACKUP_SETTING}=1 for one start.`);
+    process.exit(1);
+  }
+  for (const line of migrationBackupLines(outcome, rootDir)) console.log(line);
+  childEnv[MIGRATION_BACKUP_CHECKED_SETTING] = '1';
 }
 
 // Noted while this start runs, so that a second start of this folder does not build under it (start-build.ts).

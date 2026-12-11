@@ -762,6 +762,7 @@ describe('GcpCloudAuditAdapter.cleanupEnvironmentArtifacts', () => {
     const lockKey = 'soldeck/org-1/env-a/default.tflock';
     const ledgerKey = 'soldeck-artifacts/iam-ledger/org-1/env-a/my-proj.json';
     const markerKey = 'soldeck/org-1/env-a/install.json';
+    const recordsKey = 'soldeck/org-1/env-a/records.json';
     const listUrl = (prefix: string) => `${base}?${new URLSearchParams({
       prefix, versions: 'true', fields: 'items(name,generation),nextPageToken',
     }).toString()}`;
@@ -775,6 +776,8 @@ describe('GcpCloudAuditAdapter.cleanupEnvironmentArtifacts', () => {
       [listUrl(lockKey)]: [],
       [listUrl(ledgerKey)]: [{ name: ledgerKey, generation: '21' }],
       [listUrl(markerKey)]: [{ name: markerKey, generation: '31' }],
+      // The records copy, with an older version kept by the bucket's object versioning.
+      [listUrl(recordsKey)]: [{ name: recordsKey, generation: '41' }, { name: recordsKey, generation: '42' }],
       [listUrl(planPrefix)]: [{ name: planManifest, generation: '101' }, { name: planApply, generation: '102' }],
     };
 
@@ -788,7 +791,7 @@ describe('GcpCloudAuditAdapter.cleanupEnvironmentArtifacts', () => {
         if (method === 'DELETE' && url === del(planApply, '102')) {
           return Response.json({ error: { code: 404, message: 'Already deleted.' } }, { status: 404 });
         }
-        if (method === 'DELETE' && [del(stateKey, '11'), del(stateKey, '12'), del(ledgerKey, '21'), del(markerKey, '31'), del(planManifest, '101')].includes(url)) {
+        if (method === 'DELETE' && [del(stateKey, '11'), del(stateKey, '12'), del(ledgerKey, '21'), del(markerKey, '31'), del(recordsKey, '41'), del(recordsKey, '42'), del(planManifest, '101')].includes(url)) {
           return new Response(null, { status: 204 });
         }
         throw new Error(`Unexpected GCP call: ${method} ${url}`);
@@ -806,7 +809,7 @@ describe('GcpCloudAuditAdapter.cleanupEnvironmentArtifacts', () => {
       baseContext({ stateObjects }),
     );
 
-    expect(result).toEqual({ removedCount: 6, leftoverItems: [] });
+    expect(result).toEqual({ removedCount: 8, leftoverItems: [] });
     expect(calls.map(c => `${c.method} ${c.url}`)).toEqual([
       `GET ${listUrl(stateKey)}`,
       `DELETE ${del(stateKey, '11')}`,
@@ -818,6 +821,10 @@ describe('GcpCloudAuditAdapter.cleanupEnvironmentArtifacts', () => {
       // The install marker is removed with the state it describes.
       `GET ${listUrl(markerKey)}`,
       `DELETE ${del(markerKey, '31')}`,
+      // So is the records copy, every version of it.
+      `GET ${listUrl(recordsKey)}`,
+      `DELETE ${del(recordsKey, '41')}`,
+      `DELETE ${del(recordsKey, '42')}`,
       `GET ${listUrl(planPrefix)}`,
       `DELETE ${del(planManifest, '101')}`,
       `DELETE ${del(planApply, '102')}`,
