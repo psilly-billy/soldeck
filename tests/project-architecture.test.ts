@@ -21,9 +21,11 @@ test('explains disabled APIs separately from region access failures without stor
         throw new GcpApiError('private diagnostic content', 403, rawUrl, 'SERVICE_DISABLED');
       }
       if (url.hostname === 'run.googleapis.com' && url.pathname.endsWith('/locations')) {
-        return { locations: [{ locationId: 'region-open' }, { locationId: 'region-restricted' }] } as T;
+        return { locations: [{ locationId: 'us-east1' }, { locationId: 'us-west2' }] } as T;
       }
-      if (url.pathname.includes('/locations/region-restricted/')) {
+      // Cloud Run's list over all regions names the regions it could not read (as Google answers it).
+      if (url.pathname.endsWith('/locations/-/services')) return { unreachable: ['us-west2'] } as T;
+      if (url.pathname.includes('/locations/us-west2/')) {
         throw new GcpApiError('private diagnostic content', 403, rawUrl);
       }
       return {} as T;
@@ -35,7 +37,7 @@ test('explains disabled APIs separately from region access failures without stor
   for (const source of ['run.services', 'run.jobs']) {
     expect(architecture.coverage.find(item => item.source === source)).toMatchObject({
       status: 'partial', count: 0,
-      issues: [{ scope: 'region-restricted', status: 'denied', reason: 'access_denied' }],
+      issues: [{ scope: 'us-west2', status: 'denied', reason: 'access_denied' }],
     });
   }
   expect(JSON.stringify(architecture)).not.toContain('private diagnostic content');
@@ -128,7 +130,7 @@ async function scan(withAccess: boolean) {
         return { items: { 'regions/us-central1': { warning: { code: 'NO_RESULTS_ON_PAGE' } } } } as T;
       }
       if (path.endsWith('/locations')) return { locations: [{ locationId: 'us-central1' }] } as T;
-      if (path.endsWith('/locations/us-central1/services')) {
+      if (/\/locations\/(us-central1|-)\/services$/.test(path)) {
         return { services: [{
           name: 'projects/' + projectId + '/locations/us-central1/services/api', ingress: 'INGRESS_TRAFFIC_ALL',
           uri: 'https://api.run.app', template: { containers: [{ env: [
@@ -276,6 +278,9 @@ test('records policy-closed regions as non-failure coverage without marking the 
       if (url.pathname.includes('/locations/me-central2/')) {
         throw new GcpApiError('raw org policy message for me-central2', 403, rawUrl, 'LOCATION_POLICY_VIOLATED');
       }
+      if (url.pathname.endsWith('/locations/-/services')) {
+        return { services: [{ name: `projects/${projectId}/locations/us-central1/services/api` }], unreachable: ['me-central2'] } as T;
+      }
       if (url.pathname.endsWith('/locations/us-central1/services')) {
         return { services: [{ name: `projects/${projectId}/locations/us-central1/services/api` }] } as T;
       }
@@ -319,6 +324,7 @@ test('records policy-closed regions as non-failure coverage without marking the 
       if (url.hostname === 'run.googleapis.com' && url.pathname.endsWith('/locations')) {
         return { locations: [{ locationId: 'us-central1' }, { locationId: 'me-central2' }, { locationId: 'europe-west1' }] } as T;
       }
+      if (url.pathname.endsWith('/locations/-/services')) return { unreachable: ['europe-west1', 'me-central2'] } as T;
       if (url.pathname.includes('/locations/me-central2/')) {
         throw new GcpApiError('region closed', 403, rawUrl, 'LOCATION_POLICY_VIOLATED');
       }
@@ -410,6 +416,9 @@ test.each([
       if (rawUrl.endsWith(':getEffectiveOrgPolicy')) return policy() as T;
       if (url.pathname.endsWith('/locations')) {
         return { locations: [{ locationId: 'us-central1' }, { locationId: 'me-central2' }, { locationId: 'me-west1' }] } as T;
+      }
+      if (url.pathname.endsWith('/locations/-/services')) {
+        return { services: [{ name: `projects/${projectId}/locations/us-central1/services/api` }], unreachable: ['me-central2', 'me-west1'] } as T;
       }
       if (/\/locations\/me-(central2|west1)\//.test(url.pathname)) {
         throw new GcpApiError("Permission denied on 'locations/me-central2' (or it may not exist).", 403, rawUrl, 'LOCATION_POLICY_VIOLATED');

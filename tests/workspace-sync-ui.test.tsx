@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CloudTarget, DiscoveryRun, Environment } from '../packages/core/src';
 import { WorkspaceProvider, useWorkspace } from '../apps/web/src/components/workspace/workspace-context';
+import { workspaceSnapshotResponse } from './workspace-snapshot-fixture';
 
 const target: CloudTarget = {
   id: '11111111-1111-4111-8111-111111111111',
@@ -99,16 +100,12 @@ function setupWorkspaceFetch(options: {
         ? options.onInventory(inventoryCalls)
         : Response.json({
           resources: [],
-          architecture: { projectId: target.projectId, discoveredAt: '2026-12-02T09:00:00.000Z', nodes: [], edges: [], coverage: [] },
+          architectureSummary: { projectId: target.projectId, discoveredAt: '2026-12-02T09:00:00.000Z', nodeCount: 0, coverageGaps: [] },
           cloudTargets: [{ ...target, lastDiscoveredAt: '2026-12-02T09:00:00.000Z' }],
         });
     }
     if (url === '/api/auth/session') return Response.json({ actor: { role: 'admin' } });
-    if (url.includes('/resources')) return Response.json({ resources: [] });
-    if (url.includes('/changes')) return Response.json({ changes: [] });
-    if (url.includes('/deployments')) return Response.json({ deployments: [], sources: [], protectionNames: {} });
-    if (url.includes('/teardowns')) return Response.json({ teardowns: [] });
-    if (url.includes('/operations')) return Response.json({ operations: [] });
+    if (url.endsWith('/workspace')) return workspaceSnapshotResponse();
     if (url.includes('/audits')) return Response.json({ reports: [] });
     if (url.includes('/audit')) return Response.json({ entries: [] });
     return Response.json({});

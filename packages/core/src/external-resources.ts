@@ -45,9 +45,14 @@ export interface DiscoveryPhase {
 export interface InventoryCoverage {
   resourceType: ExternalResourceType;
   scope: '*' | string;
-  status: 'complete' | 'partial' | 'denied' | 'failed';
+  /** `unavailable`: the API is off in the project (`message` says how to turn it on). */
+  status: 'complete' | 'partial' | 'denied' | 'failed' | 'unavailable';
   count: number;
   message: string | null;
+  /** `unavailable` only: the API Google named as off, such as `run.googleapis.com`. */
+  service?: string;
+  /** `unavailable` only: the command that turns it on (`gcloud services enable <service> --project=<project>`). */
+  enableCommand?: string;
 }
 
 export interface ExternalResourceScan {
@@ -307,8 +312,14 @@ export interface ExternalResourceObservation {
   logs: ExternalResourceLogEntry[];
 }
 
+/** Which sync a scan belongs to: its inventory scan and project map share their Google reads. */
+export interface DiscoveryScanContext {
+  /** The sync's `discoveryId`. */
+  syncId: string;
+}
+
 export interface ExternalResourceDiscoveryPort {
-  discoverExternalResources(target: Readonly<CloudTarget>): Promise<ExternalResourceScan>;
+  discoverExternalResources(target: Readonly<CloudTarget>, context?: DiscoveryScanContext): Promise<ExternalResourceScan>;
   observeExternalResource(
     target: Readonly<CloudTarget>,
     resource: Readonly<ExternalResource>,

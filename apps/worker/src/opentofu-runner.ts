@@ -42,6 +42,7 @@ import {
   type TofuExecutor, type TofuRunCommand, type TofuSessionOptions,
 } from './tofu-command';
 import type { TofuStateLockStore } from './tofu-state-lock';
+import { lockFileOfPlan } from './tofu-provider-cache';
 import { assertInstallMarkerAllows, refreshInstallMarker } from './install-marker';
 import {
   computeDesiredCloudSqlIamMembers,
@@ -841,13 +842,8 @@ async function publishBundle(
   bucket: string, cwd: string, approvedVariables: Buffer, view: string, metadata: PlanMetadata & { plannedState: StructuralStateVersion | null },
 ) {
   const files = new Map<string, Buffer>();
+  // The lock file included: `init` ran with `-lockfile=readonly`, so it is the module's own.
   for (const file of [...moduleFiles, planFile]) files.set(file, await readFile(join(cwd, file)));
-  const lock = await readFile(join(cwd, lockFile)).catch(error => {
-    if (error.code === 'ENOENT') return null;
-    throw error;
-  });
-  if (metadata.teardown && !lock) throw new Error('OpenTofu did not write the provider lockfile for the destroy plan.');
-  if (lock) files.set(lockFile, lock);
   files.set(approvedVarsFile, approvedVariables);
   files.set(planMetadataFile, artifactJson(metadata));
   files.set(planViewFile, Buffer.from(view));
@@ -861,6 +857,16 @@ async function publishBundle(
   });
   writtenGeneration(await store.putImmutable(prefix + '/manifest.json', manifest));
   return artifactDigest(manifest);
+}
+
+/** Refuses to run a module whose provider lock file is missing (an incomplete copy of Soldeck). */
+export async function assertModuleLockFile(moduleDirectory: string) {
+  try {
+    await readFile(join(moduleDirectory, lockFile));
+  } catch {
+    throw new Error(`The OpenTofu module has no provider lock file (${lockFile}), so Soldeck cannot check the provider it would download. ` +
+      'This copy of Soldeck is incomplete: get the file back with git (git checkout -- infra/opentofu), or download Soldeck again.');
+  }
 }
 
 function leaseTimestamps(durationMs: number) {
@@ -1932,19 +1938,32 @@ ${describeServiceRollout(rollout)}`).join('');
     const cwd = await createPrivateWorkFolder(this.options.workDirectory, 'soldeck-tofu-');
     try {
       if (typeof source === 'string') {
+        await assertModuleLockFile(source);
         await Promise.all(moduleFiles.map(file => copyPrivateFile(join(source, file), join(cwd, file))));
         await writePrivateFile(join(cwd, varsFile), JSON.stringify(buildOpenTofuVariables(target, resources!)));
       } else {
-        for (const file of [...moduleFiles, planFile, approvedVarsFile, lockFile]) {
+        for (const file of [...moduleFiles, planFile, approvedVarsFile]) {
           const bytes = source.get(file);
           if (bytes) await writePrivateFile(join(cwd, file === approvedVarsFile ? varsFile : file), bytes);
+        }
+        // The saved plan is applied with exactly the lock file it was made with: OpenTofu refuses a
+        // plan in a folder whose lock names more or fewer hashes. The plan file holds that lock file
+        // itself (a bundle saved by an older Soldeck may have none of its own). Only a plan without
+        // one falls back to the bundle's, then to the module's committed lock file.
+        const planned = lockFileOfPlan(source.get(planFile) ?? Buffer.alloc(0)) ?? source.get(lockFile);
+        if (planned) {
+          await writePrivateFile(join(cwd, lockFile), planned);
+        } else {
+          await assertModuleLockFile(this.moduleDirectory);
+          await copyPrivateFile(join(this.moduleDirectory, lockFile), join(cwd, lockFile));
         }
       }
       const run = await initTofuSession({
         cwd,
         bucket,
         prefix,
-        readonlyLockfile: typeof source !== 'string' && source.has(lockFile),
+        // Only providers whose hashes the lock file names are installed; `init` never changes it.
+        readonlyLockfile: true,
         execute: this.options.execute,
         describeCredentials: this.options.describeCredentials,
         accessToken: () => this.accessToken(target.projectId),

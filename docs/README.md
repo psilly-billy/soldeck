@@ -74,6 +74,8 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0011](adr/0011-approximate-prices-from-a-bundled-table.md) | About what a month costs before something billable is created, from a dated, bundled price table; new databases get a storage growth limit |
 | [ADR 0012](adr/0012-image-cleanup-keeps-what-revisions-use.md) | Image cleanup deletes only deployment images Soldeck checked no revision or job uses, after an applied preview |
 | [ADR 0013](adr/0013-serve-a-production-build.md) | `pnpm start` serves a production build on 127.0.0.1 and builds it when its files changed |
+| [ADR 0014](adr/0014-one-workspace-request-per-poll.md) | An open workspace polls one address and receives only what changed; the architecture map loads only for the map |
+| [ADR 0015](adr/0015-pinned-provider-and-shared-provider-cache.md) | The OpenTofu provider is pinned by committed checksums and every `init` is read-only; it is downloaded once into a cache per Soldeck folder |
 
 ## Project pages
 

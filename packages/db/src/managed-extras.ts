@@ -110,6 +110,15 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
       return (await resources.listForEnvironment(environmentId)).filter(resource => resource.resourceType === resourceType);
     },
 
+    /**
+     * Every Managed Resource of the Environment in one read, with the same checks as the list of one
+     * kind: the workspace snapshot (`GET /api/environments/{id}/workspace`) uses it instead of five reads.
+     */
+    async listAllForEnvironment(environmentId: string) {
+      await assertReachable(environmentId);
+      return resources.listForEnvironment(environmentId);
+    },
+
     async upsertDatabase(environmentId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
       const parsed = parseDatabaseSpec(input);
       const limitGiven = typeof input === 'object' && input !== null && (input as { diskAutoresizeLimitGb?: unknown }).diskAutoresizeLimitGb !== undefined;

@@ -17,7 +17,7 @@ The map is a snapshot. Soldeck reads the configuration of the project from Googl
 - A notice appears when resources changed in Soldeck after the last sync.
 - Before the first sync, the diagram says "No architecture snapshot yet" and "Sync to load this project's topology and configuration links."
 
-Which Google APIs and permissions the reading needs is listed in [GCP project architecture discovery](gcp-project-architecture.md).
+Which Google APIs and permissions the reading needs is listed in [GCP project architecture discovery](gcp-project-architecture.md). The map and the list of existing resources come from the same sync, which asks Google Cloud for each listing once and does not ask APIs that are off in the project.
 
 ## The four views
 

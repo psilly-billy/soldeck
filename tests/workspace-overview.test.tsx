@@ -7,6 +7,7 @@ import type { Deployment, ProjectArchitecture } from '../packages/core/src';
 import { GCP_CAPABILITIES } from '../packages/core/src/gcp-permissions';
 import { ProjectAccessProvider, resetProjectAccessCache } from '../apps/web/src/components/project-access';
 import { accessAnswer } from './project-access-fixtures';
+import { summarizeArchitecture } from '../apps/web/src/lib/architecture-summary';
 import type { LiveItem, WorkspaceResource } from '../apps/web/src/components/workspace/model';
 import {
   buildAttentionItems, latestFailedDeployments, recentFailedActions, summarizeCostScans,
@@ -165,7 +166,7 @@ describe('Overview tab', () => {
     // The account can only view: one "Access & setup" item, from Google's answer (never a Soldeck rule).
     accessGranted = Object.values(GCP_CAPABILITIES).flatMap(capability => capability.view);
     workspace = baseWorkspace({
-      architecture,
+      architectureSummary: summarizeArchitecture(architecture),
       deployments: [
         deployment({ id: 'old', status: 'succeeded', createdAt: iso(-600_000) }),
         deployment({ id: 'new', status: 'failed', errorMessage: 'Build failed', createdAt: iso(-60_000) }),
@@ -280,7 +281,6 @@ describe('Overview tab', () => {
       deployments: [],
       resources: [],
       openDriftCount: 0,
-      architecture: null,
       operations: [
         {
           id: 'op-ext', organizationId: 'org', operationType: 'bucket_delete', ownership: 'external', resourceId: 'b-1',
@@ -329,7 +329,7 @@ describe('overview model', () => {
       id, name: id, kind: 'secret', origin: 'managed', status: 'healthy', provisioned: true, busy: false,
       managed: { spec },
     }) as never;
-    const base = { now: NOW, environmentId: 'env-1', deployments: [], liveItems: [], openDriftCount: 0, architecture: null };
+    const base = { now: NOW, environmentId: 'env-1', deployments: [], liveItems: [], openDriftCount: 0 };
     const one = buildAttentionItems({ ...base, resources: [secret('api-key', {}), secret('db-url', { version: '2' })] });
     expect(one.find(i => i.id === 'secrets-needs-value')).toMatchObject({
       tone: 'warning', title: 'Secret api-key needs a value', action: 'Open Secret',
@@ -345,14 +345,14 @@ describe('overview model', () => {
 
   it('ignores billing errors that are not about access, and checks nothing when disconnected', () => {
     const items = buildAttentionItems({
-      now: NOW, deployments: [], liveItems: [], resources: [], openDriftCount: 0, architecture: null,
+      now: NOW, deployments: [], liveItems: [], resources: [], openDriftCount: 0,
       disconnected: true, accountAccess: { level: 'none' }, billingIssue: 'denied',
     });
     expect(items).toEqual([]);
   });
 
   it("raises one account-access item from Google's answer: view only, none, or a failed check", () => {
-    const base = { now: NOW, deployments: [], liveItems: [], resources: [], openDriftCount: 0, architecture: null, projectRecordId: TARGET_ID, environmentId: 'env-1' };
+    const base = { now: NOW, deployments: [], liveItems: [], resources: [], openDriftCount: 0, projectRecordId: TARGET_ID, environmentId: 'env-1' };
     expect(buildAttentionItems({ ...base, accountAccess: { level: 'full' } })).toEqual([]);
     expect(buildAttentionItems({ ...base, accountAccess: { level: 'partial' } })).toEqual([]);
     expect(buildAttentionItems({ ...base, accountAccess: null })).toEqual([]);
@@ -433,7 +433,7 @@ describe('overview model', () => {
       liveItems: [],
       resources: [],
       openDriftCount: 0,
-      architecture: {
+      coverageGaps: summarizeArchitecture({
         projectId: 'example-project',
         discoveredAt: iso(),
         nodes: [],
@@ -453,7 +453,7 @@ describe('overview model', () => {
             message: 'Not available under organisation policy.',
           },
         ],
-      },
+      })!.coverageGaps,
     });
     expect(items.find(item => item.id === 'coverage')).toBeUndefined();
   });

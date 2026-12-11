@@ -26,15 +26,25 @@ import {
   type TofuPlanView,
 } from './structural-apply-recovery';
 
-export const moduleFiles = ['versions.tf', 'variables.tf', 'main.tf', 'outputs.tf'] as const;
+/**
+ * The provider lock file of the module (committed with it). It pins the provider's hashes for every
+ * platform, every `init` uses it with `-lockfile=readonly`, and every new plan bundle carries it.
+ */
+export const lockFile = '.terraform.lock.hcl';
+/** The module's files: copied into every working folder and saved in every plan bundle. */
+export const moduleFiles = ['versions.tf', 'variables.tf', 'main.tf', 'outputs.tf', lockFile] as const;
 export const planFile = 'approved.tfplan';
 export const varsFile = 'terraform.tfvars.json';
 export const approvedVarsFile = 'approved.tfvars.json';
-export const lockFile = '.terraform.lock.hcl';
 export const planMetadataFile = 'plan.json';
 export const planViewFile = 'approved-plan.json';
+/**
+ * The files a saved bundle must have. The lock file is not among them: a bundle saved by an older
+ * Soldeck may lack it, and applying it then uses the module's committed lock file (same provider
+ * version, same hashes). A destroy plan has always carried its own (see `loadSavedPlanBundle`).
+ */
 export const mandatoryBundleFiles: readonly string[] = [
-  ...moduleFiles,
+  ...moduleFiles.filter(file => file !== lockFile),
   planFile,
   approvedVarsFile,
   planMetadataFile,

@@ -85,7 +85,7 @@ export class StateBucketClaimCheck implements ClaimLiveCheckPort {
       const conventional = this.projectBucket?.(change.identity.projectId);
       if (conventional && !buckets.some(bucket => bucket.bucket === conventional.bucket)) {
         const listed = await conventional.store.list('soldeck/');
-        const missing = listed.kind === 'storage_error' && /HTTP 404/.test(`${listed.error.message} ${String((listed.error as { cause?: unknown }).cause ?? '')}`);
+        const missing = listed.kind === 'storage_error' && /HTTP 404\b/.test(`${listed.error.message} ${String((listed.error as { cause?: unknown }).cause ?? '')}`);
         if (!missing) buckets.push(conventional);
       }
       for (const bucket of buckets) {

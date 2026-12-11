@@ -6,6 +6,7 @@ import {
 } from '../packages/core/src/project-architecture';
 import type { CloudTargetIam } from '../packages/core/src/iam';
 import { buildAttentionItems } from '../apps/web/src/components/workspace/overview-model';
+import { summarizeArchitecture } from '../apps/web/src/lib/architecture-summary';
 import { ProjectArchitectureMap } from '../apps/web/src/components/workspace/project-architecture-map';
 import { IamProvider, useIam } from '../apps/web/src/components/workspace/iam-context';
 
@@ -39,9 +40,9 @@ describe('resource types whose API is not enabled are optional, not a sync probl
 
   it('keeps them out of Needs attention, but still lists real read failures', () => {
     const base = { now: Date.now(), deployments: [], liveItems: [], resources: [], openDriftCount: 0 };
-    expect(buildAttentionItems({ ...base, architecture }).find(item => item.id === 'coverage')).toBeUndefined();
+    expect(buildAttentionItems({ ...base, coverageGaps: summarizeArchitecture(architecture)!.coverageGaps }).find(item => item.id === 'coverage')).toBeUndefined();
     const withFailure = { ...architecture, coverage: [...coverage, { source: 'sql.instances', status: 'failed', count: 0, reason: 'request_failed' } as ArchitectureCoverage] };
-    expect(buildAttentionItems({ ...base, architecture: withFailure }).find(item => item.id === 'coverage')?.title)
+    expect(buildAttentionItems({ ...base, coverageGaps: summarizeArchitecture(withFailure)!.coverageGaps }).find(item => item.id === 'coverage')?.title)
       .toBe("The last sync couldn't fully read 1 resource type");
   });
 

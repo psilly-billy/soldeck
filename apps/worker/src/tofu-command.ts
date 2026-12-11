@@ -9,7 +9,7 @@
  *   and its files for this user only.
  */
 import { execFile, type ChildProcess } from 'node:child_process';
-import { chmod, copyFile, mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -25,6 +25,7 @@ import {
   acquireStateLock, releaseStateLock, stateLockKey, StateLockHeldError, stateRecordsKey, takesStateLock, TofuLockArgumentError, withoutTofuLock,
   type TofuStateLockStore,
 } from './tofu-state-lock';
+import { defaultProviderCacheDir, repairProviderCache, withProviderCache } from './tofu-provider-cache';
 
 export { resolveTofuBinary };
 
@@ -73,8 +74,10 @@ export type TofuRunCommand = (args: readonly string[], signal?: AbortSignal) => 
  *
  * Not passed, on purpose:
  * - `GCE_METADATA_HOST`: OpenTofu never looks for credentials itself (see `tofuCommandIdentity`).
- * - `TF_CLI_CONFIG_FILE` and `TF_PLUGIN_CACHE_DIR`: a provider mirror or cache is set in the
- *   OpenTofu settings file in its standard place in the home folder, which OpenTofu still reads.
+ * - `TF_CLI_CONFIG_FILE`: a provider mirror is set in the OpenTofu settings file in its standard
+ *   place in the home folder, which OpenTofu still reads.
+ * - The worker's own `TF_PLUGIN_CACHE_DIR`: `init` gets Soldeck's provider cache instead
+ *   (`tofu-provider-cache.ts`), whose use Soldeck serializes and repairs.
  */
 const PASSED_VARIABLES: ReadonlySet<string> = new Set([
   // Finding and starting a program.
@@ -603,8 +606,17 @@ export interface TofuSessionOptions {
   cwd: string;
   bucket: string;
   prefix: string;
+  /**
+   * `-lockfile=readonly`: `init` installs only providers whose hashes the lock file in `cwd`
+   * names, and never changes that file. The runner and "This is mine" always set it.
+   */
   readonlyLockfile?: boolean;
   extraEnv?: Readonly<Record<string, string>>;
+  /**
+   * The provider cache `init` uses (`TF_PLUGIN_CACHE_DIR`), or `null` for none. Default: Soldeck's
+   * own cache folder (`defaultProviderCacheDir`) with the real executor, none with an injected one.
+   */
+  providerCacheDir?: string | null;
   execute?: TofuExecutor;
   /** Called once per OpenTofu command that gets a token, with the signal of that command. Defaults to `tofuUserAccessToken`. */
   accessToken?: (signal?: AbortSignal) => Promise<string>;
@@ -657,18 +669,19 @@ export async function initTofuSession(options: TofuSessionOptions): Promise<Tofu
   const mintToken = options.accessToken ?? tofuUserAccessTokenFor;
   // The identity is decided here only: a caller's variable can neither replace it nor add one.
   const callerEnv = Object.fromEntries(Object.entries(options.extraEnv ?? {}).filter(([name]) => isCallerVariable(name)));
-  const commandEnv = async (withToken: boolean, args: readonly string[], signal: AbortSignal | undefined) => {
+  const commandEnv = async (withToken: boolean, args: readonly string[], signal: AbortSignal | undefined, own: Record<string, string>) => {
     stoppedBefore(signal, args);
     return {
       ...callerEnv,
+      ...own,
       ...identity.env,
       ...(withToken ? { GOOGLE_OAUTH_ACCESS_TOKEN: await mintToken(signal) } : {}),
     };
   };
   const lockStore = options.stateLock ?? null;
   /** Runs one command; one that takes OpenTofu's state lock runs under Soldeck's lock instead. */
-  const runCommand = async (args: readonly string[], withToken: boolean, signal: AbortSignal | undefined) => {
-    const env = await commandEnv(withToken, args, signal);
+  const runCommand = async (args: readonly string[], withToken: boolean, signal: AbortSignal | undefined, own: Record<string, string> = {}) => {
+    const env = await commandEnv(withToken, args, signal, own);
     const run = (commandArgs: readonly string[]) => runExec(commandArgs, {
       cwd: options.cwd,
       env,
@@ -708,7 +721,30 @@ export async function initTofuSession(options: TofuSessionOptions): Promise<Tofu
     }
   };
   // `init` is not among the commands that run under Soldeck's lock (see `takesStateLock`).
-  await runCommand(tofuInitArgs(options, identity), identity.tokenAtInit, options.signal);
+  const initArgs = tofuInitArgs(options, identity);
+  const cacheDir = options.providerCacheDir !== undefined ? options.providerCacheDir : options.execute ? null : defaultProviderCacheDir();
+  if (!cacheDir) {
+    await runCommand(initArgs, identity.tokenAtInit, options.signal);
+  } else {
+    // One `init` at a time uses the cache. A cached provider that no longer matches the lock file
+    // (a download cut off, a file changed) makes `init` fail: it is removed and `init` runs once more.
+    const init = () => runCommand(initArgs, identity.tokenAtInit, options.signal, { TF_PLUGIN_CACHE_DIR: cacheDir });
+    await withProviderCache(cacheDir, async () => {
+      try {
+        await init();
+      } catch (error) {
+        if (options.signal?.aborted) throw error;
+        const lockText = await readFile(join(options.cwd, '.terraform.lock.hcl'), 'utf8').catch(() => null);
+        if (!lockText || !(await repairProviderCache(cacheDir, lockText)).length) throw error;
+        await init();
+      }
+    }, { signal: options.signal }).catch(error => {
+      if (error instanceof Error && error.name === 'AbortError' && options.signal?.aborted) {
+        throw mapTofuCommandError(['init'], new Error('stopped'), { stopped: 'abort' });
+      }
+      throw error;
+    });
+  }
   return (args, commandSignal = options.signal) => runCommand(args, true, commandSignal);
 }
 

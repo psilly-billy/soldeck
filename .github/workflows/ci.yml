@@ -1,7 +1,12 @@
 # Checks every pull request and every push to main: install, typecheck, the production build and the
-# whole test suite. It needs no Google credentials and no secrets: tests run against a throw-away
-# PostgreSQL and a fake cloud adapter, and never call Google Cloud (see CONTRIBUTING.md, "Tests").
-# The repository has no lint step; add it here when one exists.
+# whole test suite; a dependency audit; and the OpenTofu modules (format, validate, their own tests).
+# It needs no Google credentials and no secrets: tests run against a throw-away PostgreSQL and a fake
+# cloud adapter, the OpenTofu tests use mock providers, and nothing calls Google Cloud (see
+# CONTRIBUTING.md, "Tests"). The repository has no lint step; add it here when one exists.
+#
+# Every action is pinned to a full commit, with its release in a comment: a tag can be moved to
+# other code, a commit cannot. To update one, look up the commit of the new release
+# (git ls-remote --tags https://github.com/<owner>/<action>) and change both.
 name: CI
 
 on:
@@ -32,7 +37,7 @@ jobs:
       # Same image, user and database as docker-compose.yml. The password is a throw-away one that is
       # not the old shared default, so a test that still assumed that default would fail here.
       postgres:
-        image: postgres:16
+        image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a # postgres:16, the same digest as docker-compose.yml
         env:
           POSTGRES_USER: soldeck
           POSTGRES_PASSWORD: ci-throwaway-password
@@ -51,17 +56,17 @@ jobs:
       NEXT_TELEMETRY_DISABLED: '1'
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Reads the pnpm version from "packageManager" in package.json.
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
 
       # pnpm-workspace.yaml keeps the package store inside the checkout (.local/pnpm-store).
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .local/pnpm-store
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
@@ -93,3 +98,49 @@ jobs:
 
       - name: Test
         run: pnpm test
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # The packages Soldeck runs with (not the development tools), from pnpm-lock.yaml. Fails on a
+      # known high or critical advisory; a moderate or low one is listed but does not fail the run.
+      - name: Audit the runtime dependencies
+        run: pnpm audit --prod --audit-level high
+
+  opentofu:
+    name: OpenTofu modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TF_IN_AUTOMATION: '1'
+      # Both modules use the same provider: it is downloaded once.
+      TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.local/opentofu-providers
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A fixed release (the one the worker's OpenTofu behaviour was measured with), so a new release
+      # cannot change the result unseen. Soldeck itself accepts 1.10 or later in the 1.x line.
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.9
+          tofu_wrapper: false
+      - name: Format
+        run: tofu fmt -check -recursive -diff infra/opentofu
+      # No backend (no records bucket, no Google sign-in). `-lockfile=readonly` installs only a provider
+      # whose hash the committed lock file names, as Soldeck does. The module tests use mock providers.
+      - name: Validate and test
+        run: |
+          mkdir -p "$TF_PLUGIN_CACHE_DIR"
+          for module in serverless-core adopted-service; do
+            echo "::group::$module"
+            tofu -chdir="infra/opentofu/$module" init -backend=false -input=false -lockfile=readonly
+            tofu -chdir="infra/opentofu/$module" validate
+            tofu -chdir="infra/opentofu/$module" test
+            echo "::endgroup::"
+          done

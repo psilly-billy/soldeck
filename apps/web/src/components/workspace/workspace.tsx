@@ -349,7 +349,7 @@ function WorkspaceBody({
   scope: WorkspaceScope;
 }) {
   const router = useRouter();
-  const { tab, setTab, resources, deployments, loadError, ready, target, architecture, lastSyncedAt, refresh } = useWorkspace();
+  const { tab, setTab, resources, deployments, loadError, ready, target, architectureSummary, lastSyncedAt, refresh } = useWorkspace();
   const [reconnectOpen, setReconnectOpen] = useState(false);
   const isProject = scope === 'project';
   const tabs = isProject ? PROJECT_TABS : ENVIRONMENT_TABS;
@@ -361,7 +361,7 @@ function WorkspaceBody({
   return (
     <IamProvider targetId={target.id} disconnected={disconnected}
       autoCheck={!disconnected && target.status === 'healthy'}>
-      <OpenDriftProvider targetId={target.id} refreshKey={`${architecture?.discoveredAt ?? ''}|${lastSyncedAt ?? ''}`}>
+      <OpenDriftProvider targetId={target.id} refreshKey={`${architectureSummary?.discoveredAt ?? ''}|${lastSyncedAt ?? ''}`}>
         <WorkspaceHeader disconnected={disconnected} scope={scope} />
 
         <InstallConflictBanner scope={scope} />

@@ -19,6 +19,8 @@ import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { gcpRefusalResponse } from './gcp-refusal-response';
 import { InvalidJsonBody } from './json-body';
+import { summarizeArchitecture } from './lib/architecture-summary';
+import { jsonWithEtag } from './conditional-json';
 import {
   getExternalResourceDeletionRuntime, getExternalResourcesRuntime as getScopedExternalResourcesRuntime,
 } from './runtime';
@@ -115,14 +117,18 @@ export function listExternalResources(
       if (!isValidUuid(cloudTargetId)) {
         throw new CloudTargetNotFound('Project not found.');
       }
-      const [resources, allTargets, architecture] = await Promise.all([
+      const [resources, allTargets, architecture, inventoryCoverage] = await Promise.all([
         service.listForCloudTarget(cloudTargetId),
         service.listCloudTargets(),
         service.readArchitecture(cloudTargetId),
+        service.readInventoryCoverage(cloudTargetId),
       ]);
-      return jsonNoStore({
+      // The map itself is not sent with the list: it is most of the bytes (lib/architecture-summary.ts).
+      // `inventoryCoverage`: what the last sync could not read, and why (an API that is off, a refusal…).
+      return jsonWithEtag(request, {
         resources,
-        architecture,
+        inventoryCoverage,
+        architectureSummary: summarizeArchitecture(architecture),
         cloudTargets: allTargets.filter(target => target.id === cloudTargetId),
       });
     }
@@ -131,7 +137,24 @@ export function listExternalResources(
       service.listAll(),
       service.listCloudTargets(),
     ]);
-    return jsonNoStore({ resources, cloudTargets, architecture: null });
+    return jsonWithEtag(request, { resources, cloudTargets, architectureSummary: null, inventoryCoverage: null });
+  });
+}
+
+/**
+ * `GET /api/cloud-targets/{id}/architecture`: the architecture map of one project (`{ architecture }`,
+ * null before the first sync), for the views that draw it. Answers `304` to a poll that already holds it.
+ */
+export function readArchitecture(
+  cloudTargetId: string,
+  request: Request,
+  get: GetExternalResources,
+): Promise<Response> {
+  return answer(async () => {
+    const actor = await authorizeRequest(request);
+    if (!isValidUuid(cloudTargetId)) throw new CloudTargetNotFound('Project not found.');
+    const architecture = await (await get(actor)).readArchitecture(cloudTargetId);
+    return jsonWithEtag(request, { architecture });
   });
 }
 

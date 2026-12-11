@@ -2,7 +2,7 @@
 // The modes mean nothing on Windows, so this file does not read them back: it watches what the
 // runners ask of the file system. A folder made without the private mode, or a file written or
 // copied without it, fails here on every system.
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +10,7 @@ import type { OpenTofuEnvironment, PlannedResource } from '../packages/core/src/
 import type { OwnershipChange } from '../packages/core/src/resource-adoption';
 import { adoptedServiceAddress, adoptedServiceProviderId } from '../apps/worker/src/adoption-plan';
 import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { planTimeLock, planWithLock } from './tofu-plan-fixture';
 
 const mocks = vi.hoisted(() => ({
   execFile: vi.fn(),
@@ -148,15 +149,49 @@ describe('the working folder of an ownership change', () => {
     expect(folders).toHaveLength(1);
     expect(dirname(folders[0])).toBe(tmpdir());
     expect(basename(folders[0])).toMatch(/^soldeck-adopted-service-/);
-    expectPrivate(folders[0], ['main.tf']);
+    expectPrivate(folders[0], ['.terraform.lock.hcl', 'main.tf']);
     expect(existsSync(folders[0])).toBe(false);
 
     await adapter.mutate({ ...change, status: 'executing' }, snapshot);
     expect(folders).toHaveLength(2);
     expect(mocks.execFile.mock.calls.map(call => (call[1] as string[])[0])).toEqual(['init', 'plan', 'show', 'init', 'show', 'apply']);
+    // Both inits install only a provider whose hashes the committed lock file names.
+    for (const call of mocks.execFile.mock.calls.filter(call => (call[1] as string[])[0] === 'init')) {
+      expect(call[1]).toContain('-lockfile=readonly');
+    }
     // The approved plan comes from the records and is written into the new folder by the runner.
-    expectPrivate(folders[1], ['adopt.tfplan', 'main.tf']);
+    expectPrivate(folders[1], ['.terraform.lock.hcl', 'adopt.tfplan', 'main.tf']);
     expect(existsSync(folders[1])).toBe(false);
+  });
+  it('applies the approved plan with the lock file the plan was made with, not the committed one', async () => {
+    mocks.readCloudRunService.mockResolvedValue({
+      identityVerified: true, fingerprint: 'fp-initial',
+      spec: {
+        name: identity.nativeName, port: 8080, cpuPreset: '1', memoryPreset: '512Mi', minInstances: 0, maxInstances: 10,
+        ingress: 'public', computeDriver: 'cloud_run',
+      },
+      dependencies: [], limitations: [],
+    });
+    const committed = readFileSync(join(process.cwd(), 'infra/opentofu/adopted-service/.terraform.lock.hcl'), 'utf8');
+    const locksAtInit: string[] = [];
+    type Callback = (error: Error | null, stdout?: string, stderr?: string) => void;
+    mocks.execFile.mockImplementation((_file: string, args: string[], options: { cwd: string }, callback: Callback) => {
+      if (args[0] === 'init') {
+        locksAtInit.push(readFileSync(join(options.cwd, '.terraform.lock.hcl'), 'utf8'));
+        // The plan file is already in the folder when OpenTofu prepares it for the apply.
+        if (locksAtInit.length === 2) expect(existsSync(join(options.cwd, 'adopt.tfplan'))).toBe(true);
+      }
+      // OpenTofu stores the lock file it planned with inside the plan (here: one made by an older Soldeck).
+      if (args[0] === 'plan') writeFileSync(join(options.cwd, 'adopt.tfplan'), planWithLock());
+      callback(null, args[0] === 'show' ? planJson : '', '');
+      return { pid: undefined, kill: vi.fn() };
+    });
+
+    const adapter = new GcpResourceAdoptionAdapter('soldeck-state', new InMemoryStructuralArtifactStore());
+    const { snapshot } = await adapter.plan(change);
+    await adapter.mutate({ ...change, status: 'executing' }, snapshot);
+    expect(locksAtInit).toEqual([committed, planTimeLock]);
+    expect(planTimeLock).not.toBe(committed);
   });
 });
 
@@ -197,7 +232,7 @@ describe('the working folder of an Environment change', () => {
     const files = mocks.asked.filter(entry => (entry.call === 'writeFile' || entry.call === 'copyFile') && entry.path.startsWith(folders[0] + sep))
       .map(entry => basename(entry.path));
     // The module is copied and the variables are written by the runner.
-    expect([...files].sort()).toEqual(['main.tf', 'outputs.tf', 'terraform.tfvars.json', 'variables.tf', 'versions.tf']);
+    expect([...files].sort()).toEqual(['.terraform.lock.hcl', 'main.tf', 'outputs.tf', 'terraform.tfvars.json', 'variables.tf', 'versions.tf']);
     expectPrivate(folders[0], files);
   });
 });

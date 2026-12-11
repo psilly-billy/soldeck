@@ -12,6 +12,7 @@ import { splitSystemResources } from './system-resources';
 import { EnvironmentEmptyState, ResourceSection, ResourceToolbar, SyncLink, type OriginFilter } from './resource-list';
 import { useWorkspace } from './workspace-context';
 import { DeletedDatabaseBackups } from './deleted-database-backups';
+import { InventoryCoverageNotice } from './inventory-coverage-notice';
 
 const ALL_KINDS: readonly ResourceKind[] = ['service', 'job', 'database', 'bucket', 'secret', 'schedule'];
 const WORKLOAD_KINDS: readonly ResourceKind[] = ['service', 'job'];
@@ -273,6 +274,8 @@ export function ResourcesTab() {
           </Link>
         </div>
       )}
+
+      <InventoryCoverageNotice kinds={visibleKinds} />
 
       {environmentEmpty ? (
         <EnvironmentEmptyState />

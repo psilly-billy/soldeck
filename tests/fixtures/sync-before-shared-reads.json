@@ -1,0 +1,4308 @@
+{
+ "typical": {
+  "requests": 74,
+  "seen": {
+   "inventory": {
+    "coverage": [
+     {
+      "resourceType": "service",
+      "scope": "*",
+      "status": "complete",
+      "count": 2,
+      "message": null
+     },
+     {
+      "resourceType": "database",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "secret",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "bucket",
+      "scope": "*",
+      "status": "complete",
+      "count": 2,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "*",
+      "status": "complete",
+      "count": 7,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "asia-east1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "europe-west1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "me-central2",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-central1",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-east1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-east7",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-west1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "schedule",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     }
+    ],
+    "resources": [
+     {
+      "resourceType": "service",
+      "nativeName": "shop",
+      "region": "europe-west1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [
+        "db-password"
+       ],
+       "cloudSqlConnections": [
+        "sync-fake-project:us-central1:main-db"
+       ],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/shop:v3"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "concurrency": 80,
+       "timeout": "300s",
+       "maxInstances": 20,
+       "uri": "https://shop-204918273645.europe-west1.run.app",
+       "latestReadyRevision": "shop-00003-abc",
+       "updateTime": "2026-11-20T09:30:00.000000Z",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "service",
+      "nativeName": "api",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [
+        "db-password"
+       ],
+       "cloudSqlConnections": [
+        "sync-fake-project:us-central1:main-db"
+       ],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/api:v3"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "concurrency": 80,
+       "timeout": "300s",
+       "maxInstances": 20,
+       "uri": "https://api-204918273645.us-central1.run.app",
+       "latestReadyRevision": "api-00003-abc",
+       "updateTime": "2026-11-20T09:30:00.000000Z",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "job",
+      "nativeName": "nightly",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [],
+       "cloudSqlConnections": [],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/nightly:v2"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "timeout": "600s",
+       "maxRetries": 3,
+       "taskCount": 1,
+       "executionCount": 4,
+       "latestExecution": "nightly-x7k2p",
+       "updateTime": "2026-11-21T09:30:00.000000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "database",
+      "nativeName": "main-db",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "databaseVersion": "POSTGRES_16",
+       "tier": "db-f1-micro",
+       "availabilityType": "ZONAL",
+       "diskSizeGb": "10",
+       "diskAutoresize": true,
+       "backupEnabled": true,
+       "pointInTimeRecovery": true,
+       "deletionProtection": true,
+       "connectionName": "sync-fake-project:us-central1:main-db",
+       "masterInstanceName": null,
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "secret",
+      "nativeName": "db-password",
+      "region": "global",
+      "status": "active",
+      "metadata": {
+       "createTime": "2026-10-01T09:00:00.000000Z",
+       "replicaLocations": [],
+       "replication": "automatic",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-assets",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": false,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-backups",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": true,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {},
+       "holdsSoldeckState": true
+      }
+     },
+     {
+      "resourceType": "schedule",
+      "nativeName": "nightly-trigger",
+      "region": "us-central1",
+      "status": "enabled",
+      "metadata": {
+       "schedule": "0 3 * * *",
+       "timeZone": "Etc/UTC",
+       "state": "ENABLED",
+       "description": null,
+       "targetKind": "run_job",
+       "targetUri": "https://run.googleapis.com/v2/projects/sync-fake-project/locations/us-central1/jobs/nightly:run",
+       "httpMethod": "POST",
+       "targetTopic": null,
+       "targetJob": {
+        "projectId": "sync-fake-project",
+        "region": "us-central1",
+        "name": "nightly"
+       },
+       "nextRunTime": "2026-12-12T03:00:00Z",
+       "lastAttemptTime": "2026-12-11T03:00:00Z",
+       "updateTime": "2026-11-21T09:00:00Z"
+      }
+     }
+    ],
+    "snapshotResources": [
+     {
+      "resourceType": "service",
+      "nativeName": "shop",
+      "region": "europe-west1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [
+        "db-password"
+       ],
+       "cloudSqlConnections": [
+        "sync-fake-project:us-central1:main-db"
+       ],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/shop:v3"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "concurrency": 80,
+       "timeout": "300s",
+       "maxInstances": 20,
+       "uri": "https://shop-204918273645.europe-west1.run.app",
+       "latestReadyRevision": "shop-00003-abc",
+       "updateTime": "2026-11-20T09:30:00.000000Z",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "service",
+      "nativeName": "api",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [
+        "db-password"
+       ],
+       "cloudSqlConnections": [
+        "sync-fake-project:us-central1:main-db"
+       ],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/api:v3"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "concurrency": 80,
+       "timeout": "300s",
+       "maxInstances": 20,
+       "uri": "https://api-204918273645.us-central1.run.app",
+       "latestReadyRevision": "api-00003-abc",
+       "updateTime": "2026-11-20T09:30:00.000000Z",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "job",
+      "nativeName": "nightly",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [],
+       "cloudSqlConnections": [],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/nightly:v2"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "timeout": "600s",
+       "maxRetries": 3,
+       "taskCount": 1,
+       "executionCount": 4,
+       "latestExecution": "nightly-x7k2p",
+       "updateTime": "2026-11-21T09:30:00.000000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "database",
+      "nativeName": "main-db",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "databaseVersion": "POSTGRES_16",
+       "tier": "db-f1-micro",
+       "availabilityType": "ZONAL",
+       "diskSizeGb": "10",
+       "diskAutoresize": true,
+       "backupEnabled": true,
+       "pointInTimeRecovery": true,
+       "deletionProtection": true,
+       "connectionName": "sync-fake-project:us-central1:main-db",
+       "masterInstanceName": null,
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "secret",
+      "nativeName": "db-password",
+      "region": "global",
+      "status": "active",
+      "metadata": {
+       "createTime": "2026-10-01T09:00:00.000000Z",
+       "replicaLocations": [],
+       "replication": "automatic",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-assets",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": false,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-backups",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": true,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {},
+       "holdsSoldeckState": true
+      }
+     }
+    ]
+   },
+   "map": {
+    "projectId": "sync-fake-project",
+    "discoveredAt": "<discovered-at>",
+    "nodes": [
+     {
+      "id": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "kind": "network",
+      "name": "default",
+      "source": "compute.networks",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "autoCreateSubnetworks": true
+      }
+     },
+     {
+      "id": "//compute.googleapis.com/projects/sync-fake-project/regions/us-central1/subnetworks/default",
+      "kind": "subnet",
+      "name": "default",
+      "region": "us-central1",
+      "source": "compute.subnetworks",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "ipCidrRange": "10.128.0.0/20"
+      },
+      "networkId": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default"
+     },
+     {
+      "id": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "kind": "cloud-run",
+      "name": "shop",
+      "region": "europe-west1",
+      "source": "run.services",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "endpoint": "https://shop-204918273645.europe-west1.run.app",
+       "endpointAccess": "Ingress permits internet traffic. Effective IAM access was not evaluated."
+      }
+     },
+     {
+      "id": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/jobs/nightly",
+      "kind": "cloud-run-job",
+      "name": "nightly",
+      "region": "us-central1",
+      "source": "run.jobs",
+      "observedAt": "<discovered-at>",
+      "details": {}
+     },
+     {
+      "id": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "kind": "cloud-run",
+      "name": "api",
+      "region": "us-central1",
+      "source": "run.services",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "endpoint": "https://api-204918273645.us-central1.run.app",
+       "endpointAccess": "Ingress permits internet traffic. Effective IAM access was not evaluated."
+      }
+     },
+     {
+      "id": "//secretmanager.googleapis.com/projects/sync-fake-project/secrets/db-password",
+      "kind": "secret",
+      "name": "db-password",
+      "source": "secretmanager.secrets",
+      "observedAt": "<discovered-at>"
+     },
+     {
+      "id": "//sqladmin.googleapis.com/projects/sync-fake-project/instances/main-db",
+      "kind": "cloud-sql",
+      "name": "main-db",
+      "region": "us-central1",
+      "source": "sql.instances",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "state": "RUNNABLE",
+       "databaseVersion": "POSTGRES_16",
+       "activationPolicy": "ALWAYS",
+       "ipv4Enabled": true,
+       "sslMode": "ENCRYPTED_ONLY"
+      }
+     },
+     {
+      "id": "//storage.googleapis.com/projects/_/buckets/sync-fake-project-assets",
+      "kind": "bucket",
+      "name": "sync-fake-project-assets",
+      "region": "US-CENTRAL1",
+      "source": "storage.buckets",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "locationType": "region",
+       "storageClass": "STANDARD"
+      }
+     },
+     {
+      "id": "//storage.googleapis.com/projects/_/buckets/sync-fake-project-backups",
+      "kind": "bucket",
+      "name": "sync-fake-project-backups",
+      "region": "US-CENTRAL1",
+      "source": "storage.buckets",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "locationType": "region",
+       "storageClass": "STANDARD"
+      }
+     },
+     {
+      "id": "//vpcaccess.googleapis.com/projects/sync-fake-project/locations/us-central1/connectors/egress",
+      "kind": "vpc-connector",
+      "name": "egress",
+      "region": "us-central1",
+      "source": "vpcaccess.connectors",
+      "observedAt": "<discovered-at>",
+      "networkId": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "details": {
+       "state": "READY",
+       "ipCidrRange": "10.8.0.0/28"
+      }
+     },
+     {
+      "id": "gcp-architecture://sync-fake-project/internet",
+      "kind": "internet",
+      "name": "Internet"
+     }
+    ],
+    "edges": [
+     {
+      "from": "//compute.googleapis.com/projects/sync-fake-project/regions/us-central1/subnetworks/default",
+      "to": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "label": "Network attachment",
+      "evidence": "network"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "to": "//secretmanager.googleapis.com/projects/sync-fake-project/secrets/db-password",
+      "label": "Secret reference",
+      "evidence": "containers[].env[].valueSource.secretKeyRef"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "to": "//sqladmin.googleapis.com/projects/sync-fake-project/instances/main-db",
+      "label": "Cloud SQL volume",
+      "evidence": "volumes[].cloudSqlInstance.instances"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "to": "//secretmanager.googleapis.com/projects/sync-fake-project/secrets/db-password",
+      "label": "Secret reference",
+      "evidence": "containers[].env[].valueSource.secretKeyRef"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "to": "//sqladmin.googleapis.com/projects/sync-fake-project/instances/main-db",
+      "label": "Cloud SQL volume",
+      "evidence": "volumes[].cloudSqlInstance.instances"
+     },
+     {
+      "from": "//vpcaccess.googleapis.com/projects/sync-fake-project/locations/us-central1/connectors/egress",
+      "to": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "label": "Network attachment",
+      "evidence": "network"
+     },
+     {
+      "from": "gcp-architecture://sync-fake-project/internet",
+      "to": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "label": "Configured Cloud Run endpoint",
+      "evidence": "cloudRun.ingress + uri"
+     },
+     {
+      "from": "gcp-architecture://sync-fake-project/internet",
+      "to": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "label": "Configured Cloud Run endpoint",
+      "evidence": "cloudRun.ingress + uri"
+     }
+    ],
+    "coverage": [
+     {
+      "source": "compute.networks",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "compute.subnetworks",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "compute.routes",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.firewalls",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.routers",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.vpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetVpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.externalVpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.vpnTunnels",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.addresses",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.forwardingRules",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetHttpProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetHttpsProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetTcpProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetSslProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetGrpcProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetPools",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetInstances",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.urlMaps",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.backendServices",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.backendBuckets",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.networkEndpointGroups",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instanceGroups",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instanceGroupManagers",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instances",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.serviceAttachments",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "container.clusters",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "container.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "container.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "run.services",
+      "status": "complete",
+      "count": 2,
+      "issues": [
+       {
+        "scope": "me-central2",
+        "status": "policy_restricted",
+        "reason": "region_not_opened",
+        "message": "Google has not opened this region to this project."
+       },
+       {
+        "scope": "us-east7",
+        "status": "policy_restricted",
+        "reason": "region_not_opened",
+        "message": "Google has not opened this region to this project."
+       }
+      ]
+     },
+     {
+      "source": "run.jobs",
+      "status": "complete",
+      "count": 1,
+      "issues": [
+       {
+        "scope": "me-central2",
+        "status": "policy_restricted",
+        "reason": "region_not_opened",
+        "message": "Google has not opened this region to this project."
+       },
+       {
+        "scope": "us-east7",
+        "status": "policy_restricted",
+        "reason": "region_not_opened",
+        "message": "Google has not opened this region to this project."
+       }
+      ]
+     },
+     {
+      "source": "vpcaccess.connectors",
+      "status": "complete",
+      "count": 1,
+      "issues": [
+       {
+        "scope": "me-central2",
+        "status": "policy_restricted",
+        "reason": "region_not_opened",
+        "message": "Google has not opened this region to this project."
+       }
+      ]
+     },
+     {
+      "source": "sql.instances",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "storage.buckets",
+      "status": "complete",
+      "count": 2
+     },
+     {
+      "source": "dns.managedZones",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "dns.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "dns.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "dns.resourceRecordSets",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "dns.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "dns.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "secretmanager.secrets",
+      "status": "complete",
+      "count": 1
+     }
+    ]
+   }
+  }
+ },
+ "location policy": {
+  "requests": 74,
+  "seen": {
+   "inventory": {
+    "coverage": [
+     {
+      "resourceType": "service",
+      "scope": "*",
+      "status": "partial",
+      "count": 2,
+      "message": "Not read in me-central2, us-east7: closed to this project by a location policy."
+     },
+     {
+      "resourceType": "database",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "secret",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "bucket",
+      "scope": "*",
+      "status": "complete",
+      "count": 2,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "*",
+      "status": "complete",
+      "count": 7,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "asia-east1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "europe-west1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "me-central2",
+      "status": "denied",
+      "count": 0,
+      "message": "Not read: closed to this project by a location policy."
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-central1",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-east1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-east7",
+      "status": "denied",
+      "count": 0,
+      "message": "Not read: closed to this project by a location policy."
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-west1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "schedule",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     }
+    ],
+    "resources": [
+     {
+      "resourceType": "service",
+      "nativeName": "shop",
+      "region": "europe-west1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [
+        "db-password"
+       ],
+       "cloudSqlConnections": [
+        "sync-fake-project:us-central1:main-db"
+       ],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/shop:v3"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "concurrency": 80,
+       "timeout": "300s",
+       "maxInstances": 20,
+       "uri": "https://shop-204918273645.europe-west1.run.app",
+       "latestReadyRevision": "shop-00003-abc",
+       "updateTime": "2026-11-20T09:30:00.000000Z",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "service",
+      "nativeName": "api",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [
+        "db-password"
+       ],
+       "cloudSqlConnections": [
+        "sync-fake-project:us-central1:main-db"
+       ],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/api:v3"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "concurrency": 80,
+       "timeout": "300s",
+       "maxInstances": 20,
+       "uri": "https://api-204918273645.us-central1.run.app",
+       "latestReadyRevision": "api-00003-abc",
+       "updateTime": "2026-11-20T09:30:00.000000Z",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "job",
+      "nativeName": "nightly",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [],
+       "cloudSqlConnections": [],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/nightly:v2"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "timeout": "600s",
+       "maxRetries": 3,
+       "taskCount": 1,
+       "executionCount": 4,
+       "latestExecution": "nightly-x7k2p",
+       "updateTime": "2026-11-21T09:30:00.000000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "database",
+      "nativeName": "main-db",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "databaseVersion": "POSTGRES_16",
+       "tier": "db-f1-micro",
+       "availabilityType": "ZONAL",
+       "diskSizeGb": "10",
+       "diskAutoresize": true,
+       "backupEnabled": true,
+       "pointInTimeRecovery": true,
+       "deletionProtection": true,
+       "connectionName": "sync-fake-project:us-central1:main-db",
+       "masterInstanceName": null,
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "secret",
+      "nativeName": "db-password",
+      "region": "global",
+      "status": "active",
+      "metadata": {
+       "createTime": "2026-10-01T09:00:00.000000Z",
+       "replicaLocations": [],
+       "replication": "automatic",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-assets",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": false,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-backups",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": true,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {},
+       "holdsSoldeckState": true
+      }
+     },
+     {
+      "resourceType": "schedule",
+      "nativeName": "nightly-trigger",
+      "region": "us-central1",
+      "status": "enabled",
+      "metadata": {
+       "schedule": "0 3 * * *",
+       "timeZone": "Etc/UTC",
+       "state": "ENABLED",
+       "description": null,
+       "targetKind": "run_job",
+       "targetUri": "https://run.googleapis.com/v2/projects/sync-fake-project/locations/us-central1/jobs/nightly:run",
+       "httpMethod": "POST",
+       "targetTopic": null,
+       "targetJob": {
+        "projectId": "sync-fake-project",
+        "region": "us-central1",
+        "name": "nightly"
+       },
+       "nextRunTime": "2026-12-12T03:00:00Z",
+       "lastAttemptTime": "2026-12-11T03:00:00Z",
+       "updateTime": "2026-11-21T09:00:00Z"
+      }
+     }
+    ],
+    "snapshotResources": [
+     {
+      "resourceType": "service",
+      "nativeName": "shop",
+      "region": "europe-west1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [
+        "db-password"
+       ],
+       "cloudSqlConnections": [
+        "sync-fake-project:us-central1:main-db"
+       ],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/shop:v3"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "concurrency": 80,
+       "timeout": "300s",
+       "maxInstances": 20,
+       "uri": "https://shop-204918273645.europe-west1.run.app",
+       "latestReadyRevision": "shop-00003-abc",
+       "updateTime": "2026-11-20T09:30:00.000000Z",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "service",
+      "nativeName": "api",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [
+        "db-password"
+       ],
+       "cloudSqlConnections": [
+        "sync-fake-project:us-central1:main-db"
+       ],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/api:v3"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "concurrency": 80,
+       "timeout": "300s",
+       "maxInstances": 20,
+       "uri": "https://api-204918273645.us-central1.run.app",
+       "latestReadyRevision": "api-00003-abc",
+       "updateTime": "2026-11-20T09:30:00.000000Z",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "job",
+      "nativeName": "nightly",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [],
+       "cloudSqlConnections": [],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/nightly:v2"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "timeout": "600s",
+       "maxRetries": 3,
+       "taskCount": 1,
+       "executionCount": 4,
+       "latestExecution": "nightly-x7k2p",
+       "updateTime": "2026-11-21T09:30:00.000000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "database",
+      "nativeName": "main-db",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "databaseVersion": "POSTGRES_16",
+       "tier": "db-f1-micro",
+       "availabilityType": "ZONAL",
+       "diskSizeGb": "10",
+       "diskAutoresize": true,
+       "backupEnabled": true,
+       "pointInTimeRecovery": true,
+       "deletionProtection": true,
+       "connectionName": "sync-fake-project:us-central1:main-db",
+       "masterInstanceName": null,
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "secret",
+      "nativeName": "db-password",
+      "region": "global",
+      "status": "active",
+      "metadata": {
+       "createTime": "2026-10-01T09:00:00.000000Z",
+       "replicaLocations": [],
+       "replication": "automatic",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-assets",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": false,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-backups",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": true,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {},
+       "holdsSoldeckState": true
+      }
+     }
+    ]
+   },
+   "map": {
+    "projectId": "sync-fake-project",
+    "discoveredAt": "<discovered-at>",
+    "nodes": [
+     {
+      "id": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "kind": "network",
+      "name": "default",
+      "source": "compute.networks",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "autoCreateSubnetworks": true
+      }
+     },
+     {
+      "id": "//compute.googleapis.com/projects/sync-fake-project/regions/us-central1/subnetworks/default",
+      "kind": "subnet",
+      "name": "default",
+      "region": "us-central1",
+      "source": "compute.subnetworks",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "ipCidrRange": "10.128.0.0/20"
+      },
+      "networkId": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default"
+     },
+     {
+      "id": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "kind": "cloud-run",
+      "name": "shop",
+      "region": "europe-west1",
+      "source": "run.services",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "endpoint": "https://shop-204918273645.europe-west1.run.app",
+       "endpointAccess": "Ingress permits internet traffic. Effective IAM access was not evaluated."
+      }
+     },
+     {
+      "id": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/jobs/nightly",
+      "kind": "cloud-run-job",
+      "name": "nightly",
+      "region": "us-central1",
+      "source": "run.jobs",
+      "observedAt": "<discovered-at>",
+      "details": {}
+     },
+     {
+      "id": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "kind": "cloud-run",
+      "name": "api",
+      "region": "us-central1",
+      "source": "run.services",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "endpoint": "https://api-204918273645.us-central1.run.app",
+       "endpointAccess": "Ingress permits internet traffic. Effective IAM access was not evaluated."
+      }
+     },
+     {
+      "id": "//secretmanager.googleapis.com/projects/sync-fake-project/secrets/db-password",
+      "kind": "secret",
+      "name": "db-password",
+      "source": "secretmanager.secrets",
+      "observedAt": "<discovered-at>"
+     },
+     {
+      "id": "//sqladmin.googleapis.com/projects/sync-fake-project/instances/main-db",
+      "kind": "cloud-sql",
+      "name": "main-db",
+      "region": "us-central1",
+      "source": "sql.instances",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "state": "RUNNABLE",
+       "databaseVersion": "POSTGRES_16",
+       "activationPolicy": "ALWAYS",
+       "ipv4Enabled": true,
+       "sslMode": "ENCRYPTED_ONLY"
+      }
+     },
+     {
+      "id": "//storage.googleapis.com/projects/_/buckets/sync-fake-project-assets",
+      "kind": "bucket",
+      "name": "sync-fake-project-assets",
+      "region": "US-CENTRAL1",
+      "source": "storage.buckets",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "locationType": "region",
+       "storageClass": "STANDARD"
+      }
+     },
+     {
+      "id": "//storage.googleapis.com/projects/_/buckets/sync-fake-project-backups",
+      "kind": "bucket",
+      "name": "sync-fake-project-backups",
+      "region": "US-CENTRAL1",
+      "source": "storage.buckets",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "locationType": "region",
+       "storageClass": "STANDARD"
+      }
+     },
+     {
+      "id": "//vpcaccess.googleapis.com/projects/sync-fake-project/locations/us-central1/connectors/egress",
+      "kind": "vpc-connector",
+      "name": "egress",
+      "region": "us-central1",
+      "source": "vpcaccess.connectors",
+      "observedAt": "<discovered-at>",
+      "networkId": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "details": {
+       "state": "READY",
+       "ipCidrRange": "10.8.0.0/28"
+      }
+     },
+     {
+      "id": "gcp-architecture://sync-fake-project/internet",
+      "kind": "internet",
+      "name": "Internet"
+     }
+    ],
+    "edges": [
+     {
+      "from": "//compute.googleapis.com/projects/sync-fake-project/regions/us-central1/subnetworks/default",
+      "to": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "label": "Network attachment",
+      "evidence": "network"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "to": "//secretmanager.googleapis.com/projects/sync-fake-project/secrets/db-password",
+      "label": "Secret reference",
+      "evidence": "containers[].env[].valueSource.secretKeyRef"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "to": "//sqladmin.googleapis.com/projects/sync-fake-project/instances/main-db",
+      "label": "Cloud SQL volume",
+      "evidence": "volumes[].cloudSqlInstance.instances"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "to": "//secretmanager.googleapis.com/projects/sync-fake-project/secrets/db-password",
+      "label": "Secret reference",
+      "evidence": "containers[].env[].valueSource.secretKeyRef"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "to": "//sqladmin.googleapis.com/projects/sync-fake-project/instances/main-db",
+      "label": "Cloud SQL volume",
+      "evidence": "volumes[].cloudSqlInstance.instances"
+     },
+     {
+      "from": "//vpcaccess.googleapis.com/projects/sync-fake-project/locations/us-central1/connectors/egress",
+      "to": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "label": "Network attachment",
+      "evidence": "network"
+     },
+     {
+      "from": "gcp-architecture://sync-fake-project/internet",
+      "to": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "label": "Configured Cloud Run endpoint",
+      "evidence": "cloudRun.ingress + uri"
+     },
+     {
+      "from": "gcp-architecture://sync-fake-project/internet",
+      "to": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "label": "Configured Cloud Run endpoint",
+      "evidence": "cloudRun.ingress + uri"
+     }
+    ],
+    "coverage": [
+     {
+      "source": "compute.networks",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "compute.subnetworks",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "compute.routes",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.firewalls",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.routers",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.vpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetVpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.externalVpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.vpnTunnels",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.addresses",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.forwardingRules",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetHttpProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetHttpsProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetTcpProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetSslProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetGrpcProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetPools",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetInstances",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.urlMaps",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.backendServices",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.backendBuckets",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.networkEndpointGroups",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instanceGroups",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instanceGroupManagers",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instances",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.serviceAttachments",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "container.clusters",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "container.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "container.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "run.services",
+      "status": "partial",
+      "count": 2,
+      "message": "Some discovery requests failed. Successful results are shown; the unread scopes are listed below.",
+      "remedy": "Retry discovery to fill missing scopes.",
+      "issues": [
+       {
+        "scope": "me-central2",
+        "status": "denied",
+        "reason": "location_policy_restricted",
+        "message": "Not read: closed to this project by a location policy."
+       },
+       {
+        "scope": "us-east7",
+        "status": "denied",
+        "reason": "location_policy_restricted",
+        "message": "Not read: closed to this project by a location policy."
+       }
+      ]
+     },
+     {
+      "source": "run.jobs",
+      "status": "partial",
+      "count": 1,
+      "message": "Some discovery requests failed. Successful results are shown; the unread scopes are listed below.",
+      "remedy": "Retry discovery to fill missing scopes.",
+      "issues": [
+       {
+        "scope": "me-central2",
+        "status": "denied",
+        "reason": "location_policy_restricted",
+        "message": "Not read: closed to this project by a location policy."
+       },
+       {
+        "scope": "us-east7",
+        "status": "denied",
+        "reason": "location_policy_restricted",
+        "message": "Not read: closed to this project by a location policy."
+       }
+      ]
+     },
+     {
+      "source": "vpcaccess.connectors",
+      "status": "partial",
+      "count": 1,
+      "message": "Some discovery requests failed. Successful results are shown; the unread scopes are listed below.",
+      "remedy": "Retry discovery to fill missing scopes.",
+      "issues": [
+       {
+        "scope": "me-central2",
+        "status": "denied",
+        "reason": "location_policy_restricted",
+        "message": "Not read: closed to this project by a location policy."
+       }
+      ]
+     },
+     {
+      "source": "sql.instances",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "storage.buckets",
+      "status": "complete",
+      "count": 2
+     },
+     {
+      "source": "dns.managedZones",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "dns.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "dns.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "dns.resourceRecordSets",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "dns.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "dns.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "secretmanager.secrets",
+      "status": "complete",
+      "count": 1
+     }
+    ]
+   }
+  }
+ },
+ "run, scheduler and vpc access off": {
+  "requests": 43,
+  "seen": {
+   "inventory": {
+    "coverage": [
+     {
+      "resourceType": "service",
+      "scope": "*",
+      "status": "denied",
+      "count": 0,
+      "message": "Permission to list resources was denied."
+     },
+     {
+      "resourceType": "database",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "secret",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "bucket",
+      "scope": "*",
+      "status": "complete",
+      "count": 2,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "*",
+      "status": "denied",
+      "count": 0,
+      "message": "Permission to list resources was denied."
+     },
+     {
+      "resourceType": "schedule",
+      "scope": "*",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     }
+    ],
+    "resources": [
+     {
+      "resourceType": "database",
+      "nativeName": "main-db",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "databaseVersion": "POSTGRES_16",
+       "tier": "db-f1-micro",
+       "availabilityType": "ZONAL",
+       "diskSizeGb": "10",
+       "diskAutoresize": true,
+       "backupEnabled": true,
+       "pointInTimeRecovery": true,
+       "deletionProtection": true,
+       "connectionName": "sync-fake-project:us-central1:main-db",
+       "masterInstanceName": null,
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "secret",
+      "nativeName": "db-password",
+      "region": "global",
+      "status": "active",
+      "metadata": {
+       "createTime": "2026-10-01T09:00:00.000000Z",
+       "replicaLocations": [],
+       "replication": "automatic",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-assets",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": false,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-backups",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": true,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {},
+       "holdsSoldeckState": true
+      }
+     }
+    ],
+    "snapshotResources": [
+     {
+      "resourceType": "database",
+      "nativeName": "main-db",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "databaseVersion": "POSTGRES_16",
+       "tier": "db-f1-micro",
+       "availabilityType": "ZONAL",
+       "diskSizeGb": "10",
+       "diskAutoresize": true,
+       "backupEnabled": true,
+       "pointInTimeRecovery": true,
+       "deletionProtection": true,
+       "connectionName": "sync-fake-project:us-central1:main-db",
+       "masterInstanceName": null,
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "secret",
+      "nativeName": "db-password",
+      "region": "global",
+      "status": "active",
+      "metadata": {
+       "createTime": "2026-10-01T09:00:00.000000Z",
+       "replicaLocations": [],
+       "replication": "automatic",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-assets",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": false,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-backups",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": true,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {},
+       "holdsSoldeckState": true
+      }
+     }
+    ]
+   },
+   "map": {
+    "projectId": "sync-fake-project",
+    "discoveredAt": "<discovered-at>",
+    "nodes": [
+     {
+      "id": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "kind": "network",
+      "name": "default",
+      "source": "compute.networks",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "autoCreateSubnetworks": true
+      }
+     },
+     {
+      "id": "//compute.googleapis.com/projects/sync-fake-project/regions/us-central1/subnetworks/default",
+      "kind": "subnet",
+      "name": "default",
+      "region": "us-central1",
+      "source": "compute.subnetworks",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "ipCidrRange": "10.128.0.0/20"
+      },
+      "networkId": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default"
+     },
+     {
+      "id": "//secretmanager.googleapis.com/projects/sync-fake-project/secrets/db-password",
+      "kind": "secret",
+      "name": "db-password",
+      "source": "secretmanager.secrets",
+      "observedAt": "<discovered-at>"
+     },
+     {
+      "id": "//sqladmin.googleapis.com/projects/sync-fake-project/instances/main-db",
+      "kind": "cloud-sql",
+      "name": "main-db",
+      "region": "us-central1",
+      "source": "sql.instances",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "state": "RUNNABLE",
+       "databaseVersion": "POSTGRES_16",
+       "activationPolicy": "ALWAYS",
+       "ipv4Enabled": true,
+       "sslMode": "ENCRYPTED_ONLY"
+      }
+     },
+     {
+      "id": "//storage.googleapis.com/projects/_/buckets/sync-fake-project-assets",
+      "kind": "bucket",
+      "name": "sync-fake-project-assets",
+      "region": "US-CENTRAL1",
+      "source": "storage.buckets",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "locationType": "region",
+       "storageClass": "STANDARD"
+      }
+     },
+     {
+      "id": "//storage.googleapis.com/projects/_/buckets/sync-fake-project-backups",
+      "kind": "bucket",
+      "name": "sync-fake-project-backups",
+      "region": "US-CENTRAL1",
+      "source": "storage.buckets",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "locationType": "region",
+       "storageClass": "STANDARD"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "from": "//compute.googleapis.com/projects/sync-fake-project/regions/us-central1/subnetworks/default",
+      "to": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "label": "Network attachment",
+      "evidence": "network"
+     }
+    ],
+    "coverage": [
+     {
+      "source": "compute.networks",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "compute.subnetworks",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "compute.routes",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.firewalls",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.routers",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.vpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetVpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.externalVpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.vpnTunnels",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.addresses",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.forwardingRules",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetHttpProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetHttpsProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetTcpProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetSslProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetGrpcProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetPools",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetInstances",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.urlMaps",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.backendServices",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.backendBuckets",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.networkEndpointGroups",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instanceGroups",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instanceGroupManagers",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instances",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.serviceAttachments",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "container.clusters",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "container.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "container.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "run.services",
+      "status": "partial",
+      "count": 0,
+      "message": "Some discovery requests failed. Successful results are shown; the unread scopes are listed below.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "run.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       },
+       {
+        "status": "failed",
+        "reason": "request_failed",
+        "message": "Soldeck could not read which regions Cloud Run names as unreachable, so resources there may be missing.",
+        "remedy": "Retry discovery to read this scope."
+       },
+       {
+        "status": "failed",
+        "reason": "request_failed",
+        "message": "Soldeck could not read which regions Cloud Run names as unreachable, so resources there may be missing.",
+        "remedy": "Retry discovery to read this scope."
+       }
+      ]
+     },
+     {
+      "source": "run.jobs",
+      "status": "partial",
+      "count": 0,
+      "message": "Some discovery requests failed. Successful results are shown; the unread scopes are listed below.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "run.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       },
+       {
+        "status": "failed",
+        "reason": "request_failed",
+        "message": "Soldeck could not read which regions Cloud Run names as unreachable, so resources there may be missing.",
+        "remedy": "Retry discovery to read this scope."
+       },
+       {
+        "status": "failed",
+        "reason": "request_failed",
+        "message": "Soldeck could not read which regions Cloud Run names as unreachable, so resources there may be missing.",
+        "remedy": "Retry discovery to read this scope."
+       }
+      ]
+     },
+     {
+      "source": "vpcaccess.connectors",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "vpcaccess.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "vpcaccess.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "sql.instances",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "storage.buckets",
+      "status": "complete",
+      "count": 2
+     },
+     {
+      "source": "dns.managedZones",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "dns.resourceRecordSets",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "secretmanager.secrets",
+      "status": "complete",
+      "count": 1
+     }
+    ]
+   }
+  }
+ },
+ "cloud run refused": {
+  "requests": 50,
+  "seen": {
+   "inventory": {
+    "coverage": [
+     {
+      "resourceType": "service",
+      "scope": "*",
+      "status": "denied",
+      "count": 0,
+      "message": "Permission to list resources was denied."
+     },
+     {
+      "resourceType": "database",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "secret",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "bucket",
+      "scope": "*",
+      "status": "complete",
+      "count": 2,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "*",
+      "status": "denied",
+      "count": 0,
+      "message": "Permission to list resources was denied."
+     },
+     {
+      "resourceType": "schedule",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     }
+    ],
+    "resources": [
+     {
+      "resourceType": "database",
+      "nativeName": "main-db",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "databaseVersion": "POSTGRES_16",
+       "tier": "db-f1-micro",
+       "availabilityType": "ZONAL",
+       "diskSizeGb": "10",
+       "diskAutoresize": true,
+       "backupEnabled": true,
+       "pointInTimeRecovery": true,
+       "deletionProtection": true,
+       "connectionName": "sync-fake-project:us-central1:main-db",
+       "masterInstanceName": null,
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "secret",
+      "nativeName": "db-password",
+      "region": "global",
+      "status": "active",
+      "metadata": {
+       "createTime": "2026-10-01T09:00:00.000000Z",
+       "replicaLocations": [],
+       "replication": "automatic",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-assets",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": false,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-backups",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": true,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {},
+       "holdsSoldeckState": true
+      }
+     },
+     {
+      "resourceType": "schedule",
+      "nativeName": "nightly-trigger",
+      "region": "us-central1",
+      "status": "enabled",
+      "metadata": {
+       "schedule": "0 3 * * *",
+       "timeZone": "Etc/UTC",
+       "state": "ENABLED",
+       "description": null,
+       "targetKind": "run_job",
+       "targetUri": "https://run.googleapis.com/v2/projects/sync-fake-project/locations/us-central1/jobs/nightly:run",
+       "httpMethod": "POST",
+       "targetTopic": null,
+       "targetJob": {
+        "projectId": "sync-fake-project",
+        "region": "us-central1",
+        "name": "nightly"
+       },
+       "nextRunTime": "2026-12-12T03:00:00Z",
+       "lastAttemptTime": "2026-12-11T03:00:00Z",
+       "updateTime": "2026-11-21T09:00:00Z"
+      }
+     }
+    ],
+    "snapshotResources": [
+     {
+      "resourceType": "database",
+      "nativeName": "main-db",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "databaseVersion": "POSTGRES_16",
+       "tier": "db-f1-micro",
+       "availabilityType": "ZONAL",
+       "diskSizeGb": "10",
+       "diskAutoresize": true,
+       "backupEnabled": true,
+       "pointInTimeRecovery": true,
+       "deletionProtection": true,
+       "connectionName": "sync-fake-project:us-central1:main-db",
+       "masterInstanceName": null,
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "secret",
+      "nativeName": "db-password",
+      "region": "global",
+      "status": "active",
+      "metadata": {
+       "createTime": "2026-10-01T09:00:00.000000Z",
+       "replicaLocations": [],
+       "replication": "automatic",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-assets",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": false,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-backups",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": true,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {},
+       "holdsSoldeckState": true
+      }
+     }
+    ]
+   },
+   "map": {
+    "projectId": "sync-fake-project",
+    "discoveredAt": "<discovered-at>",
+    "nodes": [
+     {
+      "id": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "kind": "network",
+      "name": "default",
+      "source": "compute.networks",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "autoCreateSubnetworks": true
+      }
+     },
+     {
+      "id": "//compute.googleapis.com/projects/sync-fake-project/regions/us-central1/subnetworks/default",
+      "kind": "subnet",
+      "name": "default",
+      "region": "us-central1",
+      "source": "compute.subnetworks",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "ipCidrRange": "10.128.0.0/20"
+      },
+      "networkId": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default"
+     },
+     {
+      "id": "//secretmanager.googleapis.com/projects/sync-fake-project/secrets/db-password",
+      "kind": "secret",
+      "name": "db-password",
+      "source": "secretmanager.secrets",
+      "observedAt": "<discovered-at>"
+     },
+     {
+      "id": "//sqladmin.googleapis.com/projects/sync-fake-project/instances/main-db",
+      "kind": "cloud-sql",
+      "name": "main-db",
+      "region": "us-central1",
+      "source": "sql.instances",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "state": "RUNNABLE",
+       "databaseVersion": "POSTGRES_16",
+       "activationPolicy": "ALWAYS",
+       "ipv4Enabled": true,
+       "sslMode": "ENCRYPTED_ONLY"
+      }
+     },
+     {
+      "id": "//storage.googleapis.com/projects/_/buckets/sync-fake-project-assets",
+      "kind": "bucket",
+      "name": "sync-fake-project-assets",
+      "region": "US-CENTRAL1",
+      "source": "storage.buckets",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "locationType": "region",
+       "storageClass": "STANDARD"
+      }
+     },
+     {
+      "id": "//storage.googleapis.com/projects/_/buckets/sync-fake-project-backups",
+      "kind": "bucket",
+      "name": "sync-fake-project-backups",
+      "region": "US-CENTRAL1",
+      "source": "storage.buckets",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "locationType": "region",
+       "storageClass": "STANDARD"
+      }
+     },
+     {
+      "id": "//vpcaccess.googleapis.com/projects/sync-fake-project/locations/us-central1/connectors/egress",
+      "kind": "vpc-connector",
+      "name": "egress",
+      "region": "us-central1",
+      "source": "vpcaccess.connectors",
+      "observedAt": "<discovered-at>",
+      "networkId": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "details": {
+       "state": "READY",
+       "ipCidrRange": "10.8.0.0/28"
+      }
+     }
+    ],
+    "edges": [
+     {
+      "from": "//compute.googleapis.com/projects/sync-fake-project/regions/us-central1/subnetworks/default",
+      "to": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "label": "Network attachment",
+      "evidence": "network"
+     },
+     {
+      "from": "//vpcaccess.googleapis.com/projects/sync-fake-project/locations/us-central1/connectors/egress",
+      "to": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "label": "Network attachment",
+      "evidence": "network"
+     }
+    ],
+    "coverage": [
+     {
+      "source": "compute.networks",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "compute.subnetworks",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "compute.routes",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.firewalls",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.routers",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.vpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetVpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.externalVpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.vpnTunnels",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.addresses",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.forwardingRules",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetHttpProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetHttpsProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetTcpProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetSslProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetGrpcProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetPools",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetInstances",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.urlMaps",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.backendServices",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.backendBuckets",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.networkEndpointGroups",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instanceGroups",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instanceGroupManagers",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instances",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.serviceAttachments",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "container.clusters",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "run.services",
+      "status": "partial",
+      "count": 0,
+      "message": "Some discovery requests failed. Successful results are shown; the unread scopes are listed below.",
+      "remedy": "Your Google account needs run.services.list in this project. Also check regional access and organization policies.",
+      "issues": [
+       {
+        "status": "denied",
+        "reason": "access_denied",
+        "message": "Google Cloud denied the listing request.",
+        "remedy": "Your Google account needs run.services.list in this project. Also check regional access and organization policies."
+       },
+       {
+        "status": "failed",
+        "reason": "request_failed",
+        "message": "Soldeck could not read which regions Cloud Run names as unreachable, so resources there may be missing.",
+        "remedy": "Retry discovery to read this scope."
+       },
+       {
+        "status": "failed",
+        "reason": "request_failed",
+        "message": "Soldeck could not read which regions Cloud Run names as unreachable, so resources there may be missing.",
+        "remedy": "Retry discovery to read this scope."
+       }
+      ]
+     },
+     {
+      "source": "run.jobs",
+      "status": "partial",
+      "count": 0,
+      "message": "Some discovery requests failed. Successful results are shown; the unread scopes are listed below.",
+      "remedy": "Your Google account needs run.services.list in this project. Also check regional access and organization policies.",
+      "issues": [
+       {
+        "status": "denied",
+        "reason": "access_denied",
+        "message": "Google Cloud denied the listing request.",
+        "remedy": "Your Google account needs run.services.list in this project. Also check regional access and organization policies."
+       },
+       {
+        "status": "failed",
+        "reason": "request_failed",
+        "message": "Soldeck could not read which regions Cloud Run names as unreachable, so resources there may be missing.",
+        "remedy": "Retry discovery to read this scope."
+       },
+       {
+        "status": "failed",
+        "reason": "request_failed",
+        "message": "Soldeck could not read which regions Cloud Run names as unreachable, so resources there may be missing.",
+        "remedy": "Retry discovery to read this scope."
+       }
+      ]
+     },
+     {
+      "source": "vpcaccess.connectors",
+      "status": "complete",
+      "count": 1,
+      "issues": [
+       {
+        "scope": "me-central2",
+        "status": "policy_restricted",
+        "reason": "region_not_opened",
+        "message": "Google has not opened this region to this project."
+       }
+      ]
+     },
+     {
+      "source": "sql.instances",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "storage.buckets",
+      "status": "complete",
+      "count": 2
+     },
+     {
+      "source": "dns.managedZones",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "dns.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "dns.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "dns.resourceRecordSets",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "dns.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "dns.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "secretmanager.secrets",
+      "status": "complete",
+      "count": 1
+     }
+    ]
+   }
+  }
+ },
+ "service usage unreadable": {
+  "requests": 71,
+  "seen": {
+   "inventory": {
+    "coverage": [
+     {
+      "resourceType": "service",
+      "scope": "*",
+      "status": "complete",
+      "count": 2,
+      "message": null
+     },
+     {
+      "resourceType": "database",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "secret",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "bucket",
+      "scope": "*",
+      "status": "complete",
+      "count": 2,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "*",
+      "status": "complete",
+      "count": 7,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "asia-east1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "europe-west1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "me-central2",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-central1",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-east1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-east7",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-west1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "schedule",
+      "scope": "*",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     }
+    ],
+    "resources": [
+     {
+      "resourceType": "service",
+      "nativeName": "shop",
+      "region": "europe-west1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [
+        "db-password"
+       ],
+       "cloudSqlConnections": [
+        "sync-fake-project:us-central1:main-db"
+       ],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/shop:v3"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "concurrency": 80,
+       "timeout": "300s",
+       "maxInstances": 20,
+       "uri": "https://shop-204918273645.europe-west1.run.app",
+       "latestReadyRevision": "shop-00003-abc",
+       "updateTime": "2026-11-20T09:30:00.000000Z",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "service",
+      "nativeName": "api",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [
+        "db-password"
+       ],
+       "cloudSqlConnections": [
+        "sync-fake-project:us-central1:main-db"
+       ],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/api:v3"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "concurrency": 80,
+       "timeout": "300s",
+       "maxInstances": 20,
+       "uri": "https://api-204918273645.us-central1.run.app",
+       "latestReadyRevision": "api-00003-abc",
+       "updateTime": "2026-11-20T09:30:00.000000Z",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "job",
+      "nativeName": "nightly",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [],
+       "cloudSqlConnections": [],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/nightly:v2"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "timeout": "600s",
+       "maxRetries": 3,
+       "taskCount": 1,
+       "executionCount": 4,
+       "latestExecution": "nightly-x7k2p",
+       "updateTime": "2026-11-21T09:30:00.000000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "database",
+      "nativeName": "main-db",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "databaseVersion": "POSTGRES_16",
+       "tier": "db-f1-micro",
+       "availabilityType": "ZONAL",
+       "diskSizeGb": "10",
+       "diskAutoresize": true,
+       "backupEnabled": true,
+       "pointInTimeRecovery": true,
+       "deletionProtection": true,
+       "connectionName": "sync-fake-project:us-central1:main-db",
+       "masterInstanceName": null,
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "secret",
+      "nativeName": "db-password",
+      "region": "global",
+      "status": "active",
+      "metadata": {
+       "createTime": "2026-10-01T09:00:00.000000Z",
+       "replicaLocations": [],
+       "replication": "automatic",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-assets",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": false,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-backups",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": true,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {},
+       "holdsSoldeckState": true
+      }
+     }
+    ],
+    "snapshotResources": [
+     {
+      "resourceType": "service",
+      "nativeName": "shop",
+      "region": "europe-west1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [
+        "db-password"
+       ],
+       "cloudSqlConnections": [
+        "sync-fake-project:us-central1:main-db"
+       ],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/shop:v3"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "concurrency": 80,
+       "timeout": "300s",
+       "maxInstances": 20,
+       "uri": "https://shop-204918273645.europe-west1.run.app",
+       "latestReadyRevision": "shop-00003-abc",
+       "updateTime": "2026-11-20T09:30:00.000000Z",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "service",
+      "nativeName": "api",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [
+        "db-password"
+       ],
+       "cloudSqlConnections": [
+        "sync-fake-project:us-central1:main-db"
+       ],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/api:v3"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "concurrency": 80,
+       "timeout": "300s",
+       "maxInstances": 20,
+       "uri": "https://api-204918273645.us-central1.run.app",
+       "latestReadyRevision": "api-00003-abc",
+       "updateTime": "2026-11-20T09:30:00.000000Z",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "job",
+      "nativeName": "nightly",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [],
+       "cloudSqlConnections": [],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/nightly:v2"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "timeout": "600s",
+       "maxRetries": 3,
+       "taskCount": 1,
+       "executionCount": 4,
+       "latestExecution": "nightly-x7k2p",
+       "updateTime": "2026-11-21T09:30:00.000000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "database",
+      "nativeName": "main-db",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "databaseVersion": "POSTGRES_16",
+       "tier": "db-f1-micro",
+       "availabilityType": "ZONAL",
+       "diskSizeGb": "10",
+       "diskAutoresize": true,
+       "backupEnabled": true,
+       "pointInTimeRecovery": true,
+       "deletionProtection": true,
+       "connectionName": "sync-fake-project:us-central1:main-db",
+       "masterInstanceName": null,
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "secret",
+      "nativeName": "db-password",
+      "region": "global",
+      "status": "active",
+      "metadata": {
+       "createTime": "2026-10-01T09:00:00.000000Z",
+       "replicaLocations": [],
+       "replication": "automatic",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-assets",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": false,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-backups",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": true,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {},
+       "holdsSoldeckState": true
+      }
+     }
+    ]
+   },
+   "map": {
+    "projectId": "sync-fake-project",
+    "discoveredAt": "<discovered-at>",
+    "nodes": [
+     {
+      "id": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "kind": "network",
+      "name": "default",
+      "source": "compute.networks",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "autoCreateSubnetworks": true
+      }
+     },
+     {
+      "id": "//compute.googleapis.com/projects/sync-fake-project/regions/us-central1/subnetworks/default",
+      "kind": "subnet",
+      "name": "default",
+      "region": "us-central1",
+      "source": "compute.subnetworks",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "ipCidrRange": "10.128.0.0/20"
+      },
+      "networkId": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default"
+     },
+     {
+      "id": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "kind": "cloud-run",
+      "name": "shop",
+      "region": "europe-west1",
+      "source": "run.services",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "endpoint": "https://shop-204918273645.europe-west1.run.app",
+       "endpointAccess": "Ingress permits internet traffic. Effective IAM access was not evaluated."
+      }
+     },
+     {
+      "id": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/jobs/nightly",
+      "kind": "cloud-run-job",
+      "name": "nightly",
+      "region": "us-central1",
+      "source": "run.jobs",
+      "observedAt": "<discovered-at>",
+      "details": {}
+     },
+     {
+      "id": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "kind": "cloud-run",
+      "name": "api",
+      "region": "us-central1",
+      "source": "run.services",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "endpoint": "https://api-204918273645.us-central1.run.app",
+       "endpointAccess": "Ingress permits internet traffic. Effective IAM access was not evaluated."
+      }
+     },
+     {
+      "id": "//secretmanager.googleapis.com/projects/sync-fake-project/secrets/db-password",
+      "kind": "secret",
+      "name": "db-password",
+      "source": "secretmanager.secrets",
+      "observedAt": "<discovered-at>"
+     },
+     {
+      "id": "//sqladmin.googleapis.com/projects/sync-fake-project/instances/main-db",
+      "kind": "cloud-sql",
+      "name": "main-db",
+      "region": "us-central1",
+      "source": "sql.instances",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "state": "RUNNABLE",
+       "databaseVersion": "POSTGRES_16",
+       "activationPolicy": "ALWAYS",
+       "ipv4Enabled": true,
+       "sslMode": "ENCRYPTED_ONLY"
+      }
+     },
+     {
+      "id": "//storage.googleapis.com/projects/_/buckets/sync-fake-project-assets",
+      "kind": "bucket",
+      "name": "sync-fake-project-assets",
+      "region": "US-CENTRAL1",
+      "source": "storage.buckets",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "locationType": "region",
+       "storageClass": "STANDARD"
+      }
+     },
+     {
+      "id": "//storage.googleapis.com/projects/_/buckets/sync-fake-project-backups",
+      "kind": "bucket",
+      "name": "sync-fake-project-backups",
+      "region": "US-CENTRAL1",
+      "source": "storage.buckets",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "locationType": "region",
+       "storageClass": "STANDARD"
+      }
+     },
+     {
+      "id": "//vpcaccess.googleapis.com/projects/sync-fake-project/locations/us-central1/connectors/egress",
+      "kind": "vpc-connector",
+      "name": "egress",
+      "region": "us-central1",
+      "source": "vpcaccess.connectors",
+      "observedAt": "<discovered-at>",
+      "networkId": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "details": {
+       "state": "READY",
+       "ipCidrRange": "10.8.0.0/28"
+      }
+     },
+     {
+      "id": "gcp-architecture://sync-fake-project/internet",
+      "kind": "internet",
+      "name": "Internet"
+     }
+    ],
+    "edges": [
+     {
+      "from": "//compute.googleapis.com/projects/sync-fake-project/regions/us-central1/subnetworks/default",
+      "to": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "label": "Network attachment",
+      "evidence": "network"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "to": "//secretmanager.googleapis.com/projects/sync-fake-project/secrets/db-password",
+      "label": "Secret reference",
+      "evidence": "containers[].env[].valueSource.secretKeyRef"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "to": "//sqladmin.googleapis.com/projects/sync-fake-project/instances/main-db",
+      "label": "Cloud SQL volume",
+      "evidence": "volumes[].cloudSqlInstance.instances"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "to": "//secretmanager.googleapis.com/projects/sync-fake-project/secrets/db-password",
+      "label": "Secret reference",
+      "evidence": "containers[].env[].valueSource.secretKeyRef"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "to": "//sqladmin.googleapis.com/projects/sync-fake-project/instances/main-db",
+      "label": "Cloud SQL volume",
+      "evidence": "volumes[].cloudSqlInstance.instances"
+     },
+     {
+      "from": "//vpcaccess.googleapis.com/projects/sync-fake-project/locations/us-central1/connectors/egress",
+      "to": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "label": "Network attachment",
+      "evidence": "network"
+     },
+     {
+      "from": "gcp-architecture://sync-fake-project/internet",
+      "to": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "label": "Configured Cloud Run endpoint",
+      "evidence": "cloudRun.ingress + uri"
+     },
+     {
+      "from": "gcp-architecture://sync-fake-project/internet",
+      "to": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "label": "Configured Cloud Run endpoint",
+      "evidence": "cloudRun.ingress + uri"
+     }
+    ],
+    "coverage": [
+     {
+      "source": "compute.networks",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "compute.subnetworks",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "compute.routes",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.firewalls",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.routers",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.vpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetVpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.externalVpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.vpnTunnels",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.addresses",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.forwardingRules",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetHttpProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetHttpsProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetTcpProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetSslProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetGrpcProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetPools",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetInstances",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.urlMaps",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.backendServices",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.backendBuckets",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.networkEndpointGroups",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instanceGroups",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instanceGroupManagers",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instances",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.serviceAttachments",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "container.clusters",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "container.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "container.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "run.services",
+      "status": "complete",
+      "count": 2,
+      "issues": [
+       {
+        "scope": "me-central2",
+        "status": "policy_restricted",
+        "reason": "region_not_opened",
+        "message": "Google has not opened this region to this project."
+       },
+       {
+        "scope": "us-east7",
+        "status": "policy_restricted",
+        "reason": "region_not_opened",
+        "message": "Google has not opened this region to this project."
+       }
+      ]
+     },
+     {
+      "source": "run.jobs",
+      "status": "complete",
+      "count": 1,
+      "issues": [
+       {
+        "scope": "me-central2",
+        "status": "policy_restricted",
+        "reason": "region_not_opened",
+        "message": "Google has not opened this region to this project."
+       },
+       {
+        "scope": "us-east7",
+        "status": "policy_restricted",
+        "reason": "region_not_opened",
+        "message": "Google has not opened this region to this project."
+       }
+      ]
+     },
+     {
+      "source": "vpcaccess.connectors",
+      "status": "complete",
+      "count": 1,
+      "issues": [
+       {
+        "scope": "me-central2",
+        "status": "policy_restricted",
+        "reason": "region_not_opened",
+        "message": "Google has not opened this region to this project."
+       }
+      ]
+     },
+     {
+      "source": "sql.instances",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "storage.buckets",
+      "status": "complete",
+      "count": 2
+     },
+     {
+      "source": "dns.managedZones",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "dns.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "dns.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "dns.resourceRecordSets",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "dns.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "dns.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "secretmanager.secrets",
+      "status": "complete",
+      "count": 1
+     }
+    ]
+   }
+  }
+ },
+ "cloud run all-regions list down": {
+  "requests": 73,
+  "seen": {
+   "inventory": {
+    "coverage": [
+     {
+      "resourceType": "service",
+      "scope": "*",
+      "status": "failed",
+      "count": 0,
+      "message": "The inventory listing could not be completed."
+     },
+     {
+      "resourceType": "database",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "secret",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "bucket",
+      "scope": "*",
+      "status": "complete",
+      "count": 2,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "*",
+      "status": "partial",
+      "count": 6,
+      "message": "Soldeck could not read which regions Cloud Run names as unreachable, so jobs there may be missing."
+     },
+     {
+      "resourceType": "job",
+      "scope": "asia-east1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "europe-west1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "me-central2",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-central1",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-east1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "job",
+      "scope": "us-west1",
+      "status": "complete",
+      "count": 0,
+      "message": null
+     },
+     {
+      "resourceType": "schedule",
+      "scope": "*",
+      "status": "complete",
+      "count": 1,
+      "message": null
+     }
+    ],
+    "resources": [
+     {
+      "resourceType": "job",
+      "nativeName": "nightly",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [],
+       "cloudSqlConnections": [],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/nightly:v2"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "timeout": "600s",
+       "maxRetries": 3,
+       "taskCount": 1,
+       "executionCount": 4,
+       "latestExecution": "nightly-x7k2p",
+       "updateTime": "2026-11-21T09:30:00.000000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "database",
+      "nativeName": "main-db",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "databaseVersion": "POSTGRES_16",
+       "tier": "db-f1-micro",
+       "availabilityType": "ZONAL",
+       "diskSizeGb": "10",
+       "diskAutoresize": true,
+       "backupEnabled": true,
+       "pointInTimeRecovery": true,
+       "deletionProtection": true,
+       "connectionName": "sync-fake-project:us-central1:main-db",
+       "masterInstanceName": null,
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "secret",
+      "nativeName": "db-password",
+      "region": "global",
+      "status": "active",
+      "metadata": {
+       "createTime": "2026-10-01T09:00:00.000000Z",
+       "replicaLocations": [],
+       "replication": "automatic",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-assets",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": false,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-backups",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": true,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {},
+       "holdsSoldeckState": true
+      }
+     },
+     {
+      "resourceType": "schedule",
+      "nativeName": "nightly-trigger",
+      "region": "us-central1",
+      "status": "enabled",
+      "metadata": {
+       "schedule": "0 3 * * *",
+       "timeZone": "Etc/UTC",
+       "state": "ENABLED",
+       "description": null,
+       "targetKind": "run_job",
+       "targetUri": "https://run.googleapis.com/v2/projects/sync-fake-project/locations/us-central1/jobs/nightly:run",
+       "httpMethod": "POST",
+       "targetTopic": null,
+       "targetJob": {
+        "projectId": "sync-fake-project",
+        "region": "us-central1",
+        "name": "nightly"
+       },
+       "nextRunTime": "2026-12-12T03:00:00Z",
+       "lastAttemptTime": "2026-12-11T03:00:00Z",
+       "updateTime": "2026-11-21T09:00:00Z"
+      }
+     }
+    ],
+    "snapshotResources": [
+     {
+      "resourceType": "job",
+      "nativeName": "nightly",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "secretReferences": [],
+       "cloudSqlConnections": [],
+       "images": [
+        "us-docker.pkg.dev/sync-fake-project/apps/nightly:v2"
+       ],
+       "cpu": "1000m",
+       "memory": "512Mi",
+       "serviceAccount": "runner@sync-fake-project.iam.gserviceaccount.com",
+       "timeout": "600s",
+       "maxRetries": 3,
+       "taskCount": 1,
+       "executionCount": 4,
+       "latestExecution": "nightly-x7k2p",
+       "updateTime": "2026-11-21T09:30:00.000000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "database",
+      "nativeName": "main-db",
+      "region": "us-central1",
+      "status": "healthy",
+      "metadata": {
+       "databaseVersion": "POSTGRES_16",
+       "tier": "db-f1-micro",
+       "availabilityType": "ZONAL",
+       "diskSizeGb": "10",
+       "diskAutoresize": true,
+       "backupEnabled": true,
+       "pointInTimeRecovery": true,
+       "deletionProtection": true,
+       "connectionName": "sync-fake-project:us-central1:main-db",
+       "masterInstanceName": null,
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "secret",
+      "nativeName": "db-password",
+      "region": "global",
+      "status": "active",
+      "metadata": {
+       "createTime": "2026-10-01T09:00:00.000000Z",
+       "replicaLocations": [],
+       "replication": "automatic",
+       "labels": {
+        "team": "web"
+       }
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-assets",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": false,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {}
+      }
+     },
+     {
+      "resourceType": "bucket",
+      "nativeName": "sync-fake-project-backups",
+      "region": "us-central1",
+      "status": "active",
+      "metadata": {
+       "storageClass": "STANDARD",
+       "versioningEnabled": true,
+       "uniformBucketLevelAccess": true,
+       "publicAccessPrevention": "enforced",
+       "timeCreated": "2026-10-01T09:00:00.000Z",
+       "labels": {},
+       "holdsSoldeckState": true
+      }
+     }
+    ]
+   },
+   "map": {
+    "projectId": "sync-fake-project",
+    "discoveredAt": "<discovered-at>",
+    "nodes": [
+     {
+      "id": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "kind": "network",
+      "name": "default",
+      "source": "compute.networks",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "autoCreateSubnetworks": true
+      }
+     },
+     {
+      "id": "//compute.googleapis.com/projects/sync-fake-project/regions/us-central1/subnetworks/default",
+      "kind": "subnet",
+      "name": "default",
+      "region": "us-central1",
+      "source": "compute.subnetworks",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "ipCidrRange": "10.128.0.0/20"
+      },
+      "networkId": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default"
+     },
+     {
+      "id": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "kind": "cloud-run",
+      "name": "shop",
+      "region": "europe-west1",
+      "source": "run.services",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "endpoint": "https://shop-204918273645.europe-west1.run.app",
+       "endpointAccess": "Ingress permits internet traffic. Effective IAM access was not evaluated."
+      }
+     },
+     {
+      "id": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/jobs/nightly",
+      "kind": "cloud-run-job",
+      "name": "nightly",
+      "region": "us-central1",
+      "source": "run.jobs",
+      "observedAt": "<discovered-at>",
+      "details": {}
+     },
+     {
+      "id": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "kind": "cloud-run",
+      "name": "api",
+      "region": "us-central1",
+      "source": "run.services",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "ingress": "INGRESS_TRAFFIC_ALL",
+       "endpoint": "https://api-204918273645.us-central1.run.app",
+       "endpointAccess": "Ingress permits internet traffic. Effective IAM access was not evaluated."
+      }
+     },
+     {
+      "id": "//secretmanager.googleapis.com/projects/sync-fake-project/secrets/db-password",
+      "kind": "secret",
+      "name": "db-password",
+      "source": "secretmanager.secrets",
+      "observedAt": "<discovered-at>"
+     },
+     {
+      "id": "//sqladmin.googleapis.com/projects/sync-fake-project/instances/main-db",
+      "kind": "cloud-sql",
+      "name": "main-db",
+      "region": "us-central1",
+      "source": "sql.instances",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "state": "RUNNABLE",
+       "databaseVersion": "POSTGRES_16",
+       "activationPolicy": "ALWAYS",
+       "ipv4Enabled": true,
+       "sslMode": "ENCRYPTED_ONLY"
+      }
+     },
+     {
+      "id": "//storage.googleapis.com/projects/_/buckets/sync-fake-project-assets",
+      "kind": "bucket",
+      "name": "sync-fake-project-assets",
+      "region": "US-CENTRAL1",
+      "source": "storage.buckets",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "locationType": "region",
+       "storageClass": "STANDARD"
+      }
+     },
+     {
+      "id": "//storage.googleapis.com/projects/_/buckets/sync-fake-project-backups",
+      "kind": "bucket",
+      "name": "sync-fake-project-backups",
+      "region": "US-CENTRAL1",
+      "source": "storage.buckets",
+      "observedAt": "<discovered-at>",
+      "details": {
+       "locationType": "region",
+       "storageClass": "STANDARD"
+      }
+     },
+     {
+      "id": "//vpcaccess.googleapis.com/projects/sync-fake-project/locations/us-central1/connectors/egress",
+      "kind": "vpc-connector",
+      "name": "egress",
+      "region": "us-central1",
+      "source": "vpcaccess.connectors",
+      "observedAt": "<discovered-at>",
+      "networkId": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "details": {
+       "state": "READY",
+       "ipCidrRange": "10.8.0.0/28"
+      }
+     },
+     {
+      "id": "gcp-architecture://sync-fake-project/internet",
+      "kind": "internet",
+      "name": "Internet"
+     }
+    ],
+    "edges": [
+     {
+      "from": "//compute.googleapis.com/projects/sync-fake-project/regions/us-central1/subnetworks/default",
+      "to": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "label": "Network attachment",
+      "evidence": "network"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "to": "//secretmanager.googleapis.com/projects/sync-fake-project/secrets/db-password",
+      "label": "Secret reference",
+      "evidence": "containers[].env[].valueSource.secretKeyRef"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "to": "//sqladmin.googleapis.com/projects/sync-fake-project/instances/main-db",
+      "label": "Cloud SQL volume",
+      "evidence": "volumes[].cloudSqlInstance.instances"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "to": "//secretmanager.googleapis.com/projects/sync-fake-project/secrets/db-password",
+      "label": "Secret reference",
+      "evidence": "containers[].env[].valueSource.secretKeyRef"
+     },
+     {
+      "from": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "to": "//sqladmin.googleapis.com/projects/sync-fake-project/instances/main-db",
+      "label": "Cloud SQL volume",
+      "evidence": "volumes[].cloudSqlInstance.instances"
+     },
+     {
+      "from": "//vpcaccess.googleapis.com/projects/sync-fake-project/locations/us-central1/connectors/egress",
+      "to": "//compute.googleapis.com/projects/sync-fake-project/global/networks/default",
+      "label": "Network attachment",
+      "evidence": "network"
+     },
+     {
+      "from": "gcp-architecture://sync-fake-project/internet",
+      "to": "//run.googleapis.com/projects/sync-fake-project/locations/europe-west1/services/shop",
+      "label": "Configured Cloud Run endpoint",
+      "evidence": "cloudRun.ingress + uri"
+     },
+     {
+      "from": "gcp-architecture://sync-fake-project/internet",
+      "to": "//run.googleapis.com/projects/sync-fake-project/locations/us-central1/services/api",
+      "label": "Configured Cloud Run endpoint",
+      "evidence": "cloudRun.ingress + uri"
+     }
+    ],
+    "coverage": [
+     {
+      "source": "compute.networks",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "compute.subnetworks",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "compute.routes",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.firewalls",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.routers",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.vpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetVpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.externalVpnGateways",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.vpnTunnels",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.addresses",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.forwardingRules",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetHttpProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetHttpsProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetTcpProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetSslProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetGrpcProxies",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetPools",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.targetInstances",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.urlMaps",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.backendServices",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.backendBuckets",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.networkEndpointGroups",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instanceGroups",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instanceGroupManagers",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.instances",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "compute.serviceAttachments",
+      "status": "complete",
+      "count": 0
+     },
+     {
+      "source": "container.clusters",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "container.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "container.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "run.services",
+      "status": "partial",
+      "count": 2,
+      "message": "Some discovery requests failed. Successful results are shown; the unread scopes are listed below.",
+      "remedy": "Retry discovery to fill missing scopes.",
+      "issues": [
+       {
+        "scope": "me-central2",
+        "status": "policy_restricted",
+        "reason": "region_not_opened",
+        "message": "Google has not opened this region to this project."
+       },
+       {
+        "status": "failed",
+        "reason": "request_failed",
+        "message": "Soldeck could not read which regions Cloud Run names as unreachable, so resources there may be missing.",
+        "remedy": "Retry discovery to read this scope."
+       }
+      ]
+     },
+     {
+      "source": "run.jobs",
+      "status": "partial",
+      "count": 1,
+      "message": "Some discovery requests failed. Successful results are shown; the unread scopes are listed below.",
+      "remedy": "Retry discovery to fill missing scopes.",
+      "issues": [
+       {
+        "scope": "me-central2",
+        "status": "policy_restricted",
+        "reason": "region_not_opened",
+        "message": "Google has not opened this region to this project."
+       },
+       {
+        "status": "failed",
+        "reason": "request_failed",
+        "message": "Soldeck could not read which regions Cloud Run names as unreachable, so resources there may be missing.",
+        "remedy": "Retry discovery to read this scope."
+       }
+      ]
+     },
+     {
+      "source": "vpcaccess.connectors",
+      "status": "complete",
+      "count": 1,
+      "issues": [
+       {
+        "scope": "me-central2",
+        "status": "policy_restricted",
+        "reason": "region_not_opened",
+        "message": "Google has not opened this region to this project."
+       }
+      ]
+     },
+     {
+      "source": "sql.instances",
+      "status": "complete",
+      "count": 1
+     },
+     {
+      "source": "storage.buckets",
+      "status": "complete",
+      "count": 2
+     },
+     {
+      "source": "dns.managedZones",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "dns.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "dns.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "dns.resourceRecordSets",
+      "count": 0,
+      "status": "unavailable",
+      "reason": "api_disabled",
+      "message": "dns.googleapis.com is disabled for this project.",
+      "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it.",
+      "issues": [
+       {
+        "status": "unavailable",
+        "reason": "api_disabled",
+        "message": "dns.googleapis.com is disabled for this project.",
+        "remedy": "Enable this API only if you need to discover or use this service, then sync again. Soldeck has not enabled it."
+       }
+      ]
+     },
+     {
+      "source": "secretmanager.secrets",
+      "status": "complete",
+      "count": 1
+     }
+    ]
+   }
+  }
+ }
+}

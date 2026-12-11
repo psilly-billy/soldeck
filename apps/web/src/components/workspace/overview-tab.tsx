@@ -51,7 +51,7 @@ export function useOpenAttentionTarget(): (target: AttentionTarget) => void {
 
 function NeedsAttention({ disconnected }: { disconnected: boolean }) {
   const {
-    target, environment, deployments, liveItems, operations, liveDatabaseStates, resources, resourceName, architecture, ready, inventoryReady,
+    target, environment, deployments, liveItems, operations, liveDatabaseStates, resources, resourceName, architectureSummary, ready, inventoryReady,
   } = useWorkspace();
   const { access, loading: accessLoading } = useProjectAccess();
   const drift = useOpenDrift();
@@ -71,11 +71,11 @@ function NeedsAttention({ disconnected }: { disconnected: boolean }) {
     resourceName,
     openDriftCount: openDriftCount(drift),
     openDriftPartial: drift?.status === 'partial',
-    architecture,
+    coverageGaps: architectureSummary?.coverageGaps,
     disconnected,
     accountAccess: access,
     billingIssue,
-  }), [access, architecture, billingIssue, deployments, disconnected, drift, environment.id, liveDatabaseStates, liveItems, now, operations, resourceName, resources, target.id]);
+  }), [access, architectureSummary, billingIssue, deployments, disconnected, drift, environment.id, liveDatabaseStates, liveItems, now, operations, resourceName, resources, target.id]);
 
   // Every source the list is built from must have answered once, or rows would pop in one by one
   // after "Nothing needs attention" was already shown.

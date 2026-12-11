@@ -4,6 +4,7 @@ import { FakeBucketsAdapter, GcpBucketsAdapter } from './gcp-buckets';
 import { GcpResourceDeletionAdapter } from './gcp-resource-deletion';
 import { FakeGoogleResourceDeletionAdapter } from '../../../packages/core/src/external-resources';
 import { discoverGcpProjectArchitecture } from './gcp-project-architecture';
+import { SyncReads } from './gcp-sync-reads';
 import { repeatedFailureLog, startHeartbeat } from './heartbeat';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -77,9 +78,11 @@ const projectLifecycle = new GcpProjectLifecycleAdapter({ tokens: tokenProvider 
 /** SOLDECK_USE_FAKE_CLOUD: every stored project counts as reachable. */
 const fakeProjectLifecycle = new FakeProjectLifecycleAdapter();
 
+// A sync's inventory scan and project map read the listings they share from Google Cloud once.
+const syncReads = new SyncReads(tokenProvider);
 const discoveryAdapter = useFake
   ? new FakeExternalResourceDiscoveryAdapter()
-  : new GcpExternalResourceDiscoveryAdapter({}, tokenProvider);
+  : new GcpExternalResourceDiscoveryAdapter({}, tokenProvider, syncReads);
 // Legacy shared location. Only targets connected before per-project buckets keep using it (recorded once at startup).
 const legacyStateBucket = legacyStateBucketFromEnv();
 const stateStorage = new GcpStateStorage(tokenProvider);
@@ -166,7 +169,7 @@ try {
     const mayPull = () => backgroundWorkAllowed(boss);
     await runVerificationWorker(pool, boss, verificationAdapter);
     await runDiscoveryWorker(pool, boss, discoveryAdapter, useFake ? undefined
-      : target => discoverGcpProjectArchitecture(tokenProvider, target.projectId),
+      : (target, context) => discoverGcpProjectArchitecture(tokenProvider, target.projectId, syncReads, context?.syncId),
     // A project deleted in Google Cloud outside Soldeck joins the deleted projects (round 21).
     useFake ? undefined : target => projectLifecycle.readProject(target.projectId));
     await runStructuralWorker(pool, boss, tofuAdapter, deployAdapter instanceof GcpDeploymentExecutionAdapter

@@ -1578,7 +1578,7 @@ run "service_invoker_grants_and_address" {
         name = "shop-api", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public"
       }
       worker = {
-        name = "shop-worker", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public"
+        name     = "shop-worker", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public"
         invokers = ["shop-api", "deleted-service"]
       }
       other = {
@@ -1684,7 +1684,7 @@ run "reject_kept_variable_named_like_service_address" {
   variables {
     services = {
       api = {
-        name = "api", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public"
+        name     = "api", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public"
         kept_env = [{ name = "SOLDECK_SERVICE_URL_WORKER", value = "https://elsewhere.example" }]
       }
       worker = {

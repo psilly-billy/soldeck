@@ -47,7 +47,39 @@ pnpm build                              # typecheck, then the production web bui
 
 ### Continuous integration
 
-Every pull request and every push to `main` runs `.github/workflows/ci.yml` on GitHub Actions: `pnpm install --frozen-lockfile`, `pnpm typecheck`, the production web build, which it then starts once and checks that it answers, and `pnpm test`, on Linux with Node 22 and Node 24 and a PostgreSQL 16 service container that matches `docker-compose.yml`. It uses no Google credentials and no secrets, so it also runs for pull requests from forks. The repository has no lint step. A pull request needs a green run; run the same commands locally first (see above).
+Every pull request and every push to `main` runs `.github/workflows/ci.yml` on GitHub Actions, in three jobs:
+
+- **Typecheck, build and test:** `pnpm install --frozen-lockfile`, `pnpm typecheck`, the production web build, which it then starts once and checks that it answers, and `pnpm test`, on Linux with Node 22 and Node 24 and a PostgreSQL service container with the same image as `docker-compose.yml`.
+- **Dependency audit:** `pnpm audit --prod --audit-level high`. It fails on a known high or critical advisory in a package Soldeck runs with; moderate and low ones are listed without failing.
+- **OpenTofu modules:** `tofu fmt -check -recursive infra/opentofu`, then for `serverless-core` and `adopted-service` `tofu init -backend=false -lockfile=readonly`, `tofu validate` and `tofu test`, with OpenTofu 1.13.9.
+
+It uses no Google credentials and no secrets, so it also runs for pull requests from forks. The repository has no lint step. A pull request needs a green run; run the same commands locally first (see above and below).
+
+Every action in the workflow is pinned to a full commit, with its release in a comment, and the PostgreSQL image is pinned to a digest, with its version in the tag. A tag can be moved to other contents; a commit or digest cannot. To update an action, find the commit of the new release (`git ls-remote --tags https://github.com/<owner>/<action>`) and change the commit and the comment. To update PostgreSQL, read the digest with `docker buildx imagetools inspect postgres:16` and change it in `docker-compose.yml` and the workflow together (a test checks that they match).
+
+### OpenTofu modules
+
+The modules Soldeck applies are in `infra/opentofu` (`serverless-core`, and `adopted-service` for **This is mine**). `serverless-core` has its own tests in `tests/*.tftest.hcl`. They use mock providers, so they need no Google sign-in, no records bucket and no network apart from the provider download:
+
+```sh
+cd infra/opentofu/serverless-core
+tofu init -backend=false -lockfile=readonly
+tofu validate
+tofu test
+tofu fmt -check -recursive ..
+```
+
+`tofu init` here creates `.terraform/` in the module folder; git ignores it. Do not run `tofu init` without `-lockfile=readonly`: it may rewrite the committed lock file.
+
+#### Changing the OpenTofu provider version
+
+The provider version is set in `serverless-core/versions.tf` and `adopted-service/main.tf`, and each module's `.terraform.lock.hcl` holds its checksums. Soldeck runs every `init` with `-lockfile=readonly`, so a version without a matching lock file is refused. Change both modules together, then in each module folder run:
+
+```sh
+tofu providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_amd64 -platform=darwin_arm64 -platform=windows_amd64
+```
+
+Commit the changed lock files with the version change. Saved previews keep the lock file they were made with, so a preview made before the change still applies with the old version.
 
 ### Live tests against real GCP
 

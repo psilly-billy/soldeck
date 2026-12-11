@@ -11,7 +11,7 @@ When you connect and sync a Google Cloud project, Soldeck discovers resources al
 
 ## What a sync finds and where it appears
 
-A sync scans the connected project for six resource kinds created outside Soldeck: Cloud Run **Services**, Cloud Run **Jobs**, Cloud SQL **Databases**, Cloud Storage **Buckets**, Secret Manager **Secrets** and Cloud Scheduler **Schedules**.
+A sync scans the connected project for six resource kinds created outside Soldeck: Cloud Run **Services**, Cloud Run **Jobs**, Cloud SQL **Databases**, Cloud Storage **Buckets**, Secret Manager **Secrets** and Cloud Scheduler **Schedules**. The same sync also refreshes the [project map](project-map.md). The two share their reads: each listing is asked of Google Cloud once, and an API that is off in the project is not asked at all (see [How a sync reads the project](gcp-project-architecture.md#how-a-sync-reads-the-project)). A kind whose API is off is shown as not read because the API is turned off, with how to turn it on (`gcloud services enable …`); it is not reported as a permission problem. Cloud Scheduler is the exception: with its API off a project has no schedules, so the list is complete and empty. Above the list, a box names each kind the last sync could not read in full and why: the API is turned off (with the command that turns it on), permission denied, closed by a location policy, or a failed read. What an earlier sync found of that kind is kept.
 
 External resources (found in the project and not created by Soldeck) are labelled **Existing in GCP** (or **GCP** in compact badges). Where they appear depends on whether they are linked to an environment:
 

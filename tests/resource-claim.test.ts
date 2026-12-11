@@ -5,11 +5,11 @@ import { FakeResourceAdoptionAdapter } from '../apps/worker/src/resource-adoptio
 import { runResourceAdoptionWorker } from '../apps/worker/src/resource-adoption-worker';
 import { StateBucketClaimCheck } from '../apps/worker/src/resource-claim-check';
 import { fixedStateLocation } from '../apps/worker/src/state-location';
-import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { GcsStructuralArtifactStore, InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
 import {
   CLAIM_CHECK_FAILED_REFUSAL, CLAIM_LABELS_CHANGED_REFUSAL, CLAIM_NAME_MISMATCH_REFUSAL, CLAIM_NOT_ORPHAN_REFUSAL,
   CLAIM_UNSUPPORTED_TYPE_REFUSAL, FOREIGN_INSTALL_CODE, FOREIGN_INSTALL_REFUSAL, claimLiveInstallRefusal,
-  decideClaimLiveCheck, type OwnershipChangeStatus,
+  decideClaimLiveCheck, type OwnershipChange, type OwnershipChangeStatus, type ResourceClaimRecord,
 } from '../packages/core/src';
 import { applications, DEFAULT_ORGANIZATION_ID, managedResources, resourceAdoption } from '../packages/db/src';
 import { projectApiUsage } from '../packages/db/src/apis';
@@ -250,4 +250,51 @@ describe('This is mine (claim an orphaned resource)', () => {
     const planned = await subject.wait(change.id, 'awaiting_confirmation');
     expect(planned.errorMessage).toBeNull();
   }, 20_000);
+});
+
+describe('the conventional records bucket (<project>-soldeck-state) in the claim check', () => {
+  // Cloud Storage's JSON API answers for objects.list (modelled on the documented error format and
+  // on the answers seen live): a bucket that does not exist is 404 notFound; a bucket the account
+  // may not read is 403 forbidden. Both arrive here through the real GcsStructuralArtifactStore.
+  const missingBucket = { error: { code: 404, message: 'The specified bucket does not exist.',
+    errors: [{ message: 'The specified bucket does not exist.', domain: 'global', reason: 'notFound' }] } };
+  const forbiddenBucket = { error: { code: 403,
+    message: 'someone@example.com does not have storage.objects.list access to the Google Cloud Storage bucket. ' +
+      "Permission 'storage.objects.list' denied on resource (or it may not exist).",
+    errors: [{ message: 'someone@example.com does not have storage.objects.list access to the Google Cloud Storage bucket.',
+      domain: 'global', reason: 'forbidden' }] } };
+  const conventionalAnswering = (status: number, body: unknown) => {
+    const urls: string[] = [];
+    const fetchImpl = (async (input: string | URL | Request) => {
+      urls.push(String(input instanceof Request ? input.url : input));
+      return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=UTF-8' } });
+    }) as typeof fetch;
+    const bucket = `${projectId}-soldeck-state`;
+    return { urls, projectBucket: () => ({ bucket, store: new GcsStructuralArtifactStore(bucket, async () => 'test-token', fetchImpl) }) };
+  };
+  const recordsStore = new InMemoryStructuralArtifactStore();
+  const change = { organizationId: org, cloudTargetId: 'target-1', identity: { projectId } } as unknown as OwnershipChange;
+  const claim = (labelEnvironmentId: string) =>
+    ({ labelEnvironmentId, labelInstallId: otherInstall, owner: 'other_install' }) as unknown as ResourceClaimRecord;
+
+  it('skips a conventional bucket that does not exist (HTTP 404) and still decides on the buckets that do', async () => {
+    const google = conventionalAnswering(404, missingBucket);
+    const check = new StateBucketClaimCheck(harness.pool, fixedStateLocation('claim-records', recordsStore), null, google.projectBucket);
+    const free = await check.check(change, claim('env-free'));
+    expect(free).toMatchObject({ outcome: 'no_live_install', allowed: true });
+    expect(google.urls).toHaveLength(1);
+    expect(google.urls[0]).toContain(`/storage/v1/b/${projectId}-soldeck-state/o?`);
+
+    // A live marker of another install in the bucket that exists still refuses the claim.
+    await recordsStore.putImmutable(`soldeck/${org}/env-live/install.json`, Buffer.from(JSON.stringify({
+      installId: otherInstall, environmentId: 'env-live', writtenAt: '2026-11-30T09:00:00.000Z', lastAppliedAt: '2026-11-30T09:00:00.000Z',
+    })));
+    expect(await check.check(change, claim('env-live'))).toMatchObject({ outcome: 'live_install', allowed: false, markerInstallId: otherInstall });
+  });
+
+  it('does not skip a conventional bucket it may not read (HTTP 403): the claim is refused, never decided blind', async () => {
+    const google = conventionalAnswering(403, forbiddenBucket);
+    const check = new StateBucketClaimCheck(harness.pool, fixedStateLocation('claim-records', recordsStore), null, google.projectBucket);
+    expect(await check.check(change, claim('env-free'))).toMatchObject({ outcome: 'check_failed', allowed: false, message: CLAIM_CHECK_FAILED_REFUSAL });
+  });
 });

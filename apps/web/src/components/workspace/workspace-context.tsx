@@ -6,7 +6,12 @@
  * One poll loop feeds every tab, sheet, and the live activity bar, so a change
  * queued from any tab shows up everywhere at once and resource lists refresh the
  * moment that work settles. It polls every ~2s while anything is in flight and
- * backs off when the workspace is idle or the browser tab is hidden.
+ * backs off when the workspace is idle (12s) or the browser tab is hidden (30s).
+ *
+ * Each poll is ONE request, `GET /api/environments/{id}/workspace` (workspace-snapshot.ts): an
+ * idle poll is answered `304` with no body, and a poll while work runs carries only the sections
+ * that changed. The found resources are refreshed every minute with `If-None-Match` too, without
+ * the architecture map, which is loaded only while the map diagram is open.
  */
 import {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
@@ -24,6 +29,9 @@ import type { ActivityCategory } from '@/lib/audit-labels';
 import type { DatabaseDeletionBackup } from '../../../../../packages/core/src/database-deletion';
 import { formatDocumentTitle, formatProjectTitle, formatWorkspaceTitle } from '@/lib/page-titles';
 import { parseTimestamp } from '@/lib/time';
+import type { ArchitectureSummary } from '@/lib/architecture-summary';
+import type { InventoryCoverageSummary } from '../../../../../packages/db/src/external-resources';
+import { ConditionalJson, WorkspaceSnapshotPoller } from './workspace-snapshot';
 import {
   DEFAULT_ENVIRONMENT_TAB, DEFAULT_PROJECT_TAB, applyProjectLocation, applyWorkspaceLocation,
   isLegacySettingsHash, isProjectOnlyTab, isProjectTab, projectHref, projectTabForSettingsSection, resolveProjectLocation,
@@ -50,6 +58,8 @@ const WAIT_ATTEMPTS = 90;
 const ACTIVE_TEARDOWN = new Set<string>(['planning', 'awaiting_confirmation', 'destroying', 'auditing', 'recovery_required']);
 const ACTIVE_DEPLOYMENT = new Set<string>(['queued', 'building', 'migrating', 'rolling_out']);
 const ACTIVE_OPERATION = new Set<string>(['awaiting_confirmation', 'queued', 'running']);
+/** Managed Resources in the order the workspace lists them. */
+const MANAGED_ORDER = ['service', 'job', 'database', 'secret', 'bucket'] as const;
 const TERMINAL_DISCOVERY_STATUS = new Set<DiscoveryPhaseStatus>(['succeeded', 'partial', 'failed', 'skipped']);
 
 function isTerminalDiscoveryStatus(status: DiscoveryPhaseStatus): boolean {
@@ -220,7 +230,22 @@ export interface WorkspaceValue {
   allResources?: WorkspaceResource[];
   managed: ManagedResource[];
   external: ExternalResource[];
+  /**
+   * The architecture map. Loaded only while the map diagram is open (it is most of the bytes of a
+   * project's inventory); null before that, and before the first sync.
+   */
   architecture: ProjectArchitecture | null;
+  /** False while the map is being loaded for the diagram. Optional only so hand-built test values compile. */
+  architectureReady?: boolean;
+  /** Non-empty when the map could not be loaded. */
+  architectureError?: string;
+  /** When the map was read and which resource types the last sync could not fully read. Loaded with the inventory. */
+  architectureSummary?: ArchitectureSummary | null;
+  /**
+   * What the last finished sync could not read in the project's inventory, and why (an API that is
+   * off, a refusal, a region closed by a location policy). Loaded with the inventory; null before a sync.
+   */
+  inventoryCoverage?: InventoryCoverageSummary | null;
   inventoryReady: boolean;
   inventoryError: string;
   refreshInventory: () => Promise<void>;
@@ -348,14 +373,8 @@ export function useWorkspace(): WorkspaceValue {
 interface Inventory {
   resources: ExternalResource[];
   cloudTargets: { id: string; lastDiscoveredAt?: string | null }[];
-  architecture?: ProjectArchitecture | null;
-}
-
-interface DeploymentHistory {
-  deployments: Deployment[];
-  nextCursor?: string;
-  protectionNames?: Record<string, string>;
-  sources: DeploymentSource[];
+  architectureSummary?: ArchitectureSummary | null;
+  inventoryCoverage?: InventoryCoverageSummary | null;
 }
 
 /** Keeps the previous reference when polled data is unchanged, so idle polls do not re-render. */
@@ -425,6 +444,10 @@ export function WorkspaceProvider({
   const [managed, setManaged] = useState<ManagedResource[]>([]);
   const [external, setExternal] = useState<ExternalResource[]>(initialExternalResources);
   const [architecture, setArchitecture] = useState<ProjectArchitecture | null>(null);
+  const [architectureSummary, setArchitectureSummary] = useState<ArchitectureSummary | null>(null);
+  const [inventoryCoverage, setInventoryCoverage] = useState<InventoryCoverageSummary | null>(null);
+  const [architectureReady, setArchitectureReady] = useState(false);
+  const [architectureError, setArchitectureError] = useState('');
   const [inventoryReady, setInventoryReady] = useState(false);
   const [inventoryError, setInventoryError] = useState('');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -637,20 +660,27 @@ export function WorkspaceProvider({
   /** Names of every Managed Resource seen this session, so removed ones keep a readable title. */
   const seenResources = useRef(new Map<string, { name: string; kind: ResourceKind }>());
 
+  // One conditional fetcher per address, kept for the page's life: a repeated poll answers 304.
+  const inventorySource = useMemo(
+    () => new ConditionalJson<Inventory>(`/api/external-resources?cloudTargetId=${encodeURIComponent(target.id)}`), [target.id]);
+  const architectureSource = useMemo(
+    () => new ConditionalJson<{ architecture: ProjectArchitecture | null }>(
+      `${targetPath}/architecture`), [targetPath]);
+  const snapshotSource = useMemo(() => new WorkspaceSnapshotPoller(`${base}/workspace`), [base]);
+
   const loadInventory = useCallback(async (signal?: AbortSignal) => {
     try {
-      const data = await fetchJson<Inventory>(
-        `/api/external-resources?cloudTargetId=${encodeURIComponent(target.id)}`, { signal },
-      );
+      const data = await inventorySource.fetch(signal);
       const discoveredAt = data.cloudTargets.find(item => item.id === target.id)?.lastDiscoveredAt ?? null;
-      const topology = data.architecture?.projectId === target.projectId ? data.architecture : null;
+      const summary = data.architectureSummary?.projectId === target.projectId ? data.architectureSummary : null;
       if (!signal?.aborted) {
         keepIfEqual(setExternal, data.resources);
-        keepIfEqual(setArchitecture, topology);
+        keepIfEqual(setArchitectureSummary, summary);
+        keepIfEqual(setInventoryCoverage, data.inventoryCoverage ?? null);
         setLastSyncedAt(discoveredAt);
         setInventoryError('');
       }
-      return { discoveredAt, topology };
+      return { discoveredAt, summary };
     } catch (error) {
       if (!signal?.aborted && !isAbortError(error)) {
         setInventoryError(errorMessage(error, 'Could not load the resources found in GCP.'));
@@ -659,11 +689,45 @@ export function WorkspaceProvider({
     } finally {
       if (!signal?.aborted) setInventoryReady(true);
     }
-  }, [target.id, target.projectId]);
+  }, [inventorySource, target.id, target.projectId]);
+
+  /** The map, for the diagram only. */
+  const loadArchitecture = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const data = await architectureSource.fetch(signal);
+      if (signal?.aborted) return;
+      keepIfEqual(setArchitecture, data.architecture?.projectId === target.projectId ? data.architecture : null);
+      setArchitectureError('');
+    } catch (error) {
+      if (!signal?.aborted && !isAbortError(error)) {
+        setArchitectureError(errorMessage(error, 'Could not load the architecture map.'));
+      }
+    } finally {
+      if (!signal?.aborted) setArchitectureReady(true);
+    }
+  }, [architectureSource, target.projectId]);
+
+  // The map is loaded while the diagram is open, again after every sync that read a new one.
+  const wantsArchitecture = tab === 'map' && mapView === 'diagram';
+  const wantsArchitectureRef = useRef(wantsArchitecture);
+  wantsArchitectureRef.current = wantsArchitecture;
+  const architectureKey = `${architectureSummary?.discoveredAt ?? ''}|${lastSyncedAt ?? ''}`;
+  useEffect(() => {
+    if (!wantsArchitecture) return;
+    const controller = new AbortController();
+    void loadArchitecture(controller.signal);
+    // While the diagram stays open the map is asked again at the idle rhythm (a 304 when nothing
+    // changed): marks read at request time, such as Soldeck's own buckets, can change without a sync.
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'hidden') void loadArchitecture(controller.signal);
+    }, IDLE_POLL_MS);
+    return () => { clearInterval(timer); controller.abort(); };
+  }, [architectureKey, loadArchitecture, wantsArchitecture]);
 
   const refreshInventory = useCallback(async () => {
     await loadInventory(lifetime.current?.signal).catch(() => undefined);
-  }, [loadInventory]);
+    if (wantsArchitectureRef.current) await loadArchitecture(lifetime.current?.signal);
+  }, [loadArchitecture, loadInventory]);
 
   const loadAudits = useCallback(async (signal?: AbortSignal) => {
     const list = await fetchJson<CloudAuditReport[]>(`${targetPath}/audit`, { signal });
@@ -693,40 +757,28 @@ export function WorkspaceProvider({
     ]);
   }, [loadAudits, loadInventory, target.id]);
 
-  /** Fast-moving data: Managed Resources and everything in flight. */
+  /** Fast-moving data: Managed Resources and everything in flight, in one request (workspace-snapshot.ts). */
   const loadLive = useCallback(async (signal: AbortSignal) => {
-    const list = (path: string) => fetchJson<ManagedResource[]>(`${base}/${path}`, { signal });
     try {
-      const [services, jobs, databases, secrets, buckets, nextChanges, nextOwnership, history, nextTeardowns, nextOperations] = await Promise.all([
-        list('services'), list('jobs'), list('databases'), list('secrets'), list('buckets'),
-        fetchJson<StructuralChange[]>(`${base}/changes`, { signal }),
-        fetchJson<{ changes: OwnershipChange[] }>(`${base}/ownership-changes`, { signal }).catch(error => {
-          if (isAbortError(error)) throw error;
-          return { changes: [] };
-        }),
-        fetchJson<DeploymentHistory>(`${base}/deployments`, { signal }),
-        fetchJson<EnvironmentTeardownRun[]>(`${base}/teardown`, { signal }),
-        // Operations are org-wide; a failure here must not blank the workspace.
-        fetchJson<{ operations: OperationRecord[] }>('/api/operations?limit=100', { signal }).catch(error => {
-          if (isAbortError(error)) throw error;
-          return null;
-        }),
-      ]);
+      const snapshot = await snapshotSource.poll(signal);
       if (signal.aborted) return;
-      const nextManaged = [...services, ...jobs, ...databases, ...secrets, ...buckets];
+      const { changes: nextChanges, ownershipChanges: nextOwnership, deployments: history, teardowns: nextTeardowns } = snapshot;
+      // The order the five lists of one kind gave: Services, Jobs, Databases, Secrets, Buckets.
+      const nextManaged = MANAGED_ORDER.flatMap(kind => snapshot.managed.filter(resource => resource.resourceType === kind));
       for (const resource of nextManaged) {
         seenResources.current.set(resource.id, { name: resource.name, kind: resource.resourceType });
       }
       keepIfEqual(setManaged, nextManaged);
       keepIfEqual(setChanges, nextChanges);
-      keepIfEqual(setOwnershipChanges, nextOwnership.changes);
+      keepIfEqual(setOwnershipChanges, nextOwnership);
       keepIfEqual(setDeployments, history.deployments);
       setDeploymentHistoryCursor(history.nextCursor);
       keepIfEqual(setDeploymentProtectionNames, history.protectionNames ?? {});
       keepIfEqual(setDeploymentSources, history.sources);
       keepIfEqual(setTeardowns, nextTeardowns);
-      const targetOperations = nextOperations?.operations
-        .filter(operation => operation.cloudTargetId === target.id).slice(0, 40);
+      // The server sends this project's newest Operations; null when they could not be read (keep what is shown).
+      const targetOperations = snapshot.operations
+        ?.filter(operation => operation.cloudTargetId === target.id).slice(0, 40);
       if (targetOperations) {
         keepIfEqual(setOperations, targetOperations);
         operationsActiveRef.current = targetOperations.some(operation => ACTIVE_OPERATION.has(operation.status));
@@ -734,7 +786,7 @@ export function WorkspaceProvider({
       // Decide the next poll delay from fresh data, before React re-renders.
       liveWorkRef.current =
         nextChanges.some(isActiveChange) ||
-        nextOwnership.changes.some(isActiveOwnershipChange) ||
+        nextOwnership.some(isActiveOwnershipChange) ||
         nextTeardowns.some(run => ACTIVE_TEARDOWN.has(run.status)) ||
         history.deployments.some(deployment => ACTIVE_DEPLOYMENT.has(deployment.status)) ||
         operationsActiveRef.current;
@@ -747,7 +799,7 @@ export function WorkspaceProvider({
     }
     if (auditsActiveRef.current) await loadAudits(signal).catch(() => undefined);
     if (Date.now() - lastSlowAt.current > SLOW_REFRESH_MS) await loadSlow(signal).catch(() => undefined);
-  }, [base, loadAudits, loadSlow, target.id]);
+  }, [loadAudits, loadSlow, snapshotSource, target.id]);
 
   const loadLiveRef = useRef(loadLive);
   useEffect(() => { loadLiveRef.current = loadLive; }, [loadLive]);
@@ -1131,7 +1183,8 @@ export function WorkspaceProvider({
     scope, contextEnvParam,
     target, environment, environments, protectedEnvironment,
     ready, loadError,
-    resources, unassignedResources, allResources, managed, external, architecture, inventoryReady, inventoryError, refreshInventory, lastSyncedAt,
+    resources, unassignedResources, allResources, managed, external, architecture, architectureReady, architectureError, architectureSummary,
+    inventoryCoverage, inventoryReady, inventoryError, refreshInventory, lastSyncedAt,
     changes, ownershipChanges, deployments, deploymentHistoryCursor, deploymentProtectionNames, deploymentSources, teardowns, operations, audits, auditsReady, auditsError, auditEntries,
     liveItems, activeItems, locked: lockReason !== null, lockReason,
     syncing: syncStartedAt !== null, auditing,
@@ -1144,6 +1197,7 @@ export function WorkspaceProvider({
   }), [
     scope, contextEnvParam,
     target, environment, environments, protectedEnvironment, ready, loadError, resources, unassignedResources, allResources, managed, external, architecture,
+    architectureReady, architectureError, architectureSummary, inventoryCoverage,
     inventoryReady, inventoryError, refreshInventory, lastSyncedAt,
     changes, ownershipChanges, deployments, deploymentHistoryCursor, deploymentProtectionNames, deploymentSources, teardowns, operations, audits, auditsReady, auditsError, auditEntries, liveItems, activeItems,
     lockReason, syncStartedAt, auditing, refresh, sync, runAudit, saveResource, removeResource, afterResourceRemoved, runOperation,

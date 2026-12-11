@@ -25,6 +25,7 @@ import { ResourceMapTab } from './resource-map-tab';
 import { resourcesChangedSince, StaleScanNotice } from './scan-staleness';
 import { splitSystemResources, SystemResourcesGroup } from './system-resources';
 import { useWorkspace, type MapView } from './workspace-context';
+import { InventoryCoverageNotice } from './inventory-coverage-notice';
 
 const VIEWS: readonly { id: MapView; label: string; icon: ReactNode }[] = [
   { id: 'diagram', label: 'Diagram', icon: <Network size={14} aria-hidden="true" /> },
@@ -116,6 +117,8 @@ function UnassignedResourcesView({ disconnected }: { disconnected: boolean }) {
         description={`Resources discovered in ${target.projectId} that are not managed by Soldeck or linked to an environment.`}
       />
 
+      <InventoryCoverageNotice />
+
       {items.length > 5 && (
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative w-full sm:w-64">
@@ -196,6 +199,7 @@ function DiagramView({ disconnected }: { disconnected: boolean }) {
   const {
     target, environment, contextEnvParam, architecture, allResources, resources, operations, liveDatabaseStates,
     inventoryReady, inventoryError, syncing, sync, refreshInventory, setMapView,
+    architectureReady = true, architectureError = '',
   } = useWorkspace();
   const drift = useOpenDrift() ?? undefined;
   return (
@@ -208,8 +212,8 @@ function DiagramView({ disconnected }: { disconnected: boolean }) {
       operations={operations}
       liveDatabaseStates={liveDatabaseStates}
       drift={drift}
-      ready={inventoryReady}
-      loadError={inventoryError}
+      ready={inventoryReady && architectureReady}
+      loadError={inventoryError || architectureError}
       syncing={syncing}
       onSync={disconnected ? undefined : () => void sync()}
       showSyncButton={false}

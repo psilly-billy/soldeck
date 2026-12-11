@@ -89,6 +89,8 @@ The backup does not include anything Soldeck records after you take it. Back up 
 git pull
 ```
 
+If `git pull` stops with `The following untracked working tree files would be overwritten by merge` and names `infra/opentofu/serverless-core/.terraform.lock.hcl` or `infra/opentofu/adopted-service/.terraform.lock.hcl`, delete those files and run `git pull` again. They exist only if you once ran `tofu init` in those folders yourself; the repository now carries its own copy.
+
 You can also download the new release and unpack it. If you unpack it into a **new folder**, copy your `.env` file into the new folder and keep the same Docker Compose project name. Docker Compose names the database container and its data volume after the folder, so a folder with a different name starts a new, empty database. To avoid this, add `COMPOSE_PROJECT_NAME=<the old folder name>` to `.env` (for example `COMPOSE_PROJECT_NAME=soldeck`), or give the new folder the old folder's name.
 
 ## 4. Install
@@ -101,7 +103,7 @@ pnpm doctor
 
 `--frozen-lockfile` installs exactly the versions in `pnpm-lock.yaml` and stops if the file does not match `package.json`, instead of choosing new versions on your computer.
 
-Run `pnpm setup:local` with Soldeck stopped. On an install from before Soldeck gave the bundled database its own password, it gives the database a random password, keeps it in `.env` (`SOLDECK_DB_PASSWORD`) and keeps all your data. If anything fails, it puts everything back as it was. On an install that already has its own password it changes nothing. See [Backup and restore](backup-and-restore.md) for the database itself.
+Run `pnpm setup:local` with Soldeck stopped. This version pins the PostgreSQL image to an exact digest (`docker-compose.yml`), so on its first run after the upgrade `pnpm setup:local` (through `docker compose up`) downloads that image if Docker does not have it yet and recreates the database container when it ran another image. The data stays in its Docker volume, and the PostgreSQL version is still 16. On an install from before Soldeck gave the bundled database its own password, it gives the database a random password, keeps it in `.env` (`SOLDECK_DB_PASSWORD`) and keeps all your data. If anything fails, it puts everything back as it was. On an install that already has its own password it changes nothing. See [Backup and restore](backup-and-restore.md) for the database itself.
 
 `pnpm doctor` checks Node, pnpm, Docker and other requirements against what the new version needs. Before you start the new version for the first time, it reports the database as `schema version 55; this checkout expects 56` with the fix "Restart the worker or web app (pnpm start); they apply migrations at startup". That message is expected.
 
@@ -120,6 +122,8 @@ An upgrade from a version whose `pnpm start` ran the development server needs no
 - `SOLDECK_ALLOWED_DEV_ORIGINS` is gone and is ignored if it is still in `.env`.
 
 Stop every running Soldeck of the folder before you start the new version. A `pnpm start` that has to build refuses while another `pnpm start` of the same folder still runs, because the build would replace the files the other one serves; it names that process.
+
+The first change you preview after the upgrade downloads OpenTofu's Google provider once, into `.local/opentofu-providers`; later previews and applies use that copy instead of downloading it each time. Previews saved before the upgrade can still be applied: OpenTofu keeps the lock file a preview was made with inside it, and Soldeck applies the preview with that lock file. Stop Soldeck before you upgrade, so that no change is running while the files change. See [The Google provider](how-it-works.md#the-google-provider).
 
 Node.js 24 is supported from this version on, as well as Node.js 22.13 and later. To move to Node.js 24, install it, then run `pnpm install --frozen-lockfile` again; the next `pnpm start` builds once more.
 

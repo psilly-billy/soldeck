@@ -15,6 +15,7 @@ import {
   copyPrivateFile, createPrivateWorkFolder, initTofuSession, limitMessage, redactSensitiveText, removeWorkFolder,
   TofuCommandFailure, writePrivateFile,
 } from './tofu-command';
+import { lockFileOfPlan } from './tofu-provider-cache';
 
 const ADOPTION_COMMAND_TIMEOUT_MS = 5 * 60_000;
 
@@ -171,17 +172,30 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
     return { version: `${state.lineage}/${state.serial}/${object.generation}`, exactBinding };
   }
 
+  /**
+   * `savedPlan`: the approved plan, written into the folder before `init`. The folder then gets the
+   * lock file the plan was made with (OpenTofu stores it in the plan and applies the plan only with
+   * that same lock); otherwise it gets the module's committed lock file.
+   */
   private async withTofu<T>(
     change: OwnershipChange, run: (cwd: string, tofu: (args: string[]) => Promise<string>) => Promise<T>, signal?: AbortSignal,
+    savedPlan?: Buffer,
   ) {
     const { bucket, store } = await this.location(change);
     const cwd = await createPrivateWorkFolder(tmpdir(), 'soldeck-adopted-service-');
     try {
-      await copyPrivateFile(fileURLToPath(new URL('../../../infra/opentofu/adopted-service/main.tf', import.meta.url)), join(cwd, 'main.tf'));
+      // The module and a provider lock file: `init` installs only a provider whose hashes it names.
+      const module = (file: string) => fileURLToPath(new URL(`../../../infra/opentofu/adopted-service/${file}`, import.meta.url));
+      await copyPrivateFile(module('main.tf'), join(cwd, 'main.tf'));
+      const planned = savedPlan ? lockFileOfPlan(savedPlan) : null;
+      if (savedPlan) await writePrivateFile(join(cwd, 'adopt.tfplan'), savedPlan);
+      if (planned) await writePrivateFile(join(cwd, '.terraform.lock.hcl'), planned);
+      else await copyPrivateFile(module('.terraform.lock.hcl'), join(cwd, '.terraform.lock.hcl'));
       const session = await initTofuSession({
         cwd,
         bucket,
         prefix: statePrefix(change),
+        readonlyLockfile: true,
         extraEnv: {
           TF_VAR_project_id: change.identity.projectId,
           TF_VAR_region: change.identity.region,
@@ -272,7 +286,8 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
   }
 
   private async mutateChange(change: OwnershipChange, snapshot: OwnershipSnapshot) {
-    await this.withTofu(change, async (cwd, tofu) => {
+    const savedPlan = change.action === 'adopt' && snapshot.bundleDigest !== null ? await this.savedPlan(change, snapshot) : undefined;
+    await this.withTofu(change, async (_cwd, tofu) => {
       await this.verifyChange(change, snapshot);
       if (change.action === 'adopt' && snapshot.bundleDigest === null) {
         // Previewed before the project had a records bucket (created for this confirmed takeover by
@@ -281,13 +296,13 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
         verifyAdoptionPlan(JSON.parse(await tofu(['show', '-json', 'adopt.tfplan'])), change.identity);
         await tofu(['apply', '-input=false', '-no-color', '-lock-timeout=60s', 'adopt.tfplan']);
       } else if (change.action === 'adopt') {
-        await writePrivateFile(join(cwd, 'adopt.tfplan'), await this.savedPlan(change, snapshot));
+        // `withTofu` wrote the approved plan and its own lock file before `init`.
         verifyAdoptionPlan(JSON.parse(await tofu(['show', '-json', 'adopt.tfplan'])), change.identity);
         await tofu(['apply', '-input=false', '-no-color', '-lock-timeout=60s', 'adopt.tfplan']);
       } else {
         await tofu(['state', 'rm', '-lock-timeout=60s', adoptedServiceAddress]);
       }
-    });
+    }, undefined, savedPlan);
   }
 
   inspect(change: OwnershipChange, snapshot: OwnershipSnapshot) {

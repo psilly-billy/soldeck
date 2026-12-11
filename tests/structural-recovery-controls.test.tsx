@@ -7,6 +7,7 @@ import {
   StructuralRecoveryControls, type StructuralRecoveryControlsProps,
 } from '../apps/web/src/components/workspace/structural-recovery-controls';
 import { WorkspaceProvider, useWorkspace } from '../apps/web/src/components/workspace/workspace-context';
+import { workspaceSnapshotResponse } from './workspace-snapshot-fixture';
 
 const props: StructuralRecoveryControlsProps = {
   change: {
@@ -172,18 +173,11 @@ test('LiveActivityBar and LiveItemCard render StructuralRecoveryControls for a s
     const mockFetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const url = String(input);
       if (url === '/api/auth/session') return sessionResponse();
-      if (url.endsWith('/services')) return Response.json([standaloneService]);
-      if (url.endsWith('/jobs') || url.endsWith('/databases') || url.endsWith('/secrets') || url.endsWith('/buckets')) {
-        return Response.json([]);
-      }
-      if (url.endsWith('/changes')) {
+      if (url.endsWith('/workspace')) {
         changesFetches += 1;
-        return Response.json([standaloneChange]);
+        return workspaceSnapshotResponse({ managed: [standaloneService], changes: [standaloneChange] });
       }
-      if (url.endsWith('/teardown') || url.endsWith('/audit')) return Response.json([]);
-      if (url.endsWith('/ownership-changes')) return Response.json({ changes: [] });
-      if (url.endsWith('/deployments')) return Response.json({ deployments: [], sources: [] });
-      if (url.includes('/api/operations')) return Response.json({ operations: [] });
+      if (url.endsWith('/audit')) return Response.json([]);
       if (url.includes('/api/external-resources')) return Response.json({ resources: [], cloudTargets: [] });
       if (url.includes('/api/audit-log')) return Response.json({ entries: [], nextCursor: null });
       if (url === '/api/changes/chg-standalone-svc/reconcile' && init?.method === 'POST') {
@@ -243,14 +237,8 @@ describe('recovery panel placement and plain copy', () => {
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>(async input => {
       const url = String(input);
       if (url === '/api/auth/session') return Response.json({ authenticated: true, actor: 'a', organizationId: 'org-1' });
-      if (url.endsWith('/buckets')) return Response.json([bucket]);
-      if (url.endsWith('/databases')) return Response.json([database]);
-      if (url.endsWith('/services') || url.endsWith('/jobs') || url.endsWith('/secrets')) return Response.json([]);
-      if (url.endsWith('/changes')) return Response.json([change]);
-      if (url.endsWith('/teardown') || url.endsWith('/audit')) return Response.json([]);
-      if (url.endsWith('/ownership-changes')) return Response.json({ changes: [] });
-      if (url.endsWith('/deployments')) return Response.json({ deployments: [], sources: [] });
-      if (url.includes('/api/operations')) return Response.json({ operations: [] });
+      if (url.endsWith('/workspace')) return workspaceSnapshotResponse({ managed: [database, bucket], changes: [change] });
+      if (url.endsWith('/audit')) return Response.json([]);
       if (url.includes('/api/external-resources')) return Response.json({ resources: [], cloudTargets: [] });
       if (url.includes('/api/audit-log')) return Response.json({ entries: [], nextCursor: null });
       return Response.json({});

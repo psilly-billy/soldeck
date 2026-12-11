@@ -34,6 +34,7 @@ import {
   NO_SIGN_IN_FILE,
 } from '../apps/worker/src/tofu-command';
 import { checkTofu } from '../scripts/soldeck/checks';
+import { defaultProviderCacheDir } from '../apps/worker/src/tofu-provider-cache';
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url));
 const identity = { projectId: 'example-project', region: 'us-central1', nativeName: 'web' };
@@ -193,7 +194,12 @@ describe('the environment OpenTofu gets', () => {
 
     expect(calls.map(call => call.args[0])).toEqual(['init', 'plan', 'show']);
     for (const call of calls) {
-      for (const name of Object.keys(mustNotPass)) expect(call.env, `${name} reached tofu ${call.args[0]}`).not.toHaveProperty(name);
+      for (const name of Object.keys(mustNotPass)) {
+        // `init` gets Soldeck's own provider cache in place of the worker's.
+        if (name === 'TF_PLUGIN_CACHE_DIR' && call.args[0] === 'init') continue;
+        expect(call.env, `${name} reached tofu ${call.args[0]}`).not.toHaveProperty(name);
+      }
+      expect(call.env.TF_PLUGIN_CACHE_DIR).toBe(call.args[0] === 'init' ? defaultProviderCacheDir() : undefined);
       expect(call.env.PATH ?? call.env.Path).toBeTruthy();
       expect(call.env.HTTPS_PROXY).toBe('http://proxy.example.com:3128');
       expect(call.env.TF_IN_AUTOMATION).toBe('1');

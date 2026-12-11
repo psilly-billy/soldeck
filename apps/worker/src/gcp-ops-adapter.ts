@@ -59,6 +59,7 @@ import {
   type DurableDatabaseExecutionContext,
   type TemporaryBucketGrant,
   type ExternalResource,
+  type DiscoveryScanContext,
   type ExternalResourceDiscoveryPort,
   type ExternalResourceLogEntry,
   type ExternalResourceObservation,
@@ -92,6 +93,7 @@ import {
 } from './transient-read';
 import { stageGitHubAppSource } from './github-app-build-source';
 import { SOLDECK_STATE_OBJECT_PREFIXES } from '../../../packages/core/src/system-resources';
+import type { SyncReads } from './gcp-sync-reads';
 
 export { GcpCredentialsError, SignInRequiredError, isSignInRequiredError } from './gcp-user-credentials';
 
@@ -133,6 +135,8 @@ export interface GcpOpsAdapterOptions {
 export class GcpApiError extends Error {
   readonly status: number;
   readonly endpoint: string;
+  /** For an API that is off (reason SERVICE_DISABLED): the service Google named as off, such as `run.googleapis.com`. */
+  service?: string;
 
   constructor(message: string, status: number, endpoint: string, readonly reason?: string) {
     super(message);
@@ -230,6 +234,8 @@ interface GcpErrorPayload {
     message?: string;
     status?: string;
     details?: Array<{ '@type'?: string; reason?: string }>;
+    /** The older error format: `[{ reason: 'accessNotConfigured', domain: 'usageLimits', ... }]`. */
+    errors?: Array<{ reason?: string; domain?: string; message?: string }>;
   };
 }
 
@@ -237,15 +243,55 @@ interface GcpErrorPayload {
 const LOCATION_POLICY_VIOLATED = 'LOCATION_POLICY_VIOLATED';
 
 function gcpErrorReason(payload: GcpErrorPayload | undefined): string | undefined {
-  const reason = googleErrorReason(payload);
+  // An API that is off: the ErrorInfo reason SERVICE_DISABLED, or in the older error format (still
+  // sent by some APIs, alone or next to the ErrorInfo) the reason `accessNotConfigured`.
+  const reason = googleErrorReason(payload) ??
+    (payload?.error?.errors?.some(entry => entry?.reason === 'accessNotConfigured') ? 'SERVICE_DISABLED' : undefined);
   if (reason === 'SERVICE_DISABLED' || reason === LOCATION_POLICY_VIOLATED || reason === 'USER_PROJECT_DENIED' ||
       reason === 'IAM_PERMISSION_DENIED') return reason;
+  return undefined;
+}
+
+/**
+ * The service an API-off answer names: ErrorInfo `metadata.service`, or in the older format the
+ * service in the activation link (`…/apis/api/<service>/overview…`). Undefined when it names none.
+ */
+function disabledServiceOf(payload: GcpErrorPayload | undefined): string | undefined {
+  const pattern = /^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)*\.googleapis\.com$/;
+  for (const detail of payload?.error?.details ?? []) {
+    const service = (detail as { metadata?: { service?: unknown } })?.metadata?.service;
+    if (typeof service === 'string' && pattern.test(service)) return service;
+  }
+  const texts = [payload?.error?.message, ...(payload?.error?.errors ?? []).map(entry => entry?.message)];
+  for (const text of texts) {
+    const linked = typeof text === 'string' ? /\/apis\/api\/([a-z0-9.-]+)\//.exec(text)?.[1] : undefined;
+    if (linked && pattern.test(linked)) return linked;
+  }
   return undefined;
 }
 
 /** Google's message, or (for refusals) Google's reason in plain language. */
 function gcpErrorMessage(status: number, payload: GcpErrorPayload | undefined): string {
   return googleRefusalMessage(status, payload, `GCP API request failed with HTTP ${status}.`);
+}
+
+/**
+ * The error `requestJson` throws when Google answers a read of an API that is off in the project:
+ * 403 PERMISSION_DENIED with an ErrorInfo of reason SERVICE_DISABLED that names the service, its
+ * title and the project (`consumer`), as Google sends it. A sync that already knows the API is off
+ * (Service Usage, `SyncReadSession`) answers with this instead of asking.
+ */
+export function serviceDisabledError(projectId: string, service: string, serviceTitle: string, url: string): GcpApiError {
+  const payload: GcpErrorPayload = { error: {
+    code: 403, status: 'PERMISSION_DENIED',
+    message: `${serviceTitle} has not been used in project ${projectId} before or it is disabled. Enable it by visiting `
+      + `https://console.developers.google.com/apis/api/${service}/overview?project=${projectId} then retry.`,
+    details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'SERVICE_DISABLED', domain: 'googleapis.com',
+      metadata: { service, serviceTitle, consumer: `projects/${projectId}` } } as { '@type': string; reason: string }],
+  } };
+  const error = new GcpApiError(gcpErrorMessage(403, payload), 403, url, gcpErrorReason(payload));
+  error.service = service;
+  return error;
 }
 
 function sanitizeMessage(message: string, secretsToRedact: readonly string[]): string {
@@ -457,8 +503,10 @@ export class GcpUserTokenProvider {
           throw new GcpReadUnavailableError(sanitizeMessage(transientReadMessage(url, response.status), secrets()),
             response.status === 403 ? 429 : response.status, safeEndpoint(), gcpErrorReason(payload));
         }
-        throw new GcpApiError(sanitizeMessage(gcpErrorMessage(response.status, payload), secrets()),
+        const refusal = new GcpApiError(sanitizeMessage(gcpErrorMessage(response.status, payload), secrets()),
           response.status, safeEndpoint(), gcpErrorReason(payload));
+        if (refusal.reason === 'SERVICE_DISABLED') refusal.service = disabledServiceOf(payload);
+        throw refusal;
       }
     }
 
@@ -481,6 +529,9 @@ export class GcpUserTokenProvider {
     });
   }
 }
+
+/** What the inventory listings need: the signed-in account's client, or one sync's shared reads (`SyncReadSession`). */
+type GcpReads = Pick<GcpUserTokenProvider, 'requestJson'>;
 
 interface ScannedGcpResource<T extends ExternalResourceType = ManageableResourceType> {
   resourceType: T;
@@ -803,7 +854,7 @@ async function listPaginated<TItem, TPage extends { nextPageToken?: string }>(
 const CONCRETE_REGION_PATTERN = /^[a-z]+-[a-z]+[0-9]+$/;
 
 async function scanProjectResources(
-  tokenProvider: GcpUserTokenProvider,
+  tokenProvider: GcpReads,
   projectId: string,
   defaultRegion: string,
   signal?: AbortSignal,
@@ -1001,7 +1052,7 @@ async function scanProjectResources(
 }
 
 async function readInventoryListing<T extends object>(
-  tokenProvider: GcpUserTokenProvider,
+  tokenProvider: GcpReads,
   projectId: string,
   { resourceType, scope, url, collection, valid, signal, closedRegions, unreachableRegionUrl, disabledApiIsEmpty = false }: {
     resourceType: InventoryCoverage['resourceType']; scope: string; url: string; collection: string; valid: (item: T) => boolean;
@@ -1094,8 +1145,15 @@ async function readInventoryListing<T extends object>(
         ? { items: [], coverage: { resourceType, scope, status: 'complete', count: 0, message: null }, unreachable: [] }
         : { items: [], coverage: { resourceType, scope, status: 'denied', count: 0, message: LOCATION_POLICY_GAP }, unreachable: null };
     }
-    const disabledApi = disabledApiIsEmpty && items.length === 0 && tokens.size === 0 && isApiDisabledError(error);
-    if (disabledApi) return { items: [], coverage: { resourceType, scope, status: 'complete', count: 0, message: null }, unreachable: [] };
+    const offApi = items.length === 0 && tokens.size === 0 && isApiDisabledError(error);
+    if (offApi && disabledApiIsEmpty) return { items: [], coverage: { resourceType, scope, status: 'complete', count: 0, message: null }, unreachable: [] };
+    // An API that is off is not a refusal of the account: say so, and how to turn it on.
+    if (offApi) {
+      // The service Google named as off (Cloud Storage may name storage-api.googleapis.com), else the host read.
+      const service = (error as GcpApiError).service ?? new URL(url).hostname;
+      return { items: [], unreachable: null,
+        coverage: apiOffCoverage(resourceType, scope, service, projectId) };
+    }
     status = items.length ? 'partial'
       : (error instanceof GcpApiError || error instanceof GcpCredentialsError) &&
         (error.status === 401 || error.status === 403) ? 'denied' : 'failed';
@@ -1110,13 +1168,40 @@ function locationPolicyGapMessage(regions: readonly string[]): string {
   return regions.length ? `Not read in ${[...regions].sort().join(', ')}: closed to this project by a location policy.` : '';
 }
 
+/** The coverage message of a listing whose API is off in the project. */
+const INVENTORY_KIND_NAMES: Record<InventoryCoverage['resourceType'], string> = {
+  service: 'Cloud Run services', job: 'Cloud Run jobs', database: 'Cloud SQL instances',
+  secret: 'Secret Manager secrets', bucket: 'Cloud Storage buckets', schedule: 'Cloud Scheduler jobs',
+};
+
+/**
+ * The coverage of a listing whose API is off in the project: `unavailable`, the service Google named
+ * as off, the command that turns it on, and a sentence naming the kind that was not read.
+ */
+export function apiOffCoverage(
+  resourceType: InventoryCoverage['resourceType'], scope: string, service: string, projectId: string,
+): InventoryCoverage {
+  const enableCommand = `gcloud services enable ${service} --project=${projectId}`;
+  return {
+    resourceType, scope, status: 'unavailable', count: 0, service, enableCommand,
+    message: `${INVENTORY_KIND_NAMES[resourceType] ?? 'These resources'} were not read: the ${service} API is turned off in this project. `
+      + `Turn it on in APIs & Services (or: ${enableCommand}), then sync again.`,
+  };
+}
+
 /** "Delete project" could read none of the project's listings: nothing it shows would be true. */
 export class ProjectContentsUnreadableError extends Error {}
 
-/** Google's answer for an API that is not turned on in the project (ErrorInfo reason, or the older message). */
+/**
+ * Google's answer for an API that is not turned on in the project: the reason SERVICE_DISABLED
+ * (ErrorInfo, or `accessNotConfigured` in the older format, see `gcpErrorReason`). Only an answer
+ * with no reason at all falls back to Google's own sentence, in full: a 403 that merely says
+ * something "is disabled" (a billing account, a key) is not an API that is off.
+ */
 function isApiDisabledError(error: unknown): boolean {
-  return error instanceof GcpApiError && error.status === 403 &&
-    (error.reason === 'SERVICE_DISABLED' || /has not been used in project|it is disabled|API is turned off/i.test(error.message));
+  if (!(error instanceof GcpApiError) || error.status !== 403) return false;
+  if (error.reason !== undefined) return error.reason === 'SERVICE_DISABLED';
+  return /\bhas not been used in project \S+ before or it is disabled\b/i.test(error.message);
 }
 
 const SCHEDULER_API = 'https://cloudscheduler.googleapis.com/v1';
@@ -1197,7 +1282,7 @@ function schedulerJobMetadata(job: CloudSchedulerJobResource): ScheduleMetadata 
  * no labels, so the inventory step (packages/db, `dropSoldeckSchedules`) drops them by name.
  */
 export async function scanSchedulerJobs(
-  tokenProvider: GcpUserTokenProvider, projectId: string, signal?: AbortSignal,
+  tokenProvider: GcpReads, projectId: string, signal?: AbortSignal,
   closedRegions: LocationPolicyCheck = locationPolicyCheck(tokenProvider, projectId, signal),
 ): Promise<{ resources: ScannedGcpResource<'schedule'>[]; coverage: InventoryCoverage }> {
   signal?.throwIfAborted();
@@ -1433,7 +1518,7 @@ const STATE_PROBE_BUCKET_LIMIT = 50;
  * bucket deletion worker checks again itself before deleting anything.
  */
 export async function bucketHoldsSoldeckState(
-  tokenProvider: GcpUserTokenProvider, projectId: string, bucketName: string,
+  tokenProvider: GcpReads, projectId: string, bucketName: string,
 ): Promise<boolean | null> {
   try {
     for (const prefix of SOLDECK_STATE_OBJECT_PREFIXES) {
@@ -1451,7 +1536,7 @@ export async function bucketHoldsSoldeckState(
 }
 
 async function markBucketsHoldingSoldeckState(
-  tokenProvider: GcpUserTokenProvider, projectId: string, resources: ScannedGcpResource[],
+  tokenProvider: GcpReads, projectId: string, resources: ScannedGcpResource[],
 ) {
   const buckets = resources.filter(resource => resource.resourceType === 'bucket').slice(0, STATE_PROBE_BUCKET_LIMIT);
   await Promise.all(buckets.map(async bucket => {
@@ -1462,19 +1547,34 @@ async function markBucketsHoldingSoldeckState(
 export class GcpExternalResourceDiscoveryAdapter implements ExternalResourceDiscoveryPort {
   private readonly tokenProvider: GcpUserTokenProvider;
 
-  constructor(options: GcpOpsAdapterOptions = {}, tokenProvider?: GcpUserTokenProvider) {
+  constructor(
+    options: GcpOpsAdapterOptions = {}, tokenProvider?: GcpUserTokenProvider,
+    /** The worker's sync: the project map of the same sync reads the same listings from here (`SyncReads`). */
+    private readonly syncReads?: SyncReads,
+  ) {
     this.tokenProvider = tokenProvider ?? new GcpUserTokenProvider(options);
   }
 
-  async discoverExternalResources(target: Readonly<CloudTarget>): Promise<ExternalResourceScan & {
+  async discoverExternalResources(target: Readonly<CloudTarget>, context?: DiscoveryScanContext): Promise<ExternalResourceScan & {
     snapshotResources: ExternalResourceScan['resources'];
   }> {
+    // The project map of the same sync reads the same listings from this session; any other scan reads alone.
+    const session = await this.syncReads?.join(target.projectId, 'inventory', context?.syncId);
+    try {
+      return await this.scanForSync(session ?? this.tokenProvider, target);
+    } finally {
+      session?.release('inventory');
+    }
+  }
+
+  private async scanForSync(reads: GcpReads, target: Readonly<CloudTarget>) {
     // One read of the location policy for the whole sync, and only when a region answers as closed.
-    const closedRegions = locationPolicyCheck(this.tokenProvider, target.projectId);
+    const closedRegions = locationPolicyCheck(reads, target.projectId);
     const [{ resources, coverage }, schedules] = await Promise.all([
-      scanProjectResources(this.tokenProvider, target.projectId, target.defaultRegion, undefined, closedRegions),
-      scanSchedulerJobs(this.tokenProvider, target.projectId, undefined, closedRegions),
+      scanProjectResources(reads, target.projectId, target.defaultRegion, undefined, closedRegions),
+      scanSchedulerJobs(reads, target.projectId, undefined, closedRegions),
     ]);
+    // Only this scan looks into buckets, each look with its own time limit: not a shared read.
     await markBucketsHoldingSoldeckState(this.tokenProvider, target.projectId, resources);
     const stripLabels = ({ resourceType, nativeName, region, status, metadata }: ScannedGcpResource<ExternalResourceType>) =>
       ({ resourceType, nativeName, region, status, metadata });

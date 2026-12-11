@@ -2426,13 +2426,25 @@ export function day2Operations(pool: Pool, boss: PgBoss, actor: ActorContext, re
       });
     },
 
-    async listOperations(rawFilters?: unknown): Promise<OperationRecord[]> {
+    /**
+     * `options.projectOfEnvironment`: only Operations in the project (Cloud Target) this Environment
+     * belongs to, whatever their own Environment. Set by the workspace snapshot, never from a request
+     * parameter; an Environment that names nothing gives an empty list.
+     */
+    async listOperations(rawFilters?: unknown, options: { projectOfEnvironment?: string } = {}): Promise<OperationRecord[]> {
       const filters = parseOperationFilters(
         (rawFilters as Record<string, unknown> | URLSearchParams | undefined) ?? {},
       );
       // Operations in projects the signed-in account cannot reach are left out (project-reach.ts).
       const conditions: string[] = ['organization_id = $1', 'NOT (cloud_target_id = ANY($2::uuid[]))'];
       const values: unknown[] = [organizationId, hiddenTargetsOf(actor)];
+
+      if (options.projectOfEnvironment !== undefined) {
+        if (!isUuid(options.projectOfEnvironment)) return [];
+        values.push(options.projectOfEnvironment);
+        conditions.push(`cloud_target_id = (SELECT e.cloud_target_id FROM environments e
+          WHERE e.organization_id = $1 AND e.id = $${values.length})`);
+      }
 
       if (filters.operationType) {
         values.push(filters.operationType);

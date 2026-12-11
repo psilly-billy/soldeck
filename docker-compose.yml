@@ -1,6 +1,10 @@
 services:
   postgres:
-    image: postgres:16
+    # PostgreSQL 16.16, pinned to the image's digest: a tag can be moved to other contents, a digest
+    # cannot. To update: docker buildx imagetools inspect postgres:16 (the "Digest" line), then change
+    # it here and in .github/workflows/ci.yml. A new digest makes `docker compose up` (pnpm
+    # setup:local) recreate the container; the data stays in the postgres-data volume.
+    image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     environment:
       POSTGRES_USER: soldeck
       # Random, from SOLDECK_DB_PASSWORD in the repo-root .env (`pnpm setup:local` writes it).

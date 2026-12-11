@@ -3,8 +3,7 @@
  * Every item carries a target, so the Overview can send the user to the right place.
  */
 import {
-  isArchitectureCoverageGap,
-  type CloudAuditItem, type CloudAuditReport, type CloudTargetBilling, type Deployment, type OperationRecord, type ProjectArchitecture,
+  type CloudAuditItem, type CloudAuditReport, type CloudTargetBilling, type Deployment, type OperationRecord,
 } from '@soldeck/core';
 import { parseTimestamp } from '@/lib/time';
 import { projectHref, resourceDetailHref, type MapView, type ResourceKindFilter } from '@/lib/workspace-urls';
@@ -122,7 +121,11 @@ export interface AttentionInput {
   openDriftCount: number | null;
   /** True when only part of the open list loaded, so the count is a lower bound. */
   openDriftPartial?: boolean;
-  architecture: ProjectArchitecture | null;
+  /**
+   * The coverage `source` of each resource type the last sync could not fully read for a reason that
+   * needs attention (`ArchitectureSummary.coverageGaps`, from the inventory; the map itself is not needed).
+   */
+  coverageGaps?: readonly string[];
   /** Skip setup and billing checks, for example while the project is disconnected. */
   disconnected?: boolean;
   /** What the signed-in Google account can do in the project (`useProjectAccess().access`); null while unknown. */
@@ -316,13 +319,13 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
 
   /* Resource types the last sync could not read. */
   // Types whose API is simply not enabled in the project are optional, not a sync problem.
-  const gaps = (input.architecture?.coverage ?? []).filter(isArchitectureCoverageGap);
+  const gaps = input.coverageGaps ?? [];
   if (gaps.length > 0) {
     warning.push({
       id: 'coverage',
       tone: 'warning',
       title: `The last sync couldn't fully read ${plural(gaps.length, 'resource type')}`,
-      detail: names(gaps.map(gap => coverageSourceLabel(gap.source))),
+      detail: names(gaps.map(source => coverageSourceLabel(source))),
       scopeLabel: 'Project',
       action: 'View on the map',
       target: input.projectRecordId

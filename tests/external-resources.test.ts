@@ -20,6 +20,7 @@ import {
 import {
   getExternalResource,
   listExternalResources,
+  readArchitecture,
   observeExternalResource,
   rejectExternalResourceMutation,
   triggerDiscovery,
@@ -434,12 +435,21 @@ test('serves persisted architecture to its organization after legacy discovery f
   expect((await listExternalResources(request(), otherOrganization)).status).toBe(404);
   const response = await listExternalResources(request(), serviceFactory);
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({
+  // The list carries a summary; the map itself has its own address.
+  const listed = await response.json() as Record<string, unknown>;
+  expect(listed).not.toHaveProperty('architecture');
+  expect(listed.architectureSummary).toMatchObject({ projectId: target.projectId, nodeCount: 1 });
+  const mapRequest = () => new Request(`http://localhost/api/cloud-targets/${target.id}/architecture`);
+  expect((await readArchitecture(target.id, mapRequest(), otherOrganization)).status).toBe(404);
+  const map = await readArchitecture(target.id, mapRequest(), serviceFactory);
+  expect(map.status).toBe(200);
+  expect(await map.json()).toMatchObject({
     architecture: { projectId: target.projectId, nodes: [{ kind: 'network', name: target.projectId }] },
   });
 
   await harness.targets.disconnect(target.id);
   expect((await listExternalResources(request(), serviceFactory)).status).toBe(404);
+  expect((await readArchitecture(target.id, mapRequest(), serviceFactory)).status).toBe(404);
 }, 20_000);
 
 test('partial inventory discovery preserves configured cloud_targets.default_region', async () => {

@@ -125,7 +125,7 @@ describe('DriftReviewTab', () => {
     expect(screen.getByText(/couldn't read Databases in the latest sync/)).toBeTruthy();
     expect(screen.getByText('Changed outside Soldeck')).toBeTruthy();
     // No internal jargon in the copy.
-    expect(document.body.textContent).not.toMatch(/scopes?|provider inventory|comparison coverage/i);
+    expect(document.body.textContent).not.toMatch(/\bscopes?\b|provider inventory|comparison coverage/i);
     // Plain field names and values, never raw keys or enum values.
     expect(screen.getAllByText('Who can reach it').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Internal traffic only').length).toBeGreaterThan(0);

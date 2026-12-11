@@ -1081,7 +1081,7 @@ describe('OpenTofu structural adapter', () => {
       }
       expect(execFile.mock.calls.map(([, args]) => args)).toEqual([
         ['init', '-input=false', '-no-color', '-backend-config=bucket=soldeck-state',
-          '-backend-config=prefix=soldeck/org-1/env-1', '-backend-config=access_token='],
+          '-backend-config=prefix=soldeck/org-1/env-1', '-backend-config=access_token=', '-lockfile=readonly'],
         ['show', '-json'],
         // No records object (the stand-in init wrote none): OpenTofu keeps its own lock then.
         ['destroy', '-auto-approve', '-input=false', '-lock-timeout=60s'],

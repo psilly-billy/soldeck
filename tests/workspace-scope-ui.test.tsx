@@ -16,6 +16,7 @@ import { ResourcesTab } from '../apps/web/src/components/workspace/resources-tab
 import { WorkspaceKpis } from '../apps/web/src/components/workspace/workspace-kpis';
 import { WorkspaceProvider, useWorkspace, type WorkspaceTab } from '../apps/web/src/components/workspace/workspace-context';
 import { formatDocumentTitle, formatProjectTitle, formatWorkspaceTitle } from '../apps/web/src/lib/page-titles';
+import { workspaceSnapshotResponse } from './workspace-snapshot-fixture';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), back: vi.fn(), forward: vi.fn(), prefetch: vi.fn() }),
@@ -72,16 +73,13 @@ function stubFetch(resources: ExternalResource[] = EXTERNAL, extra?: (url: strin
     if (url.startsWith('/api/external-resources')) {
       return Response.json({
         resources,
-        architecture: { projectId: target.projectId, discoveredAt: '2026-12-02T09:00:00.000Z', nodes: [], edges: [], coverage: [] },
+        architectureSummary: { projectId: target.projectId, discoveredAt: '2026-12-02T09:00:00.000Z', nodeCount: 0, coverageGaps: [] },
         cloudTargets: [{ ...target, lastDiscoveredAt: '2026-12-02T09:00:00.000Z' }],
       });
     }
     if (url.startsWith('/api/audit-log')) return Response.json({ entries: [], nextCursor: null });
-    if (url.startsWith('/api/operations')) return Response.json({ operations: [] });
-    if (url.endsWith('/services')) return Response.json([managedWeb]);
-    if (/\/(jobs|databases|secrets|buckets|changes|teardown|audit)$/.test(url)) return Response.json([]);
-    if (url.endsWith('/ownership-changes')) return Response.json({ changes: [] });
-    if (url.endsWith('/deployments')) return Response.json({ deployments: [], nextCursor: null, sources: [], protectionNames: {} });
+    if (url.endsWith('/workspace')) return workspaceSnapshotResponse({ managed: [managedWeb] });
+    if (url.endsWith('/audit')) return Response.json([]);
     return Response.json({});
   });
   vi.stubGlobal('fetch', fetchMock);

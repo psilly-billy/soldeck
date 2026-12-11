@@ -33,7 +33,9 @@ import {
   type DiscoveryPhase,
   type DiscoveryRun,
   type ExternalResourceScan,
+  type InventoryCoverage,
   type ExternalResource,
+  type DiscoveryScanContext,
   type ExternalResourceDiscoveryPort,
   type ExternalResourceObservation,
   type ObserveResourceOptions,
@@ -181,6 +183,17 @@ export async function ensureDiscoveryQueue(boss: PgBoss): Promise<void> {
 
 type StoredDiscoveryPhase = DiscoveryPhase & { jobId?: string };
 type StoredInventoryPhase = DiscoveryRun['inventory'] & { jobId?: string };
+
+/** What the last finished inventory read of a project left unread (`readInventoryCoverage`). */
+export interface InventoryCoverageSummary {
+  discoveryId: string;
+  status: 'succeeded' | 'partial' | 'failed';
+  completedAt: string | null;
+  /** The phase's own sentence when the whole read failed. */
+  errorMessage: string | null;
+  /** Every coverage entry that is not complete, in the order the sync wrote them. */
+  gaps: InventoryCoverage[];
+}
 
 const terminalDiscoveryJobStates = new Set(['failed', 'cancelled', 'expired', 'completed']);
 const nonterminalDiscoveryStatuses = new Set(['queued', 'running']);
@@ -357,6 +370,47 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
         requestedAt: toIsoString(run.requestedAt),
         inventory: stripPhaseJobId(inventory as StoredInventoryPhase),
         architecture: stripPhaseJobId(architecture),
+      };
+    },
+
+    /**
+     * What the last finished inventory read of this project left unread: its status and every
+     * coverage entry that is not complete (an API that is off, a refused listing, a region closed
+     * by a location policy…). Null before the first finished sync. A superseded run (`skipped`) is
+     * not one: the newer run's answer counts. Same rules as the list: a hidden project is "not found".
+     */
+    async readInventoryCoverage(cloudTargetId: string): Promise<InventoryCoverageSummary | null> {
+      await refuseHidden(pool, scope, cloudTargetId, projectMissing);
+      const { rows: [run] } = await pool.query<{ discoveryId: string; inventory: StoredInventoryPhase }>(
+        `SELECT dr.discovery_id AS "discoveryId", dr.inventory
+         FROM discovery_runs dr JOIN cloud_targets ct
+           ON (ct.organization_id, ct.id) = (dr.organization_id, dr.cloud_target_id)
+         WHERE dr.organization_id = $1 AND dr.cloud_target_id = $2 AND ct.disconnected_at IS NULL
+           AND dr.inventory->>'status' IN ('succeeded', 'partial', 'failed')
+         ORDER BY dr.requested_at DESC, dr.discovery_id DESC LIMIT 1`,
+        [organizationId, cloudTargetId],
+      );
+      if (!run) {
+        // A project that does not exist (or is disconnected) ends exactly as a hidden one: not found.
+        const { rowCount } = await pool.query(
+          'SELECT 1 FROM cloud_targets WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL',
+          [organizationId, cloudTargetId],
+        );
+        if (!rowCount) throw projectMissing();
+        return null;
+      }
+      const coverage = Array.isArray(run.inventory.coverage) ? run.inventory.coverage : [];
+      return {
+        discoveryId: run.discoveryId,
+        status: run.inventory.status as InventoryCoverageSummary['status'],
+        completedAt: run.inventory.completedAt ?? null,
+        errorMessage: run.inventory.errorMessage ?? null,
+        gaps: coverage.filter(entry => entry.status !== 'complete').map(entry => ({
+          resourceType: entry.resourceType, scope: entry.scope, status: entry.status, count: entry.count, message: entry.message ?? null,
+          // An API that is off: which one, and the command that turns it on (stored from this version on).
+          ...(typeof entry.service === 'string' && { service: entry.service }),
+          ...(typeof entry.enableCommand === 'string' && { enableCommand: entry.enableCommand }),
+        })),
       };
     },
 
@@ -769,7 +823,8 @@ export async function runDiscoveryWorker(
   pool: Pool,
   boss: PgBoss,
   discoveryPort: ExternalResourceDiscoveryPort,
-  discoverArchitecture?: (target: Readonly<CloudTarget>) => Promise<ProjectArchitecture>,
+  /** `context.syncId`: the sync's `discoveryId`, shared with its inventory scan (the two share their Google reads). */
+  discoverArchitecture?: (target: Readonly<CloudTarget>, context: DiscoveryScanContext) => Promise<ProjectArchitecture>,
   /** Whether Google reports the project as deleted. Never throws. Without it, nothing is asked. */
   readProjectLifecycle?: (target: Readonly<CloudTarget>) => Promise<GoogleProjectLifecycle>,
 ) {
@@ -782,7 +837,7 @@ export async function runDiscoveryWorker(
         await finishPhase(pool, job.data, target, 'architecture', { status: 'skipped', errorMessage: null });
         return;
       }
-      const snapshot = await discoverArchitecture(target);
+      const snapshot = await discoverArchitecture(target, { syncId: job.data.discoveryId });
       if (snapshot.projectId !== target.projectId) throw new Error('Architecture scan target mismatch.');
       const status = snapshot.coverage.length && snapshot.coverage.every(isCompleteArchitectureCoverage) ? 'succeeded'
         : snapshot.coverage.some(entry => isCompleteArchitectureCoverage(entry) || entry.status === 'partial') ? 'partial' : 'failed';
@@ -816,7 +871,7 @@ export async function runDiscoveryWorker(
     );
     let scan: ExternalResourceScan & { snapshotResources?: ExternalResourceScan['resources'] };
     try {
-      scan = await discoveryPort.discoverExternalResources(target);
+      scan = await discoveryPort.discoverExternalResources(target, { syncId: discoveryId });
     } catch {
       await finishPhase(pool, job.data, target, 'inventory',
         { status: 'failed', errorMessage: 'External Resource discovery failed.' }, undefined, auditFailure);

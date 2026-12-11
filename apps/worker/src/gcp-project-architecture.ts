@@ -1,6 +1,7 @@
 import type { ArchitectureCoverage, ArchitectureCoverageIssue, ProjectArchitecture } from '@soldeck/core';
 import { ArchitectureGraph, type GcpRecord, type ListedResource, list, object, string } from './gcp-architecture-graph';
 import { LOCATION_POLICY_GAP, locationPolicyCheck, REGION_NOT_OPENED, type LocationPolicyCheck } from './gcp-ops-adapter';
+import type { SyncReads } from './gcp-sync-reads';
 
 interface ArchitectureSource {
   name: string;
@@ -9,8 +10,14 @@ interface ArchitectureSource {
   permission: string;
   endpoint: string;
   collection: string;
-  scope?: 'global' | 'aggregated' | 'regional';
+  scope?: 'global' | 'aggregated' | 'regional' | 'wildcard';
   locationEndpoint?: string;
+  /**
+   * A list over all regions (`locations/-`), read first. Each region it names as unreachable is
+   * then read on its own. Only when it cannot be read, or does not say which regions it missed,
+   * is every region read on its own (`locationEndpoint`).
+   */
+  wildcardEndpoint?: string;
   /**
    * A list over all regions whose `unreachable` names more regions to read: the locations list is
    * not stable (live, it left out closed regions Cloud Run's services list named).
@@ -40,6 +47,8 @@ function sources(projectId: string): ArchitectureSource[] {
     endpoint: '/v2/' + project + '/locations/{location}/' + collection,
     collection, scope: 'regional', locationEndpoint: '/v1/' + project + '/locations',
     unreachableEndpoint: '/v2/' + project + '/locations/-/services',
+    // Cloud Run lists services over all regions; jobs only region by region (live: `locations/-/jobs` answers 400).
+    ...(collection === 'services' && { wildcardEndpoint: '/v2/' + project + '/locations/-/services' }),
   });
 
   return [
@@ -89,8 +98,8 @@ function sources(projectId: string): ArchitectureSource[] {
     },
     {
       name: 'storage.buckets', kind: 'bucket', api: 'storage.googleapis.com', permission: 'storage.buckets.list',
+      // The whole listing, as the inventory scan reads it: one sync asks Google once for both.
       endpoint: '/storage/v1/b?project=' + encodeURIComponent(projectId), collection: 'items',
-      fields: 'items(name,location,locationType,storageClass),nextPageToken',
     },
     {
       name: 'dns.managedZones', kind: 'dns-zone', api: 'dns.googleapis.com', permission: 'dns.managedZones.list',
@@ -104,7 +113,7 @@ function sources(projectId: string): ArchitectureSource[] {
     },
     {
       name: 'secretmanager.secrets', kind: 'secret', api: 'secretmanager.googleapis.com', permission: 'secretmanager.secrets.list',
-      endpoint: '/v1/' + project + '/secrets', collection: 'secrets', fields: 'secrets(name),nextPageToken',
+      endpoint: '/v1/' + project + '/secrets', collection: 'secrets',
     },
   ];
 }
@@ -112,35 +121,6 @@ function sources(projectId: string): ArchitectureSource[] {
 function warn(value: unknown): boolean {
   const warning = object(value);
   return Boolean(warning && warning.code !== 'NO_RESULTS_ON_PAGE');
-}
-
-/**
- * Every region a list over all regions names as unreachable, on every page. Null when that is not
- * known: a page failed, or named something that is not a region.
- */
-async function readUnreachable(request: (url: string) => Promise<GcpRecord>, url: URL): Promise<string[] | null> {
-  const regions = new Set<string>();
-  const seen = new Set<string>();
-  try {
-    for (let pageNumber = 0; pageNumber < 200; pageNumber++) {
-      const page = await request(url.toString());
-      if (!object(page)) return null;
-      const unreachable = page.unreachable ?? [];
-      if (!Array.isArray(unreachable)) return null;
-      for (const region of unreachable) {
-        if (typeof region !== 'string' || !/^[a-z]+-[a-z]+[0-9]+$/.test(region)) return null;
-        regions.add(region);
-      }
-      const next = string(page.nextPageToken);
-      if (!next) return [...regions].sort();
-      if (seen.has(next)) return null;
-      seen.add(next);
-      url.searchParams.set('pageToken', next);
-    }
-  } catch {
-    return null;
-  }
-  return null;
 }
 
 /**
@@ -197,6 +177,8 @@ interface PageResult {
   failure?: ReturnType<typeof coverageFailure>;
   policyRestricted?: boolean;
   issues?: ArchitectureCoverageIssue[];
+  /** A list over all regions: the regions it named as unreachable, or null when that is not known. */
+  unreachable?: string[] | null;
 }
 
 function limitRequests<T>(limit: number, request: (url: string) => Promise<T>) {
@@ -231,6 +213,9 @@ async function readPages(
   if (source.fields) url.searchParams.set('fields', source.fields);
 
   const result: PageResult = { resources: [], incomplete: false };
+  const wildcard = source.scope === 'wildcard';
+  const unreachable = new Set<string>();
+  let unreachableKnown = true;
   const issue = (message: string, scope?: string) => {
     result.incomplete = true;
     (result.issues ??= []).push({ status: 'failed', reason: 'request_failed',
@@ -271,7 +256,16 @@ async function readPages(
     }
     warningIssue(page.warning, region);
     if (Array.isArray(page.warnings)) for (const warning of page.warnings) warningIssue(warning, region);
+    if (wildcard && page.unreachable !== undefined && page.unreachable !== null) {
+      const named = page.unreachable;
+      if (Array.isArray(named) && named.every(region => typeof region === 'string' && /^[a-z]+-[a-z]+[0-9]+$/.test(region))) {
+        for (const region of named as string[]) unreachable.add(region);
+      } else {
+        unreachableKnown = false;
+      }
+    }
     for (const key of ['unreachable', 'unreachables', 'missingZones']) {
+      if (wildcard && key === 'unreachable') continue;
       if (!Array.isArray(page[key])) continue;
       for (const missing of page[key]) {
         const scope = typeof missing === 'string' && /^[a-zA-Z0-9/_-]{1,200}$/.test(missing) ? missing : undefined;
@@ -291,22 +285,37 @@ async function readPages(
     } else {
       const items = source.scope === 'global' ? page.items : page[source.collection];
       for (const value of list(items)) {
-        result.resources.push({ value, scope: source.scope === 'global' ? 'global' : region });
+        const scope = source.scope === 'global' ? 'global'
+          : wildcard ? /\/locations\/([a-z][a-z0-9-]+)\//.exec(string(value.name) ?? '')?.[1] : region;
+        result.resources.push({ value, scope });
       }
     }
 
     const nextToken = string(page.nextPageToken);
-    if (!nextToken) return result;
+    if (!nextToken) {
+      if (wildcard) result.unreachable = unreachableKnown ? [...unreachable].sort() : null;
+      return result;
+    }
     if (seenTokens.has(nextToken)) break;
     seenTokens.add(nextToken);
     url.searchParams.set('pageToken', nextToken);
   }
   result.incomplete = true;
+  if (wildcard) result.unreachable = null;
   return result;
 }
 
+/** The region IDs a locations list named, in its order. */
+function regionsOf(locations: PageResult): string[] {
+  return [...new Set(locations.resources.flatMap(({ value }) => {
+    const region = string(value.locationId);
+    return region && /^[a-z][a-z0-9-]+$/.test(region) ? [region] : [];
+  }))];
+}
+
 function combineResults(regions: PageResult[], locations: PageResult): PageResult {
-  if (regions.length === 0) return { ...locations, resources: [] };
+  // A list of its own: the locations list is shared by sources that each add their own issues.
+  if (regions.length === 0) return { ...locations, resources: [], ...(locations.issues && { issues: [...locations.issues] }) };
   const failure = locations.failure ?? regions.find(result => result.failure)?.failure;
   const succeeded = regions.some(result => !result.failure && !result.policyRestricted);
   const allPolicyRestricted = !locations.failure && !failure && regions.every(result => result.policyRestricted);
@@ -322,7 +331,20 @@ function combineResults(regions: PageResult[], locations: PageResult): PageResul
 export async function discoverGcpProjectArchitecture(
   client: GcpArchitectureClient,
   projectId: string,
+  /** The worker's sync: listings the inventory scan of the same sync also reads are read once (`SyncReads`). */
+  syncReads?: SyncReads,
+  /** The sync's `discoveryId`. Without it the map reads alone. */
+  syncId?: string,
 ): Promise<ProjectArchitecture> {
+  const session = await syncReads?.join(projectId, 'architecture', syncId);
+  try {
+    return await discover(session ?? client, projectId);
+  } finally {
+    session?.release('architecture');
+  }
+}
+
+async function discover(client: GcpArchitectureClient, projectId: string): Promise<ProjectArchitecture> {
   const discoveredAt = new Date().toISOString();
   const signal = AbortSignal.timeout(80_000);
   const graph = new ArchitectureGraph(projectId, discoveredAt);
@@ -346,7 +368,30 @@ export async function discoverGcpProjectArchitecture(
   const closedRegions: LocationPolicyCheck = () => policyCheck().catch((error: unknown) =>
     ({ kind: 'unreadable' as const, reason: error instanceof Error ? error.message : String(error) }));
   const locationLists = new Map<string, Promise<PageResult>>();
-  const unreachableLists = new Map<string, Promise<string[] | null>>();
+  const readLocations = (source: ArchitectureSource) => {
+    const endpoint = source.locationEndpoint!;
+    const locationKey = `${source.api}:${endpoint}`;
+    let locations = locationLists.get(locationKey);
+    if (!locations) {
+      locations = readPages(request, { ...source, scope: undefined, endpoint, collection: 'locations' }, projectId, closedRegions);
+      locationLists.set(locationKey, locations);
+    }
+    return locations;
+  };
+  const wildcardLists = new Map<string, Promise<PageResult>>();
+  // A list over all regions, read once for the whole map: Cloud Run services come from it, and its
+  // `unreachable` names the regions Cloud Run jobs are also read in.
+  const readWildcard = (endpoint: string, api: string) => {
+    let listed = wildcardLists.get(endpoint);
+    if (!listed) {
+      const owner = inventory.find(source => source.wildcardEndpoint === endpoint);
+      const collection = owner?.collection ?? endpoint.slice(endpoint.lastIndexOf('/') + 1);
+      listed = readPages(request, { ...(owner ?? { name: endpoint, kind: collection, api, permission: '' }),
+        collection, scope: 'wildcard', endpoint }, projectId, closedRegions);
+      wildcardLists.set(endpoint, listed);
+    }
+    return listed;
+  };
   const pending = new Map<string, Promise<PageResult>>();
   const readSource = async (source: ArchitectureSource): Promise<PageResult> => {
     if (source.parentSource) {
@@ -360,27 +405,34 @@ export async function discoverGcpProjectArchitecture(
       const scopedResults = await Promise.all([...names].map(name => readPages(request, source, projectId, closedRegions, name)));
       return combineResults(scopedResults, { ...parentResult, incomplete: parentResult.incomplete || names.size !== parentResult.resources.length });
     }
-    if (!source.locationEndpoint) return readPages(request, source, projectId, closedRegions);
-    const locationKey = `${source.api}:${source.locationEndpoint}`;
-    let locations = locationLists.get(locationKey);
-    if (!locations) {
-      locations = readPages(request, { ...source, scope: undefined, endpoint: source.locationEndpoint, collection: 'locations' }, projectId, closedRegions);
-      locationLists.set(locationKey, locations);
+    if (source.wildcardEndpoint) {
+      // One list over all regions, then each region it could not read, by the closed-region rule.
+      // The locations list is read anyway (jobs, and the fallback below); asked first, as before,
+      // so its refusal names this source's permission.
+      const locations = source.locationEndpoint ? readLocations(source) : undefined;
+      const listed = await readWildcard(source.wildcardEndpoint, source.api);
+      if (!listed.failure && listed.unreachable) {
+        // In the order a read region by region names them: the locations list first.
+        const unreachable = new Set(listed.unreachable);
+        const listedRegions = locations ? regionsOf(await locations) : [];
+        const ordered = [...new Set([...listedRegions.filter(region => unreachable.has(region)), ...unreachable])];
+        const named = await Promise.all(ordered.map(region => readPages(request, source, projectId, closedRegions, region)));
+        return combineResults([{ ...listed, unreachable: undefined }, ...named], { resources: [], incomplete: false });
+      }
+      // Not read, or no word on which regions were missed: every region on its own, as below.
     }
-    const locationResult = await locations;
-    const regionIds = new Set(locationResult.resources.flatMap(({ value }) => {
-      const region = string(value.locationId);
-      return region && /^[a-z][a-z0-9-]+$/.test(region) ? [region] : [];
-    }));
+    if (!source.locationEndpoint) return readPages(request, source, projectId, closedRegions);
+    const locationResult = await readLocations(source);
+    // An API that is off answers every read so (its locations list too): the source shows just that.
+    if (locationResult.failure?.reason === 'api_disabled') {
+      return { ...locationResult, resources: [], ...(locationResult.issues && { issues: [...locationResult.issues] }) };
+    }
+    const regionIds = new Set(regionsOf(locationResult));
     const listedCount = regionIds.size;
     let unknownUnreachable = false;
     if (source.unreachableEndpoint) {
-      let unreachable = unreachableLists.get(source.unreachableEndpoint);
-      if (!unreachable) {
-        unreachable = readUnreachable(request, new URL('https://' + source.api + source.unreachableEndpoint));
-        unreachableLists.set(source.unreachableEndpoint, unreachable);
-      }
-      const named = await unreachable;
+      const listed = await readWildcard(source.unreachableEndpoint, source.api);
+      const named = listed.failure ? null : listed.unreachable;
       if (named) for (const region of named) regionIds.add(region);
       else unknownUnreachable = true;
     }
