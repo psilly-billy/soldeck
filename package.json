@@ -18,7 +18,7 @@
     "worker": "pnpm --filter @soldeck/worker start",
     "build": "pnpm typecheck && pnpm --filter @soldeck/web build",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint .",
+    "lint": "node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js .",
     "test": "vitest run",
     "test:unit": "vitest run --project unit",
     "test:ui": "vitest run --project ui",

@@ -308,8 +308,8 @@ describe('Delete application dialog', () => {
     expect(within(production).getByTestId('deletion-environment-reason').className).toContain('[overflow-wrap:anywhere]');
     expect(within(production).getAllByText('Not finished').length).toBeGreaterThan(0);
     expect(production.textContent).toContain('may already be gone from Google Cloud. Retry deletes what is left.');
-    // The dialog keeps the focus when the button that had it goes away.
-    expect(dialog.contains(document.activeElement)).toBe(true);
+    // The dialog keeps the focus when the button that had it goes away (the dialog moves it in a moment after opening).
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
     expect(within(dialog).getByRole('button', { name: 'Cancel what remains' })).toBeTruthy();
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Retry' }));

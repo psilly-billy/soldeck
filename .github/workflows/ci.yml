@@ -81,6 +81,8 @@ jobs:
 
       # ESLint (eslint.config.mjs): mistakes such as a promise nobody handles, a missed hook
       # dependency or `==` for `===`. Its result does not depend on the Node.js line, so it runs once.
+      # It reads the TypeScript types of the whole repository, so `pnpm lint` gives it more memory
+      # than Node.js allows by default.
       - name: Lint
         if: matrix.node == 24
         run: pnpm lint
