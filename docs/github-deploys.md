@@ -11,7 +11,7 @@ Soldeck can build a branch of a GitHub repository and deploy it to a service. Th
 
 ## Before you start
 
-- A GitHub App registered for your install and connected to a GitHub account (see [Connect a GitHub App](github-app.md)). The person who installs the app must be the owner of the GitHub account or organisation.
+- A GitHub App registered for your install and connected to a GitHub account (see [Connect a GitHub App](github-app.md)). The person who installs the app must be the owner of the GitHub account or organisation. Without one, the Deploy page opens with **Container image** chosen, and the **GitHub repository** option says what is missing and where the guide is in the Soldeck folder (`docs/github-app.md`).
 - A project you chose in Soldeck, and an environment in it.
 - A repository that builds into a container listening on port 8080. Soldeck uses a `Dockerfile` in the repository root if there is one, and otherwise uses Google's Buildpacks builder.
 - A Google account that can create services and start builds in the project (`run.services.create` and `cloudbuild.builds.create`). Point at a disabled button, or focus it, to see what is missing.

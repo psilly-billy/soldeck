@@ -34,6 +34,7 @@ import {
 } from '../packages/db/src/records-rebuild';
 import { DATABASE_SCHEMA_VERSION } from '../packages/db/src/schema-version';
 import { createHarness } from './harness';
+import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
 /*
  * "Rebuild this environment here": records copies written by another install (the format of
@@ -55,7 +56,10 @@ const OLD = new Date(Date.now() - 72 * HOUR).toISOString();
 
 async function project(suffix: string, region = 'us-central1') {
   const projectId = `rb-${suffix}-${randomUUID().slice(0, 6)}`.slice(0, 30);
-  return harness.targets.register({ projectId, displayName: projectId, defaultRegion: region });
+  const target = await harness.targets.register({ projectId, displayName: projectId, defaultRegion: region });
+  // These tests add the environments themselves (an older Soldeck's project had none until opened).
+  await withoutDefaultEnvironment(harness.pool, target.id);
+  return target;
 }
 
 function labels(environmentId: string, installId: string | null): Record<string, string> {

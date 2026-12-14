@@ -13,7 +13,7 @@ import { databaseAdministration } from '../packages/db/src/database-admin';
 import { hasActiveSecretVersionReference, reconcileDatabaseAdminMutations } from '../packages/db/src/database-admin-worker';
 import { managedExtras } from '../packages/db/src/managed-extras';
 import { applications } from '../packages/db/src/applications';
-import { createDatabase, DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
+import { createDatabase, DEFAULT_ORGANIZATION_ID, reconcileStuckChangesEverywhere } from '../packages/db/src/index';
 import { ensureStructuralQueue, managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
 import { approvalBody, approvalOf } from './change-approval';
@@ -220,6 +220,8 @@ describe('Managed Service provisioning', () => {
       created_at = clock_timestamp() - interval '6 minutes', confirmed_at = NULL
       WHERE id = $1`, [change.id]);
 
+    // The worker's sweep records it; reads show changes as stored.
+    await reconcileStuckChangesEverywhere(harness.pool);
     await expect(recoveryService().getChange(change.id)).resolves.toMatchObject({ status: 'recovery_required' });
     await expect(recoveryService().upsertService(env.id, serviceSpec)).rejects.toThrow(/locked|active|recovery/i);
     tofu.setRecoveryOutcome(planRef, { outcome: 'resumed', nativeName: serviceSpec.name, state });

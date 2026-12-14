@@ -37,7 +37,7 @@ export default async function ExternalResourcesPage({
   }
 
   const targetsService = await getCloudTargets(auth.actor);
-  const targets = await targetsService.list({ readOnly: true });
+  const targets = await targetsService.list();
   const target = targets.find(item => item.id === requestedTargetId);
 
   if (!target) {

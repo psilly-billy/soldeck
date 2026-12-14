@@ -58,8 +58,8 @@ Restore it with a Soldeck version that uses schema version 47 (the one you have 
 The output ends with the exact commands to restore the file. These are the same commands shown in "Restore a backup" below. If the backup fails, it explains why and exits with an error, for example:
 
 ```text
-Backup failed: the Soldeck database container is not running.
-  Start it with pnpm setup:local (or docker compose up -d --wait), then run pnpm backup again.
+Backup failed: Soldeck's database is 127.0.0.1:5439/soldeck, but this checkout's database container is not running, and no other running container publishes 127.0.0.1:5439. Soldeck will not guess which database that is, and pg_dump was not found on this computer.
+  If it is this checkout's database: start Docker and the container (pnpm setup:local), then try again
 ```
 
 The command also reports two other failures:
@@ -289,6 +289,8 @@ For GitHub deploys, `SOLDECK_GITHUB_APP_BASE_URL` must match the address you ope
 After this upgrade, Soldeck shows a project only while the signed-in Google account can reach it in Google Cloud. If you used this install with more than one Google account, each account now sees only the projects it can reach. Other projects are hidden rather than deleted, and they reappear when an account that can reach them signs in. Queued work for a hidden project waits until then.
 
 If an expected project is missing after the upgrade, check in the Google Cloud console that your signed-in account can open it. Soldeck checks with Google again within a minute when you open the project's address, and every 15 minutes otherwise.
+
+Projects added by an older version that still show **Not checked yet** are checked once when the worker starts, if your signed-in account reaches them; others keep **Not checked yet** until an account that reaches them signs in and the worker starts again, or until someone clicks **Check again**. See [Choosing a project to manage](projects.md#choosing-a-project-to-manage).
 
 This upgrade adds five columns to stored projects (to track projects deleted in Google Cloud) and one small table that remembers which projects each account can reach. Existing data is not rewritten.
 

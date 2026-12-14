@@ -283,7 +283,7 @@ describe('AccountProjects (choose your projects)', () => {
     expect(screen.getByText('No project matches.')).toBeTruthy();
   });
 
-  it('choosing projects creates them in Soldeck and starts the read-only check, nothing else', async () => {
+  it('choosing projects creates them in Soldeck, nothing else: the server queues each read-only check itself', async () => {
     const calls = stubDiscovery();
     renderWithRouter(<AccountProjects />);
     await screen.findByTestId('access-summary');
@@ -300,9 +300,7 @@ describe('AccountProjects (choose your projects)', () => {
     const posts = calls.filter(call => call.method === 'POST' && !call.url.startsWith('/api/account/'));
     expect(posts).toEqual([
       { url: '/api/cloud-targets', method: 'POST', body: { projectId: 'shop-prod', displayName: 'Shop prod', defaultRegion: 'us-central1' } },
-      { url: '/api/cloud-targets/22222222-2222-4222-8222-000000000001', method: 'POST' },
       { url: '/api/cloud-targets', method: 'POST', body: { projectId: 'my-sandbox', displayName: 'My sandbox', defaultRegion: 'us-central1' } },
-      { url: '/api/cloud-targets/22222222-2222-4222-8222-000000000002', method: 'POST' },
     ]);
     expect(window.localStorage.getItem('soldeck-default-region')).toBe('us-central1');
     expect(screen.getAllByRole('link', { name: 'Open' })[0]!.getAttribute('href')).toBe('/projects/22222222-2222-4222-8222-000000000001');
@@ -328,7 +326,8 @@ describe('AccountProjects (choose your projects)', () => {
     expect((screen.getByRole('checkbox', { name: 'Manage Shop prod with Soldeck' }) as HTMLInputElement).checked).toBe(true);
   });
 
-  it('adds a project by its ID', async () => {
+  it('adds a project by its ID, in the region the user chose: none is filled in', async () => {
+    window.localStorage.setItem('soldeck-default-region', 'asia-east1');
     const calls = stubDiscovery();
     renderWithRouter(<AccountProjects />);
     await screen.findByTestId('access-summary');
@@ -336,11 +335,21 @@ describe('AccountProjects (choose your projects)', () => {
     fireEvent.change(input, { target: { value: 'Not An Id' } });
     await act(async () => { fireEvent.submit(input.closest('form')!); });
     expect(screen.getByText(/Enter a Google Cloud project ID/)).toBeTruthy();
+
+    // No region is chosen for the user, not even the one remembered from the list above.
     fireEvent.change(input, { target: { value: 'hidden-project-1' } });
+    const region = screen.getByTestId('manual-region') as HTMLSelectElement;
+    expect(region.value).toBe('');
+    expect((screen.getAllByRole('button', { name: 'Manage with Soldeck' }).at(-1) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { fireEvent.submit(input.closest('form')!); });
+    expect(screen.getByText(/Choose the region where Soldeck creates new services/)).toBeTruthy();
+    expect(calls.some(call => call.url === '/api/cloud-targets' && call.method === 'POST')).toBe(false);
+
+    fireEvent.change(region, { target: { value: 'us-east1' } });
     await act(async () => { fireEvent.submit(input.closest('form')!); });
     await waitFor(() => expect(calls.some(call => call.url === '/api/cloud-targets' && call.method === 'POST')).toBe(true));
-    expect(calls.find(call => call.url === '/api/cloud-targets' && call.method === 'POST')!.body)
-      .toEqual({ projectId: 'hidden-project-1', displayName: 'hidden-project-1', defaultRegion: 'europe-west1' });
+    expect(calls.filter(call => call.method === 'POST' && !call.url.startsWith('/api/account/')))
+      .toEqual([{ url: '/api/cloud-targets', method: 'POST', body: { projectId: 'hidden-project-1', displayName: 'hidden-project-1', defaultRegion: 'us-east1' } }]);
   });
 
   it('offers Reconnect for a project Soldeck managed before, instead of adding it twice', async () => {

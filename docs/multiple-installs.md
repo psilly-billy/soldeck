@@ -112,7 +112,7 @@ If you do not want a copied environment in this install at all, open its **Setti
 
 This deletes only Soldeck's local records for that environment: its resource list, changes, deployments, teardowns and blueprint launches in this database. Any unfinished work recorded for it (waiting for approval, queued or needing recovery) is marked failed or cancelled so nothing runs later. Nothing changes in Google Cloud, nothing is torn down, and no state files are touched. If the original install is still running, it continues managing those resources. Activity records "Forget environment (copied database)".
 
-Every other action on a copied environment (apply, deploy, teardown, ordinary delete and so on) asks you to confirm first. **Forget this environment** is refused for environments that did not come from another install's database; for those, tear down their resources first, then delete the environment. If you forget the last environment of a connected project, Soldeck creates a fresh `default` environment on your next visit.
+Every other action on a copied environment (apply, deploy, teardown, ordinary delete and so on) asks you to confirm first. **Forget this environment** is refused for environments that did not come from another install's database; for those, tear down their resources first, then delete the environment. If you forget the last environment of a connected project, the project page offers to create a new `default` environment.
 
 ### Existing databases and the install label
 
@@ -129,6 +129,14 @@ Soldeck stores your confirmation with the work it starts (the change, teardown, 
 - Copying the whole Postgres data directory at the file level keeps the same database fingerprint, so Soldeck does **not** detect it. Treat it like any other copy and never run it alongside the original.
 - Some hosted Postgres services do not expose the database fingerprint. In that case copy detection is off and the install id never changes automatically; `pnpm doctor` tells you when this applies.
 - A `pg_dump` and restore (including a Postgres major version upgrade done that way) changes the fingerprint. Afterwards, the install takes a new id and warns before working on its environments until you answer **Yes, this install replaces the original** (or run `pnpm doctor --take-over`).
+
+## Two folders and one database container
+
+A second Soldeck folder can use the PostgreSQL container that the first folder started, with a database name of its own, instead of starting a container of its own. `pnpm setup:local` in the second folder then leaves that container alone (see [Troubleshooting](troubleshooting.md)).
+
+Backups still work in the second folder. Its own Compose project has no container, so `pnpm backup`, the backup `pnpm start` takes before a schema upgrade, and the worker's daily backup run `pg_dump` inside the first folder's container with `docker exec`. They say so: "through the database container started by another Soldeck folder". `pnpm doctor` shows it as "Backup route" every time it runs, and the Status page says it after the first automatic backup. The backups go to the second folder's own `backups/` folder.
+
+Soldeck uses that container only after two checks. First, it is the only running container that publishes the address's port on this computer, and it runs the official PostgreSQL image. Second, it runs the same database server that `DATABASE_URL` reaches: Soldeck asks the server for its identity (its `system_identifier` and the time it started) once through `DATABASE_URL` and once inside the container, connected to the database named in `DATABASE_URL`, and the two answers must be equal. If either check fails, Soldeck uses the `pg_dump` installed on this computer when there is one, because it connects through `DATABASE_URL` itself. Otherwise the backup stops and says what it found and what to do. The first folder's container must be running for the second folder's backups. See [Take a backup](backup-and-restore.md#take-a-backup).
 
 ## Rebuilding an environment from its records copy
 

@@ -219,7 +219,7 @@ function DeleteEnvironment({ disconnected }: { disconnected: boolean }) {
   const onlyNote = disabledReason || !onlyEnvironment ? null
     : disconnected
       ? 'This is the only environment of this project. Without it, Soldeck no longer lists the project.'
-      : 'This is the only environment of this project. Soldeck makes a new empty one the next time you open the project.';
+      : 'This is the only environment of this project. The project page then offers to create a new empty one named default.';
   const canOpen = !disabledReason;
   const canSubmit = canOpen && !pending && confirmText === environment.name;
 
@@ -382,7 +382,7 @@ export function ForgetCopiedEnvironment() {
         title: 'Environment forgotten',
         description: `Soldeck no longer lists ${environment.name}. Its cloud resources were not changed.`,
       });
-      // A connected project gets a fresh default environment on the next visit; a disconnected
+      // A connected project with no environment left offers to create a default one on its page; a disconnected
       // project with nothing left is no longer listed.
       router.push(result?.projectConnected === false && !result.remainingEnvironments ? '/' : workspaceHref(target.id));
     } catch (failure) {

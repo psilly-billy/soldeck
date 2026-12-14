@@ -133,6 +133,7 @@ describe('Sign-in before service/provider execution (Soldeck has no roles)', () 
           body: JSON.stringify({ projectId: 'p', displayName: 'd', defaultRegion: 'us-central1' }),
         }),
         factorySpy,
+        { readProject: async () => ({ state: 'ACTIVE' as const, deleteTime: null }) },
       ),
       upsertService(
         randomUUID(),
@@ -503,16 +504,22 @@ describe('Audit attribution and row isolation (PostgreSQL)', () => {
         body: JSON.stringify({ projectId: allowedProjA, displayName: 'Org A Allowed', defaultRegion: 'us-central1' }),
       }),
       getTargets,
+      { readProject: async () => ({ state: 'ACTIVE' as const, deleteTime: null }) },
     );
     expect(allowedRes.status).toBe(201);
     const created = await allowedRes.json();
 
     // The audit log records the signed-in Google account.
     const { rows: targetAudit } = await pool.query<{ actor: string; action: string }>(
-      `SELECT actor, action FROM audit_log WHERE organization_id = $1 AND cloud_target_id = $2`,
+      `SELECT actor, action FROM audit_log WHERE organization_id = $1 AND cloud_target_id = $2 ORDER BY id`,
       [ORG_A, created.id],
     );
-    expect(targetAudit).toEqual([{ actor: SIGNED_IN, action: 'registered' }]);
+    // Adding it also queued its check and created its default environment, all as the signed-in account.
+    expect(targetAudit).toEqual([
+      { actor: SIGNED_IN, action: 'registered' },
+      { actor: SIGNED_IN, action: 'verification_requested' },
+      { actor: SIGNED_IN, action: 'environment_created' },
+    ]);
   });
 });
 

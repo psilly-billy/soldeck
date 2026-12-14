@@ -83,12 +83,13 @@ function systemResourceAdoptionWarning(subject: {
   return system ? systemResourceWarning(system, 'add this resource to an Environment') : null;
 }
 
-export const ownershipColumns = `id, organization_id AS "organizationId", environment_id AS "environmentId",
-  cloud_target_id AS "cloudTargetId", action, status,
+const ownershipColumnsWith = (status: string) => `id, organization_id AS "organizationId", environment_id AS "environmentId",
+  cloud_target_id AS "cloudTargetId", action, ${status} AS status,
   jsonb_build_object('projectId', project_id, 'region', region, 'nativeName', native_name) AS identity,
   managed_resource_id AS "managedResourceId", external_resource_id AS "externalResourceId",
   preview, preview_digest AS "previewDigest", expires_at::text AS "expiresAt",
   created_at::text AS "createdAt", completed_at::text AS "completedAt", error_message AS "errorMessage"`;
+export const ownershipColumns = ownershipColumnsWith('status');
 
 export async function ownershipTransaction<T>(pool: Pool, run: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
@@ -141,20 +142,49 @@ export async function readOwnershipEnvironment(
   return environment;
 }
 
-async function expire(pool: Pool | PoolClient, organizationId: string) {
+/**
+ * Records ownership changes whose background job died (planning or executing with no queued or
+ * running job: failed, or recovery needed once Google Cloud was changed) and previews whose time to
+ * confirm ran out (expired). Run by the worker's sweep and by requests that change an ownership
+ * change; never by a read. `hidden`: projects the signed-in account cannot reach, left alone.
+ */
+async function expire(pool: Pool | PoolClient, organizationId: string | null, hidden: readonly string[] = []) {
   await pool.query(`UPDATE resource_ownership_changes c SET
     status = CASE WHEN c.status = 'executing' AND c.execution_metadata @> '{"mutationStarted":true}'
       THEN 'recovery_required' ELSE 'failed' END,
     error_message = 'The ownership worker stopped before recording an outcome.',
     completed_at = CASE WHEN c.status = 'executing' AND c.execution_metadata @> '{"mutationStarted":true}'
       THEN NULL ELSE clock_timestamp() END
-    WHERE c.organization_id = $1 AND c.status IN ('planning', 'executing')
+    WHERE ($1::uuid IS NULL OR c.organization_id = $1) AND c.status IN ('planning', 'executing')
+      AND NOT (c.cloud_target_id = ANY($3::uuid[]))
       AND NOT EXISTS (SELECT 1 FROM pgboss.job j WHERE j.name = $2
         AND j.data->>'organizationId' = c.organization_id::text AND j.data->>'id' = c.id::text
-        AND j.state IN ('created', 'retry', 'active'))`, [organizationId, OWNERSHIP_QUEUE]);
+        AND j.state IN ('created', 'retry', 'active'))`, [organizationId, OWNERSHIP_QUEUE, [...hidden]]);
   await pool.query(`UPDATE resource_ownership_changes SET status = 'expired', completed_at = clock_timestamp()
-    WHERE organization_id = $1 AND status = 'awaiting_confirmation' AND expires_at <= clock_timestamp()`, [organizationId]);
+    WHERE ($1::uuid IS NULL OR organization_id = $1) AND status = 'awaiting_confirmation' AND expires_at <= clock_timestamp()
+      AND NOT (cloud_target_id = ANY($2::uuid[]))`, [organizationId, [...hidden]]);
 }
+
+/** Every minute the ownership worker records dead and expired ownership changes. */
+export const OWNERSHIP_RECONCILIATION_QUEUE = 'resource-ownership-reconciliation';
+
+/**
+ * The worker's sweep for ownership changes (adopt, release, "This is mine"): one whose job died is
+ * recorded as failed (or as needing recovery), a preview past its time is recorded as expired.
+ * Pages and other reads show ownership changes as stored, except that a preview past its time
+ * reads as expired at once. Projects the signed-in account cannot reach are left alone.
+ */
+export async function reconcileOwnershipChangesEverywhere(pool: Pool, hiddenCloudTargetIds: readonly string[] = []) {
+  await expire(pool, null, hiddenCloudTargetIds);
+}
+
+/**
+ * The columns as a reader sees them: a preview whose time to confirm ran out reads as expired, so
+ * nobody is offered a confirmation that would be refused. The row itself is recorded as expired by
+ * the worker's sweep (or the next request that changes it); a read writes nothing.
+ */
+const ownershipReadColumns = ownershipColumnsWith(
+  `CASE WHEN status = 'awaiting_confirmation' AND expires_at <= clock_timestamp() THEN 'expired' ELSE status END`);
 
 function validateId(id: string) {
   if (!isUuid(id)) throw new OwnershipRequestError('Resource not found.', 404);
@@ -415,20 +445,18 @@ export function resourceAdoption(pool: Pool, boss: PgBoss, actor: ActorContext,
       preview('release', id, requestId, undefined, undefined, confirmOverrides),
     async read(id: string) {
       validateId(id);
-      await expire(pool, org);
       const { rows: [change] } = await pool.query<OwnershipChange>(
-        `SELECT ${ownershipColumns} FROM resource_ownership_changes
+        `SELECT ${ownershipReadColumns} FROM resource_ownership_changes
          WHERE organization_id = $1 AND id = $2 AND NOT (cloud_target_id = ANY($3::uuid[]))`, [org, id, hidden]);
       if (!change) throw new OwnershipRequestError('Ownership change not found.', 404);
       return forReader(pool, change);
     },
     async list(environmentId: string) {
       validateId(environmentId);
-      await expire(pool, org);
       return ownershipTransaction(pool, async client => {
         await readOwnershipEnvironment(client, org, environmentId, false, hidden);
         const { rows } = await client.query<OwnershipChange>(
-          `SELECT ${ownershipColumns} FROM resource_ownership_changes
+          `SELECT ${ownershipReadColumns} FROM resource_ownership_changes
            WHERE organization_id = $1 AND environment_id = $2 AND NOT (cloud_target_id = ANY($3::uuid[]))
            ORDER BY created_at DESC, id`, [org, environmentId, hidden]);
         return Promise.all(rows.map(row => forReader(client, row)));

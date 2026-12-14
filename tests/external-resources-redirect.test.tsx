@@ -72,7 +72,7 @@ describe('/external-resources redirect', () => {
       getCloudTargetsMock.mockResolvedValue({ list });
       await expect(ExternalResourcesPage({ searchParams: params(query) }))
         .rejects.toMatchObject(redirectTo(expected));
-      expect(list).toHaveBeenCalledWith({ readOnly: true });
+      expect(list).toHaveBeenCalledWith();
     }
   });
 

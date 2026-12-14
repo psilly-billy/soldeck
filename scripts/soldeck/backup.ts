@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { loadRootEnv } from './env.mjs';
 import { describeDatabaseUrl, rootDirFrom } from './checks';
 import { displayPath, formatSize, restoreInstructions } from './backup-commands';
-import { BackupFailed, planBackup, readInstallId, systemBackupDeps, writeBackup } from './backup-run';
+import { BackupFailed, backupRouteNote, planBackup, readInstallId, systemBackupDeps, writeBackup } from './backup-run';
 
 const USAGE = [
   'Usage: pnpm backup',
@@ -39,7 +39,8 @@ try {
   // The same route choice and the same writing as the automatic backups (backup-run.ts).
   const plan = await planBackup(rootDir, env, deps);
   if (plan.route.kind === 'host' && plan.route.why) console.log(`Note: ${plan.route.why}`);
-  console.log(`Backing up ${describeDatabaseUrl(plan.connectionString)}${plan.route.kind === 'container' ? " (this checkout's PostgreSQL container)" : ''}...`);
+  const how = plan.route.kind === 'container' ? " (this checkout's PostgreSQL container)" : plan.route.kind === 'shared' ? ` ${backupRouteNote(plan.route)}` : '';
+  console.log(`Backing up ${describeDatabaseUrl(plan.connectionString)}${how}...`);
   // Named with the database's install id, so the backups of a database set up again under the same name are
   // told apart (backup-commands.ts). Without it (no install id yet) the name has none.
   const installId = await readInstallId(plan.connectionString, rootDir);
@@ -51,6 +52,7 @@ try {
 const { file, size, plan } = written;
 const { target, connectionString } = plan;
 const inContainer = plan.route.kind === 'container';
+const sharedContainer = plan.route.kind === 'shared' ? plan.route.container : null;
 
 const shown = displayPath(rootDir, file);
 const version = await schemaVersion(connectionString);
@@ -59,10 +61,17 @@ if (written.warning) console.log(`Warning: ${written.warning}`);
 console.log(`Size: ${formatSize(size)}, took ${written.seconds.toFixed(1)} s${version === null ? '' : `, schema version ${version}`}.`);
 if (version !== null) console.log(`Restore it with a Soldeck version that uses schema version ${version} (the one you have now), not an older one.`);
 console.log('\nTo restore it later (this REPLACES the whole database): stop Soldeck, then run from this folder:');
-const shells: ('powershell' | 'posix')[] = !inContainer ? ['posix'] : process.platform === 'win32' ? ['powershell', 'posix'] : ['posix'];
+if (sharedContainer) {
+  // The container belongs to another folder, which may use the same database name: that Soldeck must be stopped too.
+  console.log(`  (The database is in the container ${sharedContainer.name}${sharedContainer.folder ? `, started from ${sharedContainer.folder}` : ''}. `
+    + 'Stop every Soldeck that uses this database first, also the one in that folder when it uses the same database name.)');
+}
+const viaDocker = inContainer || !!sharedContainer;
+const shells: ('powershell' | 'posix')[] = !viaDocker ? ['posix'] : process.platform === 'win32' ? ['powershell', 'posix'] : ['posix'];
 for (const shell of shells) {
   if (shells.length > 1) console.log(shell === 'powershell' ? '  In PowerShell:' : '  In bash (Git Bash):');
-  for (const line of restoreInstructions({ composeDb: inContainer, target, file: shown, shell })) console.log(`    ${line}`);
+  const steps = restoreInstructions({ composeDb: inContainer, target, file: shown, shell, ...(sharedContainer ? { container: sharedContainer.name } : {}) });
+  for (const line of steps) console.log(`    ${line}`);
 }
 console.log('If pg_restore reports an error, nothing was loaded: do not start Soldeck, fix the cause and restore again.');
 console.log('Then start Soldeck. A restored database counts as a copy: confirm with pnpm doctor --take-over');

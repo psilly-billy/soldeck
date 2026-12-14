@@ -33,6 +33,7 @@ import { DeployButton } from '../apps/web/src/components/workspace/deploy-button
 import { ProjectAccessProvider, resetProjectAccessCache } from '../apps/web/src/components/project-access';
 import { accessAnswer, allBut, deniedReason } from './project-access-fixtures';
 import { DeploymentsTab } from '../apps/web/src/components/workspace/deployments-tab';
+import { GITHUB_APP_GUIDE_PATH, GITHUB_APP_NOT_SET_UP } from '../apps/web/src/components/services/github-app-setup';
 import { NEW_SERVICE_DEFAULTS } from '../apps/web/src/components/workspace/service-defaults';
 import { DEFAULT_EXPOSURE, exposureFromSpec } from '../apps/web/src/components/services/service-exposure';
 import BlueprintsPage from '../apps/web/src/app/blueprints/page';
@@ -49,13 +50,19 @@ const PROMOTED = { id: 'dep-1', status: 'succeeded', revisionName: 'web-00002', 
  */
 function stubApi({ createStatus = 202, changes = ['applying', 'succeeded'], stage = [202] as number[], changeError, rollout = [
   { id: 'dep-1', status: 'rolling_out' }, PROMOTED,
-] as Record<string, unknown>[], stageError = 'The Service has an active Cloud Run update. Try again once it settles.' }: {
+] as Record<string, unknown>[], stageError = 'The Service has an active Cloud Run update. Try again once it settles.', firstDeployment = [true],
+firstImageOutcome = 'waiting' }: {
   createStatus?: number; changes?: string[]; stage?: number[]; changeError?: string; rollout?: Record<string, unknown>[]; stageError?: string;
+  /** `firstImage.outcome` of the change once it ended. A change status `gone` answers 404 (discarded and removed). */
+  firstImageOutcome?: string;
+  /** Whether each read of the new service's deployments already lists the deploy Soldeck queued; the last one repeats. */
+  firstDeployment?: boolean[];
 } = {}) {
   const calls: Call[] = [];
   let changeIndex = 0;
   let stageIndex = 0;
   let rolloutIndex = 0;
+  let listIndex = 0;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
@@ -69,13 +76,19 @@ function stubApi({ createStatus = 202, changes = ['applying', 'succeeded'], stag
     }
     if (url.startsWith('/api/environments/env-1/changes?changeId=chg-1')) {
       const status = changes[Math.min(changeIndex++, changes.length - 1)];
-      return Response.json({ id: 'chg-1', status, errorMessage: status === 'failed' ? changeError ?? 'Quota exceeded.' : null });
+      if (status === 'gone') return Response.json({ error: 'Resource change not found.' }, { status: 404 });
+      return Response.json({ id: 'chg-1', status, errorMessage: status === 'failed' ? changeError ?? 'Quota exceeded.' : null,
+        firstImage: { image: IMAGE, promote: true, outcome: status === 'failed' || status === 'discarded' ? firstImageOutcome : 'waiting' } });
     }
     if (url === '/api/environments/env-1/deployments' && method === 'POST') {
       const status = stage[Math.min(stageIndex++, stage.length - 1)];
       return status === 202
         ? Response.json({ id: 'dep-1', status: 'queued' }, { status: 202 })
         : Response.json({ error: stageError }, { status });
+    }
+    if (url === '/api/environments/env-1/deployments?managedResourceId=svc-1' && method === 'GET') {
+      const listed = firstDeployment[Math.min(listIndex++, firstDeployment.length - 1)];
+      return Response.json({ deployments: listed ? [{ id: 'dep-1', status: 'queued', image: IMAGE }] : [] });
     }
     if (url === '/api/deployments/dep-1' && method === 'GET') {
       return Response.json(rollout[Math.min(rolloutIndex++, rollout.length - 1)]);
@@ -148,12 +161,15 @@ describe('Deploy flow: source step', () => {
     expect([...select.options].map(option => option.text)).toEqual(['staging', 'prod (Protected)']);
   });
 
-  it('keeps GitHub unavailable as a warning without hiding the other sources', () => {
+  it('keeps GitHub unavailable as a warning with the guide and a way to the image source, without hiding the other sources', () => {
     render(<DeployFlow cloudTargetId="t-1" environmentId="env-1" environments={environments} canInstall
-      githubUnavailable="GitHub App setup is unavailable." />);
-    expect(screen.getByText('GitHub App setup is unavailable.')).toBeTruthy();
+      githubUnavailable={GITHUB_APP_NOT_SET_UP} />);
+    expect(screen.getByTestId('github-app-not-set-up').textContent).toBe(GITHUB_APP_NOT_SET_UP);
+    expect(screen.getByTestId('github-app-guide').textContent).toContain(GITHUB_APP_GUIDE_PATH);
+    expect(screen.queryByRole('link', { name: /GitHub App guide/ })).toBeNull();
     expect(screen.queryByTestId('github-form')).toBeNull();
-    fireEvent.click(screen.getByRole('radio', { name: /Container image/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Deploy a container image instead' }));
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /Container image/ }).checked).toBe(true);
     expect(screen.getByLabelText(/Image digest/)).toBeTruthy();
   });
 
@@ -306,7 +322,7 @@ describe('Deploy flow: container image', () => {
       url: '/api/environments/env-1/services', method: 'POST',
       body: {
         name: 'web', port: 8080, cpuPreset: '1', memoryPreset: '512Mi', minInstances: 0, maxInstances: 3,
-        ingress: 'public', computeDriver: 'cloud_run',
+        ingress: 'public', computeDriver: 'cloud_run', firstImage: { image: IMAGE, confirmationText: IMAGE, promote: true },
       },
     });
   });
@@ -322,7 +338,7 @@ describe('Deploy flow: container image', () => {
     expect(exposureFromSpec(NEW_SERVICE_DEFAULTS)).toBe(DEFAULT_EXPOSURE);
   });
 
-  it('creates, waits for setup, deploys and promotes by default, in that order and with the right payloads', async () => {
+  it('sends the image with the create request and only follows the deploy Soldeck starts after setup', async () => {
     const calls = stubApi({ changes: ['planning', 'applying', 'succeeded'] });
     await renderImage();
     fillImageForm();
@@ -341,13 +357,14 @@ describe('Deploy flow: container image', () => {
       'GET /api/environments/env-1/changes?changeId=chg-1',
       'GET /api/environments/env-1/changes?changeId=chg-1',
       'GET /api/environments/env-1/changes?changeId=chg-1',
-      'POST /api/environments/env-1/deployments',
+      'GET /api/environments/env-1/deployments?managedResourceId=svc-1',
       'GET /api/deployments/dep-1',
       'GET /api/deployments/dep-1',
     ]);
-    expect(calls[0].body).toMatchObject({ name: 'api', port: 3000, maxConcurrency: 40 });
     // Standard environment: the image is typed once and sent as its own confirmation, which the server still checks.
-    expect(calls[4].body).toEqual({ managedResourceId: 'svc-1', action: 'stage_image', image: IMAGE, confirmationText: IMAGE, promote: true });
+    // The page never asks for the deploy itself: Soldeck queues it when the setup is applied.
+    expect(calls[0].body).toMatchObject({ name: 'api', port: 3000, maxConcurrency: 40,
+      firstImage: { image: IMAGE, confirmationText: IMAGE, promote: true } });
     expect(screen.getByRole('link', { name: /Open api/ }).getAttribute('href')).toBe('/services/managed/svc-1');
   });
 
@@ -370,7 +387,7 @@ describe('Deploy flow: container image', () => {
       .toBe("Creates a new authenticated service web: reachable from the internet, but only by callers with Google Cloud permission to call it. Scales 0–3 instances. The new revision gets no traffic until you promote it from the service page.");
     fireEvent.click(screen.getByRole('button', { name: /^Deploy$/ }));
     await screen.findByText('New revision ready');
-    expect(calls.find(call => call.url.endsWith('/deployments'))!.body).toMatchObject({ promote: false });
+    expect(calls[0].body).toMatchObject({ firstImage: { promote: false } });
     expect(screen.getByRole('link', { name: /Open web revisions/ }).getAttribute('href')).toBe('/services/managed/svc-1?tab=revisions');
   });
 
@@ -424,8 +441,8 @@ describe('Deploy flow: container image', () => {
     expect(screen.getByRole('link', { name: /Review it in the workspace/ }).getAttribute('href'))
       .toBe('/projects/t-1/environments/env-1?tab=resources&kind=service');
     await screen.findByText('New revision ready');
-    expect(calls.find(call => call.url.endsWith('/deployments'))!.body)
-      .toEqual({ managedResourceId: 'svc-1', action: 'stage_image', image: IMAGE, confirmationText: 'prod', promote: false });
+    expect(calls[0].body).toMatchObject({ firstImage: { image: IMAGE, confirmationText: 'prod', promote: false } });
+    expect(calls.some(call => call.method === 'POST' && call.url.endsWith('/deployments'))).toBe(false);
   });
 
   it('never sends promote: true in a Protected environment, even when the flow asks for traffic', async () => {
@@ -458,19 +475,33 @@ describe('Deploy flow: container image', () => {
     expect(screen.getByLabelText(/Image digest/)).toBeTruthy();
   });
 
-  it('leaves a recoverable state when the deploy request fails after the service was created', async () => {
-    const calls = stubApi({ stage: [409, 202] });
+  it('says so when the deploy is not listed yet, and finds it on Check again; nothing is created twice', async () => {
+    const calls = stubApi({ firstDeployment: [false, true] });
     await renderImage();
     fillImageForm();
     fireEvent.click(screen.getByRole('button', { name: /^Deploy$/ }));
-    expect(await screen.findByText(/The image was not deployed/)).toBeTruthy();
-    expect(screen.getByText(/The service web was created and set up, but the deploy request failed/)).toBeTruthy();
+    expect(await screen.findByText('Could not find the deploy')).toBeTruthy();
+    expect(screen.getByText(/The service web is set up\. Soldeck has not started the deploy yet\./)).toBeTruthy();
     expect(screen.getByRole('link', { name: /Open web/ }).getAttribute('href')).toBe('/services/managed/svc-1');
-    // Try again deploys again without creating a second service.
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
     await screen.findByText('Deployed');
     expect(calls.filter(call => call.url.endsWith('/services'))).toHaveLength(1);
-    expect(calls.filter(call => call.url.endsWith('/deployments'))).toHaveLength(2);
+    expect(calls.some(call => call.method === 'POST' && call.url.endsWith('/deployments'))).toBe(false);
+  });
+
+  it('says from the start that the page can be closed, and sends nothing more once it is', async () => {
+    const calls = stubApi({ changes: ['planning'] });
+    await renderImage();
+    fillImageForm();
+    fireEvent.click(screen.getByRole('button', { name: /^Deploy$/ }));
+    expect((await screen.findByTestId('leave-page-note')).textContent)
+      .toBe('You can leave this page. Soldeck deploys the image as soon as the service is set up, and the service page shows how it went.');
+    await waitFor(() => expect(calls.length).toBeGreaterThan(1));
+    cleanup();
+    const sent = calls.length;
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(calls).toHaveLength(sent);
+    expect(calls.filter(call => call.method === 'POST')).toEqual([expect.objectContaining({ url: '/api/environments/env-1/services' })]);
   });
 
   it('stops with a link to the service when setup fails, and never deploys', async () => {
@@ -481,8 +512,53 @@ describe('Deploy flow: container image', () => {
     expect(await screen.findByText('Setup failed')).toBeTruthy();
     expect(screen.getByText(/Quota exceeded\./)).toBeTruthy();
     expect(screen.getByRole('link', { name: /Open web/ }).getAttribute('href')).toBe('/services/managed/svc-1');
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
-    expect(calls.some(call => call.url.endsWith('/deployments'))).toBe(false);
+    expect(screen.getByText(/When you try the setup again, Soldeck still deploys this image once it succeeds\./)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull();
+    expect(calls.some(call => call.url.includes('/deployments'))).toBe(false);
+  });
+
+  it('says a discarded setup created nothing and will not deploy the image, without calling it a failure', async () => {
+    const calls = stubApi({ changes: ['awaiting_confirmation', 'discarded'], firstImageOutcome: 'discarded' });
+    await renderImage();
+    fillImageForm();
+    fireEvent.click(screen.getByRole('button', { name: /^Deploy$/ }));
+    expect(await screen.findByText('Change discarded')).toBeTruthy();
+    expect(screen.getByText(/nothing was created in Google Cloud and the image will not be deployed/)).toBeTruthy();
+    expect(screen.queryByText('Setup failed')).toBeNull();
+    expect(screen.queryByText(/still deploys this image/)).toBeNull();
+    expect(calls.some(call => call.url.includes('/deployments'))).toBe(false);
+  });
+
+  it('says the same when the discarded change took the new service with it (the change is gone)', async () => {
+    stubApi({ changes: ['awaiting_confirmation', 'gone'] });
+    await renderImage();
+    fillImageForm();
+    fireEvent.click(screen.getByRole('button', { name: /^Deploy$/ }));
+    expect(await screen.findByText('Change discarded')).toBeTruthy();
+    expect(screen.getByText(/web was removed from Soldeck with it\./)).toBeTruthy();
+    expect(screen.queryByText('Could not check the setup')).toBeNull();
+    expect(screen.queryByRole('link', { name: /Open web/ })).toBeNull();
+  });
+
+  it('says the image was not deployed when the setup reached Google Cloud but did not finish', async () => {
+    stubApi({ changes: ['failed'], changeError: 'A follow-up step did not finish.', firstImageOutcome: 'incomplete' });
+    await renderImage();
+    fillImageForm();
+    fireEvent.click(screen.getByRole('button', { name: /^Deploy$/ }));
+    expect(await screen.findByText('Setup did not finish')).toBeTruthy();
+    expect(screen.getByText(/Soldeck did not deploy the image/)).toBeTruthy();
+    expect(screen.getByText(/deploy the image to web from Deploy/)).toBeTruthy();
+    expect(screen.queryByText(/still deploys this image/)).toBeNull();
+    expect(screen.getByRole('link', { name: /Open web/ }).getAttribute('href')).toBe('/services/managed/svc-1');
+  });
+
+  it('asks for attention, not a retry, when Soldeck cannot tell whether the setup finished', async () => {
+    stubApi({ changes: ['recovery_required'] });
+    await renderImage();
+    fillImageForm();
+    fireEvent.click(screen.getByRole('button', { name: /^Deploy$/ }));
+    expect(await screen.findByText('Setup needs your attention')).toBeTruthy();
+    expect(screen.queryByText('Setup failed')).toBeNull();
   });
 });
 

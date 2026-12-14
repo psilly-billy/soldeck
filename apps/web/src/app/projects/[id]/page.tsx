@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
-import { EnvironmentConflict, EnvironmentNotFound, type ActorContext, type Environment } from '@soldeck/core';
+import { EnvironmentNotFound, type ActorContext, type Environment } from '@soldeck/core';
 import { AuthGate } from '@/components/auth-gate';
+import { ProjectWithoutEnvironment } from '@/components/project-without-environment';
 import { cacheForActor } from '@/lib/cached-actor';
 import { formatProjectTitle, PLAIN_TITLE_METADATA } from '@/lib/page-titles';
 import { readServerSensitivePreferences } from '@/lib/sensitive-server';
@@ -70,34 +71,15 @@ export async function generateMetadata({ params, searchParams }: {
 }
 
 /**
- * The project's default environment, created on first visit. Standard, and it reviews changes to resources
- * before it is applied: nothing changes in Google Cloud until someone applies the preview.
- */
-async function findOrCreateDefaultEnvironment(actor: ActorContext, target: { id: string }) {
-  const applications = await getApplicationsRuntime(actor);
-  const existing = await applications.findDefaultProjectEnvironment(target.id);
-  if (existing) return existing;
-  try {
-    return await applications.createProjectEnvironment(target.id, { name: 'default', protectionTier: 'standard', reviewChanges: true });
-  } catch (error) {
-    if (!(error instanceof EnvironmentConflict)) throw error;
-    // Another request created it first, or the name is taken by a related environment of another project.
-    const raced = await applications.findDefaultProjectEnvironment(target.id);
-    if (raced) return raced;
-    return applications.createProjectEnvironment(target.id, {
-      name: `default-${target.id.slice(0, 8)}`,
-      protectionTier: 'standard',
-      reviewChanges: true,
-    });
-  }
-}
-
-/**
  * `/projects/{id}`:
  * - With a project-level tab (`?tab=map|billing|access|apis|settings`), renders the Project area.
  * - With a legacy project alias (`architecture`, `drift`, `iam`), redirects to the canonical project tab.
  * - With no `tab`, or an environment-level tab (`overview`, `resources`, `deployments`, `activity`,
  *   legacy `workloads`/`data`), redirects to the project's default environment workspace.
+ *
+ * A page view never writes. A connected project gets its default environment when it is added
+ * (packages/db `register`); one that has none (its last environment was forgotten, or an older
+ * Soldeck added it) shows a button that creates it.
  */
 export default async function ProjectWorkspacePage({ params, searchParams }: {
   params: Promise<{ id: string }>;
@@ -164,11 +146,7 @@ export default async function ProjectWorkspacePage({ params, searchParams }: {
 
   if (projectLoc) {
     const applications = await getApplicationsRuntime(auth.actor);
-    let environments = await applications.listProjectEnvironments(cloudTarget.id);
-    if (environments.length === 0) {
-      await findOrCreateDefaultEnvironment(auth.actor, cloudTarget);
-      environments = await applications.listProjectEnvironments(cloudTarget.id);
-    }
+    const environments = await applications.listProjectEnvironments(cloudTarget.id);
 
     if (environments.length > 0) {
       const requestedEnvId = firstParam(query?.env)?.trim();
@@ -192,10 +170,12 @@ export default async function ProjectWorkspacePage({ params, searchParams }: {
         initialLocation: projectLoc,
       });
     }
-    // The default environment was just created, so the list is never empty here.
-    notFound();
+    return <ProjectWithoutEnvironment cloudTargetId={cloudTarget.id} projectName={cloudTarget.displayName} query={query} />;
   }
 
-  const workspaceEnv = await findOrCreateDefaultEnvironment(auth.actor, cloudTarget);
+  const workspaceEnv = await (await getApplicationsRuntime(auth.actor)).findDefaultProjectEnvironment(cloudTarget.id);
+  if (!workspaceEnv) {
+    return <ProjectWithoutEnvironment cloudTargetId={cloudTarget.id} projectName={cloudTarget.displayName} query={query} />;
+  }
   redirect(withSearchParams(workspaceHref(cloudTarget.id, workspaceEnv.id), query));
 }

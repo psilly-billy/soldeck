@@ -29,7 +29,7 @@ import {
 import { githubAppClientFromEnv } from '@soldeck/core/github-app';
 import {
   backfillLegacyStateBuckets, backgroundWorkAllowed, createBackgroundWorkGate, createDatabase, DEFAULT_ORGANIZATION_ID, deployments, dispatchGitHubAppWebhook, findStateRowFor, getInstallIdentity, databaseUrlFromEnv, migrate,
-  gateBackgroundWork, pollGitHubBranches, readSoldeckSession, resolveProjectReach, runAuditTeardownWorker, runDeploymentWorker, runDiscoveryWorker,
+  gateBackgroundWork, pollGitHubBranches, queueChecksForUncheckedProjects, readSoldeckSession, resolveProjectReach, runAuditTeardownWorker, runDeploymentWorker, runDiscoveryWorker,
   runDatabaseAdminWorker, runDiscoverySchedulerTick, runOperationsWorker, runStructuralWorker, runVerificationWorker, startQueue,
 } from '@soldeck/db';
 import { FakeDatabaseAdminAdapter, GcpDatabaseAdminAdapter } from './gcp-database-admin';
@@ -173,6 +173,10 @@ try {
     await backgroundWork.check();
     const mayPull = () => backgroundWorkAllowed(boss);
     await runVerificationWorker(pool, boss, verificationAdapter);
+    // Projects an older version added but never checked: checked once now, if this account reaches them.
+    await queueChecksForUncheckedProjects(pool, boss, backgroundWork).catch(() => {
+      console.error('Soldeck could not queue the connection checks of projects not checked yet. Use "Check again" on the project.');
+    });
     await runDiscoveryWorker(pool, boss, discoveryAdapter, useFake ? undefined
       : (target, context) => discoverGcpProjectArchitecture(tokenProvider, target.projectId, syncReads, context?.syncId),
     // A project deleted in Google Cloud outside Soldeck joins the deleted projects (round 21).

@@ -23,7 +23,6 @@ import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
 import { errorMessage, fetchJson, sendJson } from '@/lib/api';
 import { workspaceHref } from '@/lib/workspace-urls';
-import { startConnectionCheck } from './cloud-targets';
 import { GCP_REGIONS, rememberedRegion, rememberRegion, soldeckProjectName } from './gcp-regions';
 
 export interface DiscoveredProject {
@@ -147,6 +146,8 @@ export function AccountProjects({ disconnected = [] }: { disconnected?: Disconne
   const [adding, setAdding] = useState(false);
   const [results, setResults] = useState<AddResult[]>([]);
   const [manualId, setManualId] = useState('');
+  /** The region for a project added by its ID: asked every time, never filled in for the user. */
+  const [manualRegion, setManualRegion] = useState('');
   const [checking, setChecking] = useState(false);
 
   useEffect(() => { setRegion(rememberedRegion()); }, []);
@@ -205,24 +206,23 @@ export function AccountProjects({ disconnected = [] }: { disconnected?: Disconne
     });
   }
 
-  /** Records each project in Soldeck and starts its read-only check. Nothing changes in Google Cloud. */
-  async function manage(projectIds: string[]) {
+  /**
+   * Records each project in Soldeck in `chosenRegion`. Soldeck asks Google first whether your account
+   * sees the project, and queues its read-only check itself. Nothing changes in Google Cloud.
+   */
+  async function manage(projectIds: string[], chosenRegion: string) {
     if (adding || projectIds.length === 0) return;
     setAdding(true);
     setResults([]);
-    rememberRegion(region);
+    rememberRegion(chosenRegion);
     const outcome: AddResult[] = [];
     for (const projectId of projectIds) {
       const project = discovery?.projects.find(entry => entry.projectId === projectId);
       try {
         const target = await sendJson<{ id: string }>('/api/cloud-targets', {
-          projectId, displayName: soldeckProjectName(project?.displayName ?? projectId, projectId), defaultRegion: region,
+          projectId, displayName: soldeckProjectName(project?.displayName ?? projectId, projectId), defaultRegion: chosenRegion,
         });
-        const checked = await startConnectionCheck(target.id).then(() => true, () => false);
-        outcome.push({
-          projectId, ok: true, cloudTargetId: target.id,
-          message: checked ? 'Added. Soldeck is reading what is there.' : 'Added. Open it and choose Check again to read what is there.',
-        });
+        outcome.push({ projectId, ok: true, cloudTargetId: target.id, message: 'Added. Soldeck is reading what is there.' });
       } catch (failure) {
         outcome.push({ projectId, ok: false, message: errorMessage(failure, 'Could not add this project.') });
       }
@@ -255,7 +255,11 @@ export function AccountProjects({ disconnected = [] }: { disconnected?: Disconne
       setResults([{ projectId, ok: false, message: 'Enter a Google Cloud project ID, such as my-shop-prod.' }]);
       return;
     }
-    void manage([projectId]).then(() => setManualId(''));
+    if (!manualRegion) {
+      setResults([{ projectId, ok: false, message: 'Choose the region where Soldeck creates new services for this project.' }]);
+      return;
+    }
+    void manage([projectId], manualRegion).then(() => setManualId(''));
   }
 
   return (
@@ -385,7 +389,24 @@ export function AccountProjects({ disconnected = [] }: { disconnected?: Disconne
               <span className="font-normal text-muted-foreground">For a project that is not in the list above.</span>
               <Input value={manualId} onChange={event => setManualId(event.target.value)} placeholder="my-shop-prod" maxLength={30} />
             </label>
-            <div><Button type="submit" size="sm" variant="outline" disabled={adding || !manualId.trim()}>Manage with Soldeck</Button></div>
+            <label className="grid gap-1 text-xs font-medium text-foreground">
+              Default region for new services
+              <span className="font-normal text-muted-foreground">Where Soldeck creates new services in this project.</span>
+              <NativeSelect value={manualRegion} onChange={event => setManualRegion(event.target.value)} disabled={adding}
+                data-testid="manual-region">
+                <option value="" disabled>Choose a region</option>
+                {GCP_REGIONS.map(group => (
+                  <optgroup key={group.group} label={group.group}>
+                    {group.regions.map(entry => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+                  </optgroup>
+                ))}
+              </NativeSelect>
+            </label>
+            <div>
+              <Button type="submit" size="sm" variant="outline" disabled={adding || !manualId.trim() || !manualRegion}>
+                Manage with Soldeck
+              </Button>
+            </div>
           </form>
         </>
       )}
@@ -419,7 +440,7 @@ export function AccountProjects({ disconnected = [] }: { disconnected?: Disconne
                   ))}
                 </NativeSelect>
               </label>
-              <Button type="button" className="primary" disabled={adding} onClick={() => void manage([...selected])}>
+              <Button type="button" className="primary" disabled={adding} onClick={() => void manage([...selected], region)}>
                 {adding ? 'Adding…' : 'Manage with Soldeck'}
               </Button>
             </div>

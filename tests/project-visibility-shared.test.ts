@@ -534,6 +534,9 @@ describe('Account-scoping in shared lookups', () => {
       hiddenCloudTargetIds: [hidden.targetId],
     };
 
+    // Adding a project queues its connection check. No worker runs here, so the checks of the
+    // projects this file added would wait forever and count differently per account: take them out.
+    await pool.query(`DELETE FROM pgboss.job WHERE name = 'verify-cloud-target' AND state IN ('created', 'retry')`);
     const baselineAll = await countWaitingBackgroundWork(pool);
     const baselineScoped = await countWaitingBackgroundWork(pool, hiddenScope);
 
@@ -628,7 +631,7 @@ describe('Account-scoping in shared lookups', () => {
     const discoveryRoutes = accountDiscoveryRoutes(async () => ({
       pool,
       accounts: fakeAccounts,
-      listTargets: async actor => (await cloudTargets(pool, boss, actor).list({ readOnly: true }))
+      listTargets: async actor => (await cloudTargets(pool, boss, actor).list())
         .map(t => ({ id: t.id, projectId: t.projectId, displayName: t.displayName, status: t.status })),
     }));
 

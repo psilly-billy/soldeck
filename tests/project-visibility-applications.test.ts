@@ -15,6 +15,7 @@ import type { GoogleProjectLifecycle } from '../packages/core/src/project-deleti
 import type { getRuntime } from '../apps/web/src/runtime';
 import { createTestDatabase, type TestDatabase } from './test-database';
 import { linkedRequest } from './access-cookie';
+import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
 const BASE = 'http://127.0.0.1:3999';
 const VISIBLE_PROJECT = 'example-vis-apps-0001';
@@ -91,6 +92,8 @@ async function seedProject(projectId: string, label: string): Promise<Seeded> {
     displayName: `${label} Project`,
     defaultRegion: 'europe-west1',
   });
+  // These tests add the environments themselves (an older Soldeck's project had none until opened).
+  await withoutDefaultEnvironment(pool, target.id);
   const environment = await applications(pool, organizationId).createProjectEnvironment(target.id, {
     name: `${label.toLowerCase()}-env`,
     protectionTier: 'standard',
@@ -156,6 +159,7 @@ beforeAll(async () => {
     defaultRegion: 'europe-west1',
   });
   emptyHiddenTargetId = emptyHidden.id;
+  await withoutDefaultEnvironment(pool, emptyHiddenTargetId);
 
   const { runAuditTeardownWorker } = await import('../packages/db/src/audit-teardown');
   const { runApplicationDeletionWorker } = await import('../packages/db/src/application-deletion');

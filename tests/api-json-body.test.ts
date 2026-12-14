@@ -280,7 +280,7 @@ const BAD_BODY_CASES: readonly BadBodyCase[] = [
   },
   {
     name: 'cloud-target-api',
-    call: raw => registerCloudTarget(jsonRequest('/api/cloud-targets', raw), unusedService),
+    call: raw => registerCloudTarget(jsonRequest('/api/cloud-targets', raw), unusedService, { readProject: async () => ({ state: 'ACTIVE' as const, deleteTime: null }) }),
     error: 'Invalid JSON body.',
   },
   {
@@ -418,6 +418,7 @@ const INTERNAL_SYNTAX_ERROR_CASES: readonly InternalSyntaxErrorCase[] = [
     call: () => registerCloudTarget(
       jsonRequest('/api/cloud-targets', JSON.stringify({ projectId: 'example-project-001', displayName: 'Example', defaultRegion: 'us-central1' })),
       throwSyntaxError,
+      { readProject: async () => ({ state: 'ACTIVE' as const, deleteTime: null }) },
     ),
     failure: 'Project request failed. Check the Soldeck configuration and try again.',
   },

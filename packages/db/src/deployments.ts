@@ -1,5 +1,5 @@
 import { activeOwnershipStatuses } from './ownership-reservations';
-import { backgroundHiddenTargets, backgroundWorkAllowed } from './background-work';
+import { backgroundHiddenTargets, backgroundWorkAllowed, runBackgroundSweep } from './background-work';
 import { activeStateMoveSql } from './state-location';
 import { refuseHidden } from './project-reach';
 import {
@@ -27,6 +27,8 @@ import {
 } from '../../core/src/deployments';
 
 export const DEPLOYMENT_QUEUE = 'run-deployment';
+/** Every minute the worker records rollbacks whose web process stopped (`reconcileOrphanedRollbacksEverywhere`). */
+const ROLLBACK_RECONCILIATION_QUEUE = 'deployment-rollback-reconciliation';
 const branchPollInterval = "interval '5 minutes'";
 
 interface BranchPollClaim {
@@ -57,7 +59,7 @@ interface DeploymentRow extends Deployment {
   migrationCorrelationId: string | null;
 }
 
-interface EnvironmentTarget {
+export interface EnvironmentTarget {
   id: string;
   name: string;
   protectionTier: string;
@@ -439,18 +441,107 @@ async function insertDeployment(client: PoolClient, boss: PgBoss, organizationId
   return deployment;
 }
 
-/** Called in the transaction that records successful provisioning. */
-export async function queueProvisionedGitHubDeployment(client: PoolClient, boss: PgBoss, organizationId: string,
+/**
+ * The first deploy of a new service from a container image, kept on its set-up change
+ * (`structural_changes.github_deploy`, which holds the first deploy of a new service whatever its
+ * source; rows without `kind` are GitHub deploys). Written by `upsertService` with `firstImage`.
+ */
+export interface FirstImageDeployIntent {
+  kind: 'image';
+  image: string;
+  /** Send 100% of traffic to the new revision. Never true for a Protected environment. */
+  promote: boolean;
+  actor: string;
+  /** The Protected environment name typed as the confirmation, or null in a standard environment. */
+  protectedName: string | null;
+}
+
+/**
+ * Why a first deploy kept on a set-up change will never run (`github_deploy.ended`). Only the newest
+ * change of a service that is not set up yet carries it, and it is used at most once
+ * (`firstDeploymentId`). `handed_on`: a later change of the service took it over. `replaced`: a later
+ * request named its own first image. `superseded`: a later change of the service does not carry it.
+ * `setup_incomplete`: the setup reached Google Cloud but did not finish, so the service is set up
+ * and its next changes are ordinary settings changes. `discarded`: the change was discarded.
+ * `already_deployed`: the service had a deployment when its setup finished.
+ */
+export type FirstDeployEnd = 'handed_on' | 'replaced' | 'superseded' | 'setup_incomplete' | 'discarded' | 'already_deployed';
+
+/**
+ * The sentence the preview of a change shows when applying it also deploys a first image, with
+ * the decision `queueFirstImageDeployment` will make against the environment as it is now.
+ */
+export async function firstImagePreviewNote(client: PoolClient, organizationId: string, environment: EnvironmentTarget,
+  resourceId: string, intent: FirstImageDeployIntent): Promise<string> {
+  const resource = await findResource(client, organizationId, resourceId, environment.id);
+  const currentProtectedName = environment.protectionTier === 'protected' ? environment.name
+    : await protectedServiceEnvironment(client, organizationId, environment, resource.name);
+  if (currentProtectedName && currentProtectedName !== intent.protectedName) {
+    return `The image ${intent.image} was asked for with this service, but a deploy to it now needs the Protected environment name `
+      + `${currentProtectedName} typed, so applying this change does not deploy the image. Deploy it to ${resource.name} from Deploy afterwards.`;
+  }
+  return intent.promote && !currentProtectedName
+    ? `Applying this change also deploys the image ${intent.image} to ${resource.name} and sends it all traffic.`
+    : `Applying this change also deploys the image ${intent.image} to ${resource.name}, without traffic. `
+      + `Move traffic to it from the service's Deployments tab when it is ready.`;
+}
+
+/** Recorded instead of deploying when the environment became Protected after the image was confirmed. */
+export const FIRST_IMAGE_PROTECTED_MESSAGE = 'This environment became Protected after the deploy was requested, so the image was not deployed. '
+  + 'Deploy the image to this service again from Deploy and type the environment name to confirm.';
+
+/**
+ * Why a first image confirmed for one protection is not deployed under the protection the service
+ * has now (`queueFirstImageDeployment`). `current` is the Protected environment name that confirms
+ * a deploy to the service now; `confirmed` the one typed with the request, or null.
+ */
+export function firstImageProtectionMessage(environment: Pick<EnvironmentTarget, 'name' | 'protectionTier'>,
+  current: string, confirmed: string | null): string {
+  if (confirmed !== null && environment.protectionTier === 'protected' && current === environment.name) {
+    return `This environment was renamed to ${current} after the deploy was requested, so the image was not deployed. `
+      + 'Deploy the image to this service again from Deploy and type the new name to confirm.';
+  }
+  if (environment.protectionTier === 'protected') return FIRST_IMAGE_PROTECTED_MESSAGE;
+  return `A service with this name in the same project and region belongs to the Protected environment ${current}, `
+    + 'so the image was not deployed. Deploy the image to this service again from Deploy and type that environment name to confirm.';
+}
+
+/**
+ * Called in the transaction that records successful provisioning: queues the first deployment of a
+ * new service that its set-up change carries, from GitHub or from a container image. Because it is
+ * part of that transaction, the deploy starts even when nobody has the Deploy page open.
+ */
+export async function queueProvisionedFirstDeployment(client: PoolClient, boss: PgBoss, organizationId: string,
   environment: EnvironmentTarget, changeId: string, resourceId: string) {
   const { rows: [request] } = await client.query<{ intent: {
     config: DeploymentSourceConfig; commitSha: string; actor: string; protectedName: string | null;
-  }; confirmedOverrides: string[] }>(`SELECT github_deploy AS intent, confirmed_overrides AS "confirmedOverrides" FROM structural_changes
-    WHERE organization_id = $1 AND id = $2 AND github_deploy IS NOT NULL`, [organizationId, changeId]);
+  } | FirstImageDeployIntent; confirmedOverrides: string[] }>(`SELECT github_deploy AS intent, confirmed_overrides AS "confirmedOverrides" FROM structural_changes
+    WHERE organization_id = $1 AND id = $2 AND github_deploy IS NOT NULL AND NOT (github_deploy ? 'firstDeploymentId')
+      AND NOT (github_deploy ? 'ended')`,
+  [organizationId, changeId]);
   if (!request) return;
+  if ('kind' in request.intent && request.intent.kind === 'image') {
+    // A first image is for a service with no deployment yet. One that already has one (deployed
+    // from Deploy while this change waited) keeps what it runs.
+    const { rowCount } = await client.query(`SELECT 1 FROM deployments WHERE organization_id = $1 AND managed_resource_id = $2 LIMIT 1`,
+      [organizationId, resourceId]);
+    if (rowCount) {
+      await client.query(`UPDATE structural_changes SET github_deploy = github_deploy || jsonb_build_object('ended', 'already_deployed')
+        WHERE organization_id = $1 AND id = $2`, [organizationId, changeId]);
+      return;
+    }
+  }
   // The service was created after the user accepted the copied-database warning: so is its first deployment.
   const copiedConfirmed = request.confirmedOverrides.includes('copied_database');
   if (copiedConfirmed) await allowInstallConflictInTransaction(client, [environment.id]);
-  const { config, commitSha, actor, protectedName } = request.intent;
+  const acceptedOverrides = copiedConfirmed ? ['copied_database'] : [];
+  if ('kind' in request.intent && request.intent.kind === 'image') {
+    const first = await queueFirstImageDeployment(client, boss, organizationId, environment, resourceId, request.intent, acceptedOverrides);
+    await client.query(`UPDATE structural_changes SET github_deploy = github_deploy || jsonb_build_object('firstDeploymentId', $3::text)
+      WHERE organization_id = $1 AND id = $2`, [organizationId, changeId, first.id]);
+    return;
+  }
+  const { config, commitSha, actor, protectedName } = request.intent as Exclude<typeof request.intent, FirstImageDeployIntent>;
   const resource = await findResource(client, organizationId, resourceId, environment.id);
   const currentProtectedName = environment.protectionTier === 'protected' ? environment.name
     : await protectedServiceEnvironment(client, organizationId, environment, resource.name);
@@ -479,9 +570,42 @@ export async function queueProvisionedGitHubDeployment(client: PoolClient, boss:
   // The deployment worker checks installation ownership and environment protection again before making Cloud mutations.
   const first = await insertDeployment(client, boss, organizationId, environment, resourceId, config, commitSha, actor,
     null, rolloutModeFor(resource.type, Boolean(currentProtectedName), 'automatic'), control.paused ? null : control.generation, authorized,
-    null, startedByOperator({ actor }), copiedConfirmed ? ['copied_database'] : []);
+    null, startedByOperator({ actor }), acceptedOverrides);
   if (first) await client.query(`UPDATE structural_changes SET github_deploy = github_deploy || jsonb_build_object('firstDeploymentId', $3::text)
     WHERE organization_id = $1 AND id = $2`, [organizationId, changeId, first.id]);
+}
+
+/**
+ * The image deploy of `queueProvisionedFirstDeployment`: the same deployment "Deploy image" queues
+ * on a provisioned service (`stageImage`), with the checks it makes repeated against the
+ * environment as it is now. Returns the deployment, or the failed one recorded in its place.
+ */
+async function queueFirstImageDeployment(client: PoolClient, boss: PgBoss, organizationId: string, environment: EnvironmentTarget,
+  resourceId: string, intent: FirstImageDeployIntent, acceptedOverrides: readonly string[]) {
+  const resource = await findResource(client, organizationId, resourceId, environment.id);
+  const currentProtectedName = environment.protectionTier === 'protected' ? environment.name
+    : await protectedServiceEnvironment(client, organizationId, environment, resource.name);
+  const source: DeploymentSource = { sourceType: 'image_digest', image: parseApprovedImageDigest(intent.image) };
+  const startedBy = startedByOperator({ actor: intent.actor });
+  if (currentProtectedName && currentProtectedName !== intent.protectedName) {
+    // The image was confirmed for a standard environment (or another name): a Protected one needs
+    // its name typed. Recorded as a failed deployment, so the service page says what to do.
+    const errorMessage = firstImageProtectionMessage(environment, currentProtectedName, intent.protectedName);
+    const { rows: [failed] } = await client.query<Deployment>(`INSERT INTO deployments
+      (organization_id, environment_id, managed_resource_id, source_config, commit_sha, actor, status, image, rollout_mode,
+       error_message, completed_at, protected_git_authorized, started_by_kind, started_by_details)
+      VALUES ($1, $2, $3, $4, '', $5, 'failed', $6, 'candidate', $7, clock_timestamp(), false, $8, $9) RETURNING ${columns}`,
+    [organizationId, environment.id, resourceId, source, intent.actor, source.image, errorMessage,
+      startedBy.kind, startedByDetails(startedBy)]);
+    await appendAudit(client, environment, failed, 'deployment_failed', { errorMessage, startedBy });
+    return failed;
+  }
+  const control = await readPromotionControl(client, organizationId, environment, resource.name);
+  const mode: DeploymentMode = intent.promote && !currentProtectedName ? 'automatic' : 'candidate';
+  const deployment = await insertDeployment(client, boss, organizationId, environment, resourceId, source, '', intent.actor,
+    null, mode, control.paused ? null : control.generation, false, null, startedBy, acceptedOverrides);
+  if (!deployment) throw new DeploymentConflict('The first image deploy could not be queued.');
+  return deployment;
 }
 
 export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorContext) {
@@ -1134,8 +1258,9 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
       }
       return { managedResourceId: resource.id, revisionName: target.revisionName, baselineTraffic: target.baselineTraffic };
     },
+    // Reads write nothing: a rollback whose web process stopped is recorded as failed by the
+    // worker's sweep (`reconcileOrphanedRollbacksEverywhere`) and by the next write to its environment.
     async getDeployment(id: string) {
-      await reconcileOrphanedRollbacks(pool, organizationId);
       return publicDeployment(await findDeployment(pool, scope, id, true));
     },
     async listProtectionNames(environmentId: string, managedResourceId?: string) {
@@ -1190,7 +1315,6 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
       await findEnvironment(pool, scope, environmentId);
       if (managedResourceId !== undefined) await findResource(pool, scope, managedResourceId, environmentId);
       if (beforeId !== undefined && !isUuid(beforeId)) throw new InvalidDeploymentConfig('Choose a valid Deployment history cursor.');
-      if (!beforeId) await reconcileOrphanedRollbacks(pool, organizationId, environmentId);
       const { rows } = await pool.query<Deployment>(`SELECT ${summaryColumns} FROM deployments WHERE organization_id = $1
         AND environment_id = $2 AND ($3::uuid IS NULL OR managed_resource_id = $3)
         AND ($4::uuid IS NULL OR (created_at, id) < (
@@ -1335,8 +1459,25 @@ async function hasNewerBranchDeployment(client: PoolClient, deployment: Deployme
   return Boolean(newer);
 }
 
+/**
+ * The worker's sweep for rollbacks left "rolling out" by a web process that stopped: records each as
+ * failed (`reconcileOrphanedRollbacks`). Projects the signed-in account cannot reach are left alone.
+ */
+export async function reconcileOrphanedRollbacksEverywhere(pool: Pool, hiddenCloudTargetIds: readonly string[] = []) {
+  const { rows } = await pool.query<{ organizationId: string; environmentId: string }>(`SELECT DISTINCT
+      d.organization_id AS "organizationId", d.environment_id AS "environmentId"
+    FROM deployments d JOIN environments e ON (e.organization_id, e.id) = (d.organization_id, d.environment_id)
+    WHERE d.status = 'rolling_out' AND d.image IS NULL AND d.revision_name IS NOT NULL
+      AND NOT (e.cloud_target_id = ANY($1::uuid[]))`, [[...hiddenCloudTargetIds]]);
+  for (const { organizationId, environmentId } of rows) await reconcileOrphanedRollbacks(pool, organizationId, environmentId);
+}
+
 export async function runDeploymentWorker(pool: Pool, boss: PgBoss, deployPort: DeploymentExecutionPort) {
   await ensureDeploymentQueue(boss);
+  await boss.createQueue(ROLLBACK_RECONCILIATION_QUEUE);
+  await boss.schedule(ROLLBACK_RECONCILIATION_QUEUE, '* * * * *');
+  await runBackgroundSweep(boss, ROLLBACK_RECONCILIATION_QUEUE,
+    async () => reconcileOrphanedRollbacksEverywhere(pool, await backgroundHiddenTargets(boss)));
   return boss.work<DeploymentJob>(DEPLOYMENT_QUEUE, { pollingIntervalSeconds: 1 }, async ([{ data }]) => {
     await withClient(pool, async client => {
       const { organizationId, deploymentId } = data;

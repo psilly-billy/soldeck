@@ -298,7 +298,11 @@ describe('init and the provider cache', () => {
   it('stops waiting at once for an init of this process in front of it', async () => {
     const cache = join(scratch, 'cache');
     let finish!: () => void;
-    const first = withProviderCache(cache, () => new Promise<void>(resolve => { finish = resolve; }));
+    let entered!: () => void;
+    const holding = new Promise<void>(resolve => { entered = resolve; });
+    const first = withProviderCache(cache, () => new Promise<void>(resolve => { finish = resolve; entered(); }));
+    // Wait until the first init holds the cache (taking the lock can be slow on a busy machine).
+    await holding;
     const controller = new AbortController();
     const { execute } = standIn();
     const second = session(scratch, execute, cache, controller.signal);

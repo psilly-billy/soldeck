@@ -25,6 +25,7 @@ import { ensureStructuralQueue, managedResources, runStructuralWorker, STRUCTURA
 import { installInstanceScope } from '../packages/db/src/environment-records';
 import { createHarness } from './harness';
 import { approvalOf } from './change-approval';
+import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
 type Harness = Awaited<ReturnType<typeof createHarness>>;
 const org = DEFAULT_ORGANIZATION_ID;
@@ -44,7 +45,10 @@ async function environmentIn(harness: Harness, cloudTargetId: string, name: stri
 
 async function newTarget(harness: Harness, suffix: string) {
   const projectId = `ii-${suffix}-${randomUUID().slice(0, 6)}`;
-  return harness.targets.register({ projectId, displayName: projectId, defaultRegion: 'us-central1' });
+  const target = await harness.targets.register({ projectId, displayName: projectId, defaultRegion: 'us-central1' });
+  // These tests add the environments themselves (an older Soldeck's project had none until opened).
+  await withoutDefaultEnvironment(harness.pool, target.id);
+  return target;
 }
 
 /** Puts one environment in conflict by trigger a, b or c. */

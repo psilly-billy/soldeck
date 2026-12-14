@@ -26,7 +26,7 @@ import {
   autoBackupEnabled, dailyBackupDue, DAILY_CHECK_INTERVAL_MS, FIRST_CHECK_DELAY_MS, MIGRATION_BACKUP_CHECKED_SETTING, newestOwnBackup,
 } from '../../../scripts/soldeck/backup-policy';
 import {
-  BackupFailed, backupBeforeMigration, failedMigrationBackupLines, migrationBackupLines, readInstallId, writeBackup, type BackupDeps,
+  BackupFailed, backupBeforeMigration, backupRouteNote, failedMigrationBackupLines, migrationBackupLines, readInstallId, writeBackup, type BackupDeps,
 } from '../../../scripts/soldeck/backup-run';
 import { backupInstallTag } from '../../../scripts/soldeck/backup-commands';
 import { databaseUrlFromEnv } from '../../../packages/db/src/local-database-url';
@@ -73,10 +73,15 @@ export async function dailyBackupTick(context: DailyBackupContext): Promise<'off
       rootDir: context.rootDir, env: context.env, naming: { kind: 'daily', installId }, now, dir: context.dir, deps: context.deps,
     });
     const name = backup.file.replace(/^.*[\\/]/, '');
-    record(context, { kind: 'daily', at: context.now().toISOString(), ok: true, file: name, ...(backup.warning ? { warning: backup.warning } : {}) });
+    // Through another Soldeck folder's database container (docs/multiple-installs.md): said in the record and the log.
+    const via = backupRouteNote(backup.plan.route);
+    record(context, {
+      kind: 'daily', at: context.now().toISOString(), ok: true, file: name, ...(backup.warning ? { warning: backup.warning } : {}), ...(via ? { via } : {}),
+    });
     const deleted = pruneBackups(context.dir, context.database, context.now(), installId);
     context.failures.succeeded();
     context.log(`Daily backup written: backups/${name} (${formatSize(backup.size)}, ${backup.seconds.toFixed(1)} s)`
+      + (via ? ` ${via}` : '')
       + (deleted.length ? `; deleted ${deleted.length} older automatic backup${deleted.length === 1 ? '' : 's'}` : ''));
     if (backup.warning) context.log(`Warning: ${backup.warning}`);
     return 'taken';

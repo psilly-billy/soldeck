@@ -29,12 +29,16 @@ To connect projects:
 
 1. Filter the list using **Search** (by name or project ID) or narrow it by access level: **All projects**, **Full control**, **Partial control**, **Read-only**, or **Not managed yet**.
 2. Tick one or more projects.
-3. Pick a **Default region for new services** (the default is `europe-west1`, and your choice is remembered in your browser).
+3. Check the **Default region for new services**. The box shows the region you chose last time in this browser, or `europe-west1` the first time. Soldeck creates new services there.
 4. Choose **Manage with Soldeck**.
 
-If a project you have access to does not appear in the list, enter its ID under **Add a project by its ID** and choose **Manage with Soldeck**. A project ID is 6 to 30 lower-case letters, digits and hyphens, for example `acme-shop-prod`.
+If a project you have access to does not appear in the list, enter its ID under **Add a project by its ID**, choose its **Default region for new services**, and choose **Manage with Soldeck**. This box has no region filled in: you always choose one. A project ID is 6 to 30 lower-case letters, digits and hyphens, for example `acme-shop-prod`.
 
-Choosing a project changes nothing in Google Cloud. Soldeck saves the Cloud Target in its local database and runs a read-only check as your Google account to read your permissions and project status. You can still connect projects where you have read-only access. Soldeck shows their data and disables controls that need permissions your account does not hold.
+Choosing a project changes nothing in Google Cloud. Before it saves anything, Soldeck asks Google Cloud whether your account can see the project. When Google does not show it to your account (a typing mistake, a project that does not exist, or one where your account has no role), Soldeck adds nothing and says what to check. It also adds nothing for a project that is being deleted, or when it cannot reach Google Cloud. Otherwise Soldeck saves the Cloud Target in its local database, creates its `default` environment, and starts a read-only check as your Google account to read your permissions and project status. You can still connect projects where you have read-only access. Soldeck shows their data and disables controls that need permissions your account does not hold.
+
+Adding a project through the API works the same way: `POST /api/cloud-targets` with `projectId`, `displayName` and `defaultRegion` (required; Soldeck never picks a region for you). A project Google does not show to your account is answered `400` with the code `project_not_reachable` and nothing is stored; `503` with the same code means Google could not be asked, so try again. The answer is the same whether or not this Soldeck stores the project for another account. A project that was added starts as **Checking…**: its read-only check is already queued, so it never stays **Not checked yet**.
+
+Projects added by an older version of Soldeck may still show **Not checked yet**. When the worker starts, it queues the read-only check once for each of them that your signed-in Google account reaches (Activity shows the request as made by "Soldeck at start"). A project your account does not reach, or one Soldeck has no answer from Google about yet, is left as it is: the check is stored on the project for every account, so a check as an account that cannot reach the project would wrongly show it as failed for one that can. Nothing is checked while nobody is signed in. **Check again** works on any of them at any time.
 
 ## Creating a project
 
@@ -78,7 +82,9 @@ Opening a project takes you to its default environment workspace. From the heade
 
 ## Applications and Environments
 
-In Soldeck's data model, an application groups one or more environments. Each environment is an isolated stage (such as `default`, `staging`, or `prod`) inside a Cloud Target, with its own OpenTofu state. When you first open a connected project, Soldeck creates a `default` environment under a grouping named after the project ID.
+In Soldeck's data model, an application groups one or more environments. Each environment is an isolated stage (such as `default`, `staging`, or `prod`) inside a Cloud Target, with its own OpenTofu state. When you add a project, Soldeck creates its `default` environment under a grouping named after the project ID. It is Standard and reviews changes to resources before they are applied. If an earlier record of the same project ID already uses the name `default`, the new one is called `default-` followed by the first eight characters of the project's Soldeck id.
+
+Opening a page never changes anything in Soldeck, apart from remembering what Google answered (which projects and permissions your account has, billing figures, whether a deleted project is gone for good). Work whose background job stopped (a sync, a change, a rollback, an adoption) is marked failed by the worker within a minute, not by the page that shows it. A project can be left without an environment when you forget or delete its last one, or when an older version of Soldeck added it and nobody opened it. Its page then says so and offers **Create the default environment**, which creates the same `default` environment and opens it.
 
 To add an environment:
 
@@ -113,6 +119,31 @@ Every entry records what happened, its status, and who started it: **Started by 
 - **Environment name**: open environment **Settings → General → Rename** or project **Settings → Environments → Rename**. Enter 1 to 100 characters and choose **Save name**. Resources in Google Cloud are not renamed.
 
 Both renames touch only Soldeck's database and need no Google Cloud permissions.
+
+## Projects you can no longer reach
+
+Soldeck shows a project only while your signed-in Google account can reach it in Google Cloud. When the project's owner removes your access, the project disappears from your lists within 15 minutes, together with everything Soldeck stores about it. Nothing is deleted: when your access comes back, the project shows again.
+
+To stop seeing such a project, open **Settings**. The section **Projects you can no longer reach (N)** appears when there is at least one.
+
+- It lists the project IDs of the projects your account could reach before. Google showed you those projects, so their IDs are nothing new to you.
+- It also counts records that no Google account has ever reached: projects an older Soldeck added without checking with Google first. Their project IDs are not shown, because nothing says your account ever had anything to do with them. If you know one, you can type it.
+- A project that only another Google account reaches, or reached, is not counted. Typing its ID gets the same answer as a project ID Soldeck never stored.
+
+Type the project ID and choose **Disconnect**. Then:
+
+1. Soldeck asks Google about that project again, as your account, right then. If Google cannot be asked (no internet, or Google is busy or failing), nothing changes and Soldeck says so; try again later. Soldeck never acts on an older answer. If Google shows you the project again, it is not disconnected and is back in your list of projects.
+2. If another Google account that uses this Soldeck could still reach the project at its last check, that account still uses it. The project is only removed from **your** list, and Soldeck keeps managing it for the other account. If your access comes back later, the project shows for you again.
+3. Otherwise, Soldeck disconnects the project for everyone and records it in Activity.
+
+Either way nothing changes in Google Cloud: what Soldeck created there keeps running, and Google keeps billing for it, until someone with access removes it.
+
+Through the API: `GET /api/cloud-targets/unreachable` answers `{"count": N, "projectIds": [...], "neverReached": M}`. `POST /api/cloud-targets/unreachable/disconnect` with `{"projectId": "<project ID>"}` answers:
+
+- `200` with `{"outcome": "disconnected", "message": "..."}`, or `{"outcome": "removed_from_your_list", "message": "..."}` when another account still reaches the project;
+- `503` with the code `project_not_reachable` when Google could not be asked;
+- `409` with the code `project_reachable_again` when Google shows the project to your account again;
+- `404` with the code `unreachable_project_not_found` for a project ID that names none of the projects in the section.
 
 ## Disconnect versus Delete project
 

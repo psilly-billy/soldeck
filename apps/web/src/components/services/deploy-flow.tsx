@@ -25,6 +25,7 @@ import { blueprintsHref, deployHref, resourceDetailHref, type DeploySource } fro
 import { ContainerImageDeploy } from './container-image-deploy';
 import { DeployStep } from './deploy-step';
 import { NEW_SERVICE_TARGET, NO_TRAFFIC_PARAM, type DeployTargetId, type DeployTargetService } from './deploy-target';
+import { GitHubAppNotSetUp } from './github-app-not-set-up';
 import { GitHubDeployForm } from './github-deploy-form';
 import { keptExposureSentence } from './service-exposure';
 
@@ -58,7 +59,7 @@ export function DeployFlow({
   canInstall: boolean;
   /** `?githubSetup=` from the GitHub App setup return. */
   githubSetup?: string;
-  /** Why the GitHub source cannot be used here, or undefined. */
+  /** Why the GitHub source cannot be used here (no GitHub App on this install), or undefined. */
   githubUnavailable?: string;
   /** Services of this environment, from `deployTargetServices`. */
   services?: DeployTargetService[];
@@ -145,7 +146,12 @@ export function DeployFlow({
       {source === 'github' && (githubUnavailable ? (
         <>
           <DeployStep number={2} title="Repository">
-            <InlineAlert tone="warning">{githubUnavailable}</InlineAlert>
+            <GitHubAppNotSetUp message={githubUnavailable}>
+              <button type="button" onClick={() => chooseSource('image')}
+                className="font-medium underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground">
+                Deploy a container image instead
+              </button>
+            </GitHubAppNotSetUp>
           </DeployStep>
           <DeployStep number={3} title="Service"><Panel className="p-5">{servicePicker}</Panel></DeployStep>
         </>

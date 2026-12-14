@@ -52,7 +52,7 @@ export const OVERRIDE_CODES = [
    * federation (`principal://`, `principalSet://`) or a Kubernetes service account of a GKE cluster.
    */
   'external_identity',
-  /** Deleting the only Environment of a connected project (a new empty one is made on the next visit). */
+  /** Deleting the only Environment of a connected project (its page then offers to create a new empty one). */
   'only_environment',
   /** Turning off "Review changes to resources before they are applied": changes then apply as soon as their preview is ready. */
   'review_changes_off',

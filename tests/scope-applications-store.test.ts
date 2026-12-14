@@ -11,6 +11,7 @@ import type { ActorContext } from '../packages/core/src/actor';
 import { EnvironmentNotFound } from '../packages/core/src/applications';
 import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { createHarness } from './harness';
+import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 beforeAll(async () => { harness = await createHarness(); }, 30_000);
@@ -20,6 +21,8 @@ async function seed(label: string) {
   const target = await harness.targets.register({
     projectId: `example-store-${label}-${randomUUID().slice(0, 6)}`, displayName: `Store ${label}`, defaultRegion: 'europe-west1',
   });
+  // These tests add the environments themselves (an older Soldeck's project had none until opened).
+  await withoutDefaultEnvironment(harness.pool, target.id);
   const environment = await applications(harness.pool, DEFAULT_ORGANIZATION_ID).createProjectEnvironment(target.id, {
     name: `${label}-env`, protectionTier: 'standard',
   });

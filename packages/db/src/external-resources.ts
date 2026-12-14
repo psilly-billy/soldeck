@@ -360,16 +360,14 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
         [organizationId, cloudTargetId, discoveryId],
       );
       if (!run) throw new CloudTargetNotFound('Discovery run not found.');
-      const [inventory, architecture] = await Promise.all([
-        reconcileStuckDiscoveryPhase(pool, boss, organizationId, cloudTargetId, discoveryId, 'inventory', run.inventory),
-        reconcileStuckDiscoveryPhase(pool, boss, organizationId, cloudTargetId, discoveryId, 'architecture', run.architecture),
-      ]);
+      // Shown as stored: a sync whose job died is recorded as failed by the worker's discovery sweep
+      // (`reconcileExhaustedDiscoveryJobs`, every 30 seconds), never by a read.
       return {
         discoveryId: run.discoveryId,
         cloudTargetId: run.cloudTargetId,
         requestedAt: toIsoString(run.requestedAt),
-        inventory: stripPhaseJobId(inventory as StoredInventoryPhase),
-        architecture: stripPhaseJobId(architecture),
+        inventory: stripPhaseJobId(run.inventory),
+        architecture: stripPhaseJobId(run.architecture),
       };
     },
 

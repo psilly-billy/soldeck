@@ -27,6 +27,8 @@ function json(input: unknown) {
   });
 }
 const get = async () => harness.targets;
+/** Google shows every project to the account under test. */
+const shown = { readProject: async () => ({ state: 'ACTIVE' as const, deleteTime: null }) };
 
 test('seeds one default Organization idempotently', async () => {
   await migrate(harness.pool);
@@ -40,9 +42,9 @@ test('rejects Service Account key objects, inline material, and multipart upload
   const upload = new Request(url, { method: 'POST', body });
   const jsonKey = { type: 'service_account', private_key: '-----BEGIN PRIVATE KEY-----' };
   for (const input of [jsonKey, { ...valid, credentials: jsonKey }, { ...valid, displayName: JSON.stringify(jsonKey) }]) {
-    expect((await registerCloudTarget(json(input), get)).status).toBe(400);
+    expect((await registerCloudTarget(json(input), get, shown)).status).toBe(400);
   }
-  expect((await registerCloudTarget(upload, get)).status).toBe(415);
+  expect((await registerCloudTarget(upload, get, shown)).status).toBe(415);
   expect(await harness.targets.list()).toEqual([]);
   expect(await harness.targets.auditLog()).toEqual([]);
 });
@@ -52,15 +54,16 @@ test('registers, verifies via pg-boss, and disconnects within the owning Organiz
   await harness.pool.query('INSERT INTO organizations (id, name) VALUES ($1, $2)', [organizationId, 'Other Organization']);
   const other = harness.forOrganization(organizationId);
 
-  const response = await registerCloudTarget(json(valid), get);
+  const response = await registerCloudTarget(json(valid), get, shown);
   expect(response.status).toBe(201);
   const target = await response.json();
-  expect(target).toMatchObject({ ...valid, organizationId: DEFAULT_ORGANIZATION_ID, status: 'unverified' });
+  // Its read-only check is queued with it, so it never stays "Not checked yet".
+  expect(target).toMatchObject({ ...valid, organizationId: DEFAULT_ORGANIZATION_ID, status: 'verifying' });
   // Connecting changes nothing in Google Cloud and needs no setup: no command, no operator account.
   expect(Object.keys(target).sort()).toEqual(['defaultRegion', 'diagnostics', 'displayName', 'id', 'organizationId', 'projectId', 'status']);
   expect(harness.fake.verifications).toEqual([]);
-  expect((await registerCloudTarget(json(valid), get)).status).toBe(409);
-  expect((await registerCloudTarget(json({ ...valid, organizationId }), get)).status).toBe(400);
+  expect((await registerCloudTarget(json(valid), get, shown)).status).toBe(409);
+  expect((await registerCloudTarget(json({ ...valid, organizationId }), get, shown)).status).toBe(400);
   expect(await (await listCloudTargets(get)).json()).toEqual([target]);
   expect(await other.list()).toEqual([]);
   expect(await other.auditLog()).toEqual([]);
@@ -77,6 +80,7 @@ test('registers, verifies via pg-boss, and disconnects within the owning Organiz
   for (const body of [{ private_key: 'sample' }, { autoSetup: true }, {}]) {
     expect((await changeCloudTarget(target.id, 'verify', json(body), get)).status).toBe(400);
   }
+  // A check is already queued: asking again changes nothing.
   expect((await verify()).status).toBe(202);
   expect((await verify()).status).toBe(202);
   expect((await harness.targets.list())[0].status).toBe('verifying');
@@ -90,24 +94,31 @@ test('registers, verifies via pg-boss, and disconnects within the owning Organiz
   await expect.poll(async () => (await harness.targets.list())[0], { timeout: 8000 })
     .toMatchObject({ status: 'healthy', diagnostics: [] });
 
-  const cloudCalls = [...harness.fake.verifications];
+  // The other Organization's project was checked once too, when it was added.
+  const ofTarget = () => harness.fake.verifications.filter(key => key !== `${organizationId}/${sameProject.id}`);
+  expect(harness.fake.verifications.filter(key => key === `${organizationId}/${sameProject.id}`)).toEqual([`${organizationId}/${sameProject.id}`]);
+  const cloudCalls = ofTarget();
   expect(cloudCalls).toEqual(Array(2).fill(DEFAULT_ORGANIZATION_ID + '/' + target.id));
   expect((await changeCloudTarget(target.id, 'disconnect', new Request(url, { method: 'DELETE' }), get)).status).toBe(204);
   expect(await harness.targets.list()).toEqual([]);
-  expect(await other.list()).toEqual([sameProject]);
-  expect(harness.fake.verifications).toEqual(cloudCalls);
+  expect((await other.list()).map(entry => entry.id)).toEqual([sameProject.id]);
+  expect(ofTarget()).toEqual(cloudCalls);
 
   const audit = await harness.targets.auditLog();
   expect(audit.map(entry => [entry.action, entry.outcome])).toEqual([
-    ['registered', 'succeeded'], ['verification_requested', 'queued'], ['verified', 'failed'],
-    ['verification_requested', 'queued'], ['verified', 'healthy'],
+    // Adding the project queues its check and creates its default environment (in its grouping).
+    ['registered', 'succeeded'], ['verification_requested', 'queued'],
+    ['application_created', 'succeeded'], ['environment_created', 'succeeded'],
+    ['verified', 'failed'], ['verification_requested', 'queued'], ['verified', 'healthy'],
     // A healthy check queues a sync and says so, so Activity never reads it as a scheduled one.
     ['discovery_requested', 'queued'], ['disconnected', 'succeeded'],
   ]);
-  expect(audit[5].details).toMatchObject({ source: 'connection_check', startedBy: { kind: 'system' } });
-  expect(audit.every(entry => entry.cloudTargetId === target.id && entry.actor && entry.occurredAt)).toBe(true);
-  expect(audit[2].details.diagnostics).toEqual(diagnostics);
-  expect((await other.auditLog()).map(entry => entry.cloudTargetId)).toEqual([sameProject.id]);
+  expect(audit[7].details).toMatchObject({ source: 'connection_check', startedBy: { kind: 'system' } });
+  expect(audit.filter(entry => entry.action !== 'application_created')
+    .every(entry => entry.cloudTargetId === target.id && entry.actor && entry.occurredAt)).toBe(true);
+  expect(audit[4].details.diagnostics).toEqual(diagnostics);
+  // The other Organization's entries are its own project's (its grouping's entry names no project).
+  expect([...new Set((await other.auditLog()).map(entry => entry.cloudTargetId))].sort()).toEqual([null, sameProject.id].sort());
 
   for (const statement of ['UPDATE audit_log SET outcome = $2 WHERE organization_id = $1',
     'DELETE FROM audit_log WHERE organization_id = $1']) {
@@ -116,7 +127,7 @@ test('registers, verifies via pg-boss, and disconnects within the owning Organiz
   }
   await expect(harness.pool.query('TRUNCATE audit_log')).rejects.toThrow('Audit Log is append-only');
   expect(await harness.targets.auditLog()).toEqual(audit);
-  expect((await registerCloudTarget(json(valid), get)).status).toBe(201);
+  expect((await registerCloudTarget(json(valid), get, shown)).status).toBe(201);
 }, 20_000);
 
 test('the connection check stores what the account can do and records only its outcome', async () => {
@@ -221,6 +232,7 @@ test('reconciles stuck verification after exhausted pg-boss retries and handles 
     expect(t2Audit.map(e => [e.action, e.outcome])).toEqual([
       ['registered', 'succeeded'],
       ['verification_requested', 'queued'],
+      ['environment_created', 'succeeded'],
       ['disconnected', 'succeeded'],
     ]);
   } finally {
@@ -295,8 +307,10 @@ test('reconnects a disconnected project in place with environments intact, and h
     // No longer in disconnected projects; environments remain attached to the same id.
     expect(await apps.listDisconnectedProjectEnvironments()).toEqual([]);
     const restoredEnvs = await apps.listProjectEnvironments(original.id);
-    expect(restoredEnvs.map(item => item.id)).toEqual([env.id]);
-    expect(restoredEnvs[0].cloudTargetId).toBe(original.id);
+    // Its default environment (created when it was added) and the one added later.
+    expect(restoredEnvs.map(item => item.name).sort()).toEqual(['default', 'staging']);
+    expect(restoredEnvs.find(item => item.name === 'staging')!.id).toBe(env.id);
+    expect(restoredEnvs.every(item => item.cloudTargetId === original.id)).toBe(true);
 
     // Discovery schedule row was restored in disabled state.
     const { rows: [schedule] } = await freshHarness.pool.query<{ enabled: boolean }>(
@@ -313,6 +327,8 @@ test('reconnects a disconnected project in place with environments intact, and h
     const audit = (await freshHarness.targets.auditLog()).filter(e => e.cloudTargetId === original.id);
     expect(audit.map(e => [e.action, e.outcome])).toEqual([
       ['registered', 'succeeded'],
+      ['verification_requested', 'queued'],
+      ['environment_created', 'succeeded'],
       ['environment_created', 'succeeded'],
       ['disconnected', 'succeeded'],
       ['reconnected', 'succeeded'],
@@ -320,7 +336,7 @@ test('reconnects a disconnected project in place with environments intact, and h
       ['verified', 'healthy'],
       ['discovery_requested', 'queued'],
     ]);
-    expect(audit[3].details).toEqual({ projectId: 'reconnect-proj-01' });
+    expect(audit[5].details).toEqual({ projectId: 'reconnect-proj-01' });
 
     // Reconnect conflict when another active record already exists for the same GCP project_id.
     await freshHarness.targets.disconnect(original.id);

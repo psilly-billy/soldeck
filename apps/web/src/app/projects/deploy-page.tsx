@@ -6,6 +6,9 @@
  * `?service={managedResourceId}` preselects a service of this environment as the target (the
  * service page's Deploy button links here with it), `?traffic=none` preselects "Deploy without
  * traffic". Both are only a starting point: every request is checked again by its API.
+ *
+ * Without a GitHub App on this install the page opens on "Container image", which needs nothing
+ * set up; the GitHub option says what is missing and links the guide.
  */
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
@@ -14,6 +17,7 @@ import { Breadcrumbs } from '@/components/breadcrumbs';
 import { PageHeading } from '@/components/page-heading';
 import { Sensitive } from '@/components/sensitive';
 import { DeployFlow } from '@/components/services/deploy-flow';
+import { GITHUB_APP_NOT_SET_UP } from '@/components/services/github-app-setup';
 import { NEW_SERVICE_TARGET, NO_TRAFFIC_PARAM, deployTargetServices, type DeployTargetService } from '@/components/services/deploy-target';
 import { buttonVariants } from '@/components/ui/button';
 import { InlineAlert } from '@/components/workspace/primitives';
@@ -54,7 +58,9 @@ export async function renderDeployPage({ params, searchParams, canonicalHref, de
     redirect(withSearchParams(canonicalHref(cloudTarget.id, environment.id), query));
   }
   const githubSetup = firstParam(query?.githubSetup);
-  const source = parseDeploySource(firstParam(query?.source)) ?? defaultSource;
+  const githubUnavailable = githubAppSetupAvailable() ? undefined : GITHUB_APP_NOT_SET_UP;
+  // A source in the link is kept; otherwise a fresh install opens on the source that works without set-up.
+  const source = parseDeploySource(firstParam(query?.source)) ?? (githubUnavailable && defaultSource === 'github' ? 'image' : defaultSource);
   const requestedService = firstParam(query?.service)?.trim() || undefined;
   const protectedName = environment.protectionTier === 'protected' ? environment.name : undefined;
   // A new service's setup waits for approval here too (Protected, or "Review changes to resources").
@@ -64,9 +70,6 @@ export async function renderDeployPage({ params, searchParams, canonicalHref, de
   const blocked = cloudTarget.disconnectedAt !== null
     ? 'Reconnect this GCP project from Projects to deploy a Service.'
     : undefined;
-  const githubUnavailable = githubAppSetupAvailable()
-    ? undefined
-    : 'GitHub App setup is unavailable. Check the GitHub App settings of this Soldeck install.';
   const [environments, services] = blocked ? [[], [] as DeployTargetService[]] : await Promise.all([
     (await getApplicationsRuntime(auth.actor))
       .listProjectEnvironments(cloudTarget.id)

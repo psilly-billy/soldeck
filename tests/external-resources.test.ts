@@ -14,6 +14,7 @@ import {
   EXTERNAL_RESOURCE_DISCOVERY_QUEUE,
   PROJECT_ARCHITECTURE_DISCOVERY_QUEUE,
   externalResources,
+  reconcileExhaustedDiscoveryJobs,
   runDiscoveryWorker,
   type CloudTargetDiscoverySummary,
 } from '../packages/db/src/external-resources';
@@ -492,7 +493,7 @@ test('partial inventory discovery preserves configured cloud_targets.default_reg
   }
 }, 20_000);
 
-test('reconciles exhausted or cancelled pg-boss discovery jobs into terminal failed phases', async () => {
+test('the worker sweep reconciles exhausted or cancelled pg-boss discovery jobs into terminal failed phases', async () => {
   const localHarness = await createHarness();
   try {
     const target = await localHarness.targets.register({
@@ -523,6 +524,9 @@ test('reconciles exhausted or cancelled pg-boss discovery jobs into terminal fai
     await localHarness.boss.cancel(EXTERNAL_RESOURCE_DISCOVERY_QUEUE, raw.inventory.jobId!);
     await localHarness.boss.cancel(PROJECT_ARCHITECTURE_DISCOVERY_QUEUE, raw.architecture.jobId!);
 
+    // A read shows the run as stored; the worker's discovery sweep records the failure.
+    expect((await service.readDiscoveryRun(target.id, discoveryId)).inventory.status).toBe('running');
+    await reconcileExhaustedDiscoveryJobs(localHarness.pool, localHarness.boss);
     const reconciled = await service.readDiscoveryRun(target.id, discoveryId);
     expect(reconciled.inventory.status).toBe('failed');
     expect(reconciled.inventory.completedAt).toBeTruthy();
@@ -537,7 +541,7 @@ test('reconciles exhausted or cancelled pg-boss discovery jobs into terminal fai
     expect('jobId' in reconciled.architecture).toBe(false);
 
     // The terminal failure closes the "Sync project" row in Activity, exactly once.
-    await service.readDiscoveryRun(target.id, discoveryId);
+    await reconcileExhaustedDiscoveryJobs(localHarness.pool, localHarness.boss);
     const failures = (await localHarness.targets.auditLog()).filter(entry =>
       entry.cloudTargetId === target.id && entry.action === 'discovered');
     expect(failures).toHaveLength(1);

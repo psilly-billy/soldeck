@@ -434,6 +434,10 @@ async function continueRun(context: RunContext, run: StoredRun, operation: { nam
     await audit(context, run, run.billing === 'not_linked' ? 'partial' : 'succeeded', run.billingReason);
     if (run.cloudTargetId && targets) {
       await checkNewProjectAccess(context, request.projectId).catch(() => undefined);
+      // Kept on purpose: `register` already queued a check, but it started before
+      // `checkNewProjectAccess`, while a brand-new project's permissions are still spreading, and
+      // often fails. When that first check has ended, this asks again; while it still runs, this
+      // does nothing (`verify` is a no-op during a check).
       await targets.verify(run.cloudTargetId).catch(() => undefined);
     }
   } catch {

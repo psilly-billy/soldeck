@@ -47,7 +47,7 @@ test('loads each app once, read-only, and only returns environments for connecte
   ]);
   expect(result.targets[0].environments[0]).toMatchObject({ applicationName: 'other', protectionTier: 'protected' });
   expect(listEnvironments.mock.calls).toEqual([['other'], ['project-one']]);
-  expect(list).toHaveBeenCalledWith({ readOnly: true });
+  expect(list).toHaveBeenCalledWith();
   expect(runtime.getCloudTargets).toHaveBeenCalledWith(actor);
   expect(runtime.getApplicationsRuntime).toHaveBeenCalledWith(actor);
   expect(createApplication).not.toHaveBeenCalled();

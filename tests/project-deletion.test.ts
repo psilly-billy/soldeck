@@ -16,6 +16,7 @@ import { reconnectCloudTarget } from '../apps/web/src/cloud-target-api';
 import { projectDeletionRoutes } from '../apps/web/src/project-deletion-api';
 import type { ProjectContentsReader } from '../packages/db/src/project-deletion';
 import { createHarness } from './harness';
+import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
 const ACCOUNT = 'you@example.com';
 // Requests are built and handed to the route functions directly: no server is involved, on any port.
@@ -120,6 +121,8 @@ let serial = 0;
 async function newProject(prefix = 'example-project') {
   const projectId = `${prefix}-${String(++serial).padStart(4, '0')}`;
   const target = await harness.targets.register({ projectId, displayName: `Example ${serial}`, defaultRegion: 'europe-west1' });
+  // These tests add the environments themselves (an older Soldeck's project had none until opened).
+  await withoutDefaultEnvironment(harness.pool, target.id);
   return { target, projectId };
 }
 
@@ -146,7 +149,7 @@ async function entriesFor(cloudTargetId: string) {
 }
 
 async function managedIds() {
-  return (await harness.targets.list({ readOnly: true })).map(target => target.id);
+  return (await harness.targets.list()).map(target => target.id);
 }
 
 async function listed(routes: ReturnType<typeof setup>['routes']) {
@@ -602,7 +605,7 @@ describe('a project deleted outside Soldeck', () => {
         deletedAt: '2026-12-02T08:00:00.000Z', deletedFrom: 'outside', deletedBy: null, purgedAt: null,
         restorableUntil: '2027-01-01T08:00:00.000Z',
       }]);
-      expect(await fresh.targets.list({ readOnly: true })).toEqual([]);
+      expect(await fresh.targets.list()).toEqual([]);
       const audit = (await fresh.targets.auditLog()).filter(entry => entry.cloudTargetId === target.id);
       expect(audit.map(entry => entry.action)).toContain('project_deleted_outside');
       // No "check failed" entry: the project is not reported as unreachable.
@@ -637,7 +640,7 @@ describe('a project deleted outside Soldeck', () => {
         WHERE discovery_id = $1`, [discoveryId])).rows[0]?.status, { timeout: 10_000 }).toBe('skipped');
       expect(asked).toEqual(['example-project-synced']);
       expect(adapter.discoveryCalls).toEqual([]);
-      expect(await fresh.targets.list({ readOnly: true })).toEqual([]);
+      expect(await fresh.targets.list()).toEqual([]);
     } finally {
       await fresh.close();
     }

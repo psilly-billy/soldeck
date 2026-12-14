@@ -210,6 +210,7 @@ const QUERY_NAMES_THAT_CARRY_NO_ID: Record<string, string> = {
 const BODY_NAMES_NOT_SENT_AS_ROW_IDS: Record<string, string> = {
   projectId: 'In a body: the Google Cloud project ID, never a UUID. In a query it is in the table.',
   confirmProjectId: 'The Google Cloud project ID typed to confirm a deletion.',
+  projectIds: 'Google Cloud project IDs, never UUIDs: the answer that lists projects the signed-in account can no longer reach.',
   hiddenCloudTargetIds: 'What the account check itself computed; never read from a request.',
   organizationId: 'The Organization of the signed-in account, set by the server. Never read from a request.',
   // Names Google Cloud and GitHub use for their own things. None is a UUID of a stored row.
@@ -261,6 +262,16 @@ const ROUTES_WITHOUT_THE_ACCOUNT_CHECK: Record<string, string> = {
   'POST /api/auth/google/start': 'Starts the Google sign-in.',
   'POST /api/auth/google/cancel': 'Cancels the Google sign-in.',
   'POST /api/auth/google/revoke': 'Removes the Google sign-in from this computer.',
+};
+
+/**
+ * Routes whose body names, on purpose, a project the account may not reach (docs/adr/0006): their
+ * body is left out of the wide net, so an id in it is not refused with the uniform "Not found.". The
+ * handler answers a hidden row and an id of nothing alike; that is still compared below.
+ */
+const BODY_NAMES_A_HIDDEN_PROJECT_ON_PURPOSE: Record<string, string> = {
+  'POST /api/cloud-targets': 'Adds a project. Google is asked first; a project it does not show is refused whether or not Soldeck stores it.',
+  'POST /api/cloud-targets/unreachable/disconnect': 'Disconnects a project this account can no longer reach, by its typed project ID. Any other value gets one answer.',
 };
 
 /**
@@ -349,6 +360,7 @@ const NOT_FOUND: Omit<Answer, 'headers'> = { status: 404, body: UNIFORM, request
 const isUniform = (answer: Answer) => answer.status === 404 && answer.body === UNIFORM && answer.requestId;
 
 const unchecked = new Set<string>();
+const bodyOnPurpose = new Set<string>();
 
 /**
  * For an ADDRESS. Collects every difference instead of stopping at the first, so one run names
@@ -360,6 +372,8 @@ function compare(differences: string[], route: string, label: string, answers: R
   if (Object.hasOwn(ROUTES_WITHOUT_THE_ACCOUNT_CHECK, route)) {
     unchecked.add(route);
     if (Object.values(answers).some(isUniform)) differences.push(`${label}: listed as answering without the account check, but it is checked`);
+  } else if (Object.hasOwn(BODY_NAMES_A_HIDDEN_PROJECT_ON_PURPOSE, route) && label.startsWith(`${route} body `)) {
+    bodyOnPurpose.add(route);
   } else {
     for (const [name, answer] of Object.entries(answers)) {
       if (!isUniform(answer)) differences.push(`${label}: ${name} answered ${answer.status} ${answer.body.slice(0, 120)}`);
@@ -759,6 +773,7 @@ describe('an address that names nothing is answered exactly like the address of 
     expect(Object.keys(ROUTES_WITHOUT_THE_ACCOUNT_CHECK).filter(route => !existing.has(route)), 'listed, but there is no such route').toEqual([]);
     expect(Object.keys(ROUTES_WITHOUT_THE_ACCOUNT_CHECK).filter(route => !unchecked.has(route)), 'listed, but never met by the walks above').toEqual([]);
     for (const reason of Object.values(ROUTES_WITHOUT_THE_ACCOUNT_CHECK)) expect(reason.length).toBeGreaterThan(10);
+    expect(Object.keys(BODY_NAMES_A_HIDDEN_PROJECT_ON_PURPOSE).filter(route => !bodyOnPurpose.has(route)), 'listed, but never met by the walks above').toEqual([]);
   });
 
   test('an address in a body at any depth, in a list, and in every way a body can be sent', async () => {
@@ -1111,8 +1126,11 @@ describe('what is not refused', () => {
         };
         for (const [what, outcome] of Object.entries(shown)) expect(`${what}: ${outcome.page}`, who).toBe(`${what}: RENDERED`);
         // The project's address with a tab of an Environment goes on to its Environment, and keeps what was open.
+        // (Its default Environment: the one it got when it was added.)
+        const defaultEnvironment = (await world.pool.query<{ id: string }>(
+          `SELECT id FROM environments WHERE cloud_target_id = $1 AND name = 'default'`, [target])).rows[0]!.id;
         expect((await page('/projects/[id]', `/projects/${target}?tab=resources&resource=${gone.database}`, { id: target })).page, who)
-          .toBe(`REDIRECT /projects/${target}/environments/${environment}?tab=resources&resource=${gone.database}`);
+          .toBe(`REDIRECT /projects/${target}/environments/${defaultEnvironment}?tab=resources&resource=${gone.database}`);
         // The old address of the operations list goes on to Activity with the same filter.
         expect((await page('/operations', `/operations?environmentId=${gone.environment}`, {})).page).toBe(`REDIRECT /activity?category=operations&environmentId=${gone.environment}`);
       } finally {

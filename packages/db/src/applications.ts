@@ -34,7 +34,7 @@ export interface ForgottenEnvironment {
   forgotten: true;
   environmentId: string;
   cloudTargetId: string;
-  /** Whether the project is still connected (it then gets a fresh default environment on the next visit). */
+  /** Whether the project is still connected (its page then offers to create a new default environment). */
   projectConnected: boolean;
   remainingEnvironments: number;
 }
@@ -447,7 +447,7 @@ export function applications(pool: Pool, scope: string | ActorContext) {
     /**
      * Deletes one Environment record after the same safety gates as deleting a grouping. The
      * grouping itself stays. Deleting the only Environment of a connected project asks first
-     * (`only_environment`): the project gets a fresh default Environment on its next visit.
+     * (`only_environment`): the project page then offers to create a new default Environment.
      */
     async deleteEnvironment(id: string, input: unknown, confirmOverrides?: ReadonlySet<string>): Promise<void> {
       const { confirmationText } = parseEnvironmentDeletion(input);
@@ -474,7 +474,7 @@ export function applications(pool: Pool, scope: string | ActorContext) {
           project?.connected && project.remaining === 0 && {
             code: 'only_environment',
             message: `${environment.name} is the only environment of this project. `
-              + 'Soldeck makes a new empty one named default the next time you open the project.',
+              + 'The project page then offers to create a new empty one named default.',
           },
         ]).map(warning => warning.code);
         try {

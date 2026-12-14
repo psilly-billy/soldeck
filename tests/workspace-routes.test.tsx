@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { EnvironmentConflict, EnvironmentNotFound } from '../packages/core/src/applications';
+import { EnvironmentNotFound } from '../packages/core/src/applications';
 
 const { resolvePageAuthMock, getCloudTargetsMock, getExternalResourcesServiceMock, getAuditLogExplorerMock, getApplicationsRuntimeMock, workspaceMock } = vi.hoisted(() => ({
   resolvePageAuthMock: vi.fn(),
@@ -38,6 +38,7 @@ vi.mock('@/components/workspace/workspace', () => ({
 }));
 
 import ProjectWorkspacePage from '../apps/web/src/app/projects/[id]/page';
+import { ProjectWithoutEnvironment } from '../apps/web/src/components/project-without-environment';
 import EnvironmentWorkspacePage from '../apps/web/src/app/projects/[id]/environments/[envId]/page';
 import GitHubDeployPage from '../apps/web/src/app/projects/[id]/environments/[envId]/github-deploy/page';
 import DeployPage from '../apps/web/src/app/projects/[id]/environments/[envId]/deploy/page';
@@ -214,17 +215,20 @@ describe('/projects/{id}', () => {
       .rejects.toMatchObject(redirectTo('/blueprints?projectId=t-1'));
   });
 
-  it('creates the default environment, retrying under another name on a conflict', async () => {
-    const createProjectEnvironment = vi.fn()
-      .mockRejectedValueOnce(new EnvironmentConflict('taken'))
-      .mockResolvedValueOnce({ ...environment, id: 'env-new' });
+  it('writes nothing for a project without an environment: it offers to create the default one', async () => {
+    const createProjectEnvironment = vi.fn();
     getApplicationsRuntimeMock.mockResolvedValue(service({
       findDefaultProjectEnvironment: vi.fn().mockResolvedValue(null),
+      listProjectEnvironments: vi.fn().mockResolvedValue([]),
       createProjectEnvironment,
     }));
-    await expect(ProjectWorkspacePage({ params: params({ id: 't-1' }), searchParams: params({}) }))
-      .rejects.toMatchObject(redirectTo('/projects/t-1/environments/env-new'));
-    expect(createProjectEnvironment.mock.calls.map(call => call[1].name)).toEqual(['default', 'default-t-1']);
+    for (const searchParams of [{}, { tab: 'map' }, { tab: 'activity' }]) {
+      const element = await ProjectWorkspacePage({ params: params({ id: 't-1' }), searchParams: params(searchParams) }) as unknown as
+        { type: unknown; props: Record<string, unknown> };
+      expect(element.type).toBe(ProjectWithoutEnvironment);
+      expect(element.props).toMatchObject({ cloudTargetId: 't-1', projectName: 'Sandbox' });
+    }
+    expect(createProjectEnvironment).not.toHaveBeenCalled();
   });
 
   it('redirects a disconnected project to its default environment', async () => {

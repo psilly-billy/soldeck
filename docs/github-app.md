@@ -2,6 +2,8 @@
 
 To deploy a service from GitHub, open your project workspace, select **Deploy**, and choose **GitHub repository** as the source. The older `/projects/{id}/environments/{envId}/github-deploy` link opens the same form with GitHub already selected.
 
+GitHub deploys need a GitHub App that you register yourself, once, as described in [Register the GitHub App for your installation](#register-the-github-app-for-your-installation). There is no setting for it inside Soldeck: its values go in the `.env` file, and Soldeck reads them when it starts. Until then, the Deploy page opens with **Container image** chosen, and the **GitHub repository** option says "GitHub deploys are not set up on this Soldeck install" with a link to this guide. A container image needs nothing set up.
+
 You can connect a GitHub account before you create your first service. On GitHub, pick the repositories Soldeck may read and finish authorisation. Back in Soldeck, pick a repository and branch, review the suggested service name, and deploy. Connecting your account and browsing repositories use only GitHub and Soldeck. Deploying starts creating resources and can incur Cloud Run, build and storage charges.
 
 ## In short
@@ -91,6 +93,8 @@ Configure these server-side values:
 - Set `SOLDECK_GITHUB_APP_BASE_URL` to the address where you open Soldeck on your computer (`http://127.0.0.1:3000` by default). Soldeck only answers this computer, so any other address cannot finish setup.
 - Set `SOLDECK_GITHUB_APP_CLIENT_ID`, `SOLDECK_GITHUB_APP_CLIENT_SECRET`, `SOLDECK_GITHUB_APP_SLUG` and `SOLDECK_GITHUB_APP_PRIVATE_KEY` on the web server. The worker needs the Client ID and private key.
 - To load the registration output from `scripts/register-github-app.mjs`, set `SOLDECK_GITHUB_APP_CREDENTIALS_FILE` to its local JSON file path. Store this file outside the repository and restrict access to the operator running Soldeck. Explicit environment variables override matching fields in the file.
+
+Put these values in the `.env` file in the Soldeck folder and restart Soldeck. The **GitHub repository** option of the Deploy page then lists **Connect a GitHub account** instead of the "not set up" notice.
 
 ## Example: an App with the webhook receiver, on Windows
 

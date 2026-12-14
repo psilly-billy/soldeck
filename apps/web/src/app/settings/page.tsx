@@ -2,10 +2,12 @@ import type { Metadata } from 'next';
 import { EyeOff, Fingerprint, UserCheck } from 'lucide-react';
 import { AuthGate } from '@/components/auth-gate';
 import { PageHeading } from '@/components/page-heading';
+import { UnreachableProjects } from '@/components/unreachable-projects';
 import { InstallPanel } from '@/components/workspace/install-panel';
 import { SectionHeader } from '@/components/workspace/primitives';
 import { describeCredentials, type CredentialsDescription } from '../../../../worker/src/gcp-user-credentials';
 import { readGoogleSessionState } from '../../google-session';
+import { getCloudTargets } from '../../runtime';
 import { resolvePageAuth } from '../../server-auth';
 import { AccountSettings } from './account-settings';
 import { PrivacySettings } from './privacy-settings';
@@ -30,7 +32,11 @@ export default async function SettingsPage() {
   if (auth.status !== 'authenticated') {
     return <AuthGate status={auth.status} message={auth.message} />;
   }
-  const [session, credentials] = await Promise.all([readGoogleSessionState(), credentialsLocation()]);
+  const [session, credentials, unreachable] = await Promise.all([
+    readGoogleSessionState(), credentialsLocation(),
+    // Read-only: the stored projects this account can no longer reach (IDs only of those it reached before).
+    getCloudTargets(auth.actor).then(targets => targets.unreachable()),
+  ]);
   return (
     <main id="main-content" className="page-content">
       <PageHeading title="Settings" description="Your Google account and this Soldeck install. Project settings are on each project's Settings tab." />
@@ -48,6 +54,7 @@ export default async function SettingsPage() {
             credentialsSource={credentials?.source ?? null}
           />
         </section>
+        <UnreachableProjects projectIds={unreachable.projectIds} neverReached={unreachable.neverReached} />
         <section id="privacy" className="grid gap-3 scroll-mt-6" aria-label="Privacy on screen">
           <SectionHeader
             title="Privacy on screen"

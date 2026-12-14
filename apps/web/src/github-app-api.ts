@@ -7,6 +7,7 @@ import { GitHubAppClient, GitHubAppError, githubAppCredentials } from '@soldeck/
 import { githubAppInstallations } from '@soldeck/db';
 import { respond } from './api-route';
 import { authenticateRequest, authorizeRequest, jsonNoStore } from './auth';
+import { GITHUB_APP_NOT_SET_UP } from './components/services/github-app-setup';
 import { resourceDetailHref } from './lib/workspace-urls';
 import { getRuntime } from './runtime';
 
@@ -57,7 +58,7 @@ function requireScope(installations: ReturnType<typeof githubAppInstallations>, 
 
 function requiredSetup() {
   const config = setupConfig();
-  if (!config) throw new GitHubAppError('GitHub App setup is unavailable. Configure the GitHub App in the Soldeck settings first.', 503);
+  if (!config) throw new GitHubAppError(GITHUB_APP_NOT_SET_UP, 503);
   return config;
 }
 
@@ -143,7 +144,7 @@ export function githubAppSetupPage(request: Request) {
     const alternate = config.secure
       ? '<p><a href="' + origin + start + '?' + field + '=' + id + '">Open GitHub setup at ' + origin + '</a>. Sign in there first if prompted.</p>'
       : '<p>On the computer running Soldeck, open <code>' + origin + '</code> and connect the account there. ' +
-        'To connect from this device, configure a reachable HTTPS address in Soldeck and in the GitHub App.</p>';
+        'Soldeck answers only on that computer, so GitHub can be connected only from there.</p>';
     // The framework URL can point to the internal listener behind a proxy.
     return new Response(
       '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +

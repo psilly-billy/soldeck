@@ -54,6 +54,7 @@ export function readLastAttempt(dir: string, database: string): AutomaticAttempt
       ...(typeof value.reason === 'string' ? { reason: value.reason } : {}),
       ...(Array.isArray(value.fix) ? { fix: value.fix.filter((s): s is string => typeof s === 'string') } : {}),
       ...(typeof value.warning === 'string' ? { warning: value.warning } : {}),
+      ...(typeof value.via === 'string' ? { via: value.via } : {}),
     };
   } catch {
     return null;

@@ -16,6 +16,7 @@ import { migrateDiscardWaitingChanges } from './migrations/058-discard-waiting-c
 import { migrateImageCleanup } from './migrations/059-image-cleanup';
 import { migrateEnvironmentRecordsCopies } from './migrations/060-environment-records-copies';
 import { ensureImageCleanupQueue } from './image-cleanup';
+import type { BackgroundWorkGate } from './background-work';
 import { ensureInstallIdentity } from './install-identity';
 import { migrateSavedPlanTeardown } from './migrations/043-saved-plan-teardown';
 import { migrateHardeningPr3 } from './migrations/042-hardening-pr3';
@@ -33,7 +34,10 @@ import {
   type ManagedResourceCount, type ProjectDisconnectPreview,
 } from '../../core/src/project-disconnect';
 import { isUuid } from '../../core/src/applications';
-import { hiddenTargetsOf } from './project-reach';
+import { hiddenTargetsOf, type ProjectReachProbe } from './project-reach';
+import { applications } from './applications';
+import { EnvironmentConflict } from '../../core/src/applications';
+import type { GoogleProjectLifecycle } from '../../core/src/project-deletion';
 import { auditLogExplorer } from './audit-log';
 export { buckets } from './buckets';
 import { migrateWorkerHeartbeats } from './migrations/035-worker-heartbeats';
@@ -288,6 +292,161 @@ async function appendAudit(
     VALUES ($1, $2, $3, $4, $5, $6)`, [target.organizationId, target.id, actor, action, outcome, details]);
 }
 
+/** Google could not be shown the project, or did not show it to the signed-in account: it is not added. */
+export class CloudTargetUnreachable extends Error {
+  readonly code = 'project_not_reachable';
+  constructor(message: string, readonly status: 400 | 503) {
+    super(message);
+    this.name = 'CloudTargetUnreachable';
+  }
+}
+
+/**
+ * The typed project ID names a project this account could not reach, but Google shows it to the
+ * account again (asked in this request): it is listed again and nothing was disconnected.
+ */
+export class UnreachableProjectReachableAgain extends Error {
+  readonly code = 'project_reachable_again';
+  constructor(projectId: string) {
+    super(`Google Cloud shows the project ${projectId} to your account again, so it was not disconnected. It is back in your list of projects.`);
+    this.name = 'UnreachableProjectReachableAgain';
+  }
+}
+
+/** A typed project ID that names no project this account can no longer reach. */
+export class UnreachableProjectNotFound extends Error {
+  readonly code = 'unreachable_project_not_found';
+  constructor() {
+    super('None of the projects you can no longer reach has this project ID. Check the spelling and try again.');
+    this.name = 'UnreachableProjectNotFound';
+  }
+}
+
+export interface RegisterOptions {
+  /** Ask Google first, as `account`, whether it shows the project (every request does). */
+  reach?: { probe: ProjectReachProbe; account: string };
+}
+
+const UNREACHABLE_PROJECT_ID = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
+
+/** The signed-in Google account of a request scope, in the spelling `account_project_reach` keeps. */
+function accountOf(scope: string | ActorContext): string | null {
+  if (typeof scope === 'string') return null;
+  const account = (scope.googleEmail ?? scope.actor ?? '').trim().toLowerCase();
+  return account || null;
+}
+
+/**
+ * The connected projects (`t`) hidden from the account ($2: its hidden Cloud Target ids, $3: the
+ * account) that it may disconnect, or remove from its own list, without seeing them: Google
+ * answered "no" for this account at its last check, and either this account could reach the
+ * project once (`seen_at`), or no account ever could (a record that was added without access,
+ * before Soldeck asked Google first). A project another account reaches, or reached, and this one
+ * never did, is not among them.
+ */
+const unreachableByAccountSql = `t.organization_id = $1 AND t.disconnected_at IS NULL AND t.google_deleted_at IS NULL
+  AND t.id = ANY($2::uuid[])
+  AND EXISTS (SELECT 1 FROM account_project_reach r
+    WHERE r.account = $3 AND r.project_id = t.project_id AND r.reachable = false
+      AND (r.seen_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM account_project_reach o
+        WHERE o.project_id = t.project_id AND o.seen_at IS NOT NULL)))`;
+
+/** Projects this account can no longer reach (Settings), as `unreachable()` returns them. */
+export interface UnreachableProjects {
+  /** All of them. */
+  count: number;
+  /** The project IDs of those this account could reach before: its own history, so they are shown. */
+  projectIds: string[];
+  /** Records no account ever reached: counted only, their IDs stay hidden. */
+  neverReached: number;
+}
+
+/** What `disconnectUnreachable` did. */
+export type UnreachableDisconnectOutcome =
+  /** Soldeck no longer manages the project (no other account reaches it). */
+  | 'disconnected'
+  /** Another account still reaches the project: only this account's list lost it. */
+  | 'removed_from_your_list';
+
+/**
+ * Asks Google once, as `account`, whether it shows `projectId`, and remembers the answer
+ * (`account_project_reach`, as project-reach.ts does). Null: Google could not be asked (offline, a
+ * refused token, 429, 5xx); nothing is remembered then.
+ */
+async function askGoogleNow(pool: Pool, probe: ProjectReachProbe, account: string, projectId: string): Promise<boolean | null> {
+  let state: GoogleProjectLifecycle['state'];
+  try {
+    state = (await probe.readProject(projectId)).state;
+  } catch {
+    state = 'UNKNOWN';
+  }
+  if (state === 'UNKNOWN') return null;
+  const reachable = state === 'ACTIVE' || state === 'DELETE_REQUESTED';
+  await pool.query(
+    `INSERT INTO account_project_reach (account, project_id, reachable, checked_at, seen_at)
+     VALUES ($1, $2, $3, clock_timestamp(), CASE WHEN $3 THEN clock_timestamp() END)
+     ON CONFLICT (account, project_id) DO UPDATE SET reachable = EXCLUDED.reachable, checked_at = EXCLUDED.checked_at,
+       seen_at = COALESCE(EXCLUDED.seen_at, account_project_reach.seen_at)`,
+    [account, projectId, reachable],
+  );
+  return reachable;
+}
+
+/**
+ * Asks Google, as the signed-in account, whether it shows the project, before it is added. Refuses
+ * a project Google does not show (or is deleting), and one Google could not be asked about. A
+ * project it shows is remembered as reachable for this account (`account_project_reach`), so it is
+ * listed at once.
+ */
+async function assertGoogleShowsProject(pool: Pool, reach: NonNullable<RegisterOptions['reach']>, projectId: string) {
+  let state: GoogleProjectLifecycle['state'];
+  try {
+    state = (await reach.probe.readProject(projectId)).state;
+  } catch {
+    state = 'UNKNOWN';
+  }
+  if (state === 'UNKNOWN') {
+    throw new CloudTargetUnreachable(`Soldeck could not ask Google Cloud about the project ${projectId}. Check the internet connection and that you are still signed in, then try again.`, 503);
+  }
+  if (state === 'NOT_VISIBLE') {
+    // Google answers a project that does not exist and one this account may not see alike (403 or
+    // 404, on purpose), so the sentence names every cause instead of guessing one.
+    throw new CloudTargetUnreachable(`Google Cloud does not show the project ${projectId} to your Google account. Google gives the same answer when the project ID is misspelled, when the project does not exist (or was deleted for good), and when your account has no role in it, so Soldeck cannot tell which. Check the spelling, and that your account has a role in the project (Viewer is enough to add it). Then try again.`, 400);
+  }
+  if (state === 'DELETE_REQUESTED') {
+    throw new CloudTargetUnreachable(`The project ${projectId} is being deleted in Google Cloud. Restore it in the Google Cloud console first, then add it.`, 400);
+  }
+  const account = reach.account.trim().toLowerCase();
+  await pool.query(
+    `INSERT INTO account_project_reach (account, project_id, reachable, checked_at, seen_at)
+     VALUES ($1, $2, true, clock_timestamp(), clock_timestamp())
+     ON CONFLICT (account, project_id) DO UPDATE SET reachable = true, checked_at = EXCLUDED.checked_at, seen_at = EXCLUDED.seen_at`,
+    [account, projectId],
+  );
+}
+
+/**
+ * The new project's default environment: "default", standard, reviewing changes before they are
+ * applied (nothing changes in Google Cloud until someone applies a preview). When the name is taken
+ * by an environment of the same application (an earlier record of this project ID), it is
+ * "default-" and the first part of the project's id. A failure does not undo the project: its page
+ * then offers to create the environment.
+ */
+async function createDefaultEnvironment(pool: Pool, scope: string | ActorContext, cloudTargetId: string) {
+  const store = applications(pool, scope);
+  const settings = { protectionTier: 'standard', reviewChanges: true } as const;
+  try {
+    try {
+      await store.createProjectEnvironment(cloudTargetId, { name: 'default', ...settings });
+    } catch (error) {
+      if (!(error instanceof EnvironmentConflict)) throw error;
+      await store.createProjectEnvironment(cloudTargetId, { name: `default-${cloudTargetId.slice(0, 8)}`, ...settings });
+    }
+  } catch {
+    console.error('The default environment of a newly added project could not be created. Its page offers to create it.');
+  }
+}
+
 /**
  * Soldeck's connected projects (Cloud Targets). Connecting changes nothing in Google Cloud: it
  * records the project in Soldeck and queues a read-only check as the signed-in Google account.
@@ -310,36 +469,149 @@ export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorCont
       : requestTransaction(pool, { organizationId, cloudTargetId: targetId, hiddenCloudTargetIds: hidden }, run);
   };
   return {
-    async list({ readOnly = false } = {}) {
+    /**
+     * The connected projects the account reaches. Reading never writes: a project whose check died
+     * in the queue (every attempt failed) is shown as failed, with what to do, and is recorded so
+     * when the next check is asked for (`verify`). Every view gets this same answer, so no page
+     * shows "Checking…" for a check another page already shows as failed.
+     */
+    async list() {
       const result = await pool.query<CloudTargetRow>(`SELECT ${columnsWithVerification} FROM cloud_targets
         WHERE organization_id = $1 AND disconnected_at IS NULL AND NOT (id = ANY($2::uuid[]))
         ORDER BY display_name, id`, [organizationId, hidden]);
       const targets: CloudTarget[] = [];
       for (const row of result.rows) {
-        if (!readOnly && row.status === 'verifying' && await isVerificationJobTerminated(boss, row.verificationId)) {
-          const reconciled = await transaction(pool, client => reconcileStuckVerification(client, boss, row));
-          targets.push(reconciled);
+        const { verificationId: _unused, ...clean } = row;
+        if (row.status === 'verifying' && await isVerificationJobTerminated(boss, row.verificationId)) {
+          targets.push({ ...clean, status: 'failed', diagnostics: exhaustedDiagnostics });
         } else {
-          const { verificationId: _unused, ...clean } = row;
           targets.push(clean);
         }
       }
       return targets;
     },
 
-    async register(value: unknown) {
+    /**
+     * Adds a project. Every way in (the API, "Choose your projects", "Add a project by its ID",
+     * "Create project") ends here, and each ends the same:
+     *
+     * 1. With `reach` (a request), Google is asked first, as the signed-in account, whether it shows
+     *    the project. A project it does not show is refused (`CloudTargetUnreachable`) and nothing
+     *    is stored, so no record can exist that the account cannot see or remove.
+     * 2. The project is stored, and its read-only connection check is queued in the same
+     *    transaction: it never stays "Not checked yet".
+     * 3. Its default environment is created, so opening the project writes nothing.
+     */
+    async register(value: unknown, { reach }: RegisterOptions = {}) {
       const input = parseCloudTarget(value);
-      return transaction(pool, async client => {
+      if (reach) await assertGoogleShowsProject(pool, reach, input.projectId);
+      const target = await transaction(pool, async client => {
         await lockBucketProject(client, input.projectId);
-        const { rows: [target] } = await client.query<CloudTarget>(`INSERT INTO cloud_targets
+        const { rows: [inserted] } = await client.query<CloudTarget>(`INSERT INTO cloud_targets
           (organization_id, project_id, display_name, default_region) VALUES ($1, $2, $3, $4)
           ON CONFLICT (organization_id, project_id) WHERE disconnected_at IS NULL DO NOTHING
           RETURNING ${columns}`, [organizationId, input.projectId, input.displayName, input.defaultRegion]);
-        if (!target) throw new CloudTargetConflict('This GCP Project is already registered.');
+        if (!inserted) throw new CloudTargetConflict('This GCP Project is already registered.');
         await client.query('INSERT INTO target_discovery_schedules (organization_id, cloud_target_id) VALUES ($1, $2)',
-          [organizationId, target.id]);
-        await appendAudit(client, target, actorName, 'registered', 'succeeded', input);
-        return target;
+          [organizationId, inserted.id]);
+        await appendAudit(client, inserted, actorName, 'registered', 'succeeded', input);
+        const verificationId = randomUUID();
+        const payload: VerificationJob = { organizationId, targetId: inserted.id, verificationId };
+        const jobId = await boss.send(queue, payload, {
+          id: verificationId,
+          db: { executeSql: (sql, values) => client.query(sql, values) },
+        });
+        if (!jobId) throw new Error('Project connection check could not be queued.');
+        const { rows: [checking] } = await client.query<CloudTarget>(`UPDATE cloud_targets
+          SET status = 'verifying', diagnostics = '{}', verification_id = $3
+          WHERE organization_id = $1 AND id = $2 RETURNING ${columns}`, [organizationId, inserted.id, verificationId]);
+        await appendAudit(client, checking, actorName, 'verification_requested', 'queued', { verificationId });
+        return checking;
+      });
+      await createDefaultEnvironment(pool, scope, target.id);
+      return target;
+    },
+
+    /**
+     * The stored projects this account could reach once (or that no account ever reached) and now
+     * cannot: Google answered "no" for this account. The project IDs of those this account reached
+     * before are listed: Google showed them to this account, so they tell it nothing new. Records
+     * no account ever reached stay a bare count (docs/adr/0006). Nothing for a call without a
+     * signed-in account.
+     */
+    async unreachable(): Promise<UnreachableProjects> {
+      const account = accountOf(scope);
+      if (!account || !hidden.length) return { count: 0, projectIds: [], neverReached: 0 };
+      const { rows } = await pool.query<{ projectId: string; reached: boolean }>(
+        `SELECT t.project_id AS "projectId", EXISTS (SELECT 1 FROM account_project_reach r
+           WHERE r.account = $3 AND r.project_id = t.project_id AND r.seen_at IS NOT NULL) AS reached
+         FROM cloud_targets t WHERE ${unreachableByAccountSql} ORDER BY t.project_id`,
+        [organizationId, hidden, account],
+      );
+      return {
+        count: rows.length,
+        projectIds: rows.filter(row => row.reached).map(row => row.projectId),
+        neverReached: rows.filter(row => !row.reached).length,
+      };
+    },
+
+    /**
+     * Ends one of those projects for this account, named by the project ID the user typed. A
+     * project ID that names none of them (not stored, still reachable, or one only another account
+     * ever reached) gets the same `UnreachableProjectNotFound`, so the answer says nothing about
+     * other accounts' projects. Nothing changes in Google Cloud.
+     *
+     * 1. Google is asked again, in this call, as this account. Only a "no" given now goes on: when
+     *    Google cannot be asked the call is refused (`CloudTargetUnreachable`, 503) and nothing
+     *    changes; when Google shows the project again it is listed again
+     *    (`UnreachableProjectReachableAgain`).
+     * 2. When another account's last answer is "reachable", that account still uses the project:
+     *    only this account forgets it reached the project (its `seen_at`), so this account's list
+     *    no longer counts it, and Soldeck keeps managing the project for the other account.
+     *    Otherwise the project is disconnected for the whole install and recorded in Activity.
+     */
+    async disconnectUnreachable(projectId: unknown, { probe }: { probe: ProjectReachProbe }): Promise<UnreachableDisconnectOutcome> {
+      if (typeof projectId !== 'string' || !UNREACHABLE_PROJECT_ID.test(projectId.trim())) {
+        throw new InvalidDisconnectRequest('Type the project ID of the project to disconnect, such as my-shop-prod.');
+      }
+      const typed = projectId.trim();
+      const account = accountOf(scope);
+      if (!account || !hidden.length) throw new UnreachableProjectNotFound();
+      const eligible = async (db: Pool | PoolClient, lock: boolean) => (await db.query<CloudTarget>(
+        `SELECT ${columns} FROM cloud_targets t WHERE ${unreachableByAccountSql} AND t.project_id = $4${lock ? ' FOR UPDATE OF t' : ''}`,
+        [organizationId, hidden, account, typed],
+      )).rows[0];
+      if (!await eligible(pool, false)) throw new UnreachableProjectNotFound();
+
+      const reachable = await askGoogleNow(pool, probe, account, typed);
+      if (reachable === null) {
+        throw new CloudTargetUnreachable(`Soldeck could not ask Google Cloud about the project ${typed} just now, so nothing was disconnected. Check the internet connection and that you are still signed in, then try again.`, 503);
+      }
+      if (reachable) throw new UnreachableProjectReachableAgain(typed);
+
+      return transaction(pool, async client => {
+        // A change that holds the project row ends in `waiting_for_change` (55P03) instead of a wait.
+        await client.query(`SET LOCAL lock_timeout = '5s'`);
+        const locked = await eligible(client, true);
+        if (!locked) throw new UnreachableProjectNotFound();
+        const { rows: [stillUsed] } = await client.query(
+          `SELECT 1 FROM account_project_reach WHERE project_id = $1 AND account <> $2 AND reachable LIMIT 1`, [typed, account]);
+        if (stillUsed) {
+          await client.query(`UPDATE account_project_reach SET seen_at = NULL WHERE account = $1 AND project_id = $2`, [account, typed]);
+          return 'removed_from_your_list';
+        }
+        const summary = await projectManagedSummary(client, organizationId, locked.id, []);
+        const { rows: [target] } = await client.query<CloudTarget>(`UPDATE cloud_targets
+          SET disconnected_at = clock_timestamp(), verification_id = NULL
+          WHERE organization_id = $1 AND id = $2 RETURNING ${columns}`, [organizationId, locked.id]);
+        await appendAudit(client, target, actorName, 'disconnected', 'succeeded', {
+          projectId: target.projectId,
+          reason: 'no_longer_reachable',
+          leftRunning: Object.fromEntries(summary.managed.map(entry => [entry.resourceType, entry.count])),
+          waitingChanges: summary.waitingChanges,
+          confirmedByProjectId: true,
+        });
+        return 'disconnected';
       });
     },
 
@@ -567,6 +839,40 @@ export async function runVerificationWorker(pool: Pool, boss: PgBoss, cloud: Clo
       });
     }
   });
+}
+
+/** Recorded in Activity as who asked for the checks `queueChecksForUncheckedProjects` queues. */
+export const STARTUP_CHECK_ACTOR = 'Soldeck at start';
+
+/**
+ * Projects added by an older version of Soldeck that were never checked show "Not checked yet".
+ * When the worker starts, it queues the read-only connection check once for each such project
+ * ('unverified') that the signed-in account's reach row says it reaches. Nothing else is touched:
+ * no check while nobody is signed in (or the Google account on this computer is another one), none
+ * for a project the account does not reach or has no answer for yet, a deleted or disconnected
+ * project, or a project that was already checked. A check is stored on the shared project record,
+ * so a check as an account that cannot reach the project would turn "Not checked yet" into
+ * "failed" for an account that can. Returns how many checks were queued.
+ */
+export async function queueChecksForUncheckedProjects(pool: Pool, boss: PgBoss, gate: BackgroundWorkGate): Promise<number> {
+  if ((await gate.check()).paused) return 0;
+  // Asks Google again when the account's reach answers are older than 15 minutes.
+  const reach = await gate.hidden?.();
+  if (!reach) return 0;
+  const { rows } = await pool.query<{ id: string }>(`SELECT t.id FROM cloud_targets t
+    JOIN account_project_reach r ON r.account = $2 AND r.project_id = t.project_id
+    WHERE t.organization_id = $1 AND t.status = 'unverified' AND t.disconnected_at IS NULL AND t.google_deleted_at IS NULL
+      AND r.reachable AND NOT (t.id = ANY($3::uuid[]))
+    ORDER BY t.display_name, t.id`, [reach.organizationId, reach.account, reach.hiddenCloudTargetIds]);
+  const targets = cloudTargets(pool, boss, {
+    organizationId: reach.organizationId, actor: STARTUP_CHECK_ACTOR, hiddenCloudTargetIds: reach.hiddenCloudTargetIds,
+  });
+  let queued = 0;
+  for (const { id } of rows) {
+    // A project busy with a change (or removed meanwhile) is left as it is; "Check again" stays on it.
+    if (await targets.verify(id).then(() => true, () => false)) queued += 1;
+  }
+  return queued;
 }
 
 export * from './applications';

@@ -14,6 +14,7 @@ import {
 import { runAuditTeardownWorker } from '../packages/db/src/audit-teardown';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { createHarness } from './harness';
+import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
 const ORG = DEFAULT_ORGANIZATION_ID;
 const KEEP_30_DAYS = { mode: 'final_backup', retentionDays: 30, keepExistingBackups: false } as const;
@@ -93,6 +94,9 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
     await runApplicationDeletionWorker(harness.pool, harness.boss, auditAdapter, googleDeletes, { pollSeconds: 1, maxUnexpectedFailures: 3 });
     projectOne = await harness.targets.register({ projectId: 'delete-app-one', displayName: 'Delete App One', defaultRegion: 'us-central1' });
     projectTwo = await harness.targets.register({ projectId: 'delete-app-two', displayName: 'Delete App Two', defaultRegion: 'us-central1' });
+    // Each project's environments are the ones the tests add.
+    await withoutDefaultEnvironment(harness.pool, projectOne.id);
+    await withoutDefaultEnvironment(harness.pool, projectTwo.id);
   }, 60_000);
 
   afterAll(async () => {
@@ -275,7 +279,7 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
     const { rows: projects } = await harness.pool.query('SELECT project_id, disconnected_at FROM cloud_targets WHERE id = ANY($1::uuid[]) ORDER BY project_id',
       [[projectOne.id, projectTwo.id]]);
     expect(projects).toEqual([{ project_id: 'delete-app-one', disconnected_at: null }, { project_id: 'delete-app-two', disconnected_at: null }]);
-    // A connected project with no environment left still gets its default environment on the next visit.
+    // A connected project with no environment left: its page offers to create the default environment.
     await expect((await getApps()).findDefaultProjectEnvironment(projectTwo.id)).resolves.toBeNull();
     await expect((await getApps()).createProjectEnvironment(projectTwo.id, { name: 'default' })).resolves.toMatchObject({ name: 'default', cloudTargetId: projectTwo.id });
 

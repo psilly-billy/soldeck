@@ -17,7 +17,8 @@ import {
 } from '../../packages/core/src/tofu-binary';
 import { databaseUrlFromEnv, localDatabasePort, parsePort } from '../../packages/db/src/local-database-url';
 import { parseEnvText } from './env.mjs';
-import { COMPOSE_SERVICE, type ComposeContainerState } from './backup-commands';
+import { COMPOSE_SERVICE, sharedContainerLabel, type ComposeContainerState } from './backup-commands';
+import type { BackupPlan } from './backup-run';
 import { DATABASE_SCHEMA_VERSION } from '../../packages/db/src/schema-version';
 import { readBackupStatus } from './backup-files';
 import {
@@ -801,6 +802,28 @@ export function backupCheckResult(report: BackupStatusReport): CheckResult {
   const noRecentBackup = !report.newest || report.newest.ageMs > 2 * 24 * 60 * 60 * 1000;
   const fix = noRecentBackup ? ['pnpm backup takes one now', 'See docs/backup-and-restore.md'] : ['See docs/backup-and-restore.md'];
   return { title, status: 'warn', detail: `${detail}. ${report.warnings.join(' ')}${notes ? ` ${report.notes!.join(' ')}` : ''}`, fix };
+}
+
+/**
+ * Doctor: how a backup would be taken right now (backup-run.ts `planBackup`, which checks without dumping),
+ * so the route is shown before the first automatic backup, not only after it. `plan` is the plan, or the
+ * reason no backup can be taken. Pure.
+ */
+export function backupRouteResult(plan: { route: BackupPlan['route']; program: string } | { refused: string; fix: string[] }): CheckResult {
+  const title = 'Backup route';
+  if ('refused' in plan) {
+    return {
+      title, status: 'warn',
+      detail: `no backup can be taken now: ${plan.refused} Until this is fixed, pnpm backup and the daily backup fail, and a start that upgrades the schema stops before it changes anything`,
+      fix: plan.fix.length ? plan.fix : ['See docs/backup-and-restore.md'],
+    };
+  }
+  const { route } = plan;
+  if (route.kind === 'container') return { title, status: 'pass', detail: "pg_dump in this checkout's database container" };
+  if (route.kind === 'shared') {
+    return { title, status: 'pass', detail: `${sharedContainerLabel(route.container)}, checked to be the server DATABASE_URL reaches. It works only while that container runs` };
+  }
+  return { title, status: 'pass', detail: `the pg_dump on this computer (${plan.program}), connecting to DATABASE_URL${route.why ? `, because ${route.why.replace(/\. Backing it up with the pg_dump on this computer.*$/s, '')}` : ''}` };
 }
 
 /** Doctor: reads the backups folder (read-only). */

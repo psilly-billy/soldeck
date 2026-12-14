@@ -8,6 +8,7 @@ import type { Environment, ProjectEnvironment } from '../packages/core/src/appli
 import { applications } from '../packages/db/src/applications';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { createHarness } from './harness';
+import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
 function json(body: unknown, method = 'POST') {
   return new Request('http://localhost', {
@@ -26,8 +27,11 @@ describe('Project environments', () => {
   const get = async () => applications(harness.pool, DEFAULT_ORGANIZATION_ID);
   const as = (name: string) => async () => applications(harness.pool, actor(name));
 
-  function registerTarget(projectId: string) {
-    return harness.targets.register({ projectId, displayName: projectId, defaultRegion: 'us-central1' });
+  async function registerTarget(projectId: string) {
+    const target = await harness.targets.register({ projectId, displayName: projectId, defaultRegion: 'us-central1' });
+    // These tests add the environments themselves (an older Soldeck's project had none until opened).
+    await withoutDefaultEnvironment(harness.pool, target.id);
+    return target;
   }
 
   async function create(targetId: string, name: string, protectionTier = 'standard', service = get) {
@@ -195,7 +199,7 @@ describe('Project environments', () => {
       code: 'confirmation_required',
       warnings: [{
         code: 'only_environment',
-        message: 'default is the only environment of this project. Soldeck makes a new empty one named default the next time you open the project.',
+        message: 'default is the only environment of this project. The project page then offers to create a new empty one named default.',
       }],
     });
     expect((await list(target.id)).map(env => env.id)).toEqual([keep.id]);

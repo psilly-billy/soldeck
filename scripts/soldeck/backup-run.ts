@@ -6,10 +6,14 @@ import { spawn } from 'node:child_process';
 import { createWriteStream, renameSync, rmSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { checkDatabaseUrlSetting, composeContainerState, findExecutable, usesComposeDatabase } from './local-tools';
 import {
-  backupFileName, backupInstallTag, chooseBackupRoute, formatSize, databaseTarget, dumpCommand, type BackupNaming, type BackupRoute, type ComposeContainerState,
-  type DatabaseTarget, type DumpCommand,
+  checkDatabaseUrlSetting, composeContainerState, findExecutable, findPublishingContainer, readServerIdentityInContainer, readServerIdentityInOwnContainer,
+  usesComposeDatabase,
+} from './local-tools';
+import {
+  backupFileName, backupInstallTag, chooseBackupRoute, formatSize, databaseTarget, dumpCommand, isLoopbackHost, ownContainerServes, parseServerIdentity, sameServer,
+  SERVER_IDENTITY_SQL, sharedContainerLabel, type BackupNaming, type BackupRoute, type ComposeContainerState, type DatabaseTarget, type DumpCommand,
+  type PublishedContainer, type PublishingContainerState, type ServerIdentityAnswer, type SharedContainerCheck,
 } from './backup-commands';
 import {
   BackupFolderError, backupDirectory, ensurePrivateBackupFolder, listBackups, makeFilePrivate, partialName, pruneBackups, writeInstallNote,
@@ -36,6 +40,25 @@ export class BackupFailed extends Error {
 export interface BackupDeps {
   findExecutable(name: string, env: Env): string | null;
   composeContainerState(docker: string, rootDir: string): Promise<ComposeContainerState>;
+  /**
+   * The running container that publishes DATABASE_URL's port, when this checkout's own does not serve it
+   * (local-tools.ts `findPublishingContainer`). Absent: no other container is looked for.
+   */
+  findPublishingContainer?(docker: string, target: DatabaseTarget): Promise<PublishingContainerState>;
+  /**
+   * The two reads that show a container found by its port is the server DATABASE_URL reaches (backup-commands.ts
+   * `sameServer`): through DATABASE_URL with the same `pg` driver and connection string Soldeck uses, and inside the
+   * container with `docker exec ... psql`. Absent: a container found by its port is never used (not proven).
+   */
+  serverIdentity?: {
+    viaUrl(connectionString: string, rootDir: string): Promise<ServerIdentityAnswer>;
+    inContainer(docker: string, container: PublishedContainer, target: DatabaseTarget): Promise<ServerIdentityAnswer>;
+    /**
+     * The same read in this checkout's own Compose container. Absent: the own container is used unchecked (as before
+     * this check existed); only an actual mismatch ever stops it being used.
+     */
+    inOwnContainer?(docker: string, rootDir: string, target: DatabaseTarget): Promise<ServerIdentityAnswer>;
+  };
   /** Runs the dump into `out`; resolves with the last lines pg_dump printed, rejects with the reason. */
   runDump(executable: string, dump: DumpCommand, out: string, rootDir: string): Promise<string>;
   privacy?: PrivacyCommands;
@@ -44,6 +67,12 @@ export interface BackupDeps {
 export const systemBackupDeps = (): BackupDeps => ({
   findExecutable: (name, env) => findExecutable(name, env),
   composeContainerState: (docker, rootDir) => composeContainerState(docker, rootDir),
+  findPublishingContainer: (docker, target) => findPublishingContainer(docker, target),
+  serverIdentity: {
+    viaUrl: (connectionString, rootDir) => readServerIdentityViaUrl(connectionString, rootDir),
+    inContainer: (docker, container, target) => readServerIdentityInContainer(docker, container.id, target),
+    inOwnContainer: (docker, rootDir, target) => readServerIdentityInOwnContainer(docker, rootDir, target),
+  },
   runDump,
 });
 
@@ -66,12 +95,100 @@ export async function planBackup(rootDir: string, env: Env, deps: BackupDeps): P
     throw new BackupFailed((error as Error).message, ['Fix DATABASE_URL in .env, or remove it to use the bundled database.']);
   }
   const composeDb = usesComposeDatabase(env);
-  const docker = composeDb ? deps.findExecutable('docker', env) : null;
-  const container = composeDb && docker ? await deps.composeContainerState(docker, rootDir) : null;
+  const loopback = isLoopbackHost(target.host);
   const pgDump = deps.findExecutable('pg_dump', env);
-  const route = chooseBackupRoute({ composeDb, target, container, pgDumpFound: !!pgDump });
+  // Docker is asked only about a database on this computer, and for your own PostgreSQL only when there is no
+  // pg_dump here (so a working setup is backed up as before, with no Docker call).
+  const askDocker = composeDb || (loopback && !pgDump);
+  const docker = askDocker ? deps.findExecutable('docker', env) : null;
+  const container = composeDb && docker ? await deps.composeContainerState(docker, rootDir) : null;
+  const ownMismatch = composeDb && docker && ownContainerServes(container, target)
+    ? await ownContainerMismatch({ docker, target, connectionString, rootDir, deps })
+    : false;
+  // Another folder's container is looked for only when this checkout's own has nothing running: a container of
+  // this checkout that runs on another port is a setting to fix (the refusal says how), not a reason to look elsewhere.
+  const lookElsewhere = !!docker && loopback && !!deps.findPublishingContainer && (composeDb ? container?.state === 'not_running' : true);
+  const found = lookElsewhere ? await deps.findPublishingContainer!(docker!, target) : null;
+  const shared = found ? await checkSharedContainer(found, { docker: docker!, target, connectionString, rootDir, deps }) : null;
+  const route = chooseBackupRoute({ composeDb, target, container, pgDumpFound: !!pgDump, shared, ownMismatch });
   if (route.kind === 'refuse') throw new BackupFailed(route.message, route.fix);
-  return { connectionString, target, route, program: route.kind === 'container' ? docker! : pgDump! };
+  return { connectionString, target, route, program: route.kind === 'host' ? pgDump! : docker! };
+}
+
+/**
+ * A container found by its port is used only when it is shown to run the server DATABASE_URL reaches: the server
+ * identity read through DATABASE_URL and the one read inside the container (connected to the database named in the
+ * URL) must both be read and be equal (backup-commands.ts `sameServer`). Anything else leaves it unproven.
+ */
+async function checkSharedContainer(found: PublishingContainerState, input: {
+  docker: string; target: DatabaseTarget; connectionString: string; rootDir: string; deps: BackupDeps;
+}): Promise<SharedContainerCheck> {
+  if (found.state !== 'found') return found;
+  const identity = input.deps.serverIdentity;
+  if (!identity) return { state: 'unproven', container: found.container, reason: 'its server identity was not checked' };
+  const [viaUrl, inContainer] = await Promise.all([
+    identity.viaUrl(input.connectionString, input.rootDir).catch((error: Error): ServerIdentityAnswer => ({ ok: false, reason: error.message })),
+    identity.inContainer(input.docker, found.container, input.target).catch((error: Error): ServerIdentityAnswer => ({ ok: false, reason: error.message })),
+  ]);
+  const verdict = sameServer(viaUrl, inContainer);
+  return verdict.same ? { state: 'proven', container: found.container } : { state: 'unproven', container: found.container, reason: verdict.reason };
+}
+
+/**
+ * This checkout's own container publishes DATABASE_URL's port: is it a different server from the one the URL
+ * reaches? True only on an actual mismatch, both sides read and different. When either side cannot be read (the
+ * database is down, Docker is slow, the check is not available), false: the own container is used as before, so
+ * this check never blocks a start that worked without it.
+ */
+async function ownContainerMismatch(input: { docker: string; target: DatabaseTarget; connectionString: string; rootDir: string; deps: BackupDeps }): Promise<boolean> {
+  const identity = input.deps.serverIdentity;
+  if (!identity?.inOwnContainer) return false;
+  const unread = (error: Error): ServerIdentityAnswer => ({ ok: false, reason: error.message });
+  const [viaUrl, inOwn] = await Promise.all([
+    identity.viaUrl(input.connectionString, input.rootDir).catch(unread),
+    identity.inOwnContainer(input.docker, input.rootDir, input.target).catch(unread),
+  ]);
+  return viaUrl.ok && inOwn.ok && viaUrl.identity !== inOwn.identity;
+}
+
+/**
+ * The identity of the server DATABASE_URL reaches (backup-commands.ts SERVER_IDENTITY_SQL), read-only with one short
+ * connection through the same `pg` driver and connection string Soldeck uses. Never says the password.
+ */
+export async function readServerIdentityViaUrl(connectionString: string, rootDir: string): Promise<ServerIdentityAnswer> {
+  const hide = (text: string) => {
+    let password = '';
+    try {
+      password = decodeURIComponent(new URL(connectionString).password);
+    } catch {
+      password = '';
+    }
+    return password ? text.replaceAll(password, '***') : text;
+  };
+  let client: import('pg').Client;
+  try {
+    client = new (loadPg(rootDir).Client)({ connectionString, connectionTimeoutMillis: 5_000, statement_timeout: 5_000 });
+  } catch (error) {
+    return { ok: false, reason: hide((error as Error).message.split(/\r?\n/)[0] ?? 'no details') };
+  }
+  try {
+    await client.connect();
+    const row = (await client.query<{ identity: string | null }>(SERVER_IDENTITY_SQL)).rows[0];
+    const identity = parseServerIdentity(row?.identity ?? '');
+    return identity ? { ok: true, identity } : { ok: false, reason: 'the server did not answer with its identity' };
+  } catch (error) {
+    return { ok: false, reason: hide((error as Error).message.split(/\r?\n/)[0] || 'no details') };
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}
+
+/**
+ * How the backup is taken, in plain words ("through the database container started by another Soldeck folder
+ * (...)"), when it is not the usual way (this checkout's own container, or your own PostgreSQL); else undefined.
+ */
+export function backupRouteNote(route: BackupPlan['route']): string | undefined {
+  return route.kind === 'shared' ? sharedContainerLabel(route.container) : undefined;
 }
 
 export interface WrittenBackup {
@@ -103,8 +220,10 @@ export async function writeBackup(input: {
   }
   const file = join(dir, backupFileName(plan.target.database, input.now ?? new Date(), input.naming));
   const partial = partialName(file);
-  const inContainer = plan.route.kind === 'container';
-  const command = dumpCommand({ composeDb: inContainer, rootDir: input.rootDir, target: plan.target, file: partial });
+  const command = dumpCommand({
+    composeDb: plan.route.kind === 'container', rootDir: input.rootDir, target: plan.target, file: partial,
+    ...(plan.route.kind === 'shared' ? { execContainer: plan.route.container.id } : {}),
+  });
   const started = Date.now();
   try {
     const said = await deps.runDump(plan.program, command, partial, input.rootDir);
@@ -304,8 +423,10 @@ export async function backupBeforeMigration(input: {
     const backup = await writeBackup({
       rootDir: input.rootDir, env: input.env, naming: { kind: 'pre-migration', schemaVersion: decision.fromVersion, installId }, now: now(), dir, deps: input.deps,
     });
+    const via = backupRouteNote(backup.plan.route);
     recordAttempt(dir, database, {
       kind: 'pre-migration', at: now().toISOString(), ok: true, file: backup.file.replace(/^.*[\\/]/, ''), ...(backup.warning ? { warning: backup.warning } : {}),
+      ...(via ? { via } : {}),
     });
     return { outcome: 'taken', backup, fromVersion: decision.fromVersion, deleted: pruneBackups(dir, database, now(), installId) };
   } catch (error) {
@@ -342,8 +463,9 @@ export function failedMigrationBackupLines(outcome: Extract<MigrationBackupOutco
 export function migrationBackupLines(outcome: Exclude<MigrationBackupOutcome, { outcome: 'failed' }>, rootDir: string): string[] {
   if (outcome.outcome === 'taken') {
     const shown = outcome.backup.file.startsWith(rootDir) ? outcome.backup.file.slice(rootDir.length).replace(/^[\\/]+/, '').replaceAll('\\', '/') : outcome.backup.file;
+    const via = backupRouteNote(outcome.backup.plan.route);
     return [`Backed up the database before upgrading its schema from version ${outcome.fromVersion} to ${DATABASE_SCHEMA_VERSION}: ${shown} `
-      + `(${formatSize(outcome.backup.size)}, ${outcome.backup.seconds.toFixed(1)} s).`,
+      + `(${formatSize(outcome.backup.size)}, ${outcome.backup.seconds.toFixed(1)} s)${via ? `, ${via}` : ''}.`,
     ...(outcome.backup.warning ? [`Warning: ${outcome.backup.warning}`] : [])];
   }
   const d = outcome.decision;

@@ -1,9 +1,10 @@
 import { CloudTargetConflict, CloudTargetNotFound, InvalidCloudTarget, parseCloudTarget, parseProjectRename } from '@soldeck/core';
-import type { cloudTargets } from '@soldeck/db';
+import { CloudTargetUnreachable, UnreachableProjectNotFound, UnreachableProjectReachableAgain, type cloudTargets } from '@soldeck/db';
 import type { ActorContext } from '../../../packages/core/src/actor';
+import type { ProjectReachProbe } from '../../../packages/db/src/project-reach';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
-import { requestJson } from './json-body';
+import { currentRequestContext, requestJson, runInRequestContext } from './json-body';
 import {
   DISCONNECT_CONFIRMATION_CODE, InvalidDisconnectRequest, isDisconnectConfirmationRequired, parseDisconnectRequest,
 } from '../../../packages/core/src/project-disconnect';
@@ -23,6 +24,9 @@ const answer = (run: () => Promise<Response>) => respond(run, {
     }
     if (error instanceof CloudTargetConflict) return jsonNoStore({ error: error.message }, { status: 409 });
     if (error instanceof CloudTargetNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
+    if (error instanceof CloudTargetUnreachable) return jsonNoStore({ error: error.message, code: error.code }, { status: error.status });
+    if (error instanceof UnreachableProjectReachableAgain) return jsonNoStore({ error: error.message, code: error.code }, { status: 409 });
+    if (error instanceof UnreachableProjectNotFound) return jsonNoStore({ error: error.message, code: error.code }, { status: 404 });
     return null;
   },
 });
@@ -35,21 +39,98 @@ export function listCloudTargets(get: GetCloudTargets, request?: Request) {
 }
 
 /**
- * POST /api/cloud-targets: Soldeck starts managing a GCP project. Nothing changes in Google Cloud:
- * the project is recorded in Soldeck, then a read-only check runs as the signed-in Google account.
+ * The account check for the requests whose body names, on purpose, a project the signed-in account
+ * may not reach: adding a project (Google is asked about it before anything is stored) and
+ * disconnecting a project the account can no longer reach (named by the project ID the user typed).
+ *
+ * It is `authorizeRequest` with the body left out of the check of names (project-scope.ts): this
+ * computer, not started by another page, the signed-in account, its hidden projects, and every id
+ * in the path and the query are checked as for any request; the access key was checked by
+ * `apiRoute`. The body is left out because the project ID in it is the subject of the request, and
+ * the wide net would answer "Not found." for a stored project the account cannot reach while a
+ * project ID Soldeck never stored gets the handler's own answer. The two handlers answer both
+ * alike instead, and act on nothing they were not asked to: registering stores a project only once
+ * Google showed it to this account, and the disconnect acts only on a project this account was
+ * told it can no longer reach (docs/adr/0006).
+ */
+async function authorizeNamingUnreachableProject(request: Request, env: NodeJS.ProcessEnv) {
+  const bodyless = new Request(request.url, { method: request.method, headers: request.headers });
+  const kept = currentRequestContext();
+  if (!kept) return authorizeRequest(bodyless, env);
+  return runInRequestContext({ ...kept, body: new Uint8Array(), contentType: null }, () => authorizeRequest(bodyless, env));
+}
+
+/**
+ * POST /api/cloud-targets: Soldeck starts managing a GCP project. Nothing changes in Google Cloud.
+ * Google is asked first, as the signed-in account, whether it shows the project: a project it does
+ * not show is refused with what to check (400 `project_not_reachable`; 503 when Google could not be
+ * asked). The project is then stored with its read-only connection check queued and its default
+ * environment created (packages/db `register`). `defaultRegion` is required: Soldeck never picks a
+ * region for you.
  */
 export function registerCloudTarget(
   request: Request,
   get: GetCloudTargets,
+  probe: ProjectReachProbe,
   env: NodeJS.ProcessEnv = process.env,
 ) {
   return answer(async () => {
-    const actor = await authorizeRequest(request, env);
+    const actor = await authorizeNamingUnreachableProject(request, env);
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
       return jsonNoStore({ error: 'Send JSON fields only. Service Account JSON key uploads are prohibited.' }, { status: 415 });
     }
     const input = parseCloudTarget(await requestJson(request));
-    return jsonNoStore(await (await get(actor)).register(input), { status: 201 });
+    const target = await (await get(actor)).register(input, { reach: { probe, account: actor.googleEmail ?? actor.actor } });
+    return jsonNoStore(target, { status: 201 });
+  });
+}
+
+/**
+ * `GET /api/cloud-targets/unreachable`: the stored projects the signed-in account can no longer
+ * reach: `{ "count": n, "projectIds": [...], "neverReached": m }`. `projectIds` are the projects
+ * this account could reach before (it saw them, so their IDs tell it nothing new); records no
+ * account ever reached are only counted (`neverReached`).
+ */
+export function countUnreachableCloudTargets(request: Request, get: GetCloudTargets) {
+  return answer(async () => {
+    const actor = await authorizeRequest(request);
+    return jsonNoStore(await (await get(actor)).unreachable());
+  });
+}
+
+const UNREACHABLE_OUTCOME_MESSAGES = {
+  disconnected: 'Disconnected. Soldeck no longer manages that project. Nothing changed in Google Cloud.',
+  removed_from_your_list: 'Removed from your list. Another Google account that uses this Soldeck can still reach the project, so Soldeck keeps managing it for that account. Nothing changed in Google Cloud.',
+} as const;
+
+/**
+ * `POST /api/cloud-targets/unreachable/disconnect` with `{ "projectId": "<project ID>" }`: ends a
+ * project the signed-in account can no longer reach, named by the project ID the user typed.
+ * Google is asked about that project again in this request, as this account, and only a "no"
+ * given now goes on (503 `project_not_reachable` when Google could not be asked, 409
+ * `project_reachable_again` when it shows the project again). 200 `{ outcome, message }`:
+ * `disconnected` (no other account reaches it), or `removed_from_your_list` (another account's
+ * last answer was "reachable": Soldeck keeps managing it for that account). 404
+ * `unreachable_project_not_found` for a project ID that names none of them, whatever else it may
+ * name. Nothing changes in Google Cloud.
+ */
+export function disconnectUnreachableCloudTarget(
+  request: Request,
+  get: GetCloudTargets,
+  probe: ProjectReachProbe,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  return answer(async () => {
+    const actor = await authorizeNamingUnreachableProject(request, env);
+    if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      throw new InvalidDisconnectRequest('Send the project ID to disconnect as JSON.');
+    }
+    const body = await requestJson(request);
+    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => key !== 'projectId')) {
+      throw new InvalidDisconnectRequest('Send only the project ID to disconnect: { "projectId": "<project ID>" }.');
+    }
+    const outcome = await (await get(actor)).disconnectUnreachable((body as { projectId?: unknown }).projectId, { probe });
+    return jsonNoStore({ outcome, message: UNREACHABLE_OUTCOME_MESSAGES[outcome] });
   });
 }
 

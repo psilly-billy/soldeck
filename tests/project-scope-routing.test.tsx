@@ -31,6 +31,7 @@ vi.mock('@/audit-log-api', () => ({ getAuditLogExplorer: getAuditLogExplorerMock
 vi.mock('../apps/web/src/audit-log-api', () => ({ getAuditLogExplorer: getAuditLogExplorerMock }));
 
 import ProjectWorkspacePage, { generateMetadata as generateProjectMetadata } from '../apps/web/src/app/projects/[id]/page';
+import { ProjectWithoutEnvironment } from '../apps/web/src/components/project-without-environment';
 import EnvironmentWorkspacePage from '../apps/web/src/app/projects/[id]/environments/[envId]/page';
 import LegacyEnvironmentPage from '../apps/web/src/app/environments/[id]/page';
 import { PLAIN_TITLE_METADATA } from '../apps/web/src/lib/page-titles';
@@ -196,7 +197,7 @@ describe('Project vs Environment scope routing and redirects', () => {
     ).rejects.toMatchObject(redirectTo(`/projects/${target.id}?tab=access&env=${envRelease.id}&foo=bar`));
   });
 
-  it('renders the project area for disconnected projects, and creates the default environment when none exists yet', async () => {
+  it('renders the project area for disconnected projects, and offers to create the default environment when none exists', async () => {
     connectedTargets = [];
     targetDisconnectedAt = new Date('2026-12-01T00:00:00Z');
     const disconnectedEl = await ProjectWorkspacePage({
@@ -207,24 +208,18 @@ describe('Project vs Environment scope routing and redirects', () => {
     expect(disconnectedProps.scope).toBe('project');
     expect(disconnectedProps.disconnected).toBe(true);
 
-    // With no environment yet, the default one is created (for anyone signed in) and the project
-    // area renders in it: there is no separate read-only fallback page.
+    // With no environment, the page writes nothing: it offers a button that creates the default one.
     connectedTargets = [target];
     targetDisconnectedAt = null;
     projectEnvs = [];
     const runtime = await getApplicationsRuntimeMock();
-    vi.mocked(runtime.createProjectEnvironment).mockImplementationOnce(async () => {
-      projectEnvs = [envDefault];
-      return envDefault;
-    });
     const noEnvEl = await ProjectWorkspacePage({
       params: Promise.resolve({ id: target.id }),
       searchParams: Promise.resolve({ tab: 'access' }),
-    });
-    expect(runtime.createProjectEnvironment).toHaveBeenCalledWith(target.id, { name: 'default', protectionTier: 'standard', reviewChanges: true });
-    const noEnvProps = workspacePropsOf(noEnvEl);
-    expect(noEnvProps.scope).toBe('project');
-    expect(noEnvProps.googleEmail).toBe('ada@example.com');
+    }) as unknown as { type: unknown; props: Record<string, unknown> };
+    expect(runtime.createProjectEnvironment).not.toHaveBeenCalled();
+    expect(noEnvEl.type).toBe(ProjectWithoutEnvironment);
+    expect(noEnvEl.props).toMatchObject({ cloudTargetId: target.id, projectName: target.displayName });
   });
 
   it('server-redirects /projects/{id}/environments/{envId} for moved project tabs and keeps env settings on the environment route', async () => {

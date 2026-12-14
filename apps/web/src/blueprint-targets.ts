@@ -36,7 +36,7 @@ export function selectDefaultEnvironment(
 
 export async function loadBlueprintTargetOptions(actor: ActorContext): Promise<BlueprintTargetOptions> {
   const [cloudTargets, applications] = await Promise.all([getCloudTargets(actor), getApplicationsRuntime(actor)]);
-  const [targets, apps] = await Promise.all([cloudTargets.list({ readOnly: true }), applications.listApplications()]);
+  const [targets, apps] = await Promise.all([cloudTargets.list(), applications.listApplications()]);
   const envsByApp = new Map(await Promise.all(apps.map(async app => [app.id, await applications.listEnvironments(app.id)] as const)));
   const byTarget = new Map<string, BlueprintTargetOption['environments']>();
   for (const app of apps) {

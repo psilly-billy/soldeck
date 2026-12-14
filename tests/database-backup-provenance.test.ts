@@ -5,6 +5,7 @@ import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index'
 import { day2Operations } from '../packages/db/src/operations';
 import { migrateDatabaseBackupProvenance } from '../packages/db/src/migrations/010-database-backup-provenance';
 import { createHarness } from './harness';
+import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
 test('migration 10 backfills operation and Cloud Target provenance once, leaving unknown sources null', async () => {
   const { pool, targets, close } = await createHarness();
@@ -50,6 +51,8 @@ test('restoring a recorded backup re-checks Cloud SQL and refuses one deleted ou
   try {
     const org = DEFAULT_ORGANIZATION_ID;
     const target = await targets.register({ projectId: 'recorded-restore', displayName: 'Recorded', defaultRegion: 'europe-west1' });
+    // The grouping named after the project is the one this test creates.
+    await withoutDefaultEnvironment(pool, target.id);
     const app = await applications(pool, org).createApplication({ name: 'recorded-restore' });
     const env = await applications(pool, org).createEnvironment(app.id, { name: 'dev', cloudTargetId: target.id, protectionTier: 'standard' });
     const databaseId = randomUUID();

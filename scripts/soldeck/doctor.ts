@@ -4,12 +4,13 @@
 // the original" (database only). Asks y/N first; see docs/multiple-installs.md.
 import { loadRootEnv } from './env.mjs';
 import {
-  checkAccessKey, checkBackups, checkContainerAddress, checkDatabaseUrlSetting, checkDatabase, checkDatabasePassword, checkDatabasePort, composeContainerState, checkDocker, checkInstall, checkGcloud, checkGoogleSignIn, checkNode, checkPnpm,
+  backupRouteResult, checkAccessKey, checkBackups, checkContainerAddress, checkDatabaseUrlSetting, checkDatabase, checkDatabasePassword, checkDatabasePort, composeContainerState, checkDocker, checkInstall, checkGcloud, checkGoogleSignIn, checkNode, checkPnpm,
   checkProjectAccess, checkRunningApp, checkTofu, checkWebPort, fetchHealth, formatResult, formatSummary, inspectDocker,
   inspectGcloud, inspectGoogleSignIn, rootDirFrom, takeOverFromTerminal, usesComposeDatabase, webPort, type CheckResult,
 } from './checks';
 import { databaseUrlFromEnv } from '../../packages/db/src/local-database-url';
 import { checkEnvFilePrivacy } from './env-privacy';
+import { BackupFailed, planBackup, systemBackupDeps } from './backup-run';
 
 const USAGE = [
   'Usage: pnpm doctor [--project <gcp-project-id>]',
@@ -82,6 +83,18 @@ if (composeDb && docker.docker && docker.running) {
 }
 if (database.status !== 'fail') for (const result of await checkInstall(databaseUrlFromEnv(env), rootDir)) show(result);
 show(checkBackups(rootDir, env));
+// How a backup would be taken now, checked live (read-only: Docker is asked which container serves the address,
+// and the server is identified through DATABASE_URL and inside that container; nothing is dumped). Only when the
+// database answers and Docker is usable or not needed, so it adds no long wait to a doctor that already failed there.
+if (database.status !== 'fail' && !urlSetting && (!composeDb || docker.running)) {
+  try {
+    const plan = await planBackup(rootDir, env, systemBackupDeps());
+    show(backupRouteResult(plan));
+  } catch (error) {
+    if (!(error instanceof BackupFailed)) throw error;
+    show(backupRouteResult({ refused: error.message, fix: error.fix }));
+  }
+}
 
 heading('Web app and worker');
 const port = webPort(env);

@@ -3,25 +3,30 @@
  *
  * Soldeck has no single call that creates a Service with a given image: a new Managed Service
  * is provisioned with Google's placeholder container, and an image can only be staged on a
- * provisioned Service. So the flow chains the existing calls, each with its own checks:
+ * provisioned Service. For a new service the server carries the whole chain, so it never depends
+ * on the browser staying open:
  *
- * 1. `POST /api/environments/{envId}/services` queues the infrastructure plan (Environment lock
- *    checked; a Protected Environment holds the plan for your approval). A Public service
- *    (`allowUnauthenticated: true`) also needs `confirmPublicAccess: true` (see `buildServiceRequest`).
- *    Google checks the signed-in account's permissions when the change runs.
- * 2. `GET /api/environments/{envId}/changes?changeId=` until the plan has been applied.
- * 3. `POST /api/environments/{envId}/deployments` with `action: 'stage_image'`, the same call as
- *    "Stage image digest" on the Service page. The server validates the digest format and checks
- *    the typed confirmation (on a Protected Environment it may ask "Are you sure?" first). With
- *    `promote: true` the worker then sends 100% of traffic to the new revision through automatic
- *    promotion, the same path as Git deploys; without it the revision gets no traffic.
- *    A Protected Environment refuses `promote: true`: its image deploys always start without traffic,
- *    and traffic moves only through the confirmed traffic change on the service's Deployments tab.
- * 4. `GET /api/deployments/{id}` until the deployment finishes, to report what happened to traffic.
+ * 1. `POST /api/environments/{envId}/services` with `firstImage: { image, confirmationText, promote }`
+ *    queues the infrastructure plan (Environment lock checked; a Protected Environment holds the
+ *    plan for your approval) and keeps the image on it. The server checks the digest and the
+ *    typed confirmation here, as "Deploy image" does. A Public service (`allowUnauthenticated:
+ *    true`) also needs `confirmPublicAccess: true` (see `buildServiceRequest`). Google checks the
+ *    signed-in account's permissions when the change runs.
+ * 2. When the plan has been applied, the worker queues the image deployment in the same
+ *    transaction (`queueProvisionedFirstDeployment`). With `promote: true` it sends 100% of traffic
+ *    to the new revision through automatic promotion, the same path as Git deploys; without it the
+ *    revision gets no traffic. A Protected Environment refuses `promote: true`: its image deploys
+ *    always start without traffic, and traffic moves only through the confirmed traffic change on
+ *    the service's Deployments tab.
+ * 3. The page follows along: `GET /api/environments/{envId}/changes?changeId=` until the plan has
+ *    been applied, then `GET /api/environments/{envId}/deployments?managedResourceId=` for the
+ *    deployment, then `GET /api/deployments/{id}` until it finishes, to report what happened to traffic.
  *
- * Deploying to an existing service skips steps 1 and 2.
+ * Deploying to an existing service skips steps 1 and 2: the page sends `POST
+ * /api/environments/{envId}/deployments` with `action: 'stage_image'` itself, the same call as
+ * "Stage image digest" on the Service page (on a Protected Environment it may ask "Are you sure?" first).
  */
-import type { RolloutReason } from '@soldeck/core';
+import type { FirstImageOutcome, RolloutReason, StructuralChangeFirstImage } from '@soldeck/core';
 import { NEW_SERVICE_DEFAULTS } from '@/components/workspace/service-defaults';
 import { exposureSpec, type ServiceExposure } from './service-exposure';
 
@@ -152,14 +157,42 @@ export const PROTECTED_NO_TRAFFIC_NOTE =
 export const PROTECTED_GIT_NO_TRAFFIC_NOTE =
   "Protected environments deploy without traffic, including deploys started by a push. Move traffic to the new revision from the service's Deployments tab.";
 
-/** Status of the structural change that provisions the Service. */
-export type ProvisionState = 'pending' | 'awaiting_approval' | 'applied' | 'failed';
+/** What became of the image a set-up change carries: see `FirstImageOutcome` in packages/core. */
+export type { FirstImageOutcome };
 
-export function provisionState(status: string): ProvisionState {
-  if (status === 'succeeded') return 'applied';
-  if (status === 'awaiting_confirmation') return 'awaiting_approval';
-  if (status === 'failed' || status === 'recovery_required' || status === 'discarded') return 'failed';
+/** What `GET /api/environments/{envId}/changes?changeId=` returns that the flow needs. */
+export interface SetupChange {
+  status: string;
+  errorMessage?: string | null;
+  firstImage?: StructuralChangeFirstImage | null;
+}
+
+/**
+ * Where the setup of the new service is. `failed`: nothing reached Google Cloud, and trying the
+ * setup again still deploys the image. `incomplete`: Google Cloud created the service but the setup
+ * did not finish, so the image is not deployed. `recovery`: Soldeck cannot tell yet whether Google
+ * Cloud finished. `discarded`: someone discarded the change; nothing was created and the image is
+ * not deployed. `replaced`: a later change of the service took over or replaced this one.
+ */
+export type ProvisionState = 'pending' | 'awaiting_approval' | 'applied' | 'failed' | 'incomplete' | 'recovery' | 'discarded' | 'replaced';
+
+export function provisionState(change: SetupChange): ProvisionState {
+  const outcome = change.firstImage?.outcome;
+  if (change.status === 'succeeded') return 'applied';
+  if (change.status === 'awaiting_confirmation') return 'awaiting_approval';
+  if (change.status === 'discarded' || outcome === 'discarded') return 'discarded';
+  if (change.status === 'recovery_required') return 'recovery';
+  if (change.status === 'failed') {
+    if (outcome === 'handed_on' || outcome === 'replaced') return 'replaced';
+    if (outcome === 'incomplete') return 'incomplete';
+    return 'failed';
+  }
   return 'pending';
+}
+
+/** The setup ended without deploying the image from this page's change. */
+export function provisionEnded(state: ProvisionState): boolean {
+  return state === 'failed' || state === 'incomplete' || state === 'recovery' || state === 'discarded' || state === 'replaced';
 }
 
 export const imageDeployUrls = {
@@ -167,6 +200,8 @@ export const imageDeployUrls = {
   change: (environmentId: string, changeId: string) =>
     `/api/environments/${encodeURIComponent(environmentId)}/changes?changeId=${encodeURIComponent(changeId)}`,
   deployments: (environmentId: string) => `/api/environments/${encodeURIComponent(environmentId)}/deployments`,
+  serviceDeployments: (environmentId: string, resourceId: string) =>
+    `/api/environments/${encodeURIComponent(environmentId)}/deployments?managedResourceId=${encodeURIComponent(resourceId)}`,
   deployment: (deploymentId: string) => `/api/deployments/${encodeURIComponent(deploymentId)}`,
 };
 

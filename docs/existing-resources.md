@@ -82,6 +82,8 @@ When **Add to an Environment** or **This is mine** fails, the message says what 
 
 Cancelling a preview that is still being prepared stops OpenTofu within a few seconds. Soldeck asks Google for nothing more for it and saves no plan.
 
+A preview waits for your confirmation for a limited time. Once that time is over, the page shows it as expired and **Confirm adoption** is refused; request a new preview. If Soldeck stops while it prepares or carries out an adoption, the worker notices within a minute after it runs again: it marks the adoption failed, or, when Google Cloud may already have been changed, as needing recovery. Opening the page or the API only shows what is stored; it never records anything.
+
 A service can use a secret or a database of another project. The preview lists it by the name Cloud Run gives it. If that project is in Soldeck but your account cannot reach it, the preview shows it like any resource Soldeck does not know: no link into Soldeck, and no word on whether it exists.
 
 ## Soldeck system resources

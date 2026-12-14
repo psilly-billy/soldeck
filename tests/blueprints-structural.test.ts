@@ -4,7 +4,9 @@ import {
   FakeOpenTofuExecutionAdapter, StructuralApplyOutcomeUnknownError, gcpConsoleUrl,
   type OpenTofuEnvironment, type PlannedResource,
 } from '../packages/core/src';
-import { applications, DEFAULT_ORGANIZATION_ID, managedResources, runStructuralWorker } from '../packages/db/src';
+import {
+  applications, DEFAULT_ORGANIZATION_ID, managedResources, reconcileStuckChangesEverywhere, runStructuralWorker,
+} from '../packages/db/src';
 import { createHarness } from './harness';
 import { approvalOf } from './change-approval';
 
@@ -31,6 +33,8 @@ test('one structural plan includes every member and completes success, failures 
     await expect(service.previewBlueprint(stuck.change.environmentId, {
       blueprintId: 'scheduled-etl', params: { stackPrefix: 'new-stack' },
     })).resolves.toMatchObject({ canLaunch: false, blockers: [{ code: 'environment_locked' }] });
+    // The worker's sweep records the dead change; reads show changes as stored.
+    await reconcileStuckChangesEverywhere(pool);
     await expect(service.getChange(stuck.change.id)).resolves.toMatchObject({ status: 'failed' });
     expect(await service.listChangesForEnvironment(stuck.change.environmentId)).toMatchObject([{ status: 'failed' }]);
 

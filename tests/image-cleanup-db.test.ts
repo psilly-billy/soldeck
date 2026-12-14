@@ -12,6 +12,7 @@ import { NO_LOCATION_POLICY } from './location-policy-answers';
 import type { ActorContext } from '../packages/core/src/actor';
 import { createHarness } from './harness';
 import { FIRST_GITHUB_DEPLOY_SETUP_NOTE } from '../packages/db/src/managed-resources';
+import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
 const actor: ActorContext = { actor: 'person@example.com', organizationId: DEFAULT_ORGANIZATION_ID };
 vi.mock('../apps/web/src/auth', async original => ({
@@ -39,6 +40,9 @@ describe('image cleanup settings and apply', () => {
     harness = await createHarness();
     cloudTargetId = (await harness.targets.register({ projectId: 'acme-images', displayName: 'Images', defaultRegion: 'europe-west1' })).id;
     otherTargetId = (await harness.targets.register({ projectId: 'acme-other', displayName: 'Other', defaultRegion: 'europe-west1' })).id;
+    // The environments are the ones each test adds.
+    await withoutDefaultEnvironment(harness.pool, cloudTargetId);
+    await withoutDefaultEnvironment(harness.pool, otherTargetId);
   });
 
   afterAll(async () => {

@@ -108,7 +108,7 @@ The list shows every Google Cloud project your account can see, grouped by organ
 2. Choose the **Default region for new services**. Soldeck suggests `europe-west1` the first time.
 3. Click **Manage with Soldeck**.
 
-If a project is not in the list, add it under **Add a project by its ID**. You can also choose a project where you can only look. Soldeck shows what is there and turns off the controls your account cannot use.
+If a project is not in the list, add it under **Add a project by its ID** and choose its region there; that box suggests none. Soldeck first asks Google whether your account can see the project, and says what to check when it cannot. You can also choose a project where you can only look. Soldeck shows what is there and turns off the controls your account cannot use.
 
 **Choosing a project changes nothing in Google Cloud.** Soldeck saves the choice in its own database and reads what is in the project. Click **Check my access again** to ask Google again what your account can do.
 
@@ -134,14 +134,14 @@ Your account needs `resourcemanager.projects.create` where the project goes, and
 
 ![The Deploy page with Container image chosen as the source](images/deploy.png)
 
-Opening a project takes you straight to its one environment, named `default`. Click **Deploy**. The Deploy page has four numbered steps.
+Opening a project takes you straight to its one environment, named `default`. Click **Deploy**. The Deploy page has four numbered steps. Until a GitHub App is set up, it opens with **Container image** chosen, because that source needs nothing else.
 
 **1. Source.** Choose where your code comes from:
 
 | Source | What it needs |
 |---|---|
 | **Container image** | An image already in Artifact Registry, pinned by its digest (a fixed identifier for one exact image): `REGION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE@sha256:…`. Nothing else has to be set up in Soldeck. |
-| **GitHub repository** | A GitHub App registered and connected to this Soldeck install. Without it, the step says "GitHub App setup is unavailable." See [GitHub deploys](github-deploys.md). |
+| **GitHub repository** | A GitHub App that you register yourself, with its settings in `.env`. Without it, the step says "GitHub deploys are not set up on this Soldeck install" and names the guide in the Soldeck folder, `docs/github-app.md` (see [Connect a GitHub App](github-app.md#register-the-github-app-for-your-installation)). See also [GitHub deploys](github-deploys.md). |
 
 If you have neither an image nor a GitHub App yet, click **New resource** → **Service** in the environment instead. That creates an empty service running a placeholder until you deploy to it. See [Services](services.md).
 
@@ -157,20 +157,28 @@ After you click **Deploy**, the page tracks these steps as they happen:
 
 1. **Create the service.** Soldeck saves the service and queues a change.
 2. **Set it up in Google Cloud.** The worker prepares a change preview and applies it. This usually takes a minute or two.
-3. **Request the new revision.** Soldeck requests a revision that runs your image.
+3. **Start the deploy of the image.** Soldeck requests a revision that runs your image. For a new service it does this by itself as soon as setup finishes.
 4. **Start the new revision and send traffic to it.** When you deploy without traffic, this step is called **Start the new revision**.
 
 Things to know about your first deploy:
 
-- **Review.** New environments review changes to resources. Setup stops at its preview with the status **Awaiting approval**, and nothing changes in Google Cloud until you click **Apply change** in the workspace. The Deploy page links there and continues once the change is applied.
+- **Review.** New environments review changes to resources. Setup stops at its preview with the status **Awaiting approval**, and nothing changes in Google Cloud until you click **Apply change** in the workspace. The preview ends with the image: "Applying this change also deploys the image … to storefront and sends it all traffic" (or "without traffic"), so approving the setup also approves the deploy. The Deploy page links there and continues once the change is applied.
 - **The records bucket.** The first change in a project needs one private bucket, `<project-id>-soldeck-state`, where Soldeck keeps its record of what it creates. When the change waits for review, Soldeck first asks you to approve creating only this bucket (**Create records bucket and preview**), then shows the preview of the change. Your account needs `storage.buckets.create` for this.
 - **APIs.** The change preview names each Google Cloud API the change needs that is off. Soldeck turns them on when you apply it.
 - **Cost.** The page reminds you that Google Cloud charges may apply.
 - **Protected environments.** In a Protected environment, you type its name to deploy. Setup waits for your approval in the workspace, and the new revision starts without traffic. See [How it works](how-it-works.md#approval).
 
-Keep the Deploy page open during steps 1 to 3 for a new service. The page itself sends the request for the new revision once setup finishes, so leaving earlier leaves the service on its placeholder.
+You can leave the page at any step. Soldeck keeps the image with the new service and deploys it as soon as setup finishes, whether the page is open or not. The page says so: "You can leave this page. Soldeck deploys the image as soon as the service is set up, and the service page shows how it went." The service page and the environment's **Deployments** tab show the deploy once it starts.
 
-From step 4, the page says "You can leave this page; the deployment continues." and offers **Track in Deployments**. That opens the environment's **Deployments** tab, while the **Activity** tab keeps the history. When the deploy finishes, click **Open storefront** to go to the service page. After a deploy without traffic, the link is **Open storefront revisions**.
+How setup can end without the deploy, and what the page says:
+
+- **Setup failed** before anything was created in Google Cloud. The page says what went wrong and links **Activity**. Fix the cause and try the setup again: Soldeck still deploys the same image once setup succeeds.
+- **Setup did not finish**: Google Cloud created the service, but a later step failed. The service counts as set up, so Soldeck does not deploy the image, and no later change of the service does either. Deploy the image to the service from **Deploy**.
+- **Change discarded**: someone clicked **Discard this change** while setup waited. Nothing was created in Google Cloud and the image is not deployed. Start again from **Deploy**.
+- **Setup needs your attention**: Soldeck cannot tell whether Google Cloud finished. Recover the change in the workspace; if setup turns out finished, Soldeck then deploys the image.
+- **Protected in between.** If the environment was made Protected (or a Protected environment was renamed) while setup waited, the image is not deployed, because a Protected environment needs its current name typed. The deploy is listed as failed with that reason; deploy the image again from **Deploy**.
+
+From step 4, the page offers **Track in Deployments**. That opens the environment's **Deployments** tab, while the **Activity** tab keeps the history. When the deploy finishes, click **Open storefront** to go to the service page. After a deploy without traffic, the link is **Open storefront revisions**.
 
 ## What to read next
 

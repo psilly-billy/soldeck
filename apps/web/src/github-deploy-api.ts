@@ -1,4 +1,5 @@
 import { GitHubAppError, githubAppClientFromEnv } from '@soldeck/core/github-app';
+import { GITHUB_APP_NOT_SET_UP } from './components/services/github-app-setup';
 import { DeploymentConflict, DeploymentNotFound, InvalidDeploymentConfig, type DeploymentSourceConfig } from '../../../packages/core/src/deployments';
 import { EnvironmentLockedError, InvalidConfirmationError, InvalidManagedResource, ManagedResourceNotFound } from '../../../packages/core/src/managed-resources';
 import { respond } from './api-route';
@@ -9,7 +10,7 @@ import { getManagedResources } from './managed-resources-api';
 async function resolveBranch(installationId: string, repositoryId: string, repository: string, branch: string,
   buildStrategy: DeploymentSourceConfig['buildStrategy'] | 'auto') {
   const app = githubAppClientFromEnv();
-  if (!app) throw new GitHubAppError('GitHub App is unavailable. Check the GitHub App settings in the Soldeck configuration.', 503);
+  if (!app) throw new GitHubAppError(GITHUB_APP_NOT_SET_UP, 503);
   return app.deploymentBranch(installationId, repositoryId, repository, branch, buildStrategy);
 }
 

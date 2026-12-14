@@ -278,7 +278,7 @@ describe('cached-actor helper', () => {
       visit(source);
     }
     expect(hits).toEqual([]);
-  });
+  }, 60_000); // Parses every source file; slow while the whole suite runs.
 });
 
 describe('every page, with a project the account cannot reach in the database', () => {

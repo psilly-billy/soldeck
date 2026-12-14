@@ -1,3 +1,4 @@
+import { GITHUB_APP_NOT_SET_UP } from './components/services/github-app-setup';
 import { readJsonBody } from './json-body';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
 import { isUuid } from '../../../packages/core/src/applications';
@@ -118,7 +119,7 @@ export function postDeployment(
     if (body.action === 'configure') return jsonNoStore(await store.configureGitSource(
       body.managedResourceId, body.source, environmentId, body.confirmationText, async config => {
         const app = githubAppClientFromEnv();
-        if (!app) throw new GitHubAppError('GitHub App is unavailable. Check the GitHub App settings in the Soldeck configuration.', 503);
+        if (!app) throw new GitHubAppError(GITHUB_APP_NOT_SET_UP, 503);
         return (await app.branch(config.githubInstallationId, config.githubRepositoryId, config.repo, config.branch)).commitSha;
       },
     ), { status: 202 });

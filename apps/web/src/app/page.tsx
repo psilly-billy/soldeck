@@ -36,7 +36,7 @@ export default async function Page({ searchParams }: { searchParams?: Promise<{ 
   ]);
   const [disconnected, managed, deletedRecords] = await Promise.all([
     applications.listDisconnectedProjectEnvironments(),
-    targets.list({ readOnly: true }),
+    targets.list(),
     deletions.listDeleted(),
   ]);
   // What Soldeck recorded. The list asks Google what it says now once the page is open.

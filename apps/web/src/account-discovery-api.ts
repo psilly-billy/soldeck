@@ -115,7 +115,7 @@ async function defaultDependencies(): Promise<AccountDiscoveryDependencies> {
   const [{ pool }, accounts] = await Promise.all([getRuntime(), getAccountAccessPort()]);
   return {
     pool, accounts,
-    listTargets: async actor => (await (await getCloudTargets(actor)).list({ readOnly: true }))
+    listTargets: async actor => (await (await getCloudTargets(actor)).list())
       .map(target => ({ id: target.id, projectId: target.projectId, displayName: target.displayName, status: target.status })),
   };
 }

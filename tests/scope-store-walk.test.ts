@@ -68,6 +68,8 @@ const NOT_DECIDED_BY_THE_WALK: Record<string, string> = {
   'resourceAdoption.adopt environmentId': CHECKED_BY_THE_ADOPTION_TEST,
   'resourceAdoption.claim id': CHECKED_BY_THE_ADOPTION_TEST,
   'resourceAdoption.claim environmentId': CHECKED_BY_THE_ADOPTION_TEST,
+  'cloudTargets.disconnectUnreachable projectId':
+    "Takes a typed project ID, not a row id, and acts only on a project hidden from the account on purpose. tests/unreachable-projects-api.test.ts checks that another account's project and a project ID never stored end alike.",
   'projectDeletions.deleteFromGoogle confirmProjectId':
     'No id of a row: the project ID typed to confirm. It is compared with the project found through `targetId`, which the walk decides.',
   'projectDeletions.findDeleted targetId': ONLY_A_DELETED_PROJECT,

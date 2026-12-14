@@ -97,6 +97,11 @@ export interface AutomaticAttempt {
   fix?: string[];
   /** A backup that worked but with something to know (the folder's privacy could not be told). */
   warning?: string;
+  /**
+   * How a backup that worked was taken, in plain words, when it is not the usual way: through the database
+   * container another Soldeck folder started (backup-run.ts `backupRouteNote`). Absent in older records.
+   */
+  via?: string;
 }
 
 /** A backup named for a time more than FUTURE_TOLERANCE_MS ahead of `now`. */
@@ -272,6 +277,9 @@ export function backupStatusReport(input: BackupStatusInput): BackupStatusReport
       + 'Soldeck does not count it as the newest backup and never deletes it; rename or delete it.');
   }
   const last = input.lastAttempt;
+  if (last?.ok && last.via) {
+    notes.push(`The last automatic backup was taken ${last.via}. It works only while that container runs.`);
+  }
   if (last?.ok && last.warning) warnings.push(last.warning);
   if (last && !last.ok) {
     const what = last.kind === 'daily' ? 'The last automatic daily backup' : 'The last automatic backup before a schema upgrade';

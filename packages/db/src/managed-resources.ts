@@ -11,6 +11,7 @@ import { requireOverrides, splitConfirmOverrides, type OverridableWarning } from
 import { bucketLockKey, hasActiveBucketOperationForEnvironment, hasActiveBucketOperation } from './buckets';
 import { hiddenTargetsOf, refuseHidden } from './project-reach';
 import { systemResourceConfig } from './state-location';
+import { backgroundHiddenTargets, runBackgroundSweep } from './background-work';
 import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from './change-queue';
 import { activeOwnershipStatuses, assertOwnershipEnvironmentAvailable } from './ownership-reservations';
 import { adoptionSummaryForReader } from './resource-adoption';
@@ -21,10 +22,16 @@ import { isInstallConflictError } from '../../core/src/install-identity';
 import { resolveExternalDatabaseIdentities } from './external-database-bindings';
 import { firstChangeAfterRecords, firstChangeAfterRecordsNote } from './records-rebuild';
 import { isDeepStrictEqual } from 'node:util';
-import { hasActiveServiceTrafficOperation, queueProvisionedGitHubDeployment, reconcileOrphanedRollbacks } from './deployments';
+import {
+  firstImagePreviewNote, hasActiveServiceTrafficOperation, queueProvisionedFirstDeployment, reconcileOrphanedRollbacks,
+  type FirstDeployEnd, type FirstImageDeployIntent,
+} from './deployments';
 import { githubConnectionAccount, requireGitHubConnection } from './github-app-installations';
 import { AuthorizationError, type ActorContext } from '../../core/src/actor';
-import { DeploymentConflict, InvalidDeploymentConfig, isGitHubId, parseCommitSha, parseDeploymentSource, type DeploymentSourceConfig } from '../../core/src/deployments';
+import {
+  DeploymentConflict, InvalidDeploymentConfig, isGitHubId, parseApprovedImageDigest, parseCommitSha, parseDeploymentSource,
+  type DeploymentSourceConfig,
+} from '../../core/src/deployments';
 import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import { changesWaitForReview, isUuid, type Environment } from '../../core/src/applications';
@@ -61,6 +68,21 @@ export const FIRST_GITHUB_DEPLOY_SETUP_NOTE = 'When you apply this change, Solde
   'lets the Cloud Build account push images to it, ' +
   'and creates the private bucket for GitHub source archives if it is missing.';
 
+/** `firstImage` of a new service (see `upsertService`), or undefined when the request has none. */
+function parseFirstImageRequest(value: unknown): { image: string; confirmationText: unknown; promote: boolean } | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new InvalidManagedResource('Send the first image as { image, confirmationText, promote }.');
+  }
+  const { image, confirmationText, promote = false } = value as Record<string, unknown>;
+  if (typeof promote !== 'boolean') throw new InvalidManagedResource('Choose whether the new revision gets traffic.');
+  try {
+    return { image: parseApprovedImageDigest(image), confirmationText, promote };
+  } catch {
+    throw new InvalidManagedResource('Enter an Artifact Registry image digest with a sha256 digest.');
+  }
+}
+
 type StructuralJob = { organizationId: string; changeId: string } & (
   | { phase: 'plan' | 'apply' }
   | { phase: 'reconcile'; recovery: StructuralRecoveryCommand }
@@ -73,7 +95,10 @@ interface ChangeRow extends StructuralChange {
   confirmationToken: string | null;
   heldForAdminMutationId?: string | null;
   recoveryPlanRef?: string | null;
+  /** The change also sets up the first deploy of a new service from GitHub (build set-up, then a build). */
   hasGitHubDeploy?: boolean;
+  /** The change carries the first deploy of a new service, from GitHub or a container image. */
+  hasFirstDeploy?: boolean;
 }
 
 interface TargetEnvironment extends Environment {
@@ -87,6 +112,18 @@ const resourceColumns = `id, organization_id AS "organizationId", environment_id
   console_url AS "consoleUrl", created_at::text AS "createdAt", updated_at::text AS "updatedAt"`;
 type StoredResource = ManagedResource & { appliedSpec: ManagedResource['spec'] | null };
 
+/** `StructuralChange.firstImage`: the first image a set-up change carries, and what became of it. */
+const firstImageColumn = `CASE WHEN github_deploy->>'kind' = 'image' THEN jsonb_build_object(
+    'image', github_deploy->>'image', 'promote', COALESCE((github_deploy->>'promote')::boolean, false),
+    'outcome', CASE
+      WHEN github_deploy ? 'firstDeploymentId' THEN 'deployed'
+      WHEN status = 'discarded' OR github_deploy->>'ended' = 'discarded' THEN 'discarded'
+      WHEN github_deploy->>'ended' = 'handed_on' THEN 'handed_on'
+      WHEN github_deploy->>'ended' = 'setup_incomplete' THEN 'incomplete'
+      WHEN github_deploy ? 'ended' THEN 'replaced'
+      WHEN status = 'failed' THEN 'kept'
+      ELSE 'waiting' END) END AS "firstImage"`;
+
 const changeColumns = `id, organization_id AS "organizationId", environment_id AS "environmentId",
   resource_id AS "resourceId", action, status, diff_summary AS "diffSummary", plan_output AS "planOutput",
   confirmed_at::text AS "confirmedAt", error_message AS "errorMessage",
@@ -94,6 +131,7 @@ const changeColumns = `id, organization_id AS "organizationId", environment_id A
   held_for_admin_mutation_id IS NOT NULL AS "heldForDatabaseCutover",
   (status = 'awaiting_confirmation' AND plan_ref IS NULL AND held_for_admin_mutation_id IS NULL) AS "awaitingSetup",
   CASE WHEN status = 'awaiting_confirmation' THEN confirmation_token::text END AS "previewToken",
+  ${firstImageColumn},
   created_at::text AS "createdAt", completed_at::text AS "completedAt"`;
 const activeStatuses = "('planning', 'awaiting_confirmation', 'applying', 'recovery_required')";
 
@@ -323,6 +361,23 @@ async function reconcileStuckChanges(pool: Pool, organizationId: string, environ
   }
 }
 
+/** Every minute the worker records changes whose job died (`reconcileStuckChangesEverywhere`). */
+const STRUCTURAL_RECONCILIATION_QUEUE = 'structural-change-reconciliation';
+
+/**
+ * The worker's sweep for changes whose background job died: a change still planning is recorded
+ * as failed, one still applying needs recovery (`reconcileStuckChanges`). Pages and other reads
+ * show changes as stored; this sweep, and the next request that changes the environment, record
+ * the outcome. Projects the signed-in account cannot reach are left alone.
+ */
+export async function reconcileStuckChangesEverywhere(pool: Pool, hiddenCloudTargetIds: readonly string[] = []) {
+  const { rows } = await pool.query<{ organizationId: string; environmentId: string }>(`SELECT DISTINCT
+      c.organization_id AS "organizationId", c.environment_id AS "environmentId"
+    FROM structural_changes c JOIN environments e ON (e.organization_id, e.id) = (c.organization_id, c.environment_id)
+    WHERE c.status IN ('planning', 'applying') AND NOT (e.cloud_target_id = ANY($1::uuid[]))`, [[...hiddenCloudTargetIds]]);
+  for (const { organizationId, environmentId } of rows) await reconcileStuckChanges(pool, organizationId, environmentId);
+}
+
 export interface UpsertResourceOptions {
   /** Only a linked database-admin cutover rollout may bypass its own admin reservation. */
   bypassAdminMutationId?: string;
@@ -334,6 +389,8 @@ export interface UpsertResourceOptions {
   auditDetails?: object;
   /** Accepted "Are you sure?" warnings of the request (packages/core/src/overrides.ts). */
   confirmOverrides?: ReadonlySet<string>;
+  /** The first image of a new service, read after the spec was checked (`upsertService`). */
+  firstImage?: () => FirstImageDeployIntent | undefined;
 }
 
 function parseRecoveryRequest(input: unknown): StructuralRecoveryRequest {
@@ -440,23 +497,44 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
 
   async function queueChange(client: PoolClient, environment: TargetEnvironment,
     resource: ManagedResource, action: StructuralChange['action'],
-    heldForAdminMutationId?: string, preApprovedBy?: string, auditDetails?: object) {
+    heldForAdminMutationId?: string, preApprovedBy?: string, auditDetails?: object, firstImage?: FirstImageDeployIntent) {
     const change = await insertChange(client, environment, resource, action, heldForAdminMutationId, preApprovedBy);
-    if (action === 'plan_apply' && resource.resourceType === 'service') {
-      // A replan of a failed import still owns the pinned first deployment.
-      await client.query(`UPDATE structural_changes current SET github_deploy = previous.github_deploy - 'requestId'
+    // The first deploy of a new service rides on its set-up change, and only the newest change of a
+    // service that is not set up carries it: once the service is set up (also by a setup that failed
+    // after it reached Google Cloud), a later change is an ordinary settings change and deploys nothing.
+    let end: FirstDeployEnd = 'superseded';
+    if (firstImage) {
+      // A new request with its own image replaces one carried over from an earlier failed setup.
+      await client.query(`UPDATE structural_changes SET github_deploy = $3 WHERE organization_id = $1 AND id = $2`,
+        [organizationId, change.id, firstImage]);
+      end = 'replaced';
+    } else if (action === 'plan_apply' && resource.resourceType === 'service') {
+      // Trying a failed setup again keeps its first deploy.
+      const inherited = await client.query(`UPDATE structural_changes current SET github_deploy = previous.github_deploy - 'requestId'
         FROM (SELECT github_deploy, status, action FROM structural_changes
           WHERE organization_id = $1 AND resource_id = $2 AND id <> $3 ORDER BY created_at DESC, id DESC LIMIT 1) previous
         WHERE current.organization_id = $1 AND current.id = $3 AND previous.status = 'failed'
           AND previous.action = 'plan_apply' AND previous.github_deploy IS NOT NULL
-          AND NOT (previous.github_deploy ? 'firstDeploymentId')`, [organizationId, resource.id, change.id]);
+          AND NOT (previous.github_deploy ? 'firstDeploymentId') AND NOT (previous.github_deploy ? 'ended')
+          AND EXISTS (SELECT 1 FROM managed_resources r WHERE r.organization_id = $1 AND r.id = $2 AND r.applied_spec IS NULL)`,
+      [organizationId, resource.id, change.id]);
+      if (inherited.rowCount) end = 'handed_on';
     }
+    // Earlier changes of the resource never deploy what they kept.
+    await client.query(`UPDATE structural_changes SET github_deploy = github_deploy || jsonb_build_object('ended', $4::text)
+      WHERE organization_id = $1 AND resource_id = $2 AND id <> $3 AND github_deploy IS NOT NULL
+        AND NOT (github_deploy ? 'firstDeploymentId') AND NOT (github_deploy ? 'ended')`,
+    [organizationId, resource.id, change.id, end]);
+    const { rows: [carried] } = await client.query<{ firstImage: { image: string; promote: boolean } | null }>(
+      `SELECT ${firstImageColumn} FROM structural_changes WHERE organization_id = $1 AND id = $2`, [organizationId, change.id]);
     await enqueue(client, boss, change, 'plan');
     await appendAudit(client, environment, change, actorName, 'structural_plan_requested', 'queued',
       action === 'destroy' ? { action, ...auditDetails } : {
         // Names of plain variables only: their values are configuration, not activity.
         spec: withEnvNamesOnly(resource.spec as Record<string, unknown>),
         ...auditDetails,
+        // Applying this change also deploys this image (the preview says so too).
+        ...(carried?.firstImage ? { firstImage: { image: carried.firstImage.image, promote: carried.firstImage.promote } } : {}),
         ...(heldForAdminMutationId ? { heldForAdminMutationId } : {}),
         ...(preApprovedBy ? { preApprovedBy } : {}),
       });
@@ -474,14 +552,16 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
     return withUnlockedEnvironment(environmentId, async (client, environment) => {
       assertConnected(environment);
       const heldForMutation = options?.holdAfterPlan ? options.bypassAdminMutationId : undefined;
+      const resource = await prepare(client, environment);
       const result = await queueChange(
         client,
         environment,
-        await prepare(client, environment),
+        resource,
         action,
         heldForMutation,
         options?.holdAfterPlan ? undefined : options?.preApprovedBy,
         options?.auditDetails,
+        options?.firstImage?.(),
       );
       await onQueued?.(client, result.change);
       return result;
@@ -945,17 +1025,42 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       }, requestQueue(environmentId));
     },
 
+    /**
+     * Creates or updates a Managed Service. A new service may carry `firstImage: { image,
+     * confirmationText, promote }`: the image is then deployed by the worker as soon as the service
+     * is set up, in the same transaction that records the setup (`queueProvisionedFirstDeployment`).
+     * Nothing waits on the browser, so closing the Deploy page never leaves the service on Google's
+     * placeholder. The image is checked here with the same rules as "Deploy image" on a service.
+     */
     upsertService(environmentId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
       const spec = parseServiceSpec(input);
       const confirmPublicAccess = (input as { confirmPublicAccess?: unknown }).confirmPublicAccess;
+      const firstImage = parseFirstImageRequest((input as { firstImage?: unknown }).firstImage);
       const isPublic = spec.allowUnauthenticated === true;
+      let intent: FirstImageDeployIntent | undefined;
       return upsertResource(environmentId, 'service', spec.name, spec.computeDriver, async (environment, existing) => {
         // Keeping an already-Public service Public (any later edit) needs no new confirmation.
         authorizePublicAccess({ wasPublic: serviceExposure(existing?.spec) === 'public', isPublic, confirmPublicAccess });
+        if (firstImage) {
+          if (existing?.appliedSpec != null) {
+            throw new InvalidManagedResource(`${spec.name} already exists. Deploy the image to it from Deploy instead.`);
+          }
+          const protectedName = environment.protectionTier === 'protected' ? environment.name : null;
+          if (firstImage.confirmationText !== (protectedName ?? firstImage.image)) {
+            throw new InvalidConfirmationError(protectedName
+              ? 'Enter the exact protected Environment name to confirm the deploy.'
+              : 'Enter the exact image digest reference to confirm the deploy.');
+          }
+          if (protectedName && firstImage.promote) {
+            throw new InvalidManagedResource(
+              `${protectedName} is a protected Environment: a new service's first image starts without traffic. Move traffic from the service's Deployments tab afterwards.`);
+          }
+          intent = { kind: 'image', image: firstImage.image, promote: firstImage.promote, actor: actorName, protectedName };
+        }
         await assertNoBoundSecretEnvClash(pool, organizationId, environment.id, spec);
         await assertInvokersAreServices(pool, organizationId, environment.id, spec.invokers ?? [], serviceInvokers(existing?.spec));
         return spec;
-      }, undefined, { confirmOverrides });
+      }, undefined, { confirmOverrides, firstImage: () => intent });
     },
 
     removeService(environmentId: string, serviceId: string, confirmOverrides?: ReadonlySet<string>) {
@@ -1048,18 +1153,16 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       } : resource);
     },
 
+    // Reads write nothing: a change whose job died is recorded by the worker's sweep
+    // (`reconcileStuckChangesEverywhere`) and by the next request that changes its environment.
     async listChangesForEnvironment(environmentId: string) {
       await findEnvironment(pool, scope, environmentId);
-      await reconcileStuckChanges(pool, organizationId, environmentId);
       const { rows } = await pool.query<StructuralChange>(`SELECT ${changeColumns} FROM structural_changes
         WHERE organization_id = $1 AND environment_id = $2 ORDER BY created_at DESC, id`, [organizationId, environmentId]);
       return rows;
     },
 
-    async getChange(changeId: string) {
-      const change = await findChange(pool, scope, changeId);
-      if (change.status !== 'applying' && change.status !== 'planning') return change;
-      await reconcileStuckChanges(pool, organizationId, change.environmentId);
+    getChange(changeId: string) {
       return findChange(pool, scope, changeId);
     },
 
@@ -1163,8 +1266,11 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
           FROM structural_changes WHERE organization_id = $1 AND environment_id = $2 AND resource_id = $3 AND id <> $4
           ORDER BY created_at DESC, id DESC LIMIT 1), false) AS "failedBefore"`, [...keys, waiting.resourceId, changeId]);
         // Record the decision first: removing a never-applied resource below also removes its change row.
+        // A first image it carried is dropped with it (`firstImage.outcome` says `discarded`).
         const { rows: [discarded] } = await client.query<StructuralChange>(`UPDATE structural_changes
-          SET status = 'discarded', confirmation_token = NULL, completed_at = clock_timestamp()
+          SET status = 'discarded', confirmation_token = NULL, completed_at = clock_timestamp(),
+            github_deploy = CASE WHEN github_deploy IS NULL OR github_deploy ? 'firstDeploymentId' OR github_deploy ? 'ended'
+              THEN github_deploy ELSE github_deploy || jsonb_build_object('ended', 'discarded') END
           WHERE organization_id = $1 AND id = $2 RETURNING ${changeColumns}`, [organizationId, changeId]);
         const removed: StoredResource[] = [];
         for (const resource of changed) {
@@ -1304,6 +1410,13 @@ async function finish(client: PoolClient, environment: TargetEnvironment, change
     error_message = $4 WHERE organization_id = $1 AND id = $2`,
   [...keys, outcome, failed ? result.errorMessage : null]);
   const resourceKeys = [change.organizationId, change.environmentId, change.resourceId];
+  if (failed && result.structuralApplyCompleted) {
+    // The setup reached Google Cloud, so the service counts as set up: the first deploy it kept is
+    // never run by a later change (the Deploy page says so and offers to deploy to the service).
+    await client.query(`UPDATE structural_changes SET github_deploy = github_deploy || jsonb_build_object('ended', 'setup_incomplete')
+      WHERE organization_id = $1 AND id = $2 AND github_deploy IS NOT NULL
+        AND NOT (github_deploy ? 'firstDeploymentId') AND NOT (github_deploy ? 'ended')`, keys);
+  }
   if (failed) {
     await client.query(`UPDATE managed_resources SET status = 'failed',
       applied_spec = CASE WHEN NOT $4::boolean THEN applied_spec WHEN $5::boolean THEN NULL ELSE spec END,
@@ -1414,7 +1527,7 @@ async function reconcileStructuralApply(
     const consoleUrl = await applyConsoleUrl(client, execution, change, result.nativeName);
     await finish(client, environment, change, { consoleUrl }, 'apply');
     await recordServiceTraffic(client, environment, change, result.serviceRollouts ?? []);
-    if (change.hasGitHubDeploy) await queueProvisionedGitHubDeployment(client, boss, change.organizationId, environment, change.id, change.resourceId);
+    if (change.hasFirstDeploy) await queueProvisionedFirstDeployment(client, boss, change.organizationId, environment, change.id, change.resourceId);
     // Invalidate a polling lease that may have read the old, interrupted rollout status.
     await client.query(`UPDATE database_admin_mutations
       SET status = 'running', stage = 'rolling_out', recovery_code = NULL,
@@ -1445,6 +1558,10 @@ async function reconcileStructuralApply(
 export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTofuExecutionPort,
   prepareFirstDeployment?: (target: OpenTofuEnvironment) => Promise<void>) {
   await ensureStructuralQueue(boss);
+  await boss.createQueue(STRUCTURAL_RECONCILIATION_QUEUE);
+  await boss.schedule(STRUCTURAL_RECONCILIATION_QUEUE, '* * * * *');
+  await runBackgroundSweep(boss, STRUCTURAL_RECONCILIATION_QUEUE,
+    async () => reconcileStuckChangesEverywhere(pool, await backgroundHiddenTargets(boss)));
   async function execute(job: StructuralJob, canRetry: boolean) {
     const { organizationId, changeId, phase } = job;
     return transaction(pool, async client => {
@@ -1452,7 +1569,9 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
       const { rows: [change] } = await client.query<ChangeRow>(`SELECT ${changeColumns}, plan_ref AS "planRef",
         confirmation_token AS "confirmationToken",
         held_for_admin_mutation_id AS "heldForAdminMutationId",
-        recovery_plan_ref AS "recoveryPlanRef", github_deploy IS NOT NULL AS "hasGitHubDeploy",
+        recovery_plan_ref AS "recoveryPlanRef",
+        github_deploy IS NOT NULL AND github_deploy->>'kind' IS DISTINCT FROM 'image' AS "hasGitHubDeploy",
+        github_deploy IS NOT NULL AS "hasFirstDeploy",
         setup_approved_at IS NOT NULL AS "setupApproved"
         FROM structural_changes
         WHERE organization_id = $1 AND id = $2 AND status = $3 FOR UPDATE`,
@@ -1529,6 +1648,13 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
           return false;
         }
         if (holdForApproval && change.hasGitHubDeploy) plan.planOutput += `\n${FIRST_GITHUB_DEPLOY_SETUP_NOTE}`;
+        if (change.hasFirstDeploy && !change.hasGitHubDeploy) {
+          // Approving this change also approves the first image deploy: the preview names it.
+          const { rows: [carried] } = await client.query<{ intent: FirstImageDeployIntent }>(`SELECT github_deploy AS intent
+            FROM structural_changes WHERE organization_id = $1 AND id = $2 AND github_deploy->>'kind' = 'image'
+              AND NOT (github_deploy ? 'firstDeploymentId') AND NOT (github_deploy ? 'ended')`, keys);
+          if (carried) plan.planOutput += `\n${await firstImagePreviewNote(client, organizationId, environment, change.resourceId, carried.intent)}`;
+        }
         // Previewed again because Google Cloud changed after the earlier preview (or it was too old): say so.
         if (change.errorMessage) plan.planOutput = `${PREVIEWED_AGAIN_NOTE} ${change.errorMessage}\n${plan.planOutput}`;
         // A change that sets back or removes something changed outside Soldeck waits in every
@@ -1593,7 +1719,7 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
       const consoleUrl = await applyConsoleUrl(client, execution, change, nativeName);
       await finish(client, environment, change, { consoleUrl }, phase);
       await recordServiceTraffic(client, environment, change, serviceRollouts ?? []);
-      if (change.hasGitHubDeploy) await queueProvisionedGitHubDeployment(client, boss, change.organizationId, environment, change.id, change.resourceId);
+      if (change.hasFirstDeploy) await queueProvisionedFirstDeployment(client, boss, change.organizationId, environment, change.id, change.resourceId);
     });
   }
 

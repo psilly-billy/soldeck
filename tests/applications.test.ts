@@ -9,6 +9,7 @@ import { applications } from '../packages/db/src/applications';
 import { applicationDeletions } from '../packages/db/src/application-deletion';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { createHarness } from './harness';
+import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
 /** A 409 "Are you sure?" answer naming exactly this warning (packages/core/src/overrides.ts). */
 const needs = (code: string) => expect.objectContaining({
@@ -35,8 +36,11 @@ describe('Applications and Environments', () => {
   const getOther = async () => applications(harness.pool, otherOrganizationId);
   const getDeletions = async () => applicationDeletions(harness.pool, harness.boss, DEFAULT_ORGANIZATION_ID);
 
-  function registerTarget(projectId: string, targets = harness.targets) {
-    return targets.register({ projectId, displayName: projectId, defaultRegion: 'us-central1' });
+  /** A project with no environment yet: these tests add the groupings and environments themselves. */
+  async function registerTarget(projectId: string, targets = harness.targets) {
+    const target = await targets.register({ projectId, displayName: projectId, defaultRegion: 'us-central1' });
+    await withoutDefaultEnvironment(harness.pool, target.id);
+    return target;
   }
 
   async function addApplication(name: string, service = get) {
@@ -242,7 +246,7 @@ describe('Applications and Environments', () => {
     const overview = await (await viewEnvironment(environment.id, get)).json();
     expect(overview).toMatchObject({
       environment: { ...environment, reviewChanges: true },
-      cloudTarget: { id: target.id, projectId: 'accounts-target', defaultRegion: 'us-central1', status: 'unverified' },
+      cloudTarget: { id: target.id, projectId: 'accounts-target', defaultRegion: 'us-central1', status: 'verifying' },
       managedResources: [],
       recentDeployments: [],
       recentOperations: [],

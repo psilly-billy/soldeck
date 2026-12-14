@@ -246,8 +246,30 @@ export interface StructuralChange {
    * or the preview of the change). Approving or discarding sends it back; a new preview gets a new one.
    */
   previewToken?: string | null;
+  /**
+   * The image the setup of a new service deploys once it is applied, and what became of it. Null
+   * when the change carries no image (every change of a service that is already set up).
+   */
+  firstImage?: StructuralChangeFirstImage | null;
   createdAt: string;
   completedAt: string | null;
+}
+
+/**
+ * What became of the image a set-up change carries:
+ * `waiting` until the setup ends, `deployed` once the deploy was queued, `kept` when the setup failed
+ * before anything reached Google Cloud (trying the setup again deploys it), `handed_on` when a later
+ * try took it over, `incomplete` when the setup reached Google Cloud but did not finish (the image is
+ * not deployed), `replaced` when a later change of the service does not carry it, `discarded` with
+ * the change.
+ */
+export type FirstImageOutcome = 'waiting' | 'deployed' | 'kept' | 'handed_on' | 'incomplete' | 'replaced' | 'discarded';
+
+/** `StructuralChange.firstImage`: the image, whether it gets all traffic, and its outcome. */
+export interface StructuralChangeFirstImage {
+  image: string;
+  promote: boolean;
+  outcome: FirstImageOutcome;
 }
 
 /** What an approval names: the step shown on the page, and the token that came with it. */

@@ -151,7 +151,7 @@ async function entriesFor(projectId: string) {
 }
 
 async function targetFor(projectId: string) {
-  return (await harness.targets.list({ readOnly: true })).find(target => target.projectId === projectId) ?? null;
+  return (await harness.targets.list()).find(target => target.projectId === projectId) ?? null;
 }
 
 /** Hosts and paths that would create a bucket or turn an API on. */
@@ -332,9 +332,9 @@ describe('creating a project', () => {
     const event = activityEventFromEntries(created);
     expect(event).toMatchObject({ title: 'Create project', subject: "Bob's shop!", statusLabel: 'Succeeded', category: 'infrastructure' });
     expect(startedByLabel(event.startedBy, ACCOUNT)).toBe('Started by you');
-    // Besides that entry: the same two entries as choosing an existing project (add it, queue its read-only check).
+    // Besides that entry: the same three entries as choosing an existing project (add it, its default environment, queue its read-only check).
     const all = await auditLogExplorer(harness.pool, DEFAULT_ORGANIZATION_ID).query({ cloudTargetId: target!.id, limit: 100 });
-    expect(all.entries.map(entry => entry.action).sort()).toEqual(['project_created', 'registered', 'verification_requested']);
+    expect(all.entries.map(entry => entry.action).sort()).toEqual(['environment_created', 'project_created', 'registered', 'verification_requested']);
   });
 
   test('with a parent and a billing account: sends the parent, links billing after the project exists', async () => {
@@ -390,7 +390,7 @@ describe('creating a project', () => {
     const operations = await harness.pool.query('SELECT 1 FROM operations WHERE cloud_target_id = $1', [target!.id]);
     expect(operations.rowCount).toBe(0);
     const all = await auditLogExplorer(harness.pool, DEFAULT_ORGANIZATION_ID).query({ cloudTargetId: target!.id, limit: 100 });
-    expect(all.entries.map(entry => entry.action).sort()).toEqual(['project_created', 'registered', 'verification_requested']);
+    expect(all.entries.map(entry => entry.action).sort()).toEqual(['environment_created', 'project_created', 'registered', 'verification_requested']);
   });
 
   test('billing link refused after creation: the project stays, is added to Soldeck, and Activity says why', async () => {
@@ -436,7 +436,7 @@ describe('creating a project', () => {
     const { routes, accounts, deps } = setup({}, { hierarchy: { organizations: [{ name: ORGANIZATION, displayName: 'example.com' }] } });
     const discovery = accountDiscoveryRoutes(async () => ({
       pool: harness.pool, accounts,
-      listTargets: async () => (await harness.targets.list({ readOnly: true }))
+      listTargets: async () => (await harness.targets.list())
         .map(target => ({ id: target.id, projectId: target.projectId, displayName: target.displayName, status: target.status })),
     }));
     // The list is cached before the project exists.
@@ -481,7 +481,7 @@ describe('one creation per project ID', () => {
 
     expect(calls.filter(call => call.method === 'POST' && call.url.pathname === '/v3/projects')).toHaveLength(1);
     expect((await entriesFor(projectId)).filter(entry => entry.action === 'project_created')).toHaveLength(1);
-    expect((await harness.targets.list({ readOnly: true })).filter(target => target.projectId === projectId)).toHaveLength(1);
+    expect((await harness.targets.list()).filter(target => target.projectId === projectId)).toHaveLength(1);
   });
 
   test('GET ?id= answers 404 for an unknown or malformed id', async () => {

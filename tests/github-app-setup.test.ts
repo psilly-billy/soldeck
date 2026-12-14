@@ -7,6 +7,7 @@ import {
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src';
 import { parseDeploymentSource } from '../packages/core/src';
 import { GitHubAppClient } from '../packages/core/src/github-app';
+import { GITHUB_APP_NOT_SET_UP } from '../apps/web/src/components/services/github-app-setup';
 
 const { query } = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock('../apps/web/src/runtime', () => ({ getRuntime: async () => ({ pool: { query } }) }));
@@ -202,6 +203,16 @@ describe('GitHub App installation and selection', () => {
       // Each of the four steps (the page, the start, GitHub's two returns) checks the Environment before it answers.
       .toEqual(Array(4).fill([DEFAULT_ORGANIZATION_ID, environmentId]));
     expect(query.mock.calls.some(([sql]) => sql.includes('FROM managed_resources'))).toBe(false);
+  });
+
+  it('without a GitHub App says what is missing and where the guide is, not a settings page that does not exist', async () => {
+    vi.stubEnv('SOLDECK_GITHUB_APP_SLUG', '');
+    const response = await startGitHubAppSetup(startRequest());
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: GITHUB_APP_NOT_SET_UP });
+    expect(GITHUB_APP_NOT_SET_UP).toContain('docs/github-app.md');
+    const picker = await githubAppPicker(new Request(`${origin}/api/github/app/picker?environmentId=${environmentId}`));
+    expect(await picker.json()).toEqual({ available: false, installations: [] });
   });
 
   it('does not list or query GitHub installations for an Environment outside the tenant', async () => {

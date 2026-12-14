@@ -5,6 +5,7 @@ import { getAuditLogEntry } from '../apps/web/src/audit-log-api';
 import { auditLogExplorer } from '../packages/db/src/audit-log';
 import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { createHarness } from './harness';
+import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
 /**
  * Activity links whose page is gone come back flagged from the server (one lookup per page),
@@ -47,6 +48,7 @@ describe('Activity links to pages that no longer exist', () => {
     // A disconnected project with no Environment left: its page 404s.
     const lonely = await harness.targets.register({ projectId: 'links-gone', displayName: 'Gone', defaultRegion: 'us-central1' });
     lonelyTargetId = lonely.id;
+    await withoutDefaultEnvironment(harness.pool, lonelyTargetId);
     // A disconnected project that still owns an Environment stays reachable read-only.
     const kept = await harness.targets.register({ projectId: 'links-kept', displayName: 'Kept', defaultRegion: 'us-central1' });
     keptTargetId = kept.id;

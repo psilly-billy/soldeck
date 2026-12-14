@@ -6,6 +6,10 @@
  * steps and the endpoints behind them are described in `container-image-deploy-model.ts`. Each
  * step keeps its own server-side checks; this form only collects what those calls require.
  *
+ * For a new service the image is sent with the create request, and Soldeck deploys it as soon as
+ * the service is set up. This page only follows along: leaving it or reloading never leaves the
+ * service on Google's placeholder.
+ *
  * The new revision gets 100% of traffic by default. "Deploy without traffic" keeps it at 0% so it
  * can be promoted later from the service page.
  */
@@ -21,13 +25,13 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { cpuPresets, memoryPresets } from '@/components/workspace/model';
 import { CostEstimatePanel } from '@/components/workspace/cost-estimate-panel';
 import { Field, InlineAlert, Panel } from '@/components/workspace/primitives';
-import { errorMessage, fetchJson, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
+import { ApiError, errorMessage, fetchJson, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
 import { plainMessage } from '@/lib/plain-messages';
 import { resourceDetailHref, workspaceHref } from '@/lib/workspace-urls';
 import {
   DEFAULT_SERVICE_SIZING, PROTECTED_NO_TRAFFIC_NOTE, buildServiceRequest, deploymentFinished, effectivePromote, imageDeployUrls,
-  provisionState, serviceNameFromImage,
-  validateImageDeploy, type DeploymentProgress, type ServiceSizing,
+  provisionEnded, provisionState, serviceNameFromImage,
+  validateImageDeploy, type DeploymentProgress, type ProvisionState, type ServiceSizing, type SetupChange,
 } from './container-image-deploy-model';
 import { DeployStep } from './deploy-step';
 import { existingServiceSummary, newServiceSummary } from './deploy-target';
@@ -53,6 +57,8 @@ interface RunState {
   error?: string;
   /** The step cannot be retried from here (for example, the plan failed). */
   fatal?: boolean;
+  /** How the setup ended without deploying the image, when it did (`provision` step). */
+  ended?: ProvisionState | 'removed';
 }
 
 const MONO = 'font-mono text-[13px]';
@@ -156,6 +162,7 @@ export function ContainerImageDeploy({
     }
   }
 
+  /** An existing service: this page asks for the deploy. */
   async function stage(resourceId: string) {
     setRun({ step: 'stage', resourceId });
     let deployment: { id: string };
@@ -169,36 +176,46 @@ export function ContainerImageDeploy({
       });
     } catch (error) {
       if (!alive.current) return;
-      if (isOverrideCancelled(error) && submitted.current.existing) {
-        pending.current = false;
-        setRun(null);
-        return;
-      }
-      if (submitted.current.existing) {
-        // Nothing was created: back to the form with the server's reason.
-        pending.current = false;
-        setRun(null);
-        setFormError(errorMessage(error, 'Could not deploy the image. Try again.'));
-      } else {
-        setRun({ step: 'stage', resourceId, error: errorMessage(error, 'Could not deploy the image. Try again.') });
-      }
+      // Nothing was created: back to the form, with the server's reason unless the user cancelled.
+      pending.current = false;
+      setRun(null);
+      if (!isOverrideCancelled(error)) setFormError(errorMessage(error, 'Could not deploy the image. Try again.'));
       return;
     }
     if (alive.current) await follow(resourceId, deployment.id);
   }
 
-  async function provision(resourceId: string, changeId: string, initialStatus?: string) {
-    let status = initialStatus;
-    let detail: string | null = null;
+  /** A new service: Soldeck queued the deploy when the set-up finished; find it and follow it. */
+  async function findFirstDeployment(resourceId: string) {
+    setRun({ step: 'stage', resourceId });
+    let found: DeploymentProgress | undefined;
+    try {
+      const { deployments } = await fetchJson<{ deployments: (DeploymentProgress & { image?: string | null })[] }>(
+        imageDeployUrls.serviceDeployments(environmentId, resourceId));
+      found = deployments.find(item => item.image === submitted.current.image);
+    } catch (error) {
+      if (alive.current) setRun({ step: 'stage', resourceId, error: errorMessage(error, 'Could not check the deployment.') });
+      return;
+    }
+    if (!alive.current) return;
+    if (!found) {
+      setRun({ step: 'stage', resourceId, error: 'Soldeck has not started the deploy yet.' });
+      return;
+    }
+    await follow(resourceId, found.id);
+  }
+
+  async function provision(resourceId: string, changeId: string, initial?: SetupChange) {
+    let change = initial;
     setRun({ step: 'provision', resourceId, changeId });
     while (alive.current) {
-      if (status) {
-        const state = provisionState(status);
+      if (change) {
+        const state = provisionState(change);
         if (state === 'applied') break;
-        if (state === 'failed') {
+        if (provisionEnded(state)) {
           setRun({
-            step: 'provision', resourceId, changeId, fatal: true,
-            error: detail || 'Setting up this service in Google Cloud failed.',
+            step: 'provision', resourceId, changeId, fatal: true, ended: state,
+            error: plainMessage(change.errorMessage) ?? '',
           });
           return;
         }
@@ -207,17 +224,19 @@ export function ContainerImageDeploy({
       await wait(pollIntervalMs);
       if (!alive.current) return;
       try {
-        const change = await fetchJson<{ status: string; errorMessage?: string | null }>(imageDeployUrls.change(environmentId, changeId));
-        status = change.status;
-        detail = plainMessage(change.errorMessage) ?? null;
+        change = await fetchJson<SetupChange>(imageDeployUrls.change(environmentId, changeId));
       } catch (error) {
-        if (alive.current) {
-          setRun({ step: 'provision', resourceId, changeId, error: errorMessage(error, 'Could not check the setup status.') });
+        if (!alive.current) return;
+        if (error instanceof ApiError && error.status === 404) {
+          // Discarding the first change of a new service also removes the service from Soldeck.
+          setRun({ step: 'provision', resourceId, changeId, fatal: true, ended: 'removed', error: '' });
+          return;
         }
+        setRun({ step: 'provision', resourceId, changeId, error: errorMessage(error, 'Could not check the setup status.') });
         return;
       }
     }
-    if (alive.current) await stage(resourceId);
+    if (alive.current) await findFirstDeployment(resourceId);
   }
 
   async function start(event: FormEvent<HTMLFormElement>) {
@@ -251,8 +270,11 @@ export function ContainerImageDeploy({
     setRun({ step: 'create' });
     let created: { resource: { id: string }; change: { id: string; status?: string } };
     try {
-      created = await sendWithOverrides(imageDeployUrls.createService(environmentId),
-        { ...buildServiceRequest(name, sizing, exposure, publicConfirmed), ...(env.length ? { env } : {}) });
+      created = await sendWithOverrides(imageDeployUrls.createService(environmentId), {
+        ...buildServiceRequest(name, sizing, exposure, publicConfirmed), ...(env.length ? { env } : {}),
+        // Soldeck deploys it once the service is set up, whether or not this page is still open.
+        firstImage: { image: trimmedImage, confirmationText: typedConfirmation, promote },
+      });
     } catch (error) {
       // Nothing was created: back to the form.
       pending.current = false;
@@ -262,7 +284,7 @@ export function ContainerImageDeploy({
       setFormError(errorMessage(error, 'Could not create the service. Try again.'));
       return;
     }
-    await provision(created.resource.id, created.change.id, created.change.status);
+    await provision(created.resource.id, created.change.id, created.change.status ? { status: created.change.status } : undefined);
   }
 
   if (run) {
@@ -277,7 +299,7 @@ export function ContainerImageDeploy({
         environmentId={environmentId}
         protectedName={protectedName}
         onRetryProvision={() => run.resourceId && run.changeId && void provision(run.resourceId, run.changeId)}
-        onRetryStage={() => run.resourceId && void stage(run.resourceId)}
+        onRetryStage={() => run.resourceId && void findFirstDeployment(run.resourceId)}
         onRetryFollow={() => run.resourceId && run.deploymentId && void follow(run.resourceId, run.deploymentId)}
       />
     );
@@ -421,6 +443,48 @@ export function ContainerImageDeploy({
   );
 }
 
+/** What the page says when the setup of the new service ended without deploying the image. */
+function SetupEnded({ ended, name, detail }: { ended: ProvisionState | 'removed'; name: string; detail?: string }) {
+  const reason = detail ? `${detail} ` : '';
+  if (ended === 'removed' || ended === 'discarded') {
+    return (
+      <InlineAlert tone="warning" title="Change discarded">
+        The change that sets up {name} was discarded, so nothing was created in Google Cloud and the image will not be deployed.
+        {ended === 'removed' ? ` ${name} was removed from Soldeck with it.` : ''} To deploy the image, start again from Deploy.
+      </InlineAlert>
+    );
+  }
+  if (ended === 'replaced') {
+    return (
+      <InlineAlert tone="warning" title="A newer change took over">
+        This setup of {name} failed, and a newer change of {name} took its place. {reason}Open {name} to see where it is now.
+      </InlineAlert>
+    );
+  }
+  if (ended === 'incomplete') {
+    return (
+      <InlineAlert title="Setup did not finish">
+        Google Cloud created the service {name}, but a later step of its setup failed, so Soldeck did not deploy the image. {reason}
+        Open the workspace Activity to see what went wrong. Then deploy the image to {name} from Deploy.
+      </InlineAlert>
+    );
+  }
+  if (ended === 'recovery') {
+    return (
+      <InlineAlert title="Setup needs your attention">
+        Soldeck cannot tell whether Google Cloud finished setting up {name}. {reason}
+        Open the workspace to check the change and recover it. If the setup turns out to be finished, Soldeck then deploys this image.
+      </InlineAlert>
+    );
+  }
+  return (
+    <InlineAlert title="Setup failed">
+      Setting up {name} in Google Cloud failed. {reason}Open the workspace Activity to see what went wrong and fix it. When you try
+      the setup again, Soldeck still deploys this image once it succeeds.
+    </InlineAlert>
+  );
+}
+
 function StepRow({ state, title, children }: { state: 'waiting' | 'active' | 'done' | 'failed'; title: string; children?: ReactNode }) {
   return (
     <li className="flex gap-3" data-step-state={state}>
@@ -459,7 +523,7 @@ function ImageDeployProgress({
 }) {
   const steps: Step[] = existing ? ['stage', 'rollout', 'done'] : ['create', 'provision', 'stage', 'rollout', 'done'];
   const current = steps.indexOf(run.step);
-  const failed = run.step === 'done' ? run.deployment?.status === 'failed' : Boolean(run.error);
+  const failed = run.step === 'done' ? run.deployment?.status === 'failed' : Boolean(run.error) || Boolean(run.fatal);
   const stateOf = (step: Step) => {
     const index = steps.indexOf(step);
     if (index < current) return 'done' as const;
@@ -479,6 +543,11 @@ function ImageDeployProgress({
       <div>
         <h2 className="font-medium">Deploying to <span className="font-mono">{name}</span></h2>
         <p className="mt-0.5 break-all font-mono text-xs text-muted-foreground">{image}</p>
+        {!existing && run.step !== 'done' && !run.fatal && (
+          <p className="mt-2 text-xs text-muted-foreground" data-testid="leave-page-note">
+            You can leave this page. Soldeck deploys the image as soon as the service is set up, and the service page shows how it went.
+          </p>
+        )}
       </div>
       <ol className="grid gap-3" aria-label="Deploy steps">
         {!existing && <StepRow state={stateOf('create')} title="Create the service" />}
@@ -489,7 +558,7 @@ function ImageDeployProgress({
               : 'This usually takes a minute or two.')}
           </StepRow>
         )}
-        <StepRow state={stateOf('stage')} title="Request the new revision" />
+        <StepRow state={stateOf('stage')} title={existing ? 'Request the new revision' : 'Start the deploy of the image'} />
         <StepRow state={run.step === 'done' ? (failed ? 'failed' : 'done') : stateOf('rollout')}
           title={promote ? 'Start the new revision and send traffic to it' : 'Start the new revision'}>
           {run.step === 'rollout' && !run.error && (deployment?.errorMessage
@@ -517,18 +586,15 @@ function ImageDeployProgress({
           {plainMessage(deployment.errorMessage) ?? 'The new revision could not be started.'} The current revision keeps serving.
         </InlineAlert>
       )}
-      {run.error && run.step === 'provision' && (
-        <InlineAlert title={run.fatal ? 'Setup failed' : 'Could not check the setup'}>
-          The service {name} was created. {run.error}{' '}
-          {run.fatal
-            ? 'Open the workspace Activity to see what went wrong, fix it, then deploy the image to this service again.'
-            : 'Check again, or deploy the image to this service again from Deploy once it is set up.'}
+      {run.step === 'provision' && run.fatal && run.ended && <SetupEnded ended={run.ended} name={name} detail={run.error} />}
+      {run.error && run.step === 'provision' && !run.fatal && (
+        <InlineAlert title="Could not check the setup">
+          {run.error} Check again. Soldeck deploys the image once the setup finishes, even if you leave this page.
         </InlineAlert>
       )}
       {run.error && run.step === 'stage' && (
-        <InlineAlert title="The image was not deployed">
-          The service {name} was created and set up, but the deploy request failed: {run.error} Try again, or deploy to
-          this service again from Deploy.
+        <InlineAlert title="Could not find the deploy">
+          The service {name} is set up. {run.error} Check again, or open {name} to see its deployments.
         </InlineAlert>
       )}
       {run.error && run.step === 'rollout' && (
@@ -542,12 +608,12 @@ function ImageDeployProgress({
           <Button type="button" size="sm" onClick={onRetryProvision}>Check again</Button>
         )}
         {run.error && run.step === 'stage' && (
-          <Button type="button" size="sm" onClick={onRetryStage}>Try again</Button>
+          <Button type="button" size="sm" onClick={onRetryStage}>Check again</Button>
         )}
         {run.error && run.step === 'rollout' && (
           <Button type="button" size="sm" onClick={onRetryFollow}>Check again</Button>
         )}
-        {serviceHref && (run.error || run.step === 'done') && (
+        {serviceHref && (run.error || run.step === 'done' || (run.fatal && run.ended !== 'removed' && run.ended !== 'discarded')) && (
           <Link href={succeeded && !promoted && revisionsHref ? revisionsHref : serviceHref}
             className={buttonVariants({ size: 'sm', variant: run.step === 'done' ? 'default' : 'outline' })}>
             {succeeded && !promoted ? `Open ${name} revisions` : `Open ${name}`} <ArrowUpRight aria-hidden="true" />

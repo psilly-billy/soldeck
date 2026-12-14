@@ -21,6 +21,7 @@ Inside an environment workspace, you can create a managed service (a service cre
   - On a Protected environment, services always stage at 0% traffic until you promote them.
   - For a new service you can add plain **Environment variables** under **3. Service**. The same rules apply as in **Edit configuration** (see the table below), and they are checked before anything is sent.
   - When the environment is Protected or reviews changes to resources, the Review step says that creating the service also waits for your approval in the workspace.
+  - For a new service, Soldeck keeps the image with the service and deploys it as soon as setup finishes. You can close the page after **Deploy**; the service never stays on its placeholder because the page was closed. If setup fails before anything is created in Google Cloud, trying it again still deploys the same image. The image is deployed at most once, and only by the setup of the new service: a discarded setup, a setup that created the service but did not finish, and every later settings change deploy nothing. Where changes wait for approval, the preview of the setup names the image and whether it gets traffic. Until a GitHub App is set up, the page opens with **Container image** chosen.
 - **New resource → Service** (in the workspace header): creates an empty Cloud Run service running a placeholder container. This lets you configure bindings first and deploy code later.
 
 You can also start a multi-resource setup, such as a service with a database, from **Start from a blueprint** at the bottom of the Deploy page. See [Blueprints](blueprints.md).
@@ -156,6 +157,8 @@ You control live traffic from the service's **Overview** and **Deployments** tab
 - **Restore previous split** (**Overview → Traffic routing**) or **Restore deployment baseline** (**Deployments** tab): roll traffic back to the previous pinned allocation or to the routing saved before a deployment.
 
 Rolling back traffic pauses automatic promotion for future deployments until you choose **Resume auto-promotion**. It does not reverse database schema migrations.
+
+If Soldeck stops in the middle of a rollback, or the background job of a change to resources dies, the record stays as it was until the worker notices: it checks every minute and then marks the rollback failed (with "Verify active Cloud Run traffic in GCP before retrying") or the change failed (a change that was being applied needs recovery instead), each with an Activity entry. Opening a page or the API only shows the record; the next change you make to that environment also notices.
 
 On a Protected environment, traffic changes wait for you to type the environment name and choose **Confirm traffic change** (or **Cancel traffic request**).
 

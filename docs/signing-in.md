@@ -48,6 +48,8 @@ Soldeck shows a project only while the signed-in Google account can reach it in 
 
 Nothing is deleted when a project is hidden. Soldeck keeps its records, and the project returns with its history when an account that can reach it signs in. Soldeck asks Google again every 15 minutes, after you sign out and in, and right away when you open something it had hidden.
 
+When your own access to a project is removed, **Settings** shows **Projects you can no longer reach (N)**, with the project IDs of those your account reached before. Type a project ID there to disconnect that project; if another Google account that uses this Soldeck still reaches it, it is only removed from your list. See [Projects](projects.md#projects-you-can-no-longer-reach). Soldeck adds a project only when Google shows it to the signed-in account, so a project ID typed by mistake is refused instead of being stored out of sight.
+
 This follows what Google shows each account. It is not protection against someone who can use this computer; see [SECURITY.md](../SECURITY.md#what-another-google-account-sees-on-the-same-computer).
 
 ## Only this computer, and only you, can reach Soldeck

@@ -15,7 +15,7 @@ import { day2Operations, runOperationsWorker } from '../packages/db/src/operatio
 import { applications } from '../packages/db/src/applications';
 import { recordInstallConflict } from '../packages/db/src/install-identity';
 import { DEPLOYMENT_QUEUE, deployments, dispatchGitHubAppWebhook, runDeploymentWorker } from '../packages/db/src/deployments';
-import { DEFAULT_ORGANIZATION_ID, migrate } from '../packages/db/src/index';
+import { DEFAULT_ORGANIZATION_ID, migrate, reconcileOrphanedRollbacksEverywhere } from '../packages/db/src/index';
 import { createHarness } from './harness';
 
 const source = { sourceType: 'git_cloud_build', repo: 'Example/Checkout', branch: 'release/main', buildStrategy: 'buildpacks' };
@@ -1163,6 +1163,8 @@ describe('Git-connected Deployments', () => {
        VALUES ($1, $2, $3, $4, $5, $6, 'crashed-admin@example.test', 'rolling_out', 'api-rev-1', NULL)`,
       [strandedId, organizationId, env.environmentId, env.resourceId, source, commit],
     );
+    // The worker's sweep records it; reads show deployments as stored.
+    await reconcileOrphanedRollbacksEverywhere(harness.pool);
     const listed = await store.listDeployments(env.environmentId);
     const reconciled = listed.find(d => d.id === strandedId);
     expect(reconciled).toMatchObject({

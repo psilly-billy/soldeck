@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {
-  ensureOwnershipQueue, OWNERSHIP_QUEUE, ownershipColumns, ownershipTransaction, readOwnershipEnvironment,
+  ensureOwnershipQueue, OWNERSHIP_QUEUE, OWNERSHIP_RECONCILIATION_QUEUE, ownershipColumns, reconcileOwnershipChangesEverywhere, ownershipTransaction, readOwnershipEnvironment,
   recordClaimAudit, type OwnershipJob,
 } from '../../../packages/db/src/resource-adoption';
+import { backgroundHiddenTargets, runBackgroundSweep } from '../../../packages/db/src/background-work';
 import { unconfirmedInstallConflict } from '../../../packages/db/src/install-identity';
 import type { OwnershipChange, OwnershipPreview } from '../../../packages/core/src/resource-adoption';
 import { CLAIM_NO_CHECKER_REFUSAL, type ClaimLiveCheck, type ResourceClaimRecord } from '../../../packages/core/src/resource-claim';
@@ -300,6 +301,11 @@ async function processOwnershipJob(pool: Pool, adapter: AdoptionExecutionPort, j
 export async function runResourceAdoptionWorker(pool: Pool, boss: Parameters<typeof ensureOwnershipQueue>[0], adapter: AdoptionExecutionPort,
   claimCheck?: ClaimLiveCheckPort, options: { cancelCheckMs?: number } = {}) {
   await ensureOwnershipQueue(boss);
+  // Dead and expired ownership changes are recorded here every minute, not by a page that shows them.
+  await boss.createQueue(OWNERSHIP_RECONCILIATION_QUEUE);
+  await boss.schedule(OWNERSHIP_RECONCILIATION_QUEUE, '* * * * *');
+  await runBackgroundSweep(boss, OWNERSHIP_RECONCILIATION_QUEUE,
+    async () => reconcileOwnershipChangesEverywhere(pool, await backgroundHiddenTargets(boss)));
   return boss.work<OwnershipJob>(OWNERSHIP_QUEUE, async jobs => {
     for (const job of jobs) await processOwnershipJob(pool, adapter, job.data, claimCheck, options.cancelCheckMs);
   });

@@ -53,8 +53,8 @@ Whatever the check found, **the first change after a rebuild always waits for yo
 
 ## Notes after a rebuild
 
-- **A name is taken.** A fresh install creates a `default` environment in an application named after the project on your first visit. If a rebuilt application or environment name is already in use here, Soldeck adds ` (from install <short id>)` to it. Rename it in Settings when you like.
-- **GitHub App.** A deployment source that used a GitHub App installation this install has not connected loses that link. Connect the GitHub App in Settings, then choose the repository again on that service.
+- **A name is taken.** A fresh install creates a `default` environment in an application named after the project when you add the project. If a rebuilt application or environment name is already in use here, Soldeck adds ` (from install <short id>)` to it. Rename it in Settings when you like.
+- **GitHub App.** A deployment source that used a GitHub App installation this install has not connected loses that link. Set up the GitHub App for this install (see [GitHub App](github-app.md)), then choose the repository again on that service.
 - **Databases added from Google Cloud.** Add the database from Google Cloud in this install before you rebuild, and the connection comes back with it. A connection to a database this install has not added is left out, and the notes name it: add the database, then choose it again on the service or job.
 
 ## When Soldeck refuses

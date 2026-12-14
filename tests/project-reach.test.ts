@@ -153,7 +153,7 @@ describe('what the lists show', () => {
   test('projects, groupings, Environments and Activity leave out what the account cannot reach', async () => {
     const [a, b, c] = await Promise.all([actorOf(A), actorOf(B), actorOf(C)]);
     const projects = async (actor: ActorContext) =>
-      (await cloudTargets(harness.pool, harness.boss, actor).list({ readOnly: true })).map(target => target.projectId).sort();
+      (await cloudTargets(harness.pool, harness.boss, actor).list()).map(target => target.projectId).sort();
     expect(await projects(a)).toEqual([onlyA.projectId, shared.projectId].sort());
     expect(await projects(b)).toEqual([onlyB.projectId, shared.projectId].sort());
     expect(await projects(c)).toEqual([]);
@@ -188,9 +188,10 @@ describe('what the lists show', () => {
         .toEqual(expect.arrayContaining([mixedEnvironment, onlyA.applicationId]));
       expect(await hiddenEntityIds(harness.pool, ORG, [shared.applicationId], b.hiddenCloudTargetIds!)).toEqual([]);
       const names = (await applications(harness.pool, b).listEnvironments(shared.applicationId)).map(environment => environment.name);
-      expect(names).toEqual(['dev']);
+      // `default`: the environment the shared project got when it was added.
+      expect(names.sort()).toEqual(['default', 'dev']);
       const all = (await applications(harness.pool, await actorOf(A)).listEnvironments(shared.applicationId)).map(environment => environment.name);
-      expect(all.sort()).toEqual(['dev', 'elsewhere']);
+      expect(all.sort()).toEqual(['default', 'dev', 'elsewhere']);
     } finally {
       await harness.pool.query('DELETE FROM environments WHERE id = $1', [mixedEnvironment]);
     }

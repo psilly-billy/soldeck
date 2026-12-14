@@ -55,9 +55,12 @@ pnpm backup
 - It writes one file, `backups/soldeck-<database>-<date>-<time>-install-<id>.dump`, in the Soldeck folder using PostgreSQL's custom dump format. `<id>` is the first 8 characters of the database's install id (see [Which database a backup holds](#which-database-a-backup-holds)). Git ignores `backups/`.
 - It takes no arguments other than `--help`. It backs up the database in `DATABASE_URL`, or the bundled container when that is not set.
 - For the bundled database, it runs `pg_dump` inside the container, so Docker and the container must be running and you need no PostgreSQL tools. For your own PostgreSQL, you need `pg_dump` on this computer in the same major version as the server or newer.
-- It uses the container only when the database address really is this folder's own container: the container is running and publishes exactly the port in the address. Another program can use the same port, such as another Soldeck folder's container, a PostgreSQL installed on this computer, or this folder's container still on a port you have since changed. Then `pnpm backup` uses `pg_dump` on this computer and says why, or, when there is none, stops and says what it found. It never backs up a different database than the one Soldeck uses.
+- It uses this folder's container when the database address really is that container: it is running and publishes exactly the port in the address, and the server inside it is the one the address reaches. Soldeck reads the server's identity (its `system_identifier` and the time it started) both ways. Only when both answers are read and differ does it not use the container; it then uses the `pg_dump` on this computer, or stops and says why. If an answer cannot be read, it uses the container as before.
+- When this folder's container is not running, the address may belong to the database container of another Soldeck folder, for example when a second folder uses the first folder's database (see [Two folders and one database container](multiple-installs.md#two-folders-and-one-database-container)). Then the backup runs `pg_dump` inside that container with `docker exec`, and says so: `Backing up ... through the database container started by another Soldeck folder (...)`. It does this only after two checks. First, exactly one running container publishes the port in the address, on this computer's own address, and that container runs the official PostgreSQL image. Second, that container runs the same database server the address reaches: Soldeck reads the server's identity (its `system_identifier` and the time it started) through the address and inside the container, connected to the database named in the address, and the two must be equal. When the checks pass, this route is used even if `pg_dump` is installed on this computer, because the container's `pg_dump` always matches the server's version. When they fail, the `pg_dump` on this computer is used if there is one, and the backup says why; otherwise it stops. The password reaches `psql` and `pg_dump` through the environment, never on the command line.
+- If two containers publish the port, or the one that does is not PostgreSQL, or none does, it stops and says what it found and what to do. With `pg_dump` on this computer it uses that instead and says why. It never backs up a different database than the one Soldeck uses.
+- For your own PostgreSQL on this computer with no `pg_dump` installed, it uses a PostgreSQL container that publishes the address and passes the same two checks, when there is one.
 - It prints the file name, its size, the schema version, and the commands to restore that file.
-- If it fails, it says why and exits with an error, for example "Backup failed: Soldeck's database is 127.0.0.1:5439/soldeck, but this checkout's database container is not running." A failed run leaves no file that looks like a backup.
+- If it fails, it says why and what to do, and exits with an error, for example "Backup failed: Soldeck's database is 127.0.0.1:5439/soldeck, but this checkout's database container is not running, and no other running container publishes 127.0.0.1:5439." A failed run leaves no file that looks like a backup.
 - Docker can be slow to answer while it starts or is busy. `pnpm backup`, `pnpm doctor` and `pnpm setup:local` wait up to 90 seconds for each Docker command.
 - The backup holds the database, not the database user's password. A restore into the bundled container keeps that container's own password (`SOLDECK_DB_PASSWORD` in its `.env`).
 
@@ -65,7 +68,7 @@ The file stays on this computer. Copy it somewhere else in case this computer fa
 
 ## Automatic backups
 
-Soldeck takes two kinds of backup by itself, with the same `pg_dump` that `pnpm backup` uses and into the same `backups/` folder. Each is a complete backup you restore the same way. The decision record is [ADR 0017](adr/0017-automatic-local-backups.md).
+Soldeck takes two kinds of backup by itself, with the same `pg_dump` that `pnpm backup` uses (also through another Soldeck folder's database container, as above) and into the same `backups/` folder. Each is a complete backup you restore the same way. The decision record is [ADR 0017](adr/0017-automatic-local-backups.md).
 
 | Kind | When | File name | Kept |
 |---|---|---|---|
@@ -108,7 +111,7 @@ If the backup fails, Soldeck does not start and does not change the database. It
 
 ```text
 Soldeck did not start: it backs up its database before upgrading the schema (from version 58 to 59), and that backup failed.
-  Reason: Soldeck's database is 127.0.0.1:5439/soldeck, but this checkout's database container is not running. ...
+  Reason: Soldeck's database is 127.0.0.1:5439/soldeck, but this checkout's database container is not running, and no other running container publishes 127.0.0.1:5439. ...
   Then run pnpm start again. Nothing was changed: the database is still at schema version 58.
 ```
 
@@ -142,6 +145,10 @@ A failed daily backup never stops Soldeck. The worker prints the reason, for exa
 - a backup is dated in the future;
 - Soldeck could not tell who can read the backups folder.
 
+`pnpm doctor` also shows a "Backup route" line: how a backup would be taken right now, worked out live with the same checks (nothing is dumped). It warns when no backup can be taken, with the fix, so you learn it before a start that upgrades the schema stops on it.
+
+When the last automatic backup went through the database container of another Soldeck folder, both also say so in a note, for example `The last automatic backup was taken through the database container started by another Soldeck folder (..., container soldeck-postgres-1). It works only while that container runs.` The status stays ok.
+
 ### Turning them off
 
 Add this line to `.env` and restart Soldeck:
@@ -172,7 +179,7 @@ The env files hold the database password, so they are kept readable by you only 
 
 ## Restore
 
-There is no restore command on purpose, so you always type the commands that replace your database yourself. `pnpm backup` prints the commands for the file it wrote. The steps are:
+There is no restore command on purpose, so you always type the commands that replace your database yourself. `pnpm backup` prints the commands for the file it wrote. When it backed up through another Soldeck folder's database container, the commands use `docker exec` and `docker cp` with that container's name, and it reminds you to stop every Soldeck that uses the database first, also the one in that folder when it uses the same database name. The steps are:
 
 1. Stop Soldeck.
 2. Delete the database, create it empty, and load the backup into it. See [Restore a backup](upgrading.md#restore-a-backup) for the commands.

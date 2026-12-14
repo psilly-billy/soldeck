@@ -45,6 +45,15 @@ const TAKES_NO_PROJECT: Record<string, string> = {
   'GET github/app/setup': 'GitHub sends the browser back here with its own parameters; the environment comes from the saved state',
   'GET github/app/callback': 'GitHub sends the browser back here with its own parameters; the environment comes from the saved state',
 };
+/**
+ * The two requests whose body names, on purpose, a project the account may not reach (docs/adr/0006):
+ * the body is left out of the wide net, and the handler answers a hidden project exactly as it
+ * answers something that does not exist. The walk compares the two answers instead of expecting 404.
+ */
+const NAMES_A_HIDDEN_PROJECT_ON_PURPOSE: Record<string, string> = {
+  'POST cloud-targets': 'adds a project: Google is asked first, and a project it does not show is refused whether or not Soldeck stores it',
+  'POST cloud-targets/unreachable/disconnect': 'disconnects a project this account can no longer reach, by its typed project ID; any other project ID gets one answer',
+};
 /** Never called by the walk: it would sign the test account out. */
 const SKIPPED = new Set(['DELETE auth/session', 'POST auth/session', 'POST auth/google/revoke']);
 
@@ -111,6 +120,9 @@ beforeAll(async () => {
   hidden = await seed(HIDDEN_PROJECT, 'Hidden');
   googleStates.set(VISIBLE_PROJECT, 'ACTIVE');
   googleStates.set(HIDDEN_PROJECT, 'NOT_VISIBLE');
+  // The hidden project is another account's: that account reaches it (so this one cannot disconnect it unseen).
+  await pool.query(`INSERT INTO account_project_reach (account, project_id, reachable, checked_at, seen_at)
+    VALUES ('other@example.com', $1, true, clock_timestamp(), clock_timestamp())`, [HIDDEN_PROJECT]);
   // The walk calls the sign-in routes: never with the real gcloud (tests/process-guard.ts).
   const { setGoogleSignInFlow } = await import('../apps/web/src/google-sign-in-api');
   const { GcloudSignIn } = await import('../apps/worker/src/gcloud-sign-in');
@@ -283,6 +295,7 @@ describe('an account that cannot reach a stored project', () => {
     const existing = new Set(all.flatMap(route => METHODS.filter(method => route.module[method]).map(method => `${method} ${route.name}`)));
     expect(Object.keys(TAKES_NO_PROJECT).filter(entry => !existing.has(entry))).toEqual([]);
     expect([...SKIPPED].filter(entry => !(entry in TAKES_NO_PROJECT))).toEqual([]);
+    expect(Object.keys(NAMES_A_HIDDEN_PROJECT_ON_PURPOSE).filter(entry => !existing.has(entry))).toEqual([]);
     for (const reason of Object.values(TAKES_NO_PROJECT)) expect(reason.length).toBeGreaterThan(10);
   });
 
@@ -336,6 +349,18 @@ describe('an account that cannot reach a stored project', () => {
             const response = await call(route, method, params, { body: { [key]: value }, bodyKind });
             const body = await response.text();
             calls++;
+            if (entry in NAMES_A_HIDDEN_PROJECT_ON_PURPOSE) {
+              // The same answer as for something that does not exist, and nothing of the project in it.
+              const nothing = key === 'projectId' ? 'example-nothing-0001' : randomUUID();
+              const other = await call(route, method, params, { body: { [key]: nothing }, bodyKind });
+              const otherBody = await other.text();
+              calls++;
+              if (leaks(body.replaceAll(value, '')).length) failures.push(`${entry} with ${key} of the hidden one shows ${leaks(body.replaceAll(value, '')).join(', ')}`);
+              if (response.status !== other.status || stable(body.replaceAll(value, '<x>')) !== stable(otherBody.replaceAll(nothing, '<x>'))) {
+                failures.push(`${entry} with ${key} in a ${bodyKind} body: the hidden one ${response.status} ${body.slice(0, 160)}, something that does not exist ${other.status} ${otherBody.slice(0, 160)}`);
+              }
+              continue;
+            }
             if (response.status !== 404 || body !== notFound) {
               failures.push(`${entry} with ${key} of the hidden one in a ${bodyKind} body: ${response.status} ${body.slice(0, 160)}`);
             }

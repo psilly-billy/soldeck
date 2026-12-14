@@ -11,6 +11,7 @@ import {
   DEFAULT_ORGANIZATION_ID as org,
   managedExtras,
   reconcileDatabaseAdminMutations,
+  reconcileStuckChangesEverywhere,
 } from '../packages/db/src/index';
 import {
   managedResources,
@@ -535,6 +536,8 @@ test('terminated applying job transitions to recovery_required without unlocking
     [STRUCTURAL_CHANGE_QUEUE, change.id],
   );
 
+  // The worker's sweep records it; reads show changes as stored.
+  await reconcileStuckChangesEverywhere(harness.pool);
   const listed = await resources.listChangesForEnvironment(f.env.id);
   const updated = listed.find(item => item.id === change.id);
   expect(updated).toMatchObject({

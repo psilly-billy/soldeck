@@ -375,7 +375,7 @@ describe('Delete environment: only in the environment Settings danger zone, with
           : Response.json({ deleted: true });
       }));
       renderWithRouter(<DangerZone scope="environment" />);
-      const note = 'This is the only environment of this project. Soldeck makes a new empty one the next time you open the project.';
+      const note = 'This is the only environment of this project. The project page then offers to create a new empty one named default.';
       expect(screen.getByText(note)).toBeTruthy();
       expect(blocked(deleteButton())).toBeNull();
       fireEvent.click(deleteButton());

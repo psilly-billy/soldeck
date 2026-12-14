@@ -8,6 +8,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { InlineAlert } from '@/components/workspace/primitives';
 import { errorMessage, fetchJson } from '@/lib/api';
+import { GitHubAppNotSetUp } from './github-app-not-set-up';
 
 const endpoint = '/api/github/app';
 
@@ -126,6 +127,7 @@ export function GitHubSourcePicker({ selection, onChange, canInstall, ...scope }
   const [setupOrigin, setSetupOrigin] = useState<string>();
   const [installations, setInstallations] = useState<Installation[]>();
   const [failure, setFailure] = useState('');
+  const [notSetUp, setNotSetUp] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const openedSetup = useRef(false);
   useEffect(() => {
@@ -150,16 +152,18 @@ export function GitHubSourcePicker({ selection, onChange, canInstall, ...scope }
     void fetchJson<{ available: boolean; setupOrigin?: string; installations: Installation[] }>(url, { signal: controller.signal })
       .then(data => {
         if (controller.signal.aborted) return;
+        setNotSetUp(!data.available);
         if (data.available) {
           setSetupOrigin(data.setupOrigin);
           setInstallations(data.installations);
         }
-        else setFailure('GitHub App setup is unavailable. Check the GitHub App settings of this Soldeck install.');
       })
       .catch(error => { if (!controller.signal.aborted) setFailure(errorMessage(error, 'Could not load GitHub accounts.')); });
     return () => controller.abort();
   }, [url, attempt]);
 
+  // Retrying cannot help here: the GitHub App is set up in .env, outside Soldeck.
+  if (notSetUp) return <GitHubAppNotSetUp />;
   if (failure) return <div className="grid gap-2"><InlineAlert>{failure}</InlineAlert>
     <Button type="button" size="sm" variant="outline" onClick={() => setAttempt(value => value + 1)}>Retry GitHub accounts</Button></div>;
   if (!installations) return <p role="status" className="text-muted-foreground">Loading GitHub accounts…</p>;
