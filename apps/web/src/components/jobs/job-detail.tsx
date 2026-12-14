@@ -8,12 +8,16 @@ import { DetailEmptyState } from '@/components/resource-detail/detail-states';
 import {
   ResourceDetailLayout, type ResourceDetailMenuItem, type ResourceDetailTab,
 } from '@/components/resource-detail/resource-detail-layout';
-import { ResourceConfigurationSettings, structuralActionReason, useWorkspaceGate } from '@/components/resource-detail/resource-settings';
+import {
+  ResourceConfigurationSettings, ResourceDeleteAction, structuralActionReason, useStructuralMenuItems, useWorkspaceGate,
+} from '@/components/resource-detail/resource-settings';
 import { useProjectAccess } from '@/components/project-access';
 import { JOB_RUN_PERMISSION } from '@/components/workspace/resource-permissions';
 import { useDetailResource, type DetailResourceSeed } from '@/components/resource-detail/resource-workspace';
 import { buttonVariants } from '@/components/ui/button';
-import { ExternalDeleteAction } from '@/components/workspace/external-delete-dialog';
+import { ExternalDeleteAction, ExternalDeleteDialog, useExternalDeleteReason } from '@/components/workspace/external-delete-dialog';
+import { deleteActionLabel } from '@/components/workspace/model';
+import { RemoveResourceDialog } from '@/components/workspace/remove-resource-dialog';
 import { InlineAlert, Panel, StatusPill } from '@/components/workspace/primitives';
 import { ResourceFormSheet } from '@/components/workspace/resource-form-sheet';
 import { Toaster } from '@/components/workspace/toaster';
@@ -43,6 +47,9 @@ interface JobDetailViewProps {
 /** Edit controls supplied by the in-place (workspace) variant. */
 interface JobStructuralControls {
   editItem: ResourceDetailMenuItem | null;
+  /** "Delete job…": opens the workspace's removal dialog, the same one the Resources tab row opens. */
+  deleteItem: ResourceDetailMenuItem | null;
+  dangerZone: ReactNode;
   settings: (detail: JobDetail, observation: JobObservation | null, refresh: () => void) => ReactNode;
   dialogs: ReactNode;
 }
@@ -66,6 +73,7 @@ function ManagedJobDetail(props: JobDetailViewProps & { workspaceSeed: DetailRes
   const gate = useWorkspaceGate();
   const disconnected = props.initialDetail.disconnected;
   const reason = resource ? structuralActionReason(resource, disconnected, locked, lockReason, gate, 'edit') : null;
+  const deleteItem = useStructuralMenuItems(resource ?? NO_RESOURCE, disconnected).find(item => item.key === 'delete') ?? null;
   if (!resource) return <JobDetailBody {...props} structural={null} />;
   const protectedName = environment.protectionTier === 'protected' ? environment.name : null;
   return (
@@ -76,6 +84,8 @@ function ManagedJobDetail(props: JobDetailViewProps & { workspaceSeed: DetailRes
           key: 'edit', label: 'Edit configuration', icon: Pencil, disabled: reason !== null, reason,
           onSelect: () => openForm('job', resource),
         },
+        deleteItem,
+        dangerZone: <ResourceDeleteAction resource={resource} disconnected={disconnected} />,
         settings: (detail, observation, refresh) => (
           <div className="grid gap-4">
             <ResourceConfigurationSettings
@@ -98,6 +108,7 @@ function ManagedJobDetail(props: JobDetailViewProps & { workspaceSeed: DetailRes
         dialogs: (
           <>
             <ResourceFormSheet />
+            <RemoveResourceDialog />
             <Toaster />
           </>
         ),
@@ -105,6 +116,9 @@ function ManagedJobDetail(props: JobDetailViewProps & { workspaceSeed: DetailRes
     />
   );
 }
+
+/** Placeholder for the hook while the resource is gone; `useStructuralMenuItems` returns no items for it. */
+const NO_RESOURCE = { origin: 'external', adopted: false, kind: 'job' } as unknown as Parameters<typeof useStructuralMenuItems>[0];
 
 function JobDetailBody({
   initialDetail,
@@ -256,11 +270,24 @@ function JobDetailBody({
     })
     : null;
 
+  // A Job Soldeck did not create: the header menu opens the same deletion dialog as its Danger zone.
+  const [externalDeleteOpen, setExternalDeleteOpen] = useState(false);
+  const externalDeleteReason = useExternalDeleteReason('job',
+    { cloudTargetId: detail.target.id, project: detail.target.displayName || detail.target.projectId }, detail.disconnected);
+  const externalTarget = { id: detail.resourceId, kind: 'job' as const, name: detail.jobName, projectId: detail.target.projectId };
+  const removedHref = workspaceHref(detail.target.id, detail.environment?.id ?? contextEnvironmentId ?? null, { tab: 'resources', kind: 'job' });
+  const deleteItem: ResourceDetailMenuItem | null = structural ? structural.deleteItem
+    : deleteHref ? { key: 'delete', label: deleteActionLabel('job'), icon: Trash2, href: deleteHref, destructive: true }
+      : detail.origin === 'external' ? {
+        key: 'delete', label: deleteActionLabel('job'), icon: Trash2, destructive: true,
+        disabled: externalDeleteReason !== null, reason: externalDeleteReason, onSelect: () => setExternalDeleteOpen(true),
+      } : null;
+
   const menuItems: ResourceDetailMenuItem[] = [
     ...(structural?.editItem ? [structural.editItem]
       : editHref ? [{ key: 'edit', label: 'Edit configuration', icon: Pencil, href: editHref }] : []),
     { key: 'logs', label: 'Logs in GCP Console', icon: ScrollText, href: detail.consoleUrls.logs, external: true },
-    ...(deleteHref ? [{ key: 'delete', label: 'Delete job', icon: Trash2, href: deleteHref, destructive: true }] : []),
+    ...(deleteItem ? [deleteItem] : []),
   ];
   const live = detail.provisioned && !detail.disconnected;
   const runReason = detail.disconnected
@@ -386,17 +413,17 @@ function JobDetailBody({
     </Panel>
   ) : undefined;
 
-  const dangerZone = deleteHref && detail.environment ? (
+  const dangerZone = structural ? structural.dangerZone : deleteHref && detail.environment ? (
     <Panel className="flex flex-wrap items-center justify-between gap-4 border-destructive/30 p-5">
       <div className="grid gap-1">
-        <h3 className="text-sm font-semibold text-foreground">Delete Job</h3>
+        <h3 className="text-sm font-semibold text-foreground">Delete job</h3>
         <p className="text-xs text-muted-foreground">
           Remove this Managed Job from the <span className="font-mono text-foreground">{detail.environment.name}</span> workspace.
         </p>
       </div>
       <Link href={deleteHref} className={buttonVariants({ variant: 'destructive', size: 'sm' })}>
         <Trash2 className="size-3.5" aria-hidden="true" />
-        Delete
+        {deleteActionLabel('job')}
       </Link>
     </Panel>
   ) : detail.origin === 'external' ? (
@@ -405,7 +432,7 @@ function JobDetailBody({
       target={{ id: detail.resourceId, kind: 'job', name: detail.jobName, projectId: detail.target.projectId }}
       access={{ cloudTargetId: detail.target.id, project: detail.target.displayName || detail.target.projectId }}
       disconnected={detail.disconnected}
-      doneHref={workspaceHref(detail.target.id, detail.environment?.id ?? contextEnvironmentId ?? null, { tab: 'resources', kind: 'job' })}
+      doneHref={removedHref}
     />
   ) : undefined;
 
@@ -451,6 +478,9 @@ function JobDetailBody({
       initialTab={initialTab}
       className="mx-auto max-w-6xl"
     >
+      {detail.origin === 'external' && (
+        <ExternalDeleteDialog target={externalDeleteOpen ? externalTarget : null} onClose={() => setExternalDeleteOpen(false)} doneHref={removedHref} />
+      )}
       <JobRunDialog
         open={runOpen}
         onOpenChange={setRunOpen}

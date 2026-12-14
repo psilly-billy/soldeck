@@ -1,8 +1,9 @@
 /**
  * The Soldeck session (round 17): the signed-in Google account is the user.
  *
- * - `GET` answers the sign-in state: `{ authenticated, signedIn, account, gcloudAccount,
- *   sessionAccount, signedInAt, actor, backgroundWork }`. It never
+ * - `GET` answers the sign-in state: `{ signedIn, account, gcloudAccount, sessionAccount,
+ *   signedInAt, actor, backgroundWork }`. `signedIn` is the one answer to "is somebody signed in".
+ *   It never
  *   answers `sign_in_required`, so the sign-in screen can read it. `backgroundWork` is
  *   `{ paused, reason: 'signed_out' | 'account_changed' | null, waiting }`: the worker starts no new
  *   work while paused, and `waiting` counts queued jobs that have not started (for a signed-in
@@ -40,7 +41,6 @@ async function hiddenFrom(state: GoogleSessionState) {
 
 async function sessionBody(state: GoogleSessionState) {
   return {
-    authenticated: true,
     signedIn: state.signedIn,
     account: state.account,
     gcloudAccount: state.gcloudAccount,
@@ -91,5 +91,5 @@ export const POST = apiRoute(request => respond(async () => {
 
 export const DELETE = apiRoute(() => respond(async () => {
   const state = await signOutGoogleAccount();
-  return { authenticated: false, signedIn: false, gcloudAccount: state.gcloudAccount };
+  return { signedIn: false, gcloudAccount: state.gcloudAccount };
 }, { failure: 'Sign-out failed.' }));

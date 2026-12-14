@@ -34,7 +34,7 @@ const DESTROYS: Record<ResourceKind, string> = {
 const DATA_LOSS: Partial<Record<ResourceKind, string>> = {
   database: 'Every database in the instance is deleted. Cloud SQL also deletes the instance’s automated and on-demand backups, ' +
     'including backups taken from Soldeck, unless you keep them below. Without a kept backup the data cannot be recovered.',
-  bucket: 'Soldeck deletes every object in a bucket it created, including older versions. Cloud Storage soft delete may still keep recoverable copies for a while, and a locked retention policy can block the deletion.',
+  bucket: 'Soldeck deletes every object in a bucket it created, including older versions. If soft delete is on for this bucket, Google Cloud keeps the bucket and its files for its retention time (shown on the bucket page) and can restore them until then; otherwise this cannot be undone. Soldeck refuses to delete a bucket with a locked retention policy, before any file is deleted.',
 };
 
 function RemoveForm({ resource, pending, setPending }: {
@@ -85,7 +85,9 @@ function RemoveForm({ resource, pending, setPending }: {
             <>
               Soldeck prepares a preview of the deletion, then destroys {DESTROYS[resource.kind]}
               {scheduled && ' and its Cloud Scheduler trigger'}, in{' '}
-              <span className="break-words font-mono text-foreground">{target.projectId}</span>. This cannot be undone.
+              <span className="break-words font-mono text-foreground">{target.projectId}</span>.
+              {/* A bucket may come back from soft delete for a while: its own warning below says so. */}
+              {resource.kind !== 'bucket' && ' This cannot be undone.'}
             </>
           ) : (
             <>

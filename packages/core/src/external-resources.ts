@@ -692,6 +692,11 @@ export interface ExternalResourceDeletePreview {
     /** Null when Soldeck could not look inside the bucket. */
     objects: BucketObjectSummary | null;
     retentionLocked: boolean;
+    /**
+     * How long Cloud Storage keeps the bucket and its files after deletion (soft delete), in
+     * seconds: 0 when soft delete is off, null when Soldeck could not read the bucket.
+     */
+    softDeleteRetentionSeconds: number | null;
   };
 }
 

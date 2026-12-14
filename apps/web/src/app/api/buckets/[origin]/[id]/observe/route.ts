@@ -1,4 +1,4 @@
-﻿import { apiRoute } from '../../../../../../api-route';
+import { apiRoute } from '../../../../../../api-route';
 import { bucketsRoute } from '@/buckets-api';
 
 export const runtime = 'nodejs';

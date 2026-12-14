@@ -30,7 +30,7 @@ You can test a staged managed service revision before sending it live traffic:
 
 Deploying a Protected service from Git asks you to confirm the repository, branch, migration job and automatic deploy setting first. Manual Protected Git staging resolves the configured branch tip.
 
-Use **Refresh deployments** to load a deployment started outside the service detail page. To recover an interrupted deployment, open it in the environment's **Deployments** history:
+Use **Refresh** at the top of the service page to load a deployment started elsewhere. To recover an interrupted deployment, open it in the environment's **Deployments** history:
 
 - **Cloud Build.** Resume polling a recorded build. When Soldeck recorded the submission intent without a build ID, find the build in Cloud Build using the deployment tag shown in history and attach its ID. Soldeck verifies the Git commit, build strategy and image before continuing. Always verify the outcome in Cloud Build before marking a build failed.
 - **Pre-deploy migration.** Recheck the recorded Cloud Run operation. If the submission lost its handle, attach the full operation name. Soldeck checks a deployment-specific marker on the linked job execution. It runs the job with ordinary `run.jobs.run` and adds the marker only if your account has `run.jobs.runWithOverrides` on that job. Verification requires `run.jobs.get`, `run.operations.get` and `run.executions.get` ([Cloud Run IAM permissions](https://docs.cloud.google.com/run/docs/reference/iam/permissions)). A legacy execution or one started without overrides has no marker. For an unresolved run, you can finish recovery using provider evidence after checking the job. A running operation confirmed by Google keeps its reservation.

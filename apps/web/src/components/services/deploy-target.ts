@@ -2,9 +2,10 @@
  * Where the Deploy flow sends code: a new service, or a service that already runs in this
  * environment. Pure helpers shared by the Deploy page (server) and the flow (client).
  *
- * Soldeck deploys only to services it created and still configures: an adopted service keeps
- * its configuration in GCP, and a service that exists only in GCP has to be adopted first. Those
- * are listed so people can see why they cannot be picked, never offered as a target.
+ * Soldeck deploys only to services it created and still configures. A service found in GCP and a
+ * service adopted into Soldeck both keep their configuration in GCP, so neither can be a target:
+ * adopting does not change that. They are listed so people can see why they cannot be picked,
+ * never offered as a target.
  */
 import type { ExternalResource, ManagedResource } from '@soldeck/core';
 import { EXPOSURE_ADJECTIVE, EXPOSURE_REACH, exposureFromSpec, type ServiceExposure } from './service-exposure';
@@ -25,8 +26,8 @@ export type DeployTargetId = 'new' | (string & {});
 export const NEW_SERVICE_TARGET = 'new';
 
 /** Same sentences as the service page header (`service-detail.tsx`). */
-export const ADOPTED_SERVICE_REASON = 'This adopted Service keeps its configuration in GCP. Deploy to it from GCP.';
-export const EXTERNAL_SERVICE_REASON = 'Existing in GCP. Adopt it into Soldeck from its page to deploy here.';
+export const ADOPTED_SERVICE_REASON = 'Adopted from GCP: it keeps its configuration in GCP, so Soldeck does not deploy to it. Deploy to it from GCP.';
+export const EXTERNAL_SERVICE_REASON = 'Existing in GCP. Soldeck deploys only to services it created, so deploy to this one from GCP.';
 
 /**
  * Services of one environment as Deploy targets: Soldeck-managed ones first, then services that

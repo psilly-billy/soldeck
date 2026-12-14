@@ -44,7 +44,7 @@ Soldeck keeps the answer for 15 minutes. Click **Check my access again** to ask 
 | A deploy from GitHub | Soldeck also creates a Docker repository in Artifact Registry, a short-lived source bucket and a Cloud Build build. See [Deploys from GitHub](github-deploys.md). | `cloudbuild.builds.create`, among others |
 | A change on the **Access & setup** tab | Soldeck updates the project IAM policy, or creates a service account. See [Access](access.md). | `resourcemanager.projects.setIamPolicy`, `iam.serviceAccounts.create`. Google checks the permission to disable or enable a service account when you do it. |
 | Turning an API on or off | Soldeck turns that one API on or off. See [APIs](apis.md). | `serviceusage.services.enable`, `serviceusage.services.disable` |
-| **Delete from Google Cloud** on something Soldeck did not create | Soldeck deletes that one resource, after you confirm. | The delete permission for that kind of resource |
+| **Delete `<kind>`…** on something Soldeck did not create | Soldeck deletes that one resource, after you confirm. | The delete permission for that kind of resource |
 | **Disconnect project** | Nothing. The project leaves Soldeck's list and its resources keep running, and Google keeps billing for them. Soldeck keeps your environments and history, and you can reconnect it from the Projects page. While Soldeck still manages resources there, you type the project ID first. | None |
 | **Delete project** | Google deletes the project and everything in it, including what other Soldeck installs and other people made. Before you confirm, the dialog reads the project again and lists it. | `resourcemanager.projects.delete` |
 | **Restore** on the Projects page | Google restores a deleted project. | `resourcemanager.projects.undelete` |
@@ -73,7 +73,8 @@ Soldeck adds no restrictions on top of Google Cloud. When an action is allowed b
 | Identity from outside Google | You grant a role to a workload or workforce identity, or to a Kubernetes service account. |
 | Your own access | You remove a role from your own account, or remove the last Owner. |
 | Google service agent | You remove access from an account that Google manages for one of its services. |
-| Still in use | You delete or empty something still in use. This covers a bucket with objects (or one Soldeck could not list), an existing bucket or schedule managed by an environment or another install, an existing database used by a managed service (one Soldeck created) or job, an environment that still has resources, or a kept backup of a database that still exists. |
+| Still in use | You delete something still in use. This covers an existing bucket or schedule managed by an environment or another install, an existing database used by a managed service (one Soldeck created) or job, an environment that still has resources, or a kept backup of a database that still exists. |
+| Not empty | You delete a bucket together with the files in it (or a bucket Soldeck could not list). Its own code (`not_empty`), so confirming that something else uses a bucket never also confirms deleting its files. |
 | Not created by Soldeck | You delete an existing resource, change traffic or domains on a Cloud Run service Soldeck did not create, or delete an application that holds adopted resources. |
 | Skipping a safety step | You delete a database without a final backup. |
 | Permanent delete | A request deletes a managed service, job or secret, tears down an environment or deletes an application without another confirmation. The delete dialogs in the app confirm it for you; a bare API request is asked. |

@@ -82,7 +82,7 @@ export async function seedProject(pool: Pool, boss: unknown, organizationId: str
         (id, organization_id, application_id, application_name, status, requested_by, scope_digest, plan)
       VALUES (gen_random_uuid(), $1, $2, $3, 'incomplete', 'someone@example.com', $4, $5::jsonb) RETURNING id`,
     [organizationId, environment.applicationId, name('grouping'), `digest-${randomUUID().slice(0, 8)}`,
-      JSON.stringify({ environments: [{ id: environment.id, name: environmentName, cloudTargetId: target.id, projectId, state: 'failed', recordsRemoved: false }] })]),
+      JSON.stringify({ environments: [{ id: environment.id, name: environmentName, cloudTargetId: target.id, projectId, state: 'failed', recordsRemoved: false, items: [] }] })]),
     operation_transfer_grants: await one(`INSERT INTO operation_transfer_grants
         (organization_id, operation_id, id, project_id, bucket, member, role, added_by_soldeck, state)
       VALUES ($1, $2, gen_random_uuid(), $3, $4, 'user:someone@example.com', 'roles/storage.objectViewer', false, 'cleaned')

@@ -328,7 +328,7 @@ describe('install entries in Activity', () => {
     for (const [index, action] of ['install_copy_confirmed', 'install_copy_answer_cleared', 'install_take_over'].entries()) {
       expect(await entriesFor(restricted, action, earlier), action).toEqual([]);
       await expect(explorer(pool, organizationId, restricted.hiddenCloudTargetIds).getAuditEntry(ids[index]!), action)
-        .rejects.toMatchObject({ message: 'Audit Log entry not found.' });
+        .rejects.toMatchObject({ message: 'Not found.' });
       expect(await entriesFor(everything, action, earlier), action).toHaveLength(1);
       await expect(explorer(pool, organizationId).getAuditEntry(ids[index]!)).resolves.toMatchObject({ action });
     }
@@ -474,7 +474,7 @@ describe('install entries in Activity', () => {
     expect(own).toMatchObject({ cloudTargetId: high.targetId });
     expect(own.details).toMatchObject({ environmentCount: 1 });
     expect(own.details).not.toHaveProperty('projectCount');
-    await expect(erinExplorer.getAuditEntry(ids[0]!)).rejects.toThrow('Audit Log entry not found.');
+    await expect(erinExplorer.getAuditEntry(ids[0]!)).rejects.toThrow('Not found.');
     // An account that reaches two opens either as the two together.
     const zoe = account('zoe@example.com', [low, mid]);
     const zoeExplorer = explorer(pool, organizationId, zoe.hiddenCloudTargetIds ?? []);

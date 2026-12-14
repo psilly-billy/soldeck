@@ -77,7 +77,7 @@ describe('Deploy page: target service from the link', () => {
   it('does not preselect an adopted service and says why', async () => {
     await open({ source: 'image', service: 'svc-8' });
     expect(screen.getByRole<HTMLInputElement>('radio', { name: /New service/ }).checked).toBe(true);
-    expect(screen.getByText(/Soldeck cannot deploy to legacy here\. This adopted Service keeps its configuration in GCP/)).toBeTruthy();
+    expect(screen.getByText(/Soldeck cannot deploy to legacy here\. Adopted from GCP: it keeps its configuration in GCP, so Soldeck does not deploy to it\./)).toBeTruthy();
     expect(screen.getByRole<HTMLInputElement>('radio', { name: /^legacy/ }).disabled).toBe(true);
   });
 

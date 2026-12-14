@@ -242,7 +242,7 @@ describe('ResourcesTab', () => {
     expect(window.location.search).toBe('?tab=resources&kind=service');
   });
 
-  it('a resource Soldeck did not create has "Delete from Google Cloud" in its row menu, for every kind, also while changes are paused', async () => {
+  it('a resource Soldeck did not create has "Delete <kind>…" in its row menu, for every kind, also while changes are paused', async () => {
     const kinds: ResourceKind[] = ['service', 'job', 'database', 'secret', 'bucket'];
     const external = kinds.map(kind => makeResource(kind, `found-${kind}`, 'external'));
     const { askRemove, openForm } = setupWorkspace({ resources: external, locked: true, lockReason: 'A structural change is applying.' });
@@ -254,7 +254,7 @@ describe('ResourcesTab', () => {
       const menu = await screen.findByRole('menu');
       // No Edit: Soldeck does not configure what it did not create.
       expect(within(menu).queryByRole('menuitem', { name: 'Edit' })).toBeNull();
-      const item = within(menu).getByRole('menuitem', { name: 'Delete from Google Cloud' });
+      const item = within(menu).getByRole('menuitem', { name: `Delete ${resource.kind}…` });
       expect(item.getAttribute('aria-disabled')).not.toBe('true');
       await act(async () => { fireEvent.click(item); });
       expect(askRemove).toHaveBeenLastCalledWith(resource);
@@ -481,7 +481,7 @@ describe('ResourcesTab row actions menu, buckets, and jobs', () => {
 
     await openMenu('managed-bucket-1');
     await act(async () => {
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Delete bucket…' }));
     });
     expect(ws.askRemove).toHaveBeenCalledWith(managedBucket);
   });
@@ -494,6 +494,6 @@ describe('ResourcesTab row actions menu, buckets, and jobs', () => {
     const menu = await openMenu('managed-bucket-1');
     expect(menu.textContent).toContain('A structural change is applying.');
     expect(screen.getByRole('menuitem', { name: 'Edit' }).getAttribute('aria-disabled')).toBe('true');
-    expect(screen.getByRole('menuitem', { name: 'Delete' }).getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByRole('menuitem', { name: 'Delete bucket…' }).getAttribute('aria-disabled')).toBe('true');
   });
 });

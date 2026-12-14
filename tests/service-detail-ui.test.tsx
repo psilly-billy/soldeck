@@ -813,7 +813,7 @@ test('maps legacy metrics/logs tab aliases, renders Settings Edit/Delete links, 
   fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
   expect(screen.getByRole('link', { name: /Edit configuration/ }).getAttribute('href'))
     .toBe('/projects/tgt-1/environments/env-1?tab=resources&kind=service&resource=svc-1&action=edit');
-  expect(screen.getByRole('link', { name: /^Delete$/ }).getAttribute('href'))
+  expect(screen.getByRole('link', { name: 'Delete service…' }).getAttribute('href'))
     .toBe('/projects/tgt-1/environments/env-1?tab=resources&kind=service&resource=svc-1&action=delete');
 });
 
@@ -888,7 +888,7 @@ describe('Service header Deploy', () => {
   test.each([
     [{}, WITHOUT_SERVICE_UPDATE, NO_UPDATE_REASON],
     [{ protectionTier: 'protected' as const }, WITHOUT_SERVICE_UPDATE, NO_UPDATE_REASON],
-    [{ origin: 'external' as const }, ALL_CHECKED_PERMISSIONS, 'Soldeck deploys only to Services it created. Adopt this Service into Soldeck to deploy to it.'],
+    [{ origin: 'external' as const }, ALL_CHECKED_PERMISSIONS, 'Existing in GCP. Soldeck deploys only to services it created, so deploy to this one from GCP.'],
     [{ disconnected: true }, ALL_CHECKED_PERMISSIONS, 'Reconnect this GCP project from Projects to deploy a Service.'],
   ])('is disabled with the reason when not allowed (%o)', async (props, granted, reason) => {
     stubServiceFetch(granted);
@@ -901,6 +901,47 @@ describe('Service header Deploy', () => {
     expect(deploy.disabled).toBe(true);
     const describedBy = deploy.getAttribute('aria-describedby');
     expect(describedBy && document.getElementById(describedBy)?.textContent).toBe(reason);
+  });
+});
+
+describe('Delete service… in the header menu', () => {
+  test('a Service Soldeck did not create: the menu item opens the deletion dialog', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/access')) return accessAnswer('demo-project', ALL_CHECKED_PERMISSIONS);
+      if (url.endsWith('/api/external-resources/svc-1/delete')) return Response.json({
+        resource: { id: 'svc-1', resourceType: 'service', nativeName: 'checkout-api' },
+        permission: 'run.services.delete', warnings: [], blocker: null,
+      });
+      if (url.includes('/traffic-controls')) return Response.json({
+        control: { autoPromotePaused: false, externalWritesEnabled: false }, activeOperations: [], recentOperations: [],
+      });
+      if (url.includes('/observability/metrics')) return Response.json({ requestStatus: 'no_data', latencyStatus: 'no_data', revisions: [] });
+      if (url.includes('/observability/logs')) return Response.json({ entries: [] });
+      if (url.includes('/deployments')) return Response.json({ deployments: [], sources: [] });
+      return Response.json({
+        resourceId: 'svc-1', resourceType: 'service', ownership: 'external', nativeName: 'checkout-api',
+        region: 'europe-west1', liveStatus: 'ready', observedAt: '2026-11-28T10:01:00Z', logs: [],
+        revisionsOrExecutions: [], serviceOverview: { etag: 'etag-1', desiredTraffic: [], effectiveTraffic: [] },
+      });
+    }));
+    render(
+      <ServiceDetail
+        origin="external" resourceId="svc-1" serviceName="checkout-api" region="europe-west1"
+        lastKnownStatus="healthy" consoleUrl="https://console.cloud.google.com" provisioned disconnected={false}
+        observeBaseUrl="/api/observe" target={{ id: 'target', projectId: 'demo-project', displayName: 'Demo' }}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^More actions for / }));
+    });
+    const menu = await screen.findByRole('menu');
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole('menuitem', { name: 'Delete service…' }));
+    });
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByLabelText('Type checkout-api to confirm')).toBeTruthy();
+    expect(dialog.textContent).toContain('This cannot be undone.');
   });
 });
 

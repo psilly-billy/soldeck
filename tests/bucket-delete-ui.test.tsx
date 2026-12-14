@@ -93,7 +93,7 @@ describe('Bucket deletion UX & safety gates', () => {
     );
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
     expect((await screen.findAllByText('This bucket still has a retention lock.')).length).toBeGreaterThan(0);
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: /Delete bucket from GCP/ }).getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /Delete bucket…/ }).getAttribute('aria-disabled')).toBe('true');
   });
 
   it('a Managed bucket the server refuses to remove keeps the removal button visible, disabled with the reason', async () => {
@@ -115,10 +115,10 @@ describe('Bucket deletion UX & safety gates', () => {
       />,
     );
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
-    const button = await screen.findByRole('button', { name: /Preview bucket removal/ });
+    const button = await screen.findByRole('button', { name: 'Delete bucket' });
     expect(button.getAttribute('aria-disabled')).toBe('true');
     expect(button.closest('[title]')?.getAttribute('title')).toBe(reason);
-    expect(screen.queryByLabelText(/to preview its removal/)).toBeNull();
+    expect(screen.queryByLabelText(/to delete it$/)).toBeNull();
     fireEvent.click(button);
     expect(requests).toEqual([]);
   });
@@ -148,7 +148,7 @@ describe('Bucket deletion UX & safety gates', () => {
             { code: 'protected_environment', message: 'This project also hosts the protected environment production.' },
           ],
           blocker: null,
-          bucket: { objects: nonEmptyObs.objects, retentionLocked: false },
+          bucket: { objects: nonEmptyObs.objects, retentionLocked: false, softDeleteRetentionSeconds: 604800 },
         });
       }
       if (url.includes('/api/operations/op-bucket-1')) {
@@ -167,7 +167,7 @@ describe('Bucket deletion UX & safety gates', () => {
     await screen.findByText('Files counted (with older versions)');
 
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
-    fireEvent.click(screen.getByRole('button', { name: /Delete bucket from GCP/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Delete bucket…/ }));
     const submitBtn = screen.getByRole<HTMLButtonElement>('button', { name: 'Delete bucket' });
     expect(submitBtn.disabled).toBe(true);
 
@@ -193,7 +193,7 @@ describe('Bucket deletion UX & safety gates', () => {
     expect(deletePayloads).toEqual([{
       nameConfirmation: 'ext-assets-bucket',
       deleteObjects: true,
-      confirmOverrides: ['not_created_by_soldeck', 'protected_environment', 'in_use'],
+      confirmOverrides: ['not_created_by_soldeck', 'protected_environment', 'not_empty'],
     }]);
 
     await act(async () => {
@@ -204,6 +204,50 @@ describe('Bucket deletion UX & safety gates', () => {
     expect(screen.getByText(/Object hold prevented deleting remaining objects/)).toBeTruthy();
     // Bucket context remains visible after failure.
     expect(screen.getByRole('heading', { name: 'ext-assets-bucket' })).toBeTruthy();
+  });
+
+  // The dialog says what is true after the deletion: soft delete keeps the bucket for a time, or
+  // nothing comes back. It never says "cannot be undone" of a bucket that can be restored.
+  async function openExternalDialog(retention: number | null) {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/observe')) return Response.json(nonEmptyObs);
+      if (url.endsWith(`/api/external-resources/${externalDetail.resourceId}/delete`)) {
+        return Response.json({
+          resource: { id: externalDetail.resourceId, resourceType: 'bucket', nativeName: 'ext-assets-bucket' },
+          permission: 'storage.buckets.delete',
+          warnings: [],
+          blocker: null,
+          bucket: { objects: nonEmptyObs.objects, retentionLocked: false, softDeleteRetentionSeconds: retention },
+        });
+      }
+      return Response.json(externalDetail);
+    }));
+    render(<BucketDetailView initialDetail={externalDetail} />);
+    await screen.findByText('Files counted (with older versions)');
+    // The header menu item opens the dialog itself (from any tab).
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'More actions for ext-assets-bucket' }));
+    });
+    const menu = await screen.findByRole('menu');
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole('menuitem', { name: 'Delete bucket…' }));
+    });
+    return screen.findByRole('dialog');
+  }
+
+  it('the header menu "Delete bucket…" opens the dialog, which names the soft-delete retention', async () => {
+    const dialog = await openExternalDialog(604800);
+    await waitFor(() => expect(dialog.textContent).toContain('Google Cloud keeps the bucket and its files for 7 days'));
+    expect(dialog.textContent).not.toContain('This cannot be undone.');
+    expect(within(dialog).getByLabelText('Type ext-assets-bucket to confirm')).toBeTruthy();
+  });
+
+  it('says the deletion cannot be undone when soft delete is off, and hedges when the bucket could not be read', async () => {
+    const off = await openExternalDialog(0);
+    await waitFor(() => expect(off.textContent).toContain('Soft delete is off for this bucket, so this cannot be undone.'));
+    cleanup();
+    const unknown = await openExternalDialog(null);
+    await waitFor(() => expect(unknown.textContent).toContain('If soft delete is on for this bucket'));
   });
 
   it('disables the removal with the exact reason when the Google account lacks storage.buckets.delete', async () => {
@@ -219,12 +263,12 @@ describe('Bucket deletion UX & safety gates', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
     const reason = "Your Google account doesn't have storage.buckets.delete in Sandbox.";
     await waitFor(() => {
-      const button = screen.getByRole('button', { name: /Preview bucket removal/ });
+      const button = screen.getByRole('button', { name: 'Delete bucket' });
       expect(button.getAttribute('aria-disabled')).toBe('true');
       expect(button.closest('[title]')?.getAttribute('title')).toBe(reason);
     });
-    expect(screen.queryByLabelText(/to preview its removal/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /Preview bucket removal/ }));
+    expect(screen.queryByLabelText(/to delete it$/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete bucket' }));
     expect(requests).toEqual([]);
   });
 
@@ -236,10 +280,10 @@ describe('Bucket deletion UX & safety gates', () => {
     }));
     render(<BucketDetailView initialDetail={standardManagedDetail} />);
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
-    const input = await screen.findByLabelText('Type managed-uploads to preview its removal');
+    const input = await screen.findByLabelText('Type managed-uploads to delete it');
     fireEvent.change(input, { target: { value: 'managed-uploads' } });
     await waitFor(() => {
-      const button = screen.getByRole('button', { name: 'Preview bucket removal' }) as HTMLButtonElement;
+      const button = screen.getByRole('button', { name: 'Delete bucket' }) as HTMLButtonElement;
       expect(button.disabled).toBe(false);
       expect(button.getAttribute('aria-disabled')).not.toBe('true');
     });
@@ -267,9 +311,9 @@ describe('Bucket deletion UX & safety gates', () => {
     render(<><OverrideDialogHost /><BucketDangerZone detail={stateDetail} observation={null} observationError="" onMutated={() => undefined} deleteReason={null} /></>);
     // The warning is shown before anything is sent, and the delete stays available.
     expect(screen.getByTestId('bucket-delete-warnings').textContent).toContain(stateWarning.message);
-    fireEvent.change(screen.getByLabelText('Type soldeck-state to preview its removal'), { target: { value: 'soldeck-state' } });
+    fireEvent.change(screen.getByLabelText('Type soldeck-state to delete it'), { target: { value: 'soldeck-state' } });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Preview bucket removal' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Delete bucket' }));
     });
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Are you sure?')).toBeTruthy();
@@ -277,7 +321,7 @@ describe('Bucket deletion UX & safety gates', () => {
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Continue anyway' }));
     });
-    await screen.findByRole('button', { name: 'Confirm removal' });
+    await screen.findByRole('button', { name: 'Confirm deletion' });
     expect(bodies).toEqual([
       { bucketNameConfirmation: 'soldeck-state' },
       { bucketNameConfirmation: 'soldeck-state', confirmOverrides: ['state_bucket'] },
@@ -296,9 +340,9 @@ describe('Bucket deletion UX & safety gates', () => {
     }));
     const detail: BucketDetail = { ...standardManagedDetail, bucketName: 'soldeck-state' };
     render(<><OverrideDialogHost /><BucketDangerZone detail={detail} observation={null} observationError="" onMutated={() => undefined} deleteReason={null} /></>);
-    fireEvent.change(screen.getByLabelText('Type soldeck-state to preview its removal'), { target: { value: 'soldeck-state' } });
+    fireEvent.change(screen.getByLabelText('Type soldeck-state to delete it'), { target: { value: 'soldeck-state' } });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Preview bucket removal' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Delete bucket' }));
     });
     const dialog = await screen.findByRole('dialog');
     await act(async () => {
@@ -307,7 +351,7 @@ describe('Bucket deletion UX & safety gates', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(bodies).toHaveLength(1);
     expect(screen.queryByText(/Could not remove bucket/)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Confirm removal' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Confirm deletion' })).toBeNull();
   });
 
   it('sends bucketNameConfirmation for Managed bucket removal and supports standalone Protected confirmation', async () => {
@@ -338,18 +382,18 @@ describe('Bucket deletion UX & safety gates', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
     await screen.findByText(/including older versions of files/);
     // One "Danger zone" heading, not repeated in the panel title (round 14).
-    expect(screen.getByRole('heading', { name: 'Remove this bucket' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Delete this bucket' })).toBeTruthy();
     expect(screen.queryByText(/Danger zone: /)).toBeNull();
 
-    fireEvent.change(screen.getByLabelText('Type managed-uploads to preview its removal'), { target: { value: 'managed-uploads' } });
+    fireEvent.change(screen.getByLabelText('Type managed-uploads to delete it'), { target: { value: 'managed-uploads' } });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Preview bucket removal' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Delete bucket' }));
     });
     expect(requests[0]).toMatchObject({ method: 'DELETE', body: { bucketNameConfirmation: 'managed-uploads' } });
 
-    fireEvent.change(screen.getByLabelText('Type production to confirm the removal'), { target: { value: 'production' } });
+    fireEvent.change(screen.getByLabelText('Type production to confirm the deletion'), { target: { value: 'production' } });
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Confirm removal' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm deletion' }));
     });
     expect(requests[1]).toMatchObject({ url: '/api/changes/chg-1/confirm', body: { confirmationText: 'production' } });
   });

@@ -62,7 +62,9 @@ export function positionTopology(topology: VisualTopology, width: number, invent
     }
     if (hasServices) cursor -= 16;
   } else {
-    const gap = Math.min(103, Math.max(37, (appWidth - 102 * serviceColumns.length) / Math.max(1, serviceColumns.length - 1)));
+    // Columns that many lines cross between get a wider gap, so the lines' labels have room there.
+    const crowded = topology.links.length > topology.items.length;
+    const gap = Math.min(crowded ? 170 : 103, Math.max(37, (appWidth - 102 * serviceColumns.length) / Math.max(1, serviceColumns.length - 1)));
     const slots = Math.max(1, serviceColumns.length);
     const cellWidth = Math.min(158, (appWidth - (slots - 1) * gap) / slots);
     const residue = appWidth - (slots * cellWidth + (slots - 1) * gap);
@@ -200,8 +202,21 @@ function roundedPath(points: Point[]) {
   return path + ` L ${end.x} ${end.y}`;
 }
 
+interface Label { labelPoint: Point | undefined; textWidth: number }
+
+/** Two stretches that lie on top of each other or close beside each other, in the same direction. */
+function runsAlong(a: Point, b: Point, c: Point, d: Point) {
+  const near = 5;
+  if (a.y === b.y && c.y === d.y) {
+    return Math.abs(a.y - c.y) < near && Math.min(Math.max(a.x, b.x), Math.max(c.x, d.x)) - Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x)) > 0;
+  }
+  if (a.x === b.x && c.x === d.x) {
+    return Math.abs(a.x - c.x) < near && Math.min(Math.max(a.y, b.y), Math.max(c.y, d.y)) - Math.max(Math.min(a.y, b.y), Math.min(c.y, d.y)) > 0;
+  }
+  return false;
+}
+
 export function routeTopology(drawing: MapDrawing, links: VisualLink[]) {
-  const labelRects: MapRect[] = [];
   const inventoryRects = drawing.networks.flatMap(network => network.inventory ? [network.inventory] : []);
   const rects = [...drawing.positions.values(), ...inventoryRects];
   // Symbol buttons include generous hit areas. Labels may use the empty space
@@ -220,25 +235,37 @@ export function routeTopology(drawing: MapDrawing, links: VisualLink[]) {
   const denselyPlaced = rects.length > 150;
   const labelsFirst = [...links].sort((a, b) => Number(b.tone === 'public' || b.tone === 'data') - Number(a.tone === 'public' || a.tone === 'data'));
   const usedPorts = new Map<string, number>();
-  return labelsFirst.flatMap(link => {
+  // Lines that say the same thing about the same resource ("Uses secret" from two services to one
+  // secret) may share a stretch and a label: a label there names both. Any other line keeps apart.
+  const sameMeaning = (a: VisualLink, b: VisualLink) => a.label === b.label && (a.to === b.to || a.from === b.from);
+  // Every line is routed first, so a label can keep clear of all of them, not only of the lines
+  // drawn before it (several services that use the same secret otherwise draw lines over labels).
+  const routed: Array<{ link: VisualLink; points: Point[] }> = [];
+  for (const link of labelsFirst) {
     const from = drawing.positions.get(link.from);
     const to = drawing.positions.get(link.to);
-    if (!from || !to) return [];
+    if (!from || !to) continue;
     const obstacles = rects.filter(rect => rect !== from && rect !== to
       && (!denselyPlaced || (rect.x < Math.max(from.x + from.w, to.x + to.w) + 32
         && rect.x + rect.w > Math.min(from.x, to.x) - 32
         && rect.y < Math.max(from.y + from.h, to.y + to.h) + 32 && rect.y + rect.h > Math.min(from.y, to.y) - 32)));
+    // The stretches of lines already drawn that this one must not run along.
+    const others = denselyPlaced ? [] : routed.filter(other => !sameMeaning(other.link, link))
+      .flatMap(other => other.points.slice(1).map((point, i) => [other.points[i], point] as const));
     const dx = to.x + to.w / 2 - from.x - from.w / 2;
     const dy = to.y + to.h / 2 - from.y - from.h / 2;
     const allSides = Object.keys(offsets) as Port[];
     const fromSides = denselyPlaced ? [dy < 0 ? 'top' : 'bottom', dx < 0 ? 'left' : 'right'] as const : allSides;
     const toSides = denselyPlaced ? [dy < 0 ? 'bottom' : 'top', dx < 0 ? 'right' : 'left'] as const : allSides;
-    let best: { score: number; points: Point[]; fromKey: string; toKey: string } | undefined;
-    for (const start of fromSides) for (const end of toSides) {
+    let best: { score: number; points: Point[]; fromKey: string; toKey: string; startUse: number; endUse: number } | undefined;
+    // Each end may also move one place along its side, so two lines that meet between two
+    // neighbouring resources can pass each other instead of joining into one.
+    const shifts = denselyPlaced ? [0] : [0, 1];
+    for (const start of fromSides) for (const end of toSides) for (const startShift of shifts) for (const endShift of shifts) {
       const fromKey = JSON.stringify([link.from, start]);
       const toKey = JSON.stringify([link.to, end]);
-      const startUse = usedPorts.get(fromKey) ?? 0;
-      const endUse = usedPorts.get(toKey) ?? 0;
+      const startUse = (usedPorts.get(fromKey) ?? 0) + startShift;
+      const endUse = (usedPorts.get(toKey) ?? 0) + endShift;
       const offset = (count: number) => count ? Math.min(18, Math.ceil(count / 2) * 8) * (count % 2 ? 1 : -1) : 0;
       const startPoint = connectionPort(from, drawing.compact, start, 2, offset(startUse));
       const endPoint = connectionPort(to, drawing.compact, end, 3, offset(endUse));
@@ -261,6 +288,10 @@ export function routeTopology(drawing: MapDrawing, links: VisualLink[]) {
           !i || point.x !== all[i - 1].x || point.y !== all[i - 1].y);
         if (points.some(point => point.x < 3 || point.x > drawing.width - 3 || point.y < 3 || point.y > drawing.height - 3)) continue;
         let score = lane.length * 6 + (startUse + endUse) * 9;
+        const straight = simplify(points);
+        for (let i = 1; i < straight.length; i++) {
+          if (others.some(([p, q]) => runsAlong(straight[i - 1], straight[i], p, q))) score += 2500;
+        }
         for (let i = 1; i < points.length; i++) {
           const [previous, current] = [points[i - 1], points[i]];
           score += segmentLength(previous, current);
@@ -273,29 +304,74 @@ export function routeTopology(drawing: MapDrawing, links: VisualLink[]) {
             if (turn < 0) score += 1000;
           }
         }
-        if (!best || score < best.score) best = { score, points, fromKey, toKey };
+        if (!best || score < best.score) best = { score, points, fromKey, toKey, startUse, endUse };
       }
     }
-    if (!best) return [];
-    usedPorts.set(best.fromKey, (usedPorts.get(best.fromKey) ?? 0) + 1);
-    usedPorts.set(best.toKey, (usedPorts.get(best.toKey) ?? 0) + 1);
-    const points = simplify(best.points);
-    const ink = points.slice(1).map((point, i) => ({
-      x: (point.x + points[i].x) / 2, y: (point.y + points[i].y) / 2,
-      length: segmentLength(point, points[i]), horizontal: point.y === points[i].y,
-    }));
+    if (!best) continue;
+    usedPorts.set(best.fromKey, best.startUse + 1);
+    usedPorts.set(best.toKey, best.endUse + 1);
+    routed.push({ link, points: simplify(best.points) });
+  }
+  // The ink of each line, as thin boxes a label must not cover (its own line excepted: a label sits on it).
+  const lineBoxes = routed.map(({ points }) => points.slice(1).map((point, i) => ({
+    x: Math.min(point.x, points[i].x) - 1, y: Math.min(point.y, points[i].y) - 1,
+    w: Math.abs(point.x - points[i].x) + 2, h: Math.abs(point.y - points[i].y) + 2,
+  })));
+  const overlaps = (box: MapRect, rect: MapRect) =>
+    box.x < rect.x + rect.w && box.x + box.w > rect.x && box.y < rect.y + rect.h && box.y + box.h > rect.y;
+  const kinds = [...new Set(routed.map(({ link }) => link.label))];
+  const named = (placed: Map<number, Label>) => new Set([...placed].filter(([, label]) => label.labelPoint)
+    .map(([index]) => routed[index].link.label));
+  // One label of each kind first ("Uses database" once before a second "Public endpoint"), so a
+  // crowded drawing still names every kind of connection. A kind left without a label goes first
+  // in the next try; the try that names the most kinds is kept.
+  let priority = kinds;
+  let best = placeLabels(priority);
+  for (let round = 0; round < kinds.length && named(best).size < kinds.length; round++) {
+    const current = named(best);
+    priority = [...kinds.filter(kind => !current.has(kind)), ...priority.filter(kind => current.has(kind))];
+    const next = placeLabels(priority);
+    if (named(next).size > current.size) best = next;
+  }
+  return routed.map(({ link, points }, index) => ({ ...link, path: roundedPath(points), ...best.get(index)! }));
+
+  function placeLabels(order: string[]) {
+    const labelRects: MapRect[] = [];
+    const placed = new Map<number, Label>();
+    for (const kind of order) {
+      for (const [index, { link }] of routed.entries()) {
+        if (link.label !== kind) continue;
+        const label = labelFor(index, labelRects);
+        placed.set(index, label);
+        if (label.labelPoint) break;
+      }
+    }
+    for (const index of routed.keys()) if (!placed.has(index)) placed.set(index, labelFor(index, labelRects));
+    return placed;
+  }
+
+  function labelFor(index: number, labelRects: MapRect[]): Label {
+    const { link, points } = routed[index];
     const textWidth = Math.min(146, Math.max(48, link.label.length * 6.25 + 14));
-    const candidates = ink.filter(segment => segment.length > 13)
+    const otherLines = lineBoxes.flatMap((boxes, other) => other === index || sameMeaning(routed[other].link, link) ? [] : boxes);
+    const segments = points.slice(1).map((point, i) => ({ from: points[i], to: point,
+      length: segmentLength(point, points[i]), horizontal: point.y === points[i].y }))
+      .filter(segment => segment.length > 13)
       .sort((a, b) => (b.length + Number(b.horizontal) * 18) - (a.length + Number(a.horizontal) * 18));
-    const label = candidates.flatMap(point => [point, { ...point, x: point.x + (point.horizontal ? 16 : 0),
-      y: point.y - (point.horizontal ? 0 : 12) }, { ...point, x: point.x - (point.horizontal ? 16 : 0),
-      y: point.y + (point.horizontal ? 0 : 12) }]).find(point => {
+    // Along each segment: the middle first, then further towards either end.
+    const candidates = segments.flatMap(segment => [0.5, 0.35, 0.65, 0.2, 0.8].flatMap(share => {
+      const point = { x: segment.from.x + (segment.to.x - segment.from.x) * share, y: segment.from.y + (segment.to.y - segment.from.y) * share };
+      return [point, { x: point.x + (segment.horizontal ? 16 : 0), y: point.y - (segment.horizontal ? 0 : 12) },
+        { x: point.x - (segment.horizontal ? 16 : 0), y: point.y + (segment.horizontal ? 0 : 12) }];
+    }));
+    const label = candidates.find(point => {
       const box = { x: point.x - textWidth / 2, y: point.y - 10, w: textWidth, h: 20 };
-      return box.x >= 3 && box.x + box.w <= drawing.width - 3 && ![...labelObstacles, ...labelRects].some(rect =>
-        box.x < rect.x + rect.w && box.x + box.w > rect.x && box.y < rect.y + rect.h && box.y + box.h > rect.y);
+      return box.x >= 3 && box.x + box.w <= drawing.width - 3
+        && ![...labelObstacles, ...labelRects, ...otherLines].some(rect => overlaps(box, rect));
     });
+    // No free place: the line is drawn without its label (its hover title still names it).
     if (label) labelRects.push({ x: label.x - textWidth / 2, y: label.y - 10, w: textWidth, h: 20 });
-    return [{ ...link, path: roundedPath(points), labelPoint: label, textWidth }];
-  });
+    return { labelPoint: label, textWidth };
+  }
 }
 

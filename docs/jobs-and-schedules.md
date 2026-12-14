@@ -48,7 +48,7 @@ Select a job in **Resources** to open its detail page. It has four tabs:
 | **Overview** | **Live job configuration** from Cloud Run: task count, parallelism, max retries, timeout, service account, containers (image, literal env var names and secret references), and secret volumes. |
 | **Executions** | **Execution history** table (25 per page, with **Load more executions**) and **Execution logs** for the selected execution. Jobs do not have a separate Logs & Metrics tab. |
 | **Schedule** | **Cloud Scheduler triggers** pointing to this job, with cron expression, time zone, state, and **Pause** / **Resume**. |
-| **Settings** | **Edit configuration** and **Container image** (**Deploy image**) for managed jobs, and the danger zone (**Delete** for a managed job, **Delete job** for an external job). |
+| **Settings** | **Edit configuration** and **Container image** (**Deploy image**) for managed jobs, and the danger zone (**Delete job…**). |
 
 ## Running a Job now
 
@@ -88,9 +88,9 @@ See [Services and Jobs internals](service-operations.md#workload-service-account
 
 A project sync discovers Cloud Scheduler jobs across all locations as external resources (found in the project and not created by Soldeck, labelled **Existing in GCP**). Soldeck never creates or edits a standalone **Schedule**:
 
-- A schedule that is linked to an environment appears on that environment's **Resources** tab, where you can filter under **Schedules**. Other schedules appear on the project's **Map** tab under **Not in any environment**.
+- A schedule that starts a job an environment manages (in the same project) appears on that environment's **Resources** tab, where you can filter under **Schedules**. Other schedules appear on the project's **Map** tab under **Not in any environment**.
 - A schedule has no detail page. Its row shows the cron expression, time zone, state (**Enabled**, **Paused**, **Disabled**, or **Last change failed**), and what it calls. For HTTP targets, Soldeck strips query strings, usernames, passwords, headers and request bodies before storing metadata.
-- You can choose **Delete from Google Cloud** (requires `cloudscheduler.jobs.delete`) after confirmation. If an external schedule targets a job you open, you can also **Pause** or **Resume** it from that job's **Schedule** tab.
+- You can choose **Delete schedule…** (requires `cloudscheduler.jobs.delete`) after confirmation. If an external schedule targets a job you open, you can also **Pause** or **Resume** it from that job's **Schedule** tab.
 
 See [Existing resources](existing-resources.md) for how Soldeck handles external resources.
 

@@ -34,7 +34,7 @@ import {
 } from '@/components/resource-detail/resource-settings';
 import { useProjectAccess } from '@/components/project-access';
 import { useDetailResource, type DetailResourceSeed } from '@/components/resource-detail/resource-workspace';
-import { ExternalDeleteAction } from '@/components/workspace/external-delete-dialog';
+import { ExternalDeleteAction, ExternalDeleteDialog, useExternalDeleteReason } from '@/components/workspace/external-delete-dialog';
 import { RemoveResourceDialog } from '@/components/workspace/remove-resource-dialog';
 import { ResourceFormSheet } from '@/components/workspace/resource-form-sheet';
 import { Toaster } from '@/components/workspace/toaster';
@@ -49,7 +49,8 @@ import { Input } from '@/components/ui/input';
 import { errorMessage, fetchJson, isAbortError, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
 import { plainMessage } from '@/lib/plain-messages';
 import { deployHref, workspaceHref } from '@/lib/workspace-urls';
-import { humanizeStatus, type Tone } from '@/components/workspace/model';
+import { deleteActionLabel, humanizeStatus, type Tone } from '@/components/workspace/model';
+import { ADOPTED_SERVICE_REASON, EXTERNAL_SERVICE_REASON } from './deploy-target';
 import {
   InlineAlert, KindIcon, Panel, StatusBadge, StatusPill,
 } from '@/components/workspace/primitives';
@@ -469,6 +470,7 @@ export function ServiceDetail(props: ServiceDetailProps) {
   if (props.workspaceSeed && props.origin === 'managed' && !props.adoption) {
     return <ManagedServiceDetail {...props} workspaceSeed={props.workspaceSeed} />;
   }
+  if (props.origin === 'external') return <ExternalServiceDetail {...props} />;
   return <ServiceDetailBody {...props} structural={linkedStructuralControls(props)} />;
 }
 
@@ -523,6 +525,33 @@ function ManagedServiceDetail(props: ServiceDetailProps & { workspaceSeed: Detai
   );
 }
 
+/** A Service Soldeck did not create: "Delete service…" in the header menu opens the same deletion dialog as its Danger zone. */
+function ExternalServiceDetail(props: ServiceDetailProps) {
+  const { target, resourceId, serviceName, disconnected, environment, contextEnvironmentId } = props;
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const reason = useExternalDeleteReason('service', { cloudTargetId: target.id, project: target.displayName || target.projectId }, disconnected);
+  const deleteTarget = { id: resourceId, kind: 'service' as const, name: serviceName, projectId: target.projectId };
+  return (
+    <ServiceDetailBody
+      {...props}
+      structural={{
+        ...linkedStructuralControls(props),
+        menuItems: [{
+          key: 'delete', label: deleteActionLabel('service'), icon: Trash2, destructive: true,
+          disabled: reason !== null, reason, onSelect: () => setDeleteOpen(true),
+        }],
+        dialogs: (
+          <ExternalDeleteDialog
+            target={deleteOpen ? deleteTarget : null}
+            onClose={() => setDeleteOpen(false)}
+            doneHref={workspaceHref(target.id, environment?.id ?? contextEnvironmentId ?? null, { tab: 'resources', kind: 'service' })}
+          />
+        ),
+      }}
+    />
+  );
+}
+
 /** Placeholder for the hook while the resource is gone; `useStructuralMenuItems` returns no items for it. */
 const EMPTY_RESOURCE = { origin: 'external', adopted: false, kind: 'service' } as unknown as Parameters<typeof useStructuralMenuItems>[0];
 
@@ -557,7 +586,7 @@ function linkedStructuralControls({
   return {
     menuItems: [
       { key: 'edit', label: 'Edit configuration', icon: Pencil, href: editHref },
-      { key: 'delete', label: 'Delete service', icon: Trash2, href: deleteHref, destructive: true },
+      { key: 'delete', label: deleteActionLabel('service'), icon: Trash2, href: deleteHref, destructive: true },
     ],
     settings: (
       <Panel className="flex flex-wrap items-center justify-between gap-4 p-5">
@@ -576,14 +605,14 @@ function linkedStructuralControls({
     dangerZone: (
       <Panel className="flex flex-wrap items-center justify-between gap-4 border-destructive/30 p-5">
         <div className="grid gap-1">
-          <h3 className="text-sm font-semibold text-foreground">Delete Service</h3>
+          <h3 className="text-sm font-semibold text-foreground">Delete service</h3>
           <p className="text-xs text-muted-foreground">
             Remove this Managed Service from the <span className="font-mono text-foreground">{environment.name}</span> workspace.
           </p>
         </div>
         <Link href={deleteHref} className={buttonVariants({ variant: 'destructive', size: 'sm' })}>
           <Trash2 className="size-3.5" aria-hidden="true" />
-          Delete
+          {deleteActionLabel('service')}
         </Link>
       </Panel>
     ),
@@ -943,9 +972,9 @@ function ServiceDetailBody({
   // as the Deploy page: disconnected, provisioned, the account's run.services.update permission.
   // A Protected environment is not a block: the deploy asks "Are you sure?".
   const deployReason = origin !== 'managed' || !environment
-    ? 'Soldeck deploys only to Services it created. Adopt this Service into Soldeck to deploy to it.'
+    ? EXTERNAL_SERVICE_REASON
     : isAdopted
-      ? 'This adopted Service keeps its configuration in GCP. Deploy to it from GCP.'
+      ? ADOPTED_SERVICE_REASON
       : disconnected
         ? 'Reconnect this GCP project from Projects to deploy a Service.'
         : !provisioned

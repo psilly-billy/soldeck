@@ -18,6 +18,12 @@ export interface ActorContext {
 }
 
 /**
+ * The one answer for something that is addressed and does not exist or is in a project the
+ * signed-in account cannot reach: every route answers both with HTTP 404 and this sentence.
+ */
+export const NOT_FOUND_MESSAGE = 'Not found.';
+
+/**
  * The request names something in a project the signed-in account cannot reach in Google Cloud.
  * Every API route answers it with HTTP 404 and the same body, whatever was asked for, so the
  * answer does not say whether the thing exists.
@@ -25,7 +31,7 @@ export interface ActorContext {
 export class NotVisibleToAccountError extends Error {
   readonly status = 404;
   constructor() {
-    super('Not found.');
+    super(NOT_FOUND_MESSAGE);
     this.name = 'NotVisibleToAccountError';
   }
 }

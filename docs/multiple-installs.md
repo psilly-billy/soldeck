@@ -1,6 +1,6 @@
 # Two Soldeck installs on one GCP project
 
-Soldeck is a single-operator tool. Each install is one checkout with its own PostgreSQL database. Two installs can connect to the same Google Cloud (GCP) project, such as a laptop install and a fresh test clone. They mostly ignore each other. This page explains what two installs share, what Soldeck protects, and the one setup you must never use.
+Soldeck is a tool for one person on their own computer. Each install is one checkout with its own PostgreSQL database. Two installs can connect to the same Google Cloud (GCP) project, such as a laptop install and a fresh test clone. They mostly ignore each other. This page explains what two installs share, what Soldeck protects, and the one setup you must never use.
 
 ## In short
 

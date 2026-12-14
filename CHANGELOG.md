@@ -111,6 +111,17 @@ Outside reviews of Soldeck found many of the points below. Each is fixed at its 
 
 ### Fixed
 
+- **Deleting a bucket says what is true.** With soft delete on, Google Cloud keeps the bucket and its files for the retention time and can restore them; with it off, the deletion cannot be undone. Deleting a bucket's files has its own confirmation, `not_empty`, separate from `in_use`; a page left open from an older version is asked again, so reload it.
+- **Delete controls say "Delete".** The menu item is "Delete <kind>…", and the one in a detail page's menu opens the confirmation directly. A managed bucket's Settings tab keeps its own typed confirmation and now says "Delete this bucket" and "Delete bucket" instead of "Remove this bucket" and "Preview bucket removal".
+- **A bucket with a locked retention policy is refused before any file is deleted, whichever way you ask.** Before, only a managed bucket's Settings tab refused it, and only in the browser: its page menu and its row on the Resources tab queued the deletion, and OpenTofu then deleted the files past their retention time and failed on the rest. Now the server reads the bucket in Google Cloud and refuses, and the worker refuses again when it prepares any deletion of such a bucket, a teardown included. When Soldeck cannot read the bucket, it does not start the deletion.
+- **Bucket retention times read in plain units**, such as "about 8 days and 2 hours", instead of thousands of minutes or "86400s".
+- **Clearer texts.** Secrets show "Set value" until they have a value, then "Rotate". A service Soldeck did not create says to deploy to it from Google Cloud. A wrong content type is answered "Send an application/json request body." Failures no longer point to a "Soldeck configuration" that does not exist. With one environment, the Adopt sheet still shows where the resource goes.
+- **The project map places line labels so they do not overlap.**
+- **`/api/auth/session` no longer answers `authenticated`**; `signedIn` is the one field.
+- **Disable and Enable on a service account are disabled, with the missing permission named,** when your Google account lacks `iam.serviceAccounts.disable` or `iam.serviceAccounts.enable`.
+- **A deleted project Google no longer shows to your account is no longer marked "Permanently deleted" for everyone.** Google answers the same when you lost your role in it, so during its 30 days it shows "Deleted, not visible to your Google account" for your account only, and opening the list stores nothing. It counts as permanently deleted from the end of the 30 days. Deadlines on the list show their time in UTC. The 30 days count from the latest deletion: Soldeck uses Google's own deletion time when Google reports one, so a project restored and deleted again outside Soldeck gets its new deadline, and the worker stores that time. Past the 30 days, when Google cannot be asked, the list says so instead of "Permanently deleted".
+- **The README says what Soldeck manages and what it does not.** The guides were checked against the app again, and names of controls that no longer exist were corrected.
+- **`scripts/activate-sandbox-github-app.ps1` is now `scripts/activate-github-app.ps1`.** It writes only to `.env`, no longer needs `apps/web/.env.local`, and takes the receiver's names and region as parameters. Settings an earlier run put in `apps/web/.env.local` still win for the web app; move them to `.env` to keep them in one place. See [Turn on the App webhook](docs/github-app.md#turn-on-the-app-webhook).
 - **Backups work in a second Soldeck folder that uses another folder's database container.** `pnpm backup`, the backup before a schema upgrade and the daily backup run `pg_dump` inside that container, but only when it is the one running official PostgreSQL container that publishes the database's port on this computer and the server inside it is the same one `DATABASE_URL` reaches (Soldeck compares the server's identity read both ways). Otherwise they use the `pg_dump` installed on this computer, or stop and say what to do. The same identity check now also guards backups through the folder's own container; it changes the route only when the two answers really differ. `pnpm doctor` shows how a backup would be taken now ("Backup route"). Before, such a folder had no automatic backups and needed `SOLDECK_SKIP_BACKUP=1` to upgrade.
 - **Adding a project checks with Google Cloud that your account can see it.** A project you cannot reach is refused with a plain explanation, instead of being stored where no screen could show or remove it. When Google does not show a project, the message names the possible causes (a misspelled ID, a deleted project, no role), because Google answers them alike.
 - **Settings lists "Projects you can no longer reach".** It names the projects your account reached before and only counts the rest. Disconnecting one asks Google again at that moment; if Google cannot be asked, nothing is disconnected. If another Google account on this Soldeck still reaches the project, it is only removed from your list and Soldeck keeps managing it.
@@ -328,7 +339,7 @@ Soldeck uses your own Google login and nothing more. It acts as the Google accou
 - The Access page is a front-end to Google Cloud IAM with no restrictions of its own. Owner and Editor can be granted (with a warning).
 - Connecting a project is read-only. Soldeck's private records bucket is created, as you, the first time a change in the project needs it, and the operation's log says so. APIs a deploy turns on are named in the operation's log.
 - `pnpm setup:local` writes no settings for your identity. `pnpm doctor` reports the signed-in Google account, and `pnpm doctor --project <id>` what it can do there.
-- On a VM, Soldeck acts as the VM's own Google identity (its attached service account, or a mounted credential file). Operator tokens and Google sign-in remain only as a door in front of the page, with no roles. (The VM guide and both sign-in modes were removed in round 18.)
+- On a VM, Soldeck acts as the VM's own Google identity (its attached service account, or a mounted credential file). Operator tokens and Google sign-in remain only as a door in front of the page, with no roles. (The VM guide and both sign-in modes were removed later; see "Google sign-in is the only way in" above.)
 
 ### Removed
 
@@ -347,7 +358,7 @@ Soldeck uses your own Google login and nothing more. It acts as the Google accou
 
 ## 0.1.0 (unreleased)
 
-The first release. This summarises what changed during development rounds 3 to 16.
+The first release. This summarises what changed during its development.
 
 ### Getting started
 

@@ -1,8 +1,21 @@
 # Soldeck
 
-Soldeck is a control panel for your own Google Cloud projects that runs on your own computer and acts as your own Google account. From one screen you deploy and look after Cloud Run services and jobs, PostgreSQL databases, storage buckets and secrets.
+Soldeck is a control panel for your own Google Cloud projects, for one person on their own computer. It runs there and acts as your own Google account. From one screen you deploy and look after Cloud Run services and jobs, PostgreSQL databases, storage buckets and secrets.
 
 ![One environment in Soldeck: three services, a job, a database, a bucket and two secrets](docs/images/overview.png)
+
+## What Soldeck manages
+
+Soldeck creates, changes and deletes these, as your Google account:
+
+- Cloud Run services and jobs, with an optional schedule for a job
+- Cloud SQL for PostgreSQL instances and read replicas, with their users and logical databases
+- Cloud Storage buckets
+- Secret Manager secrets
+- what those need: a service account for each service and job, the private network a database uses, the image repository and builds for deploys from GitHub, and domain mappings for custom domains
+- in a project: who has which role, service accounts, and which APIs are on; also new projects and their billing link
+
+Soldeck does not manage virtual machines, GKE clusters, load balancers, DNS, Pub/Sub topics, MySQL or SQL Server databases, budgets, or anything outside Google Cloud. The project map shows networks, load balancers, virtual machines, GKE clusters and DNS, read-only. Resources in your projects that Soldeck did not create are listed: you can run day-to-day actions on them or delete them, but not change their settings. See [Known limits](docs/known-limits.md).
 
 ## Who it is for
 

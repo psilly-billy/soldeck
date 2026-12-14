@@ -36,7 +36,7 @@ import { BoundWorkloadNames, RemoveBindingButton, useBoundWorkloads } from './bo
 import { DeployButton } from './deploy-button';
 import { NewResourceMenu } from './new-resource-menu';
 import {
-  isActiveOwnershipChange, isManageableKind, RESOURCE_KINDS, secretNeedsValue, type ResourceKind, type ResourceOrigin, type WorkspaceResource,
+  deleteActionLabel, isActiveOwnershipChange, isManageableKind, RESOURCE_KINDS, secretNeedsValue, type ResourceKind, type ResourceOrigin, type WorkspaceResource,
 } from './model';
 import {
   CREATE_PERMISSION, DATABASE_BACKUP_PERMISSION, deletePermissions, SECRET_VERSION_PERMISSION, UPDATE_PERMISSION, gateOptional,
@@ -584,7 +584,7 @@ function RowMenu({
               <Pencil aria-hidden="true" />Edit
             </DropdownMenuItem>
             <DropdownMenuItem variant="destructive" disabled={deleteReason !== null} onClick={onDelete}>
-              <Trash2 className="text-destructive" aria-hidden="true" />Delete
+              <Trash2 className="text-destructive" aria-hidden="true" />{deleteActionLabel(resource.kind)}
             </DropdownMenuItem>
           </>
         )}
@@ -600,7 +600,7 @@ function RowMenu({
         )}
         {canDeleteExternal && (
           <DropdownMenuItem variant="destructive" disabled={deleteReason !== null} onClick={onDelete}>
-            <Trash2 className="text-destructive" aria-hidden="true" />Delete from Google Cloud
+            <Trash2 className="text-destructive" aria-hidden="true" />{deleteActionLabel(resource.kind)}
           </DropdownMenuItem>
         )}
         {hasStructural && resource.consoleUrl && <DropdownMenuSeparator />}

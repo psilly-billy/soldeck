@@ -5,7 +5,7 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 ## In short
 
 - Soldeck works only with Google Cloud and manages a small set of serverless and storage resources for one person at a time.
-- It runs locally from a clone of the repository, with no hosted version, no team roles and no automatic backups.
+- It runs locally from a clone of the repository, with no hosted version and no team roles. Its automatic backups stay on your computer.
 - You cannot edit the configuration of existing resources Soldeck did not create.
 - Prices shown before you create something are approximate list prices bundled with Soldeck, and viewing real spend requires setting up a Cloud Billing export.
 
@@ -115,5 +115,4 @@ See [Blueprints](blueprints.md).
 These are intended, with no dates:
 
 - Keeping sidecars, volumes, probes and other service settings made outside Soldeck, and the same for jobs.
-- Automatic backup of the local database.
 - More resource kinds and sizes.

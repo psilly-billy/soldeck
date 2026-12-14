@@ -420,7 +420,7 @@ const INTERNAL_SYNTAX_ERROR_CASES: readonly InternalSyntaxErrorCase[] = [
       throwSyntaxError,
       { readProject: async () => ({ state: 'ACTIVE' as const, deleteTime: null }) },
     ),
-    failure: 'Project request failed. Check the Soldeck configuration and try again.',
+    failure: 'Project request failed. Try again.',
   },
   {
     name: 'deployments-api',
@@ -438,7 +438,7 @@ const INTERNAL_SYNTAX_ERROR_CASES: readonly InternalSyntaxErrorCase[] = [
       jsonRequest(`/api/external-resources/${ID}`, JSON.stringify({ nameConfirmation: 'x' }), 'DELETE'),
       throwSyntaxError,
     ),
-    failure: 'External Resource request failed. Check the Soldeck configuration and try again.',
+    failure: 'External Resource request failed. Try again.',
   },
   {
     name: 'github-deploy-api',

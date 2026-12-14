@@ -17,7 +17,7 @@ pnpm install
 pnpm setup:local   # checks tools, creates .env, starts PostgreSQL in Docker (safe to re-run)
 pnpm start         # builds the web app when its files changed, then runs it and the worker; open http://127.0.0.1:3000
 pnpm doctor        # re-runs the checks without changing anything
-pnpm backup        # backs up the database to backups/ (read-only; restore steps in docs/upgrading.md)
+pnpm backup        # backs up the database to backups/ (read-only; restore steps in docs/backup-and-restore.md)
 ```
 
 `pnpm start` serves a production build and builds it again whenever files in the folder changed, which takes a minute or more. While you work on Soldeck, use `pnpm dev` (the web app's development server, which picks up changes at once) and `pnpm worker` (worker only) instead; they run the two processes separately. [docs/settings.md](docs/settings.md) has the details, including ports and running a second copy. [docs/how-it-works.md](docs/how-it-works.md) describes the parts and how a change travels.
@@ -96,7 +96,7 @@ Safety rules for live tests:
 
 - Use a throw-away project that holds nothing you care about. Never point a live test at a production project.
 - `vitest.live.config.ts` runs one file at a time, serially, with long timeouts. Keep it that way.
-- The database smoke test is locked to one sandbox project, region, instance and project record, and wraps every HTTP call in a guard that refuses IAM policy writes, Storage writes, Secret Manager writes and any change outside the names that run generated (`tests/smoke/live-database-guard.ts`). A new live test that changes anything needs the same kind of guard.
+- The database smoke test is locked to the project in `SOLDECK_LIVE_SMOKE_PROJECT_ID` and to one region, instance and project record, and wraps every HTTP call in a guard that refuses IAM policy writes, Storage writes, Secret Manager writes and any change outside the names that run generated (`tests/smoke/live-database-guard.ts`). A new live test that changes anything needs the same kind of guard.
 - A live test must clean up what it created, in `afterAll`, even when it fails.
 
 ### Never send a destructive test request to a real instance
@@ -114,15 +114,16 @@ A request that "should be refused" or "should ask for confirmation" is still des
 | `infra/opentofu` | The OpenTofu modules Soldeck applies in your projects (`serverless-core`, `adopted-service`). |
 | `infra/github-webhook` | The optional GitHub webhook receiver. |
 | `scripts/soldeck` | `setup:local`, `start`, `doctor`, `backup` and the take-over helper. |
+| `scripts` | `register-github-app.mjs` and `activate-github-app.ps1`, for registering a GitHub App ([docs/github-app.md](docs/github-app.md)). |
 | `tests` | Vitest suites for every package (unit, integration and UI). `tests/smoke` holds the opt-in live tests. |
-| `docs` | Operator guides; `docs/adr` holds design decisions. |
+| `docs` | User guides; `docs/adr` holds design decisions. |
 | `CONTEXT.md` | The domain glossary (Environment, Managed Resource, Operation…). Use these words in code and copy. |
 
 ## Conventions
 
 ### Plain-language UI copy
 
-Soldeck is for an operator who does not know OpenTofu or Soldeck's internals.
+Soldeck is for one person running it on their own computer, who does not know OpenTofu or Soldeck's internals.
 
 - No engine terms in anything the UI shows: no "OpenTofu", "plan", "state", "state bucket", "marker", "lock", "reconcile", "drift" or "backfill". Say "change preview", "Soldeck's records", "Soldeck's records bucket", "outside change", "check again".
 - No raw ids, UUIDs or label keys where a name exists.
@@ -151,12 +152,12 @@ Typed-name confirmations on delete stay as they are. A delete with no typed name
 - Register it at the end of the list in `packages/db/src/index.ts` and bump `DATABASE_SCHEMA_VERSION` in `packages/db/src/schema-version.ts`. `tests/schema-upgrade.test.ts` checks they agree. Update tests and docs that mention the current version.
 - Prefer additive changes (new tables, new nullable columns). Never rewrite existing rows to change wording; map at render time instead.
 - Old stored values must keep working: readers handle rows written before the migration.
-- A migration must upgrade every older schema. `tests/schema-upgrade.test.ts` upgrades a real version-44 database (`tests/fixtures/schema-v44-6fd81a9.sql`) and checks that a database from a newer version is refused before anything changes. See [docs/upgrading.md](docs/upgrading.md) for what operators do.
+- A migration must upgrade every older schema. `tests/schema-upgrade.test.ts` upgrades a real version-44 database (`tests/fixtures/schema-v44-6fd81a9.sql`) and checks that a database from a newer version is refused before anything changes. See [docs/upgrading.md](docs/upgrading.md) for what the person upgrading does.
 
 ### Commits and pull requests
 
 - Keep a change focused. Run `pnpm typecheck` and `pnpm test` before opening a pull request. CI runs them again, with the build, on every pull request.
-- Describe what the operator will notice, and how you checked it.
+- Describe what the person using Soldeck will notice, and how you checked it.
 - Do not commit `.env`, credentials or anything from `.scratch/`.
 
 By contributing you agree that your contributions are licensed under the Apache License 2.0 (see [LICENSE](LICENSE)).

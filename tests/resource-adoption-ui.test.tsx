@@ -101,6 +101,37 @@ describe('OwnershipChangeSheet & workspace adoption model', () => {
     expect(JSON.parse(String(init?.body))).toMatchObject({ environmentId: envStandard.id });
   });
 
+  it('with one Environment, still says where the service goes (read-only, nothing to choose)', async () => {
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json(makeChange({ status: 'planning' })));
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <OwnershipChangeSheet
+        open onOpenChange={vi.fn()} action="adopt" resourceId="66666666-6666-4666-8666-666666666666"
+        serviceName="billing-api" region="us-central1" environments={[envStandard]}
+      />,
+    );
+    const shown = screen.getByTestId('adoption-target-environment');
+    expect(shown.textContent).toContain('Target Environment');
+    expect(shown.textContent).toContain('staging');
+    expect(screen.queryByRole('combobox')).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Preview adoption' })); });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ environmentId: envStandard.id });
+  });
+
+  it('with one Environment, shows the Environment the request names, also when the given default is not one of the listed', async () => {
+    const fetchMock = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => Response.json(makeChange({ status: 'planning' })));
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <OwnershipChangeSheet
+        open onOpenChange={vi.fn()} action="adopt" resourceId="66666666-6666-4666-8666-666666666666"
+        serviceName="billing-api" region="us-central1" environments={[envStandard]} defaultEnvironmentId={envProtected.id}
+      />,
+    );
+    expect(screen.getByTestId('adoption-target-environment').textContent).toContain(envStandard.name);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Preview adoption' })); });
+    expect(JSON.parse(String(fetchMock.mock.calls[0]![1]?.body))).toMatchObject({ environmentId: envStandard.id });
+  });
+
   it('shows blockers and preservation limits without offering confirmation when unsupported', () => {
     const blocked = makeChange({
       preview: {

@@ -11,7 +11,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { History, RotateCcw, Trash2, X } from 'lucide-react';
 import type { DeletedProject } from '@soldeck/core';
-import { PROJECT_RESTORE_DAYS } from '@soldeck/core';
+import { momentInWords, PROJECT_RESTORE_DAYS } from '@soldeck/core';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { RelativeTime } from '@/components/relative-time';
 import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
@@ -21,12 +21,9 @@ import { errorMessage, fetchJson } from '@/lib/api';
 import { fetchWhenFree } from '@/lib/change-queue';
 import { workspaceHref } from '@/lib/workspace-urls';
 
-const DAY = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-
-/** "7 January 2027": the same on the server and in every browser. */
+/** "7 January 2027 at 10:00 UTC": the same on the server and in every browser, with its time zone. */
 export function restoreDeadline(value: string): string {
-  const time = Date.parse(value);
-  return Number.isNaN(time) ? '' : DAY.format(new Date(time));
+  return momentInWords(value);
 }
 
 async function post(url: string, fallback: string): Promise<unknown> {
@@ -42,6 +39,13 @@ function StatusLine({ project }: { project: DeletedProject }) {
   }
   if (project.status === 'active_again') {
     return <span className="font-medium text-foreground">Restored outside Soldeck: active again in Google Cloud</span>;
+  }
+  if (project.status === 'not_visible') {
+    return <span className="font-medium text-foreground">Deleted, not visible to your Google account</span>;
+  }
+  if (project.status === 'unknown') {
+    // Past the 30 days, but Google has not answered: not called gone for good until it does.
+    return <span className="font-medium text-foreground">Deleted over {PROJECT_RESTORE_DAYS} days ago, no answer from Google Cloud yet</span>;
   }
   return <span className="font-medium text-foreground">Permanently deleted</span>;
 }
@@ -115,7 +119,7 @@ export function DeletedProjects({ initial }: { initial: DeletedProject[] }) {
                 <History size={12} aria-hidden="true" />
                 History
               </Link>
-              {project.status !== 'permanently_deleted' && (
+              {project.status !== 'permanently_deleted' && project.status !== 'unknown' && (
                 <GatedButton
                   type="button"
                   variant="outline"
@@ -128,7 +132,7 @@ export function DeletedProjects({ initial }: { initial: DeletedProject[] }) {
                   {project.status === 'active_again' ? 'Add back to Soldeck' : 'Restore'}
                 </GatedButton>
               )}
-              {project.status !== 'restorable' && (
+              {(project.status === 'active_again' || project.status === 'permanently_deleted') && (
                 <Button
                   type="button"
                   variant="outline"

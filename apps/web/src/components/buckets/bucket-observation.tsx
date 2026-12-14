@@ -1,11 +1,12 @@
 'use client';
 
-import type { BucketObservation } from '@soldeck/core';
+import { softDeleteRetentionSeconds, type BucketObservation } from '@soldeck/core';
 import { locationTypeLabel, publicAccessPreventionLabel, storageClassLabel } from '@/lib/bucket-labels';
 import { RelativeTime } from '@/components/relative-time';
 import { Sensitive } from '@/components/sensitive';
 import { DetailErrorState, DetailLoadingState } from '@/components/resource-detail/detail-states';
 import { InlineAlert, Panel, StatusPill } from '@/components/workspace/primitives';
+import { retentionText } from './bucket-recovery';
 
 export function formatSampledBytes(raw: string): string {
   try {
@@ -25,12 +26,11 @@ export function formatSampledBytes(raw: string): string {
   }
 }
 
+/** A retention period as people say it ("30 days", "about 8 days and 2 hours"), like the soft-delete retention above it. */
 function formatSeconds(seconds: string): string {
   const num = Number(seconds);
-  if (!Number.isFinite(num) || num <= 0) return `${seconds}s`;
-  if (num % 86400 === 0) return `${num / 86400}d`;
-  if (num % 3600 === 0) return `${num / 3600}h`;
-  return `${num}s`;
+  if (!Number.isFinite(num) || num <= 0) return `${seconds} seconds`;
+  return retentionText(num);
 }
 
 export function BucketObservationPanel({
@@ -121,7 +121,8 @@ export function BucketObservationPanel({
           <div>
             <dt className="text-muted-foreground">Soft-delete retention</dt>
             <dd className="mt-0.5 text-foreground">
-              {softDeletePolicy ? formatSeconds(softDeletePolicy.retentionDurationSeconds) : 'Disabled'}
+              {/* Google answers 0 seconds for a bucket whose soft delete is off. */}
+              {softDeleteRetentionSeconds(softDeletePolicy) > 0 ? retentionText(softDeleteRetentionSeconds(softDeletePolicy)) : 'Disabled'}
             </dd>
           </div>
           <div>

@@ -240,7 +240,7 @@ describe('the delete control is disabled only by a missing Google permission', (
     render(<ExternalDeleteAction target={service} access={access} />);
     const reason = "Your Google account doesn't have run.services.delete in Sandbox.";
     await waitFor(() => {
-      const button = screen.getByRole('button', { name: 'Delete service' });
+      const button = screen.getByRole('button', { name: 'Delete service…' });
       expect(button.getAttribute('aria-disabled')).toBe('true');
       expect(button.closest('[title]')?.getAttribute('title')).toBe(reason);
     });
@@ -250,8 +250,8 @@ describe('the delete control is disabled only by a missing Google permission', (
   it('with the permission it opens the dialog', async () => {
     answer(ALL_CHECKED_PERMISSIONS);
     render(<ExternalDeleteAction target={service} access={access} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete service' }).getAttribute('aria-disabled')).not.toBe('true'));
-    fireEvent.click(screen.getByRole('button', { name: 'Delete service' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete service…' }).getAttribute('aria-disabled')).not.toBe('true'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete service…' }));
     expect((await screen.findByRole('dialog')).textContent).toContain('Delete service legacy-api?');
   });
 

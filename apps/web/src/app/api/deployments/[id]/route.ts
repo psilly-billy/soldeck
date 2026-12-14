@@ -1,4 +1,4 @@
-﻿import { apiRoute } from '../../../../api-route';
+import { apiRoute } from '../../../../api-route';
 import { getDeployments, viewDeployment } from '../../../../deployments-api';
 
 export const dynamic = 'force-dynamic';

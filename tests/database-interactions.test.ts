@@ -1,4 +1,4 @@
-﻿import { randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { FakeDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
 import { assertDatabaseRecoveryWindow, parseDatabasePointInTime } from '../packages/core/src/database-recovery';

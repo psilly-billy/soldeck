@@ -86,7 +86,7 @@ describe('G3: a bucket holding Soldeck state is deleted only once the user confi
     const current = await bucketFixture('admit-current', [objectVersion('soldeck/org/env/default.tfstate')]);
     await expect(admitExternalBucketDelete(harness.pool, harness.boss, bucketAdmin, port, current.id, current.input, vi.fn(async () => {})))
       .rejects.toMatchObject({ code: 'confirmation_required', status: 409, warnings: [
-        { code: 'state_bucket', message: HOLDS_SOLDECK_STATE_REFUSAL }, expect.objectContaining({ code: 'in_use' }),
+        { code: 'state_bucket', message: HOLDS_SOLDECK_STATE_REFUSAL }, expect.objectContaining({ code: 'not_empty' }),
       ] });
     const artifacts = await bucketFixture('admit-artifacts', [{ ...objectVersion('soldeck-artifacts/plans/x'), timeDeleted: '2026-01-01T00:00:00Z' }]);
     await expect(admitExternalBucketDelete(harness.pool, harness.boss, bucketAdmin, port, artifacts.id, artifacts.input, vi.fn(async () => {})))
@@ -101,7 +101,7 @@ describe('G3: a bucket holding Soldeck state is deleted only once the user confi
       ['worker-noncurrent', { ...objectVersion('soldeck-artifacts/iam-ledger/a/b/p.json'), timeDeleted: '2026-01-01T00:00:00Z' }],
     ] as const) {
       const { id, name, input, metadata } = await bucketFixture(suffix, [objectVersion('data/a.csv')]);
-      const row = await admitAndRun(id, { ...input, confirmOverrides: ['in_use'] },
+      const row = await admitAndRun(id, { ...input, confirmOverrides: ['not_empty'] },
         () => port.seedBucket(metadata, [objectVersion('data/a.csv'), object]));
       expect(row).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining(HOLDS_SOLDECK_STATE_REFUSAL), reconciliation: null });
       expect(row.result).toMatchObject({ errorCode: 'confirmation_required', partialDeletion: false, deletedGenerationCount: 0 });
@@ -113,7 +113,7 @@ describe('G3: a bucket holding Soldeck state is deleted only once the user confi
 
   test('the worker stops when the state check itself fails and the user did not accept that', async () => {
     const { id, name, input } = await bucketFixture('worker-list-fails', [objectVersion('data/a.csv')]);
-    const row = await admitAndRun(id, { ...input, confirmOverrides: ['in_use'] }, () => {
+    const row = await admitAndRun(id, { ...input, confirmOverrides: ['not_empty'] }, () => {
       port.failures.set('listObjectVersions', [new (class extends Error {})('boom') as never]);
     });
     expect(row).toMatchObject({ status: 'failed', reconciliation: null });
@@ -126,7 +126,7 @@ describe('G3: a bucket holding Soldeck state is deleted only once the user confi
     const { id, name, input } = await bucketFixture('worker-confirmed', [objectVersion('soldeck/org/env/default.tfstate')]);
     const enqueue = vi.fn(async () => {});
     const operationId = await admitExternalBucketDelete(harness.pool, harness.boss, bucketAdmin, port, id,
-      { ...input, confirmOverrides: ['state_bucket', 'in_use'] }, enqueue);
+      { ...input, confirmOverrides: ['state_bucket', 'not_empty'] }, enqueue);
     for (let slice = 0; slice < 6; slice += 1) {
       const lease = randomUUID();
       await harness.pool.query(`UPDATE operations SET status = 'running', worker_lease_token = $2,
@@ -146,7 +146,7 @@ describe('G3: a bucket holding Soldeck state is deleted only once the user confi
     const { id, name, input } = await bucketFixture('worker-clean', [objectVersion('soldeckish/not-state.txt'), objectVersion('data/a.csv')]);
     const enqueue = vi.fn(async () => {});
     const operationId = await admitExternalBucketDelete(harness.pool, harness.boss, bucketAdmin, port, id,
-      { ...input, confirmOverrides: ['in_use'] }, enqueue);
+      { ...input, confirmOverrides: ['not_empty'] }, enqueue);
     for (let slice = 0; slice < 6; slice += 1) {
       const lease = randomUUID();
       await harness.pool.query(`UPDATE operations SET status = 'running', worker_lease_token = $2,

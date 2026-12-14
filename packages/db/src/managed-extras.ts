@@ -1,7 +1,7 @@
 import type { ActorContext } from '../../core/src/actor';
 import type { Pool } from 'pg';
 import type { PgBoss } from 'pg-boss';
-import { parseManagedBucketDeleteRequest } from '../../core/src/buckets';
+import { BucketError, parseManagedBucketDeleteRequest, RETENTION_LOCKED_DELETE_MESSAGE, type BucketsPort } from '../../core/src/buckets';
 import { parseDatabaseDeleteRequest } from '../../core/src/database-deletion';
 import { changesWaitForReview, isUuid } from '../../core/src/applications';
 import {
@@ -13,7 +13,8 @@ import {
 } from '../../core/src/managed-edits';
 import { InvalidManagedResource, ManagedResourceNotFound, type ManagedResource } from '../../core/src/managed-resources';
 import { managedResources } from './managed-resources';
-import { isHiddenFrom } from './project-reach';
+import { findBucket } from './buckets';
+import { hiddenTargetsOf, isHiddenFrom } from './project-reach';
 
 /**
  * The storage growth limit an edit stores. A request that names no limit keeps the database's own:
@@ -32,7 +33,12 @@ function keptGrowthLimit(spec: DatabaseSpec, limitGiven: boolean, stored: unknow
   return kept;
 }
 
-export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorContext, secretPort?: SecretValuePort) {
+/**
+ * `bucketsPort` reads a bucket in Google Cloud before its removal is admitted (the retention lock).
+ * Removing a provisioned bucket without it is a programming error and fails loudly.
+ */
+export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorContext, secretPort?: SecretValuePort,
+  bucketsPort?: BucketsPort) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const resources = managedResources(pool, boss, scope);
 
@@ -65,6 +71,40 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
     if (!sameManagedSpec(next, row.spec) || !sameManagedSpec(next, row.appliedSpec)) return null;
     const { appliedSpec: _applied, ...resource } = row;
     return { resource, change: null, unchanged: true as const };
+  }
+
+  /**
+   * A bucket with a locked retention policy is never removed: OpenTofu would delete the files past
+   * their retention time and then fail on the rest. Asked here, on the server, so every way into
+   * the removal (page menu, Resources row menu, Settings tab) meets it; the worker asks again when
+   * it plans the deletion (`assertNoLockedBucketDeletion`). The typed name is checked first, so a
+   * wrong name never reaches Google. A bucket Google no longer has holds nothing to protect; any
+   * other failed read refuses, because a deletion that cannot be checked is not started.
+   */
+  async function assertBucketRetentionAllowsDelete(environmentId: string, resourceId: string, confirmation: unknown) {
+    let bucket;
+    try {
+      bucket = await findBucket(pool, organizationId, 'managed', resourceId, hiddenTargetsOf(scope));
+    } catch (error) {
+      // Not a bucket of this account: the removal below answers it as it answers any other id.
+      if (error instanceof BucketError && error.code === 'not_found') return;
+      throw error;
+    }
+    if (bucket.environmentId !== environmentId || !bucket.provisioned || bucket.disconnected) return;
+    parseManagedBucketDeleteRequest(confirmation, bucket.bucketName);
+    if (!bucketsPort) throw new Error('Removing a bucket needs the Cloud Storage port to check its retention policy.');
+    let metadata;
+    try {
+      metadata = await bucketsPort.readBucket({ projectId: bucket.projectId, bucketName: bucket.bucketName });
+    } catch (error) {
+      if (error instanceof BucketError && error.code === 'bucket_missing') return;
+      if (error instanceof BucketError) {
+        throw new BucketError(error.code, `Soldeck could not check the bucket's retention policy in Google Cloud, so nothing was deleted. ${error.message} Try again.`,
+          error.status);
+      }
+      throw error;
+    }
+    if (metadata.retentionPolicy?.isLocked) throw new BucketError('retention_locked', RETENTION_LOCKED_DELETE_MESSAGE);
   }
 
   /** A plain variable must not take the name a bound Secret is injected under. */
@@ -172,7 +212,7 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
           return { ...spec, hasValue: previous?.hasValue === true, version: previous?.version };
         }
         if (!existing?.appliedSpec) {
-          throw new InvalidManagedResource('Secret containers must be provisioned first. Create the Secret without a value, then use Rotate value once it is provisioned.');
+          throw new InvalidManagedResource('A Secret gets its first value once it is provisioned. Create it without a value, then use Set value on it.');
         }
         // A value is written to Secret Manager when it is sent, before the change that waits for review
         // is applied (a workload reading the latest version gets it at its next start), so it is asked first.
@@ -246,6 +286,7 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
       confirmOverrides?: ReadonlySet<string>) {
       if (!isUuid(resourceId)) throw new ManagedResourceNotFound('Managed Resource not found.');
       await assertReachable(environmentId);
+      if (!resourceType || resourceType === 'bucket') await assertBucketRetentionAllowsDelete(environmentId, resourceId, confirmation);
       return resources.removeResource(environmentId, resourceId,
         resource => {
           if (resource.resourceType === 'service' || (resourceType && resource.resourceType !== resourceType)) return false;

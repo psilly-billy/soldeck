@@ -71,7 +71,7 @@ test('admission keeps the hard checks (identity, emptiness, retention) and asks 
   const partial = { ...input, emptyBeforeDelete: true, protectedEnvironmentConfirmations: [{ environmentId: one.id, confirmationText: one.name }] };
   await expect(admit(id, partial)).rejects.toMatchObject({
     status: 409, code: 'confirmation_required',
-    warnings: [expect.objectContaining({ code: 'protected_environment' }), expect.objectContaining({ code: 'in_use' })],
+    warnings: [expect.objectContaining({ code: 'protected_environment' }), expect.objectContaining({ code: 'not_empty' })],
   });
   expect((await harness.pool.query('SELECT 1 FROM operations WHERE resource_name = $1', [name])).rowCount).toBe(0);
   const confirmed = { ...input, protectedEnvironmentConfirmations: [one, two].map(({ id: environmentId, name: confirmationText }) => ({ environmentId, confirmationText })) };
@@ -115,18 +115,42 @@ test('a bucket holding Soldeck state is a state_bucket warning; confirmed, it is
     status: 409, code: 'confirmation_required',
     warnings: [
       expect.objectContaining({ code: 'state_bucket', message: expect.stringContaining('Soldeck') }),
-      expect.objectContaining({ code: 'in_use', message: expect.stringContaining('not empty') }),
+      expect.objectContaining({ code: 'not_empty', message: expect.stringContaining('not empty') }),
     ],
   });
-  const accepted = await admit(id, { ...payload, confirmOverrides: ['state_bucket', 'in_use'] });
+  const accepted = await admit(id, { ...payload, confirmOverrides: ['state_bucket', 'not_empty'] });
   await waitForStatus(accepted.correlationId, 'succeeded');
   expect(port.calls.filter(call => call.bucketName === name && call.method === 'deleteBucket')).toHaveLength(1);
   const { rows: [requested] } = await harness.pool.query(
     `SELECT details FROM audit_log WHERE details->>'operationId' = $1 AND outcome = 'requested'`, [accepted.correlationId]);
   expect(requested.details).toMatchObject({
-    authorization: { confirmedOverrides: ['not_created_by_soldeck', 'state_bucket', 'in_use'] },
-    confirmedWarnings: [{ code: 'not_created_by_soldeck' }, { code: 'state_bucket' }, { code: 'in_use' }],
+    authorization: { confirmedOverrides: ['not_created_by_soldeck', 'state_bucket', 'not_empty'] },
+    confirmedWarnings: [{ code: 'not_created_by_soldeck' }, { code: 'state_bucket' }, { code: 'not_empty' }],
   });
+}, 20_000);
+
+test('emptying a bucket another Environment manages asks both things, each under its own code', async () => {
+  const { id, target, name, input } = await fixture('both', objectVersion('data.csv'));
+  const apps = applications(harness.pool, org);
+  const app = await apps.createApplication({ name: 'bucket both warnings' });
+  const environment = await apps.createEnvironment(app.id, { cloudTargetId: target.id, name: 'shared-bucket', protectionTier: 'standard' });
+  await harness.pool.query(`INSERT INTO managed_resources (organization_id, environment_id, resource_type, name, spec, status)
+    VALUES ($1, $2, 'bucket', $3, '{}', 'pending')`, [org, environment.id, name]);
+  const payload = { ...input, emptyBeforeDelete: true };
+  // Before, both were `in_use` and only the first sentence was shown: the user was never told the files go too.
+  await expect(admit(id, payload)).rejects.toMatchObject({
+    status: 409, code: 'confirmation_required',
+    warnings: [
+      expect.objectContaining({ code: 'in_use', message: expect.stringContaining('An Environment manages this bucket') }),
+      expect.objectContaining({ code: 'not_empty', message: expect.stringContaining('not empty') }),
+    ],
+  });
+  // Confirming that something else uses it does not confirm deleting its files.
+  await expect(admit(id, { ...payload, confirmOverrides: ['in_use'] })).rejects.toMatchObject({
+    code: 'confirmation_required', warnings: [expect.objectContaining({ code: 'not_empty' })],
+  });
+  const accepted = await admit(id, { ...payload, confirmOverrides: ['in_use', 'not_empty'] });
+  await waitForStatus(accepted.correlationId, 'succeeded');
 }, 20_000);
 
 test('the worker stops when it finds a risk the user did not confirm (Soldeck state appeared after admission)', async () => {
@@ -165,7 +189,7 @@ test('persists batches, reconciles a lost final response and ignores an inventor
   try {
     await started;
     port.loseDeleteResponse = true;
-    const payload = { ...input, emptyBeforeDelete: true, confirmOverrides: ['in_use'] };
+    const payload = { ...input, emptyBeforeDelete: true, confirmOverrides: ['not_empty'] };
     const [accepted, retry] = await Promise.all([admit(id, payload), admit(id, payload)]);
     expect(accepted.correlationId).toBe(retry.correlationId);
     await expect(admit(id, { ...payload, emptyBeforeDelete: false })).rejects.toMatchObject({ code: 'request_conflict' });
@@ -192,7 +216,7 @@ test('persists batches, reconciles a lost final response and ignores an inventor
 
 test('fails on object holds without clearing them or deleting the bucket', async () => {
   const { id, name, input } = await fixture('held', { ...objectVersion(), eventBasedHold: true });
-  const accepted = await admit(id, { ...input, emptyBeforeDelete: true, confirmOverrides: ['in_use'] });
+  const accepted = await admit(id, { ...input, emptyBeforeDelete: true, confirmOverrides: ['not_empty'] });
   await waitForStatus(accepted.correlationId, 'failed');
   expect(await listOperation(accepted.correlationId)).toMatchObject({
     result: { deletedGenerationCount: 0, errorCode: 'object_hold' },
@@ -204,7 +228,7 @@ test('checkpoints successful generations before failing a partially completed ba
   const versions = [objectVersion('one'), objectVersion('two'), objectVersion('three')];
   const { id, name, input } = await fixture('partial', ...versions);
   port.failures.set('deleteObjectVersion', [new BucketError('provider_permission_denied', 'Denied.', 403)]);
-  const accepted = await admit(id, { ...input, emptyBeforeDelete: true, confirmOverrides: ['in_use'] });
+  const accepted = await admit(id, { ...input, emptyBeforeDelete: true, confirmOverrides: ['not_empty'] });
   await waitForStatus(accepted.correlationId, 'failed');
   expect(await listOperation(accepted.correlationId)).toMatchObject({
     result: { errorCode: 'provider_permission_denied', partialDeletion: true, deletedGenerationCount: 2,

@@ -40,6 +40,15 @@ export const RESOURCE_KINDS: Record<ResourceKind, {
   schedule: { label: 'Schedule', plural: 'Schedules', path: 'schedules', gcpName: 'Cloud Scheduler job', group: 'workloads' },
 };
 
+/**
+ * The name of every control that opens the delete confirmation of a resource ("Delete bucket…"),
+ * whatever the kind and whoever created it: the row menu, the header menu and the danger zone.
+ * The dialog's own button, which deletes, is "Delete bucket" without the dots.
+ */
+export function deleteActionLabel(kind: ResourceKind): string {
+  return `Delete ${RESOURCE_KINDS[kind].label.toLowerCase()}…`;
+}
+
 /** False for a kind Soldeck only lists and deletes (it has no create form, no edit and no detail page). */
 export function isManageableKind(kind: ResourceKind): kind is ManageableKind {
   return kind !== 'schedule';

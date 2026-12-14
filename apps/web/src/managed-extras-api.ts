@@ -12,7 +12,7 @@ import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { requestJson } from './json-body';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
-import { getRuntime } from './runtime';
+import { getBucketsPort, getRuntime } from './runtime';
 
 const secretValues: SecretValuePort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
   ? new FakeSecretValueAdapter()
@@ -20,7 +20,7 @@ const secretValues: SecretValuePort = process.env.SOLDECK_USE_FAKE_CLOUD === 'tr
 
 export async function getManagedExtras(actor: ActorContext) {
   const { pool, boss } = await getRuntime();
-  return managedExtras(pool, boss, actor, secretValues);
+  return managedExtras(pool, boss, actor, secretValues, getBucketsPort());
 }
 
 type GetExtras = (actor: ActorContext) => Promise<ReturnType<typeof managedExtras>>;

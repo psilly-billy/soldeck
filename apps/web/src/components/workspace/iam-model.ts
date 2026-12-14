@@ -2,6 +2,7 @@ import type { IamApiError, ProjectIamBinding } from '@soldeck/core';
 import { ApiError } from '@/lib/api';
 import { fetchWhenFree } from '@/lib/change-queue';
 import { isGoogleServiceAgent } from '../../../../../packages/core/src/iam';
+import { SERVICE_ACCOUNT_DISABLE_PERMISSION, SERVICE_ACCOUNT_ENABLE_PERMISSION } from '../../../../../packages/core/src/gcp-permissions';
 
 export { isGoogleServiceAgent };
 
@@ -106,6 +107,10 @@ export function memberCaution(member: string, systemAccounts?: SystemServiceAcco
 export const SET_IAM_POLICY_PERMISSION = 'resourcemanager.projects.setIamPolicy';
 /** The GCP permission creating a service account needs. */
 export const CREATE_SERVICE_ACCOUNT_PERMISSION = 'iam.serviceAccounts.create';
+/** The GCP permission Disable (or Enable) on a service account needs. */
+export function serviceAccountStatePermission(currentlyDisabled: boolean): string {
+  return currentlyDisabled ? SERVICE_ACCOUNT_ENABLE_PERMISSION : SERVICE_ACCOUNT_DISABLE_PERMISSION;
+}
 
 /** `code`, HTTP status and support reference of a failed IAM request (from `sendWithOverrides` or `iamRequestJson`). */
 export function iamErrorDetails(error: unknown): { code: string | null; status: number | null; correlationId: string | null } {

@@ -18,13 +18,14 @@ import type { PgBoss } from 'pg-boss';
 import type { ActorContext } from '../../core/src/actor';
 import { CloudTargetConflict, CloudTargetNotFound } from '../../core/src/index';
 import {
-  deletedProjectStatus, InvalidProjectDeletion, isProjectLifecycleRefused, ProjectNotEmptyError, PROJECT_RESTORE_DAYS,
+  deletedProjectStatus, effectiveDeletedAt, InvalidProjectDeletion, isLaterDeletion, isProjectLifecycleRefused, notVisibleProject, ProjectNotEmptyError, PROJECT_RESTORE_DAYS, unansweredProject,
   projectRestorableUntil,
   type DeletedProjectStatus, type GoogleProjectLifecycle, type GoogleProjectState, type ProjectDeletionBlocker,
   type ProjectDeletionPreview, type ProjectLifecyclePort, type UnmanagedResourceCount,
   summarizeProjectContents, type ClassifiedProjectResource, type ProjectContents,
 } from '../../core/src/project-deletion';
 import { isUuid } from '../../core/src/applications';
+import { runBackgroundSweep } from './background-work';
 import type { ManagedResourceCount } from '../../core/src/project-disconnect';
 import type { DiscoveredExternalResource, ExternalResourceScan } from '../../core/src/external-resources';
 import { isForeignInstallMetadata } from '../../core/src/external-resources';
@@ -54,7 +55,6 @@ interface TargetRow {
   googleDeletedAt: Date | null;
   googleDeletedFrom: 'soldeck' | 'outside' | null;
   googleDeletedBy: string | null;
-  googlePurgedAt: Date | null;
   dismissedAt: Date | null;
   stateBucket: string | null;
   stateBucketSource: 'project' | 'legacy' | null;
@@ -63,10 +63,18 @@ interface TargetRow {
 
 const targetColumns = `id, organization_id AS "organizationId", project_id AS "projectId", display_name AS "displayName",
   disconnected_at AS "disconnectedAt", google_deleted_at AS "googleDeletedAt", google_deleted_from AS "googleDeletedFrom",
-  google_deleted_by AS "googleDeletedBy", google_purged_at AS "googlePurgedAt", deleted_dismissed_at AS "dismissedAt",
+  google_deleted_by AS "googleDeletedBy", deleted_dismissed_at AS "dismissedAt",
   state_bucket AS "stateBucket", state_bucket_source AS "stateBucketSource", default_region AS "defaultRegion"`;
 
-/** A deleted project as stored. The API layer adds what Google says now (`DeletedProject`). */
+/**
+ * A deleted project as stored. The API layer adds what Google says now (`DeletedProject`).
+ *
+ * `cloud_targets.google_purged_at` is no longer written or read. Older versions set it the first
+ * time Google did not show the project to whichever account looked, which Google also answers for an
+ * account that only lost its role; such a value proves nothing, so it is ignored (and cleared when
+ * the project is restored or found deleted again). Gone for good is decided from the 30 days alone
+ * (`deletedProjectStatus`).
+ */
 export interface DeletedProjectRecord {
   id: string;
   projectId: string;
@@ -74,7 +82,6 @@ export interface DeletedProjectRecord {
   deletedAt: string;
   deletedFrom: 'soldeck' | 'outside';
   deletedBy: string | null;
-  purgedAt: string | null;
   restorableUntil: string;
 }
 
@@ -83,7 +90,6 @@ function toRecord(row: TargetRow): DeletedProjectRecord {
   return {
     id: row.id, projectId: row.projectId, displayName: row.displayName,
     deletedAt: deletedAt.toISOString(), deletedFrom: row.googleDeletedFrom ?? 'outside', deletedBy: row.googleDeletedBy,
-    purgedAt: row.googlePurgedAt?.toISOString() ?? null,
     restorableUntil: projectRestorableUntil(deletedAt).toISOString(),
   };
 }
@@ -592,31 +598,28 @@ export function projectDeletions(pool: Pool, boss: PgBoss, scope: string | Actor
       return row ? toRecord(row) : null;
     },
 
-    /** Records that Google no longer shows the project (best effort; the list works without it). */
-    async notePurged(targetId: string): Promise<void> {
-      await pool.query(`UPDATE cloud_targets SET google_purged_at = clock_timestamp()
-        WHERE organization_id = $1 AND id = $2 AND google_deleted_at IS NOT NULL AND google_purged_at IS NULL
-          AND NOT (id = ANY($3::uuid[]))`,
-      [organizationId, targetId, hidden]);
-    },
-
-    /** The status of one deleted project, given what Google says now. */
-    statusOf(record: Pick<DeletedProjectRecord, 'deletedAt' | 'purgedAt'>, google: GoogleProjectState): DeletedProjectStatus {
-      return deletedProjectStatus({ deletedAt: record.deletedAt, purgedAt: record.purgedAt, google, now: now() });
+    /** The status of one deleted project, given what Google says now to the signed-in account. */
+    statusOf(record: Pick<DeletedProjectRecord, 'deletedAt'>, google: GoogleProjectState): DeletedProjectStatus {
+      return deletedProjectStatus({ deletedAt: record.deletedAt, google, now: now() });
     },
 
     /**
      * Removes a deleted project from the list. Only once it cannot be restored any more (or was
      * restored outside Soldeck). Its record and its Activity history stay in the database.
      */
-    async removeFromList(targetId: string, google: GoogleProjectState): Promise<void> {
+    async removeFromList(targetId: string, google: GoogleProjectState | Pick<GoogleProjectLifecycle, 'state' | 'deleteTime'>): Promise<void> {
+      const answer = typeof google === 'string' ? { state: google, deleteTime: null } : google;
       await change(targetId, async client => {
         const row = await findRow(client, targetId, 'FOR UPDATE');
         if (!row.googleDeletedAt || row.dismissedAt) throw new CloudTargetNotFound('Project not found.');
-        const status = deletedProjectStatus({ deletedAt: row.googleDeletedAt, purgedAt: row.googlePurgedAt, google, now: now() });
+        // Judged by the latest deletion: Google's own time when it reports one.
+        const deletedAt = effectiveDeletedAt(row.googleDeletedAt, answer);
+        const status = deletedProjectStatus({ deletedAt, google: answer.state, now: now() });
         if (status === 'restorable') {
           throw new CloudTargetConflict('This project can still be restored. It stays on the list until Google has deleted it for good.');
         }
+        if (status === 'not_visible') throw new CloudTargetConflict(notVisibleProject.removeRefused(projectRestorableUntil(deletedAt)));
+        if (status === 'unknown') throw new CloudTargetConflict(unansweredProject.removeRefused);
         await client.query(`UPDATE cloud_targets SET deleted_dismissed_at = clock_timestamp()
           WHERE organization_id = $1 AND id = $2`, [organizationId, targetId]);
         await audit(client, row, actorName, PROJECT_REMOVED_FROM_LIST_ACTION, 'succeeded', {
@@ -661,4 +664,61 @@ export async function markDeletedOutside(pool: Pool, target: { organizationId: s
   } finally {
     client.release();
   }
+}
+
+/** The recurring check that copies Google's deletion time of a project deleted again (`refreshDeletedProjectTimes`). */
+export const DELETED_PROJECT_TIMES_QUEUE = 'deleted-project-times';
+
+/**
+ * A project on the deleted list that was restored outside Soldeck and deleted again: Google's
+ * `deleteTime` names the later deletion, and the 30 days count from it. Reading the list shows
+ * Google's time but stores nothing; this worker step stores it, so an account that Google does not
+ * show the project to is judged by the latest deletion too (as far as this install's account saw
+ * it). It stores only a copy of what Google answered, and only a later time than the stored one.
+ * A project Google shows as active again is left as it is: once it is deleted again, Google
+ * reports the new time and the next check stores it. Returns how many deletion times it updated.
+ */
+export async function refreshDeletedProjectTimes(pool: Pool, lifecycle: Pick<ProjectLifecyclePort, 'readProject'>,
+  foundBy = 'deleted projects check'): Promise<number> {
+  const { rows } = await pool.query<TargetRow>(`SELECT ${targetColumns} FROM cloud_targets
+    WHERE google_deleted_at IS NOT NULL AND deleted_dismissed_at IS NULL ORDER BY organization_id, id`);
+  let updated = 0;
+  for (const row of rows) {
+    const google = await lifecycle.readProject(row.projectId).catch((): GoogleProjectLifecycle => ({ state: 'UNKNOWN', deleteTime: null }));
+    const deletedAt = effectiveDeletedAt(row.googleDeletedAt!, google);
+    if (!isLaterDeletion(row.googleDeletedAt!, deletedAt)) continue;
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Only while the row still holds the time this check compared with.
+      const result = await client.query(`UPDATE cloud_targets SET google_deleted_at = $3, google_deleted_from = 'outside',
+          google_deleted_by = NULL, google_purged_at = NULL
+        WHERE organization_id = $1 AND id = $2 AND google_deleted_at = $4 AND deleted_dismissed_at IS NULL`,
+      [row.organizationId, row.id, deletedAt, row.googleDeletedAt]);
+      if (result.rowCount) {
+        await audit(client, row, foundBy, PROJECT_DELETED_OUTSIDE_ACTION, 'succeeded', {
+          projectId: row.projectId, name: row.displayName, deletedAt: deletedAt.toISOString(),
+          restorableUntil: projectRestorableUntil(deletedAt).toISOString(), deletedAgain: true,
+          startedBy: { kind: 'system', name: foundBy },
+        });
+        updated += 1;
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  return updated;
+}
+
+/** Runs `refreshDeletedProjectTimes` at the worker's start and then every hour. */
+export async function runDeletedProjectTimesWorker(pool: Pool, boss: PgBoss, lifecycle: Pick<ProjectLifecyclePort, 'readProject'>) {
+  await boss.createQueue(DELETED_PROJECT_TIMES_QUEUE);
+  await boss.schedule(DELETED_PROJECT_TIMES_QUEUE, '23 * * * *');
+  await runBackgroundSweep(boss, DELETED_PROJECT_TIMES_QUEUE, async () => {
+    await refreshDeletedProjectTimes(pool, lifecycle);
+  });
 }

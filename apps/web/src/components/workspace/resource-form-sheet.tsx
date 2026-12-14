@@ -1676,7 +1676,7 @@ function ResourceForm({ state, submitting, setSubmitting }: {
 
           {kind === 'secret' && !editing && (
             <InlineAlert tone="info" title="The value is set afterwards">
-              Soldeck creates the Secret empty. Once it is provisioned, use Rotate on its row to add the first value.
+              Soldeck creates the Secret empty. Once it is provisioned, use Set value on its row or its page to add the first value.
             </InlineAlert>
           )}
         </div>

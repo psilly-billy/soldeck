@@ -73,7 +73,6 @@ const NOT_DECIDED_BY_THE_WALK: Record<string, string> = {
   'projectDeletions.deleteFromGoogle confirmProjectId':
     'No id of a row: the project ID typed to confirm. It is compared with the project found through `targetId`, which the walk decides.',
   'projectDeletions.findDeleted targetId': ONLY_A_DELETED_PROJECT,
-  'projectDeletions.notePurged targetId': ONLY_A_DELETED_PROJECT,
   'projectDeletions.removeFromList targetId': ONLY_A_DELETED_PROJECT,
   'deployments.recoverBuild buildId':
     'No id of a row: the Cloud Build ID shown in Google Cloud. It is stored on the deployment found through deploymentId, which the walk decides.',

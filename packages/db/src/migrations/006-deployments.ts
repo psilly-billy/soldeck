@@ -1,4 +1,4 @@
-﻿import type { Pool } from 'pg';
+import type { Pool } from 'pg';
 
 export async function migrateDeployments(pool: Pool) {
   const client = await pool.connect();

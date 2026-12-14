@@ -10,6 +10,7 @@ import {
   type AuditLogFilterOptions,
   type AuditLogPage,
 } from '../../core/src/audit-log';
+import { NOT_FOUND_MESSAGE } from '../../core/src/actor';
 import { deletionPlanCloudTargetsSql, visibleApplicationSql } from './project-reach';
 
 /** Pages an Activity row can link to, collected for one page of events. */
@@ -392,7 +393,7 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
 
     async getAuditEntry(id: string): Promise<AuditLogEntry> {
       if (!isValidAuditEntryId(id)) {
-        throw new AuditLogEntryNotFound('Audit Log entry not found.');
+        throw new AuditLogEntryNotFound(NOT_FOUND_MESSAGE);
       }
       const { rows: [row] } = await pool.query<AuditLogRow>(
         `${visibilityCte(3)}
@@ -401,7 +402,7 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
         hidden.length ? [organizationId, id, hidden] : [organizationId, id],
       );
       if (!row) {
-        throw new AuditLogEntryNotFound('Audit Log entry not found.');
+        throw new AuditLogEntryNotFound(NOT_FOUND_MESSAGE);
       }
       // An entry of an install answer or a take-over opens as the whole click, as the list shows it.
       const entry = toAuditLogEntry(row);

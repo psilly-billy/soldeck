@@ -109,7 +109,7 @@ const cases: ModuleCase[] = [
   {
     name: 'operations-api',
     invoke: () => listOperationsHandler(new Request('http://127.0.0.1/api/operations'), throwing),
-    failure: 'Day-2 Operation request failed. Check the Soldeck configuration and try again.',
+    failure: 'Operation request failed. Try again.',
   },
   {
     name: 'project-access-api',
@@ -196,7 +196,7 @@ const cases: ModuleCase[] = [
       linkedRequest(`http://127.0.0.1/api/services/managed/${UUID}/traffic-controls`),
       { params: Promise.resolve({ origin: 'managed', id: UUID }) },
     ),
-    failure: 'Service traffic control request failed. Check the Soldeck configuration and try again.',
+    failure: 'Service traffic request failed. Try again.',
   },
   {
     name: 'traffic-controls route (POST)',
@@ -208,7 +208,7 @@ const cases: ModuleCase[] = [
       }),
       { params: Promise.resolve({ origin: 'managed', id: UUID }) },
     ),
-    failure: 'Service traffic control request failed. Check the Soldeck configuration and try again.',
+    failure: 'Service traffic request failed. Try again.',
   },
   {
     name: 'environments/[id]/observe route (GET)',

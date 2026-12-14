@@ -258,12 +258,16 @@ describe('deleting an external bucket', () => {
     const flagOnly = await send(id, { nameConfirmation: name, deleteObjects: true, confirmOverrides: ['not_created_by_soldeck'] });
     expect(flagOnly.status).toBe(409);
     expect(await flagOnly.json()).toMatchObject({ code: 'confirmation_required', warnings: [{
-      code: 'in_use', message: 'This bucket is not empty. Emptying it deletes every object in it, older versions included.',
+      code: 'not_empty', message: 'This bucket is not empty. Emptying it deletes every object in it, older versions included.',
     }] });
     expect(storage.calls.filter(call => call.bucketName === name && call.method === 'deleteObjectVersion')).toEqual([]);
     expect(deletes(name)).toEqual([]);
 
-    const accepted = await send(id, { nameConfirmation: name, deleteObjects: true, confirmOverrides: ['not_created_by_soldeck', 'in_use'] });
+    // `in_use` ("something else uses this") does not confirm emptying it: a client must name `not_empty`.
+    const wrongCode = await send(id, { nameConfirmation: name, deleteObjects: true, confirmOverrides: ['not_created_by_soldeck', 'in_use'] });
+    expect(wrongCode.status).toBe(409);
+    expect(await wrongCode.json()).toMatchObject({ code: 'confirmation_required', warnings: [{ code: 'not_empty' }] });
+    const accepted = await send(id, { nameConfirmation: name, deleteObjects: true, confirmOverrides: ['not_created_by_soldeck', 'not_empty'] });
     expect(accepted.status).toBe(202);
     const { operation: started } = await accepted.json();
     expect(started.operationType).toBe('bucket_empty_and_delete');

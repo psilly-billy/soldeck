@@ -1,6 +1,6 @@
 # Soldeck
 
-A Bring Your Own Cloud (BYOC) control plane that gives engineers and admins an intuitive, opinionated interface for deploying applications and running day-2 operations across their GCP environments.
+A Bring Your Own Cloud (BYOC) control plane for one person on their own computer: it runs locally, acts as that person's own Google account, and gives them an opinionated interface for deploying applications and running day-2 operations across their GCP projects. There is no hosted version and no team mode.
 
 ## Language
 

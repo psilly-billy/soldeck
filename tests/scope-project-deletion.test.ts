@@ -278,13 +278,9 @@ describe('projectDeletionBlockers and scoped application deletions', () => {
     expect(await restricted.findDeleted(hidden.id)).toBeNull();
     expect(await reaching.findDeleted(hidden.id)).not.toBeNull();
 
-    // Nor does it note that Google has purged it, or take it off the list: for this account there is no such project.
-    await restricted.notePurged(hidden.id);
-    expect((await reaching.findDeleted(hidden.id))!.purgedAt).toBeNull();
+    // Nor does it take it off the list: for this account there is no such project.
     await expect(restricted.removeFromList(hidden.id, 'NOT_VISIBLE')).rejects.toMatchObject({ message: 'Project not found.' });
     expect(await reaching.findDeleted(hidden.id)).not.toBeNull();
-    await reaching.notePurged(hidden.id);
-    expect((await reaching.findDeleted(hidden.id))!.purgedAt).not.toBeNull();
   });
 
   test('projectDeletions change queue hides a blocking multi-project deletion that touches a hidden project', async () => {

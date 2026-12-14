@@ -119,6 +119,10 @@ export const PROJECT_VISIBLE_PERMISSION = 'resourcemanager.projects.get';
  *   its application. It is valid in a project-level `testIamPermissions` call.
  * - `resourcemanager.projects.delete`: "Delete project" in the project's Danger zone, which deletes
  *   the Google Cloud project itself (round 21).
+ * - `iam.serviceAccounts.disable` / `iam.serviceAccounts.enable`: Disable and Enable on a service
+ *   account on the project's Access page. Google refuses either without its own permission, which
+ *   `roles/iam.serviceAccountAdmin` holds; they are not part of the Access capability, so a
+ *   service-account admin's level is unchanged by them.
  *
  * A cached answer stored before a permission was added here does not say whether the account holds
  * it. Such a permission is listed in `GcpProjectAccess.unknown` and is never gated on until Google
@@ -127,8 +131,12 @@ export const PROJECT_VISIBLE_PERMISSION = 'resourcemanager.projects.get';
 export const NETWORK_CLEANUP_PERMISSION = 'compute.networks.removePeering';
 /** "Delete project" in the project's Danger zone (packages/core/src/project-deletion.ts). */
 export const PROJECT_DELETE_CHECKED_PERMISSION = 'resourcemanager.projects.delete';
+/** Disable and Enable on a service account (apps/web/src/components/workspace/iam-tab.tsx). */
+export const SERVICE_ACCOUNT_DISABLE_PERMISSION = 'iam.serviceAccounts.disable';
+export const SERVICE_ACCOUNT_ENABLE_PERMISSION = 'iam.serviceAccounts.enable';
 export const EXTRA_CHECKED_PERMISSIONS: readonly string[] = [
   'cloudscheduler.jobs.delete', NETWORK_CLEANUP_PERMISSION, PROJECT_DELETE_CHECKED_PERMISSION,
+  SERVICE_ACCOUNT_DISABLE_PERMISSION, SERVICE_ACCOUNT_ENABLE_PERMISSION,
 ];
 
 /** Every permission Soldeck asks Google about, de-duplicated, in a stable order. */

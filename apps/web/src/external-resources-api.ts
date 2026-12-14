@@ -35,7 +35,7 @@ function isValidUuid(value: string): boolean {
 }
 
 const answer = (run: () => Promise<Response>): Promise<Response> => respond(run, {
-  failure: 'External Resource request failed. Check the Soldeck configuration and try again.',
+  failure: 'External Resource request failed. Try again.',
   errors: error => {
     if (error instanceof ExternalResourceMutationForbidden) {
       return jsonNoStore(

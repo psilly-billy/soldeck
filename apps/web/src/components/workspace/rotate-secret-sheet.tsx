@@ -144,8 +144,8 @@ function RotateForm({ resource, submitting, setSubmitting }: {
           <Button type="submit" disabled={submitting || blocked || !value || tooLarge} aria-busy={submitting || undefined}>
             {submitting && <LoaderCircle className="animate-spin" aria-hidden="true" />}
             {submitting
-              ? (firstValue ? 'Saving value…' : 'Adding version…')
-              : (firstValue ? 'Set value' : 'Add secret version')}
+              ? (firstValue ? 'Saving value…' : 'Rotating…')
+              : (firstValue ? 'Set value' : 'Rotate')}
           </Button>
         </span>
       </div>

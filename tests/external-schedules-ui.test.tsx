@@ -185,7 +185,7 @@ describe('a schedule made outside Soldeck on the project Map', () => {
       expect(within(menu).queryByRole('menuitem', { name })).toBeNull();
     }
     expect(within(menu).getByRole('menuitem', { name: /Console/ }).getAttribute('href')).toBe(weekly.consoleUrl);
-    const item = within(menu).getByRole('menuitem', { name: 'Delete from Google Cloud' });
+    const item = within(menu).getByRole('menuitem', { name: 'Delete schedule…' });
     expect(item.getAttribute('aria-disabled')).not.toBe('true');
     await act(async () => { fireEvent.click(item); });
 
@@ -232,7 +232,7 @@ describe('a schedule made outside Soldeck on the project Map', () => {
       await act(async () => { fireEvent.keyDown(menu, { key: 'Escape' }); });
     });
     const menu = await openMenu('weekly-report');
-    const item = within(menu).getByRole('menuitem', { name: 'Delete from Google Cloud' });
+    const item = within(menu).getByRole('menuitem', { name: 'Delete schedule…' });
     expect(item.getAttribute('aria-disabled')).toBe('true');
     await act(async () => { fireEvent.click(item); });
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -245,7 +245,7 @@ describe('a schedule made outside Soldeck on the project Map', () => {
     await settle();
     await waitFor(async () => {
       const menu = await openMenu('weekly-report');
-      expect(within(menu).getByRole('menuitem', { name: 'Delete from Google Cloud' }).getAttribute('aria-disabled')).not.toBe('true');
+      expect(within(menu).getByRole('menuitem', { name: 'Delete schedule…' }).getAttribute('aria-disabled')).not.toBe('true');
       await act(async () => { fireEvent.keyDown(menu, { key: 'Escape' }); });
     });
   });

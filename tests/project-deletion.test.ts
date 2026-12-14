@@ -14,7 +14,8 @@ import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
 import { GcpProjectLifecycleAdapter } from '../apps/worker/src/gcp-project-lifecycle';
 import { reconnectCloudTarget } from '../apps/web/src/cloud-target-api';
 import { projectDeletionRoutes } from '../apps/web/src/project-deletion-api';
-import type { ProjectContentsReader } from '../packages/db/src/project-deletion';
+import { refreshDeletedProjectTimes, type ProjectContentsReader } from '../packages/db/src/project-deletion';
+import type { GoogleProjectLifecycle } from '../packages/core/src/project-deletion';
 import { createHarness } from './harness';
 import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
@@ -455,28 +456,110 @@ describe('the list of deleted projects', () => {
     expect([...allowed.changes(), ...denied.changes(), ...unknown.changes()]).toEqual([`DELETE /v3/projects/${projectId}`]);
   });
 
-  test('permanently deleted once Google no longer shows it, or after the 30 days when Google cannot be asked', async () => {
+  test('gone for good only after the 30 days; before that, a project Google does not show is "not visible to this account" and nothing is written', async () => {
     const deletedAt = new Date('2026-12-01T00:00:00.000Z');
     const first = setup({ now: () => deletedAt });
     const { target, projectId } = await newProject();
     await first.deletions().deleteFromGoogle(target.id, projectId);
     const mine = (projects: DeletedProject[]) => projects.find(project => project.id === target.id)!;
+    const stored = async () => JSON.stringify(await row(target.id));
+    const before = await stored();
 
-    // Google cannot be asked: inside the 30 days it still counts as restorable, afterwards as gone.
+    // Google cannot be asked: inside the 30 days it still counts as restorable; afterwards Soldeck says it has no answer,
+    // and neither Restore nor Remove is offered until Google answers.
     const offline = { [projectId]: new GcpApiError('backend error', 503, 'x') };
     const early = setup({ states: offline }, { now: () => new Date('2026-12-20T00:00:00.000Z') });
     expect(mine(await listed(early.routes))).toMatchObject({
       status: 'restorable', note: 'Soldeck could not ask Google Cloud about this project just now.',
     });
     const late = setup({ states: offline }, { now: () => new Date('2027-01-05T00:00:00.000Z') });
-    expect(mine(await listed(late.routes))).toMatchObject({ status: 'permanently_deleted' });
-    expect((await row(target.id)).google_purged_at).toBeNull();
+    expect(mine(await listed(late.routes))).toMatchObject({
+      status: 'unknown', note: 'Soldeck could not ask Google Cloud about this project just now, so it cannot tell whether Google has '
+        + 'deleted it for good. Reload the page to ask again.',
+    });
+    const unanswered = await late.routes.DISMISS(postRequest(target.id, '/dismiss'));
+    expect(unanswered.status).toBe(409);
+    expect((await unanswered.json()).error).toContain('It stays on the list.');
 
-    // Google says the project is gone (403 for a project that no longer exists).
-    const gone = setup({ states: { [projectId]: new GcpApiError('The caller does not have permission', 403, 'x') } },
+    // Google answers 403 alike for a project that no longer exists and for one this account lost its role in.
+    // Inside the 30 days Soldeck cannot tell which: it says so, for this account only, and records nothing.
+    const hidden = { [projectId]: new GcpApiError('The caller does not have permission', 403, 'x') };
+    const lostRole = setup({ states: hidden }, { now: () => new Date('2026-12-20T00:00:00.000Z') });
+    const shown = mine(await listed(lostRole.routes));
+    expect(shown).toMatchObject({ status: 'not_visible', restorableUntil: '2026-12-31T00:00:00.000Z' });
+    expect(shown.note).toBe('Google Cloud does not show this project to your Google account. Google gives the same answer when '
+      + 'the project was deleted for good and when your account no longer has a role in it, so Soldeck cannot tell which. '
+      + 'Soldeck counts it as deleted for good from 31 December 2026 at 00:00 UTC.');
+    expect(shown.restoreDisabledReason).toBe('Google Cloud does not show this project to your Google account, so your account cannot restore it. '
+      + 'An account with a role in the project can restore it until 31 December 2026 at 00:00 UTC.');
+    // Another account that still sees the project (Google keeps it) is not affected by that answer.
+    const owner = setup({ states: { [projectId]: { state: 'DELETE_REQUESTED', deleteTime: deletedAt.toISOString() } } },
       { now: () => new Date('2026-12-20T00:00:00.000Z') });
+    expect(mine(await listed(owner.routes))).toMatchObject({ status: 'restorable', restoreDisabledReason: null });
+    // Removing it from the list is refused while it may still be restorable.
+    const dismissed = await lostRole.routes.DISMISS(postRequest(target.id, '/dismiss'));
+    expect(dismissed.status).toBe(409);
+    expect((await dismissed.json()).error).toBe('Google Cloud does not show this project to your Google account, but it may still be '
+      + 'restorable by an account that has a role in it. It stays on the list until 31 December 2026 at 00:00 UTC.');
+
+    // After the 30 days, a project Google does not show is gone for good.
+    const gone = setup({ states: hidden }, { now: () => new Date('2027-01-05T00:00:00.000Z') });
     expect(mine(await listed(gone.routes))).toMatchObject({ status: 'permanently_deleted', restoreDisabledReason: null, note: null });
-    expect((await row(target.id)).google_purged_at).toEqual(expect.any(Date));
+
+    // None of these reads wrote anything about the project.
+    expect(await stored()).toBe(before);
+    expect((await row(target.id)).google_purged_at).toBeNull();
+  });
+});
+
+describe('a project restored outside Soldeck and deleted again', () => {
+  test('is judged by the latest deletion: the time Google reports on the list (stored by nothing), then stored by the worker check', async () => {
+    const first = new Date('2026-12-01T00:00:00.000Z');
+    const second = '2026-12-21T09:30:00.000Z';
+    const { deletions } = setup({ now: () => first });
+    const { target, projectId } = await newProject();
+    await deletions().deleteFromGoogle(target.id, projectId);
+    const mine = (projects: DeletedProject[]) => projects.find(project => project.id === target.id)!;
+    const stored = async () => JSON.stringify(await row(target.id));
+    const before = await stored();
+    // Restored in the Google Cloud console and deleted again there: Google answers DELETE_REQUESTED with the new deleteTime.
+    const again = { [projectId]: { state: 'DELETE_REQUESTED' as const, deleteTime: second } };
+    const day31 = { now: () => new Date('2027-01-01T12:00:00.000Z') };
+
+    const owner = setup({ states: again }, day31);
+    expect(mine(await listed(owner.routes))).toMatchObject({
+      status: 'restorable', deletedAt: second, restorableUntil: '2027-01-20T09:30:00.000Z', deletedFrom: 'outside', deletedBy: null,
+    });
+    // Removing it is refused: it can still be restored.
+    expect((await owner.routes.DISMISS(postRequest(target.id, '/dismiss'))).status).toBe(409);
+    expect(await stored()).toBe(before);
+
+    // An account Google does not show the project to has only the stored time: day 31 of the first deletion.
+    const hidden = { [projectId]: new GcpApiError('The caller does not have permission', 403, 'x') };
+    expect(mine(await listed(setup({ states: hidden }, day31).routes))).toMatchObject({ status: 'permanently_deleted' });
+
+    // The worker's check, as the account that sees the project, stores Google's later time, once, with an Activity entry.
+    // Other tests' deleted projects share this database: only this project is answered as deleted again.
+    const only = (answer: GoogleProjectLifecycle) => ({ readProject: async (id: string): Promise<GoogleProjectLifecycle> =>
+      id === projectId ? answer : { state: 'NOT_VISIBLE', deleteTime: null } });
+    const lifecycle = only(again[projectId]);
+    expect(await refreshDeletedProjectTimes(harness.pool, lifecycle)).toBe(1);
+    expect(await refreshDeletedProjectTimes(harness.pool, lifecycle)).toBe(0);
+    expect((await row(target.id)).google_deleted_at.toISOString()).toBe(second);
+    const { rows: entries } = await harness.pool.query(`SELECT details FROM audit_log WHERE cloud_target_id = $1 AND action = 'project_deleted_outside'`,
+      [target.id]);
+    expect(entries).toMatchObject([{ details: { deletedAgain: true, deletedAt: second, restorableUntil: '2027-01-20T09:30:00.000Z' } }]);
+    // Now the account that does not see it is judged by the latest deletion too.
+    const notVisible = mine(await listed(setup({ states: hidden }, day31).routes));
+    expect(notVisible).toMatchObject({ status: 'not_visible', restorableUntil: '2027-01-20T09:30:00.000Z', deletedFrom: 'outside' });
+    expect((await setup({ states: hidden }, day31).routes.DISMISS(postRequest(target.id, '/dismiss'))).status).toBe(409);
+
+    // An answer that names no later deletion (still the same one, active again, not shown, no answer) changes nothing.
+    for (const answer of [{ state: 'DELETE_REQUESTED' as const, deleteTime: second }, { state: 'ACTIVE' as const, deleteTime: null },
+      { state: 'NOT_VISIBLE' as const, deleteTime: null }]) {
+      expect(await refreshDeletedProjectTimes(harness.pool, only(answer))).toBe(0);
+    }
+    expect(await refreshDeletedProjectTimes(harness.pool, { readProject: async () => { throw new Error('offline'); } })).toBe(0);
   });
 });
 
@@ -566,7 +649,8 @@ describe('removing a deleted project from the list', () => {
     });
     expect(await listed(first.routes)).toContainEqual(expect.objectContaining({ id: target.id }));
 
-    const gone = setup({ states: { [projectId]: new GcpApiError('not found', 404, 'x') } });
+    // Gone for good: the 30 days are over and Google no longer shows it.
+    const gone = setup({ states: { [projectId]: new GcpApiError('not found', 404, 'x') } }, { now: () => new Date(Date.now() + 31 * DAY_MS) });
     expect((await gone.routes.DISMISS(postRequest(target.id, '/dismiss'))).status).toBe(204);
     expect(await listed(gone.routes)).not.toContainEqual(expect.objectContaining({ id: target.id }));
     expect((await gone.routes.DISMISS(postRequest(target.id, '/dismiss'))).status).toBe(404);
@@ -602,7 +686,7 @@ describe('a project deleted outside Soldeck', () => {
       const deletions = projectDeletions(fresh.pool, fresh.boss, DEFAULT_ORGANIZATION_ID, { lifecycle: google.lifecycle });
       await expect.poll(() => deletions.listDeleted(), { timeout: 8000 }).toEqual([{
         id: target.id, projectId: 'example-project-outside', displayName: 'Outside',
-        deletedAt: '2026-12-02T08:00:00.000Z', deletedFrom: 'outside', deletedBy: null, purgedAt: null,
+        deletedAt: '2026-12-02T08:00:00.000Z', deletedFrom: 'outside', deletedBy: null,
         restorableUntil: '2027-01-01T08:00:00.000Z',
       }]);
       expect(await fresh.targets.list()).toEqual([]);

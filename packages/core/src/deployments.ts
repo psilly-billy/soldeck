@@ -1,4 +1,4 @@
-﻿import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { ServiceTrafficTarget } from './operations';
 import { isUuid } from './applications';
 import type { GitHubAppClient } from './github-app';

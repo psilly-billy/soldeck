@@ -6,7 +6,7 @@ import {
   AppRouterContext, type AppRouterInstance,
 } from '../apps/web/node_modules/next/dist/shared/lib/app-router-context.shared-runtime';
 import type { DeletedProject, ProjectContents, ProjectDeletionPreview } from '../packages/core/src/project-deletion';
-import { PROJECT_DELETE_PERMISSION, PROJECT_UNDELETE_PERMISSION } from '../packages/core/src/project-deletion';
+import { notVisibleProject, PROJECT_DELETE_PERMISSION, PROJECT_UNDELETE_PERMISSION, unansweredProject } from '../packages/core/src/project-deletion';
 import { DeletedProjects, restoreDeadline } from '../apps/web/src/app/deleted-projects';
 import { ProjectAccessProvider, resetProjectAccessCache } from '../apps/web/src/components/project-access';
 import { SensitiveProvider } from '../apps/web/src/components/sensitive';
@@ -274,8 +274,8 @@ describe('Deleted projects on the Projects page', () => {
   it('lists a deleted project with its restore date and restores it after the plain warning', async () => {
     const fetchMock = stub({ deleted: [deletedBase] });
     shown(<DeletedProjects initial={[deletedBase]} />);
-    expect(screen.getByText('Deleted, restorable until 31 December 2026')).toBeTruthy();
-    expect(restoreDeadline('2026-12-31T10:00:00.000Z')).toBe('31 December 2026');
+    expect(screen.getByText('Deleted, restorable until 31 December 2026 at 10:00 UTC')).toBeTruthy();
+    expect(restoreDeadline('2026-12-31T10:00:00.000Z')).toBe('31 December 2026 at 10:00 UTC');
     expect(screen.getByRole('link', { name: `History of ${PROJECT_ID}` }).getAttribute('href')).toBe('/activity?projectId=target-1');
     // Not removable while Google still keeps it.
     expect(screen.queryByRole('button', { name: /Remove .* from the list/ })).toBeNull();
@@ -314,6 +314,34 @@ describe('Deleted projects on the Projects page', () => {
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Remove from list' })); });
     expect(fetchMock).toHaveBeenCalledWith('/api/cloud-targets/target-1/deletion/dismiss', expect.objectContaining({ method: 'POST' }));
     await waitFor(() => expect(screen.queryByText('Permanently deleted')).toBeNull());
+  });
+
+  it('a project Google does not show to this account: says so with the date, Restore disabled with why, not removable', () => {
+    const hidden: DeletedProject = {
+      ...deletedBase, status: 'not_visible',
+      note: notVisibleProject.note(deletedBase.restorableUntil),
+      restoreDisabledReason: notVisibleProject.restoreDisabledReason(deletedBase.restorableUntil),
+    };
+    stub({ deleted: [hidden] });
+    shown(<DeletedProjects initial={[hidden]} />);
+    expect(screen.getByText('Deleted, not visible to your Google account')).toBeTruthy();
+    expect(screen.queryByText('Permanently deleted')).toBeNull();
+    expect(document.body.textContent).toContain('Soldeck counts it as deleted for good from 31 December 2026 at 10:00 UTC.');
+    const restore = screen.getByRole('button', { name: `Restore ${PROJECT_ID}` });
+    expect(isBlocked(restore)).toBe(true);
+    expect(gatedReason(restore)).toContain('An account with a role in the project can restore it until 31 December 2026 at 10:00 UTC.');
+    expect(screen.queryByRole('button', { name: /Remove .* from the list/ })).toBeNull();
+  });
+
+  it('past the 30 days with no answer from Google: not called permanently deleted, neither Restore nor Remove', () => {
+    const unanswered: DeletedProject = { ...deletedBase, status: 'unknown', note: unansweredProject.note };
+    stub({ deleted: [unanswered] });
+    shown(<DeletedProjects initial={[unanswered]} />);
+    expect(screen.getByText('Deleted over 30 days ago, no answer from Google Cloud yet')).toBeTruthy();
+    expect(screen.queryByText('Permanently deleted')).toBeNull();
+    expect(document.body.textContent).toContain('Reload the page to ask again.');
+    expect(screen.queryByRole('button', { name: /^Restore/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Remove .* from the list/ })).toBeNull();
   });
 
   it('offers "Add back to Soldeck" for a project somebody restored in Google Cloud', () => {

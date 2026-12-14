@@ -25,7 +25,7 @@ A new secret is created empty. Once it is created, set its first value before bo
 Open the secret from the **Resources** tab (or use the row action). Click **Set value** if the secret has no value yet, or **Rotate** once it already has one. Your signed-in Google account needs `secretmanager.versions.add`.
 
 1. Enter the **New value** (from 1 byte up to 64 KiB). Use **Show value** or **Hide value** to check what you typed. The value is stored verbatim, including any leading or trailing spaces.
-2. Click **Set value** (for the first value) or **Add secret version** (when rotating). Earlier versions remain in Secret Manager.
+2. Click **Set value** (for the first value) or **Rotate** (when rotating). Earlier versions remain in Secret Manager.
 
 Soldeck sends the plaintext straight to Secret Manager and never writes it to its own database or **Activity** (see [Security](../SECURITY.md)). Soldeck never displays stored secret values back to you.
 
@@ -61,16 +61,16 @@ A plain environment variable of a managed service or job cannot use the same nam
 
 ![A secret page: name, environment variable, versions and the connected services. The value is never shown](images/secret.png)
 
-Click any secret to open its detail page. The header shows **Set value** or **Rotate**, a link to Secret Manager in the Google Cloud Console, refresh controls and a menu. The menu holds **Edit configuration** and **Delete secret** for managed secrets, or **Delete from Google Cloud** for external secrets.
+Click any secret to open its detail page. The header shows **Set value** or **Rotate**, a link to Secret Manager in the Google Cloud Console, refresh controls and a menu. The menu holds **Edit configuration** and **Delete secret…** for managed secrets, or **Delete secret…** alone for external secrets.
 
 The secret page has three tabs: **Overview**, **Versions** and **Settings**. Secrets do not have a Logs & Metrics tab; recent changes recorded by Google Cloud appear under **Versions**.
 
-- **Overview**: shows **Name**, **Environment** (for managed secrets), and the injected **Environment variable**. It also shows **Current version** and **Version in use** (for managed secrets) or **Latest version** (for external secrets), plus the list of bound services and jobs.
+- **Overview**: shows **Name**, **Environment** (for managed secrets), and **Environment variable**, the name a managed secret is injected under. An external secret shows the same kind of name, but Soldeck does not inject external secrets into anything. It also shows **Current version** and **Version in use** (for managed secrets) or **Latest version** (for external secrets), plus the list of bound services and jobs.
 - **Versions**: lists Secret Manager versions newest first with creation time and status (never values), followed by **Recent changes in GCP**.
 - **Settings**: for a managed secret, holds **Edit configuration** (to change **Bound workloads**) and **Delete secret**. For an external secret, holds **Delete secret from Google Cloud**.
 
 ## Editing and deleting a Secret
 
 - **Editing a Managed Secret**: click **Edit configuration** on the **Settings** tab or in the header menu to add or remove **Bound workloads**. Soldeck previews and applies the IAM and workload changes. External secrets cannot be edited in Soldeck beyond adding a new version with **Rotate**.
-- **Deleting a Managed Secret**: requires `secretmanager.secrets.delete`. Open **Settings** and click **Delete secret** (or delete it from the **Resources** tab). Soldeck previews the removal and, once applied, destroys the Secret Manager secret and every version of it.
-- **Deleting an External Secret**: requires `secretmanager.secrets.delete`. Use **Delete secret** on **Settings** or **Delete from Google Cloud** in the menu, type the exact secret name and confirm. Soldeck deletes the Secret Manager secret and its versions directly in Google Cloud (see [Existing resources](existing-resources.md)).
+- **Deleting a Managed Secret**: requires `secretmanager.secrets.delete`. Open **Settings** and click **Delete secret…**, or choose **Delete secret…** in the page's menu or the secret's row menu on the **Resources** tab. Soldeck previews the removal and, once applied, destroys the Secret Manager secret and every version of it.
+- **Deleting an External Secret**: requires `secretmanager.secrets.delete`. Use **Delete secret…** on **Settings** or in the menu, type the exact secret name and confirm. Soldeck deletes the Secret Manager secret and its versions directly in Google Cloud (see [Existing resources](existing-resources.md)).

@@ -84,7 +84,7 @@ Opening a project takes you to its default environment workspace. From the heade
 
 In Soldeck's data model, an application groups one or more environments. Each environment is an isolated stage (such as `default`, `staging`, or `prod`) inside a Cloud Target, with its own OpenTofu state. When you add a project, Soldeck creates its `default` environment under a grouping named after the project ID. It is Standard and reviews changes to resources before they are applied. If an earlier record of the same project ID already uses the name `default`, the new one is called `default-` followed by the first eight characters of the project's Soldeck id.
 
-Opening a page never changes anything in Soldeck, apart from remembering what Google answered (which projects and permissions your account has, billing figures, whether a deleted project is gone for good). Work whose background job stopped (a sync, a change, a rollback, an adoption) is marked failed by the worker within a minute, not by the page that shows it. A project can be left without an environment when you forget or delete its last one, or when an older version of Soldeck added it and nobody opened it. Its page then says so and offers **Create the default environment**, which creates the same `default` environment and opens it.
+Opening a page never changes anything in Soldeck, apart from remembering what Google answered (which projects and permissions your account has, and billing figures). Work whose background job stopped (a sync, a change, a rollback, an adoption) is marked failed by the worker within a minute, not by the page that shows it. A project can be left without an environment when you forget or delete its last one, or when an older version of Soldeck added it and nobody opened it. Its page then says so and offers **Create the default environment**, which creates the same `default` environment and opens it.
 
 To add an environment:
 
@@ -176,12 +176,16 @@ Soldeck allows **Delete project** only when:
 2. Nothing Soldeck manages is left in any environment of the project, and no change, deployment, operation, teardown, or application deletion is running, queued or awaiting confirmation. This check protects Soldeck's records and cannot be overridden.
 3. You type the exact project ID to confirm.
 
-Google keeps a deleted project for 30 days. During that time, it appears on the Projects page under **Deleted projects** as **Deleted, restorable until** `<date>`.
+Google keeps a deleted project for 30 days. During that time, it appears on the Projects page under **Deleted projects** as **Deleted, restorable until** `<date and time>`. Dates on this list are shown with their time in UTC, so you can read the deadline in your own time zone.
+
+The 30 days count from the latest deletion. When Google reports the project as deleted, Soldeck uses Google's own deletion time, so a project somebody restored and deleted again outside Soldeck gets its new deadline. Opening the list only shows that time. Soldeck's worker checks the deleted projects every hour while someone is signed in, and stores a later deletion time it finds, with an entry in Activity; then an account that Google does not show the project to is judged by the latest deletion too. If no account signed in to this install can see the project, Soldeck only knows the deletion it recorded.
 
 - Choose **Restore** (needs `resourcemanager.projects.undelete`) to call `projects.undelete` and manage the project again.
 - Some data (such as Cloud Storage buckets and Pub/Sub) may already be gone, services can take up to 36 hours to recover, and you must re-link a billing account in Google Cloud yourself.
 - If someone already restored the project outside Soldeck, the button reads **Add back to Soldeck**.
-- After 30 days (or when Google no longer returns the project), it shows **Permanently deleted**. You can then choose **Remove from list** to hide it while keeping its activity history.
+- If Google Cloud does not show the project to your Google account during the 30 days, it shows **Deleted, not visible to your Google account**. Google gives the same answer when a project was deleted for good and when your account lost its role in it, so Soldeck does not guess: **Restore** is disabled for your account, the entry stays, and nothing is recorded. Another account that still has a role in the project sees it as restorable.
+- After 30 days, when Google no longer keeps the project, it shows **Permanently deleted**. You can then choose **Remove from list** to hide it while keeping its activity history.
+- After 30 days, if Soldeck could not ask Google Cloud just now, it shows **Deleted over 30 days ago, no answer from Google Cloud yet** and offers neither **Restore** nor **Remove from list**. Reload the page to ask again.
 
 ## Tearing down or deleting an Environment
 

@@ -19,7 +19,7 @@ function parseOrigin(value: string): 'managed' | 'external' {
 }
 
 const answer = (run: () => Promise<Response>) => respond(run, {
-  failure: 'Service traffic control request failed. Check the Soldeck configuration and try again.',
+  failure: 'Service traffic request failed. Try again.',
   errors: error => {
     if (error instanceof InvalidOperationError) {
       return jsonNoStore({ error: error.message }, { status: 400 });

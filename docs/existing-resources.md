@@ -15,7 +15,7 @@ A sync scans the connected project for six resource kinds created outside Soldec
 
 External resources (found in the project and not created by Soldeck) are labelled **Existing in GCP** (or **GCP** in compact badges). Where they appear depends on whether they are linked to an environment:
 
-- **Linked to an Environment**: appear on that environment's **Resources** tab alongside managed resources (created by Soldeck). You can filter the list by origin: **Managed by Soldeck** or **Existing in GCP**.
+- **Linked to an Environment**: appear on that environment's **Resources** tab alongside managed resources (created by Soldeck). A resource is linked when something Soldeck manages in that environment is connected to it, when it carries the label `soldeck-env` with the environment's id, or, for a schedule, when it starts a job the environment manages. You can filter the list by origin: **Managed by Soldeck** or **Existing in GCP**.
 - **Not in any Environment**: appear on the project **Map** tab under **Not in any environment** (see [Project map](project-map.md)). When unassigned resources exist, a banner on the **Resources** tab links straight to them.
 
 ## What you can see and do
@@ -24,19 +24,19 @@ Configuration of an external resource is read-only in Soldeck; edit its structur
 
 | Kind | What you can see and do in Soldeck |
 | --- | --- |
-| Service | Inspect status, revisions, traffic, custom domains, logs and metrics; shift traffic, roll back or manage custom domains (asks before each change unless you switch to **Change without asking**, switchable back to **Ask before each change**); **Adopt into Soldeck** (in the project's default region); **Delete from Google Cloud**. |
-| Job | Inspect executions and logs; trigger a run (**Run job**); **Delete from Google Cloud**. |
-| Database | Inspect status, metrics, logs, backups, users, databases and replicas; take backups, restore, clone, fail over, import/export, manage users/databases; connect a managed service or job to it; **Delete from Google Cloud**. |
-| Bucket | Inspect live configuration and a sample of the first 100 files; **Browse objects** in Google Cloud Console; **Delete from Google Cloud** (optionally emptying objects first). |
-| Secret | Inspect versions (never values) and **Recent changes in GCP**; add a version with **Rotate**; **Delete from Google Cloud**. |
-| Schedule | Listed on the **Resources** tab of an environment it is linked to, or in **Not in any environment** (no detail page); open in Google Cloud Console or **Delete from Google Cloud**. |
+| Service | Inspect status, revisions, traffic, custom domains, logs and metrics; shift traffic, roll back or manage custom domains (asks before each change unless you switch to **Change without asking**, switchable back to **Ask before each change**); **Adopt into Soldeck** (in the project's default region); **Delete service…**. |
+| Job | Inspect executions and logs; trigger a run (**Run job**); **Delete job…**. |
+| Database | Inspect status, metrics, logs, backups, users, databases and replicas; take backups, restore, clone, fail over, import/export, manage users/databases; connect a managed service or job to it; **Delete database…**. |
+| Bucket | Inspect live configuration and a sample of the first 100 files; **Browse objects** in Google Cloud Console; **Delete bucket…** (optionally emptying objects first). |
+| Secret | Inspect versions (never values) and **Recent changes in GCP**; add a version with **Rotate**; **Delete secret…**. |
+| Schedule | Listed on the **Resources** tab of an environment it is linked to, or in **Not in any environment** (no detail page); open in Google Cloud Console or **Delete schedule…**. |
 
 ## Adopting an existing Service
 
 Only Cloud Run services in the project's default region can be adopted into a Soldeck environment. Jobs, databases, buckets, secrets, schedules and services in other regions stay **Existing in GCP**.
 
 1. Open the service's page (or its row menu on **Not in any environment**) and choose **Adopt into Soldeck**.
-2. Pick the **Target Environment** (shown when the project has more than one environment) and click **Preview adoption**.
+2. Pick the **Target Environment** and click **Preview adoption**. When the project has one environment, there is nothing to pick: the sheet shows that environment.
 3. Review the preview. Soldeck inspects the live service, checks referenced Cloud SQL and Secret Manager dependencies (**In inventory**, **Scope unread** or **Not in inventory**), and prepares an import preview that changes nothing in Google Cloud (`Import 1 · Create 0 · Update 0 · Destroy 0`).
 4. Click **Confirm adoption**. On a Protected environment, type the environment name first.
 
@@ -54,7 +54,7 @@ To stop tracking an adopted service in Soldeck, choose **Release ownership** on 
 
 ## Deleting an External Resource
 
-Every external resource kind offers **Delete from Google Cloud** (or **Delete `<kind>`** on its **Settings** tab) when your signed-in Google account holds the matching delete permission. The permissions are `run.services.delete`, `run.jobs.delete`, `cloudsql.instances.delete`, `secretmanager.secrets.delete`, `storage.buckets.delete` and `cloudscheduler.jobs.delete` (see [Safety and permissions](safety-and-permissions.md)).
+Every external resource kind offers **Delete `<kind>`…** (in its row menu, its page's menu and on its **Settings** tab) when your signed-in Google account holds the matching delete permission. The permissions are `run.services.delete`, `run.jobs.delete`, `cloudsql.instances.delete`, `secretmanager.secrets.delete`, `storage.buckets.delete` and `cloudscheduler.jobs.delete` (see [Safety and permissions](safety-and-permissions.md)).
 
 1. Soldeck displays **Soldeck didn't create this**, states what will be deleted from Google Cloud, and checks preconditions.
 2. Complete any kind-specific choice:
@@ -78,7 +78,7 @@ To claim a service:
 
 Claiming imports the service into Soldeck the same way Adopt does and changes nothing in Google Cloud.
 
-When **Add to an Environment** or **This is mine** fails, the message says what Google or OpenTofu said: the permission your account is missing and on which resource, the API that is off, or that the service no longer exists. It never contains a token, a password, a private key, the email address of a person (also when it is URL-encoded or not written in ASCII), the user name of your computer, or a path on your computer. The address of a service account, of a Google group (`group:...`) and the `git@` of a Git address stay, because they name no person. A rule about a password ("password: must be at least 8 characters") also stays; a password written as a value is removed. If the failure happened after the import had started, the message begins "The isolated state change needs administrator reconciliation." and the reason follows, also when the service or its records changed under the preview. A failure Soldeck did not foresee (a defect in Soldeck) says "The worker log has the details." and is written to the terminal where Soldeck runs.
+When **Adopt into Soldeck** or **This is mine** fails, the message says what Google or OpenTofu said: the permission your account is missing and on which resource, the API that is off, or that the service no longer exists. It never contains a token, a password, a private key, the email address of a person (also when it is URL-encoded or not written in ASCII), the user name of your computer, or a path on your computer. The address of a service account, of a Google group (`group:...`) and the `git@` of a Git address stay, because they name no person. A rule about a password ("password: must be at least 8 characters") also stays; a password written as a value is removed. If the failure happened after the import had started, the message begins "The isolated state change needs administrator reconciliation." and the reason follows, also when the service or its records changed under the preview. A failure Soldeck did not foresee (a defect in Soldeck) says "The worker log has the details." and is written to the terminal where Soldeck runs.
 
 Cancelling a preview that is still being prepared stops OpenTofu within a few seconds. Soldeck asks Google for nothing more for it and saves no plan.
 
@@ -98,11 +98,11 @@ System resources carry one of three badges:
 - **Holds Soldeck records**: any other bucket found to contain `soldeck/` or `soldeck-artifacts/` objects.
 - **Previous records location (kept)**: an old state bucket after you move state.
 
-Changing, emptying, adopting or deleting a system resource is allowed only after an explicit confirmation explaining what would break.
+Before Soldeck changes, empties, adopts or deletes a system resource, it asks "Are you sure?" and says what would break. It goes ahead once you confirm.
 
 ## Outside changes (drift)
 
-Soldeck detects changes made outside Soldeck (also called drift) by comparing two full syncs in a row across services, jobs, databases, secrets and buckets. If Soldeck could not read a resource type during a sync, it skips that type and does not flag those resources as deleted.
+Soldeck detects changes made outside Soldeck (also called drift) by comparing each sync with the one before it, for services, jobs, databases, secrets and buckets. Schedules are not compared. A kind of resource (for jobs, each region) is compared only when both syncs read it in full; if either could not, Soldeck skips it and flags nothing in it as added or deleted. For each kind it compares a fixed set of settings, for example the image, CPU, memory and scaling of a service, the tier, disk and backups of a database, and the storage class, versioning and public access of a bucket.
 
 Open the project **Map** tab and select **Outside changes**. The count badge on **Map** and **Outside changes** shows how many items are still open.
 

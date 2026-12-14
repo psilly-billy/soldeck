@@ -31,6 +31,67 @@ export function projectRestorableUntil(deletedAt: Date | string): Date {
   return new Date(time + PROJECT_RESTORE_DAYS * 24 * 60 * 60_000);
 }
 
+const DAY_IN_WORDS = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+/** "7 January 2027": the same on the server and in every browser; empty for a time that cannot be read. */
+export function dayInWords(value: Date | string): string {
+  const time = typeof value === 'string' ? Date.parse(value) : value.getTime();
+  return Number.isNaN(time) ? '' : DAY_IN_WORDS.format(new Date(time));
+}
+
+const TIME_IN_WORDS = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' });
+
+/**
+ * "7 January 2027 at 10:00 UTC": a deadline as the moment it is, with its time zone, the same on
+ * the server and in every browser. A date alone would be read as the reader's own day, which can
+ * be a day off; empty for a time that cannot be read.
+ */
+export function momentInWords(value: Date | string): string {
+  const time = typeof value === 'string' ? Date.parse(value) : value.getTime();
+  return Number.isNaN(time) ? '' : `${DAY_IN_WORDS.format(new Date(time))} at ${TIME_IN_WORDS.format(new Date(time))} UTC`;
+}
+
+/** The sentences for a deleted project Google does not show to the signed-in account (`not_visible`). */
+export const notVisibleProject = {
+  note: (restorableUntil: Date | string) => 'Google Cloud does not show this project to your Google account. Google gives the same '
+    + 'answer when the project was deleted for good and when your account no longer has a role in it, so Soldeck cannot tell '
+    + `which. Soldeck counts it as deleted for good from ${momentInWords(restorableUntil)}.`,
+  restoreDisabledReason: (restorableUntil: Date | string) => 'Google Cloud does not show this project to your Google account, so '
+    + `your account cannot restore it. An account with a role in the project can restore it until ${momentInWords(restorableUntil)}.`,
+  removeRefused: (restorableUntil: Date | string) => 'Google Cloud does not show this project to your Google account, but it may '
+    + `still be restorable by an account that has a role in it. It stays on the list until ${momentInWords(restorableUntil)}.`,
+};
+
+/** The sentences for a deleted project past its 30 days that Google could not be asked about (`unknown`). */
+export const unansweredProject = {
+  note: 'Soldeck could not ask Google Cloud about this project just now, so it cannot tell whether Google has deleted it for good. '
+    + 'Reload the page to ask again.',
+  removeRefused: 'Soldeck could not ask Google Cloud about this project just now, so it cannot tell whether Google has deleted it '
+    + 'for good. It stays on the list. Try again in a moment.',
+};
+
+/**
+ * When the deletion that counts was asked for: Google's own `deleteTime` when Google reports the
+ * project as deleted (the latest deletion, also after a restore and a second deletion outside
+ * Soldeck), otherwise the time Soldeck stored. Pure: a read uses it and stores nothing.
+ */
+export function effectiveDeletedAt(storedDeletedAt: Date | string, google: Pick<GoogleProjectLifecycle, 'state' | 'deleteTime'>): Date {
+  const stored = typeof storedDeletedAt === 'string' ? new Date(storedDeletedAt) : storedDeletedAt;
+  if (google.state !== 'DELETE_REQUESTED' || !google.deleteTime) return stored;
+  const reported = Date.parse(google.deleteTime);
+  return Number.isNaN(reported) ? stored : new Date(reported);
+}
+
+/**
+ * Whether Google's deletion time names a later deletion than the one Soldeck stored: the project
+ * was restored and deleted again outside Soldeck. Soldeck stores Google's own time when it deletes
+ * a project (or its clock when Google does not say), so a few minutes apart is the same deletion.
+ */
+export function isLaterDeletion(storedDeletedAt: Date | string, effective: Date): boolean {
+  const stored = typeof storedDeletedAt === 'string' ? Date.parse(storedDeletedAt) : storedDeletedAt.getTime();
+  return effective.getTime() - stored > 10 * 60_000;
+}
+
 /** What Google says about a project right now. */
 export type GoogleProjectState =
   /** In use. */
@@ -280,10 +341,21 @@ Pick<ProjectContents, 'thisInstall' | 'otherInstalls' | 'recordsBuckets' | 'sold
 
 /**
  * - `restorable`: Google keeps the project; it can be restored until `restorableUntil`.
+ * - `not_visible`: inside the 30 days, Google does not show the project to the signed-in account.
+ *   Google answers a project deleted for good and one the account lost its role in alike (403 or
+ *   404, on purpose), so Soldeck cannot tell which. Decided per account from Google's answer of the
+ *   moment; nothing is stored, so another account that still sees the project is not affected.
  * - `active_again`: somebody restored it outside Soldeck: it only has to be added back.
- * - `permanently_deleted`: the 30 days are over, or Google no longer shows the project.
+ * - `permanently_deleted`: the 30 days are over and Google answered without reporting the project
+ *   as kept. That is the only evidence Soldeck counts as certain: before then a project that is not
+ *   shown may still be restorable by an account that has a role in it.
+ * - `unknown`: the 30 days are over, but Google could not be asked just now. Neither restore nor
+ *   remove is offered until Google answers.
+ *
+ * The 30 days count from Google's own `deleteTime` when Google reports the project as deleted, and
+ * otherwise from the deletion Soldeck stored (`effectiveDeletedAt`).
  */
-export type DeletedProjectStatus = 'restorable' | 'active_again' | 'permanently_deleted';
+export type DeletedProjectStatus = 'restorable' | 'not_visible' | 'active_again' | 'permanently_deleted' | 'unknown';
 
 /** A project that was deleted in Google Cloud, as Soldeck lists it. */
 export interface DeletedProject {
@@ -305,12 +377,17 @@ export interface DeletedProject {
   note: string | null;
 }
 
-/** The status of a deleted project from what Soldeck recorded and what Google says now. */
+/**
+ * The status of a deleted project from when it was deleted and what Google says now to the
+ * signed-in account. Pure: a read decides it again each time and stores nothing.
+ */
 export function deletedProjectStatus(input: {
-  deletedAt: Date | string; purgedAt: Date | string | null; google: GoogleProjectState; now: Date;
+  deletedAt: Date | string; google: GoogleProjectState; now: Date;
 }): DeletedProjectStatus {
   if (input.google === 'ACTIVE') return 'active_again';
   if (input.google === 'DELETE_REQUESTED') return 'restorable';
-  if (input.purgedAt || input.google === 'NOT_VISIBLE') return 'permanently_deleted';
-  return input.now.getTime() >= projectRestorableUntil(input.deletedAt).getTime() ? 'permanently_deleted' : 'restorable';
+  if (input.now.getTime() >= projectRestorableUntil(input.deletedAt).getTime()) {
+    return input.google === 'UNKNOWN' ? 'unknown' : 'permanently_deleted';
+  }
+  return input.google === 'NOT_VISIBLE' ? 'not_visible' : 'restorable';
 }

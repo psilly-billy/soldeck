@@ -335,10 +335,13 @@ function addressOf(template: string, fill: Record<string, string> = {}): { pathn
 interface Answer { status: number; body: string; headers: string; requestId: boolean }
 
 async function answerOf(response: Response): Promise<Answer> {
+  // A rate limit's countdown can tick by a second between two calls, so its value is compared as "a number".
   const headers = [...response.headers.entries()].filter(([name]) => name.toLowerCase() !== 'x-request-id')
+    .map(([name, value]): [string, string] => (name.toLowerCase() === 'retry-after' ? [name, '<seconds>'] : [name, value]))
     .sort(([a], [b]) => a.localeCompare(b));
+  const body = (await response.text()).replace(/"retryAfterSeconds":\d+/g, '"retryAfterSeconds":<seconds>');
   // X-Request-Id is new for every request by design; that it is there is compared, not its value.
-  return { status: response.status, body: await response.text(), headers: JSON.stringify(headers), requestId: Boolean(response.headers.get('x-request-id')) };
+  return { status: response.status, body, headers: JSON.stringify(headers), requestId: Boolean(response.headers.get('x-request-id')) };
 }
 
 async function callRoute(handler: Handler, method: Method, pathname: string, params: Record<string, string>,
@@ -930,6 +933,12 @@ describe('an address that names nothing is answered exactly like the address of 
       const missing = await callRoute(module[method]!, method, '/api/audit-log/999999999', { id: '999999999' });
       expect(hidden, method).toEqual(missing);
       expect(hidden.status, method).toBe(method === 'GET' ? 404 : 405);
+      // The same "Not found." as every other route's hidden or missing address, also for a value that is no number.
+      if (method === 'GET') {
+        expect(isUniform(hidden)).toBe(true);
+        const unreadable = await callRoute(module.GET!, 'GET', '/api/audit-log/not-a-number', { id: 'not-a-number' });
+        expect(isUniform(unreadable)).toBe(true);
+      }
     }
     const seen = await callRoute(module.GET!, 'GET', `/api/audit-log/${world.visible.auditEntry}`, { id: world.visible.auditEntry });
     expect(seen.status).toBe(200);

@@ -112,7 +112,7 @@ function requireReviewedServiceEtag(body: Record<string, unknown>): string {
 }
 
 const answer = (run: () => Promise<Response>) => respond(run, {
-  failure: 'Day-2 Operation request failed. Check the Soldeck configuration and try again.',
+  failure: 'Operation request failed. Try again.',
   errors: error => {
     if (error instanceof JobError) {
       return jsonNoStore({ error: error.message, code: error.code }, { status: error.status });

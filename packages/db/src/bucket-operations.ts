@@ -5,7 +5,7 @@ import type { PgBoss } from 'pg-boss';
 import { isUuid } from '../../core/src/applications';
 import type { ActorContext } from '../../core/src/actor';
 import {
-  BucketError, parseExternalBucketDeleteRequest, parseManagedBucketDeleteRequest,
+  BucketError, RETENTION_LOCKED_DELETE_MESSAGE, parseExternalBucketDeleteRequest, parseManagedBucketDeleteRequest,
   type BucketDeleteProgress, type BucketObjectVersion, type BucketsPort,
   type ExternalBucketDeleteRequest,
 } from '../../core/src/buckets';
@@ -89,11 +89,11 @@ async function projectChecks(client: PoolClient, organizationId: string, project
   return { warnings, protectedEnvironments };
 }
 
-/** Text of the `in_use` warning for emptying a bucket that has (or may have) objects. */
+/** Text of the `not_empty` warning for emptying a bucket that has (or may have) objects. */
 export const NON_EMPTY_BUCKET_WARNING = 'This bucket is not empty. Emptying it deletes every object in it, older versions included.';
 export const UNLISTED_BUCKET_WARNING = 'Soldeck could not list what is in this bucket. Emptying it deletes everything in it.';
 
-function validateMetadata(metadata: Awaited<ReturnType<BucketsPort['readBucket']>>, input: ExternalBucketDeleteRequest) {
+function validateMetadata(metadata: Awaited<ReturnType<BucketsPort['readBucket']>>, input: ExternalBucketDeleteRequest, running = false) {
   const { identity } = metadata;
   const expected = input.expectedIdentity;
   if (identity.projectId !== expected.projectId || identity.projectNumber !== expected.projectNumber ||
@@ -103,7 +103,12 @@ function validateMetadata(metadata: Awaited<ReturnType<BucketsPort['readBucket']
   if (metadata.metageneration !== input.expectedMetageneration) {
     throw new BucketError('metageneration_changed', 'The bucket metadata changed.', 412);
   }
-  if (metadata.retentionPolicy?.isLocked) throw new BucketError('retention_locked', 'Bucket retention is locked.');
+  // At request time nothing was deleted yet; while the deletion runs, a lock added meanwhile may have stopped it after some files.
+  if (metadata.retentionPolicy?.isLocked) {
+    throw new BucketError('retention_locked', running
+      ? 'This bucket now has a locked retention policy, so Google Cloud will not delete the files still under retention. The deletion stopped here; files deleted before this point are gone. Delete the bucket in the Google Cloud console once every file is past its retention time.'
+      : RETENTION_LOCKED_DELETE_MESSAGE);
+  }
 }
 
 function validateTarget(bucket: BucketRecord, projectId: string, bucketName: string, targetId?: string) {
@@ -189,7 +194,7 @@ async function admitExternalBucketDeleteNow(pool: Pool, boss: PgBoss, actor: Act
         foreignInstallBucketWarning({ labels: observation.labels }),
         ...project.warnings,
         input.emptyBeforeDelete && observation.objects.hasObjects !== false
-          ? { code: 'in_use', message: observation.objects.hasObjects ? NON_EMPTY_BUCKET_WARNING : UNLISTED_BUCKET_WARNING } : null,
+          ? { code: 'not_empty', message: observation.objects.hasObjects ? NON_EMPTY_BUCKET_WARNING : UNLISTED_BUCKET_WARNING } : null,
       ]));
       const operationId = randomUUID();
       const operationType = input.emptyBeforeDelete ? 'bucket_empty_and_delete' : 'bucket_delete';
@@ -309,7 +314,7 @@ export async function runBucketOperation(pool: Pool, boss: PgBoss, port: Buckets
         foreignInstallBucketWarning({ labels: live.labels }),
         systemBucketWarning({ projectId, bucketName, labels: live.labels }, systemConfig),
       ]);
-      validateMetadata(live, input);
+      validateMetadata(live, input, true);
       // The content check for Soldeck state (any install's) before this invocation deletes any
       // object or the bucket. Never after the final delete was submitted.
       if (!stateChecked && !finalIntent) {

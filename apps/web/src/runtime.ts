@@ -132,6 +132,11 @@ export async function getJobsRuntime(actor: ActorContext) {
   return jobs(pool, actor, jobsPort);
 }
 
+/** Cloud Storage as the signed-in account (fake in the fake cloud mode): a managed bucket's removal reads it first. */
+export function getBucketsPort() {
+  return bucketPort;
+}
+
 export async function getBucketsRuntime(actor: ActorContext) {
   const { pool } = await getRuntime();
   return buckets(pool, actor, bucketPort);

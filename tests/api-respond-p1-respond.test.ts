@@ -110,7 +110,7 @@ const CASES: readonly Case[] = [
   {
     name: 'cloud-target-api',
     call: () => listCloudTargets(boom, get('/api/cloud-targets')),
-    failure: 'Project request failed. Check the Soldeck configuration and try again.',
+    failure: 'Project request failed. Try again.',
   },
   {
     name: 'database-admin-api',
@@ -144,7 +144,7 @@ const CASES: readonly Case[] = [
   {
     name: 'external-resources-api',
     call: () => listExternalResources(get('/api/external-resources'), boom),
-    failure: 'External Resource request failed. Check the Soldeck configuration and try again.',
+    failure: 'External Resource request failed. Try again.',
   },
   {
     name: 'external-resources-api (discovery status)',

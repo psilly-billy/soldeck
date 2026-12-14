@@ -2,9 +2,10 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { LoaderCircle, ShieldCheck, Trash2 } from 'lucide-react';
-import type {
-  BucketDeleteProgress, BucketDetail, BucketObservation, ExternalResourceDeleteAccepted,
-  OperationRecord, StructuralChange,
+import {
+  softDeleteRetentionSeconds,
+  type BucketDeleteProgress, type BucketDetail, type BucketObservation, type ExternalResourceDeleteAccepted,
+  type OperationRecord, type StructuralChange,
 } from '@soldeck/core';
 import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
@@ -14,7 +15,9 @@ import { errorMessage, fetchJson, isOverrideCancelled, sendWithOverrides } from 
 import { plainMessage } from '@/lib/plain-messages';
 import { workspaceHref } from '@/lib/workspace-urls';
 import { ExternalDeleteDialog, LeaveWhenDeleted } from '@/components/workspace/external-delete-dialog';
+import { deleteActionLabel } from '@/components/workspace/model';
 import { formatSampledBytes } from './bucket-observation';
+import { bucketDeletionRecovery } from './bucket-recovery';
 
 const POLL_MS = 2500;
 const ACTIVE_OP_STATUSES = new Set(['queued', 'awaiting_confirmation', 'running']);
@@ -23,7 +26,7 @@ const PHASE_LABELS: Record<string, string> = {
   validating: 'Checking the bucket', emptying: 'Deleting files', deleting_bucket: 'Deleting the bucket', verifying: 'Confirming',
 };
 const CHANGE_STATUS_LABELS: Record<string, string> = {
-  planning: 'Planning', awaiting_confirmation: 'Waiting for your approval', applying: 'Removing', succeeded: 'Removed',
+  planning: 'Planning', awaiting_confirmation: 'Waiting for your approval', applying: 'Deleting', succeeded: 'Deleted',
   failed: 'Failed', recovery_required: 'Needs recovery', cancelled: 'Cancelled', expired: 'Expired',
   discarded: 'Discarded',
 };
@@ -40,12 +43,16 @@ function readProgress(operation: OperationRecord): BucketDeleteProgress | null {
   };
 }
 
+/** The id of the typed-name field of a Managed bucket's removal, which the header menu focuses. */
+export const BUCKET_REMOVE_CONFIRMATION_ID = 'bucket-remove-confirmation';
+
 export function BucketDangerZone({
   detail,
   observation,
   observationError,
   onMutated,
   deleteReason,
+  externalDialog,
 }: {
   detail: BucketDetail;
   observation: BucketObservation | null;
@@ -56,6 +63,8 @@ export function BucketDangerZone({
    * server's reason), or null.
    */
   deleteReason: string | null;
+  /** Whether the deletion dialog of a bucket Soldeck did not create is open, when the page controls it (its header menu opens it too). */
+  externalDialog?: { open: boolean; setOpen: (open: boolean) => void };
 }) {
   // Managed bucket state
   const [managedConfirm, setManagedConfirm] = useState('');
@@ -67,12 +76,16 @@ export function BucketDangerZone({
   const [confirmingPlan, setConfirmingPlan] = useState(false);
 
   // External bucket state
-  const [externalDialogOpen, setExternalDialogOpen] = useState(false);
+  const [ownDialogOpen, setOwnDialogOpen] = useState(false);
+  const externalDialogOpen = externalDialog?.open ?? ownDialogOpen;
+  const setExternalDialogOpen = externalDialog?.setOpen ?? setOwnDialogOpen;
   const [activeOperation, setActiveOperation] = useState<OperationRecord | null>(null);
   const [correlationId, setCorrelationId] = useState<string | null>(null);
   const [pollError, setPollError] = useState('');
 
   const retentionLocked = observation?.retentionPolicy?.isLocked === true;
+  // What is true after the deletion: restorable for the soft-delete retention, or gone for good.
+  const recovery = bucketDeletionRecovery(observation ? softDeleteRetentionSeconds(observation.softDeletePolicy) : null);
   // Approving the removal deletes the bucket: it needs the same permission as starting it.
   const approveReason = deleteReason;
   const canDelete = deleteReason === null;
@@ -160,7 +173,7 @@ export function BucketDangerZone({
       }
     } catch (err) {
       if (isOverrideCancelled(err)) return;
-      setManagedError(errorMessage(err, `Could not remove bucket ${detail.bucketName}.`));
+      setManagedError(errorMessage(err, `Could not delete bucket ${detail.bucketName}.`));
     } finally {
       setManagedSubmitting(false);
     }
@@ -185,7 +198,7 @@ export function BucketDangerZone({
       setProtectedConfirm('');
     } catch (err) {
       if (isOverrideCancelled(err)) return;
-      setManagedError(errorMessage(err, 'Could not confirm the removal plan.'));
+      setManagedError(errorMessage(err, 'Could not confirm the deletion.'));
     } finally {
       setConfirmingPlan(false);
     }
@@ -212,7 +225,7 @@ export function BucketDangerZone({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-destructive">
             <Trash2 className="size-4" aria-hidden="true" />
-            Remove this bucket
+            Delete this bucket
           </h2>
           {detail.environment?.protectionTier === 'protected' && (
             <StatusPill tone="warning">Protected Environment</StatusPill>
@@ -223,11 +236,9 @@ export function BucketDangerZone({
 
         <ul className="grid gap-1.5 text-xs leading-relaxed text-muted-foreground">
           <li>
-            Removing the bucket also deletes every file in it, including older versions of files.
+            Deleting the bucket also deletes every file in it, including older versions of files.
           </li>
-          <li>
-            Google Cloud may keep deleted data recoverable for a while (soft delete), so removal is not a promise of permanent erasure.
-          </li>
+          <li>{recovery}</li>
           {detail.provisioned && observation?.versioning.enabled && (
             <li>File versioning is on: older versions of files are removed too.</li>
           )}
@@ -242,33 +253,33 @@ export function BucketDangerZone({
         </ul>
 
         {detail.provisioned && retentionLocked && (
-          <InlineAlert tone="danger" title="Locked retention policy blocks removal">
-            This bucket has a locked retention policy. Soldeck can&apos;t remove it while the retention lock is active.
+          <InlineAlert tone="danger" title="Locked retention policy blocks deletion">
+            This bucket has a locked retention policy. Soldeck can&apos;t delete it while the retention lock is active.
           </InlineAlert>
         )}
 
         {deleteReason && (
-          <InlineAlert tone="warning" title="Bucket removal unavailable">{deleteReason}</InlineAlert>
+          <InlineAlert tone="warning" title="Bucket deletion unavailable">{deleteReason}</InlineAlert>
         )}
         {/* The action stays visible, disabled with the same reason (for example a missing GCP permission). */}
         {deleteReason && !managedDeleted && (
           <div>
             <GatedButton type="button" size="sm" variant="destructive" reason={deleteReason}>
-              {detail.provisioned ? 'Preview bucket removal' : 'Remove unprovisioned bucket'}
+              Delete bucket
             </GatedButton>
           </div>
         )}
 
         {managedDeleted && (
-          <InlineAlert tone="success" title="Bucket removed">
-            Removed unprovisioned bucket <code className="font-mono">{detail.bucketName}</code> from {detail.environment?.name}.
+          <InlineAlert tone="success" title="Bucket deleted">
+            Deleted unprovisioned bucket <code className="font-mono">{detail.bucketName}</code> from {detail.environment?.name}.
           </InlineAlert>
         )}
 
         {activeChange && (
           <div className="grid gap-3 rounded-xl border border-border bg-muted/20 p-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-semibold text-foreground">Removal preview</span>
+              <span className="font-semibold text-foreground">Deletion</span>
               <StatusPill
                 tone={
                   activeChange.status === 'succeeded' ? 'success'
@@ -282,17 +293,17 @@ export function BucketDangerZone({
               </StatusPill>
             </div>
             {activeChange.errorMessage && (
-              <InlineAlert tone="danger" title="Removal failed">{plainMessage(activeChange.errorMessage)}</InlineAlert>
+              <InlineAlert tone="danger" title="Deletion failed">{plainMessage(activeChange.errorMessage)}</InlineAlert>
             )}
             {activeChange.status === 'awaiting_confirmation' && detail.environment && (
               <form onSubmit={event => void confirmManagedPlan(event)} className="grid gap-2.5">
                 <p className="flex items-center gap-1.5 text-foreground">
                   <ShieldCheck className="size-3.5 text-warning" aria-hidden="true" />
-                  Type <code className="font-mono">{detail.environment.name}</code> to approve this removal.
+                  Type <code className="font-mono">{detail.environment.name}</code> to approve this deletion.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <Input
-                    aria-label={`Type ${detail.environment.name} to confirm the removal`}
+                    aria-label={`Type ${detail.environment.name} to confirm the deletion`}
                     value={protectedConfirm}
                     disabled={confirmingPlan || approveReason !== null}
                     className="max-w-xs font-mono text-xs"
@@ -306,7 +317,7 @@ export function BucketDangerZone({
                     disabled={confirmingPlan || protectedConfirm !== detail.environment.name}
                   >
                     {confirmingPlan && <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />}
-                    Confirm removal
+                    Confirm deletion
                   </GatedButton>
                 </div>
                 {approveReason && <p className="text-muted-foreground">{approveReason}</p>}
@@ -315,14 +326,15 @@ export function BucketDangerZone({
           </div>
         )}
 
-        {managedError && <InlineAlert tone="danger" title="Removal failed">{managedError}</InlineAlert>}
+        {managedError && <InlineAlert tone="danger" title="Deletion failed">{managedError}</InlineAlert>}
 
         {canDelete && !managedDeleted && (
           <form onSubmit={event => void submitManagedDelete(event)} className="grid gap-3 text-xs">
             <label className="grid gap-1 font-medium text-foreground">
-              <span>Type <code className="font-mono">{detail.bucketName}</code> to preview its removal</span>
+              <span>Type <code className="font-mono">{detail.bucketName}</code> to delete it</span>
               <Input
-                aria-label={`Type ${detail.bucketName} to preview its removal`}
+                id={BUCKET_REMOVE_CONFIRMATION_ID}
+                aria-label={`Type ${detail.bucketName} to delete it`}
                 value={managedConfirm}
                 disabled={managedSubmitting || (detail.provisioned && retentionLocked)}
                 autoComplete="off"
@@ -334,7 +346,7 @@ export function BucketDangerZone({
             <div>
               <Button type="submit" size="sm" variant="destructive" disabled={!canStartManagedDelete}>
                 {managedSubmitting && <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />}
-                {detail.provisioned ? 'Preview bucket removal' : 'Remove unprovisioned bucket'}
+                Delete bucket
               </Button>
             </div>
           </form>
@@ -362,15 +374,9 @@ export function BucketDangerZone({
 
       <p className="text-xs leading-relaxed text-muted-foreground">
         This bucket is Existing in GCP. Soldeck deletes it from <code className="font-mono text-foreground">{detail.target.projectId}</code> in the background:
-        it checks the bucket again, empties it if you allow that, then deletes it. Progress shows here.
+        it checks the bucket again, empties it if you allow that (every file and every older version of a file), then deletes it.
+        Progress shows here, and the deletion goes on if you leave this page. {recovery}
       </p>
-      <details className="text-xs text-muted-foreground">
-        <summary className="cursor-pointer select-none">Technical details</summary>
-        <p className="mt-1 leading-relaxed">
-          Deletion runs as a durable background worker operation. Submitting returns HTTP 202 (accepted) while the worker validates
-          preconditions, optionally empties live and noncurrent object generations, and deletes the bucket.
-        </p>
-      </details>
 
       {systemCaution}
 
@@ -447,7 +453,7 @@ export function BucketDangerZone({
 
           {activeOperation.status === 'succeeded' && (
             <InlineAlert tone="success" title="Bucket deleted">
-              Verified active bucket <code className="font-mono">{detail.bucketName}</code> was deleted in GCP. GCS soft-delete retention may still retain recoverable data.
+              Bucket <code className="font-mono">{detail.bucketName}</code> is deleted in Google Cloud. {recovery}
             </InlineAlert>
           )}
 
@@ -467,7 +473,7 @@ export function BucketDangerZone({
           onClick={() => setExternalDialogOpen(true)}
         >
           <Trash2 className="size-3.5" aria-hidden="true" />
-          Delete bucket from GCP…
+          {deleteActionLabel('bucket')}
         </GatedButton>
       </div>
 

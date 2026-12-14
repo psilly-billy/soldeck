@@ -46,6 +46,16 @@ export interface BucketObservation {
   objects: BucketObjectSummary;
 }
 
+/**
+ * How long Cloud Storage keeps a deleted bucket and its deleted files restorable (soft delete), in
+ * seconds; 0 when soft delete is off. Google answers a policy of 0 seconds for "off", and older
+ * buckets may have no policy at all.
+ */
+export function softDeleteRetentionSeconds(policy: BucketObservation['softDeletePolicy']): number {
+  const seconds = Number(policy?.retentionDurationSeconds ?? 0);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+}
+
 export interface BucketEnvironment {
   id: string;
   name: string;
@@ -145,6 +155,16 @@ function object(input: unknown): Record<string, unknown> {
   if (input && typeof input === 'object' && !Array.isArray(input)) return input as Record<string, unknown>;
   return {};
 }
+
+/**
+ * Why Soldeck refuses to delete a bucket with a locked retention policy. Google Cloud refuses to
+ * delete a file that is still under retention, so a deletion would stop halfway with part of the
+ * files gone. Every way in (the page menu, the Resources row menu, the Settings tab, a teardown)
+ * meets this refusal on the server and in the worker, before any file is deleted.
+ */
+export const RETENTION_LOCKED_DELETE_MESSAGE = 'This bucket has a locked retention policy. Google Cloud does not delete files '
+  + 'that are still under retention, so the deletion would stop halfway with part of the files gone. Nothing was deleted. '
+  + 'Delete the bucket in the Google Cloud console once every file is past its retention time.';
 
 export function parseManagedBucketDeleteRequest(input: unknown, bucketName: string): ManagedBucketDeleteRequest {
   const body = object(input);

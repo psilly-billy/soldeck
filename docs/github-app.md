@@ -92,27 +92,31 @@ Configure these server-side values:
 
 - Set `SOLDECK_GITHUB_APP_BASE_URL` to the address where you open Soldeck on your computer (`http://127.0.0.1:3000` by default). Soldeck only answers this computer, so any other address cannot finish setup.
 - Set `SOLDECK_GITHUB_APP_CLIENT_ID`, `SOLDECK_GITHUB_APP_CLIENT_SECRET`, `SOLDECK_GITHUB_APP_SLUG` and `SOLDECK_GITHUB_APP_PRIVATE_KEY` on the web server. The worker needs the Client ID and private key.
-- To load the registration output from `scripts/register-github-app.mjs`, set `SOLDECK_GITHUB_APP_CREDENTIALS_FILE` to its local JSON file path. Store this file outside the repository and restrict access to the operator running Soldeck. Explicit environment variables override matching fields in the file.
+- To load the registration output from `scripts/register-github-app.mjs`, set `SOLDECK_GITHUB_APP_CREDENTIALS_FILE` to its local JSON file path. Store this file outside the Soldeck folder, readable by you only. Explicit environment variables override matching fields in the file.
 
 Put these values in the `.env` file in the Soldeck folder and restart Soldeck. The **GitHub repository** option of the Deploy page then lists **Connect a GitHub account** instead of the "not set up" notice.
 
-## Example: an App with the webhook receiver, on Windows
+## Turn on the App webhook
 
-This example registers a GitHub App for a test project that already has its own webhook receiver (see [the webhook receiver](../infra/github-webhook/README.md)), queue and private build-source bucket. You register the App once. From the Soldeck folder, run:
+You need this only for the **GitHub App webhook** detection mode. Polling needs nothing beyond the settings above.
 
-```powershell
-node scripts/register-github-app.mjs Soldeck-Sandbox-<PROJECT_NUMBER> http://127.0.0.1:3000 https://soldeck-github-app-<PROJECT_NUMBER>.us-central1.run.app/github/webhook
+First set up the App receiver, its Pub/Sub topic and pull subscription, and a Secret Manager secret for the signing key, as described in [the webhook receiver](../infra/github-webhook/README.md). Then register the App once with the receiver's address as the third argument. From the Soldeck folder, run:
+
+```
+node scripts/register-github-app.mjs YOUR_APP_NAME http://127.0.0.1:3000 https://YOUR_RECEIVER_ADDRESS/github/webhook
 ```
 
-Open the local link printed by the script and finish registration on GitHub. That link expires after one hour. On Windows, the helper saves the registration file to `%LOCALAPPDATA%/Soldeck/github-app/<App ID>.json`.
+Open the local link printed by the script and finish registration on GitHub. That link expires after one hour. The helper saves the registration file to `%LOCALAPPDATA%\Soldeck\github-app\<App ID>.json` on Windows, and to `~/.config/Soldeck/github-app/<App ID>.json` on macOS and Linux.
 
-Next, activate the registration using your `gcloud auth login` account. The activation script calls Secret Manager and Cloud Run in that project, and stops unless both `.env` and `apps/web/.env.local` exist:
+Next, give the receiver the App's signing key and tell Soldeck where to read pushes. `scripts/activate-github-app.ps1` does both, as your `gcloud auth login` account. It adds a version to the receiver's secret, points the receiver's Cloud Run service at that version, and writes `SOLDECK_GITHUB_APP_CREDENTIALS_FILE`, `SOLDECK_GITHUB_APP_BASE_URL`, `SOLDECK_GITHUB_APP_WEBHOOK_SUBSCRIPTION` and `SOLDECK_GITHUB_APP_WEBHOOK_SECRET_VERSION` into the root `.env`. It needs PowerShell (on macOS and Linux, PowerShell 7, `pwsh`):
 
 ```powershell
-./scripts/activate-sandbox-github-app.ps1 -Project <PROJECT_ID> -CredentialsFile "$env:LOCALAPPDATA/Soldeck/github-app/<App ID>.json"
+./scripts/activate-github-app.ps1 -Project PROJECT_ID -CredentialsFile "PATH_TO_REGISTRATION_FILE"
 ```
 
-Restart the web and worker processes. Then open a managed service (a service created by Soldeck) at `http://127.0.0.1:3000`, choose **Set up Git source** or **Configure Git source**, and select **Connect a GitHub account**. On GitHub, choose **Only select repositories** and pick the test repository. Finish GitHub authorisation, then use the repository and branch pickers back in Soldeck. Existing repository webhooks can keep using their own receiver.
+The script assumes the names `soldeck-github-app` (Cloud Run service), `soldeck-github-app-hook` (secret) and `soldeck-github-app-local` (subscription) in region `us-central1`. If yours differ, pass `-Service`, `-Secret`, `-Subscription` or `-Region`. If you open Soldeck on another address, pass `-BaseUrl`.
+
+Restart Soldeck. Then choose **Connect a GitHub account** on the Deploy page, or in a service's **Settings** under **Set up Git source** or **Configure Git source**. On GitHub, choose **Only select repositories** and pick the repositories Soldeck may read. Finish GitHub authorisation, then use the repository and branch pickers back in Soldeck. Existing repository webhooks can keep using their own receiver.
 
 ## Connect the GitHub account on this computer
 

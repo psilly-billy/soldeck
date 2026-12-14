@@ -243,7 +243,7 @@ describe('Rotate', () => {
     const { rerenderWith } = renderPage(managed, { workspace: { rotating: managed, saveResource, rotate } });
 
     const input = await screen.findByLabelText('New value') as HTMLInputElement;
-    const submit = screen.getByRole('button', { name: 'Add secret version' }) as HTMLButtonElement;
+    const submit = screen.getByRole('button', { name: 'Rotate' }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
     fireEvent.change(input, { target: { value: 'x'.repeat(65537) } });
     expect(submit.disabled).toBe(true);
@@ -263,7 +263,7 @@ describe('Rotate', () => {
     rerenderWith({ rotating: managed, locked: true, lockReason: 'A structural change is in progress.', saveResource, rotate });
     expect(screen.getByText('Changes are paused')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('New value'), { target: { value: 'next' } });
-    expect((screen.getByRole('button', { name: 'Add secret version' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Rotate' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   test('an External Secret rotates through the external_secret_rotate Operation, even while locked', async () => {
@@ -276,7 +276,7 @@ describe('Rotate', () => {
       workspace: { rotating: external, runOperation, locked: true, lockReason: 'A structural change is in progress.' },
     });
     fireEvent.change(await screen.findByLabelText('New value'), { target: { value: 'tok' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add secret version' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate' }));
     await waitFor(() => expect(runOperation).toHaveBeenCalledWith({
       operationType: 'external_secret_rotate', externalResourceId: 'sec-x', secretValue: 'tok',
     }));

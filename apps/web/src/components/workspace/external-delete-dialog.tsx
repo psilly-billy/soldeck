@@ -24,8 +24,9 @@ import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
 import { errorMessage, fetchJson, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
 import { plainMessage } from '@/lib/plain-messages';
+import { bucketDeletionRecovery } from '@/components/buckets/bucket-recovery';
 import { backupFromChoice, DatabaseBackupChoice, INITIAL_BACKUP_CHOICE, type BackupChoiceState } from './database-backup-choice';
-import { RESOURCE_KINDS, type ResourceKind } from './model';
+import { deleteActionLabel, RESOURCE_KINDS, type ResourceKind } from './model';
 import { InlineAlert } from './primitives';
 import { DELETE_PERMISSION } from './resource-permissions';
 
@@ -196,7 +197,7 @@ function DeleteForm({ target, pending, setPending, onClose, onAccepted, onFinish
     // raises (for example deleting without a final backup) is asked about separately.
     const confirmOverrides: OverrideCode[] = [...new Set([
       ...preview.warnings.map(warning => warning.code),
-      ...(deleteObjects ? ['in_use' as const] : []),
+      ...(deleteObjects ? ['not_empty' as const] : []),
     ])];
     try {
       const accepted = await sendWithOverrides<ExternalResourceDeleteAccepted>(deleteUrl(target.id), {
@@ -239,7 +240,10 @@ function DeleteForm({ target, pending, setPending, onClose, onAccepted, onFinish
         <DialogDescription>
           This deletes {EXTERNAL_RESOURCE_DELETES[target.kind]} from{' '}
           <span className="break-words font-mono text-foreground">{target.projectId}</span>, using your Google account.
-          This cannot be undone.
+          {' '}{target.kind === 'bucket'
+            // Soft delete can bring a bucket back for a while: say so, with this bucket's own retention.
+            ? bucketDeletionRecovery(preview?.bucket ? preview.bucket.softDeleteRetentionSeconds : null)
+            : 'This cannot be undone.'}
         </DialogDescription>
       </DialogHeader>
 
@@ -346,10 +350,16 @@ export function ExternalDeleteDialog({ target, onClose, onAccepted, onFinished, 
 }
 
 /**
- * The "Delete from Google Cloud" card for a detail page's danger zone, with its own dialog.
- * Only two things disable it: the Google account lacks the delete permission, or the project is
- * disconnected (Soldeck cannot reach Google for it at all).
+ * Why the Google account cannot delete this resource from here, or null. Only two things stop it:
+ * the account lacks the delete permission, or the project is disconnected (Soldeck cannot reach
+ * Google for it at all). The danger-zone card and the header menu item share it.
  */
+export function useExternalDeleteReason(kind: ResourceKind, access: { cloudTargetId: string; project: string }, disconnected = false) {
+  const { gate } = useProjectAccess(access);
+  return disconnected ? 'Reconnect this project to delete its resources.' : gate(DELETE_PERMISSION[kind]);
+}
+
+/** The "Delete <kind> from Google Cloud" card for a detail page's danger zone, with its own dialog. */
 export function ExternalDeleteAction({ target, access, disconnected = false, onFinished, doneHref }: {
   target: ExternalDeleteTarget;
   /** The project whose access check answers "may this account delete it". */
@@ -360,8 +370,7 @@ export function ExternalDeleteAction({ target, access, disconnected = false, onF
   doneHref?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const { gate } = useProjectAccess(access);
-  const reason = disconnected ? 'Reconnect this project to delete its resources.' : gate(DELETE_PERMISSION[target.kind]);
+  const reason = useExternalDeleteReason(target.kind, access, disconnected);
   const label = RESOURCE_KINDS[target.kind].label.toLowerCase();
   return (
     <div className="grid gap-3 rounded-2xl border border-destructive/25 bg-destructive/[0.03] p-4 sm:p-5">
@@ -374,7 +383,7 @@ export function ExternalDeleteAction({ target, access, disconnected = false, onF
         </div>
         <GatedButton type="button" variant="destructive" size="sm" reason={reason} onClick={() => setOpen(true)}>
           <Trash2 className="size-3.5" aria-hidden="true" />
-          Delete {label}
+          {deleteActionLabel(target.kind)}
         </GatedButton>
       </div>
       {reason && <p className="text-xs leading-relaxed text-muted-foreground">{reason}</p>}

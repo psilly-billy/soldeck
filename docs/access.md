@@ -28,8 +28,9 @@ Your account needs these permissions to use this page:
 - To read this page: `resourcemanager.projects.getIamPolicy` and `iam.serviceAccounts.list`.
 - To change access: `resourcemanager.projects.setIamPolicy`.
 - To create a service account: `iam.serviceAccounts.create`.
+- To disable or enable a service account: `iam.serviceAccounts.disable` or `iam.serviceAccounts.enable`.
 
-A button your account cannot use is disabled. Point at it, or focus it, to see the missing permission. **Disable** and **Enable** for a service account are not checked beforehand: Google checks them when you confirm.
+A button your account cannot use is disabled. Point at it, or focus it, to see the missing permission.
 
 ## Members
 

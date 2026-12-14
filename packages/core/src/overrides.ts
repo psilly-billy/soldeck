@@ -34,6 +34,12 @@ export const OVERRIDE_CODES = [
   'own_access',
   /** Deleting or changing something that still has dependants (bound workloads, attached resources). */
   'in_use',
+  /**
+   * Deleting a bucket together with every object in it (or that may be in it, when Soldeck could
+   * not list them). Its own code, so "something else uses this" (`in_use`) and "this deletes the
+   * files in it" are confirmed separately.
+   */
+  'not_empty',
   /** Skipping a recommended safety step (for example a final backup). */
   'skip_safety_step',
   /** Removing access from, or changing, a Google-managed service agent. */

@@ -814,6 +814,33 @@ export function assertNoStoppedDatabaseUpdate(view: TofuPlanView, requestedName?
 }
 
 type SqlDeletionValues = { name?: string; deletion_protection?: boolean; settings?: { deletion_protection_enabled?: boolean }[] };
+type BucketDeletionValues = { name?: string; retention_policy?: { is_locked?: boolean }[] | null };
+
+/**
+ * A managed bucket is deleted with `force_destroy = true`: OpenTofu deletes its files first. With a
+ * locked retention policy Google Cloud refuses the files still under retention, so the deletion
+ * would stop halfway with part of the files gone. Refused while planning (and before a teardown
+ * without a saved plan), from the values OpenTofu just read from Google Cloud, so a lock set after
+ * the request was admitted is caught too. A replacement deletes the bucket as well.
+ */
+export function assertNoLockedBucketDeletion(show: {
+  resource_changes?: { type: string; change: { actions: string[]; before?: unknown } }[];
+  values?: { root_module?: { resources?: { type: string; values?: unknown }[] } };
+}, savedPlan: boolean) {
+  const candidates = savedPlan
+    ? (show.resource_changes ?? []).filter(resource => resource.change.actions.includes('delete'))
+      .map(resource => ({ type: resource.type, values: resource.change.before }))
+    : show.values?.root_module?.resources ?? [];
+  for (const resource of candidates) {
+    if (resource.type !== 'google_storage_bucket') continue;
+    const values = resource.values as BucketDeletionValues | null | undefined;
+    if (values?.retention_policy?.some(policy => policy?.is_locked === true)) {
+      throw new Error(`The bucket ${values.name ?? ''} has a locked retention policy. Google Cloud does not delete files that are still `
+        + 'under retention, so the deletion would stop halfway with part of the files gone. Nothing was deleted. '
+        + 'Delete the bucket in the Google Cloud console once every file is past its retention time.');
+    }
+  }
+}
 function assertSqlDeletionAllowed(show: {
   resource_changes?: { type: string; change: { actions: string[]; before?: SqlDeletionValues } }[];
   values?: { root_module?: { resources?: { type: string; values?: SqlDeletionValues }[] } };
@@ -1124,6 +1151,7 @@ ${describeServiceRollout(rollout)}`).join('');
       if (diff.diffSummary.toDestroy > 0 || requiresExistingNetwork ||
           planLines.some(line => /^(- Delete|-\/\+ Replace) Database( |$)/.test(line))) {
         assertSqlDeletionAllowed(approved, true, requiresExistingNetwork);
+        assertNoLockedBucketDeletion(approved, true);
       }
       const iamPlan = computeDesiredCloudSqlIamMembers(environment, resources);
       const sqlUsers = computeDesiredRuntimeSqlUsers(environment, resources);
@@ -1617,6 +1645,7 @@ ${describeServiceRollout(rollout)}`).join('');
       const view = await run(['show', '-json', planFile]);
       const approved = parseTofuPlanView(view);
       assertSqlDeletionAllowed(approved, true);
+      assertNoLockedBucketDeletion(approved, true);
       const changes = (approved.resource_changes ?? []).filter(resource => resource.mode === 'managed');
       if (managedTofuResources(approved.planned_values?.root_module).length ||
           changes.some(resource => !['no-op', 'delete'].includes(resource.change.actions.join(',')))) {
@@ -1823,7 +1852,10 @@ ${describeServiceRollout(rollout)}`).join('');
     // Retain owned members durably and revoke active/deleted bindings BEFORE destroying SAs.
     await this.run(context, this.moduleDirectory, [], async (_cwd, run, token) => {
       const state = await run(['show', '-json']);
-      if (state.trim() || !this.options.execute) assertSqlDeletionAllowed(JSON.parse(state), false);
+      if (state.trim() || !this.options.execute) {
+        assertSqlDeletionAllowed(JSON.parse(state), false);
+        assertNoLockedBucketDeletion(JSON.parse(state), false);
+      }
       const sqlInstances = state.trim() ? stateSqlInstances(JSON.parse(state)) : { primaries: [], replicas: [] };
       const sqlChoices = sqlInstances.primaries.length
         ? requireDeletionChoices(sqlInstances.primaries, context.databaseDeletions) : null;

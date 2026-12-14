@@ -161,7 +161,9 @@ export function OwnershipChangeSheet({
   existingChange, onSettled,
 }: OwnershipChangeSheetProps) {
   const isRelease = action === 'release';
-  const [selectedEnvId, setSelectedEnvId] = useState(defaultEnvironmentId ?? environments[0]?.id ?? '');
+  // The default only when it is one of the listed Environments, so what is shown is what is sent.
+  const listedDefault = environments.some(env => env.id === defaultEnvironmentId) ? defaultEnvironmentId : undefined;
+  const [selectedEnvId, setSelectedEnvId] = useState(listedDefault ?? environments[0]?.id ?? '');
   const [change, setChange] = useState<OwnershipChange | null>(existingChange ?? null);
   const [confirmationText, setConfirmationText] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -169,7 +171,7 @@ export function OwnershipChangeSheet({
   const [stalePreview, setStalePreview] = useState(false);
   const notifiedId = useRef<string | null>(null);
   const initKeyRef = useRef<string | null>(null);
-  const initialEnvId = defaultEnvironmentId ?? environments[0]?.id ?? '';
+  const initialEnvId = listedDefault ?? environments[0]?.id ?? '';
 
   useEffect(() => {
     if (!open) {
@@ -355,6 +357,17 @@ export function OwnershipChangeSheet({
 
         {!change && (
           <div className="grid gap-4">
+            {/* With one Environment there is nothing to choose, but the user still sees where the service goes. */}
+            {/* The Environment the request names (`activeEnv`), so the two cannot differ. */}
+            {!isRelease && environments.length === 1 && activeEnv && (
+              <div className="grid gap-1.5 text-xs" data-testid="adoption-target-environment">
+                <span className="font-medium text-foreground">Target Environment</span>
+                <span className="text-muted-foreground">
+                  <span className="font-mono text-foreground">{activeEnv.name}</span> ({activeEnv.protectionTier}),
+                  the only Environment of this project.
+                </span>
+              </div>
+            )}
             {!isRelease && environments.length > 1 && (
               <label className="grid gap-1.5 text-xs font-medium text-foreground">
                 Target Environment

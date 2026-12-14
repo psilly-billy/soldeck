@@ -42,7 +42,7 @@ The bucket page has two tabs: **Overview** and **Settings**. Buckets do not have
 - **Overview**: shows live data read from Google Cloud across two cards:
   - **Bucket configuration**: location and location type, storage class, uniform access, public access prevention, file versioning, soft-delete retention, retention policy (with a **Locked** badge if locked), Autoclass, lifecycle rules, labels and **Technical details** (metageneration, project number and files sampled).
   - **Files in this bucket**: counts up to the **first 100** files and older versions (labelled **All files counted**, **First 100 only**, **Empty when checked** or **Listing unavailable**). It also shows the total size of the counted files, whether the bucket has files, and how many older file versions were seen in that sample. Soft-deleted files are not counted.
-- **Settings**: for a managed bucket, lets you open **Edit configuration** and access **Remove this bucket**. For an external bucket, it notes that configuration is read-only in Soldeck and holds **Delete this bucket from GCP**.
+- **Settings**: for a managed bucket, lets you open **Edit configuration** and access **Delete this bucket**. For an external bucket, it notes that configuration is read-only in Soldeck and holds **Delete this bucket from GCP**.
 
 ## Editing a Managed Bucket
 
@@ -59,18 +59,17 @@ External buckets cannot be edited in Soldeck. Change their settings in the Googl
 
 ## Emptying and deleting a Bucket
 
-Deleting a bucket requires `storage.buckets.delete` on your signed-in Google account. Deletion is blocked if the bucket has a **locked retention policy**, because Google Cloud refuses to delete buckets with one.
+Deleting a bucket requires `storage.buckets.delete` on your signed-in Google account. Soldeck refuses to delete a bucket with a **locked retention policy**: Google Cloud does not delete files that are still under retention, so the deletion would stop halfway with part of the files gone. Soldeck reads the bucket in Google Cloud when you ask, and again when it prepares the deletion, and nothing is deleted if the lock is on. Delete such a bucket in the Google Cloud console once every file is past its retention time.
 
-- **Managed Bucket**: managed buckets are created with force-destroy enabled, so removing one deletes every file and older version inside it along with the bucket itself.
-  - Open **Settings** on the bucket page and use **Remove this bucket** (or delete it from the **Resources** tab).
-  - Type the exact bucket name and click **Preview bucket removal**.
-  - On a Protected environment, Soldeck waits for you to type the environment name and click **Confirm removal** before deleting.
-- **External Bucket**: open **Settings** and click **Delete bucket from GCP…** (or delete it from the **Resources** tab).
+- **Managed Bucket**: managed buckets are created with force-destroy enabled, so deleting one deletes every file and older version inside it along with the bucket itself. There are two ways in, with the same checks:
+  - **Delete bucket…** in the bucket page's menu, or in the bucket's row menu on the **Resources** tab, opens a dialog. Type the exact bucket name and click **Delete bucket**. On a Protected environment, or one that reviews changes, the deletion then waits for your approval on the environment's **Activity** tab.
+  - **Delete this bucket** on the bucket page's **Settings** tab. Type the exact bucket name and click **Delete bucket**. When the deletion waits for your approval (a Protected environment, or one that reviews changes), type the environment name there and click **Confirm deletion**, or approve it on the **Activity** tab.
+- **External Bucket**: choose **Delete bucket…** on **Settings**, in the bucket page's menu, or in the bucket's row menu: on an environment's **Resources** tab when the bucket is linked to that environment, otherwise under **Map → Not in any environment**.
   - Soldeck checks the bucket first. If it has files or Soldeck cannot list it, tick **Also delete the `<count>` in it** (or **Also delete everything in it**) so Soldeck deletes live and noncurrent file versions before removing the bucket.
   - Type the exact bucket name and click **Delete bucket**.
   - Deletion runs in the background with live progress (**Checking the bucket**, **Deleting files**, **Deleting the bucket**, **Confirming**). If deletion stops mid-way, Soldeck warns you that earlier batches may already have removed files.
 
-Even after a bucket is deleted, Cloud Storage soft-delete retention may keep recoverable copies of deleted objects for the bucket's soft-delete window.
+A deleted bucket can come back only through Cloud Storage soft delete. When soft delete is on, Google Cloud keeps the bucket and its deleted files for the bucket's retention time (**Soft-delete retention** on the bucket page, 7 days by default) and you can restore them in Google Cloud until then; Soldeck does not restore buckets. The delete dialog says which applies. When soft delete is off, the deletion cannot be undone.
 
 ## Soldeck's own Buckets
 

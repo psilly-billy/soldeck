@@ -13,7 +13,8 @@
  *   deletes the project (Resource Manager v3 `projects.delete`). It is refused with HTTP 409
  *   `project_not_empty` while Soldeck manages anything in the project: that is a data-integrity
  *   rule, not a warning, so no `confirmOverrides` lifts it.
- * - `GET /api/deleted-projects` lists the deleted projects with what Google says about each now.
+ * - `GET /api/deleted-projects` lists the deleted projects with what Google says about each now,
+ *   to the signed-in account. It writes nothing.
  * - `POST /api/cloud-targets/{id}/deletion/restore` restores one (`projects.undelete`) and
  *   connects it again.
  * - `POST /api/cloud-targets/{id}/deletion/dismiss` removes one that cannot be restored any more
@@ -27,7 +28,7 @@ import { GCP_PERMISSION_DENIED_CODE } from '../../../packages/core/src/gcp-permi
 import { missingPermissionReason } from '../../../packages/core/src/project-creation';
 import {
   InvalidProjectDeletion, isProjectLifecycleRefused, isProjectNotEmptyError, parseProjectDeletionRequest,
-  PROJECT_DELETION_REFUSED_CODE, PROJECT_NOT_EMPTY_CODE, PROJECT_RESTORE_REFUSED_CODE, PROJECT_UNDELETE_PERMISSION,
+  effectiveDeletedAt, isLaterDeletion, notVisibleProject, projectRestorableUntil, unansweredProject, PROJECT_DELETION_REFUSED_CODE, PROJECT_NOT_EMPTY_CODE, PROJECT_RESTORE_REFUSED_CODE, PROJECT_UNDELETE_PERMISSION,
   type DeletedProject, type GoogleProjectLifecycle, type ProjectLifecyclePort,
 } from '../../../packages/core/src/project-deletion';
 import type { DeletedProjectRecord, ProjectContentsReader, projectDeletions } from '../../../packages/db/src/project-deletion';
@@ -63,12 +64,20 @@ async function defaultDependencies(): Promise<ProjectDeletionApiDependencies> {
   return { deletions: getProjectDeletionsRuntime, lifecycle: getProjectLifecyclePort(), readContents };
 }
 
-/** One deleted project as the page shows it: what Soldeck recorded plus what Google says now. */
+/**
+ * One deleted project as the page shows it: what Soldeck recorded plus what Google says now to the
+ * signed-in account. Writes nothing: Google's answer is one account's view of the moment (a project
+ * it does not show may only have lost this account's role), so it is shown, never stored.
+ */
 async function describe(record: DeletedProjectRecord, deletions: ProjectDeletions, lifecycle: ProjectLifecyclePort): Promise<DeletedProject> {
   const google = await lifecycle.readProject(record.projectId).catch(() => UNKNOWN);
-  const status = deletions.statusOf(record, google.state);
-  if (google.state === 'NOT_VISIBLE' && !record.purgedAt) await deletions.notePurged(record.id).catch(() => undefined);
+  // Google's own deletion time when it reports one: a project restored outside Soldeck and deleted
+  // again is judged by its latest deletion. Shown, not stored (the worker stores it).
+  const deletedAt = effectiveDeletedAt(record.deletedAt, google);
+  const restorableUntil = projectRestorableUntil(deletedAt).toISOString();
+  const status = deletions.statusOf({ deletedAt: deletedAt.toISOString() }, google.state);
   let restoreDisabledReason: string | null = null;
+  if (status === 'not_visible') restoreDisabledReason = notVisibleProject.restoreDisabledReason(restorableUntil);
   if (status === 'restorable' && google.state === 'DELETE_REQUESTED') {
     // Disabled only when Google says the account may not restore it. A check that failed leaves it enabled.
     const allowed = await lifecycle.canRestore(record.projectId).catch(() => null);
@@ -76,11 +85,15 @@ async function describe(record: DeletedProjectRecord, deletions: ProjectDeletion
   }
   return {
     id: record.id, projectId: record.projectId, displayName: record.displayName, status,
-    deletedAt: google.state === 'DELETE_REQUESTED' && google.deleteTime && !Number.isNaN(Date.parse(google.deleteTime))
-      ? new Date(google.deleteTime).toISOString() : record.deletedAt,
-    deletedFrom: record.deletedFrom, deletedBy: record.deletedBy, restorableUntil: record.restorableUntil,
+    deletedAt: deletedAt.toISOString(),
+    // A later deletion than the stored one happened outside Soldeck: nobody deletes a project from Soldeck while it is on this list.
+    ...(isLaterDeletion(record.deletedAt, deletedAt) ? { deletedFrom: 'outside' as const, deletedBy: null }
+      : { deletedFrom: record.deletedFrom, deletedBy: record.deletedBy }),
+    restorableUntil,
     restoreDisabledReason,
-    note: google.state === 'UNKNOWN' ? 'Soldeck could not ask Google Cloud about this project just now.' : null,
+    note: status === 'not_visible' ? notVisibleProject.note(restorableUntil)
+      : status === 'unknown' ? unansweredProject.note
+        : google.state === 'UNKNOWN' ? 'Soldeck could not ask Google Cloud about this project just now.' : null,
   };
 }
 
@@ -196,7 +209,7 @@ export function projectDeletionRoutes(load?: () => Promise<ProjectDeletionApiDep
         const record = await deletions.findDeleted(id);
         if (!record) throw new CloudTargetNotFound('Project not found.');
         const google = await deps.lifecycle.readProject(record.projectId).catch(() => UNKNOWN);
-        await deletions.removeFromList(id, google.state);
+        await deletions.removeFromList(id, google);
         return new Response(null, { status: 204 });
       }, PROJECT_DELETION_REFUSED_CODE, 'Soldeck could not remove the project from the list. Try again.');
     },

@@ -1,4 +1,4 @@
-﻿import type { ProjectArchitecture } from '@soldeck/core';
+import type { ProjectArchitecture } from '@soldeck/core';
 
 export type ArchitectureNode = ProjectArchitecture['nodes'][number];
 export type ArchitectureEdge = ProjectArchitecture['edges'][number];

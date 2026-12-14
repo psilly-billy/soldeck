@@ -1,4 +1,4 @@
-﻿import { beforeEach, expect, test, vi } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 import { reconcileStructuralChange } from '../apps/web/src/managed-resources-api';
 import {
   InvalidConfirmationError, InvalidManagedResource, ManagedResourceNotFound, StructuralRecoveryConflictError,

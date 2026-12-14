@@ -123,6 +123,6 @@ Backups kept after deletion appear at project scope under **Resources → Databa
 
 ### Private network cleanup
 
-When you delete the last managed database in an environment, Soldeck removes the `servicenetworking-googleapis-com` peering from the environment's private network through Compute Engine (`compute.networks.removePeering`). The same cleanup runs when you tear down an environment or delete an application that has a managed database. This lets the network be cleaned up right away instead of failing for hours in Cloud SQL's Service Networking API.
+When you delete the last managed database in an environment, Soldeck removes the `servicenetworking-googleapis-com` peering from the environment's private network through Compute Engine (`compute.networks.removePeering`). The same cleanup runs when you tear down an environment or delete an application that has a managed database. For hours, sometimes days, after a Cloud SQL instance is deleted, Google's Service Networking API refuses to delete that connection, so the change would stop half way and leave the network behind. Removing the peering from the network's side is accepted at once, and the change then deletes the address range and the network. This step is best effort: if Google refuses it, the change goes on and reports what is still in the way.
 
 Your Google account must hold `compute.networks.removePeering`; without it, those delete controls are disabled. Deleting an external database does not touch any network and does not need this permission.

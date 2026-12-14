@@ -162,7 +162,7 @@ describe('RemoveResourceDialog for Managed buckets', () => {
     render(<RemoveResourceDialog />);
 
     expect(screen.getByText(/deletes every object in a bucket it created, including older versions/i)).toBeTruthy();
-    expect(screen.getByText(/soft delete may still keep recoverable copies/i)).toBeTruthy();
+    expect(screen.getByText(/If soft delete is on for this bucket, Google Cloud keeps the bucket and its files for its retention time/i)).toBeTruthy();
     expect(screen.queryByText(/Every object stored in the Bucket is permanently deleted/i)).toBeNull();
 
     const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Delete bucket' });

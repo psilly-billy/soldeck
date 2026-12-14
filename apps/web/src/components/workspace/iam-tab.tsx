@@ -18,7 +18,7 @@ import { IamBindingDialog } from './iam-binding-dialog';
 import { useIam } from './iam-context';
 import {
   CREATE_SERVICE_ACCOUNT_PERMISSION, SET_IAM_POLICY_PERMISSION, filterBindings, isBroadProjectRole, memberCaution,
-  systemServiceAccount,
+  serviceAccountStatePermission, systemServiceAccount,
 } from './iam-model';
 import { IamCreateServiceAccountDialog, IamServiceAccountStateDialog } from './iam-service-account-dialog';
 import { InlineAlert, Panel, SectionHeader, StatusPill } from './primitives';
@@ -266,7 +266,7 @@ export function IamTab({
                     type="button"
                     size="xs"
                     variant="outline"
-                    reason={disconnectedReason}
+                    reason={disconnectedReason ?? gate(serviceAccountStatePermission(Boolean(sa.disabled)))}
                     aria-label={hideSensitive
                       ? `${sa.disabled ? 'Enable' : 'Disable'} service account`
                       : `${sa.disabled ? 'Enable' : 'Disable'} ${sa.email}`}

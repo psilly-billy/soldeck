@@ -11,7 +11,7 @@ import { Pencil, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useProjectAccess } from '@/components/project-access';
 import { Button } from '@/components/ui/button';
-import { RESOURCE_KINDS, type ResourceKind, type WorkspaceResource } from '@/components/workspace/model';
+import { deleteActionLabel, RESOURCE_KINDS, type ResourceKind, type WorkspaceResource } from '@/components/workspace/model';
 import { DELETE_PERMISSION, deletePermissions, UPDATE_PERMISSION } from '@/components/workspace/resource-permissions';
 import { useWorkspace } from '@/components/workspace/workspace-context';
 import type { ResourceDetailMenuItem } from './resource-detail-layout';
@@ -89,7 +89,7 @@ export function useStructuralMenuItems(resource: WorkspaceResource, disconnected
   if (resource.origin !== 'managed') {
     const reason = structuralActionReason(resource, disconnected, locked, lockReason, gate, 'delete');
     return [{
-      key: 'delete', label: 'Delete from Google Cloud', icon: Trash2, destructive: true,
+      key: 'delete', label: deleteActionLabel(resource.kind), icon: Trash2, destructive: true,
       disabled: reason !== null, reason, onSelect: () => askRemove(resource),
     }];
   }
@@ -106,7 +106,7 @@ export function useStructuralMenuItems(resource: WorkspaceResource, disconnected
     },
     {
       key: 'delete',
-      label: `Delete ${label.toLowerCase()}`,
+      label: deleteActionLabel(resource.kind),
       icon: Trash2,
       destructive: true,
       disabled: deleteReason !== null,
@@ -185,7 +185,7 @@ export function ResourceDeleteAction({ resource, disconnected = false }: {
           onClick={() => askRemove(resource)}
         >
           <Trash2 className="size-3.5" aria-hidden="true" />
-          Delete {label.toLowerCase()}
+          {deleteActionLabel(resource.kind)}
         </Button>
       </div>
       {reason && <Reason>{reason}</Reason>}

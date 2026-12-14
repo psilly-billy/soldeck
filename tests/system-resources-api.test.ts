@@ -66,19 +66,19 @@ test('the state bucket: the detail lists the warning, admission asks first and p
   const enqueue = vi.fn(async () => {});
   const calls = port.calls.length;
   await expect(admitExternalBucketDelete(harness.pool, harness.boss, bucketAdmin, port, id, input, enqueue, config))
-    .rejects.toMatchObject({ status: 409, code: 'confirmation_required', warnings: [stateWarning, expect.objectContaining({ code: 'in_use' })] });
+    .rejects.toMatchObject({ status: 409, code: 'confirmation_required', warnings: [stateWarning, expect.objectContaining({ code: 'not_empty' })] });
   await expect(admitExternalBucketDelete(harness.pool, harness.boss, bucketAdmin, port, id,
-    { ...input, confirmOverrides: ['in_use'] }, enqueue, config)).rejects.toMatchObject({ code: 'confirmation_required', warnings: [stateWarning] });
+    { ...input, confirmOverrides: ['not_empty'] }, enqueue, config)).rejects.toMatchObject({ code: 'confirmation_required', warnings: [stateWarning] });
   expect(enqueue).not.toHaveBeenCalled();
   expect(await operationsFor(id)).toBe(0);
   // Nothing that could change the bucket was called while asking.
   expect(port.calls.slice(calls).some(call => /delete/i.test(call.method))).toBe(false);
 
   const operationId = await admitExternalBucketDelete(harness.pool, harness.boss, bucketAdmin, port, id,
-    { ...input, confirmOverrides: ['state_bucket', 'in_use'] }, enqueue, config);
+    { ...input, confirmOverrides: ['state_bucket', 'not_empty'] }, enqueue, config);
   expect(enqueue).toHaveBeenCalledTimes(1);
   const { rows: [operation] } = await harness.pool.query('SELECT parameters FROM operations WHERE id = $1', [operationId]);
-  expect(operation.parameters.authorization.confirmedOverrides).toEqual(['not_created_by_soldeck', 'state_bucket', 'in_use']);
+  expect(operation.parameters.authorization.confirmedOverrides).toEqual(['not_created_by_soldeck', 'state_bucket', 'not_empty']);
 }, 20_000);
 
 test('a bucket whose live labels mark it as part of Soldeck is a system_resource warning', async () => {
@@ -87,12 +87,12 @@ test('a bucket whose live labels mark it as part of Soldeck is a system_resource
   await expect(admitExternalBucketDelete(harness.pool, harness.boss, bucketAdmin, port, id, input, enqueue, configFor(null)))
     .rejects.toMatchObject({ code: 'confirmation_required', warnings: [
       expect.objectContaining({ code: 'system_resource', message: expect.stringContaining('This is part of Soldeck.') }),
-      expect.objectContaining({ code: 'in_use' }),
+      expect.objectContaining({ code: 'not_empty' }),
     ] });
   expect(enqueue).not.toHaveBeenCalled();
   expect(await operationsFor(id)).toBe(0);
   await admitExternalBucketDelete(harness.pool, harness.boss, bucketAdmin, port, id,
-    { ...input, confirmOverrides: ['system_resource', 'in_use'] }, enqueue, configFor(null));
+    { ...input, confirmOverrides: ['system_resource', 'not_empty'] }, enqueue, configFor(null));
   expect(enqueue).toHaveBeenCalledTimes(1);
 }, 20_000);
 
@@ -100,7 +100,7 @@ test('the worker step stops a queued delete when the bucket has since become a s
   const { id, name, input } = await bucketFixture('worker');
   const enqueue = vi.fn(async () => {});
   const operationId = await admitExternalBucketDelete(harness.pool, harness.boss, bucketAdmin, port, id,
-    { ...input, confirmOverrides: ['in_use'] }, enqueue, configFor(null));
+    { ...input, confirmOverrides: ['not_empty'] }, enqueue, configFor(null));
   const lease = randomUUID();
   await harness.pool.query(`UPDATE operations SET status = 'running', worker_lease_token = $2,
     worker_lease_expires_at = clock_timestamp() + interval '120 seconds' WHERE id = $1`, [operationId, lease]);

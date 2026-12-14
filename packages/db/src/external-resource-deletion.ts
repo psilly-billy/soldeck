@@ -16,7 +16,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import type { ActorContext } from '../../core/src/actor';
 import { isUuid } from '../../core/src/applications';
-import { BucketError, type BucketObservation, type BucketsPort } from '../../core/src/buckets';
+import { BucketError, softDeleteRetentionSeconds, type BucketObservation, type BucketsPort } from '../../core/src/buckets';
 import { DatabaseDeleteRequestError, describeDeletionBackup, type DatabaseDeletionBackup } from '../../core/src/database-deletion';
 import {
   DIRECT_DELETE_RESOURCE_TYPES, EXTERNAL_RESOURCE_DELETE_OPERATION, EXTERNAL_RESOURCE_DELETE_PERMISSION,
@@ -164,7 +164,7 @@ async function bucketWarnings(pool: Pool, actor: ActorContext, port: BucketsPort
     notCreatedBySoldeckWarning(resource.foreignInstall),
     ...detail.capability.warnings,
     deleteObjects && objects?.hasObjects !== false
-      ? { code: 'in_use', message: objects?.hasObjects ? NON_EMPTY_BUCKET_WARNING : UNLISTED_BUCKET_WARNING } satisfies OverridableWarning
+      ? { code: 'not_empty', message: objects?.hasObjects ? NON_EMPTY_BUCKET_WARNING : UNLISTED_BUCKET_WARNING } satisfies OverridableWarning
       : null,
   ]) {
     if (!warning) continue;
@@ -201,7 +201,10 @@ export function externalResourceDeletion(pool: Pool, boss: PgBoss, actor: ActorC
           ...base, warnings,
           blocker: detail.capability.canDelete ? null
             : { code: detail.capability.code ?? 'resource_busy', message: detail.capability.reason ?? 'This bucket cannot be deleted right now.' },
-          bucket: { objects: observation?.objects ?? null, retentionLocked: observation?.retentionPolicy?.isLocked === true },
+          bucket: {
+            objects: observation?.objects ?? null, retentionLocked: observation?.retentionPolicy?.isLocked === true,
+            softDeleteRetentionSeconds: observation ? softDeleteRetentionSeconds(observation.softDeletePolicy) : null,
+          },
         };
       }
       return {

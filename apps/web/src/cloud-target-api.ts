@@ -13,7 +13,7 @@ type CloudTargets = ReturnType<typeof cloudTargets>;
 type GetCloudTargets = (actor: ActorContext) => Promise<CloudTargets>;
 
 const answer = (run: () => Promise<Response>) => respond(run, {
-  failure: 'Project request failed. Check the Soldeck configuration and try again.',
+  failure: 'Project request failed. Try again.',
   errors: error => {
     if (error instanceof InvalidCloudTarget || error instanceof InvalidDisconnectRequest) {
       return jsonNoStore({ error: error.message }, { status: 400 });
@@ -77,7 +77,7 @@ export function registerCloudTarget(
   return answer(async () => {
     const actor = await authorizeNamingUnreachableProject(request, env);
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
-      return jsonNoStore({ error: 'Send JSON fields only. Service Account JSON key uploads are prohibited.' }, { status: 415 });
+      return jsonNoStore({ error: 'Send an application/json request body.' }, { status: 415 });
     }
     const input = parseCloudTarget(await requestJson(request));
     const target = await (await get(actor)).register(input, { reach: { probe, account: actor.googleEmail ?? actor.actor } });

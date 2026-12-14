@@ -31,7 +31,7 @@ describe('AuthGate', () => {
         posts.push(JSON.parse(String(init.body)));
         return Response.json({ signedIn: true });
       }
-      return Response.json({ authenticated: true, signedIn: false, account: null, gcloudAccount: 'you@example.com', sessionAccount: null });
+      return Response.json({ signedIn: false, account: null, gcloudAccount: 'you@example.com', sessionAccount: null });
     }));
 
     render(<AuthGate status="unauthenticated" message="Confirm the Google account you@example.com to use Soldeck." />);
@@ -44,13 +44,13 @@ describe('AuthGate', () => {
   });
 
   it('says how to sign in when gcloud has no account, and names an account switch', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ authenticated: true, signedIn: false, account: null, gcloudAccount: null, sessionAccount: null })));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ signedIn: false, account: null, gcloudAccount: null, sessionAccount: null })));
     const { unmount } = render(<AuthGate status="unauthenticated" message="Sign in with your Google account to use Soldeck." />);
     expect(await screen.findByText('gcloud auth application-default login')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Continue as/ })).toBeNull();
     unmount();
 
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ authenticated: true, signedIn: false, account: null, gcloudAccount: 'new@example.com', sessionAccount: 'old@example.com' })));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ signedIn: false, account: null, gcloudAccount: 'new@example.com', sessionAccount: 'old@example.com' })));
     render(<AuthGate status="unauthenticated" message="Google switched." />);
     expect(await screen.findByText(/Google is now signed in as/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Continue with your Google account' })).toBeTruthy();
@@ -94,7 +94,7 @@ function stubLocal(options: { gcloudAccount: string | null; start?: () => unknow
     const method = init?.method ?? 'GET';
     calls.push({ url, method, ...(typeof init?.body === 'string' ? { body: JSON.parse(init.body) } : {}) });
     if (url === '/api/auth/session') {
-      return Response.json({ authenticated: true, signedIn: false, account: null, gcloudAccount: options.gcloudAccount, sessionAccount: null });
+      return Response.json({ signedIn: false, account: null, gcloudAccount: options.gcloudAccount, sessionAccount: null });
     }
     if (url === '/api/auth/google/start') return Response.json({ flow: options.start?.() ?? flow('waiting_for_browser') }, { status: 202 });
     if (url === '/api/auth/google/cancel') return Response.json({ flow: options.cancel?.() ?? flow('cancelled') });

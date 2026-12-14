@@ -117,7 +117,7 @@ The OpenTofu Google provider cannot request a final backup during deletion. Inst
 Under Resources → Databases, Soldeck shows "Backups of deleted databases" for the connected project. It lists every backup Cloud SQL kept after an instance was deleted (`instanceDeletionTime` set), along with the instance name, creation time, expiry time and size.
 
 - `GET /api/cloud-targets/[id]/deleted-database-backups` lists these backups along with each backup's restore command.
-- `DELETE /api/cloud-targets/[id]/deleted-database-backups/[backupId]` requires the body `{ "instanceNameConfirmation": "<deleted instance name>" }`. If the instance still exists, Soldeck returns `409 confirmation_required` with warning `in_use` and deletes only after the request includes `"confirmOverrides": ["in_use"]`. Requests and results are audited as `retained_backup_delete_requested` and `retained_backup_delete`.
+- `DELETE /api/cloud-targets/[id]/deleted-database-backups/[backupId]` requires the body `{ "instanceNameConfirmation": "<deleted instance name>" }`. If the instance still exists, Soldeck returns `409 confirmation_required` with warning `in_use` (the instance still exists) and deletes only after the request includes `"confirmOverrides": ["in_use"]`. Requests and results are audited as `retained_backup_delete_requested` and `retained_backup_delete`.
 - Soldeck does not restore deleted-instance backups directly. Restore one into a new instance with:
 
   ```sh

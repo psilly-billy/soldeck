@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import Link from 'next/link';

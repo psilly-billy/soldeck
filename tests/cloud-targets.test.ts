@@ -44,7 +44,10 @@ test('rejects Service Account key objects, inline material, and multipart upload
   for (const input of [jsonKey, { ...valid, credentials: jsonKey }, { ...valid, displayName: JSON.stringify(jsonKey) }]) {
     expect((await registerCloudTarget(json(input), get, shown)).status).toBe(400);
   }
-  expect((await registerCloudTarget(upload, get, shown)).status).toBe(415);
+  const refused = await registerCloudTarget(upload, get, shown);
+  expect(refused.status).toBe(415);
+  // The answer names the mistake (the body is not JSON), not something else.
+  expect(await refused.json()).toEqual({ error: 'Send an application/json request body.' });
   expect(await harness.targets.list()).toEqual([]);
   expect(await harness.targets.auditLog()).toEqual([]);
 });

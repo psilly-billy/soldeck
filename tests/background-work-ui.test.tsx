@@ -13,7 +13,7 @@ afterEach(() => {
 function stubSession(session: Record<string, unknown>) {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/auth/options'
     ? Response.json({ mode: 'local', providers: [] })
-    : Response.json({ authenticated: true, signedIn: false, account: null, ...session })));
+    : Response.json({ signedIn: false, account: null, ...session })));
 }
 
 describe('the paused banner on the sign-in screen', () => {

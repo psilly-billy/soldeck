@@ -8,6 +8,8 @@ import { DetailEmptyState } from '@/components/resource-detail/detail-states';
 import { SETTINGS_TAB, resolveDetailTab } from '@/components/resource-detail/detail-tabs';
 import { ResourceDetailLayout, type ResourceDetailMenuItem } from '@/components/resource-detail/resource-detail-layout';
 import { ResourceConfigurationSettings, structuralActionReason, useWorkspaceGate } from '@/components/resource-detail/resource-settings';
+import { deleteActionLabel } from '@/components/workspace/model';
+import { RemoveResourceDialog } from '@/components/workspace/remove-resource-dialog';
 import { useProjectAccess } from '@/components/project-access';
 import { useDetailResource, type DetailResourceSeed } from '@/components/resource-detail/resource-workspace';
 import { buttonVariants } from '@/components/ui/button';
@@ -19,7 +21,7 @@ import { SYSTEM_GROUP_TITLE, SystemBadge } from '@/components/workspace/system-r
 import { statusFromBucket } from '@/components/workspace/resource-status';
 import { errorMessage, fetchJson, isAbortError } from '@/lib/api';
 import { projectHref, workspaceHref } from '@/lib/workspace-urls';
-import { BucketDangerZone } from './bucket-danger-zone';
+import { BUCKET_REMOVE_CONFIRMATION_ID, BucketDangerZone } from './bucket-danger-zone';
 import { BucketObservationPanel } from './bucket-observation';
 
 interface BucketDetailViewProps {
@@ -32,6 +34,8 @@ interface BucketDetailViewProps {
 
 interface BucketStructuralControls {
   editItem: ResourceDetailMenuItem;
+  /** Opens the workspace's removal dialog, the same one the Resources tab row opens. */
+  openDelete: () => void;
   settings: ReactNode;
   dialogs: ReactNode;
 }
@@ -52,7 +56,7 @@ export function BucketDetailView(props: BucketDetailViewProps) {
 
 function ManagedBucketDetail(props: BucketDetailViewProps & { workspaceSeed: DetailResourceSeed }) {
   const resource = useDetailResource(props.workspaceSeed);
-  const { locked, lockReason, openForm } = useWorkspace();
+  const { locked, lockReason, openForm, askRemove } = useWorkspace();
   const gate = useWorkspaceGate();
   if (!resource) return <BucketDetailBody {...props} structural={null} />;
   const disconnected = props.initialDetail.disconnected;
@@ -65,6 +69,7 @@ function ManagedBucketDetail(props: BucketDetailViewProps & { workspaceSeed: Det
           key: 'edit', label: 'Edit configuration', icon: Pencil, disabled: reason !== null, reason,
           onSelect: () => openForm('bucket', resource),
         },
+        openDelete: () => askRemove(resource),
         settings: (
           <ResourceConfigurationSettings
             resource={resource}
@@ -75,6 +80,7 @@ function ManagedBucketDetail(props: BucketDetailViewProps & { workspaceSeed: Det
         dialogs: (
           <>
             <ResourceFormSheet />
+            <RemoveResourceDialog />
             <Toaster />
           </>
         ),
@@ -160,12 +166,25 @@ function BucketDetailBody({
   const [tab, setTab] = useState(() => resolveDetailTab('bucket', initialTab).tab);
   const live = detail.provisioned && !detail.disconnected;
 
-  // Delete lives in the Settings tab's Danger zone, which holds the typed bucket-name confirmation,
-  // the Protected-environment confirmation and the retention-lock rules. The menu item only opens it.
-  function openDangerZone() {
+  // "Delete bucket…" in the header menu opens the confirmation itself: the deletion dialog for a
+  // bucket Soldeck did not create, the workspace's removal dialog for one it created. Only without
+  // the workspace (it failed to load) does it lead to the Danger zone's typed confirmation, focused.
+  const [externalDeleteOpen, setExternalDeleteOpen] = useState(false);
+  function openDelete() {
+    if (detail.origin === 'external') {
+      // The dialog lives in the Danger zone, which also shows the deletion's progress once accepted.
+      setTab(SETTINGS_TAB);
+      setExternalDeleteOpen(true);
+      return;
+    }
+    if (structural) {
+      structural.openDelete();
+      return;
+    }
     setTab(SETTINGS_TAB);
     requestAnimationFrame(() => {
       document.getElementById('resource-danger-zone')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      document.getElementById(BUCKET_REMOVE_CONFIRMATION_ID)?.focus();
     });
   }
 
@@ -191,12 +210,12 @@ function BucketDetailBody({
     { key: 'lifecycle', label: 'Lifecycle rules in GCP Console', href: detail.consoleUrls.lifecycle, external: true },
     {
       key: 'delete',
-      label: 'Delete bucket…',
+      label: deleteActionLabel('bucket'),
       icon: Trash2,
       destructive: true,
       disabled: deleteReason !== null,
       reason: deleteReason,
-      onSelect: openDangerZone,
+      onSelect: openDelete,
     },
   ];
 
@@ -281,6 +300,7 @@ function BucketDetailBody({
           observationError={obsError}
           onMutated={() => { void refreshAll(); }}
           deleteReason={deleteReason}
+          externalDialog={{ open: externalDeleteOpen, setOpen: setExternalDeleteOpen }}
         />
       )}
       tab={tab}

@@ -18,7 +18,7 @@ export function handleOwnershipRequest(endpoint: Endpoint, id: string, request: 
     let confirmed: ReadonlySet<string> = new Set();
     if (!read) {
       if (request.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
-        return jsonNoStore({ error: 'Use application/json.' }, { status: 415 });
+        return jsonNoStore({ error: 'Send an application/json request body.' }, { status: 415 });
       }
       const parsed: unknown = await requestJson(request);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {

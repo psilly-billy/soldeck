@@ -77,6 +77,29 @@ describe('JobDetailView', () => {
     expect(screen.getByText('Cloud Scheduler lookup unavailable')).toBeTruthy();
   });
 
+  it('a Job Soldeck did not create: "Delete job…" in the header menu opens the deletion dialog', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/observe')) return Response.json(obsWithUnavailableSchedule);
+      if (url.includes('/executions')) return Response.json({ executions: [] });
+      if (url.endsWith(`/api/external-resources/${baseDetail.resourceId}/delete`)) return Response.json({
+        resource: { id: baseDetail.resourceId, resourceType: 'job', nativeName: 'billing-sync' },
+        permission: 'run.jobs.delete', warnings: [], blocker: null,
+      });
+      return Response.json(baseDetail);
+    }));
+    render(<JobDetailView initialDetail={baseDetail} />);
+    await screen.findByText('gcr.io/example-project/etl:v2');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^More actions for / }));
+    });
+    const menu = await screen.findByRole('menu');
+    await act(async () => {
+      fireEvent.click(within(menu).getByRole('menuitem', { name: 'Delete job…' }));
+    });
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByLabelText('Type billing-sync to confirm')).toBeTruthy();
+  });
+
   it('shows unprovisioned and disconnected banners without fetching live GCP data', () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
@@ -110,7 +133,7 @@ describe('JobDetailView', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
     expect(screen.getByRole('link', { name: /Edit configuration/ }).getAttribute('href'))
       .toBe('/projects/22222222-2222-4222-8222-222222222222/environments/33333333-3333-4333-8333-333333333333?tab=resources&kind=job&resource=11111111-1111-4111-8111-111111111111&action=edit');
-    expect(screen.getByRole('link', { name: /^Delete$/ }).getAttribute('href'))
+    expect(screen.getByRole('link', { name: 'Delete job…' }).getAttribute('href'))
       .toBe('/projects/22222222-2222-4222-8222-222222222222/environments/33333333-3333-4333-8333-333333333333?tab=resources&kind=job&resource=11111111-1111-4111-8111-111111111111&action=delete');
   });
 

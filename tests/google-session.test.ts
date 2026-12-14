@@ -107,7 +107,7 @@ test('GET /api/auth/session reports the state without requiring the Google sign-
   const response = await sessionRoute.GET(linkedRequest('http://127.0.0.1:3000/api/auth/session'));
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({
-    authenticated: true, signedIn: false, account: null, gcloudAccount: 'you@example.com', sessionAccount: null,
+    signedIn: false, account: null, gcloudAccount: 'you@example.com', sessionAccount: null,
     signedInAt: null, actor: null,
     backgroundWork: { paused: true, reason: 'signed_out', waiting: 0 },
   });
@@ -117,7 +117,9 @@ test('POST {action: continue} signs in as the gcloud account; DELETE signs out',
   const { store } = install('you@example.com', null);
   const signedIn = await sessionRoute.POST(jsonRequest('POST', { action: 'continue', account: 'you@example.com' }));
   expect(signedIn.status).toBe(200);
-  expect(await signedIn.json()).toMatchObject({ signedIn: true, account: 'you@example.com', actor: 'you@example.com' });
+  const signedInBody = await signedIn.json();
+  expect(signedInBody).toMatchObject({ signedIn: true, account: 'you@example.com', actor: 'you@example.com' });
+  expect(signedInBody).not.toHaveProperty('authenticated');
   expect(store.session?.account).toBe('you@example.com');
   expect(await authorizeRequest(new Request('http://127.0.0.1/api/x'))).toMatchObject({ actor: 'you@example.com', googleEmail: 'you@example.com' });
 
@@ -133,7 +135,8 @@ test('POST {action: continue} signs in as the gcloud account; DELETE signs out',
 
   const signedOut = await sessionRoute.DELETE(linkedRequest('http://127.0.0.1:3000/api/auth/session', { method: 'DELETE' }));
   expect(signedOut.status).toBe(200);
-  expect(await signedOut.json()).toMatchObject({ signedIn: false, gcloudAccount: 'you@example.com' });
+  // One field answers "is somebody signed in": there is no second one that could disagree with it.
+  expect(await signedOut.json()).toEqual({ signedIn: false, gcloudAccount: 'you@example.com' });
   expect(store.session).toBeNull();
   const after = await authorizeRequest(new Request('http://127.0.0.1/api/x')).catch(failure => failure);
   expect(after).toBeInstanceOf(SignInRequiredError);

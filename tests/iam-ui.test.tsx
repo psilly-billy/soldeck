@@ -129,6 +129,36 @@ describe('IamTab', () => {
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Check access' }).disabled).toBe(false);
   });
 
+  it('disables Disable and Enable on a service account with the exact permission sentence when the account lacks it', async () => {
+    const iam = {
+      ...sampleIam,
+      serviceAccounts: {
+        ...sampleIam.serviceAccounts,
+        data: [
+          { email: 'app@example-project.iam.gserviceaccount.com', uniqueId: '1001', displayName: 'App', disabled: false },
+          { email: 'old@example-project.iam.gserviceaccount.com', uniqueId: '1003', displayName: 'Old', disabled: true },
+        ],
+      },
+    };
+    stubFetch(iam, { granted: allBut('iam.serviceAccounts.disable', 'iam.serviceAccounts.enable') });
+    render(wrap(<IamTab googleEmail="alice@example.com" />));
+    const disable = await screen.findByRole('button', { name: 'Disable service account' });
+    await waitFor(() => expect(gatedReason(disable)).toBe(deniedReason('iam.serviceAccounts.disable')));
+    expect(blocked(disable)).toBe(true);
+    const enable = screen.getByRole('button', { name: 'Enable service account' });
+    expect(gatedReason(enable)).toBe(deniedReason('iam.serviceAccounts.enable'));
+    expect(blocked(enable)).toBe(true);
+    // Other access changes do not depend on these two permissions.
+    expect(blocked(screen.getByRole('button', { name: 'Grant role' }))).toBe(false);
+  });
+
+  it('keeps Disable available when the account holds only the disable permission', async () => {
+    stubFetch(sampleIam, { granted: allBut('iam.serviceAccounts.enable') });
+    render(wrap(<IamTab googleEmail="alice@example.com" />));
+    await waitFor(() => expect(blocked(screen.getByRole('button', { name: 'Grant role' }))).toBe(false));
+    for (const disable of screen.getAllByRole('button', { name: 'Disable service account' })) expect(blocked(disable)).toBe(false);
+  });
+
   it('keeps IAM changes enabled when Google could not be asked what the account can do', async () => {
     stubFetch(sampleIam, { granted: [], error: 'Google did not answer.' });
     render(wrap(<IamTab googleEmail="alice@example.com" />));

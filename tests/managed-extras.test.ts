@@ -12,6 +12,9 @@ import { managedExtras } from '../packages/db/src/managed-extras';
 import { managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
 import { approvalBody } from './change-approval';
+import { FakeBucketsAdapter } from '../apps/worker/src/gcp-buckets';
+import { BucketError, RETENTION_LOCKED_DELETE_MESSAGE } from '../packages/core/src/buckets';
+import { bucketMetadata } from './bucket-fixtures';
 
 const secret = 'plaintext-' + randomUUID();
 const organizationId = DEFAULT_ORGANIZATION_ID;
@@ -56,10 +59,13 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
   let cloudTargetId: string;
   const tofu = new FakeOpenTofuExecutionAdapter();
   const valuePort = new FakeSecretValueAdapter();
+  // Cloud Storage as the web app reads it before a bucket removal: a bucket it was not seeded
+  // with answers 404, as Google does for a bucket that no longer exists.
+  const bucketsPort = new FakeBucketsAdapter();
 
   const structural = async () => managedResources(harness.pool, harness.boss, organizationId);
-  const get = async () => managedExtras(harness.pool, harness.boss, organizationId, valuePort);
-  const other = async () => managedExtras(harness.pool, harness.boss, otherOrg, valuePort);
+  const get = async () => managedExtras(harness.pool, harness.boss, organizationId, valuePort, bucketsPort);
+  const other = async () => managedExtras(harness.pool, harness.boss, otherOrg, valuePort, bucketsPort);
 
   async function environment(name: string, protectionTier = 'standard') {
     const app = applications(harness.pool, organizationId);
@@ -240,6 +246,41 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
     expect(valuePort.versions).toHaveLength(versions);
   }, 15000);
 
+  it('refuses on the server to remove a provisioned bucket with a locked retention policy, before anything is queued', async () => {
+    const env = await environment('retention-lock');
+    const route = managedExtrasRoute('bucket', get);
+    const { resource, change } = await submit(env.id, 'bucket', { name: 'locked-archive', storageClass: 'STANDARD' });
+    await waitForChange(change.id, 'succeeded');
+    const changes = async () => (await (await structural()).listChangesForEnvironment(env.id)).length;
+    const before = await changes();
+    // The bucket as Google answers it: retentionPolicy.isLocked is true once the policy is locked.
+    bucketsPort.seedBucket({ ...bucketMetadata('locked-archive'), identity: { ...bucketMetadata('locked-archive').identity, projectId: 'soldeck-extras' },
+      retentionPolicy: { retentionPeriod: '2592000', isLocked: true, effectiveTime: '2026-01-01T00:00:00Z' } });
+
+    // A wrong typed name is refused first and never reaches Google.
+    const reads = bucketsPort.calls.filter(call => call.method === 'readBucket').length;
+    expect((await route.DELETE(removeRequest(resource.id, 'wrong'), context(env.id))).status).toBe(400);
+    expect(bucketsPort.calls.filter(call => call.method === 'readBucket')).toHaveLength(reads);
+
+    const locked = await route.DELETE(removeRequest(resource.id, resource.name), context(env.id));
+    expect(locked.status).toBe(409);
+    expect(await locked.json()).toEqual({ code: 'retention_locked', error: RETENTION_LOCKED_DELETE_MESSAGE });
+    expect(await changes()).toBe(before);
+
+    // A read that fails is a refusal too: a deletion that cannot be checked is not started.
+    bucketsPort.failures.set('readBucket', [new BucketError('provider_unavailable', 'Cloud Storage could not be reached.', 503)]);
+    const unread = await route.DELETE(removeRequest(resource.id, resource.name), context(env.id));
+    expect(unread.status).toBe(503);
+    expect(await unread.json()).toMatchObject({ code: 'provider_unavailable', error: expect.stringContaining('nothing was deleted') });
+    expect(await changes()).toBe(before);
+
+    // Without the lock the removal is admitted as before.
+    bucketsPort.seedBucket({ ...bucketMetadata('locked-archive'), identity: { ...bucketMetadata('locked-archive').identity, projectId: 'soldeck-extras' } });
+    const removed = await route.DELETE(removeRequest(resource.id, resource.name), context(env.id));
+    expect(removed.status).toBe(202);
+    expect(await changes()).toBe(before + 1);
+  }, 20000);
+
   it('redacts adapter errors and rolls back the failed Secret request', async () => {
     const env = await environment('secret-error');
     const route = managedExtrasRoute('secret', async () => managedExtras(harness.pool, harness.boss, organizationId, {
@@ -249,7 +290,7 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
     }));
     const initial = await route.POST(json({ name: 'failed', initialValue: secret }), context(env.id));
     expect(initial.status).toBe(400);
-    expect(await initial.json()).toEqual({ error: expect.stringContaining('Secret containers must be provisioned first') });
+    expect(await initial.json()).toEqual({ error: expect.stringContaining('then use Set value on it') });
     expect(await (await get()).listForEnvironment(env.id, 'secret')).toEqual([]);
     expect(await (await structural()).listChangesForEnvironment(env.id)).toEqual([]);
 

@@ -58,6 +58,7 @@ import { createStateLocationResolver, fixedStateLocation } from './state-locatio
 import { consumeGitHubWebhookSubscription, githubWebhookSubscriptionConfig } from './github-webhook-subscription';
 import { logWorkerStartupSummary } from './startup-summary';
 import { runApplicationDeletionWorker } from '../../../packages/db/src/application-deletion';
+import { runDeletedProjectTimesWorker } from '../../../packages/db/src/project-deletion';
 import { runRecordsCopyWriter } from './records-copy-writer';
 import { recordsRebuildOptions, runRecordsRebuildWorker } from './records-rebuild-worker';
 
@@ -181,6 +182,8 @@ try {
       : (target, context) => discoverGcpProjectArchitecture(tokenProvider, target.projectId, syncReads, context?.syncId),
     // A project deleted in Google Cloud outside Soldeck joins the deleted projects (round 21).
     useFake ? undefined : target => projectLifecycle.readProject(target.projectId));
+    // A deleted project restored and deleted again outside Soldeck: its 30 days count from the later deletion.
+    await runDeletedProjectTimesWorker(pool, boss, useFake ? fakeProjectLifecycle : projectLifecycle);
     await runStructuralWorker(pool, boss, tofuAdapter, deployAdapter instanceof GcpDeploymentExecutionAdapter
       ? async target => {
           await prepareImageBuild(target.projectId, target.region);
