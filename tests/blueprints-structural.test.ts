@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
 import {
-  FakeOpenTofuExecutionAdapter, StructuralApplyOutcomeUnknownError, gcpConsoleUrl,
+  StructuralApplyOutcomeUnknownError, gcpConsoleUrl,
   type OpenTofuEnvironment, type PlannedResource,
 } from '../packages/core/src';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import {
   applications, DEFAULT_ORGANIZATION_ID, managedResources, reconcileStuckChangesEverywhere, runStructuralWorker,
 } from '../packages/db/src';

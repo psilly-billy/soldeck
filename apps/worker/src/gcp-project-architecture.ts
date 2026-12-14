@@ -1,7 +1,7 @@
 import type { ArchitectureCoverage, ArchitectureCoverageIssue, ProjectArchitecture } from '@soldeck/core';
 import { ArchitectureGraph, type GcpRecord, type ListedResource, list, object, string } from './gcp-architecture-graph';
-import { LOCATION_POLICY_GAP, locationPolicyCheck, REGION_NOT_OPENED, type LocationPolicyCheck } from './gcp-ops-adapter';
-import type { SyncReads } from './gcp-sync-reads';
+import { LOCATION_POLICY_GAP, locationPolicyCheck, REGION_NOT_OPENED, type LocationPolicyCheck } from '@soldeck/gcp/gcp-location-policy';
+import type { SyncReads } from '@soldeck/gcp/gcp-sync-reads';
 
 interface ArchitectureSource {
   name: string;

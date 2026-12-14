@@ -46,6 +46,7 @@ import {
   EmptyState, InlineAlert, KindIcon, OriginBadge, Panel, SectionHeader, StatusBadge, StatusDot,
 } from './primitives';
 import { useWorkspace } from './workspace-context';
+import { ACTIVE_OPERATION_STATES } from '@/lib/active-states';
 
 /** Who can reach a Soldeck-configured service, as a short chip. */
 const EXPOSURE_CHIP: Record<ServiceExposure, string> = {
@@ -218,7 +219,6 @@ const CONTEXTUAL: Partial<Record<ResourceKind, ContextualAction>> = {
   secret: { label: 'Rotate', icon: RotateCw, failure: '', inFlight: '' },
 };
 
-const ACTIVE_OPERATION = new Set<string>(['awaiting_confirmation', 'queued', 'running']);
 
 /**
  * Disabled buttons ignore pointer events, so their own `title` never shows on hover.
@@ -270,7 +270,7 @@ export function ResourceRow({ resource }: { resource: WorkspaceResource }) {
   const inFlight = !!contextual?.operationType && operations.some(operation =>
     operation.resourceId === resource.id &&
     operation.operationType === contextual.operationType &&
-    ACTIVE_OPERATION.has(operation.status));
+    ACTIVE_OPERATION_STATES.has(operation.status));
   const contextualBusy = starting || inFlight;
   const stoppedReason = contextual?.operationType === 'db_backup'
     ? backupStoppedReason(liveDatabaseStates[resource.id])

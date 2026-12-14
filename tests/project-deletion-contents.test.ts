@@ -2,10 +2,11 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { applications, DEFAULT_ORGANIZATION_ID, projectDeletions } from '../packages/db/src/index';
 import type { ActorContext } from '../packages/core/src/actor';
 import type { DiscoveredExternalResource, ExternalResourceScan, InventoryCoverage } from '../packages/core/src/external-resources';
-import { FakeProjectLifecycleAdapter, type ProjectContents } from '../packages/core/src/project-deletion';
+import { type ProjectContents } from '../packages/core/src/project-deletion';
+import { FakeProjectLifecycleAdapter } from '../packages/core/src/fakes/project-deletion';
 import { getInstallIdentity } from '../packages/db/src/install-identity';
 import { CONTENTS_READ_PROBLEM, CONTENTS_SIGN_IN_PROBLEM, type ProjectContentsReader } from '../packages/db/src/project-deletion';
-import { SignInRequiredError } from '../apps/worker/src/gcp-user-credentials';
+import { SignInRequiredError } from '../packages/gcp/src/gcp-user-credentials';
 import { projectDeletionRoutes } from '../apps/web/src/project-deletion-api';
 import { createHarness } from './harness';
 

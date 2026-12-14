@@ -1,5 +1,5 @@
 import { inject } from 'vitest';
-import { FakeCloudExecutionAdapter } from '../packages/core/src/index';
+import { FakeCloudExecutionAdapter } from '../packages/core/src/fakes/index';
 import {
   cloudTargets, createDatabase, DEFAULT_ORGANIZATION_ID,
   migrate, runVerificationWorker, startQueue,

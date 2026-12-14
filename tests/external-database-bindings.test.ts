@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import type { PoolClient } from 'pg';
-import { buildOpenTofuVariables, computeDesiredRuntimeSqlBindings } from '../apps/worker/src/opentofu-runner';
+import { buildOpenTofuVariables, computeDesiredRuntimeSqlBindings } from '../apps/worker/src/opentofu-variables';
 import { parseExternalDatabaseIds, type OpenTofuEnvironment, type PlannedResource } from '../packages/core/src/managed-resources';
 import { parseJobSpec, secretEnvVarName } from '../packages/core/src/managed-extras';
 import { resolveExternalDatabaseIdentities } from '../packages/db/src/external-database-bindings';

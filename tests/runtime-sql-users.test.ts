@@ -1,6 +1,7 @@
-import { artifactDigest, artifactJson, InMemoryStructuralArtifactStore, readArtifact, structuralPlanKey } from '../apps/worker/src/structural-artifact-store';
+import { artifactDigest, artifactJson, readArtifact, structuralPlanKey } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import { expect, test, vi } from 'vitest';
-import { cloudSqlRuntimeUserPort, computeDesiredRuntimeSqlUsers, reconcileRuntimeSqlUsers, type RuntimeSqlUserPort } from '../apps/worker/src/runtime-sql-user-reconciler';
+import { cloudSqlRuntimeUserPort, computeDesiredRuntimeSqlUsers, reconcileRuntimeSqlUsers, type RuntimeSqlUserPort } from '../packages/gcp/src/runtime-sql-user-reconciler';
 import { parseDatabaseSpec, parseJobSpec } from '../packages/core/src/managed-extras';
 
 const target = {

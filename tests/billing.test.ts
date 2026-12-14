@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, vi } from 'vitest';
-import { FakeBillingAdapter } from '../apps/worker/src/gcp-billing';
+import { FakeBillingAdapter } from '../packages/gcp/src/fakes/gcp-billing';
 import { BillingError, type BillingCosts } from '../packages/core/src';
 import { billing, DEFAULT_ORGANIZATION_ID } from '../packages/db/src';
 import { migrateBillingCost } from '../packages/db/src/migrations/037-billing-cost';

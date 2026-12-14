@@ -3,7 +3,7 @@
  * kind ("Service", "Bucket") and the name the user gave the resource in Soldeck, never its id.
  */
 import type { PlannedResource } from '../../../packages/core/src/managed-resources';
-import type { TofuPlanView } from './structural-apply-recovery';
+import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 
 export const resourceLabels = new Map([
   ['google_cloud_run_v2_service', 'Service'],

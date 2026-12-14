@@ -10,7 +10,7 @@ import {
   ADC_LOGIN_COMMAND, CLI_LOGIN_COMMAND, GCLOUD_INSTALL_URL, GcloudSignIn, REPLY_PORT_BUSY_MESSAGE, SignInRunningError,
   findGcloudExecutable, gcloudErrorSentence, localPortListening, signInUrlFrom,
   type ChildLike, type GcloudSignInDependencies,
-} from '../apps/worker/src/gcloud-sign-in';
+} from '../packages/gcp/src/gcloud-sign-in';
 
 class FakeChild extends EventEmitter implements ChildLike {
   readonly stdout = new PassThrough();

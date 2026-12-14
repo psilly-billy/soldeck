@@ -137,7 +137,7 @@ beforeAll(async () => {
     VALUES ('other@example.com', $1, true, clock_timestamp(), clock_timestamp())`, [HIDDEN_PROJECT]);
   // The walk calls the sign-in routes: never with the real gcloud (tests/process-guard.ts).
   const { setGoogleSignInFlow } = await import('../apps/web/src/google-sign-in-api');
-  const { GcloudSignIn } = await import('../apps/worker/src/gcloud-sign-in');
+  const { GcloudSignIn } = await import('../packages/gcp/src/gcloud-sign-in');
   setGoogleSignInFlow(new GcloudSignIn({ findGcloud: () => null, readAdcAccount: async () => null, now: () => new Date(0) }));
   const { setProjectScopeDependencies } = await import('../apps/web/src/project-scope');
   setProjectScopeDependencies(async () => ({
@@ -573,7 +573,7 @@ describe('an account that cannot reach a stored project', () => {
   });
 
   test('signing in as another account switches what is shown at once, and an account with no project sees an empty Soldeck', async () => {
-    const { FakeAccountAccessAdapter } = await import('../packages/core/src/gcp-permissions');
+    const { FakeAccountAccessAdapter } = await import('../packages/core/src/fakes/gcp-permissions');
     const { createMemoryGoogleSessionStore, setGoogleSessionDependencies } = await import('../apps/web/src/google-session');
     const all = await routes();
     const get = async (name: string) => {

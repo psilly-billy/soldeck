@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
 import {
   ensureProjectStateBucket, GcpStateStorage, stateBucketCreatedNote, stateBucketSettings, type StateBucketTokenProvider,
 } from '../apps/worker/src/gcp-state-bucket';

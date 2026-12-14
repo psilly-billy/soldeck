@@ -11,8 +11,8 @@
  */
 import { describe, expect, test } from 'vitest';
 import { ALL_CHECKED_PERMISSIONS, TEST_IAM_PERMISSIONS_BATCH } from '../../packages/core/src/index';
-import { GcpAccountAccessAdapter } from '../../apps/worker/src/gcp-account-access';
-import { GcpUserTokenProvider } from '../../apps/worker/src/gcp-ops-adapter';
+import { GcpAccountAccessAdapter } from '../../packages/gcp/src/gcp-account-access';
+import { GcpUserTokenProvider } from '../../packages/gcp/src/gcp-token-provider';
 import { ALLOWED_LIVE_PROJECT_ID } from './live-database-guard';
 
 /** Only reads leave this process: GETs, the search calls and testIamPermissions. */

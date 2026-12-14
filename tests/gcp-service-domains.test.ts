@@ -1,7 +1,6 @@
 import { expect, test, vi } from 'vitest';
-import {
-  FakeServiceDomainsAdapter, FAKE_SERVICE_DOMAIN_READY_MS, FAKE_SERVICE_DOMAIN_REMOVAL_MS, GcpServiceDomainsAdapter,
-} from '../apps/worker/src/gcp-service-domains';
+import { GcpServiceDomainsAdapter } from '../packages/gcp/src/gcp-service-domains';
+import { FakeServiceDomainsAdapter, FAKE_SERVICE_DOMAIN_READY_MS, FAKE_SERVICE_DOMAIN_REMOVAL_MS } from '../packages/gcp/src/fakes/gcp-service-domains';
 
 const target = { organizationId: 'org', projectId: 'test-project', region: 'us-central1', serviceName: 'backend' };
 const collection = 'https://us-central1-run.googleapis.com/apis/domains.cloudrun.com/v1/namespaces/test-project/domainmappings';

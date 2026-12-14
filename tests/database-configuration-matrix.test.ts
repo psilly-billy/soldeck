@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { GcpDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
-import { GcpUserTokenProvider } from '../apps/worker/src/gcp-ops-adapter';
+import { GcpDatabaseAdminAdapter } from '../packages/gcp/src/gcp-database-admin';
+import { GcpUserTokenProvider } from '../packages/gcp/src/gcp-token-provider';
 import { databaseUserName, iamUserGrantSql } from '../packages/core/src/database-admin';
 import { databaseAvailabilityTypes, databaseDefaults, databaseTiers, parseDatabaseSpec } from '../packages/core/src/managed-extras';
 import { applications, DEFAULT_ORGANIZATION_ID as org } from '../packages/db/src/index';

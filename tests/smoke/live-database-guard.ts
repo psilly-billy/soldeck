@@ -1,4 +1,4 @@
-import type { GcpFetch } from '../../apps/worker/src/gcp-ops-adapter';
+import type { GcpFetch } from '../../packages/gcp/src/gcp-token-provider';
 import type { CloudSqlOperationHandle } from '../../packages/core/src/operations';
 
 // The live tests are locked to one project and one instance: the ones the person running them names

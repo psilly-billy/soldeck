@@ -214,7 +214,7 @@ export interface ProjectCreationOperation {
 
 /**
  * The Google calls behind "Create project", as the signed-in account. The real adapter is
- * apps/worker/src/gcp-project-creation.ts. Read methods never throw for "denied".
+ * packages/gcp/src/gcp-project-creation.ts. Read methods never throw for "denied".
  */
 export interface ProjectCreationPort {
   /** Per parent: whether the account holds `resourcemanager.projects.create` there. Null: the check failed. */
@@ -240,56 +240,3 @@ export interface ProjectCreationPort {
   accountHasProject(projectId: string, signal?: AbortSignal): Promise<boolean>;
 }
 
-/** In-memory adapter for SOLDECK_USE_FAKE_CLOUD and tests of the callers. It never calls Google. */
-export class FakeProjectCreationAdapter implements ProjectCreationPort {
-  readonly created: Array<Pick<ProjectCreationRequest, 'projectId' | 'displayName' | 'parent'> & { labels: Record<string, string> }> = [];
-  readonly linked: Array<{ projectId: string; billingAccount: string }> = [];
-  readonly deniedParents = new Set<string>();
-  billingAccounts: GcpBillingAccountChoice[] = [];
-  /** Thrown by the matching step, once set. */
-  refuseCreate: Error | null = null;
-  refuseOperation: Error | null = null;
-  refuseBilling: Error | null = null;
-
-  async canCreateProjectsIn(parents: readonly string[]): Promise<Record<string, boolean | null>> {
-    return Object.fromEntries(parents.map(parent => [parent, !this.deniedParents.has(parent)]));
-  }
-
-  async listBillingAccounts(): Promise<GcpBillingAccountList> {
-    return { accounts: structuredClone(this.billingAccounts), note: null };
-  }
-
-  async requestProject(
-    input: Pick<ProjectCreationRequest, 'projectId' | 'displayName' | 'parent'> & { marker?: string },
-  ): Promise<ProjectCreationOperation> {
-    if (this.refuseCreate) throw this.refuseCreate;
-    if (this.created.some(project => project.projectId === input.projectId)) {
-      throw new ProjectCreationRefused(PROJECT_ID_TAKEN_MESSAGE, 'id_taken', 'projectId', 409);
-    }
-    this.created.push({
-      projectId: input.projectId, displayName: input.displayName, parent: input.parent,
-      labels: input.marker ? { [PROJECT_CREATION_LABEL]: input.marker } : {},
-    });
-    return { name: `operations/fake-${input.projectId}`, done: false };
-  }
-
-  /** Like Google: a project this adapter created is shown to the account, with its labels. */
-  async findCreatedProject(projectId: string, marker: string): Promise<CreatedProjectLookup> {
-    const project = this.created.find(entry => entry.projectId === projectId);
-    if (!project) return { found: 'none', active: false };
-    return { found: project.labels[PROJECT_CREATION_LABEL] === marker ? 'ours' : 'other', active: true };
-  }
-
-  async waitForProject(): Promise<void> {
-    if (this.refuseOperation) throw this.refuseOperation;
-  }
-
-  async linkBillingAccount(projectId: string, billingAccount: string): Promise<void> {
-    if (this.refuseBilling) throw this.refuseBilling;
-    this.linked.push({ projectId, billingAccount });
-  }
-
-  async accountHasProject(): Promise<boolean> {
-    return false;
-  }
-}

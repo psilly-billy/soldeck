@@ -13,12 +13,12 @@ import type { ChildProcess } from 'node:child_process';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { afterEach, expect, it, vi } from 'vitest';
-import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import { executeTofu, initTofuSession } from '../apps/worker/src/tofu-command';
-import { forgetUnreleasedStateLocks } from '../apps/worker/src/tofu-state-lock';
+import { forgetUnreleasedStateLocks } from '../packages/gcp/src/tofu-state-lock';
 
-vi.mock('../apps/worker/src/process-tree', async importOriginal => ({
-  ...await importOriginal<typeof import('../apps/worker/src/process-tree')>(),
+vi.mock('../packages/gcp/src/process-tree', async importOriginal => ({
+  ...await importOriginal<typeof import('../packages/gcp/src/process-tree')>(),
   stopProcessTree: vi.fn(),
 }));
 

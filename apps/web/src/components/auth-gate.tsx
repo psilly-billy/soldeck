@@ -27,7 +27,7 @@ export interface GoogleSessionSummary {
   backgroundWork?: { paused: boolean; reason: 'signed_out' | 'account_changed' | null; waiting: number; githubWebhookQueue?: boolean } | null;
 }
 
-/** `flow` of `/api/auth/google/*` (apps/worker/src/gcloud-sign-in.ts). */
+/** `flow` of `/api/auth/google/*` (packages/gcp/src/gcloud-sign-in.ts). */
 export interface SignInFlow {
   state: 'idle' | 'starting' | 'waiting_for_browser' | 'finishing' | 'done' | 'failed' | 'cancelled';
   kind: 'application_default' | 'cli' | null;

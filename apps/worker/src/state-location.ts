@@ -4,7 +4,7 @@ import {
 } from '@soldeck/core';
 import { findStateRowFor, tryRecordStateBucket, tryRecordStateBucketError } from '@soldeck/db';
 import { stateBucketCreatedNote } from './gcp-state-bucket';
-import type { StructuralArtifactStore } from './structural-artifact-store';
+import type { StructuralArtifactStore } from '@soldeck/gcp/structural-artifact-store';
 
 export interface StateTarget {
   organizationId: string;

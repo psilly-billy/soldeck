@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, vi } from 'vitest';
-import { FakeBillingAdapter } from '../apps/worker/src/gcp-billing';
-import { FakeServiceUsageAdapter } from '../apps/worker/src/gcp-service-usage';
+import { FakeBillingAdapter } from '../packages/gcp/src/fakes/gcp-billing';
+import { FakeServiceUsageAdapter } from '../packages/gcp/src/fakes/gcp-service-usage';
 import {
   parseDisableApiRequest, parseEnableApiRequest, ProjectApiError, projectApiLocks, SOLDECK_REQUIRED_APIS, type ProjectApiUsage,
 } from '../packages/core/src/apis';

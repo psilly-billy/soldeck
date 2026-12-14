@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   ALL_CHECKED_PERMISSIONS, GCP_CAPABILITIES, summarizeProjectAccess, TEST_IAM_PERMISSIONS_BATCH, type GcpProjectAccess,
 } from '../packages/core/src/index';
-import { checkProjects, GcpAccountAccessAdapter } from '../apps/worker/src/gcp-account-access';
-import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
-import { SignInRequiredError } from '../apps/worker/src/gcp-user-credentials';
+import { checkProjects, GcpAccountAccessAdapter } from '../packages/gcp/src/gcp-account-access';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { SignInRequiredError } from '../packages/gcp/src/gcp-user-credentials';
 
 interface Call { projectId: string | null; url: URL; method: string; body?: { permissions: string[] } }
 

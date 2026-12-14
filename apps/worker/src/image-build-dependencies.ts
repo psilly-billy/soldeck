@@ -1,6 +1,7 @@
 import { soldeckArtifactRepository, soldeckCleanupPolicies, type ImageCleanupSettings } from '@soldeck/core';
-import { GcpApiError, type GcpUserTokenProvider } from './gcp-ops-adapter';
-import { apisTurnedOnNote, checkRequiredGcpApis } from './opentofu-runner';
+import { GcpApiError } from '@soldeck/gcp/gcp-api-error';
+import type { GcpUserTokenProvider } from '@soldeck/gcp/gcp-token-provider';
+import { apisTurnedOnNote, checkRequiredGcpApis } from './opentofu-google-apis';
 
 const requiredApis = [
   'artifactregistry.googleapis.com',

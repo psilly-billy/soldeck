@@ -18,6 +18,7 @@ This page explains the parts of Soldeck, how a change moves from a click to Goog
 | Queue | `packages/db` | A job queue (pg-boss) stored in the same PostgreSQL database. There is no separate queue server. |
 | Local database | `packages/db`, `docker-compose.yml` | PostgreSQL 16 in Docker, or your own PostgreSQL. It stores Soldeck's records. Numbered migration files in `packages/db/src/migrations` define its schema. |
 | Shared rules | `packages/core` | Types, validation and plain-language messages shared by the web app and the worker. |
+| Google Cloud calls | `packages/gcp` | The code that calls Google Cloud APIs as your Google account, shared by the web app and the worker. In the fake cloud mode (`SOLDECK_USE_FAKE_CLOUD=true`) fake adapters answer instead; they live in the `fakes/` folders of `packages/gcp`, `packages/core` and the apps. |
 | OpenTofu | `infra/opentofu` | The `tofu` command on your computer, plus the modules Soldeck applies in your projects (`serverless-core`, `adopted-service`). |
 | gcloud sign-in | outside the repository | gcloud's application sign-in on this computer. The web app, the worker and OpenTofu all act as that Google account. See [Signing in](signing-in.md). |
 | Records bucket | in each project | One private Cloud Storage bucket per project, `<project-id>-soldeck-state`, holding Soldeck's record of what it created there. |

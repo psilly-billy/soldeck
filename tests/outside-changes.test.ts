@@ -3,10 +3,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import type { OpenTofuEnvironment, PlannedResource, ServiceSpec } from '../packages/core/src/managed-resources';
-import { GcpOpenTofuStructuralAdapter, parseOpenTofuPlan } from '../apps/worker/src/opentofu-runner';
+import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
+import { parseOpenTofuPlan } from '../apps/worker/src/opentofu-plan-checks';
 import { describeOutsideChanges, type PlanViewWithDrift } from '../apps/worker/src/outside-changes';
 import { planNameMap } from '../apps/worker/src/plan-names';
-import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 
 // Settings changed outside Soldeck that a change sets back. The plan JSON below has the shape
 // `tofu show -json` gives for a saved plan with provider google 7.21: `resource_drift` holds what the

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { FakeExternalResourceDiscoveryAdapter, type DiscoveryScanContext } from '../packages/core/src/external-resources';
+import { type DiscoveryScanContext } from '../packages/core/src/external-resources';
+import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/fakes/external-resources';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { externalResources, runDiscoveryWorker } from '../packages/db/src/external-resources';
 import { createHarness } from './harness';

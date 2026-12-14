@@ -8,8 +8,8 @@
  */
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { regionPrices } from '../packages/core/src';
-import { GcpCloudAuditAdapter } from '../apps/worker/src/gcp-ops-adapter';
-import { resetQuotaProjectMemory, userCredentials } from '../apps/worker/src/gcp-user-credentials';
+import { GcpCloudAuditAdapter } from '../packages/gcp/src/gcp-cloud-audit-adapter';
+import { resetQuotaProjectMemory, userCredentials } from '../packages/gcp/src/gcp-user-credentials';
 
 beforeEach(() => {
   resetQuotaProjectMemory();

@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { GcpUserTokenProvider } from '../apps/worker/src/gcp-ops-adapter';
+import { GcpUserTokenProvider } from '../packages/gcp/src/gcp-token-provider';
 import {
-  describeLegacyOperator, isLegacyOperatorMember, legacyOperatorEmail, legacyOperatorGoogle, legacyStateBuckets, policyWithoutMember,
+  describeLegacyOperator,
+  isLegacyOperatorMember,
+  legacyOperatorEmail,
+  legacyStateBuckets,
+  policyWithoutMember,
   removeLegacyOperator,
-} from '../apps/worker/src/gcp-legacy-operator';
+} from '../packages/gcp/src/gcp-legacy-operator';
+import { legacyOperatorGoogle } from '../packages/gcp/src/gcp-legacy-operator-google';
 
 const PROJECT = 'demo-project-1';
 const EMAIL = `soldeck-operator@${PROJECT}.iam.gserviceaccount.com`;

@@ -1,7 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
-import {
-  ACCESS_PROPAGATION_WINDOW_MS, artifactDigest, GcsStructuralArtifactStore, InMemoryStructuralArtifactStore, structuralPlanKey,
-} from '../apps/worker/src/structural-artifact-store';
+import { ACCESS_PROPAGATION_WINDOW_MS, artifactDigest, GcsStructuralArtifactStore, structuralPlanKey } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 
 test('stores immutable bytes and rejects stale concurrent generation writes', async () => {
   const store = new InMemoryStructuralArtifactStore();

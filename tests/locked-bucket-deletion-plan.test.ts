@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertNoLockedBucketDeletion } from '../apps/worker/src/opentofu-runner';
+import { assertNoLockedBucketDeletion } from '../apps/worker/src/opentofu-plan-checks';
 
 // A managed bucket is deleted with force_destroy = true. With a locked retention policy Google Cloud
 // refuses the files still under retention, so the deletion must be refused while planning, before

@@ -5,7 +5,7 @@ import { POST as moveRoute } from '../apps/web/src/app/api/cloud-targets/[id]/st
 import { createMemoryGoogleSessionStore, setGoogleSessionDependencies } from '../apps/web/src/google-session';
 import { stateLocationRoute } from '../apps/web/src/state-location-api';
 import type { ActorContext } from '../packages/core/src/actor';
-import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
 import { applications, DEFAULT_ORGANIZATION_ID as org } from '../packages/db/src';
 import { stateLocations } from '../packages/db/src/state-location';
 import { createHarness } from './harness';

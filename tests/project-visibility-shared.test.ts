@@ -10,8 +10,8 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import type { Pool } from 'pg';
 import type { GoogleProjectLifecycle } from '../packages/core/src/project-deletion';
-import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
-import { FakeProjectCreationAdapter } from '../packages/core/src/project-creation';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
+import { FakeProjectCreationAdapter } from '../packages/core/src/fakes/project-creation';
 import type { ProjectCreationDependencies } from '../apps/web/src/project-creation-api';
 import { createTestDatabase, type TestDatabase } from './test-database';
 import { linkedRequest } from './access-cookie';
@@ -569,7 +569,7 @@ describe('Account-scoping in shared lookups', () => {
       // an account that cannot reach the hidden projects is told only about the job it can see.
       const { getGoogleSessionDependencies } = await import('../apps/web/src/runtime');
       const { createMemoryGoogleSessionStore, setGoogleSessionDependencies } = await import('../apps/web/src/google-session');
-      const { FakeAccountAccessAdapter } = await import('../packages/core/src/gcp-permissions');
+      const { FakeAccountAccessAdapter } = await import('../packages/core/src/fakes/gcp-permissions');
       const sessionRoute = await import('../apps/web/src/app/api/auth/session/route');
       const accounts = new FakeAccountAccessAdapter();
       const store = createMemoryGoogleSessionStore(accounts.account);

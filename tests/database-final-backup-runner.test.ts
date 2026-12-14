@@ -11,7 +11,8 @@ import type { OpenTofuEnvironment } from '../packages/core/src/managed-resources
 import type { EnvironmentDestroyContext } from '../packages/core/src/audit-teardown';
 import type { CloudSqlInstanceDeletion } from '../packages/core/src/database-deletion';
 import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
-import { artifactJson, InMemoryStructuralArtifactStore, readArtifact, structuralPlanKey } from '../apps/worker/src/structural-artifact-store';
+import { artifactJson, readArtifact, structuralPlanKey } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import {
   CloudSqlDeletionRefusedError, CloudSqlHttpError, DatabaseDeletionChoiceMissingError, deleteCloudSqlInstances,
   plannedSqlDeletions, requireDeletionChoices, stateSqlInstances, type CloudSqlHttp,

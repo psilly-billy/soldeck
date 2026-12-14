@@ -4,11 +4,12 @@
  * read first and then each location's jobs. No real GCP.
  */
 import { describe, expect, test } from 'vitest';
-import {
-  GcpExternalResourceDiscoveryAdapter, GcpUserTokenProvider, LOCATION_POLICY_GAP, scanSchedulerJobs, type GcpFetch,
-} from '../apps/worker/src/gcp-ops-adapter';
+import { GcpExternalResourceDiscoveryAdapter } from '../packages/gcp/src/gcp-discovery-adapter';
+import { GcpUserTokenProvider, type GcpFetch } from '../packages/gcp/src/gcp-token-provider';
+import { LOCATION_POLICY_GAP } from '../packages/gcp/src/gcp-location-policy';
+import { scanSchedulerJobs } from '../packages/gcp/src/gcp-project-inventory';
 import { GcpResourceDeletionAdapter } from '../apps/worker/src/gcp-resource-deletion';
-import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
 import type { CloudTarget, ExternalResource } from '../packages/core/src/index';
 import { EU_ONLY_POLICY, NO_LOCATION_POLICY } from './location-policy-answers';
 

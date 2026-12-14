@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { FakeJobsAdapter } from '../apps/worker/src/gcp-jobs';
-import { FakeDay2OperationsAdapter } from '../packages/core/src/operations';
+import { FakeJobsAdapter } from '../packages/gcp/src/fakes/gcp-jobs';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { applications, DEFAULT_ORGANIZATION_ID, jobs } from '../packages/db/src';
 import { recordInstallConflict } from '../packages/db/src/install-identity';
 import { DAY2_OPERATION_QUEUE, day2Operations, runOperationsWorker } from '../packages/db/src/operations';

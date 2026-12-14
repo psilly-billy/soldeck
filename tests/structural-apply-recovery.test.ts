@@ -1,8 +1,9 @@
 import { expect, test, vi } from 'vitest';
-import { ArtifactConflictError, artifactJson, InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { ArtifactConflictError, artifactJson } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import {
   openApplyJournal, readBackendStateVersion, verifyInterruptedApply, type ApplyCheckpoint, type TofuPlanView,
-} from '../apps/worker/src/structural-apply-recovery';
+} from '../packages/gcp/src/structural-apply-recovery';
 
 const backend = 'soldeck/org/env';
 const backendState = backend + '/default.tfstate';

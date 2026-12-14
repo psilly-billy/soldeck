@@ -2,13 +2,13 @@
   "name": "@soldeck/worker",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts",
   "scripts": {
     "start": "tsx --env-file-if-exists=../../.env src/main.ts"
   },
   "dependencies": {
     "@soldeck/core": "workspace:*",
     "@soldeck/db": "workspace:*",
+    "@soldeck/gcp": "workspace:*",
     "tsx": "^4.23.15"
   }
 }

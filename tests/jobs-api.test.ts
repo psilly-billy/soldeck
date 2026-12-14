@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { createMemoryGoogleSessionStore, setGoogleSessionDependencies } from '../apps/web/src/google-session';
 import { jobDetailHandler, jobRunHandler, jobScheduleHandler, type JobsService } from '../apps/web/src/jobs-api';
 import { JobError } from '../packages/core/src/jobs';
-import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
 
 const params = { origin: 'managed', id: 'resource-id' };
 const url = 'http://localhost/api/jobs/managed/resource-id';

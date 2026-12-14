@@ -14,7 +14,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import type { Pool } from 'pg';
-import type { FakeProjectLifecycleAdapter } from '../packages/core/src/project-deletion';
+import type { FakeProjectLifecycleAdapter } from '../packages/core/src/fakes/project-deletion';
 import { accessCookie } from './access-cookie';
 import { createTestDatabase, type TestDatabase } from './test-database';
 

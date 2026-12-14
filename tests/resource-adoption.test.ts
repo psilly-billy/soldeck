@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { FakeResourceAdoptionAdapter } from '../apps/worker/src/resource-adoption-adapter';
+import { FakeResourceAdoptionAdapter } from '../apps/worker/src/fakes/resource-adoption-adapter';
 import { runResourceAdoptionWorker } from '../apps/worker/src/resource-adoption-worker';
 import { applications, DEFAULT_ORGANIZATION_ID, managedResources, resourceAdoption } from '../packages/db/src/index';
 import type { OwnershipChangeStatus } from '../packages/core/src/resource-adoption';

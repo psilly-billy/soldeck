@@ -20,7 +20,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
-import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
 import { isApiRoute } from '../apps/web/src/api-route';
 import { MAX_BODY_LIMIT_BYTES } from '../apps/web/src/json-body';
 import { createMemoryGoogleSessionStore, setGoogleSessionDependencies } from '../apps/web/src/google-session';

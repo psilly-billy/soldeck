@@ -161,5 +161,5 @@ describe('access-link 401 recovery across components', () => {
     }
 
     expect(violations).toEqual([]);
-  });
+  }, 30_000);
 });

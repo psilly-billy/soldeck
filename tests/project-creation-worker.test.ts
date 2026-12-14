@@ -9,12 +9,13 @@ import type { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cloudTargets, DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import type { ActorContext } from '../packages/core/src/actor';
-import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
-import { FakeProjectLifecycleAdapter } from '../packages/core/src/project-deletion';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
+import { FakeProjectLifecycleAdapter } from '../packages/core/src/fakes/project-deletion';
 import {
-  FakeProjectCreationAdapter, PROJECT_ID_OWNED_MESSAGE, PROJECT_ID_TAKEN_MESSAGE, ProjectCreationRefused, type ProjectCreationPort,
+  PROJECT_ID_OWNED_MESSAGE, PROJECT_ID_TAKEN_MESSAGE, ProjectCreationRefused, type ProjectCreationPort,
 } from '../packages/core/src/project-creation';
-import { SignInRequiredError } from '../apps/worker/src/gcp-user-credentials';
+import { FakeProjectCreationAdapter } from '../packages/core/src/fakes/project-creation';
+import { SignInRequiredError } from '../packages/gcp/src/gcp-user-credentials';
 import {
   advanceProjectCreation, BILLING_NOT_LINKED_BY_SOLDECK, CANCELLED_MESSAGE, cancelProjectCreation, GOOGLE_UNREACHABLE_MESSAGE,
   ID_IN_USE_UNKNOWN_MESSAGE, NOT_ADDED_NOTE, NOT_FINISHED_NOTE, NOT_STARTED_IN_TIME_MESSAGE, NOT_STARTED_MESSAGE,

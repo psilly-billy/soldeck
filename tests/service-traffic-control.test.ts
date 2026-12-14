@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, vi } from 'vitest';
-import { GcpDay2OperationsAdapter, GcpUserTokenProvider } from '../apps/worker/src/gcp-ops-adapter';
+import { GcpDay2OperationsAdapter } from '../packages/gcp/src/gcp-day2-operations-adapter';
+import { GcpUserTokenProvider } from '../packages/gcp/src/gcp-token-provider';
 import {
   CloudRunOperationNotFoundError,
-  FakeDay2OperationsAdapter,
   desiredTrafficConfigurationsMatch,
   effectiveTrafficMatches,
   mergePreservedTrafficTags,
@@ -13,6 +13,7 @@ import {
   trafficAllocationsMatch,
   type ServiceTrafficTarget,
 } from '../packages/core/src/operations';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { hasActiveServiceTrafficOperation } from '../packages/db/src/deployments';
 import { DAY2_OPERATION_QUEUE, day2Operations, runOperationsWorker } from '../packages/db/src/operations';

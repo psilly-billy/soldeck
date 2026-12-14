@@ -1,8 +1,8 @@
 import { GCP_PERMISSION_DENIED_CODE, type GcpPermissionDeniedBody } from '../../../packages/core/src/gcp-permissions';
-import { isSignInRequiredError } from '../../worker/src/gcp-user-credentials';
+import { isSignInRequiredError } from '@soldeck/gcp/gcp-user-credentials';
 import { jsonNoStore } from './auth';
 
-/** "Permission 'x.y.z' denied" / "doesn't have x.y.z" in a message already explained by apps/worker/src/gcp-denied.ts. */
+/** "Permission 'x.y.z' denied" / "doesn't have x.y.z" in a message already explained by packages/gcp/src/gcp-denied.ts. */
 function permissionIn(message: string): string | undefined {
   return /(?:doesn't have |Permission ')([a-z][a-zA-Z]*\.[a-zA-Z]+\.[a-zA-Z]+)/.exec(message)?.[1];
 }

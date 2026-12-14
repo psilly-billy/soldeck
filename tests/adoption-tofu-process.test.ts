@@ -15,6 +15,8 @@ import {
 import { checkTofu, startTofuDirectly } from '../scripts/soldeck/checks';
 
 const workerSource = fileURLToPath(new URL('../apps/worker/src/', import.meta.url));
+/** The Google Cloud code the worker runs, shared with the web app (packages/gcp). */
+const gcpSource = fileURLToPath(new URL('../packages/gcp/src/', import.meta.url));
 let folder: string;
 const leftovers: number[] = [];
 
@@ -44,10 +46,13 @@ afterEach(async () => {
 
 describe('where the worker starts a program', () => {
   it('starts OpenTofu in one place only', async () => {
-    const files = (await readdir(workerSource, { recursive: true })).filter(file => /\.[cm]?tsx?$/.test(file));
+    const files = (await Promise.all([workerSource, gcpSource].map(async root =>
+      (await readdir(root, { recursive: true })).filter(file => /\.[cm]?tsx?$/.test(file)).map(file => ({ root, file })))))
+      .flat();
     expect(files.length).toBeGreaterThan(20);
-    const sources = new Map(await Promise.all(files.map(async file =>
-      [file.replaceAll('\\', '/'), await readFile(join(workerSource, file), 'utf8')] as const)));
+    const sources = new Map(await Promise.all(files.map(async ({ root, file }) =>
+      [file.replaceAll('\\', '/'), await readFile(join(root, file), 'utf8')] as const)));
+    expect(sources.size, 'a file name in both folders').toBe(files.length);
 
     // Only three files can start a program at all. The sign-in file starts gcloud, and process-tree.ts
     // taskkill or PowerShell to stop a program; neither starts OpenTofu.
@@ -96,6 +101,17 @@ describe('where the worker creates working folders and files', () => {
       expect(source, file).toMatch(/copyPrivateFile\(/);
       expect(source, file).toMatch(/writePrivateFile\(/);
       expect(source, file).toMatch(/removeWorkFolder\(cwd\)/);
+    }
+  });
+
+  it('the other parts of the OpenTofu runner only read files: none creates a folder or writes a file', async () => {
+    const parts = (await readdir(workerSource)).filter(file => /^opentofu-.+\.ts$/.test(file) && file !== 'opentofu-runner.ts');
+    expect(parts.length).toBeGreaterThan(3);
+    for (const file of parts) {
+      const source = await readFile(join(workerSource, file), 'utf8');
+      expect(source, file).not.toMatch(/from 'node:fs'|require\(|import\(/);
+      for (const match of source.matchAll(/import [^;]*from 'node:fs\/promises';/g)) expect(match[0], file).toBe("import { readFile } from 'node:fs/promises';");
+      expect(source, file).not.toMatch(/(?<![\w.])(writeFile|mkdir|mkdtemp|copyFile|rm|createPrivateWorkFolder|copyPrivateFile|writePrivateFile)\(/);
     }
   });
 

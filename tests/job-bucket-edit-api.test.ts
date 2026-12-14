@@ -9,11 +9,13 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { createMemoryGoogleSessionStore, setGoogleSessionDependencies } from '../apps/web/src/google-session';
 import { managedExtrasRoute } from '../apps/web/src/managed-extras-api';
 import { confirmStructuralChange } from '../apps/web/src/managed-resources-api';
-import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
-import { FakeSecretValueAdapter, type ManagedExtraType } from '../packages/core/src/managed-extras';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
+import { type ManagedExtraType } from '../packages/core/src/managed-extras';
+import { FakeSecretValueAdapter } from '../packages/core/src/fakes/managed-extras';
 import {
-  FakeOpenTofuExecutionAdapter, type OpenTofuEnvironment, type PlannedResource, type StructuralChange,
+  type OpenTofuEnvironment, type PlannedResource, type StructuralChange,
 } from '../packages/core/src/managed-resources';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import { applications } from '../packages/db/src/applications';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { managedExtras } from '../packages/db/src/managed-extras';

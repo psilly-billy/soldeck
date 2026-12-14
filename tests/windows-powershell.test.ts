@@ -6,7 +6,7 @@ import { openCommand } from '../packages/core/src/local-access-open';
 import { windowsPowerShellEnvironment, windowsPowerShellProgram, windowsSystemRoot } from '../packages/core/src/windows-powershell';
 import { windowsSystem32Program } from '../packages/core/src/windows-system-root.mjs';
 import { systemPrivacyCommands, windowsOwnerSid } from '../scripts/soldeck/private-path';
-import { stopProcessTree } from '../apps/worker/src/process-tree';
+import { stopProcessTree } from '../packages/gcp/src/process-tree';
 
 const WINDOWS = String.raw`C:\Windows`;
 const OWN_MODULES = String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\Modules`;

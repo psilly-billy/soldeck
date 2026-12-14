@@ -6,21 +6,20 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OwnershipChange, OwnershipChangeStatus } from '../packages/core/src/resource-adoption';
-import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import { createHarness } from './harness';
 
 const credentials = vi.hoisted(() => ({ describe: vi.fn(), token: vi.fn() }));
-vi.mock('../apps/worker/src/gcp-user-credentials', async original => ({
-  ...(await original<typeof import('../apps/worker/src/gcp-user-credentials')>()),
+vi.mock('../packages/gcp/src/gcp-user-credentials', async original => ({
+  ...(await original<typeof import('../packages/gcp/src/gcp-user-credentials')>()),
   describeCredentials: credentials.describe,
   getUserAccessToken: credentials.token,
 }));
 
-import {
-  FakeResourceAdoptionAdapter, GcpResourceAdoptionAdapter, OwnershipFailure, StaleOwnershipPreview,
-} from '../apps/worker/src/resource-adoption-adapter';
+import { GcpResourceAdoptionAdapter, OwnershipFailure, StaleOwnershipPreview } from '../apps/worker/src/resource-adoption-adapter';
+import { FakeResourceAdoptionAdapter } from '../apps/worker/src/fakes/resource-adoption-adapter';
 import { runResourceAdoptionWorker } from '../apps/worker/src/resource-adoption-worker';
-import { GcpCredentialsError } from '../apps/worker/src/gcp-user-credentials';
+import { GcpCredentialsError } from '../packages/gcp/src/gcp-user-credentials';
 import { applications, DEFAULT_ORGANIZATION_ID, resourceAdoption } from '../packages/db/src/index';
 
 const org = DEFAULT_ORGANIZATION_ID;

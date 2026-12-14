@@ -79,6 +79,7 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0015](adr/0015-pinned-provider-and-shared-provider-cache.md) | The OpenTofu provider is pinned by committed checksums and every `init` is read-only; it is downloaded once into a cache per Soldeck folder |
 | [ADR 0016](adr/0016-records-copy-in-project.md) | A copy of Soldeck's records of each environment is kept next to its OpenTofu state in the project's records bucket, written only by the install that holds it |
 | [ADR 0017](adr/0017-automatic-local-backups.md) | Soldeck backs its local database up daily and before every schema upgrade, and does not upgrade without a backup; the backups and `.env` are readable by the user only |
+| [ADR 0018](adr/0018-package-boundaries.md) | The Google Cloud code the web app and the worker share lives in `packages/gcp`; the web app, the worker, the scripts, the layered packages, the parts of a split store and the fakes stay apart, and `pnpm lint` refuses an import across those lines |
 
 ## Project pages
 

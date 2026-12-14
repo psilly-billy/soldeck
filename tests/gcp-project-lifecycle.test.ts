@@ -4,8 +4,8 @@
  */
 import { describe, expect, test } from 'vitest';
 import { isProjectLifecycleRefused } from '../packages/core/src/project-deletion';
-import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
-import { GcpProjectLifecycleAdapter } from '../apps/worker/src/gcp-project-lifecycle';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { GcpProjectLifecycleAdapter } from '../packages/gcp/src/gcp-project-lifecycle';
 
 const PROJECT = 'example-project';
 const CRM = 'https://cloudresourcemanager.googleapis.com';

@@ -3,9 +3,10 @@
 // change whose new revision did not become ready as failed, with its settings applied and the reason.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  FakeOpenTofuExecutionAdapter, ServiceRolloutIncompleteError, StructuralApplyOutcomeUnknownError, type OpenTofuEnvironment, type OpenTofuPlan,
+  ServiceRolloutIncompleteError, StructuralApplyOutcomeUnknownError, type OpenTofuEnvironment, type OpenTofuPlan,
   type PlannedResource, type ServiceRolloutResult,
 } from '../packages/core/src/managed-resources';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import { applications } from '../packages/db/src/applications';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { ensureStructuralQueue, managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
@@ -192,7 +193,7 @@ describe('the real rollout code in the structural worker, with only the cloud fa
     const { dirname, join } = await import('node:path');
     const { fileURLToPath } = await import('node:url');
     const { GcpOpenTofuStructuralAdapter } = await import('../apps/worker/src/opentofu-runner');
-    const { InMemoryStructuralArtifactStore } = await import('../apps/worker/src/structural-artifact-store');
+    const { InMemoryStructuralArtifactStore } = await import('../packages/gcp/src/fakes/structural-artifact-store');
     root = await mkdtemp(join(dirname(fileURLToPath(import.meta.url)), '.tofu-rollout-db-'));
     const store = new InMemoryStructuralArtifactStore();
     const adapter = new GcpOpenTofuStructuralAdapter({

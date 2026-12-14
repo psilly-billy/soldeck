@@ -1,4 +1,4 @@
-import { describeCredentials, getSignedInAccount, type CredentialsDescription } from './gcp-user-credentials';
+import { describeCredentials, getSignedInAccount, type CredentialsDescription } from '@soldeck/gcp/gcp-user-credentials';
 
 type Env = Record<string, string | undefined>;
 

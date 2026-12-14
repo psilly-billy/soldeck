@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { candidateHealthTag, parseCandidateHealthPath, type CandidateHealthTarget } from '../packages/core/src/candidate-health';
-import { GcpCandidateHealthAdapter } from '../apps/worker/src/gcp-candidate-health';
-import type { GcpFetch } from '../apps/worker/src/gcp-ops-adapter';
-import { userCredentials } from '../apps/worker/src/gcp-user-credentials';
+import { GcpCandidateHealthAdapter } from '../packages/gcp/src/gcp-candidate-health';
+import type { GcpFetch } from '../packages/gcp/src/gcp-token-provider';
+import { userCredentials } from '../packages/gcp/src/gcp-user-credentials';
 
 // The signed-in account: one access token for the Cloud Run API, and an identity token for calling the revision.
 beforeEach(() => {

@@ -1,7 +1,8 @@
 import { expect, test, vi } from 'vitest';
 import { getServiceObservability } from '../apps/web/src/service-observability-api';
-import { GcpApiError, GcpUserTokenProvider } from '../apps/worker/src/gcp-ops-adapter';
-import { GcpServiceObservability } from '../apps/worker/src/gcp-service-observability';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { GcpUserTokenProvider } from '../packages/gcp/src/gcp-token-provider';
+import { GcpServiceObservability } from '../packages/gcp/src/gcp-service-observability';
 
 const target = { projectId: 'sandbox-project', region: 'europe-west1', serviceName: 'checkout' };
 const now = new Date('2026-11-28T10:00:00.000Z');

@@ -1,24 +1,18 @@
-import { FakeResourceAdoptionAdapter, GcpResourceAdoptionAdapter } from './resource-adoption-adapter';
+import { GcpResourceAdoptionAdapter } from './resource-adoption-adapter';
+import { FakeResourceAdoptionAdapter } from './fakes/resource-adoption-adapter';
 import { runResourceAdoptionWorker } from './resource-adoption-worker';
-import { FakeBucketsAdapter, GcpBucketsAdapter } from './gcp-buckets';
+import { GcpBucketsAdapter } from '@soldeck/gcp/gcp-buckets';
+import { FakeBucketsAdapter } from '@soldeck/gcp/fakes/gcp-buckets';
 import { GcpResourceDeletionAdapter } from './gcp-resource-deletion';
-import { FakeGoogleResourceDeletionAdapter } from '../../../packages/core/src/external-resources';
+import { FakeGoogleResourceDeletionAdapter } from '../../../packages/core/src/fakes/external-resources';
 import { discoverGcpProjectArchitecture } from './gcp-project-architecture';
-import { SyncReads } from './gcp-sync-reads';
+import { SyncReads } from '@soldeck/gcp/gcp-sync-reads';
 import { repeatedFailureLog, startHeartbeat } from './heartbeat';
 import { startAutomaticBackups } from './automatic-backups';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import {
-  FakeAccountAccessAdapter,
-  FakeProjectLifecycleAdapter,
-  FakeCloudAuditAdapter,
-  FakeDay2OperationsAdapter,
-  FakeDeploymentExecutionAdapter,
-  FakeEnvironmentDestroyAdapter,
-  FakeExternalResourceDiscoveryAdapter,
-  FakeOpenTofuExecutionAdapter,
   GitHubProviderAdapter,
   legacyStateBucketFromEnv,
   UnconfiguredEnvironmentDestroyAdapter,
@@ -26,32 +20,39 @@ import {
   type CloudExecutionPort,
   type OpenTofuExecutionPort,
 } from '@soldeck/core';
+import { FakeAccountAccessAdapter } from '@soldeck/core/fakes/gcp-permissions';
+import { FakeProjectLifecycleAdapter } from '@soldeck/core/fakes/project-deletion';
+import { FakeCloudAuditAdapter, FakeEnvironmentDestroyAdapter } from '@soldeck/core/fakes/audit-teardown';
+import { FakeDay2OperationsAdapter } from '@soldeck/core/fakes/operations';
+import { FakeDeploymentExecutionAdapter } from '@soldeck/core/fakes/deployments';
+import { FakeExternalResourceDiscoveryAdapter } from '@soldeck/core/fakes/external-resources';
+import { FakeOpenTofuExecutionAdapter } from '@soldeck/core/fakes/managed-resources';
 import { githubAppClientFromEnv } from '@soldeck/core/github-app';
 import {
   backfillLegacyStateBuckets, backgroundWorkAllowed, cloudTargets, createBackgroundWorkGate, createDatabase, DEFAULT_ORGANIZATION_ID, deployments, dispatchGitHubAppWebhook, findStateRowFor, getInstallIdentity, databaseUrlFromEnv, migrate,
   gateBackgroundWork, pollGitHubBranches, queueChecksForUncheckedProjects, readSoldeckSession, resolveProjectReach, runAuditTeardownWorker, runDeploymentWorker, runDiscoveryWorker,
   runDatabaseAdminWorker, runDiscoverySchedulerTick, runOperationsWorker, runStructuralWorker, runVerificationWorker, startQueue,
 } from '@soldeck/db';
-import { FakeDatabaseAdminAdapter, GcpDatabaseAdminAdapter } from './gcp-database-admin';
-import { GcpVerificationAdapter } from './gcp-verification';
-import { GcpProjectLifecycleAdapter } from './gcp-project-lifecycle';
-import { GcpAccountAccessAdapter } from './gcp-account-access';
-import {
-  GcpCloudAuditAdapter,
-  GcpDay2OperationsAdapter,
-  GcpDeploymentExecutionAdapter,
-  GcpExternalResourceDiscoveryAdapter,
-  GcpUserTokenProvider,
-} from './gcp-ops-adapter';
+import { GcpDatabaseAdminAdapter } from '@soldeck/gcp/gcp-database-admin';
+import { FakeDatabaseAdminAdapter } from '@soldeck/gcp/fakes/gcp-database-admin';
+import { GcpVerificationAdapter } from '@soldeck/gcp/gcp-verification';
+import { GcpProjectLifecycleAdapter } from '@soldeck/gcp/gcp-project-lifecycle';
+import { GcpAccountAccessAdapter } from '@soldeck/gcp/gcp-account-access';
+import { GcpCloudAuditAdapter } from '@soldeck/gcp/gcp-cloud-audit-adapter';
+import { GcpDay2OperationsAdapter } from '@soldeck/gcp/gcp-day2-operations-adapter';
+import { GcpDeploymentExecutionAdapter } from '@soldeck/gcp/gcp-deployment-adapter';
+import { GcpExternalResourceDiscoveryAdapter } from '@soldeck/gcp/gcp-discovery-adapter';
+import { GcpUserTokenProvider } from '@soldeck/gcp/gcp-token-provider';
 import { ensureImageBuildDependencies } from './image-build-dependencies';
-import { applyImageCleanup, checkImageMarks, IMAGE_MARK_CHECK_INTERVAL_MS, ImageCleanupUnavailable, rolloutImageCleanup } from './image-cleanup';
+import { applyImageCleanup, checkImageMarks, IMAGE_MARK_CHECK_INTERVAL_MS, ImageCleanupUnavailable, rolloutImageCleanup } from '@soldeck/gcp/image-cleanup';
 import {
   imageCleanupForRepository, imageCleanupReferences, imageRepositoriesToCheck, runImageCleanupWorker, withImageRepositoryLock,
 } from '../../../packages/db/src/image-cleanup';
 import { backgroundHiddenTargets } from '../../../packages/db/src/background-work';
 import { GcpOpenTofuStructuralAdapter } from './opentofu-runner';
-import { getUserAccessToken } from './gcp-user-credentials';
-import { GcsStructuralArtifactStore, InMemoryStructuralArtifactStore } from './structural-artifact-store';
+import { getUserAccessToken } from '@soldeck/gcp/gcp-user-credentials';
+import { GcsStructuralArtifactStore } from '@soldeck/gcp/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '@soldeck/gcp/fakes/structural-artifact-store';
 import { StateBucketClaimCheck } from './resource-claim-check';
 import { GcpStateStorage } from './gcp-state-bucket';
 import { createStateLocationResolver, fixedStateLocation } from './state-location';
@@ -62,8 +63,8 @@ import { runDeletedProjectTimesWorker } from '../../../packages/db/src/project-d
 import { runRecordsCopyWriter } from './records-copy-writer';
 import { recordsRebuildOptions, runRecordsRebuildWorker } from './records-rebuild-worker';
 import { runProjectCreationWorker } from '../../../packages/db/src/project-creation';
-import { FakeProjectCreationAdapter } from '../../../packages/core/src/project-creation';
-import { GcpProjectCreationAdapter } from './gcp-project-creation';
+import { FakeProjectCreationAdapter } from '../../../packages/core/src/fakes/project-creation';
+import { GcpProjectCreationAdapter } from '@soldeck/gcp/gcp-project-creation';
 
 const connectionString = databaseUrlFromEnv();
 logWorkerStartupSummary(process.env, connectionString);

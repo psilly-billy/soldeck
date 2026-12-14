@@ -1,5 +1,8 @@
 import { gcpConsoleUrl, isUuid, soldeckArtifactRepository, type ExternalResourceLogEntry } from '@soldeck/core';
-import { fetchCloudLogPage, GcpApiError, GcpCredentialsError, GcpUserTokenProvider } from '../../worker/src/gcp-ops-adapter';
+import { fetchCloudLogPage } from '@soldeck/gcp/gcp-cloud-logging';
+import { GcpApiError } from '@soldeck/gcp/gcp-api-error';
+import { GcpCredentialsError } from '@soldeck/gcp/gcp-user-credentials';
+import { GcpUserTokenProvider } from '@soldeck/gcp/gcp-token-provider';
 import { unexpectedErrorResponse } from './api-route';
 import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
 import { isHiddenFrom } from '../../../packages/db/src/project-reach';

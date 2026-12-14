@@ -3,7 +3,7 @@
  * the "this computer, and this user" checks before it looks at the Google account.
  */
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
 import { accessCookie } from './access-cookie';
 
 const { headersMock } = vi.hoisted(() => ({ headersMock: vi.fn() }));

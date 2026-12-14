@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { GcpDay2OperationsAdapter } from '../apps/worker/src/gcp-ops-adapter';
+import { GcpDay2OperationsAdapter } from '../packages/gcp/src/gcp-day2-operations-adapter';
 import {
   DATABASE_OPERATION_TYPES,
-  FakeDay2OperationsAdapter,
   OperationDeferredError,
   OperationSubmissionUnknownError,
   type CloudSqlOperationHandle,
   type OperationType,
 } from '../packages/core/src/operations';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { DEFAULT_ORGANIZATION_ID as org } from '../packages/db/src/index';
 import { migrateOperationProviderHandles } from '../packages/db/src/migrations/011-operation-provider-handles';
 import {

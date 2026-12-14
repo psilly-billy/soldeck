@@ -7,8 +7,8 @@
  * `RESOURCE_EXHAUSTED` with an ErrorInfo reason `RATE_LIMIT_EXCEEDED`.
  */
 import { afterEach, expect, test, vi } from 'vitest';
-import { readDatabaseDiskSize } from '../apps/worker/src/opentofu-runner';
-import { transientReadMessage } from '../apps/worker/src/transient-read';
+import { readDatabaseDiskSize } from '../apps/worker/src/opentofu-google-apis';
+import { transientReadMessage } from '../packages/gcp/src/transient-read';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 

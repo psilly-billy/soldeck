@@ -5,7 +5,8 @@
  */
 import { describe, expect, test } from 'vitest';
 import { GcpResourceDeletionAdapter } from '../apps/worker/src/gcp-resource-deletion';
-import { GcpApiError, GcpCredentialsError } from '../apps/worker/src/gcp-ops-adapter';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { GcpCredentialsError } from '../packages/gcp/src/gcp-user-credentials';
 import { GoogleResourceDeletionError, type GoogleResourceTarget } from '../packages/core/src/external-resources';
 
 type Call = { method: string; url: string; projectId: string | null };

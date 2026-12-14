@@ -4,12 +4,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setProtectionTier, createProjectEnvironment } from '../apps/web/src/applications-api';
 import {
-  FakeCloudAuditAdapter, FakeEnvironmentDestroyAdapter, type EnvironmentDestroyContext,
+  type EnvironmentDestroyContext,
 } from '../packages/core/src/audit-teardown';
+import { FakeCloudAuditAdapter, FakeEnvironmentDestroyAdapter } from '../packages/core/src/fakes/audit-teardown';
 import {
-  FakeOpenTofuExecutionAdapter, InvalidConfirmationError, OUTSIDE_CHANGES_REVIEW_NOTE,
+  InvalidConfirmationError, OUTSIDE_CHANGES_REVIEW_NOTE,
   type OpenTofuEnvironment, type OpenTofuPlan, type PlannedResource,
 } from '../packages/core/src/managed-resources';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import { changesWaitForReview } from '../packages/core/src/applications';
 import { applications } from '../packages/db/src/applications';
 import { cloudAuditsAndTeardown, ensureAuditTeardownQueues, runAuditTeardownWorker } from '../packages/db/src/audit-teardown';

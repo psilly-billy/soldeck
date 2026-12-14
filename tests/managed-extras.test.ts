@@ -2,17 +2,19 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { managedExtrasRoute } from '../apps/web/src/managed-extras-api';
 import { confirmStructuralChange } from '../apps/web/src/managed-resources-api';
-import { FakeSecretValueAdapter, type ManagedExtraType } from '../packages/core/src/managed-extras';
+import { type ManagedExtraType } from '../packages/core/src/managed-extras';
+import { FakeSecretValueAdapter } from '../packages/core/src/fakes/managed-extras';
 import {
-  FakeOpenTofuExecutionAdapter, type ManagedResource, type StructuralChange,
+  type ManagedResource, type StructuralChange,
 } from '../packages/core/src/managed-resources';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import { applications } from '../packages/db/src/applications';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { managedExtras } from '../packages/db/src/managed-extras';
 import { managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
 import { approvalBody } from './change-approval';
-import { FakeBucketsAdapter } from '../apps/worker/src/gcp-buckets';
+import { FakeBucketsAdapter } from '../packages/gcp/src/fakes/gcp-buckets';
 import { BucketError, RETENTION_LOCKED_DELETE_MESSAGE } from '../packages/core/src/buckets';
 import { bucketMetadata } from './bucket-fixtures';
 

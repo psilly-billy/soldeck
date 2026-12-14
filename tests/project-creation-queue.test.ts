@@ -6,9 +6,9 @@
  */
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { cloudTargets, DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
-import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
-import { FakeProjectCreationAdapter } from '../packages/core/src/project-creation';
-import { FakeProjectLifecycleAdapter } from '../packages/core/src/project-deletion';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
+import { FakeProjectCreationAdapter } from '../packages/core/src/fakes/project-creation';
+import { FakeProjectLifecycleAdapter } from '../packages/core/src/fakes/project-deletion';
 import { runProjectCreationWorker, WAITING_FOR_WORKER } from '../packages/db/src/project-creation';
 import {
   projectCreationRoutes, resetProjectCreations, type ProjectCreationDependencies, type ProjectCreationRun,

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createStateLocationResolver } from '../apps/worker/src/state-location';
-import type { StructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import type { StructuralArtifactStore } from '../packages/gcp/src/structural-artifact-store';
 import { classifySystemResource, StateLocationError, StateLocationRequestError, type ActorContext, type StateObjectMetadata, type StateStoragePort, EnvironmentLockedError } from '../packages/core/src';
 import { parseStateMovedMarker, STATE_MOVED_MARKER_FILE } from '../packages/core/src/state-location';
 import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src';

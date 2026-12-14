@@ -1,9 +1,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { DEFAULT_ORGANIZATION_ID, projectDeletions } from '../packages/db/src/index';
-import { FakeProjectLifecycleAdapter, type ProjectContents } from '../packages/core/src/project-deletion';
+import { type ProjectContents } from '../packages/core/src/project-deletion';
+import { FakeProjectLifecycleAdapter } from '../packages/core/src/fakes/project-deletion';
 import { CONTENTS_READ_PROBLEM, CONTENTS_SIGN_IN_PROBLEM } from '../packages/db/src/project-deletion';
-import { GcpExternalResourceDiscoveryAdapter, type GcpFetch } from '../apps/worker/src/gcp-ops-adapter';
-import { resetQuotaProjectMemory, SignInRequiredError, userCredentials } from '../apps/worker/src/gcp-user-credentials';
+import { GcpExternalResourceDiscoveryAdapter } from '../packages/gcp/src/gcp-discovery-adapter';
+import type { GcpFetch } from '../packages/gcp/src/gcp-token-provider';
+import { resetQuotaProjectMemory, SignInRequiredError, userCredentials } from '../packages/gcp/src/gcp-user-credentials';
 import { projectDeletionRoutes } from '../apps/web/src/project-deletion-api';
 import { createHarness } from './harness';
 import { EU_ONLY_POLICY } from './location-policy-answers';

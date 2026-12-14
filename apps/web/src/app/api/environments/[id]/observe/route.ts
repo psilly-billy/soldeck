@@ -1,16 +1,14 @@
 import { apiRoute, respond } from '../../../../../api-route';
 import {
-  FakeExternalResourceDiscoveryAdapter,
   gcpConsoleUrl,
   isUuid,
   type CloudTarget,
   type ExternalResource,
   type ExternalResourceType,
 } from '@soldeck/core';
-import {
-  GcpExternalResourceDiscoveryAdapter,
-  type GcpFetch,
-} from '../../../../../../../worker/src/gcp-ops-adapter';
+import { FakeExternalResourceDiscoveryAdapter } from '@soldeck/core/fakes/external-resources';
+import { GcpExternalResourceDiscoveryAdapter } from '@soldeck/gcp/gcp-discovery-adapter';
+import type { GcpFetch } from '@soldeck/gcp/gcp-token-provider';
 import { authorizeRequest } from '../../../../../auth';
 import { parseObserveResourceOptions } from '../../../../../external-resources-api';
 import { gcpRefusalResponse } from '../../../../../gcp-refusal-response';

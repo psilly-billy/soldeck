@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import {
   CloudSqlTerminalOperationError,
-  FakeDay2OperationsAdapter,
   type DatabaseCloneExecutionInput,
   type DatabaseCloneExecutionResult,
   type DurableDatabaseExecutionContext,
 } from '../packages/core/src/operations';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import type { DatabaseAdminPort } from '../packages/core/src/database-admin';
 import { cloudAuditsAndTeardown } from '../packages/db/src/audit-teardown';
 import { databaseAdministration } from '../packages/db/src/database-admin';

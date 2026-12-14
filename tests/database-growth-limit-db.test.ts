@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { defaultDiskGrowthLimitGb, parseDatabaseSpec } from '../packages/core/src/managed-extras';
-import { FakeOpenTofuExecutionAdapter, type StructuralChange } from '../packages/core/src/managed-resources';
+import { type StructuralChange } from '../packages/core/src/managed-resources';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import { applications } from '../packages/db/src/applications';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { managedExtras } from '../packages/db/src/managed-extras';
 import { managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
-import { FakeDay2OperationsAdapter } from '../packages/core/src/operations';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { day2Operations, runOperationsWorker } from '../packages/db/src/operations';
 import { createOperationHandler } from '../apps/web/src/operations-api';
 import { createHarness } from './harness';

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/external-resources';
-import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
+import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/fakes/external-resources';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
 import { createMemoryGoogleSessionStore, setGoogleSessionDependencies } from '../apps/web/src/google-session';
 import { GET as observeManaged } from '../apps/web/src/app/api/environments/[id]/observe/route';
 import { GET as observeExternal } from '../apps/web/src/app/api/external-resources/[id]/observe/route';

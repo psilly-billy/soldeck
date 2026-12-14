@@ -1,8 +1,8 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
-import { GcloudSignIn, type ChildLike } from '../apps/worker/src/gcloud-sign-in';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
+import { GcloudSignIn, type ChildLike } from '../packages/gcp/src/gcloud-sign-in';
 import {
   createMemoryGoogleSessionStore, readGoogleSessionState, setGoogleSessionDependencies,
 } from '../apps/web/src/google-session';

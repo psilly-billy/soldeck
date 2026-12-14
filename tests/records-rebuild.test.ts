@@ -4,9 +4,10 @@ import {
   listRecordsCopies, rebuildFromRecordsCopy, type RecordsBucket, type RecordsRebuildWorkerOptions,
 } from '../apps/worker/src/records-rebuild-worker';
 import { readClaimBucket } from '../apps/worker/src/resource-claim-check';
-import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import { environmentStatePrefix } from '../packages/core/src/audit-teardown';
-import { FakeExternalResourceDiscoveryAdapter, type DiscoveredExternalResource } from '../packages/core/src/external-resources';
+import { type DiscoveredExternalResource } from '../packages/core/src/external-resources';
+import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/fakes/external-resources';
 import { environmentInstallMarkerKey, shortInstallId } from '../packages/core/src/install-identity';
 import {
   buildEnvironmentRecords, ENVIRONMENT_RECORDS_FORMAT_VERSION, environmentRecordsKey, serializeEnvironmentRecords,

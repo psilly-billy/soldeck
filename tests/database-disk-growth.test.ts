@@ -2,12 +2,11 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, vi } from 'vitest';
-import {
-  GcpOpenTofuStructuralAdapter,
-  preserveDatabaseDiskGrowth,
-  readDatabaseDiskSize,
-} from '../apps/worker/src/opentofu-runner';
-import { InMemoryStructuralArtifactStore, readArtifact, structuralPlanKey } from '../apps/worker/src/structural-artifact-store';
+import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
+import { preserveDatabaseDiskGrowth } from '../apps/worker/src/opentofu-variables';
+import { readDatabaseDiskSize } from '../apps/worker/src/opentofu-google-apis';
+import { readArtifact, structuralPlanKey } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import type { PlannedResource } from '../packages/core/src/managed-resources';
 
 const database: Extract<PlannedResource, { resourceType: 'database' }> = {

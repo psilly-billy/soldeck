@@ -10,7 +10,7 @@ import {
 import { databaseUrlFromEnv, localDatabasePort, localDatabaseUrl, parsePort } from '../packages/db/src/local-database-url';
 import { describeConnection, signedInLine, workerStartupSummary } from '../apps/worker/src/startup-summary';
 import { ALL_CHECKED_PERMISSIONS, summarizeProjectAccess } from '../packages/core/src/gcp-permissions';
-import { projectAccessSummary } from '../apps/worker/src/gcp-verification';
+import { projectAccessSummary } from '../packages/gcp/src/gcp-verification';
 
 describe('rootEnvOverlay', () => {
   test('apps/web env files and the real environment win over the root .env', () => {

@@ -3,15 +3,15 @@ import {
   applications, cloudTargets, DEFAULT_ORGANIZATION_ID, enqueueDiscoveryRun, markDeletedOutside, projectDeletions,
   runDiscoverySchedulerTick, runDiscoveryWorker,
 } from '../packages/db/src/index';
-import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/external-resources';
+import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/fakes/external-resources';
 import type { ActorContext } from '../packages/core/src/actor';
 import {
   PROJECT_DELETE_PERMISSION, PROJECT_UNDELETE_PERMISSION, type DeletedProject, type ProjectDeletionPreview,
 } from '../packages/core/src/project-deletion';
 import { ALL_CHECKED_PERMISSIONS } from '../packages/core/src/gcp-permissions';
 import { auditLogExplorer } from '../packages/db/src/audit-log';
-import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
-import { GcpProjectLifecycleAdapter } from '../apps/worker/src/gcp-project-lifecycle';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { GcpProjectLifecycleAdapter } from '../packages/gcp/src/gcp-project-lifecycle';
 import { reconnectCloudTarget } from '../apps/web/src/cloud-target-api';
 import { projectDeletionRoutes } from '../apps/web/src/project-deletion-api';
 import { refreshDeletedProjectTimes, type ProjectContentsReader } from '../packages/db/src/project-deletion';

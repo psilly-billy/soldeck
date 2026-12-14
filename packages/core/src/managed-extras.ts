@@ -189,16 +189,6 @@ export interface SecretValuePort {
   writeVersion(target: SecretValueTarget, value: string): Promise<{ version: string }>;
 }
 
-export class FakeSecretValueAdapter implements SecretValuePort {
-  readonly versions: Array<{ target: SecretValueTarget; value: string; version: string }> = [];
-
-  async writeVersion(target: SecretValueTarget, value: string) {
-    const version = String(this.versions.length + 1);
-    this.versions.push({ target: { ...target }, value, version });
-    return { version };
-  }
-}
-
 function fields(input: unknown) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new InvalidManagedResource('Provide a resource configuration.');

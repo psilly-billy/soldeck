@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { GitHubProviderAdapter } from '../packages/core/src/index';
-import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
 import {
   backgroundWorkAllowed, backgroundWorkState, clearSoldeckSession, countWaitingBackgroundWork,
   createBackgroundWorkGate, gateBackgroundWork, pollGitHubBranches, runBackgroundSweep,

@@ -46,7 +46,7 @@ let signedInAs = DEFAULT_ACCOUNT;
 
 /** Signs another Google account in for the requests that follow. Reset before every test. */
 async function signInAs(email: string) {
-  const { FakeAccountAccessAdapter } = await import('../packages/core/src/gcp-permissions');
+  const { FakeAccountAccessAdapter } = await import('../packages/core/src/fakes/gcp-permissions');
   const { createMemoryGoogleSessionStore, setGoogleSessionDependencies } = await import('../apps/web/src/google-session');
   const accounts = new FakeAccountAccessAdapter();
   accounts.account = email;

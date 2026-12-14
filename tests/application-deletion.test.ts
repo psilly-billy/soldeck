@@ -5,8 +5,9 @@ import {
   viewApplication, viewApplicationDeletion,
 } from '../apps/web/src/applications-api';
 import type { ApplicationDeletionPreview, ApplicationDeletionRun } from '../packages/core/src/application-deletion';
-import { FakeCloudAuditAdapter, FakeEnvironmentDestroyAdapter } from '../packages/core/src/audit-teardown';
-import { FakeGoogleResourceDeletionAdapter, GoogleResourceDeletionError } from '../packages/core/src/external-resources';
+import { FakeCloudAuditAdapter, FakeEnvironmentDestroyAdapter } from '../packages/core/src/fakes/audit-teardown';
+import { GoogleResourceDeletionError } from '../packages/core/src/external-resources';
+import { FakeGoogleResourceDeletionAdapter } from '../packages/core/src/fakes/external-resources';
 import { applications } from '../packages/db/src/applications';
 import {
   APPLICATION_DELETION_QUEUE, APPLICATION_DELETION_STUCK_MESSAGE, applicationDeletions, runApplicationDeletionWorker,

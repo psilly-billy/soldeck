@@ -35,7 +35,7 @@ import {
   advanceProjectCreation, cancelProjectCreation, ProjectCreationBusy, ProjectCreationNotCancellable,
   readProjectCreation as readCreationRecord, recentCreations, requestProjectCreation, stepProjectCreation, type ProjectCreationQueue, type ProjectCreationRun, type ProjectCreationTargets,
 } from '../../../packages/db/src/project-creation';
-import { isSignInRequiredError } from '../../worker/src/gcp-user-credentials';
+import { isSignInRequiredError } from '@soldeck/gcp/gcp-user-credentials';
 import { noteCreatedProject, readAccountHierarchy } from './account-discovery-api';
 import { respond, type FailureStatus } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';

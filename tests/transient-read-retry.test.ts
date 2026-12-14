@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from 'vitest';
 import type { OpenTofuEnvironment } from '../packages/core/src/managed-resources';
 import {
   readOwnedRuntimeBindings, reconcileOwnedRuntimeBindings, reconcileRuntimeCloudSqlIamMembers, workloadRuntimeServiceAccountEmail,
-} from '../apps/worker/src/runtime-iam-reconciler';
-import { cloudSqlRuntimeUserPort, type DesiredRuntimeSqlUser } from '../apps/worker/src/runtime-sql-user-reconciler';
-import { GcsStructuralArtifactStore, InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
-import { readWithRetry, TRANSIENT_READ_DELAYS_MS } from '../apps/worker/src/transient-read';
+} from '../packages/gcp/src/runtime-iam-reconciler';
+import { cloudSqlRuntimeUserPort, type DesiredRuntimeSqlUser } from '../packages/gcp/src/runtime-sql-user-reconciler';
+import { GcsStructuralArtifactStore } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
+import { readWithRetry, TRANSIENT_READ_DELAYS_MS } from '../packages/gcp/src/transient-read';
 import { readLiveServiceEnv } from '../apps/worker/src/service-env';
 
 // The follow-up step after an apply reads the project IAM policy, Cloud SQL users and its own

@@ -19,8 +19,8 @@ import {
 import {
   AnotherRunningCopyError, assertInstallMarkerAllows, readEnvironmentInstallMarker, refreshInstallMarker,
 } from '../apps/worker/src/install-marker';
-import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
-import { GcsStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
+import { GcsStructuralArtifactStore } from '../packages/gcp/src/structural-artifact-store';
 import { createHarness } from './harness';
 
 const org = DEFAULT_ORGANIZATION_ID;

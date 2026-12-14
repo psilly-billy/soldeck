@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { GcpIamAdapter } from '../apps/worker/src/gcp-iam';
+import { GcpIamAdapter } from '../packages/gcp/src/gcp-iam';
 
 const project = 'sample-project';
 

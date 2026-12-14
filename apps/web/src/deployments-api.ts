@@ -2,9 +2,9 @@ import { GITHUB_APP_NOT_SET_UP } from './components/services/github-app-setup';
 import { readJsonBody } from './json-body';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
 import { isUuid } from '../../../packages/core/src/applications';
-import { GcpDeploymentExecutionAdapter } from '../../worker/src/gcp-ops-adapter';
+import { GcpDeploymentExecutionAdapter } from '@soldeck/gcp/gcp-deployment-adapter';
 import { InvalidCandidateHealthPath, parseCandidateHealthPath, type CandidateHealthResult, type CandidateHealthTarget } from '../../../packages/core/src/candidate-health';
-import { GcpCandidateHealthAdapter } from '../../worker/src/gcp-candidate-health';
+import { GcpCandidateHealthAdapter } from '@soldeck/gcp/gcp-candidate-health';
 import {
   DeploymentConflict, DeploymentNotFound, GitHubProviderAdapter, InvalidDeploymentConfig,
   type GitProviderPort,

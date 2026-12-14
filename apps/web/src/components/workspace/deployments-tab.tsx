@@ -43,9 +43,9 @@ import { statusFromDeployment } from './resource-status';
 import { deploymentHistoryStatuses, deploymentResourceLabel, stagedDeploymentServes, type HistoryStatus, type ServingRevisions } from './deployment-history';
 import { useServingRevisions } from './use-serving-revisions';
 import { useWorkspace } from './workspace-context';
+import { ACTIVE_DEPLOYMENT_STATES } from '@/lib/active-states';
 
 const HISTORY_PAGE = 20;
-const IN_FLIGHT = new Set<Deployment['status']>(['queued', 'building', 'migrating', 'rolling_out']);
 /** History filter value that groups every Deployment whose resource name is no longer known. */
 const REMOVED_FILTER = '__removed__';
 
@@ -321,7 +321,7 @@ function SourceRow({ resource, config, authorized, githubConnection, protectedNa
   const [error, setError] = useState('');
 
   const kind = RESOURCE_KINDS[resource.resourceType];
-  const inFlight = !!latest && IN_FLIGHT.has(latest.status);
+  const inFlight = !!latest && ACTIVE_DEPLOYMENT_STATES.has(latest.status);
   const latestStatus = latest
     ? statusFromDeployment(latest, { resourceExists: true, serving: stagedDeploymentServes(latest, serving) })
     : null;
@@ -526,7 +526,7 @@ function DeploymentRow({ deployment, live, historyStatus, selected, onOpen }: {
   const { resourceName } = useWorkspace();
   const resource = resourceName(deployment.managedResourceId);
   const resourceLabel = deploymentResourceLabel(deployment, resource, historyStatus === 'removed');
-  const inFlight = IN_FLIGHT.has(deployment.status);
+  const inFlight = ACTIVE_DEPLOYMENT_STATES.has(deployment.status);
   const deploymentStatus = statusFromDeployment(deployment, {
     resourceExists: historyStatus !== 'removed',
     superseded: historyStatus === 'superseded',

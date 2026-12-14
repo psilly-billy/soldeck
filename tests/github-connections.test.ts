@@ -10,10 +10,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { acceptPubSubWebhook } from '../apps/worker/src/github-webhook-subscription';
 import { NotVisibleToAccountError, type ActorContext } from '../packages/core/src/actor';
 import {
-  DeploymentNotFound, FakeDeploymentExecutionAdapter, GITHUB_CONNECTION_REQUIRED_FOR_COMMIT_MESSAGE, GITHUB_CONNECTION_REQUIRED_MESSAGE,
+  DeploymentNotFound, GITHUB_CONNECTION_REQUIRED_FOR_COMMIT_MESSAGE, GITHUB_CONNECTION_REQUIRED_MESSAGE,
   GitHubConnectionRequired,
   GitHubProviderAdapter, type DeploymentSourceConfig,
 } from '../packages/core/src/deployments';
+import { FakeDeploymentExecutionAdapter } from '../packages/core/src/fakes/deployments';
 import { applications } from '../packages/db/src/applications';
 import { deployments, dispatchGitHubAppWebhook, pollGitHubBranches, runDeploymentWorker } from '../packages/db/src/deployments';
 import { githubAppInstallations, githubConnectionAccount } from '../packages/db/src/github-app-installations';

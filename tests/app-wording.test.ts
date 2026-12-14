@@ -18,7 +18,7 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-const APP_SOURCE = ['apps/web/src', 'apps/worker/src', 'packages/core/src', 'packages/db/src'].flatMap(sourceFiles);
+const APP_SOURCE = ['apps/web/src', 'apps/worker/src', 'packages/core/src', 'packages/db/src', 'packages/gcp/src'].flatMap(sourceFiles);
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
 
 describe('what the app tells the user', () => {

@@ -11,8 +11,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import {
-  FakeCloudAuditAdapter, FakeEnvironmentDestroyAdapter, type EnvironmentDestroyContext,
+  type EnvironmentDestroyContext,
 } from '../packages/core/src/audit-teardown';
+import { FakeCloudAuditAdapter, FakeEnvironmentDestroyAdapter } from '../packages/core/src/fakes/audit-teardown';
 import { applications } from '../packages/db/src/applications';
 import {
   AUDIT_TEARDOWN_RECOVERY_QUEUE, CLOUD_TARGET_AUDIT_QUEUE, cloudAuditsAndTeardown, costScanGaveUpReason,

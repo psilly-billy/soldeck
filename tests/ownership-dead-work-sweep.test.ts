@@ -5,7 +5,7 @@
  * Projects the signed-in account cannot reach are left alone.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { FakeResourceAdoptionAdapter } from '../apps/worker/src/resource-adoption-adapter';
+import { FakeResourceAdoptionAdapter } from '../apps/worker/src/fakes/resource-adoption-adapter';
 import { runResourceAdoptionWorker } from '../apps/worker/src/resource-adoption-worker';
 import { applications, DEFAULT_ORGANIZATION_ID, reconcileOwnershipChangesEverywhere } from '../packages/db/src/index';
 import { createHarness } from './harness';

@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, test } from 'vitest';
 import {
-  FakeOpenTofuExecutionAdapter, InvalidManagedResource, parseServiceSpec, serviceUrlEnvVarName,
+  InvalidManagedResource, parseServiceSpec, serviceUrlEnvVarName,
   type OpenTofuEnvironment, type PlannedResource, type ServiceSpec,
 } from '../packages/core/src/managed-resources';
-import { buildOpenTofuVariables, parseOpenTofuPlan } from '../apps/worker/src/opentofu-runner';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
+import { buildOpenTofuVariables } from '../apps/worker/src/opentofu-variables';
+import { parseOpenTofuPlan } from '../apps/worker/src/opentofu-plan-checks';
 import { describeServiceChanges, keepOutsideServiceEnv } from '../apps/worker/src/service-env';
-import type { TofuPlanView } from '../apps/worker/src/structural-apply-recovery';
+import type { TofuPlanView } from '../packages/gcp/src/structural-apply-recovery';
 import { applications, DEFAULT_ORGANIZATION_ID, managedResources, runStructuralWorker } from '../packages/db/src';
 import { createHarness } from './harness';
 import { approvalOf } from './change-approval';

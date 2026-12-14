@@ -1,13 +1,14 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
-import { FakeAccountAccessAdapter, type GcpAccountHierarchy } from '../packages/core/src/gcp-permissions';
+import { type GcpAccountHierarchy } from '../packages/core/src/gcp-permissions';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
 import { PROJECT_ID_OWNED_MESSAGE, PROJECT_ID_TAKEN_MESSAGE } from '../packages/core/src/project-creation';
 import { startedByLabel } from '../packages/core/src/started-by';
 import { readCachedProjectAccess } from '../packages/db/src/account-access';
 import { auditLogExplorer } from '../packages/db/src/audit-log';
-import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
-import { GcpProjectCreationAdapter } from '../apps/worker/src/gcp-project-creation';
-import { SignInRequiredError } from '../apps/worker/src/gcp-user-credentials';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { GcpProjectCreationAdapter } from '../packages/gcp/src/gcp-project-creation';
+import { SignInRequiredError } from '../packages/gcp/src/gcp-user-credentials';
 import { accountDiscoveryRoutes, resetAccountDiscovery, type AccountDiscovery } from '../apps/web/src/account-discovery-api';
 import { activityEventFromEntries } from '../apps/web/src/lib/activity';
 import {

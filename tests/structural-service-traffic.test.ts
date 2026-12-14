@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
-import { checkStructuralServiceTraffic } from '../apps/worker/src/structural-service-traffic';
-import type { TofuPlanView } from '../apps/worker/src/structural-apply-recovery';
+import { checkStructuralServiceTraffic } from '../packages/gcp/src/structural-service-traffic';
+import type { TofuPlanView } from '../packages/gcp/src/structural-apply-recovery';
 
 const revision = 'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION';
 const untagged = { type: revision, revision: 'service-old', percent: 100 };

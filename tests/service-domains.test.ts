@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, vi } from 'vitest';
-import { FakeServiceDomainsAdapter } from '../apps/worker/src/gcp-service-domains';
+import { FakeServiceDomainsAdapter } from '../packages/gcp/src/fakes/gcp-service-domains';
 import { normalizeServiceDomain, ServiceDomainError } from '../packages/core/src/service-domains';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { recordInstallConflict } from '../packages/db/src/install-identity';

@@ -10,8 +10,6 @@ import {
   viewCloudTargetAudit,
 } from '../apps/web/src/audit-teardown-api';
 import {
-  FakeCloudAuditAdapter,
-  FakeEnvironmentDestroyAdapter,
   TeardownNetworkDelayError,
   type CloudAuditItem,
   type CloudAuditReport,
@@ -20,8 +18,9 @@ import {
   type TeardownSavedPlan,
   type PostTeardownAuditContext,
 } from '../packages/core/src/audit-teardown';
-import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/external-resources';
-import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/managed-resources';
+import { FakeCloudAuditAdapter, FakeEnvironmentDestroyAdapter } from '../packages/core/src/fakes/audit-teardown';
+import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/fakes/external-resources';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import { applications } from '../packages/db/src/applications';
 import { applicationDeletions } from '../packages/db/src/application-deletion';
 import {

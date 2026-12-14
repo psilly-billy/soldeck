@@ -467,11 +467,53 @@ export interface GoogleSignInState {
   account: string | null;
   /** Set when a sign-in exists but Google would not give Soldeck a token for it. */
   error: string | null;
+  /** Set when the code that reads the sign-in could not be loaded: `pnpm install` has not run since an update. */
+  missingModule?: string;
 }
 
+/**
+ * The name of the module an import could not find, or null for any other error. Such an error means this
+ * folder was updated but `pnpm install` has not run since: a package of Soldeck is not linked yet, or a
+ * dependency is not downloaded. Node.js says ERR_MODULE_NOT_FOUND (import) or MODULE_NOT_FOUND (require).
+ */
+export function missingModule(error: unknown): string | null {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  if (code !== 'ERR_MODULE_NOT_FOUND' && code !== 'MODULE_NOT_FOUND') return null;
+  return /Cannot find (?:package|module) '([^']+)'/.exec(String(message))?.[1] ?? 'a module';
+}
+
+/** The check result for a part of Soldeck that is not installed (see missingModule). */
+export function notInstalledResult(title: string, moduleName: string): CheckResult {
+  return {
+    title, status: 'fail', need: 'now',
+    detail: `part of Soldeck is not installed in this folder (${moduleName} is missing): run pnpm install after every update`,
+    fix: ['pnpm install'],
+  };
+}
+
+/** Loads the Google Cloud code doctor uses. Tests replace it. */
+export interface DoctorGoogleModules {
+  credentials: () => Promise<typeof import('../../packages/gcp/src/gcp-user-credentials')>;
+  accountAccess: () => Promise<typeof import('../../packages/gcp/src/gcp-account-access')>;
+  verification: () => Promise<typeof import('../../packages/gcp/src/gcp-verification')>;
+}
+
+const doctorGoogleModules: DoctorGoogleModules = {
+  credentials: () => import('../../packages/gcp/src/gcp-user-credentials'),
+  accountAccess: () => import('../../packages/gcp/src/gcp-account-access'),
+  verification: () => import('../../packages/gcp/src/gcp-verification'),
+};
+
 /** Reads the sign-in the worker will use, and asks Google for one token to prove it still works. Read-only. */
-export async function inspectGoogleSignIn(): Promise<GoogleSignInState> {
-  const credentials = await import('../../apps/worker/src/gcp-user-credentials');
+export async function inspectGoogleSignIn(modules: Pick<DoctorGoogleModules, 'credentials'> = doctorGoogleModules): Promise<GoogleSignInState> {
+  let credentials: Awaited<ReturnType<DoctorGoogleModules['credentials']>>;
+  try {
+    credentials = await modules.credentials();
+  } catch (error) {
+    const missing = missingModule(error);
+    if (missing === null) throw error;
+    return { source: 'none', path: null, account: null, error: null, missingModule: missing };
+  }
   const described = await credentials.describeCredentials();
   if (described.source === 'none') return { source: 'none', path: null, account: null, error: null };
   try {
@@ -484,6 +526,7 @@ export async function inspectGoogleSignIn(): Promise<GoogleSignInState> {
 
 export function checkGoogleSignIn(state: GoogleSignInState): CheckResult {
   const title = 'Google account';
+  if (state.missingModule) return notInstalledResult(title, state.missingModule);
   if (state.source === 'none') {
     return { title, status: 'pass', detail: 'not signed in yet. You will sign in with Google from the Soldeck start page' };
   }
@@ -955,11 +998,19 @@ export function projectAccessResult(projectId: string, signIn: GoogleSignInState
 }
 
 /** Doctor --project: what the signed-in Google account can do in the project. Read-only (testIamPermissions). */
-export async function checkProjectAccess(signIn: GoogleSignInState, projectId: string): Promise<CheckResult> {
+export async function checkProjectAccess(signIn: GoogleSignInState, projectId: string,
+  modules: Pick<DoctorGoogleModules, 'accountAccess' | 'verification'> = doctorGoogleModules): Promise<CheckResult> {
+  if (signIn.missingModule) return notInstalledResult(`Access in ${projectId}`, signIn.missingModule);
   if (signIn.source === 'none' || signIn.error) return projectAccessResult(projectId, signIn, null);
-  const [{ GcpAccountAccessAdapter }, { projectAccessSummary }] = await Promise.all([
-    import('../../apps/worker/src/gcp-account-access'), import('../../apps/worker/src/gcp-verification'),
-  ]);
+  let loaded: [Awaited<ReturnType<DoctorGoogleModules['accountAccess']>>, Awaited<ReturnType<DoctorGoogleModules['verification']>>];
+  try {
+    loaded = await Promise.all([modules.accountAccess(), modules.verification()]);
+  } catch (error) {
+    const missing = missingModule(error);
+    if (missing === null) throw error;
+    return notInstalledResult(`Access in ${projectId}`, missing);
+  }
+  const [{ GcpAccountAccessAdapter }, { projectAccessSummary }] = loaded;
   const access = await new GcpAccountAccessAdapter().checkProject(projectId);
   return projectAccessResult(projectId, signIn, access, access.error ? undefined : projectAccessSummary(projectId, access));
 }

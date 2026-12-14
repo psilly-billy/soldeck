@@ -18,7 +18,8 @@ import {
   labelledResources, RebuildRefusedError, rebuildContext, rebuildEnvironmentFromRecords, RECORDS_COPY_LIST_QUEUE,
   type EnvironmentRebuildJob, type RecordsBoss as PgBoss, type RecordsCopyListJob, type RecordsJobOutput, type RecordsTarget,
 } from '../../../packages/db/src/records-rebuild';
-import { InMemoryStructuralArtifactStore, type StructuralArtifactStore } from './structural-artifact-store';
+import type { StructuralArtifactStore } from '@soldeck/gcp/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '@soldeck/gcp/fakes/structural-artifact-store';
 import { RecordsBucketMissingError, type StateLocationResolver } from './state-location';
 
 /*

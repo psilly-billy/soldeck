@@ -3,7 +3,7 @@
 //
 // After a successful build, `pnpm start` writes a fingerprint of everything the build is made from next to it
 // (apps/web/.next/soldeck-build.json). Each start compares that with a fingerprint of the files as they are now:
-// the web app's source, the packages and worker code it includes, the workspace settings, the lockfile and the
+// the web app's source, the packages it includes, the workspace settings, the lockfile and the
 // dependencies pnpm really installed (node_modules/.pnpm/lock.yaml), and the Node.js major version. Contents are
 // compared, not dates or git commits: a pulled update, an edited file, a `pnpm install` and a download without
 // git are all seen, and a `git checkout` that only touches dates is not.
@@ -26,8 +26,12 @@ export const BUILD_FINGERPRINT_FORMAT = 1;
 /** Written into apps/web/.next after a successful build (`next build` empties that folder when it starts). */
 export const BUILD_STAMP_FILE = 'soldeck-build.json';
 
-/** Folders the production build is made from (the web app imports code from all of them). */
-export const BUILD_SOURCE_DIRS = ['apps/web', 'apps/worker/src', 'packages'] as const;
+/**
+ * Folders the production build is made from: the web app and the packages it imports. Not the worker: the web
+ * app may not import it (eslint.config.mjs, soldeck/import-boundaries), and the worker runs from its source
+ * files (tsx), so a change only the worker uses needs no build.
+ */
+export const BUILD_SOURCE_DIRS = ['apps/web', 'packages'] as const;
 /** Single files the build depends on. A missing one counts as missing, not as an error. */
 export const BUILD_SOURCE_FILES = [
   'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'node_modules/.pnpm/lock.yaml',

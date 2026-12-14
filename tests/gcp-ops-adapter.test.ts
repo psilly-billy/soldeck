@@ -1,21 +1,16 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { gzipSync } from 'node:zlib';
-import {
-  GcpApiError,
-  GcpCloudAuditAdapter,
-  GcpDay2OperationsAdapter,
-  GcpDeploymentExecutionAdapter,
-  GcpExternalResourceDiscoveryAdapter,
-  GcpCredentialsError,
-  GcpUserTokenProvider,
-  LOCATION_POLICY_GAP,
-  SOLDECK_ENV_LABEL,
-  SOLDECK_MANAGED_BY_LABEL,
-  SOLDECK_MANAGED_BY_VALUE,
-  type GcpFetch,
-} from '../apps/worker/src/gcp-ops-adapter';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { GcpCloudAuditAdapter } from '../packages/gcp/src/gcp-cloud-audit-adapter';
+import { GcpDay2OperationsAdapter } from '../packages/gcp/src/gcp-day2-operations-adapter';
+import { GcpDeploymentExecutionAdapter } from '../packages/gcp/src/gcp-deployment-adapter';
+import { GcpExternalResourceDiscoveryAdapter } from '../packages/gcp/src/gcp-discovery-adapter';
+import { GcpCredentialsError } from '../packages/gcp/src/gcp-user-credentials';
+import { GcpUserTokenProvider, type GcpFetch } from '../packages/gcp/src/gcp-token-provider';
+import { LOCATION_POLICY_GAP } from '../packages/gcp/src/gcp-location-policy';
+import { SOLDECK_ENV_LABEL, SOLDECK_MANAGED_BY_LABEL, SOLDECK_MANAGED_BY_VALUE } from '../packages/gcp/src/gcp-resource-shapes';
 import { EU_ONLY_POLICY, NO_LOCATION_POLICY } from './location-policy-answers';
-import { SignInRequiredError, resetQuotaProjectMemory, userCredentials } from '../apps/worker/src/gcp-user-credentials';
+import { SignInRequiredError, resetQuotaProjectMemory, userCredentials } from '../packages/gcp/src/gcp-user-credentials';
 import {
   JobRolloutPending, JobRolloutRejected, type JobRolloutCheckpoint,
   CloudSqlSubmissionRejectedError,

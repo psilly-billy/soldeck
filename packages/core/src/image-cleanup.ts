@@ -11,7 +11,7 @@
  * before Soldeck deploys the image again and whenever a later check finds the image in use.
  *
  * This file holds the pure parts: settings, the rules, image references and the decision for each
- * image. The Google calls are in apps/worker/src/image-cleanup.ts.
+ * image. The Google calls are in packages/gcp/src/image-cleanup.ts.
  */
 
 export const DEFAULT_IMAGE_KEEP_COUNT = 10;

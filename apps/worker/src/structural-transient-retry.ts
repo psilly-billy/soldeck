@@ -1,4 +1,4 @@
-import type { TofuPlanView } from './structural-apply-recovery';
+import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 
 /**
  * A failed OpenTofu command. The message keeps a short, cleaned prefix of the CLI output for

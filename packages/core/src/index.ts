@@ -92,28 +92,6 @@ export const requiredGcpApis = [
   'storage.googleapis.com',
 ] as const;
 
-export class FakeCloudExecutionAdapter implements CloudExecutionPort {
-  private readonly targets = new Map<string, VerificationResult>();
-  readonly verifications: string[] = [];
-
-  setVerification(target: Pick<CloudTarget, 'organizationId' | 'id'>, result: VerificationResult) {
-    this.targets.set(this.key(target), structuredClone(result));
-  }
-
-  async verifyCloudTarget(target: CloudTarget): Promise<VerificationResult> {
-    const key = this.key(target);
-    this.verifications.push(key);
-    return structuredClone(this.targets.get(key) ?? {
-      status: 'failed',
-      diagnostics: ['Soldeck could not reach this project with your Google account.'],
-    });
-  }
-
-  private key(target: Pick<CloudTarget, 'organizationId' | 'id'>) {
-    return target.organizationId + '/' + target.id;
-  }
-}
-
 export * from './applications';
 export * from './external-resources';
 export * from './drift-review';

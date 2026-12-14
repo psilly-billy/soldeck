@@ -308,7 +308,7 @@ beforeAll(async () => {
   cookie = accessCookie();
   nav.state.cookie = cookie;
   // The walk calls the sign-in routes: never with the real gcloud (tests/process-guard.ts).
-  const { GcloudSignIn } = await import('../apps/worker/src/gcloud-sign-in');
+  const { GcloudSignIn } = await import('../packages/gcp/src/gcloud-sign-in');
   (await import('../apps/web/src/google-sign-in-api')).setGoogleSignInFlow(
     new GcloudSignIn({ findGcloud: () => null, readAdcAccount: async () => null, now: () => new Date(0) }));
 }, 120_000);

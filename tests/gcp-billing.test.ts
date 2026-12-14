@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
-import { GcpBillingAdapter, FakeBillingAdapter } from '../apps/worker/src/gcp-billing';
+import { GcpBillingAdapter } from '../packages/gcp/src/gcp-billing';
+import { FakeBillingAdapter } from '../packages/gcp/src/fakes/gcp-billing';
 
 const target = { projectId: 'target-project' };
 const config = { billingProjectId: 'billing-project', datasetId: 'export_data', tableName: 'export_table' };

@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { StructuralApplyOutcomeUnknownError, type OpenTofuEnvironment, type PlannedResource } from '../packages/core/src/managed-resources';
 import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
-import { artifactJson, InMemoryStructuralArtifactStore, readArtifact, structuralPlanKey } from '../apps/worker/src/structural-artifact-store';
+import { artifactJson, readArtifact, structuralPlanKey } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import {
   isTransientSchedulerError, isTransientSchedulerFailure, OpenTofuCommandError, remainderWithinApproved,
 } from '../apps/worker/src/structural-transient-retry';

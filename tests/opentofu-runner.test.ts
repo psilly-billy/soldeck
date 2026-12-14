@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
 import type { EnvironmentDestroyContext } from '../packages/core/src/audit-teardown';
 import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
-import { artifactJson, InMemoryStructuralArtifactStore, readArtifact, structuralPlanKey } from '../apps/worker/src/structural-artifact-store';
+import { artifactJson, readArtifact, structuralPlanKey } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 
 const context: EnvironmentDestroyContext = {
   teardownId: 'teardown-1', organizationId: 'org-1', environmentId: 'env-1', environmentName: 'production',

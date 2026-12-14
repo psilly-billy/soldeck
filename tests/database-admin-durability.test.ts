@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { FakeDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
+import { FakeDatabaseAdminAdapter } from '../packages/gcp/src/fakes/gcp-database-admin';
 import {
   applications, cloudAuditsAndTeardown, createDatabase, databaseAdministration, day2Operations,
   DEFAULT_ORGANIZATION_ID as org, managedExtras, migrate, reconcileDatabaseAdminMutations, runDatabaseAdminWorker,

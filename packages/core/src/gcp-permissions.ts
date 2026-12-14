@@ -277,7 +277,7 @@ export interface GcpAccountHierarchy {
 
 /**
  * Read-only port for everything Soldeck asks Google about the signed-in account. The real adapter
- * lives in apps/worker/src/gcp-account-access.ts and uses the user's own credentials.
+ * lives in packages/gcp/src/gcp-account-access.ts and uses the user's own credentials.
  */
 export interface AccountAccessPort {
   /** The signed-in Google account email, or null when nobody is signed in. */
@@ -286,30 +286,6 @@ export interface AccountAccessPort {
   listHierarchy(signal?: AbortSignal): Promise<GcpAccountHierarchy>;
   /** testIamPermissions for one project. Never throws for "denied": an unreadable project yields `error`. */
   checkProject(projectId: string, signal?: AbortSignal): Promise<GcpProjectAccess>;
-}
-
-/** In-memory adapter for tests and SOLDECK_USE_FAKE_CLOUD. Unlisted projects have every permission. */
-export class FakeAccountAccessAdapter implements AccountAccessPort {
-  account: string | null = 'you@example.com';
-  hierarchy: GcpAccountHierarchy = { account: this.account, organizations: [], folders: [], projects: [], notes: [] };
-  readonly grantedByProject = new Map<string, readonly string[]>();
-  readonly errorsByProject = new Map<string, string>();
-  readonly checks: string[] = [];
-
-  async signedInAccount(): Promise<string | null> {
-    return this.account;
-  }
-
-  async listHierarchy(): Promise<GcpAccountHierarchy> {
-    return structuredClone({ ...this.hierarchy, account: this.account });
-  }
-
-  async checkProject(projectId: string): Promise<GcpProjectAccess> {
-    this.checks.push(projectId);
-    const access = summarizeProjectAccess(projectId, this.grantedByProject.get(projectId) ?? ALL_CHECKED_PERMISSIONS, this.account);
-    const error = this.errorsByProject.get(projectId);
-    return error ? { ...access, granted: [], error } : access;
-  }
 }
 
 /**

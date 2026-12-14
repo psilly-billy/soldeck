@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { FakeDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
+import { FakeDatabaseAdminAdapter } from '../packages/gcp/src/fakes/gcp-database-admin';
 import {
-  FakeOpenTofuExecutionAdapter,
   StructuralApplyOutcomeUnknownError,
 } from '../packages/core/src/managed-resources';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import {
   applications,
   databaseAdministration,

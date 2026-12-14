@@ -21,7 +21,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type R
 import Link from 'next/link';
 import { ArrowUpRight, ChevronRight, LoaderCircle, SearchX, ShieldAlert } from 'lucide-react';
 import { cn } from 'cn';
-import type { AuditLogEntry, Deployment, OperationRecord, OperationStatus } from '@soldeck/core';
+import type { AuditLogEntry, Deployment, OperationRecord } from '@soldeck/core';
 import { RelativeTime } from '@/components/relative-time';
 import { Sensitive } from '@/components/sensitive';
 import { StartedByText } from '@/components/started-by';
@@ -42,13 +42,13 @@ import type { LiveItem } from '@/components/workspace/model';
 import { CodeBlock, DiffChips, InlineAlert, StatusBadge } from '@/components/workspace/primitives';
 import type { ActivityTimelineEvent } from './activity-timeline';
 import type { InspectHint } from './use-inspector';
+import { ACTIVE_OPERATION_STATES } from '@/lib/active-states';
 
 const OPERATION_POLL_MS = 3000;
 const DEPLOYMENT_POLL_MS = 5000;
-const ACTIVE_OPERATION = new Set<OperationStatus>(['awaiting_confirmation', 'queued', 'running']);
 
 export function isOperationActive(operation: Pick<OperationRecord, 'status'>): boolean {
-  return ACTIVE_OPERATION.has(operation.status);
+  return ACTIVE_OPERATION_STATES.has(operation.status);
 }
 
 /** 400 and 404 mean the id is wrong or not visible to this organization. */

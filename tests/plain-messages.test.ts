@@ -3,7 +3,7 @@ import { KNOWN_STORED_MESSAGES, plainMessage } from '../apps/web/src/lib/plain-m
 import { errorMessage } from '../apps/web/src/lib/api';
 import { cleanRecoveryError, recoverySummary } from '../apps/web/src/components/workspace/recovery-summary';
 import { liveItemFromTeardown } from '../apps/web/src/components/workspace/model';
-import { describeStateLock } from '../apps/worker/src/tofu-state-lock';
+import { describeStateLock } from '../packages/gcp/src/tofu-state-lock';
 
 /** Engine words an operator should not see in a mapped message. */
 const ENGINE = /OpenTofu|\btofu\b|terraform|state bucket|install marker|saved plan|plan bundle|backend lock|executor lease|reconcil|\bdrift\b|Create a (?:new|fresh) plan|Re-plan/i;

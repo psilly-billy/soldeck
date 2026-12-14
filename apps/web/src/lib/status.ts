@@ -19,6 +19,7 @@ import type {
   OwnershipChange,
   StructuralChange,
 } from '@soldeck/core';
+import { ACTIVE_OPERATION_STATES } from './active-states';
 import { deploymentWasStaged } from '../components/services/deployment-outcome';
 
 export type StatusTone = 'success' | 'progress' | 'warning' | 'danger' | 'neutral' | 'info';
@@ -163,7 +164,6 @@ export function makeStatus(state: StatusState, explanation?: string): ResourceSt
   };
 }
 
-const ACTIVE_OPERATION_STATUSES = new Set<string>(['awaiting_confirmation', 'queued', 'running']);
 const DB_LIFECYCLE_OPERATIONS = new Set<string>(['db_start', 'db_stop', 'db_restart', 'db_failover']);
 const ACTIVE_STRUCTURAL_STATUSES = new Set<string>(['draft', 'planning', 'awaiting_confirmation', 'applying', 'recovery_required']);
 const ACTIVE_OWNERSHIP_STATUSES = new Set<string>(['planning', 'awaiting_confirmation', 'executing', 'recovery_required']);
@@ -232,7 +232,7 @@ export function statusFromCloudSqlState(input: {
     return makeStatus('not_deployed', 'Database is not yet provisioned in Cloud SQL.');
   }
   const op = input.activeOperation;
-  if (op && ACTIVE_OPERATION_STATUSES.has(op.status) && DB_LIFECYCLE_OPERATIONS.has(op.operationType)) {
+  if (op && ACTIVE_OPERATION_STATES.has(op.status) && DB_LIFECYCLE_OPERATIONS.has(op.operationType)) {
     if (op.status === 'awaiting_confirmation') {
       return makeStatus('needs_attention', 'Waiting for confirmation before running this database operation.');
     }

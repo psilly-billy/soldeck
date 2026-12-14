@@ -5,10 +5,11 @@ import {
   confirmStructuralChange, listServices, listStructuralChanges, upsertService, viewStructuralChange,
 } from '../apps/web/src/managed-resources-api';
 import {
-  FakeOpenTofuExecutionAdapter, parseServiceSpec, StructuralApplyOutcomeUnknownError, StructuralRecoveryConflictError,
+  parseServiceSpec, StructuralApplyOutcomeUnknownError, StructuralRecoveryConflictError,
   type OpenTofuEnvironment, type StructuralRecoveryRequest,
 } from '../packages/core/src/managed-resources';
-import { FakeDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
+import { FakeDatabaseAdminAdapter } from '../packages/gcp/src/fakes/gcp-database-admin';
 import { databaseAdministration } from '../packages/db/src/database-admin';
 import { hasActiveSecretVersionReference, reconcileDatabaseAdminMutations } from '../packages/db/src/database-admin-worker';
 import { managedExtras } from '../packages/db/src/managed-extras';

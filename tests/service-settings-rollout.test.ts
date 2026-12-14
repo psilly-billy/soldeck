@@ -9,8 +9,8 @@ import {
   checkKeptRevisionNames, checkStructuralServiceTraffic, decideServiceRollout, describeServiceRollout, MODULE_PLACEHOLDER_IMAGE,
   pinServicesBeforeApply, revisionNameOnlyServices, planServiceRollouts, rollOutServiceSettings,
   trafficAfterMove, type CloudRunRevisionJson, type CloudRunServiceJson, type PlannedServiceRollout, type ServiceRolloutPort,
-} from '../apps/worker/src/structural-service-traffic';
-import type { TofuPlanView } from '../apps/worker/src/structural-apply-recovery';
+} from '../packages/gcp/src/structural-service-traffic';
+import type { TofuPlanView } from '../packages/gcp/src/structural-apply-recovery';
 
 const REVISION = 'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION';
 const LATEST = 'TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST';
@@ -356,7 +356,7 @@ describe('the runner: preview, then apply and move', { timeout: 60_000 }, () => 
     const { dirname, join } = await import('node:path');
     const { fileURLToPath } = await import('node:url');
     const { GcpOpenTofuStructuralAdapter } = await import('../apps/worker/src/opentofu-runner');
-    const { InMemoryStructuralArtifactStore } = await import('../apps/worker/src/structural-artifact-store');
+    const { InMemoryStructuralArtifactStore } = await import('../packages/gcp/src/fakes/structural-artifact-store');
     const root = await mkdtemp(join(dirname(fileURLToPath(import.meta.url)), '.tofu-rollout-'));
     const store = new InMemoryStructuralArtifactStore();
     const traffic = live.traffic ?? pinned(['api-00001', 100]);

@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
 import { getDiscoveryStatus, triggerDiscovery } from '../apps/web/src/external-resources-api';
 import type { ActorContext } from '../packages/core/src/actor';
-import { FakeExternalResourceDiscoveryAdapter, type DiscoveredExternalResource, type ExternalResourceScan } from '../packages/core/src/external-resources';
+import { type DiscoveredExternalResource, type ExternalResourceScan } from '../packages/core/src/external-resources';
+import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/fakes/external-resources';
 import { DEFAULT_ORGANIZATION_ID, externalResources, runDiscoveryWorker } from '../packages/db/src/index';
 import { createHarness } from './harness';
 

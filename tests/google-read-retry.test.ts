@@ -11,31 +11,32 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ getUserAccessToken: vi.fn(async () => 'token') }));
-vi.mock('../apps/worker/src/gcp-user-credentials', async original => ({
-  ...(await original<typeof import('../apps/worker/src/gcp-user-credentials')>()),
+vi.mock('../packages/gcp/src/gcp-user-credentials', async original => ({
+  ...(await original<typeof import('../packages/gcp/src/gcp-user-credentials')>()),
   getUserAccessToken: mocks.getUserAccessToken,
 }));
 
 import { fetchCloudSqlHttp } from '../apps/worker/src/cloud-sql-instance-deletion';
 import { readCloudRunService } from '../apps/worker/src/gcp-adoption-reader';
-import { GcpBillingAdapter } from '../apps/worker/src/gcp-billing';
-import { GcpDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
+import { GcpBillingAdapter } from '../packages/gcp/src/gcp-billing';
+import { GcpDatabaseAdminAdapter } from '../packages/gcp/src/gcp-database-admin';
 import { databaseAdminHandler, type DatabaseAdministrationService } from '../apps/web/src/database-admin-api';
 import { classifyAdminMutationResult, describeAdminMutation } from '../apps/web/src/components/workspace/database-manage-model';
 import { ADMIN_RECOVERY_CODES, DatabaseAdminProviderError, type AdminMutationRecord, type DatabaseTarget } from '../packages/core/src/database-admin';
-import { GcpBucketsAdapter } from '../apps/worker/src/gcp-buckets';
-import { GcpIamAdapter } from '../apps/worker/src/gcp-iam';
-import { GcpJobsAdapter } from '../apps/worker/src/gcp-jobs';
-import { GcpApiError, GcpReadUnavailableError, GcpUserTokenProvider } from '../apps/worker/src/gcp-ops-adapter';
-import { GcpServiceDomainsAdapter } from '../apps/worker/src/gcp-service-domains';
-import { GcpServiceUsageAdapter } from '../apps/worker/src/gcp-service-usage';
-import { inspectExternalDatabase, readMissingGcpApis } from '../apps/worker/src/opentofu-runner';
-import { GcsStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
-import { checkStructuralServiceTraffic, cloudRunRolloutPort } from '../apps/worker/src/structural-service-traffic';
+import { GcpBucketsAdapter } from '../packages/gcp/src/gcp-buckets';
+import { GcpIamAdapter } from '../packages/gcp/src/gcp-iam';
+import { GcpJobsAdapter } from '../packages/gcp/src/gcp-jobs';
+import { GcpApiError, GcpReadUnavailableError } from '../packages/gcp/src/gcp-api-error';
+import { GcpUserTokenProvider } from '../packages/gcp/src/gcp-token-provider';
+import { GcpServiceDomainsAdapter } from '../packages/gcp/src/gcp-service-domains';
+import { GcpServiceUsageAdapter } from '../packages/gcp/src/gcp-service-usage';
+import { inspectExternalDatabase, readMissingGcpApis } from '../apps/worker/src/opentofu-google-apis';
+import { GcsStructuralArtifactStore } from '../packages/gcp/src/structural-artifact-store';
+import { checkStructuralServiceTraffic, cloudRunRolloutPort } from '../packages/gcp/src/structural-service-traffic';
 import {
   describeGoogleRead, isEtagGuardedWrite, isGoogleRead, MAX_GOOGLE_READ_MS, MAX_TRANSIENT_READ_WAIT_MS, readWithRetry, sendEtagGuardedWrite,
   TRANSIENT_READ_DELAYS_MS,
-} from '../apps/worker/src/transient-read';
+} from '../packages/gcp/src/transient-read';
 
 const PROJECT = 'example-project';
 const NUMBER = '123456789012';

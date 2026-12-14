@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { FakeBucketsAdapter } from '../apps/worker/src/gcp-buckets';
+import { FakeBucketsAdapter } from '../packages/gcp/src/fakes/gcp-buckets';
 import { BucketError } from '../packages/core/src';
-import { FakeDay2OperationsAdapter } from '../packages/core/src/operations';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { applications, buckets, externalResources, runDiscoveryWorker } from '../packages/db/src';
 import { admitExternalBucketDelete, runBucketOperation } from '../packages/db/src/bucket-operations';
 import { OperationLeaseLostError } from '../packages/db/src/operation-provider-steps';
@@ -174,7 +174,7 @@ test('persists batches, reconciles a lost final response and ignores an inventor
   let scanStarted!: () => void;
   const started = new Promise<void>(resolve => { scanStarted = resolve; });
   const blocked = new Promise<void>(resolve => { releaseScan = resolve; });
-  const { FakeExternalResourceDiscoveryAdapter } = await import('../packages/core/src/external-resources');
+  const { FakeExternalResourceDiscoveryAdapter } = await import('../packages/core/src/fakes/external-resources');
   const inventory = new FakeExternalResourceDiscoveryAdapter();
   inventory.setDiscoveredResources(target, [{ resourceType: 'bucket', nativeName: name, status: 'active', region: 'US', metadata: {} }]);
   const scan = inventory.discoverExternalResources.bind(inventory);

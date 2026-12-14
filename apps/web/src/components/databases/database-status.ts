@@ -4,8 +4,8 @@ import {
 } from '@/lib/status';
 import type { WorkspaceResource } from '@/components/workspace/model';
 import type { LiveDatabaseState } from '@/components/workspace/workspace-context';
+import { ACTIVE_OPERATION_STATES } from '@/lib/active-states';
 
-const ACTIVE_OPERATION = new Set<string>(['awaiting_confirmation', 'queued', 'running']);
 const LIFECYCLE_OPERATIONS = new Set<string>(['db_start', 'db_stop', 'db_restart', 'db_failover']);
 
 /**
@@ -21,7 +21,7 @@ export function databaseDisplayStatus(
   if (resource.kind === 'database' && resource.provisioned && !resource.busy) {
     const activeLifecycle = operations.find(operation =>
       operation.resourceId === resource.id &&
-      ACTIVE_OPERATION.has(operation.status) &&
+      ACTIVE_OPERATION_STATES.has(operation.status) &&
       LIFECYCLE_OPERATIONS.has(operation.operationType),
     );
     if (activeLifecycle) {

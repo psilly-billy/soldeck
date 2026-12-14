@@ -8,9 +8,10 @@ import {
   isProjectCreationRefused, PROJECT_ID_OWNED_MESSAGE, PROJECT_ID_TAKEN_MESSAGE, soldeckNameForNewProject,
   type CreatedProjectLookup, type ProjectCreationField, type ProjectCreationPort, type ProjectCreationRefusalKind, type ProjectCreationRequest,
 } from '../../core/src/project-creation';
-import { isSignInRequiredError } from '../../../apps/worker/src/gcp-user-credentials';
+import { isSignInRequiredError } from '../../gcp/src/gcp-user-credentials';
 import { resolveProjectAccess, upsertProjectAccess } from './account-access';
 import { putBackJobs } from './background-work';
+import { liveJobCondition } from './job-queue-store';
 import { CloudTargetUnreachable } from './index';
 
 /*
@@ -292,9 +293,8 @@ async function enqueue(boss: PgBoss, job: ProjectCreationJob, client?: PoolClien
 async function creationsWithoutJob(pool: Pool): Promise<ProjectCreationJob[]> {
   const { rows } = await pool.query<ProjectCreationJob>(`SELECT c.organization_id AS "organizationId", c.id AS "creationId"
     FROM project_creations c
-    WHERE c.status = 'running' AND NOT EXISTS (SELECT 1 FROM pgboss.job j
-      WHERE j.name = $1 AND j.state IN ('created', 'retry', 'active')
-        AND j.data->>'creationId' = c.id::text AND j.data->>'organizationId' = c.organization_id::text)`,
+    WHERE c.status = 'running'
+      AND NOT ${liveJobCondition('$1', { creationId: 'c.id::text', organizationId: 'c.organization_id::text' })}`,
   [PROJECT_CREATION_QUEUE]);
   return rows;
 }

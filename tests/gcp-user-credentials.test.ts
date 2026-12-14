@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   GcpCredentialsError, isSignInRequiredError, quotaProjectFor, rememberQuotaProjectRefused, resetQuotaProjectMemory,
   SignInRequiredError, UserCredentials,
-} from '../apps/worker/src/gcp-user-credentials';
+} from '../packages/gcp/src/gcp-user-credentials';
 
 // Every test uses its own temporary folders: the developer's real Google sign-in is never read.
 let dir: string;

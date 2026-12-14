@@ -348,49 +348,6 @@ export class GitHubProviderAdapter implements GitProviderPort {
   }
 }
 
-export class FakeGitProviderAdapter extends GitHubProviderAdapter {
-  readonly commits = new Map<string, string>();
-  constructor(secret = 'test-webhook-secret') { super(secret); }
-  override async resolveCommit(repo: string, branch: string) {
-    const commit = this.commits.get(repo + ':' + branch);
-    if (!commit) throw new InvalidDeploymentConfig('No commit is configured for this branch.');
-    return commit;
-  }
-}
-
-export class FakeDeploymentExecutionAdapter implements DeploymentExecutionPort {
-  readonly calls: { phase: 'build' | 'migrate' | 'rollout'; execution: DeploymentExecution }[] = [];
-  migrationError?: Error;
-
-  async verifyGitSourceAccess(_execution: DeploymentExecution): Promise<void> {}
-
-  async build(execution: DeploymentExecution, log: DeploymentLog) {
-    this.calls.push({ phase: 'build', execution });
-    await log('Built ' + execution.commitSha + '\n');
-    return { image: 'image:' + execution.commitSha };
-  }
-
-  async migrate(execution: DeploymentExecution, job: { name: string }, log: DeploymentLog) {
-    this.calls.push({ phase: 'migrate', execution });
-    await log('Ran ' + job.name + '\n');
-    if (this.migrationError) throw new MigrationRejected(this.migrationError.message);
-  }
-
-  async rollout(execution: DeploymentExecution, image: string, log: DeploymentLog, hooks?: JobRolloutHooks) {
-    if (hooks && !hooks.checkpoint?.submitted) await hooks.beforeMutation();
-    this.calls.push({ phase: 'rollout', execution });
-    await log('Rolled out ' + image + '\n');
-    return { revisionName: execution.resourceName + '-' + execution.deploymentId.slice(0, 8) };
-  }
-
-  async rolloutService(execution: DeploymentExecution, image: string, log: DeploymentLog, hooks: ServiceRolloutHooks) {
-    await hooks.beforeMutation?.();
-    const result = await this.rollout(execution, image, log);
-    return { ...result, promoted: await hooks.allowPromotion() };
-  }
-
-}
-
 export class UnconfiguredDeploymentExecutionAdapter implements DeploymentExecutionPort {
   async verifyGitSourceAccess(): Promise<never> { throw new DeploymentConflict('Configure GitHub App access.'); }
   async build(): Promise<never> { throw new DeploymentConflict('Configure Cloud Build execution.'); }

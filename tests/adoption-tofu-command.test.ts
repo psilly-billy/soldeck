@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OwnershipChange } from '../packages/core/src/resource-adoption';
 import { TOFU_BINARY_SCRIPT_REFUSAL, tofuStartFailureMessage } from '../packages/core/src/tofu-binary';
 import { adoptedServiceAddress, adoptedServiceProviderId, adoptedServiceStatePrefix } from '../apps/worker/src/adoption-plan';
-import { InMemoryStructuralArtifactStore, writtenGeneration } from '../apps/worker/src/structural-artifact-store';
+import { writtenGeneration } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 
 const mocks = vi.hoisted(() => ({
   execFile: vi.fn(),
@@ -18,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('node:child_process', () => ({ execFile: mocks.execFile, spawnSync: mocks.spawnSync }));
-vi.mock('../apps/worker/src/gcp-user-credentials', () => ({
+vi.mock('../packages/gcp/src/gcp-user-credentials', () => ({
   getUserAccessToken: mocks.getUserAccessToken,
   describeCredentials: mocks.describeCredentials,
 }));

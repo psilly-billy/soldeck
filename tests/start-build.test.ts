@@ -28,6 +28,7 @@ beforeEach(() => {
   put('apps/worker/src/gcp.ts', 'export const a = 1;');
   put('apps/worker/package.json', '{}');
   put('packages/core/src/x.ts', 'export const x = 1;');
+  put('packages/gcp/src/gcp-x.ts', 'export const g = 1;');
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -38,11 +39,21 @@ function built() {
 }
 
 describe('what the build is made from', () => {
-  test('the web app, the worker code and packages it imports, the workspace files and what pnpm installed', () => {
+  test('the web app, the packages it imports, the workspace files and what pnpm installed', () => {
     expect(buildInputs(root)).toEqual([
-      'apps/web/next.config.ts', 'apps/web/src/page.tsx', 'apps/worker/src/gcp.ts', 'node_modules/.pnpm/lock.yaml', 'package.json',
-      'packages/core/src/x.ts', 'pnpm-lock.yaml',
+      'apps/web/next.config.ts', 'apps/web/src/page.tsx', 'node_modules/.pnpm/lock.yaml', 'package.json',
+      'packages/core/src/x.ts', 'packages/gcp/src/gcp-x.ts', 'pnpm-lock.yaml',
     ]);
+  });
+
+  test('not the worker: the web app does not import it, and the worker runs from its source files', () => {
+    const before = sourceFingerprint(root);
+    put('apps/worker/src/gcp.ts', 'export const a = 2;');
+    put('apps/worker/src/new.ts', 'export const n = 1;');
+    expect(sourceFingerprint(root)).toBe(before);
+    // The Google Cloud code both use is in packages/gcp, and a change there still builds.
+    put('packages/gcp/src/gcp-x.ts', 'export const g = 2;');
+    expect(sourceFingerprint(root)).not.toBe(before);
   });
 
   test('not settings, dependencies, earlier output or files that tools write themselves', () => {
@@ -56,7 +67,7 @@ describe('what the build is made from', () => {
 
   test('files the operating system or an editor leaves behind never cause a build', () => {
     const before = sourceFingerprint(root);
-    for (const dir of ['apps/web/src', 'apps/web', 'packages/core/src', 'apps/worker/src']) {
+    for (const dir of ['apps/web/src', 'apps/web', 'packages/core/src', 'packages/gcp/src']) {
       for (const name of ['.DS_Store', '._page.tsx', 'Thumbs.db', 'ehthumbs.db', 'desktop.ini', 'Desktop.ini', 'page.tsx~', 'page.tsx.orig', 'page.tsx.rej',
         'page.tsx.bak', '.page.tsx.swp', '.page.tsx.swo', '.#page.tsx', '#page.tsx#']) put(`${dir}/${name}`, 'junk');
     }
@@ -74,7 +85,7 @@ describe('what the build is made from', () => {
     for (const [path, text] of [
       ['apps/web/src/page.tsx', 'export default 2;'], ['apps/web/src/new.ts', ''], ['pnpm-lock.yaml', 'lockfileVersion: 9.1'],
       ['node_modules/.pnpm/lock.yaml', 'installed: 2'], ['packages/core/src/x.ts', 'export const x = 2;'],
-      ['apps/worker/src/gcp.ts', 'export const a = 2;'],
+      ['packages/gcp/src/gcp-x.ts', 'export const g = 2;'],
     ]) {
       const before = sourceFingerprint(root);
       put(path, text);

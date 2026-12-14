@@ -17,7 +17,9 @@ import {
 import {
   CloudSqlDeletionRefusedError, CloudSqlHttpError, deleteCloudSqlInstances, type CloudSqlHttp,
 } from './cloud-sql-instance-deletion';
-import { GcpApiError, GcpCredentialsError, GcpReadUnavailableError, GcpUserTokenProvider } from './gcp-ops-adapter';
+import { GcpApiError, GcpReadUnavailableError } from '@soldeck/gcp/gcp-api-error';
+import { GcpCredentialsError } from '@soldeck/gcp/gcp-user-credentials';
+import { GcpUserTokenProvider } from '@soldeck/gcp/gcp-token-provider';
 import { sleepWithSignal } from './structural-transient-retry';
 
 const RUN_API = 'https://run.googleapis.com/v2/';

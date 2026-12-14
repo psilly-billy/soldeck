@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { FakeDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
+import { FakeDatabaseAdminAdapter } from '../packages/gcp/src/fakes/gcp-database-admin';
 import { assertDatabaseRecoveryWindow, parseDatabasePointInTime } from '../packages/core/src/database-recovery';
-import { FakeDay2OperationsAdapter, parseDatabaseTransferParameters } from '../packages/core/src/operations';
+import { parseDatabaseTransferParameters } from '../packages/core/src/operations';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { applications, createDatabase, databaseAdministration, DEFAULT_ORGANIZATION_ID as org } from '../packages/db/src/index';
 import { day2Operations } from '../packages/db/src/operations';
 import { cloudAuditsAndTeardown } from '../packages/db/src/audit-teardown';

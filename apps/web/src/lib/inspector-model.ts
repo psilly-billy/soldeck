@@ -7,6 +7,7 @@
  *
  * Pure module: no React, no fetching.
  */
+import { ACTIVE_DEPLOYMENT_STATES } from './active-states';
 import {
   sanitizeAuditDetails, type AuditLogEntry, type Deployment, type OperationRecord, type OperationStatus, type StartedBy,
 } from '@soldeck/core';
@@ -270,10 +271,9 @@ export interface DeploymentViewContext {
   removedTargets?: readonly string[] | null;
 }
 
-const IN_FLIGHT = new Set<Deployment['status']>(['queued', 'building', 'migrating', 'rolling_out']);
 
 export function isDeploymentInFlight(deployment: Pick<Deployment, 'status'>): boolean {
-  return IN_FLIGHT.has(deployment.status);
+  return ACTIVE_DEPLOYMENT_STATES.has(deployment.status);
 }
 
 function failedPhase(deployment: Deployment): 'build' | 'migration' | 'rollout' | null {

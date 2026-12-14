@@ -6,8 +6,9 @@ import {
 } from '../packages/db/src/account-access';
 import { clearSoldeckSession, readSoldeckSession, saveSoldeckSession } from '../packages/db/src/soldeck-session';
 import {
-  ALL_CHECKED_PERMISSIONS, FakeAccountAccessAdapter, summarizeProjectAccess,
+  ALL_CHECKED_PERMISSIONS, summarizeProjectAccess,
 } from '../packages/core/src/gcp-permissions';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
 import { projectAccessRoute } from '../apps/web/src/project-access-api';
 import { createTestDatabase, type TestDatabase } from './test-database';
 

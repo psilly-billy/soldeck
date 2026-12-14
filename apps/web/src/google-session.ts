@@ -12,7 +12,8 @@
  * confirmed session is read from the database on every request and is never cached.
  */
 import { SignInRequiredError } from '../../../packages/core/src/actor';
-import { FakeAccountAccessAdapter, type AccountAccessPort } from '../../../packages/core/src/gcp-permissions';
+import { type AccountAccessPort } from '../../../packages/core/src/gcp-permissions';
+import { FakeAccountAccessAdapter } from '../../../packages/core/src/fakes/gcp-permissions';
 import type { SoldeckSession } from '../../../packages/db/src/soldeck-session';
 import {
   backgroundWorkState, githubWebhookQueueConfigured, type BackgroundWorkSummary, type HiddenBackgroundWorkScope,

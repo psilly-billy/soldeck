@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   explainGoogleRefusal, explainProviderRefusal, googleErrorReason, googleRefusalMessage, isUserProjectDenied,
-} from '../apps/worker/src/gcp-denied';
+} from '../packages/gcp/src/gcp-denied';
 
 // Payloads as Google returned them (read-only calls against a project the account cannot use; email redacted).
 const live = {

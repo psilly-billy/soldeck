@@ -7,7 +7,7 @@ import {
   githubWebhookSubscriptionConfig,
   summarizeSubscriptionError,
 } from '../apps/worker/src/github-webhook-subscription';
-import { userCredentials } from '../apps/worker/src/gcp-user-credentials';
+import { userCredentials } from '../packages/gcp/src/gcp-user-credentials';
 
 /** The signed-in Google account's token (the process-wide credentials, stubbed). */
 const useTestToken = () => vi.spyOn(userCredentials, 'getAccessToken').mockResolvedValue('test-runtime-token');

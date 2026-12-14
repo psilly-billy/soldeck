@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
-import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import type { PlannedResource } from '../packages/core/src/managed-resources';
 
 const environment = { organizationId: 'org', environmentId: 'env', projectId: 'project', region: 'europe-west1' };

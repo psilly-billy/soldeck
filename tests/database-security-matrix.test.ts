@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { GET as observeManaged } from '../apps/web/src/app/api/environments/[id]/observe/route';
 import * as runtime from '../apps/web/src/runtime';
-import { FakeDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
+import { FakeDatabaseAdminAdapter } from '../packages/gcp/src/fakes/gcp-database-admin';
 import { createMemoryGoogleSessionStore, setGoogleSessionDependencies } from '../apps/web/src/google-session';
 import { confirmEnvironmentTeardown, listEnvironmentTeardowns, reconcileEnvironmentTeardown, requestEnvironmentTeardown } from '../apps/web/src/audit-teardown-api';
 import { databaseAdminHandler, getDatabaseMutationHandler, listDatabaseMutationsHandler, reconcileDatabaseMutationHandler } from '../apps/web/src/database-admin-api';
@@ -12,7 +12,7 @@ import { confirmStructuralChange, listStructuralChanges } from '../apps/web/src/
 import { confirmOperationHandler, createOperationHandler, getOperationHandler, listDatabaseBackupsHandler, listOperationsHandler, triggerDatabaseBackupHandler } from '../apps/web/src/operations-api';
 import type { ActorContext } from '../packages/core/src/actor';
 import type { ExternalResourceDiscoveryPort } from '../packages/core/src/external-resources';
-import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
 import { applications, databaseAdministration, DEFAULT_ORGANIZATION_ID as org } from '../packages/db/src/index';
 import { cloudAuditsAndTeardown } from '../packages/db/src/audit-teardown';
 import { managedExtras } from '../packages/db/src/managed-extras';

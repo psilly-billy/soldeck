@@ -5,12 +5,10 @@ import {
   InvalidDatabaseMetricsWindowError,
   parseDatabaseMetricsWindow,
 } from '../packages/core/src/database-metrics';
-import {
-  buildCloudSqlMetricFilter,
-  FakeDatabaseMetricsAdapter,
-  GcpDatabaseMetricsAdapter,
-} from '../apps/worker/src/gcp-database-metrics';
-import { GcpApiError, GcpUserTokenProvider } from '../apps/worker/src/gcp-ops-adapter';
+import { buildCloudSqlMetricFilter, GcpDatabaseMetricsAdapter } from '../packages/gcp/src/gcp-database-metrics';
+import { FakeDatabaseMetricsAdapter } from '../packages/gcp/src/fakes/gcp-database-metrics';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { GcpUserTokenProvider } from '../packages/gcp/src/gcp-token-provider';
 
 const sampleTarget: DatabaseTarget = {
   organizationId: '11111111-1111-4111-8111-111111111111',

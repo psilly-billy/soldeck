@@ -6,12 +6,13 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { deleteExternalResource, previewExternalResourceDelete } from '../apps/web/src/external-resources-api';
-import { FakeBucketsAdapter } from '../apps/worker/src/gcp-buckets';
+import { FakeBucketsAdapter } from '../packages/gcp/src/fakes/gcp-buckets';
 import {
-  FakeGoogleResourceDeletionAdapter, GoogleResourceDeletionError, NOT_CREATED_BY_SOLDECK_MESSAGE,
+  GoogleResourceDeletionError, NOT_CREATED_BY_SOLDECK_MESSAGE,
   type ExternalResourceType,
 } from '../packages/core/src/external-resources';
-import { FakeDay2OperationsAdapter } from '../packages/core/src/operations';
+import { FakeGoogleResourceDeletionAdapter } from '../packages/core/src/fakes/external-resources';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { OVERRIDE_CODES } from '../packages/core/src/overrides';
 import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src';
 import { getExternalResourceDeletion, runOperationsWorker } from '../packages/db/src/operations';

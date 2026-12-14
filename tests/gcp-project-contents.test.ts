@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { GcpExternalResourceDiscoveryAdapter, type GcpFetch } from '../apps/worker/src/gcp-ops-adapter';
-import { resetQuotaProjectMemory, userCredentials } from '../apps/worker/src/gcp-user-credentials';
+import { GcpExternalResourceDiscoveryAdapter } from '../packages/gcp/src/gcp-discovery-adapter';
+import type { GcpFetch } from '../packages/gcp/src/gcp-token-provider';
+import { resetQuotaProjectMemory, userCredentials } from '../packages/gcp/src/gcp-user-credentials';
 
 /*
  * What "Delete project" reads from Google Cloud: the same listings as a sync, read-only, but every

@@ -4,13 +4,15 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   listDeployments, postDeployment, rollbackDeployment, viewDeployment,
 } from '../apps/web/src/deployments-api';
-import { GcpDeploymentExecutionAdapter } from '../apps/worker/src/gcp-ops-adapter';
+import { GcpDeploymentExecutionAdapter } from '../packages/gcp/src/gcp-deployment-adapter';
 import type { ActorContext } from '../packages/core/src/actor';
 import {
-  JobRolloutPending, BuildPending, DeploymentConflict, FakeDeploymentExecutionAdapter, type BuildHooks, FakeGitProviderAdapter, GitHubProviderAdapter, WebhookVerificationError, type Deployment, type DeploymentExecution, type DeploymentLog,
+  JobRolloutPending, BuildPending, DeploymentConflict, type BuildHooks, GitHubProviderAdapter, WebhookVerificationError, type Deployment, type DeploymentExecution, type DeploymentLog,
 } from '../packages/core/src/deployments';
+import { FakeDeploymentExecutionAdapter, FakeGitProviderAdapter } from '../packages/core/src/fakes/deployments';
 import type { ObservedServiceTrafficAllocation } from '../packages/core/src/external-resources';
-import { FakeDay2OperationsAdapter, type OperationRecord } from '../packages/core/src/operations';
+import { type OperationRecord } from '../packages/core/src/operations';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { day2Operations, runOperationsWorker } from '../packages/db/src/operations';
 import { applications } from '../packages/db/src/applications';
 import { recordInstallConflict } from '../packages/db/src/install-identity';

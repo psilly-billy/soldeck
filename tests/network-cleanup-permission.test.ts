@@ -10,9 +10,10 @@ import {
   isProjectAccessFresh, readCachedProjectAccess, resolveProjectAccess, upsertProjectAccess,
 } from '../packages/db/src/account-access';
 import {
-  ALL_CHECKED_PERMISSIONS, EXTRA_CHECKED_PERMISSIONS, FakeAccountAccessAdapter, GCP_CAPABILITIES, GCP_CAPABILITY_IDS,
+  ALL_CHECKED_PERMISSIONS, EXTRA_CHECKED_PERMISSIONS, GCP_CAPABILITIES, GCP_CAPABILITY_IDS,
   NETWORK_CLEANUP_PERMISSION, permissionGateReason, summarizeProjectAccess, TEST_IAM_PERMISSIONS_BATCH,
 } from '../packages/core/src/gcp-permissions';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
 import {
   DELETE_PERMISSION, deletePermissions, teardownPermissions,
 } from '../apps/web/src/components/workspace/resource-permissions';

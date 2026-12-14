@@ -11,6 +11,7 @@ import {
 import type { AdoptionDependency, ConfirmOwnershipChange, OwnershipAction, OwnershipChange } from '../../core/src/resource-adoption';
 import { activeStateMoveSql, systemResourceConfig } from './state-location';
 import { hiddenTargetsOf } from './project-reach';
+import { liveJobCondition } from './job-queue-store';
 import { copiedDatabaseCheck } from './install-identity';
 import {
   FOREIGN_INSTALL_CODE, FOREIGN_INSTALL_METADATA_VALUE, FOREIGN_INSTALL_REFUSAL, SOLDECK_ENV_LABEL_KEY,
@@ -157,9 +158,7 @@ async function expire(pool: Pool | PoolClient, organizationId: string | null, hi
       THEN NULL ELSE clock_timestamp() END
     WHERE ($1::uuid IS NULL OR c.organization_id = $1) AND c.status IN ('planning', 'executing')
       AND NOT (c.cloud_target_id = ANY($3::uuid[]))
-      AND NOT EXISTS (SELECT 1 FROM pgboss.job j WHERE j.name = $2
-        AND j.data->>'organizationId' = c.organization_id::text AND j.data->>'id' = c.id::text
-        AND j.state IN ('created', 'retry', 'active'))`, [organizationId, OWNERSHIP_QUEUE, [...hidden]]);
+      AND NOT ${liveJobCondition('$2', { organizationId: 'c.organization_id::text', id: 'c.id::text' })}`, [organizationId, OWNERSHIP_QUEUE, [...hidden]]);
   await pool.query(`UPDATE resource_ownership_changes SET status = 'expired', completed_at = clock_timestamp()
     WHERE ($1::uuid IS NULL OR organization_id = $1) AND status = 'awaiting_confirmation' AND expires_at <= clock_timestamp()
       AND NOT (cloud_target_id = ANY($2::uuid[]))`, [organizationId, [...hidden]]);

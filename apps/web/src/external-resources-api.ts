@@ -3,18 +3,18 @@ import {
   ExternalResourceDeleteError,
   ExternalResourceMutationForbidden,
   ExternalResourceNotFound,
-  FakeExternalResourceDiscoveryAdapter,
   InvalidCloudTarget,
   isValidCloudRunRevisionName,
   type ObserveResourceOptions,
   type ExternalResourceDiscoveryPort,
   type StructuralMutationType,
 } from '@soldeck/core';
+import { FakeExternalResourceDiscoveryAdapter } from '@soldeck/core/fakes/external-resources';
 import type { externalResources } from '@soldeck/db';
 import type { ActorContext } from '../../../packages/core/src/actor';
 import { BucketError } from '../../../packages/core/src/buckets';
 import { DatabaseDeleteRequestError } from '../../../packages/core/src/database-deletion';
-import { GcpExternalResourceDiscoveryAdapter } from '../../worker/src/gcp-ops-adapter';
+import { GcpExternalResourceDiscoveryAdapter } from '@soldeck/gcp/gcp-discovery-adapter';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { gcpRefusalResponse } from './gcp-refusal-response';

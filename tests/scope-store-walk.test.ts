@@ -4,8 +4,9 @@
  * can only refuse an id it was told about, so every store function that is given an id on behalf
  * of an account has to leave out what that account cannot reach, by itself.
  *
- * This walks every exported function of packages/db/src that takes an actor: each store and each
- * of its methods, and each function called directly. Every parameter that carries an id is given
+ * This walks every exported function of packages/db/src (and of every folder below it, such as
+ * internal/) that takes an actor: each store and each of its methods, and each function called
+ * directly. Every parameter that carries an id is given
  * - the id of a row in a project the account cannot reach (one row of every kind is tried),
  * - an id that names nothing, and
  * - the id of a row in a project it does reach,
@@ -20,7 +21,8 @@
  * Ids are found where a request puts them: a parameter named `id`, `…Id` or `…Ids`; a parameter
  * listed in IDS_UNDER_OTHER_NAMES (such as the `backup` of a restore); and a field named so inside
  * an object the function is given (`input.environmentId`). Every other parameter must be listed in
- * NOT_AN_ID, so a new parameter that carries an id under a new name fails here until someone looks.
+ * NOT_AN_ID (by name) or NOT_AN_ID_IN (for one function), so a new parameter that carries an id under
+ * a new name fails here until someone looks.
  * A function with two ids or more is also called with every id naming a row of the hidden project
  * at once, which must end like a call whose ids all name nothing: a check on one id that the query
  * of the other covers is only seen that way. A request repeated with the same request ID is tried
@@ -37,7 +39,7 @@ import type { ActorContext } from '../packages/core/src/actor';
 import { marksOf, seedProject, type SeededProject } from './scope-fixtures';
 import { createTestDatabase, type TestDatabase } from './test-database';
 
-const modules = import.meta.glob<Record<string, unknown>>('../packages/db/src/*.ts');
+const modules = import.meta.glob<Record<string, unknown>>('../packages/db/src/**/*.ts');
 
 const WRITES_AN_ENTRY = 'Writes an Activity entry for a row its caller has found already. Its `actor` is the name the entry carries, not an account, and no request reaches it directly.';
 const REFUSES_THE_SPEC_FIRST = 'Refuses the input of the walk first (it is no complete spec). `assertReachable` runs before the Environment is read, as in upsertSecret and listForEnvironment, which the walk decides. tests/scope-store-unchanged-edit.test.ts sends a complete spec of a stored Bucket.';
@@ -52,7 +54,16 @@ const ONLY_A_DELETED_PROJECT = 'Finds only a project deleted in Google, and the 
  * no check here or which test checks it. An entry the walk no longer needs, or one that names no
  * function, fails the test.
  */
+const INSERTS_A_DEPLOYMENT = 'Inserts a deployment for an environment and resource its caller has found already. The deployments store, which the walk decides, calls it. It is in packages/db/src/internal, which only packages/db may import.';
 const NOT_DECIDED_BY_THE_WALK: Record<string, string> = {
+  'appendCloudAuditLog organizationId': WRITES_AN_ENTRY,
+  'appendCloudAuditLog cloudTargetId': WRITES_AN_ENTRY,
+  'readCloneTargets targetEnvironmentId': 'Reads the clone targets of a request its caller is handling. day2Operations.requestDatabaseClone, which the walk decides, reaches it. It is in packages/db/src/internal, which only packages/db may import.',
+  'findMigrationJob environmentId': 'Finds a migration Job in an environment its caller has found already. The deployments store, which the walk decides, reaches it. It is in packages/db/src/internal, which only packages/db may import.',
+  'insertDeployment organizationId': INSERTS_A_DEPLOYMENT,
+  'insertDeployment resourceId': INSERTS_A_DEPLOYMENT,
+  'insertDeployment branchPollId': INSERTS_A_DEPLOYMENT,
+  'resolveResource resourceId': 'The finder every Day-2 operation request uses. The day2Operations requests, which the walk decides, reach it. It is in packages/db/src/internal, which only packages/db may import.',
   'auditAdminMutation mutationId': WRITES_AN_ENTRY,
   'appendDiscoveryAudit organizationId': WRITES_AN_ENTRY,
   'appendDiscoveryAudit cloudTargetId': WRITES_AN_ENTRY,
@@ -129,6 +140,26 @@ const NOT_AN_ID: Record<string, string> = {
   details: 'What a caller writes into an Activity entry.',
   extraDetails: 'What a caller writes into an Activity entry.',
   hidden: 'The stored projects the account cannot reach, which the function leaves out. It narrows what is found and names no row to act on.',
+};
+
+const LOCK = 'How the row is locked while it is read.';
+const INSERTED = 'A value written into the new deployment row. insertDeployment is a helper of the deployments store, in packages/db/src/internal, which only that package may import (eslint.config.mjs).';
+/**
+ * The same for one parameter of one function, by `function.method parameter`: a name that may well
+ * carry an id in another function (`environment`, `source`, `mode`) is cleared only where it was
+ * looked at. An entry that names no parameter of a walked function fails the test.
+ */
+const NOT_AN_ID_IN: Record<string, string> = {
+  'findEnvironment lock': LOCK, 'findChange lock': LOCK, 'resolveResource lock': LOCK, 'resolveTargetEnvironment lock': LOCK,
+  'findDeployment includeLogs': A_NAME,
+  'resolveResource expectedType': A_NAME, 'resolveResource allowForeignInstall': A_NAME,
+  'lockTrafficService allowDisconnected': A_NAME,
+  'readCloneTargets sourceOwnership': AN_ORIGIN, 'readCloneTargets targetInstanceName': A_NAME,
+  'insertDeployment environment': 'A row its caller has found and checked already: insertDeployment is a helper of the deployments store, in packages/db/src/internal, which only that package may import (eslint.config.mjs).',
+  'insertDeployment source': INSERTED, 'insertDeployment commitSha': INSERTED, 'insertDeployment delivery': INSERTED,
+  'insertDeployment mode': INSERTED, 'insertDeployment promotionGeneration': INSERTED, 'insertDeployment protectedGitAuthorized': INSERTED,
+  'insertDeployment startedBy': 'Who started the work, written into the new deployment row.',
+  'insertDeployment acceptedOverrides': 'The codes of the warnings the user accepted, written into the new deployment row.',
 };
 
 /**
@@ -251,10 +282,19 @@ const THE_CHECK_ITSELF = new Set(['isHiddenFrom', 'hiddenTargetsOf', 'refuseHidd
 const CHANGE_QUEUE = 'Its `scope` is not an account: it is the project or Environment a change waits for, with the hidden projects of whoever asked. tests/waiting-for-change.test.ts and tests/scope-project-deletion.test.ts check that a change of a hidden project is not told.';
 const INSTALL_ANSWER = 'Takes no id of a row: it acts on every Environment of the projects the account reaches. tests/scope-install-notice-and-activity.test.ts and tests/multiple-installs-take-over.test.ts check what it leaves alone.';
 
+const SPLIT_HELPER = 'A helper shared between the parts of one store, in packages/db/src/internal, which only packages/db may import (eslint.config.mjs): no route reaches it directly. The store that calls it is walked.';
+
 const CREATION = 'A project creation belongs to the Google account that asked, not to a stored project: every query is limited to that account (and leaves out a creation whose project the account cannot reach), so the hidden projects do not decide it. tests/project-creation-worker.test.ts checks that another account does not see it.';
 
 /** Exported functions that take an actor but no id of a stored row, with what they are. */
 const TAKE_NO_ID: Record<string, string> = {
+  appendAudit: SPLIT_HELPER,
+  appendOperationAudit: SPLIT_HELPER,
+  appendTeardownAuditLog: SPLIT_HELPER,
+  organizationOf: SPLIT_HELPER,
+  publicDeployment: SPLIT_HELPER,
+  readOperationCloneTargets: SPLIT_HELPER,
+  recoveryAuditDetails: SPLIT_HELPER,
   findRunningChange: CHANGE_QUEUE,
   waitingForChange: CHANGE_QUEUE,
   queuedBehindChanges: CHANGE_QUEUE,
@@ -605,9 +645,14 @@ function walksOf(label: string, names: readonly string[], invoke: (db: Pool, arg
   return [...ofParameters, ...ofFields];
 }
 
+/** Every `function.method parameter` of a walked function, so an entry of NOT_AN_ID_IN that names none fails. */
+const walkedParameters = new Set<string>();
+
 /** Parameters of a walked function that are in none of the lists: each may carry an id under a new name. */
 function unlisted(label: string, names: readonly string[]): string[] {
-  return names.filter(name => !isPlumbing(name) && !idParameter(label, name) && !Object.hasOwn(NOT_AN_ID, name)).map(name => `${label} ${name}`);
+  for (const name of names) walkedParameters.add(`${label} ${name}`);
+  return names.filter(name => !isPlumbing(name) && !idParameter(label, name) && !Object.hasOwn(NOT_AN_ID, name)
+    && !Object.hasOwn(NOT_AN_ID_IN, `${label} ${name}`)).map(name => `${label} ${name}`);
 }
 
 describe('every store function that is given an id on behalf of an account', () => {
@@ -698,9 +743,10 @@ describe('every store function that is given an id on behalf of an account', () 
     expect(learnedNothing.filter(name => !Object.hasOwn(NOT_DECIDED_BY_THE_WALK, name)), 'the walk learned nothing about these: list each in NOT_DECIDED_BY_THE_WALK with the reason it needs no check here, or the test that checks it').toEqual([]);
     expect(Object.keys(NOT_DECIDED_BY_THE_WALK).filter(name => !learnedNothing.includes(name)), 'listed, but the walk decides these now (or there is no such function)').toEqual([]);
     expect(noId.sort()).toEqual(Object.keys(TAKE_NO_ID).sort());
-    expect([...new Set(notListed)], 'parameters in no list: each may carry an id under a new name. Add it to IDS_UNDER_OTHER_NAMES (an id) or NOT_AN_ID (no id)').toEqual([]);
+    expect([...new Set(notListed)], 'parameters in no list: each may carry an id under a new name. Add it to IDS_UNDER_OTHER_NAMES (an id), or to NOT_AN_ID or NOT_AN_ID_IN (no id)').toEqual([]);
+    expect(Object.keys(NOT_AN_ID_IN).filter(name => !walkedParameters.has(name)), 'listed in NOT_AN_ID_IN, but no walked function has that parameter').toEqual([]);
     expect(Object.keys(IDS_UNDER_OTHER_NAMES).filter(name => !walked.some(walk => walk.name === name)), 'listed in IDS_UNDER_OTHER_NAMES, but there is no such parameter').toEqual([]);
-    for (const reason of [...Object.values(NOT_DECIDED_BY_THE_WALK), ...Object.values(TAKE_NO_ID), ...Object.values(NOT_AN_ID), ...Object.values(NOT_A_ROW_ID_FIELD)]) {
+    for (const reason of [...Object.values(NOT_DECIDED_BY_THE_WALK), ...Object.values(TAKE_NO_ID), ...Object.values(NOT_AN_ID), ...Object.values(NOT_AN_ID_IN), ...Object.values(NOT_A_ROW_ID_FIELD)]) {
       expect(reason.length).toBeGreaterThan(15);
     }
   }, 1_800_000);

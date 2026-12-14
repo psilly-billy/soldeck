@@ -7,7 +7,8 @@ import {
   type DatabaseMetricsPort,
 } from '../../../packages/core/src/database-metrics';
 import { databaseMetrics } from '../../../packages/db/src/database-metrics';
-import { FakeDatabaseMetricsAdapter, GcpDatabaseMetricsAdapter } from '../../worker/src/gcp-database-metrics';
+import { GcpDatabaseMetricsAdapter } from '@soldeck/gcp/gcp-database-metrics';
+import { FakeDatabaseMetricsAdapter } from '@soldeck/gcp/fakes/gcp-database-metrics';
 import { unexpectedErrorResponse } from './api-route';
 import { authErrorResponse, authorizeRequest } from './auth';
 import { getRuntime } from './runtime';

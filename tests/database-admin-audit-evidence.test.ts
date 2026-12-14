@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
-import { GcpDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
+import { GcpDatabaseAdminAdapter } from '../packages/gcp/src/gcp-database-admin';
 import type { AdminMutationKind } from '../packages/core/src/database-admin';
 import { DEFAULT_ORGANIZATION_ID as org } from '../packages/db/src/index';
 

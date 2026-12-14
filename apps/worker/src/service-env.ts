@@ -15,8 +15,8 @@ import {
   serviceInvokers, serviceUrlEnvVarName, type PlannedResource, type ServiceSpec, type WorkloadEnvVar,
 } from '../../../packages/core/src/managed-resources';
 import { secretEnvVarName } from '../../../packages/core/src/managed-extras';
-import type { TofuPlanView } from './structural-apply-recovery';
-import { googleFetch, type TransientReadOptions } from './transient-read';
+import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
+import { googleFetch, type TransientReadOptions } from '@soldeck/gcp/transient-read';
 
 /** One variable on the live service: a plain value, or a Secret Manager reference as Cloud Run returned it. */
 export interface LiveEnvVar {

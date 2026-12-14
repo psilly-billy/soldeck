@@ -131,9 +131,10 @@ A request that "should be refused" or "should ask for confirmation" is still des
 | Path | What is there |
 |---|---|
 | `apps/web` | The Next.js web app: pages and components in `src/app` and `src/components`, API handlers in `src/*-api.ts`, shared UI helpers in `src/lib`. |
-| `apps/worker` | The background worker: talks to Google Cloud (`gcp-*.ts`), runs OpenTofu (`opentofu-runner.ts`), and processes queued jobs. |
-| `packages/core` | Shared types, validation and rules used by both the web app and the worker. No database, no network. |
-| `packages/db` | PostgreSQL access, job queues (pg-boss) and numbered migrations (`src/migrations`). |
+| `apps/worker` | The background worker: runs OpenTofu (`opentofu-*.ts`), resource adoption and the queued jobs (`main.ts`). Only the worker uses this code. |
+| `packages/gcp` | The Google Cloud code the web app and the worker share (`@soldeck/gcp`): the client every call goes through (`gcp-token-provider.ts`), Google's errors (`gcp-api-error.ts`), one file per adapter, and the fakes in `src/fakes`. |
+| `packages/core` | Shared types, validation and rules used by both the web app and the worker. No database, no network. The fakes of its ports are in `src/fakes`. |
+| `packages/db` | PostgreSQL access, job queues (pg-boss) and numbered migrations (`src/migrations`). The parts of a store split by concern are in `src/internal`. |
 | `infra/opentofu` | The OpenTofu modules Soldeck applies in your projects (`serverless-core`, `adopted-service`). |
 | `infra/github-webhook` | The optional GitHub webhook receiver. |
 | `scripts/soldeck` | `setup:local`, `start`, `doctor`, `backup` and the take-over helper. |
@@ -141,6 +142,18 @@ A request that "should be refused" or "should ask for confirmation" is still des
 | `tests` | Vitest suites for every package (unit, integration and UI). `tests/smoke` holds the opt-in live tests, `tests/browser` the browser smoke test. |
 | `docs` | User guides; `docs/adr` holds design decisions. |
 | `CONTEXT.md` | The domain glossary (Environment, Managed Resource, Operation…). Use these words in code and copy. |
+
+### Where code goes
+
+[ADR 0018](docs/adr/0018-package-boundaries.md) explains the layout; `pnpm lint` enforces it (`soldeck/import-boundaries` in `eslint.config.mjs`).
+
+- **Code both apps need goes into a package, never into an app.** A Google Cloud call goes into `packages/gcp`. Rules, types and validation without a database or network go into `packages/core`; database access and queues into `packages/db`.
+- **The web app never imports the worker, and the worker never imports the web app.** If the web app needs something that lives in the worker, move it into a package and update every importer. Do not leave a file behind that only forwards the old path.
+- **A package never imports an app or a script, and a script never imports an app.** The packages are layered: `packages/core` imports no other package, `packages/gcp` only `packages/core`, `packages/db` only `packages/core` and `packages/gcp`.
+- **A store split by concern keeps its parts in `packages/db/src/internal/`.** The store's own file re-exports what other code uses; nothing outside `packages/db` imports a part directly, because the parts share helpers that take ids without checking the account's projects (the store does). The store walk covers `internal/` too.
+- **Code only the worker runs stays in `apps/worker/src`:** the OpenTofu runner, resource adoption and the background workers.
+- **Fakes go in a `fakes/` folder,** next to the real adapter (`packages/gcp/src/fakes/<same file name>.ts`, `packages/core/src/fakes/<same file name>.ts`, `apps/web/src/fakes/`), modelled on what Google really answers. No other file defines one, and `@soldeck/core` does not re-export them. Only the files that choose between the fake cloud (`SOLDECK_USE_FAKE_CLOUD=true`) and Google may import them; they are listed in `FAKE_OR_REAL_CHOOSERS` in `eslint.config.mjs`. Tests may import anything.
+- **One concern per file, under 1,000 lines** in `packages/gcp/src` and `apps/worker/src` (`tests/package-boundaries.test.ts`). When a file grows past that, split it by meaning, with a name that says what it holds, and move the code without rewriting it.
 
 ## Conventions
 
@@ -161,7 +174,7 @@ Code identifiers, API field names, logs and developer docs keep their technical 
 
 ### Identity and checks on the server
 
-Soldeck uses your own Google login and nothing more. Every call to Google Cloud uses the Application Default Credentials read in `apps/worker/src/gcp-user-credentials.ts`; never add another way to get a token, a service account to act through, or a role check. Server checks come in three kinds:
+Soldeck uses your own Google login and nothing more. Every call to Google Cloud uses the Application Default Credentials read in `packages/gcp/src/gcp-user-credentials.ts`; never add another way to get a token, a service account to act through, or a role check. Server checks come in three kinds:
 
 1. **GCP permissions.** Google decides when the action runs. The server does not check them first; it passes Google's refusal on as `403 { code: "gcp_permission_denied" }` with Google's reason.
 2. **Overridable warnings** (Protected Environments, Soldeck's own resources and records bucket, APIs in use, things still in use, basic roles, your own access, access for everyone or a whole domain, access for an identity from outside Google (workload and workforce identity, GKE workload identity), a copied database, skipping a final backup). Use `requireOverrides(...)` from `packages/core/src/overrides.ts`: collect every warning of the action and ask once. The request answers `409 confirmation_required` until it carries `confirmOverrides` with the matching codes, then proceeds. Record the accepted codes in the audit entry, and pass them to the worker when it checks the same thing again.

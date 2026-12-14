@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, vi } from 'vitest';
-import { FakeDay2OperationsAdapter, type CloudSqlBackupSummary } from '../packages/core/src/operations';
+import { type CloudSqlBackupSummary } from '../packages/core/src/operations';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { day2Operations } from '../packages/db/src/operations';
 import { migrateDatabaseBackupProvenance } from '../packages/db/src/migrations/010-database-backup-provenance';

@@ -19,8 +19,8 @@
  */
 import type { CloudSqlInstanceDeletion, DatabaseDeletionBackup } from '../../../packages/core/src/database-deletion';
 import { sleepWithSignal } from './structural-transient-retry';
-import { googleFetch, isGoogleRead, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
-import type { TofuPlanView } from './structural-apply-recovery';
+import { googleFetch, isGoogleRead, isTransientAnswer, transientReadMessage, type TransientReadOptions } from '@soldeck/gcp/transient-read';
+import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 
 const SQL_INSTANCE = 'google_sql_database_instance';
 const API = 'https://sqladmin.googleapis.com/v1/projects/';

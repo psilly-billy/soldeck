@@ -3,15 +3,16 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   AnotherRunningCopyError, assertInstallMarkerAllows, readEnvironmentInstallMarker, refreshInstallMarker,
 } from '../apps/worker/src/install-marker';
-import { collapseInstallLabelOnlyUpdates, GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
-import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
+import { collapseInstallLabelOnlyUpdates } from '../apps/worker/src/opentofu-plan-checks';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import {
   classifyResourceOwnership, environmentInstallMarkerKey, INSTALL_CONFLICT_CODE, installConflict,
   installConflictRefusal, InstallConflictError, isInstallConflictError, shortInstallId,
   type EnvironmentDestroyContext, type OpenTofuEnvironment, type PlannedResource,
 } from '../packages/core/src';
-import { FakeCloudAuditAdapter, FakeEnvironmentDestroyAdapter } from '../packages/core/src/audit-teardown';
-import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/managed-resources';
+import { FakeCloudAuditAdapter, FakeEnvironmentDestroyAdapter } from '../packages/core/src/fakes/audit-teardown';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src';
 import {
   CLOUD_TARGET_AUDIT_QUEUE, cloudAuditsAndTeardown, ENVIRONMENT_TEARDOWN_QUEUE, ensureAuditTeardownQueues, runAuditTeardownWorker,

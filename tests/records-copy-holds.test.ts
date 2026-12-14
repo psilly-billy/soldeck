@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { INSTALL_CONFLICT_CODE, recordsCopyHoldText } from '../packages/core/src/install-identity';
-import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/managed-resources';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src';
 import {
   answerOtherCopyStopped, environmentInstallConflict, installIdentitySummary, OTHER_COPY_STOPPED_ACTION,

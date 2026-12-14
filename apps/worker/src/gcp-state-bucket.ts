@@ -3,7 +3,9 @@ import {
   STATE_BUCKET_NONCURRENT_VERSIONS_KEPT, StateLocationError, stateBucketNameCandidates,
   type StateObjectMetadata, type StateStoragePort,
 } from '@soldeck/core';
-import { GcpApiError, GcpCredentialsError, type GcpUserTokenProvider } from './gcp-ops-adapter';
+import { GcpApiError } from '@soldeck/gcp/gcp-api-error';
+import { GcpCredentialsError } from '@soldeck/gcp/gcp-user-credentials';
+import type { GcpUserTokenProvider } from '@soldeck/gcp/gcp-token-provider';
 
 const STORAGE_API = 'https://storage.googleapis.com/storage/v1';
 const OBJECT_FIELDS = 'name,generation,size,crc32c,md5Hash';

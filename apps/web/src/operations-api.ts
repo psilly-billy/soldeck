@@ -4,7 +4,6 @@ import type { ActorContext } from '../../../packages/core/src/actor';
 import { isUuid } from '../../../packages/core/src/applications';
 import { JobError } from '../../../packages/core/src/jobs';
 import {
-  FakeDay2OperationsAdapter,
   InvalidOperationError,
   OperationConfirmationError,
   OperationNotFound,
@@ -13,6 +12,7 @@ import {
   type LiveDatabaseBackup,
   type LiveDatabaseBackupSelector,
 } from '../../../packages/core/src/operations';
+import { FakeDay2OperationsAdapter } from '../../../packages/core/src/fakes/operations';
 import { migrateOperations } from '../../../packages/db/src/migrations/007-day2-operations';
 import { migrateDatabaseOperationTypes } from '../../../packages/db/src/migrations/009-database-operation-types';
 import { migrateDatabaseBackupProvenance } from '../../../packages/db/src/migrations/010-database-backup-provenance';
@@ -22,7 +22,7 @@ import { migrateServiceTrafficControl } from '../../../packages/db/src/migration
 import { migrateDatabaseAdminMutations } from '../../../packages/db/src/migrations/012-database-admin-mutations';
 import { migrateOperationTransferGrants } from '../../../packages/db/src/migrations/013-operation-transfer-grants';
 import { day2Operations } from '../../../packages/db/src/operations';
-import { GcpDay2OperationsAdapter } from '../../worker/src/gcp-ops-adapter';
+import { GcpDay2OperationsAdapter } from '@soldeck/gcp/gcp-day2-operations-adapter';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { getRuntime } from './runtime';

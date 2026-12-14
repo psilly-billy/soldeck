@@ -2,7 +2,7 @@
 
 /**
  * The plain environment variables of a Service: one editor and one set of checks, shared by Edit
- * configuration (`resource-form-sheet.tsx`) and both Deploy forms that create a new Service
+ * configuration (`resource-form.tsx`) and both Deploy forms that create a new Service
  * (`container-image-deploy.tsx`, `github-deploy-form.tsx`). The server checks the same rules
  * again (`parseWorkloadEnv`, and the names bound Secrets are injected under).
  */

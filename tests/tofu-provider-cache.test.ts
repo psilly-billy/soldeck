@@ -11,9 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OpenTofuEnvironment, PlannedResource } from '../packages/core/src/managed-resources';
 import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
-import {
-  artifactDigest, artifactJson, InMemoryStructuralArtifactStore, readArtifact, structuralPlanKey,
-} from '../apps/worker/src/structural-artifact-store';
+import { artifactDigest, artifactJson, readArtifact, structuralPlanKey } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import { initTofuSession, type TofuCommandOptions } from '../apps/worker/src/tofu-command';
 import {
   CACHE_LOCK_NAME, CACHE_LOCK_STALE_MS, CACHE_TAKEOVER_NAME, defaultProviderCacheDir, lockFileOfPlan, parseLockFile, providerFolderHash,

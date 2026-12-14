@@ -3,15 +3,17 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import {
-  FakeOpenTofuExecutionAdapter, parseServiceSpec, type OpenTofuEnvironment, type PlannedResource, type ServiceSpec,
+  parseServiceSpec, type OpenTofuEnvironment, type PlannedResource, type ServiceSpec,
 } from '../packages/core/src/managed-resources';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import { parseJobSpec } from '../packages/core/src/managed-extras';
-import { buildOpenTofuVariables, GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
+import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
+import { buildOpenTofuVariables } from '../apps/worker/src/opentofu-variables';
 import {
   describeServiceChanges, keepOutsideServiceEnv, readLiveServiceEnv, type LiveEnvVar,
 } from '../apps/worker/src/service-env';
-import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
-import type { TofuPlanView } from '../apps/worker/src/structural-apply-recovery';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
+import type { TofuPlanView } from '../packages/gcp/src/structural-apply-recovery';
 
 // Plain environment variables on Services, and values set on a Service outside Soldeck: Soldeck
 // manages only the variables it set; every other one is read before planning and kept.

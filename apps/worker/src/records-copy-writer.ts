@@ -14,7 +14,7 @@ import {
 import {
   classifyInstance, markerInstanceOwnership, readEnvironmentInstallMarker, writeInstallMarkerHeartbeat, type InstanceScope,
 } from './install-marker';
-import type { StructuralArtifactStore } from './structural-artifact-store';
+import type { StructuralArtifactStore } from '@soldeck/gcp/structural-artifact-store';
 
 /*
  * The records writer (docs/adr/0016-records-copy-in-project.md): keeps

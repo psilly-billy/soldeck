@@ -2,9 +2,10 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { assertNoStoppedDatabaseUpdate, GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
-import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
-import type { TofuPlanView } from '../apps/worker/src/structural-apply-recovery';
+import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
+import { assertNoStoppedDatabaseUpdate } from '../apps/worker/src/opentofu-plan-checks';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
+import type { TofuPlanView } from '../packages/gcp/src/structural-apply-recovery';
 import { parseDatabaseSpec } from '../packages/core/src/managed-extras';
 
 // Cloud SQL refuses every settings update on a stopped instance except activation policy and

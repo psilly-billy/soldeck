@@ -142,7 +142,7 @@ export async function seedMainPathRows(world: WalkWorld, tag: string): Promise<M
     .register({ projectId: gone.projectId, displayName: 'Gone Project', defaultRegion: 'europe-west1' })).id;
   await world.pool.query(`UPDATE cloud_targets SET disconnected_at = clock_timestamp(), google_deleted_at = clock_timestamp() - interval '2 days',
       google_deleted_from = 'soldeck', google_deleted_by = 'you@example.com' WHERE id = $1`, [gone.id]);
-  (runtime.getProjectLifecyclePort() as import('../packages/core/src/project-deletion').FakeProjectLifecycleAdapter)
+  (runtime.getProjectLifecyclePort() as import('../packages/core/src/fakes/project-deletion').FakeProjectLifecycleAdapter)
     .states.set(gone.projectId, { state: 'NOT_VISIBLE', deleteTime: null });
   // Queued as "Find copies" and "Rebuild this environment here" queue them.
   const { RECORDS_COPY_LIST_QUEUE, ENVIRONMENT_REBUILD_QUEUE } = await import('../packages/db/src/records-rebuild');

@@ -5,10 +5,11 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ActorContext } from '../packages/core/src/actor';
-import { FakeDeploymentExecutionAdapter } from '../packages/core/src/deployments';
+import { FakeDeploymentExecutionAdapter } from '../packages/core/src/fakes/deployments';
 import {
-  FakeOpenTofuExecutionAdapter, InvalidConfirmationError, InvalidManagedResource, StructuralApplyReconciliationError,
+  InvalidConfirmationError, InvalidManagedResource, StructuralApplyReconciliationError,
 } from '../packages/core/src/managed-resources';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import {
   applications, DEFAULT_ORGANIZATION_ID, deployments, managedResources, runDeploymentWorker, runStructuralWorker,
 } from '../packages/db/src/index';

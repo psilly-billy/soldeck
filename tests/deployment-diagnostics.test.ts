@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { getDeploymentDiagnostics, readDeploymentDiagnostics } from '../apps/web/src/deployment-diagnostics-api';
-import { GcpApiError, GcpUserTokenProvider } from '../apps/worker/src/gcp-ops-adapter';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { GcpUserTokenProvider } from '../packages/gcp/src/gcp-token-provider';
 
 const deploymentId = 'd31448d8-68eb-4fec-bcd4-52759128a6ac';
 const projectId = 'sandbox-project';

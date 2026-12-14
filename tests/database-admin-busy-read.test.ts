@@ -8,7 +8,8 @@
  */
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { FakeDatabaseAdminAdapter, GcpDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
+import { GcpDatabaseAdminAdapter } from '../packages/gcp/src/gcp-database-admin';
+import { FakeDatabaseAdminAdapter } from '../packages/gcp/src/fakes/gcp-database-admin';
 import { ADMIN_RECOVERY_CODES } from '../packages/core/src/database-admin';
 import {
   applications, databaseAdministration, DEFAULT_ORGANIZATION_ID as org, reconcileDatabaseAdminMutations,

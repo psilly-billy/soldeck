@@ -5,7 +5,7 @@ import { PageHeading } from '@/components/page-heading';
 import { UnreachableProjects } from '@/components/unreachable-projects';
 import { InstallPanel } from '@/components/workspace/install-panel';
 import { SectionHeader } from '@/components/workspace/primitives';
-import { describeCredentials, type CredentialsDescription } from '../../../../worker/src/gcp-user-credentials';
+import { describeCredentials, type CredentialsDescription } from '@soldeck/gcp/gcp-user-credentials';
 import { readGoogleSessionState } from '../../google-session';
 import { getCloudTargets } from '../../runtime';
 import { resolvePageAuth } from '../../server-auth';

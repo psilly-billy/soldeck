@@ -6,13 +6,13 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OwnershipChange } from '../packages/core/src/resource-adoption';
 import { adoptedServiceAddress, adoptedServiceProviderId } from '../apps/worker/src/adoption-plan';
-import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 
 const mocks = vi.hoisted(() => ({
   execFile: vi.fn(), readCloudRunService: vi.fn(),
 }));
 vi.mock('node:child_process', () => ({ execFile: mocks.execFile, spawnSync: vi.fn() }));
-vi.mock('../apps/worker/src/gcp-user-credentials', () => ({
+vi.mock('../packages/gcp/src/gcp-user-credentials', () => ({
   getUserAccessToken: async () => 'example-token',
   describeCredentials: async () => ({ source: 'gcloud_file', path: '/example/adc.json', fileType: 'authorized_user', quotaProject: null }),
 }));

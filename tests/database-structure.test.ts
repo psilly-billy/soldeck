@@ -2,11 +2,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import {
-  buildOpenTofuVariables,
-  GcpOpenTofuStructuralAdapter,
-} from '../apps/worker/src/opentofu-runner';
-import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
+import { buildOpenTofuVariables } from '../apps/worker/src/opentofu-variables';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import { parseDatabaseSpec, postgresMajorVersion } from '../packages/core/src/managed-extras';
 
 const database = { name: 'db-primary', postgresVersion: 'POSTGRES_16', tierPreset: 'small', storageGb: 20 };

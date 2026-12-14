@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { describeLiveService } from '../apps/worker/src/gcp-adoption-reader';
-import { FakeBucketsAdapter } from '../apps/worker/src/gcp-buckets';
-import { FakeDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
-import { FakeJobsAdapter } from '../apps/worker/src/gcp-jobs';
-import { FakeServiceDomainsAdapter } from '../apps/worker/src/gcp-service-domains';
+import { FakeBucketsAdapter } from '../packages/gcp/src/fakes/gcp-buckets';
+import { FakeDatabaseAdminAdapter } from '../packages/gcp/src/fakes/gcp-database-admin';
+import { FakeJobsAdapter } from '../packages/gcp/src/fakes/gcp-jobs';
+import { FakeServiceDomainsAdapter } from '../packages/gcp/src/fakes/gcp-service-domains';
 import {
   FOREIGN_INSTALL_REFUSAL, HOLDS_SOLDECK_STATE_REFUSAL, projectApiLocks, type CloudAuditItem,
 } from '../packages/core/src';
-import { FakeDay2OperationsAdapter } from '../packages/core/src/operations';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { applications, buckets, DEFAULT_ORGANIZATION_ID, externalResources, jobs, resourceAdoption } from '../packages/db/src';
 import { projectApiUsage } from '../packages/db/src/apis';
 import { relabelForeignInstallItems } from '../packages/db/src/audit-teardown';

@@ -5,22 +5,22 @@ import { describe, expect, it } from 'vitest';
 /**
  * Every Google Cloud API request goes through one of two places, which try a read again after a
  * quota answer (429) or a brief server error (5xx): `GcpUserTokenProvider.requestJson`
- * (apps/worker/src/gcp-ops-adapter.ts) or `googleFetch` (apps/worker/src/transient-read.ts).
+ * (packages/gcp/src/gcp-token-provider.ts) or `googleFetch` (packages/gcp/src/transient-read.ts).
  *
  * This scan fails when product code calls `fetch` (or a function typed as `fetch`) anywhere else.
  * A new Google read must use `requestJson` or `googleFetch` instead; a call that is not a Google
  * Cloud API request is added below with the reason, so a reviewer sees it.
  */
 
-const ROOTS = ['apps/worker/src', 'apps/web/src', 'packages/core/src', 'packages/db/src'];
+const ROOTS = ['apps/worker/src', 'apps/web/src', 'packages/core/src', 'packages/db/src', 'packages/gcp/src'];
 
 /** File → number of direct fetch calls it may make, and why none of them is a Google Cloud API request that skips the retry. */
 const ALLOWED: Record<string, { calls: number; why: string }> = {
-  'apps/worker/src/transient-read.ts': { calls: 1, why: 'googleFetch itself: the shared retry' },
-  'apps/worker/src/gcp-ops-adapter.ts': { calls: 1, why: 'GcpUserTokenProvider.rawFetch, used only by requestJson, which retries reads' },
-  'apps/worker/src/gcp-user-credentials.ts': { calls: 3, why: 'the sign-in itself: OAuth token refresh, metadata server, userinfo (not Google Cloud API reads)' },
-  'apps/worker/src/gcp-candidate-health.ts': { calls: 1, why: "the user's own Cloud Run testing URL, not a Google API (the Service read uses requestJson)" },
-  'apps/worker/src/github-app-build-source.ts': { calls: 2, why: 'GitHub archive download and its redirect' },
+  'packages/gcp/src/transient-read.ts': { calls: 1, why: 'googleFetch itself: the shared retry' },
+  'packages/gcp/src/gcp-token-provider.ts': { calls: 1, why: 'GcpUserTokenProvider.rawFetch, used only by requestJson, which retries reads' },
+  'packages/gcp/src/gcp-user-credentials.ts': { calls: 3, why: 'the sign-in itself: OAuth token refresh, metadata server, userinfo (not Google Cloud API reads)' },
+  'packages/gcp/src/gcp-candidate-health.ts': { calls: 1, why: "the user's own Cloud Run testing URL, not a Google API (the Service read uses requestJson)" },
+  'packages/gcp/src/github-app-build-source.ts': { calls: 2, why: 'GitHub archive download and its redirect' },
   'packages/core/src/github-app.ts': { calls: 1, why: 'GitHub API' },
   'apps/web/src/components/auth-gate.tsx': { calls: 1, why: "the browser calling Soldeck's own API" },
   'apps/worker/src/github-webhook-subscription.ts': { calls: 1, why: 'GitHub API' },
@@ -99,7 +99,7 @@ describe('every Google Cloud request goes through the shared retry', () => {
  * the request. Every place that sends such a write is listed with where its etag comes from and
  * what it does on a 409/412, so a new one is reviewed.
  */
-const WRITE_ROOTS = ['apps/worker/src', 'packages/core/src', 'packages/db/src'];
+const WRITE_ROOTS = ['apps/worker/src', 'packages/core/src', 'packages/db/src', 'packages/gcp/src'];
 
 /** Addresses of IAM policy and Cloud Run traffic writes and of revision deletes, in code (not comments). */
 function guardedWriteSites(source: string): number {
@@ -107,13 +107,14 @@ function guardedWriteSites(source: string): number {
 }
 
 const GUARDED_WRITES: Record<string, { sites: number; why: string }> = {
-  'apps/worker/src/gcp-iam.ts': { sites: 1, why: "setProjectPolicy: the etag of the policy the IAM page showed; 409/412 is 'Project IAM policy changed. Refresh and retry.'" },
-  'apps/worker/src/gcp-legacy-operator.ts': { sites: 2, why: 'project and bucket policy: read first, refused without an etag; 409/412 reads again and recomputes (POLICY_ATTEMPTS)' },
-  'apps/worker/src/gcp-ops-adapter.ts': { sites: 3, why: 'bucket grants (read first, refused without an etag, 409/412 reads again) and the Cloud Run traffic change (etag of the prepared read; 409/412 is "the Service changed. Refresh"); rollout traffic steps use the same requestJson' },
-  'apps/worker/src/image-cleanup.ts': { sites: 1, why: 'old revision delete: no etag (Cloud Run ignores one there); guarded by a fresh read of its service right before it and by Cloud Run refusing the latest or a serving revision; a retry that finds it gone (404) counts it as deleted' },
+  'packages/gcp/src/gcp-iam.ts': { sites: 1, why: "setProjectPolicy: the etag of the policy the IAM page showed; 409/412 is 'Project IAM policy changed. Refresh and retry.'" },
+  'packages/gcp/src/gcp-legacy-operator.ts': { sites: 2, why: 'project and bucket policy: read first, refused without an etag; 409/412 reads again and recomputes (POLICY_ATTEMPTS)' },
+  'packages/gcp/src/gcp-day2-operations-adapter.ts': { sites: 2, why: 'bucket grants (read first, refused without an etag, 409/412 reads again) and the Cloud Run traffic change (etag of the prepared read; 409/412 is "the Service changed. Refresh")' },
+  'packages/gcp/src/gcp-deployment-adapter.ts': { sites: 1, why: 'rollout traffic steps: the same requestJson and etag rule as the Cloud Run traffic change' },
+  'packages/gcp/src/image-cleanup.ts': { sites: 1, why: 'old revision delete: no etag (Cloud Run ignores one there); guarded by a fresh read of its service right before it and by Cloud Run refusing the latest or a serving revision; a retry that finds it gone (404) counts it as deleted' },
   'apps/worker/src/image-build-dependencies.ts': { sites: 1, why: 'repository policy: read first, refused without an etag; 409/412 reads again' },
-  'apps/worker/src/runtime-iam-reconciler.ts': { sites: 1, why: 'project policy: read first; 409/412 reads again and recomputes' },
-  'apps/worker/src/structural-service-traffic.ts': { sites: 1, why: 'setTraffic: the etag of the service just read; after any failure the callers read the service again' },
+  'packages/gcp/src/runtime-iam-reconciler.ts': { sites: 1, why: 'project policy: read first; 409/412 reads again and recomputes' },
+  'packages/gcp/src/structural-service-traffic.ts': { sites: 1, why: 'setTraffic: the etag of the service just read; after any failure the callers read the service again' },
 };
 
 describe('writes are tried again only where an etag guards them', () => {
@@ -128,18 +129,18 @@ describe('writes are tried again only where an etag guards them', () => {
 
   it('only the shared senders turn on the write retry, and only BigQuery queries are retried as idempotent', () => {
     const optIn = files.filter(file => /notDoneOnly|sendEtagGuardedWrite/.test(withoutComments(fs.readFileSync(file, 'utf8'))));
-    expect(optIn).toEqual(['apps/worker/src/gcp-ops-adapter.ts']);
+    expect(optIn).toEqual(['packages/gcp/src/gcp-token-provider.ts']);
     // `idempotent: true`, or the shorthand `{ ...options, idempotent }` of a variable.
     const idempotent = files.filter(file => /idempotent\s*:\s*true|[{,]\s*(?:\.\.\.[\w.]+,\s*)*idempotent\s*[,}]/
       .test(withoutComments(fs.readFileSync(file, 'utf8'))));
-    expect(idempotent).toEqual(['apps/worker/src/gcp-billing.ts']);
+    expect(idempotent).toEqual(['packages/gcp/src/gcp-billing.ts']);
   });
 
   it('the requestJson sender decides by the shape of the request, not by its caller', () => {
-    const adapter = withoutComments(fs.readFileSync('apps/worker/src/gcp-ops-adapter.ts', 'utf8'));
+    const adapter = withoutComments(fs.readFileSync('packages/gcp/src/gcp-token-provider.ts', 'utf8'));
     expect(adapter).toMatch(/const guarded = !read && isEtagGuardedWrite\(init\.method, url, init\.body\);/);
     expect(adapter).toMatch(/guarded \? sendEtagGuardedWrite\(sendOnce, readBack, init\.method, url, init\.body, retry\)/);
-    const shared = withoutComments(fs.readFileSync('apps/worker/src/transient-read.ts', 'utf8'));
+    const shared = withoutComments(fs.readFileSync('packages/gcp/src/transient-read.ts', 'utf8'));
     expect(shared).toMatch(/if \(isEtagGuardedWrite\(init\.method, url, init\.body\)\) \{/);
     expect(shared).toMatch(/return sendEtagGuardedWrite\(sendOnce, readBack, init\.method, url, init\.body, \{ \.\.\.retry, deadlineAt, signal: caller \}\);/);
     // A 409/412 after a resend is read back before it is answered (review #8).
@@ -154,7 +155,7 @@ describe('one time budget per Google read (review #16)', () => {
     const own = WRITE_ROOTS.flatMap(sourceFiles).filter(file => !file.endsWith('/transient-read.ts'))
       .filter(file => /TRANSIENT_READ_DELAYS_MS|MAX_TRANSIENT_READ_WAIT_MS/.test(withoutComments(fs.readFileSync(file, 'utf8'))));
     expect(own).toEqual([]);
-    const adapter = withoutComments(fs.readFileSync('apps/worker/src/gcp-ops-adapter.ts', 'utf8'));
+    const adapter = withoutComments(fs.readFileSync('packages/gcp/src/gcp-token-provider.ts', 'utf8'));
     expect(adapter).toMatch(/const deadlineAt = \(this\.readRetry\.now \?\? Date\.now\)\(\) \+ MAX_GOOGLE_READ_MS;/);
     expect(adapter).toMatch(/const retry = \{ \.\.\.this\.readRetry, signal: init\.signal, deadlineAt \};/);
   });

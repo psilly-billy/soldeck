@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import {
-  FakeDay2OperationsAdapter,
   InvalidOperationError,
   OperationConfirmationError,
   OperationNotFound,
@@ -9,8 +8,9 @@ import {
   type DatabaseBackupRecord,
   type OperationRecord,
 } from '../packages/core/src/operations';
-import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/external-resources';
-import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/managed-resources';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
+import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/fakes/external-resources';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import {
   applications,
   DEFAULT_ORGANIZATION_ID,

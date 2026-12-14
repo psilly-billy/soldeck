@@ -16,7 +16,7 @@ import {
   cloudTargetsOfEntities, collectStrings, collectUuids, expireProjectReach, hiddenEntityIds, PROJECT_REACH_TTL_MS, PROJECT_SCOPED_ID_TABLES,
   resolveProjectReach,
 } from '../packages/db/src/project-reach';
-import { FakeProjectLifecycleAdapter } from '../packages/core/src/project-deletion';
+import { FakeProjectLifecycleAdapter } from '../packages/core/src/fakes/project-deletion';
 import { forgetAccountLocalState } from '../apps/web/src/lib/account-local-state';
 import { createHarness } from './harness';
 

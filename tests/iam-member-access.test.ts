@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
-import { FakeIamAdapter } from '../apps/worker/src/gcp-iam';
+import { FakeIamAdapter } from '../packages/gcp/src/fakes/gcp-iam';
 import { ACCESS_PRESETS } from '../packages/core/src';
 import { applications, DEFAULT_ORGANIZATION_ID, iam } from '../packages/db/src';
 import { createHarness } from './harness';

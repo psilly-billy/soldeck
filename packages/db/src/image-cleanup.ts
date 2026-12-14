@@ -9,7 +9,7 @@ import { hiddenTargetsOf } from './project-reach';
 
 /**
  * The image cleanup choices of Environments (migration 059) and the Activity entries of the image
- * cleanup. Soldeck's records only: the Google side is apps/worker/src/image-cleanup.ts.
+ * cleanup. Soldeck's records only: the Google side is packages/gcp/src/image-cleanup.ts.
  */
 
 const settingsColumns = `e.image_keep_count AS "keepCount", e.image_keep_days AS "keepDays", e.image_cleanup_dry_run AS "dryRun"`;
@@ -291,7 +291,7 @@ export interface ImageCleanupJob {
   locationPolicy?: ImageCleanupLocationPolicy;
 }
 
-/** The Google side of an apply (apps/worker/src/image-cleanup.ts `applyImageCleanup`). */
+/** The Google side of an apply (packages/gcp/src/image-cleanup.ts `applyImageCleanup`). */
 export type ImageCleanupApplyPort = (input: {
   projectId: string;
   region: string;

@@ -11,11 +11,13 @@ import { requestEnvironmentTeardown } from '../apps/web/src/audit-teardown-api';
 import { deleteDeletedDatabaseBackup, listDeletedDatabaseBackups } from '../apps/web/src/retained-backups-api';
 import type { ActorContext } from '../packages/core/src/actor';
 import {
-  FakeRetainedDatabaseBackupAdapter, parseDatabaseDeleteRequest, RetainedBackupError, type RetainedDatabaseBackup,
+  parseDatabaseDeleteRequest, RetainedBackupError, type RetainedDatabaseBackup,
 } from '../packages/core/src/database-deletion';
+import { FakeRetainedDatabaseBackupAdapter } from '../packages/core/src/fakes/database-deletion';
 import {
-  FakeOpenTofuExecutionAdapter, type OpenTofuEnvironment, type StructuralChange,
+  type OpenTofuEnvironment, type StructuralChange,
 } from '../packages/core/src/managed-resources';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import { applications } from '../packages/db/src/applications';
 import { cloudAuditsAndTeardown } from '../packages/db/src/audit-teardown';
 import { DEFAULT_ORGANIZATION_ID as org } from '../packages/db/src/index';

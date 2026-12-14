@@ -1,11 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { ActorContext } from '../packages/core/src/actor';
 import {
-  ALL_CHECKED_PERMISSIONS, FakeAccountAccessAdapter, summarizeProjectAccess, type GcpAccountHierarchy, type GcpProjectAccess,
+  ALL_CHECKED_PERMISSIONS, summarizeProjectAccess, type GcpAccountHierarchy, type GcpProjectAccess,
 } from '../packages/core/src/gcp-permissions';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
 import { createDatabase, DEFAULT_ORGANIZATION_ID, migrate } from '../packages/db/src/index';
 import { listProjectAccess, upsertProjectAccess } from '../packages/db/src/account-access';
-import { SignInRequiredError } from '../apps/worker/src/gcp-user-credentials';
+import { SignInRequiredError } from '../packages/gcp/src/gcp-user-credentials';
 import {
   accountDiscoveryRoutes, DISCOVERY_CONCURRENCY, noteCreatedProject, HIERARCHY_TTL_MS, resetAccountDiscovery, waitForDiscoveryCheck,
   type AccountDiscovery, type AccountDiscoveryDependencies, type ManagedTarget,

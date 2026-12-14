@@ -1,0 +1,187 @@
+// The OpenTofu variables of an environment, built from its planned resources.
+import type { OpenTofuEnvironment, PlannedResource } from '@soldeck/core';
+import { keptEnvVariables } from './service-env';
+import { type RuntimeSqlBinding, workloadRuntimeServiceAccountEmail } from '@soldeck/gcp/runtime-iam-reconciler';
+import type { Target } from './opentofu-runner-base';
+
+export function preserveDatabaseDiskGrowth(
+  resources: readonly PlannedResource[],
+  sizes: ReadonlyMap<string, number>,
+  replicaSizes?: ReadonlyMap<string, number>,
+): PlannedResource[] {
+  return resources.map(resource => {
+    if (resource.resourceType !== 'database') return resource;
+    const live = sizes.get(resource.id);
+    const requested = Number(resource.spec.storageGb);
+    const effectiveSize = live === undefined ? requested : Math.max(requested, live);
+    const autoresize = resource.spec.diskAutoresize !== false;
+    const limit = autoresize ? Number(resource.spec.diskAutoresizeLimitGb ?? 0) : 0;
+    if (autoresize && limit > 0 && limit < effectiveSize) {
+      if (live !== undefined && limit < live) {
+        throw new Error(`Storage auto-increase limit for "${resource.spec.name}" must be at least its current ${live} GB disk size.`);
+      }
+      throw new Error(`Storage auto-increase limit for "${resource.spec.name}" must be at least the requested ${requested} GB disk size.`);
+    }
+
+    let replicaChanged = false;
+    const updatedReplicas = Array.isArray(resource.spec.readReplicas) && resource.spec.readReplicas.length > 0
+      ? resource.spec.readReplicas.map(replica => {
+          const replicaKey = `${resource.id}/${replica.name}`;
+          const liveReplica = replicaSizes?.get(replicaKey) ?? sizes.get(replicaKey);
+          const requestedReplica = Number(replica.storageGb);
+          const effectiveReplicaSize = Math.max(requestedReplica, liveReplica ?? 0, effectiveSize);
+          if (effectiveReplicaSize !== requestedReplica) {
+            replicaChanged = true;
+            return { ...replica, storageGb: effectiveReplicaSize };
+          }
+          return replica;
+        })
+      : undefined;
+
+    if (live === undefined && autoresize && !replicaChanged) return resource;
+    return {
+      ...resource,
+      spec: {
+        ...resource.spec,
+        storageGb: effectiveSize,
+        ...(!autoresize ? { diskAutoresizeLimitGb: 0 } : {}),
+        ...(updatedReplicas ? { readReplicas: updatedReplicas } : {}),
+      },
+    };
+  });
+}
+
+function externalWorkloadVariables(target: Target, resource: Extract<PlannedResource, { resourceType: 'service' | 'job' }>) {
+  const ids = resource.spec.externalDatabaseIds ?? [];
+  if (!ids.length) return {};
+  const username = workloadRuntimeServiceAccountEmail(target.organizationId, target.environmentId,
+    resource.resourceType, resource.id, target.projectId).replace(/\.gserviceaccount\.com$/, '');
+  const sockets = new Set<string>();
+  let privateTcp = false;
+  const metadata = Object.fromEntries([...ids].sort().map(id => {
+    const binding = target.externalDatabaseBindings?.find(candidate => candidate.id === id);
+    if (!binding) throw new Error(`External database ${id} was not resolved.`);
+    if (binding.connectionMode === 'cloudsql_socket') sockets.add(binding.connectionName);
+    else privateTcp = true;
+    return [id, {
+      connectionName: binding.connectionName, connectionMode: binding.connectionMode,
+      ...(binding.connectionMode === 'cloudsql_socket'
+        ? { socketPath: '/cloudsql/' + binding.connectionName } : { privateHost: binding.privateIp }),
+      port: 5432, ...(binding.iamAuthEnabled ? { iamUsername: username } : {}),
+    }];
+  }));
+  return { external_database_json: JSON.stringify(metadata), cloud_sql_instances: [...sockets].sort(), external_private_tcp: privateTcp };
+}
+
+export function computeDesiredRuntimeSqlBindings(environment: OpenTofuEnvironment, resources: readonly PlannedResource[]): RuntimeSqlBinding[] {
+  return resources.flatMap((workload): RuntimeSqlBinding[] => {
+    if (workload.resourceType !== 'service' && workload.resourceType !== 'job') return [];
+    const managed = resources.filter(resource => resource.resourceType === 'database' &&
+      resource.spec.boundWorkloads.includes(workload.spec.name));
+    const external = (environment.externalDatabaseBindings ?? []).filter(binding => workload.spec.externalDatabaseIds?.includes(binding.id));
+    if (!managed.length && !external.length) return [];
+    const member = 'serviceAccount:' + workloadRuntimeServiceAccountEmail(environment.organizationId, environment.environmentId,
+      workload.resourceType, workload.id, environment.projectId);
+    const bindings: RuntimeSqlBinding[] = [{ role: 'roles/cloudsql.client', member }];
+    if (managed.some(resource => resource.resourceType === 'database' && resource.spec.iamAuthEnabled) ||
+        external.some(binding => binding.iamAuthEnabled)) bindings.push({ role: 'roles/cloudsql.instanceUser', member });
+    return bindings;
+  });
+}
+
+export function buildOpenTofuVariables(target: Target, resources: readonly PlannedResource[]) {
+  const services: Record<string, unknown> = Object.create(null);
+  const jobs: Record<string, unknown> = Object.create(null);
+  const databases: Record<string, unknown> = Object.create(null);
+  const secrets: Record<string, unknown> = Object.create(null);
+  const buckets: Record<string, unknown> = Object.create(null);
+  for (const { id, resourceType, spec } of resources) {
+    switch (resourceType) {
+      case 'service':
+        services[id] = {
+          ...externalWorkloadVariables(target, { id, resourceType, spec }),
+          name: spec.name, port: spec.port, cpu: spec.cpuPreset, memory: spec.memoryPreset,
+          ...(spec.maxConcurrency === undefined ? {} : { max_concurrency: spec.maxConcurrency }),
+          ...(spec.requestTimeoutSeconds === undefined ? {} : { request_timeout: `${spec.requestTimeoutSeconds}s` }),
+          min_instances: spec.minInstances, max_instances: spec.maxInstances, ingress: spec.ingress,
+          // Public: OpenTofu grants allUsers the invoker role; false removes only that grant.
+          allow_unauthenticated: spec.allowUnauthenticated === true,
+          // Left out when empty, so a Service without variables plans exactly as before.
+          ...(spec.env?.length ? { env: spec.env.map(({ name, value }) => ({ name, value })) } : {}),
+          ...(keptEnvVariables(spec).length ? { kept_env: keptEnvVariables(spec) } : {}),
+          // Services that may call this one (each gets the invoker role on it). Left out when none.
+          ...(spec.invokers?.length ? { invokers: [...spec.invokers] } : {}),
+        };
+        break;
+      case 'job':
+        jobs[id] = {
+          ...externalWorkloadVariables(target, { id, resourceType, spec }),
+          name: spec.name, cpu: spec.cpuPreset, memory: spec.memoryPreset,
+          command: spec.command, args: spec.args, schedule: spec.schedule,
+          // Every new field is left out at its default, so a Job that never set them plans exactly as before.
+          ...(spec.env?.length ? { env: spec.env.map(({ name, value }) => ({ name, value })) } : {}),
+          // Left out (null in OpenTofu) keeps the Cloud Run defaults.
+          ...(spec.maxRetries === undefined ? {} : { max_retries: spec.maxRetries }),
+          ...(spec.taskTimeoutSeconds === undefined ? {} : { task_timeout: `${spec.taskTimeoutSeconds}s` }),
+        };
+        break;
+      case 'database':
+        databases[id] = {
+          name: spec.name, postgres_version: spec.postgresVersion, tier: spec.tierPreset,
+          database_flags: spec.databaseFlags,
+          deletion_protection: target.protectionTier === 'protected' || spec.deletionProtection === true,
+          read_replicas: (spec.readReplicas ?? []).map(replica => ({
+            name: replica.name,
+            region: replica.region ?? null,
+            tier: replica.tierPreset,
+            storage_gb: replica.storageGb,
+            availability_type: replica.availabilityType ?? 'ZONAL',
+          })),
+          storage_gb: spec.storageGb, bound_workloads: spec.boundWorkloads,
+          availability_type: spec.availabilityType, preferred_zone: spec.preferredZone,
+          backup_enabled: spec.backupEnabled, backup_start_time: spec.backupStartTime,
+          backup_retention_count: spec.backupRetentionCount ?? spec.backupRetention,
+          point_in_time_recovery: spec.pointInTimeRecovery,
+          disk_autoresize: spec.diskAutoresize,
+          disk_autoresize_limit_gb: spec.diskAutoresize === false ? 0 : spec.diskAutoresizeLimitGb,
+          iam_auth_enabled: spec.iamAuthEnabled, max_connections: spec.maxConnections,
+          log_min_duration_ms: spec.logMinDurationMs, pg_stat_statements: spec.pgStatStatements,
+        };
+        break;
+      case 'secret': {
+        const version = typeof spec.version === 'string' && spec.version.trim() ? spec.version.trim() : null;
+        secrets[id] = {
+          name: spec.name,
+          bound_workloads: spec.boundWorkloads,
+          has_value: spec.hasValue === true || version !== null,
+          ...(version ? { version } : {}),
+        };
+        break;
+      }
+      case 'bucket':
+        buckets[id] = {
+          name: spec.name, storage_class: spec.storageClass, bound_workloads: spec.boundWorkloads,
+          // Every new field is left out at its default (no labels, enforced, unmanaged versioning, no
+          // lifecycle rules), so a Bucket that never set them plans exactly as before.
+          ...(spec.labels && Object.keys(spec.labels).length ? { labels: { ...spec.labels } } : {}),
+          ...(spec.publicAccessPrevention === 'inherited' ? { public_access_prevention: 'inherited' } : {}),
+          ...(spec.versioning === undefined ? {} : { versioning: spec.versioning }),
+          ...(spec.lifecycle?.deleteAfterDays === undefined ? {} : { lifecycle_delete_after_days: spec.lifecycle.deleteAfterDays }),
+          ...(spec.lifecycle?.noncurrentVersionsToKeep === undefined ? {}
+            : { lifecycle_noncurrent_versions_to_keep: spec.lifecycle.noncurrentVersionsToKeep }),
+        };
+        break;
+    }
+  }
+
+  return {
+    project_id: target.projectId,
+    region: target.region,
+    organization_id: target.organizationId,
+    environment_id: target.environmentId,
+    // Labels new and updated resources `soldeck-install=<id>`; left out, the module omits the label.
+    ...(target.installId ? { install_id: target.installId } : {}),
+    ...(target.protectionTier === 'protected' ? { database_deletion_protection: true } : {}),
+    services, jobs, databases, secrets, buckets,
+  };
+}

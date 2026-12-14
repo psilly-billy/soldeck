@@ -4,10 +4,10 @@
  * none. Without this, every check and every restart added one more job for each running deletion.
  */
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { FakeCloudAuditAdapter } from '../packages/core/src/audit-teardown';
-import { FakeGoogleResourceDeletionAdapter } from '../packages/core/src/external-resources';
+import { FakeCloudAuditAdapter } from '../packages/core/src/fakes/audit-teardown';
+import { FakeGoogleResourceDeletionAdapter } from '../packages/core/src/fakes/external-resources';
 import { applications } from '../packages/db/src/applications';
-import { APPLICATION_DELETION_QUEUE, applicationDeletions, runApplicationDeletionWorker } from '../packages/db/src/application-deletion';
+import { APPLICATION_DELETION_QUEUE, applicationDeletions, ensureApplicationDeletionQueue, runApplicationDeletionWorker } from '../packages/db/src/application-deletion';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { createHarness } from './harness';
 
@@ -127,6 +127,27 @@ test('Retry right as the last step of a run ends still leaves the run one job', 
   await harness.pool.query(`UPDATE pgboss.job SET state = 'completed', completed_on = now() WHERE id = $1`, [ending]);
 
   expect((await jobsOf(deletionId)).filter(job => ['created', 'retry'].includes(job.state))).toHaveLength(1);
+  await harness.pool.query(`UPDATE application_deletions SET status = 'cancelled' WHERE id = $1`, [deletionId]);
+  await harness.pool.query(`DELETE FROM pgboss.job WHERE name = $1 AND data->>'deletionId' = $2`, [APPLICATION_DELETION_QUEUE, deletionId]);
+}, 60_000);
+
+test('Retry still sees the run\'s waiting job when more than 1,000 older jobs of the run are stored', async () => {
+  // pg-boss's findJobs answers at most 1,000 jobs, oldest first, and keeps finished jobs until its retention
+  // removes them: the waiting job is the newest, so a single call would not see it and queue a second one.
+  const app = await applications(harness.pool, ORG).createApplication({ name: `Many ${Math.random().toString(36).slice(2, 8)}` });
+  const { rows: [row] } = await harness.pool.query<{ id: string }>(`
+    INSERT INTO application_deletions (organization_id, application_id, application_name, status, requested_by, scope_digest, plan, error_message)
+    VALUES ($1, $2, $3, 'incomplete', 'dana@example.com', 'x', '{"environments": []}', 'Stopped.') RETURNING id`, [ORG, app.id, app.name]);
+  const deletionId = row!.id;
+  await ensureApplicationDeletionQueue(harness.boss);
+  await harness.boss.insert(APPLICATION_DELETION_QUEUE, Array.from({ length: 1_001 }, () => ({ data: { organizationId: ORG, deletionId } })));
+  await harness.pool.query(`UPDATE pgboss.job SET state = 'completed', completed_on = now(), created_on = now() - interval '1 hour'
+    WHERE name = $1 AND data->>'deletionId' = $2`, [APPLICATION_DELETION_QUEUE, deletionId]);
+  const waiting = await harness.boss.send(APPLICATION_DELETION_QUEUE, { organizationId: ORG, deletionId });
+
+  await applicationDeletions(harness.pool, harness.boss, ORG).retry(app.id);
+
+  expect((await jobsOf(deletionId)).filter(job => ['created', 'retry'].includes(job.state)).map(job => job.id)).toEqual([waiting]);
   await harness.pool.query(`UPDATE application_deletions SET status = 'cancelled' WHERE id = $1`, [deletionId]);
   await harness.pool.query(`DELETE FROM pgboss.job WHERE name = $1 AND data->>'deletionId' = $2`, [APPLICATION_DELETION_QUEUE, deletionId]);
 }, 60_000);

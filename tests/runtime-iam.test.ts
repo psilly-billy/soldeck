@@ -14,9 +14,10 @@ import {
   schedulerServiceAccountId,
   workloadRuntimeServiceAccountEmail,
   workloadRuntimeServiceAccountId,
-} from '../apps/worker/src/runtime-iam-reconciler';
+} from '../packages/gcp/src/runtime-iam-reconciler';
 import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
-import { InMemoryStructuralArtifactStore, runtimeIamLedgerKey } from '../apps/worker/src/structural-artifact-store';
+import { runtimeIamLedgerKey } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 
 const env: OpenTofuEnvironment = {
   organizationId: 'org-1',

@@ -14,13 +14,10 @@
  *        pnpm exec vitest run --config vitest.live.config.ts tests/smoke/live-gcp.smoke.test.ts
  */
 import { describe, expect, test } from 'vitest';
-import {
-  GcpCloudAuditAdapter,
-  GcpExternalResourceDiscoveryAdapter,
-  GcpUserTokenProvider,
-  SOLDECK_MANAGED_BY_LABEL,
-  SOLDECK_MANAGED_BY_VALUE,
-} from '../../apps/worker/src/gcp-ops-adapter';
+import { GcpCloudAuditAdapter } from '../../packages/gcp/src/gcp-cloud-audit-adapter';
+import { GcpExternalResourceDiscoveryAdapter } from '../../packages/gcp/src/gcp-discovery-adapter';
+import { GcpUserTokenProvider } from '../../packages/gcp/src/gcp-token-provider';
+import { SOLDECK_MANAGED_BY_LABEL, SOLDECK_MANAGED_BY_VALUE } from '../../packages/gcp/src/gcp-resource-shapes';
 import type { CloudTarget } from '../../packages/core/src/index';
 
 const liveProjectId = process.env.SOLDECK_LIVE_SMOKE_PROJECT_ID;

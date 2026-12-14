@@ -4,9 +4,9 @@ import type { AdoptionDependency, AdoptionLimitation, ServiceNativeIdentity } fr
 import { adoptedServiceProviderId } from './adoption-plan';
 import { FOREIGN_INSTALL_REFUSAL, hasSoldeckOwnershipLabels } from '../../../packages/core/src/external-resources';
 import { CLAIM_LABELS_CHANGED_REFUSAL, type ResourceClaimRecord } from '../../../packages/core/src/resource-claim';
-import { GoogleCallError, googleRefusalMessage } from './gcp-denied';
-import { getUserAccessToken } from './gcp-user-credentials';
-import { googleFetch, isTransientAnswer, transientReadReason } from './transient-read';
+import { GoogleCallError, googleRefusalMessage } from '@soldeck/gcp/gcp-denied';
+import { getUserAccessToken } from '@soldeck/gcp/gcp-user-credentials';
+import { googleFetch, isTransientAnswer, transientReadReason } from '@soldeck/gcp/transient-read';
 
 interface LiveService {
   name?: string;

@@ -7,8 +7,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ActorContext } from '../packages/core/src/actor';
-import { FakeDeploymentExecutionAdapter } from '../packages/core/src/deployments';
-import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/managed-resources';
+import { FakeDeploymentExecutionAdapter } from '../packages/core/src/fakes/deployments';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import {
   applications, DEFAULT_ORGANIZATION_ID, reconcileOrphanedRollbacksEverywhere, reconcileStuckChangesEverywhere,
   runDeploymentWorker, runStructuralWorker,

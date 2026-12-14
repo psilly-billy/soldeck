@@ -4,12 +4,14 @@ import { imageCleanupStore, type EnvironmentImageCleanup } from '../../../packag
 import {
   ImageCleanupPreviewChanged, ImageCleanupUnavailable, previewImageCleanup,
   type ImageCleanupPreview, type ImageRepositoryLocation, type RevisionCleanupScope,
-} from '../../worker/src/image-cleanup';
-import { GcpUserTokenProvider, locationPolicyCheck, type LocationPolicyCheck } from '../../worker/src/gcp-ops-adapter';
+} from '@soldeck/gcp/image-cleanup';
+import { GcpUserTokenProvider } from '@soldeck/gcp/gcp-token-provider';
+import { locationPolicyCheck, type LocationPolicyCheck } from '@soldeck/gcp/gcp-location-policy';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { gcpRefusalResponse } from './gcp-refusal-response';
 import { requestJson } from './json-body';
+import { fakeImageCleanupGoogle } from './fakes/image-cleanup';
 import { getRuntime } from './runtime';
 
 /**
@@ -47,16 +49,6 @@ function realGoogle(): ImageCleanupGoogle {
   };
 }
 
-/** Fake cloud mode: a project without an image repository yet. */
-const fakeGoogle: ImageCleanupGoogle = {
-  async preview(location, settings) {
-    return {
-      repositoryExists: false, repository: 'soldeck', projectId: location.projectId, region: location.region,
-      current: null, settings, plan: null, revisions: null, dryRunAfterApply: settings.dryRun, dryRunKept: false, problems: [], skippedRegions: [], previewToken: 'fake',
-    };
-  },
-};
-
 export interface ImageCleanupDependencies {
   store?: (actor: ActorContext) => Promise<ReturnType<typeof imageCleanupStore>>;
   google?: () => ImageCleanupGoogle;
@@ -73,7 +65,7 @@ async function defaultStore(actor: ActorContext) {
 }
 
 function defaultGoogle() {
-  return process.env.SOLDECK_USE_FAKE_CLOUD === 'true' ? fakeGoogle : realGoogle();
+  return process.env.SOLDECK_USE_FAKE_CLOUD === 'true' ? fakeImageCleanupGoogle : realGoogle();
 }
 
 function errors(error: unknown): Response | null {

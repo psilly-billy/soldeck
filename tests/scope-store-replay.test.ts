@@ -242,7 +242,9 @@ const LOOKUPS_OF_AN_EARLIER_REQUEST: Record<string, { count: number; triedBy: st
 test('every lookup of an earlier request in the stores is tried here or by a named test', () => {
   const folder = path.join(__dirname, '..', 'packages', 'db', 'src');
   const found: Record<string, number> = {};
-  for (const file of fs.readdirSync(folder).filter(name => name.endsWith('.ts'))) {
+  // Every folder below too: the parts of a store split by concern live in packages/db/src/internal.
+  const files = (fs.readdirSync(folder, { recursive: true }) as string[]).map(name => name.split(path.sep).join('/')).filter(name => name.endsWith('.ts'));
+  for (const file of files) {
     const source = fs.readFileSync(path.join(folder, file), 'utf8');
     const count = (source.match(/request_id\s*=\s*\$\d|request_id\)\s*=\s*\(|>>\s*'requestId'\s*=\s*\$\d/g) ?? []).length;
     if (count) found[file] = count;

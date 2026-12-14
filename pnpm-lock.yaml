@@ -80,6 +80,9 @@ importers:
       '@soldeck/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@soldeck/gcp':
+        specifier: workspace:*
+        version: link:../../packages/gcp
       '@tailwindcss/postcss':
         specifier: ^4
         version: 4.3.5
@@ -116,6 +119,9 @@ importers:
       '@soldeck/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@soldeck/gcp':
+        specifier: workspace:*
+        version: link:../../packages/gcp
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -133,6 +139,12 @@ importers:
       pg-boss:
         specifier: 12.39.0
         version: 12.39.0(@opentelemetry/api@1.10.0)
+
+  packages/gcp:
+    dependencies:
+      '@soldeck/core':
+        specifier: workspace:*
+        version: link:../core
 
 packages:
 

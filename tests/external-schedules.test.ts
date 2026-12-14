@@ -10,18 +10,18 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   deleteExternalResource, listExternalResources, previewExternalResourceDelete, triggerDiscovery,
 } from '../apps/web/src/external-resources-api';
-import { FakeBucketsAdapter } from '../apps/worker/src/gcp-buckets';
+import { FakeBucketsAdapter } from '../packages/gcp/src/fakes/gcp-buckets';
 import { projectApiLocks } from '../packages/core/src/apis';
 import {
-  DIRECT_DELETE_RESOURCE_TYPES, EXTERNAL_RESOURCE_DELETE_PERMISSION, EXTERNAL_RESOURCE_TYPES, FakeExternalResourceDiscoveryAdapter,
-  FakeGoogleResourceDeletionAdapter, GoogleResourceDeletionError, MANAGEABLE_RESOURCE_TYPES, NOT_CREATED_BY_SOLDECK_MESSAGE,
+  DIRECT_DELETE_RESOURCE_TYPES, EXTERNAL_RESOURCE_DELETE_PERMISSION, EXTERNAL_RESOURCE_TYPES, GoogleResourceDeletionError, MANAGEABLE_RESOURCE_TYPES, NOT_CREATED_BY_SOLDECK_MESSAGE,
   gcpConsoleUrl, managedScheduleName, scheduleCadenceText, scheduleRunJobTarget, scheduleTargetSummary,
   type DiscoveredExternalResource, type ExternalResource, type InventoryCoverage, type ScheduleMetadata,
 } from '../packages/core/src/external-resources';
+import { FakeExternalResourceDiscoveryAdapter, FakeGoogleResourceDeletionAdapter } from '../packages/core/src/fakes/external-resources';
 import {
   ALL_CHECKED_PERMISSIONS, GCP_CAPABILITIES, GCP_CAPABILITY_IDS, permissionGateReason, summarizeProjectAccess,
 } from '../packages/core/src/gcp-permissions';
-import { FakeDay2OperationsAdapter } from '../packages/core/src/operations';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src';
 import { projectApiUsage } from '../packages/db/src/apis';
 import { externalResources, runDiscoveryWorker } from '../packages/db/src/external-resources';

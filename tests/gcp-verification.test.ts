@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { FakeAccountAccessAdapter, requiredGcpApis, type CloudTarget } from '../packages/core/src/index';
-import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
-import { GcpVerificationAdapter } from '../apps/worker/src/gcp-verification';
-import { SignInRequiredError } from '../apps/worker/src/gcp-user-credentials';
+import { requiredGcpApis, type CloudTarget } from '../packages/core/src/index';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { GcpVerificationAdapter } from '../packages/gcp/src/gcp-verification';
+import { SignInRequiredError } from '../packages/gcp/src/gcp-user-credentials';
 
 const projectId = 'example-dev';
 const target: CloudTarget = {

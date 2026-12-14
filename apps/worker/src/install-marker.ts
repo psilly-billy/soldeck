@@ -2,7 +2,7 @@ import {
   classifyInstallMarker, environmentInstallMarkerKey, installConflict, InstallConflictError, isUuid, parseInstallMarker,
   shortInstallId, type InstallMarker, type MarkerOwnership, type OwnershipContext,
 } from '@soldeck/core';
-import type { StructuralArtifactStore } from './structural-artifact-store';
+import type { StructuralArtifactStore } from '@soldeck/gcp/structural-artifact-store';
 
 /*
  * The per-environment install marker, `soldeck/<org>/<env>/install.json` in the environment's

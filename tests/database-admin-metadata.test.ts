@@ -13,8 +13,9 @@ import {
   DEFAULT_ORGANIZATION_ID,
   reconcileDatabaseAdminMutations,
 } from '../packages/db/src/index';
-import { FakeDatabaseAdminAdapter, GcpDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
-import { GcpUserTokenProvider } from '../apps/worker/src/gcp-ops-adapter';
+import { GcpDatabaseAdminAdapter } from '../packages/gcp/src/gcp-database-admin';
+import { FakeDatabaseAdminAdapter } from '../packages/gcp/src/fakes/gcp-database-admin';
+import { GcpUserTokenProvider } from '../packages/gcp/src/gcp-token-provider';
 import { createHarness } from './harness';
 
 test('staging secret inspection stops on a repeated Secret Manager page token', async () => {

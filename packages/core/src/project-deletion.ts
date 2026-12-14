@@ -128,7 +128,7 @@ export function isProjectLifecycleRefused(error: unknown): error is ProjectLifec
 
 /**
  * The Google calls behind "Delete project" and "Restore project", as the signed-in account. The
- * real adapter is apps/worker/src/gcp-project-lifecycle.ts. `readProject` and `canRestore` never throw.
+ * real adapter is packages/gcp/src/gcp-project-lifecycle.ts. `readProject` and `canRestore` never throw.
  */
 export interface ProjectLifecyclePort {
   readProject(projectId: string, signal?: AbortSignal): Promise<GoogleProjectLifecycle>;
@@ -138,38 +138,6 @@ export interface ProjectLifecyclePort {
   restoreProject(projectId: string, signal?: AbortSignal): Promise<void>;
   /** Whether the account holds `resourcemanager.projects.undelete` on the deleted project. Null: Google could not say. */
   canRestore(projectId: string, signal?: AbortSignal): Promise<boolean | null>;
-}
-
-/** In-memory adapter for SOLDECK_USE_FAKE_CLOUD and tests of the callers. It never calls Google. */
-export class FakeProjectLifecycleAdapter implements ProjectLifecyclePort {
-  readonly states = new Map<string, GoogleProjectLifecycle>();
-  readonly deleted: string[] = [];
-  readonly restored: string[] = [];
-  /** Thrown by the matching call, once set. */
-  refuseDelete: Error | null = null;
-  refuseRestore: Error | null = null;
-  restoreAllowed: boolean | null = true;
-  now: () => Date = () => new Date();
-
-  async readProject(projectId: string): Promise<GoogleProjectLifecycle> {
-    return structuredClone(this.states.get(projectId) ?? { state: 'ACTIVE', deleteTime: null });
-  }
-
-  async deleteProject(projectId: string): Promise<void> {
-    if (this.refuseDelete) throw this.refuseDelete;
-    this.deleted.push(projectId);
-    this.states.set(projectId, { state: 'DELETE_REQUESTED', deleteTime: this.now().toISOString() });
-  }
-
-  async restoreProject(projectId: string): Promise<void> {
-    if (this.refuseRestore) throw this.refuseRestore;
-    this.restored.push(projectId);
-    this.states.set(projectId, { state: 'ACTIVE', deleteTime: null });
-  }
-
-  async canRestore(): Promise<boolean | null> {
-    return this.restoreAllowed;
-  }
 }
 
 /** One thing that must be gone before the project can be deleted. */

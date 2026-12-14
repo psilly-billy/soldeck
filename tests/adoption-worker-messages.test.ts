@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OwnershipChangeStatus } from '../packages/core/src/resource-adoption';
 import { adoptedServiceAddress } from '../apps/worker/src/adoption-plan';
-import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import { fixedStateLocation } from '../apps/worker/src/state-location';
 import { createHarness } from './harness';
 
@@ -20,8 +20,8 @@ const TOKEN = 'ya29.worker-messages-made-up-token';
 vi.mock('node:child_process', async original => ({
   ...(await original<typeof import('node:child_process')>()), execFile: mocks.execFile, spawnSync: mocks.spawnSync,
 }));
-vi.mock('../apps/worker/src/gcp-user-credentials', async original => ({
-  ...(await original<typeof import('../apps/worker/src/gcp-user-credentials')>()),
+vi.mock('../packages/gcp/src/gcp-user-credentials', async original => ({
+  ...(await original<typeof import('../packages/gcp/src/gcp-user-credentials')>()),
   getUserAccessToken: async () => TOKEN,
   describeCredentials: async () => ({ source: 'gcloud_file', path: '/example/adc.json', fileType: 'authorized_user', quotaProject: null }),
 }));

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { expect, test, vi } from 'vitest';
-import { FakeBillingAdapter } from '../apps/worker/src/gcp-billing';
-import { FakeIamAdapter } from '../apps/worker/src/gcp-iam';
-import { FakeServiceUsageAdapter } from '../apps/worker/src/gcp-service-usage';
+import { FakeBillingAdapter } from '../packages/gcp/src/fakes/gcp-billing';
+import { FakeIamAdapter } from '../packages/gcp/src/fakes/gcp-iam';
+import { FakeServiceUsageAdapter } from '../packages/gcp/src/fakes/gcp-service-usage';
 import {
   ACCESS_PRESETS, WAITING_FOR_CHANGE_CODE, WAITING_FOR_CHANGE_RETRY_SECONDS, WaitingForChangeError,
   isWaitingForChangeError, parseWaitingForChangeBody, waitingForChangeSentence,

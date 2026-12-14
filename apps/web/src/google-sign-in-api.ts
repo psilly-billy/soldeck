@@ -1,6 +1,6 @@
 /**
  * "Sign in with Google" routes: Soldeck starts the gcloud browser sign-in on the
- * computer it runs on (apps/worker/src/gcloud-sign-in.ts).
+ * computer it runs on (packages/gcp/src/gcloud-sign-in.ts).
  *
  * - `POST /api/auth/google/start` `{ "kind"?: "application_default" | "cli" }` starts the flow
  *   (one at a time; a second start returns the running one).
@@ -15,8 +15,8 @@
  */
 import {
   GcloudSignIn, SignInRunningError, type GcloudSignInDependencies, type SignInFlowStatus, type SignInKind,
-} from '../../worker/src/gcloud-sign-in';
-import { invalidateUserCredentials } from '../../worker/src/gcp-user-credentials';
+} from '@soldeck/gcp/gcloud-sign-in';
+import { invalidateUserCredentials } from '@soldeck/gcp/gcp-user-credentials';
 import { respond } from './api-route';
 import { assertLocalRequest, assertRequestIsNotCrossSite, jsonNoStore } from './auth';
 import {

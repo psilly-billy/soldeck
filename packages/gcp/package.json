@@ -1,0 +1,12 @@
+{
+  "name": "@soldeck/gcp",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {},
+  "dependencies": {
+    "@soldeck/core": "workspace:*"
+  }
+}

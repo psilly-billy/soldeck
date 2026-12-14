@@ -2,9 +2,11 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { postGitHubDeploy } from '../apps/web/src/github-deploy-api';
 import type { ActorContext } from '../packages/core/src/actor';
-import { DeploymentConflict, DeploymentNotFound, FakeDeploymentExecutionAdapter, type DeploymentSourceConfig } from '../packages/core/src/deployments';
+import { DeploymentConflict, DeploymentNotFound, type DeploymentSourceConfig } from '../packages/core/src/deployments';
+import { FakeDeploymentExecutionAdapter } from '../packages/core/src/fakes/deployments';
 import { GitHubAppClient, GitHubAppError } from '../packages/core/src/github-app';
-import { FakeOpenTofuExecutionAdapter, InvalidConfirmationError } from '../packages/core/src/managed-resources';
+import { InvalidConfirmationError } from '../packages/core/src/managed-resources';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import {
   applications, DEFAULT_ORGANIZATION_ID, deployments, githubAppInstallations, managedResources,
   pollGitHubBranches, runDeploymentWorker, runStructuralWorker,

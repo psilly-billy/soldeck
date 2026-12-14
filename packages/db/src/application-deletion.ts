@@ -30,6 +30,7 @@ import { isGithubWebhookServiceName, systemResourceConfigFromEnv } from '../../c
 import { findEnvironmentBlockingWork } from './applications';
 import { APPLICATION_DELETION_APPROVAL, cloudAuditsAndTeardown, ensureAuditTeardownQueues } from './audit-teardown';
 import { putBackJobs } from './background-work';
+import { findEveryJob, liveJobCondition } from './job-queue-store';
 import { ensureQueueOptions, JOB_HEARTBEAT_SECONDS } from './queue-limits';
 import { hasActiveBucketOperationForEnvironment } from './buckets';
 import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from './change-queue';
@@ -468,12 +469,14 @@ async function enqueue(boss: PgBoss, payload: ApplicationDeletionJob, client?: P
   if (!jobId) throw new Error('The application deletion could not be queued.');
 }
 
-/** A job of this deletion other than `exceptJobId` in one of `states`. */
-async function otherJobExists(db: Pool | PoolClient, deletionId: string, states: readonly string[], exceptJobId: string | null = null) {
-  const { rowCount } = await db.query(`SELECT 1 FROM pgboss.job
-    WHERE name = $1 AND data->>'deletionId' = $2 AND state::text = ANY($3::text[]) AND ($4::uuid IS NULL OR id <> $4::uuid)
-    LIMIT 1`, [APPLICATION_DELETION_QUEUE, deletionId, [...states], exceptJobId]);
-  return Boolean(rowCount);
+/**
+ * A job of this deletion other than `exceptJobId` in one of `states`. Asked through pg-boss's own
+ * `findJobs`, every page of it (inside `client`'s transaction when given).
+ */
+async function otherJobExists(boss: PgBoss, deletionId: string, states: readonly string[], exceptJobId: string | null = null,
+  client?: PoolClient) {
+  const jobs = await findEveryJob(boss, APPLICATION_DELETION_QUEUE, { deletionId }, client);
+  return jobs.some(job => states.includes(job.state) && job.id !== exceptJobId);
 }
 
 /**
@@ -483,7 +486,7 @@ async function otherJobExists(db: Pool | PoolClient, deletionId: string, states:
  * retried run with no job. If it does come back, it sees the waiting job and ends (`others` below).
  */
 async function enqueueOnce(boss: PgBoss, payload: ApplicationDeletionJob, client: PoolClient) {
-  if (await otherJobExists(client, payload.deletionId, ['created', 'retry'])) return;
+  if (await otherJobExists(boss, payload.deletionId, ['created', 'retry'], null, client)) return;
   await enqueue(boss, payload, client);
 }
 
@@ -495,9 +498,8 @@ async function enqueueOnce(boss: PgBoss, payload: ApplicationDeletionJob, client
 async function deletionsWithoutJob(pool: Pool): Promise<ApplicationDeletionJob[]> {
   const { rows } = await pool.query<ApplicationDeletionJob>(`SELECT d.organization_id AS "organizationId", d.id AS "deletionId"
     FROM application_deletions d
-    WHERE d.status = 'running' AND NOT EXISTS (SELECT 1 FROM pgboss.job j
-      WHERE j.name = $1 AND j.state IN ('created', 'retry', 'active')
-        AND j.data->>'deletionId' = d.id::text AND j.data->>'organizationId' = d.organization_id::text)`,
+    WHERE d.status = 'running'
+      AND NOT ${liveJobCondition('$1', { deletionId: 'd.id::text', organizationId: 'd.organization_id::text' })}`,
   [APPLICATION_DELETION_QUEUE]);
   return rows;
 }
@@ -1246,7 +1248,7 @@ export async function runApplicationDeletionWorker(pool: Pool, boss: PgBoss, aud
     // (the worker's default): two "busy" jobs running at the same moment would each count the other
     // and both end, leaving the run with no job until the next worker start.
     const others = outcome === 'working' ? ['created', 'retry'] : ['created', 'retry', 'active'];
-    if (await otherJobExists(pool, deletionId, others, job.id)) return;
+    if (await otherJobExists(boss, deletionId, others, job.id)) return;
     await putBackJobs(pool, APPLICATION_DELETION_QUEUE, [job.id], pollSeconds);
   });
   for (const row of await deletionsWithoutJob(pool)) await enqueue(boss, row);

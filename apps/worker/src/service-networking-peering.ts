@@ -21,7 +21,7 @@
 import type { CloudSqlHttp } from './cloud-sql-instance-deletion';
 import { CloudSqlHttpError } from './cloud-sql-instance-deletion';
 import { sleepWithSignal } from './structural-transient-retry';
-import type { TofuPlanView } from './structural-apply-recovery';
+import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 
 const CONNECTION = 'google_service_networking_connection';
 const API = 'https://compute.googleapis.com/compute/v1/projects/';

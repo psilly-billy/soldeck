@@ -8,13 +8,14 @@ import {
 } from '../apps/web/src/applications-api';
 import { confirmStructuralChange, discardStructuralChange } from '../apps/web/src/managed-resources-api';
 import { confirmEnvironmentTeardown, discardEnvironmentTeardown } from '../apps/web/src/audit-teardown-api';
-import { FakeCloudAuditAdapter, FakeEnvironmentDestroyAdapter } from '../packages/core/src/audit-teardown';
-import { FakeGoogleResourceDeletionAdapter } from '../packages/core/src/external-resources';
-import { FakeSecretValueAdapter } from '../packages/core/src/managed-extras';
+import { FakeCloudAuditAdapter, FakeEnvironmentDestroyAdapter } from '../packages/core/src/fakes/audit-teardown';
+import { FakeGoogleResourceDeletionAdapter } from '../packages/core/src/fakes/external-resources';
+import { FakeSecretValueAdapter } from '../packages/core/src/fakes/managed-extras';
 import {
-  FakeOpenTofuExecutionAdapter, PreviewOutdatedError, StalePreviewError,
+  PreviewOutdatedError, StalePreviewError,
   type OpenTofuEnvironment, type OpenTofuPlan, type PlannedResource,
 } from '../packages/core/src/managed-resources';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import { applicationDeletions, runApplicationDeletionWorker } from '../packages/db/src/application-deletion';
 import { applications } from '../packages/db/src/applications';
 import { cloudAuditsAndTeardown, ensureAuditTeardownQueues, runAuditTeardownWorker } from '../packages/db/src/audit-teardown';

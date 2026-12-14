@@ -14,7 +14,7 @@ import {
   type DatabaseMetricsPort,
 } from '../packages/core/src/database-metrics';
 import { databaseMetrics } from '../packages/db/src/database-metrics';
-import { FakeDatabaseMetricsAdapter } from '../apps/worker/src/gcp-database-metrics';
+import { FakeDatabaseMetricsAdapter } from '../packages/gcp/src/fakes/gcp-database-metrics';
 import { getDatabaseMetricsHandler } from '../apps/web/src/database-metrics-api';
 
 // The signed-in account works in the one Organization; ORG_B holds rows it must never reach.

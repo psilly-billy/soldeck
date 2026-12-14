@@ -25,7 +25,7 @@ export type DeployTargetId = 'new' | (string & {});
 
 export const NEW_SERVICE_TARGET = 'new';
 
-/** Same sentences as the service page header (`service-detail.tsx`). */
+/** Same sentences as the service page header (`service-detail-body.tsx`). */
 export const ADOPTED_SERVICE_REASON = 'Adopted from GCP: it keeps its configuration in GCP, so Soldeck does not deploy to it. Deploy to it from GCP.';
 export const EXTERNAL_SERVICE_REASON = 'Existing in GCP. Soldeck deploys only to services it created, so deploy to this one from GCP.';
 

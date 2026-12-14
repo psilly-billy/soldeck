@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { FakeBucketsAdapter } from '../apps/worker/src/gcp-buckets';
+import { FakeBucketsAdapter } from '../packages/gcp/src/fakes/gcp-buckets';
 import { BucketError } from '../packages/core/src/buckets';
 import { observeBucket } from '../packages/db/src/buckets';
 import { bucketMetadata, objectVersion, projectId } from './bucket-fixtures';

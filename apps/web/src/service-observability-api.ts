@@ -2,9 +2,10 @@ import { isUuid, isValidCloudRunRevisionName } from '@soldeck/core';
 import {
   SERVICE_OBSERVATION_WINDOWS, type ServiceLogQuery, type ServiceObservationTarget, type ServiceObservationWindow,
 } from '../../../packages/core/src/service-observability';
-import { GcpApiError, GcpCredentialsError } from '../../worker/src/gcp-ops-adapter';
+import { GcpApiError } from '@soldeck/gcp/gcp-api-error';
+import { GcpCredentialsError } from '@soldeck/gcp/gcp-user-credentials';
 import { gcpRefusalResponse } from './gcp-refusal-response';
-import { GcpServiceObservability } from '../../worker/src/gcp-service-observability';
+import { GcpServiceObservability } from '@soldeck/gcp/gcp-service-observability';
 import { unexpectedErrorResponse } from './api-route';
 import { authErrorResponse, authorizeRequest, jsonNoStore } from './auth';
 import { getRuntime } from './runtime';

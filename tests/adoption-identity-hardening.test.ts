@@ -15,7 +15,7 @@ import { isAbsolute, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OwnershipChange } from '../packages/core/src/resource-adoption';
 import { StateLocationError } from '../packages/core/src/state-location';
-import { UserCredentials } from '../apps/worker/src/gcp-user-credentials';
+import { UserCredentials } from '../packages/gcp/src/gcp-user-credentials';
 import { GcpResourceAdoptionAdapter, OwnershipFailure } from '../apps/worker/src/resource-adoption-adapter';
 import { executeTofu, initTofuSession } from '../apps/worker/src/tofu-command';
 

@@ -10,7 +10,7 @@ import {
 import { rebuildRefusal } from '../../../packages/core/src/records-rebuild';
 import { findRecordsTarget, rebuildContext } from '../../../packages/db/src/records-rebuild';
 import { DATABASE_SCHEMA_VERSION } from '../../../packages/db/src/schema-version';
-import type { StructuralArtifactStore } from './structural-artifact-store';
+import type { StructuralArtifactStore } from '@soldeck/gcp/structural-artifact-store';
 import { RecordsBucketMissingError, type StateLocationResolver } from './state-location';
 import { leftBehindByMove } from './records-rebuild-worker';
 import { recordsCopyMovedRefusal } from '../../../packages/core/src/state-location';

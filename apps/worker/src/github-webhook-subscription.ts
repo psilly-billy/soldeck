@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { GitHubProviderAdapter, InvalidDeploymentConfig, WebhookVerificationError } from '@soldeck/core';
 import type { GitHubAppClient } from '@soldeck/core/github-app';
-import { getUserAccessToken, invalidateUserCredentials } from './gcp-user-credentials';
+import { getUserAccessToken, invalidateUserCredentials } from '@soldeck/gcp/gcp-user-credentials';
 
 interface ReceivedMessage {
   ackId: string;

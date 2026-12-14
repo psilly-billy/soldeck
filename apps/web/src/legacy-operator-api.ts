@@ -16,11 +16,10 @@ import type { Pool } from 'pg';
 import type { ActorContext } from '../../../packages/core/src/actor';
 import { legacyStateBucketFromEnv } from '../../../packages/core/src/state-location';
 import { findAccessProject, type AccessProject } from '../../../packages/db/src/account-access';
-import {
-  legacyOperatorGoogle, type LegacyOperatorDescription, type LegacyOperatorRemoval,
-} from '../../worker/src/gcp-legacy-operator';
-import { GcpApiError } from '../../worker/src/gcp-ops-adapter';
-import { GcpCredentialsError } from '../../worker/src/gcp-user-credentials';
+import type { LegacyOperatorDescription, LegacyOperatorRemoval } from '@soldeck/gcp/gcp-legacy-operator';
+import { legacyOperatorGoogle } from '@soldeck/gcp/gcp-legacy-operator-google';
+import { GcpApiError } from '@soldeck/gcp/gcp-api-error';
+import { GcpCredentialsError } from '@soldeck/gcp/gcp-user-credentials';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
 

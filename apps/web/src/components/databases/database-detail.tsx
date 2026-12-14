@@ -57,8 +57,8 @@ import { errorMessage } from '@/lib/api';
 import { workspaceHref } from '@/lib/workspace-urls';
 import { BackupConfirmDialog, backupStoppedReason } from './backup-confirm';
 import { databaseDisplayStatus } from './database-status';
+import { ACTIVE_OPERATION_STATES } from '@/lib/active-states';
 
-const ACTIVE_OPERATION = new Set<string>(['awaiting_confirmation', 'queued', 'running']);
 const BACKUP_IN_FLIGHT = 'A backup of this Database is in progress. Follow it on the Activity tab.';
 
 /** Old tab ids that still open the right tab (and section). */
@@ -115,7 +115,7 @@ function DatabaseDetailBody({
   const backupInFlight = operations.some(operation =>
     operation.resourceId === resource.id &&
     operation.operationType === 'db_backup' &&
-    ACTIVE_OPERATION.has(operation.status));
+    ACTIVE_OPERATION_STATES.has(operation.status));
   const backupBusy = starting || backupInFlight;
   const stoppedReason = backupStoppedReason(liveDatabaseStates[resource.id]);
   const backupReason = notProvisioned ?? (disconnected ? 'Reconnect this project to back up the Database.' : null)

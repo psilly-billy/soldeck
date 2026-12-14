@@ -6,8 +6,8 @@ import {
   withImageRepositoryLock, type ImageCleanupApplyPort, type ImageCleanupJob,
 } from '../packages/db/src/image-cleanup';
 import { applyImageCleanupRequest, getImageCleanup, saveImageCleanup, type ImageCleanupGoogle } from '../apps/web/src/image-cleanup-api';
-import type { ImageCleanupPreview } from '../apps/worker/src/image-cleanup';
-import { locationPolicyCheck } from '../apps/worker/src/gcp-ops-adapter';
+import type { ImageCleanupPreview } from '../packages/gcp/src/image-cleanup';
+import { locationPolicyCheck } from '../packages/gcp/src/gcp-location-policy';
 import { NO_LOCATION_POLICY } from './location-policy-answers';
 import type { ActorContext } from '../packages/core/src/actor';
 import { createHarness } from './harness';

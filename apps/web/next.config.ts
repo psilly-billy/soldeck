@@ -28,7 +28,7 @@ const config: NextConfig = {
   // No `output: 'standalone'`: `pnpm start` serves the build from this folder with `next start`
   // (scripts/soldeck/next-dev.mjs), so a separate copy of the server and its dependencies is never used.
   outputFileTracingRoot: fileURLToPath(new URL('../..', import.meta.url)),
-  transpilePackages: ['@soldeck/core', '@soldeck/db'],
+  transpilePackages: ['@soldeck/core', '@soldeck/db', '@soldeck/gcp'],
   serverExternalPackages: ['pg', 'pg-boss'],
   experimental: {
     // Because a proxy runs for every path, Next.js keeps the start of every request body in memory

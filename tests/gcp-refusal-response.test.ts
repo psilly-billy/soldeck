@@ -4,8 +4,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { gcpRefusalResponse } from '../apps/web/src/gcp-refusal-response';
-import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
-import { SignInRequiredError } from '../apps/worker/src/gcp-user-credentials';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { SignInRequiredError } from '../packages/gcp/src/gcp-user-credentials';
 
 describe('gcpRefusalResponse', () => {
   it('answers a Google 403 with its reason, the permission it names, and the project', async () => {

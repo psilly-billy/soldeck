@@ -4,9 +4,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { OpenTofuEnvironment, PlannedResource } from '../packages/core/src/managed-resources';
-import {
-  assertNoWorkloadOrBucketReplacement, buildOpenTofuVariables, parseOpenTofuPlan,
-} from '../apps/worker/src/opentofu-runner';
+import { assertNoWorkloadOrBucketReplacement, parseOpenTofuPlan } from '../apps/worker/src/opentofu-plan-checks';
+import { buildOpenTofuVariables } from '../apps/worker/src/opentofu-variables';
 
 const environment: OpenTofuEnvironment = {
   organizationId: 'org-1', environmentId: 'env-1', projectId: 'example-project', region: 'us-central1',

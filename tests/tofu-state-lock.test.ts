@@ -1,5 +1,5 @@
 /**
- * OpenTofu's state lock, taken by Soldeck itself (apps/worker/src/tofu-state-lock.ts): which
+ * OpenTofu's state lock, taken by Soldeck itself (packages/gcp/src/tofu-state-lock.ts): which
  * commands take it, that it is created only where none exists, that Soldeck removes exactly the lock
  * its own command took once that command has ended, however it ended, and that it never removes a
  * lock somebody else holds; that one is described in a sentence that says how to release it.
@@ -14,13 +14,14 @@ import type { AddressInfo } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { GcsStructuralArtifactStore, InMemoryStructuralArtifactStore, type StructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
-import { assertBackendUnlocked, verifyInterruptedApply } from '../apps/worker/src/structural-apply-recovery';
+import { GcsStructuralArtifactStore, type StructuralArtifactStore } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
+import { assertBackendUnlocked, verifyInterruptedApply } from '../packages/gcp/src/structural-apply-recovery';
 import { initTofuSession, resolveTofuBinary, type TofuExecutor } from '../apps/worker/src/tofu-command';
 import {
   acquireStateLock, describeStateLock, forgetUnreleasedStateLocks, lockTimeoutMs, releaseStateLock, StateLockHeldError,
   stateLockKey, stateRecordsKey, takesStateLock, TofuLockArgumentError, withoutTofuLock, type TofuStateLockStore,
-} from '../apps/worker/src/tofu-state-lock';
+} from '../packages/gcp/src/tofu-state-lock';
 
 const KEY = 'example/prefix/default.tflock';
 const RECORDS = 'example/prefix/default.tfstate';

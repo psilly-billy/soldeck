@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { GcpJobsAdapter } from '../apps/worker/src/gcp-jobs';
+import { GcpJobsAdapter } from '../packages/gcp/src/gcp-jobs';
 import { parseJobRunRequest } from '../packages/core/src/jobs';
 
 const job = { projectId: 'test-project', region: 'us-central1', jobName: 'cleanup' };

@@ -9,10 +9,10 @@ import {
   PREVIEW_MAX_AGE_MS, PreviewOutdatedError, type OpenTofuEnvironment, type PlannedResource,
 } from '../packages/core/src/managed-resources';
 import type { OwnershipChange } from '../packages/core/src/resource-adoption';
-import {
-  GcpOpenTofuStructuralAdapter, readMissingGcpApis, recordsBucketSetupPlan,
-} from '../apps/worker/src/opentofu-runner';
-import { InMemoryStructuralArtifactStore, readArtifact, structuralPlanKey } from '../apps/worker/src/structural-artifact-store';
+import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
+import { readMissingGcpApis, recordsBucketSetupPlan } from '../apps/worker/src/opentofu-google-apis';
+import { readArtifact, structuralPlanKey } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import {
   RecordsBucketMissingError, type ResolveStateOptions, type StateLocationResolver, type StateTarget,
 } from '../apps/worker/src/state-location';
@@ -177,7 +177,7 @@ describe('read-only Google calls', () => {
       requestJson: vi.fn(async (_project: string | null, url: string, init?: RequestInit) => {
         requests.push({ url, method: init?.method ?? 'GET' });
         if (url.includes('cloudresourcemanager')) return { projectNumber: '123456789' } as never;
-        throw Object.assign(new (await import('../apps/worker/src/gcp-ops-adapter')).GcpApiError('Not found', 404, url));
+        throw Object.assign(new (await import('../packages/gcp/src/gcp-api-error')).GcpApiError('Not found', 404, url));
       }),
     };
     await expect(ensureProjectStateBucket(tokens as never, { projectId: 'example-project', region: 'us-central1' }, { readOnly: true }))

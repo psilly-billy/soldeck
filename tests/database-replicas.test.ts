@@ -1,7 +1,8 @@
 import { expect, test, vi } from 'vitest';
-import { GcpDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
-import { GcpApiError, GcpUserTokenProvider } from '../apps/worker/src/gcp-ops-adapter';
-import { buildOpenTofuVariables } from '../apps/worker/src/opentofu-runner';
+import { GcpDatabaseAdminAdapter } from '../packages/gcp/src/gcp-database-admin';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { GcpUserTokenProvider } from '../packages/gcp/src/gcp-token-provider';
+import { buildOpenTofuVariables } from '../apps/worker/src/opentofu-variables';
 import type { DatabaseTarget } from '../packages/core/src/database-admin';
 import { parseDatabaseSpec } from '../packages/core/src/managed-extras';
 

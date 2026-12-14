@@ -18,8 +18,8 @@ import {
   summarizeAccountAccess, type AccountAccessPort, type GcpAccountHierarchy, type GcpAccountProject, type GcpProjectAccess,
 } from '../../../packages/core/src/gcp-permissions';
 import { isProjectAccessFresh, listProjectAccess, upsertProjectAccess } from '../../../packages/db/src/account-access';
-import { checkProjects } from '../../worker/src/gcp-account-access';
-import { isSignInRequiredError } from '../../worker/src/gcp-user-credentials';
+import { checkProjects } from '@soldeck/gcp/gcp-account-access';
+import { isSignInRequiredError } from '@soldeck/gcp/gcp-user-credentials';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { getAccountAccessPort } from './google-session';

@@ -6,7 +6,7 @@ import {
   formatArtifactRegistryTagRef,
   type TeardownArtifactCleanupContext,
 } from '../packages/core/src/audit-teardown';
-import { GcpCloudAuditAdapter } from '../apps/worker/src/gcp-ops-adapter';
+import { GcpCloudAuditAdapter } from '../packages/gcp/src/gcp-cloud-audit-adapter';
 
 const DIGEST_A = 'sha256:' + 'a'.repeat(64);
 const DIGEST_B = 'sha256:' + 'b'.repeat(64);

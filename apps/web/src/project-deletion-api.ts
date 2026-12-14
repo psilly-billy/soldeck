@@ -32,7 +32,7 @@ import {
   type DeletedProject, type GoogleProjectLifecycle, type ProjectLifecyclePort,
 } from '../../../packages/core/src/project-deletion';
 import type { DeletedProjectRecord, ProjectContentsReader, projectDeletions } from '../../../packages/db/src/project-deletion';
-import { isSignInRequiredError } from '../../worker/src/gcp-user-credentials';
+import { isSignInRequiredError } from '@soldeck/gcp/gcp-user-credentials';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { readJsonBody } from './json-body';
@@ -57,7 +57,7 @@ async function defaultDependencies(): Promise<ProjectDeletionApiDependencies> {
   const { getProjectDeletionsRuntime, getProjectLifecyclePort } = await import('./runtime');
   let readContents: ProjectContentsReader | null = null;
   if (process.env.SOLDECK_USE_FAKE_CLOUD !== 'true') {
-    const { GcpExternalResourceDiscoveryAdapter } = await import('../../worker/src/gcp-ops-adapter');
+    const { GcpExternalResourceDiscoveryAdapter } = await import('@soldeck/gcp/gcp-discovery-adapter');
     const adapter = new GcpExternalResourceDiscoveryAdapter();
     readContents = target => adapter.readProjectContents(target, AbortSignal.timeout(CONTENTS_READ_TIMEOUT_MS));
   }

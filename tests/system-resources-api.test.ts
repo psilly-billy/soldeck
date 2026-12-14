@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { FakeBucketsAdapter } from '../apps/worker/src/gcp-buckets';
-import { FakeDay2OperationsAdapter } from '../packages/core/src/operations';
+import { FakeBucketsAdapter } from '../packages/gcp/src/fakes/gcp-buckets';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import type { SystemResourceConfig } from '../packages/core/src/system-resources';
 import { applications, buckets, DEFAULT_ORGANIZATION_ID, externalResources, resourceAdoption } from '../packages/db/src';
 import { admitExternalBucketDelete, runBucketOperation } from '../packages/db/src/bucket-operations';

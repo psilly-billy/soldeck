@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
-import { FakeBucketsAdapter, GcpBucketsAdapter } from '../apps/worker/src/gcp-buckets';
+import { GcpBucketsAdapter } from '../packages/gcp/src/gcp-buckets';
+import { FakeBucketsAdapter } from '../packages/gcp/src/fakes/gcp-buckets';
 import { bucketMetadata, objectVersion, projectId } from './bucket-fixtures';
 
 const tokens = { getAccessToken: vi.fn(async () => 'test-token') };

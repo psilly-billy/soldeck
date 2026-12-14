@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest';
-import { apiOffCoverage, GcpExternalResourceDiscoveryAdapter, GcpUserTokenProvider } from '../apps/worker/src/gcp-ops-adapter';
+import { apiOffCoverage } from '../packages/gcp/src/gcp-project-inventory';
+import { GcpExternalResourceDiscoveryAdapter } from '../packages/gcp/src/gcp-discovery-adapter';
+import { GcpUserTokenProvider } from '../packages/gcp/src/gcp-token-provider';
 import { discoverGcpProjectArchitecture } from '../apps/worker/src/gcp-project-architecture';
-import { SyncReads } from '../apps/worker/src/gcp-sync-reads';
+import { SyncReads } from '../packages/gcp/src/gcp-sync-reads';
 import before from './fixtures/sync-before-shared-reads.json';
 import { runSync, SYNC_ACCOUNT, SYNC_PROJECT, SYNC_SCENARIOS, syncGoogle, type SyncScenario } from './sync-google-fake';
 

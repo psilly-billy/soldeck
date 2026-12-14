@@ -12,6 +12,7 @@
     "@remixicon/react": "^4.9.0",
     "@soldeck/core": "workspace:*",
     "@soldeck/db": "workspace:*",
+    "@soldeck/gcp": "workspace:*",
     "@tailwindcss/postcss": "^4",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",

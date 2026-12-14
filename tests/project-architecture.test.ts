@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { isCompleteArchitectureCoverage } from '../packages/core/src/project-architecture';
-import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
 import { ArchitectureGraph, type GcpRecord } from '../apps/worker/src/gcp-architecture-graph';
 import { discoverGcpProjectArchitecture, isPolicyClosedRegionError } from '../apps/worker/src/gcp-project-architecture';
 import { retainIncompleteArchitecture } from '../packages/db/src/project-architecture';

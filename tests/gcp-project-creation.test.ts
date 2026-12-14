@@ -5,9 +5,9 @@ import { newProjectIdProblem, newProjectNameProblem, parseProjectCreationRequest
   ProjectCreationRefused, randomProjectIdSuffix, soldeckNameForNewProject, suggestProjectId,
 } from '../packages/core/src/project-creation';
 import { ALL_CHECKED_PERMISSIONS } from '../packages/core/src/gcp-permissions';
-import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
-import { GcpProjectCreationAdapter } from '../apps/worker/src/gcp-project-creation';
-import { SignInRequiredError } from '../apps/worker/src/gcp-user-credentials';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { GcpProjectCreationAdapter } from '../packages/gcp/src/gcp-project-creation';
+import { SignInRequiredError } from '../packages/gcp/src/gcp-user-credentials';
 
 interface Call { projectId: string | null; url: URL; method: string; body?: Record<string, unknown> }
 

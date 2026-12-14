@@ -17,14 +17,14 @@ import { TeardownNetworkDelayError } from '@soldeck/core';
 import {
   resolveTofuBinary, tofuStartFailureCode, tofuStartFailureMessage, type TofuBinary,
 } from '../../../packages/core/src/tofu-binary';
-import { explainProviderRefusal } from './gcp-denied';
-import { PROCESS_STOP_GRACE_MS, stopProcessTree, type StopProgramRunner } from './process-tree';
-import { describeCredentials, getUserAccessToken } from './gcp-user-credentials';
+import { explainProviderRefusal } from '@soldeck/gcp/gcp-denied';
+import { PROCESS_STOP_GRACE_MS, stopProcessTree, type StopProgramRunner } from '@soldeck/gcp/process-tree';
+import { describeCredentials, getUserAccessToken } from '@soldeck/gcp/gcp-user-credentials';
 import { OpenTofuCommandError } from './structural-transient-retry';
 import {
   acquireStateLock, releaseStateLock, stateLockKey, StateLockHeldError, stateRecordsKey, takesStateLock, TofuLockArgumentError, withoutTofuLock,
   type TofuStateLockStore,
-} from './tofu-state-lock';
+} from '@soldeck/gcp/tofu-state-lock';
 import { defaultProviderCacheDir, repairProviderCache, withProviderCache } from './tofu-provider-cache';
 
 export { resolveTofuBinary };

@@ -1,0 +1,448 @@
+/** The structural worker: plans and applies structural changes with OpenTofu and records their outcome. */
+import { installInstanceScope } from '../environment-records';
+import { isBlueprintMember } from '../blueprints';
+import { backgroundHiddenTargets, runBackgroundSweep } from '../background-work';
+import { getInstallIdentity, recordInstallConflict, unconfirmedInstallConflict } from '../install-identity';
+import { isInstallConflictError } from '../../../core/src/install-identity';
+import { resolveExternalDatabaseIdentities } from '../external-database-bindings';
+import { firstChangeAfterRecords, firstChangeAfterRecordsNote } from '../records-rebuild';
+import { firstImagePreviewNote, queueProvisionedFirstDeployment, type FirstImageDeployIntent } from '../deployments';
+import type { Pool, PoolClient } from 'pg';
+import type { PgBoss } from 'pg-boss';
+import { changesWaitForReview } from '../../../core/src/applications';
+import { ADMIN_RECOVERY_CODES } from '../../../core/src/database-admin';
+import { gcpConsoleUrl } from '../../../core/src/external-resources';
+import {
+  ConfirmationRequiredError, PreviewOutdatedError, PREVIEWED_AGAIN_NOTE, StructuralApplyOutcomeUnknownError,
+  StructuralApplyReconciliationError, StructuralRecoveryConflictError, ServiceRolloutIncompleteError,
+  type ServiceRolloutResult, OUTSIDE_CHANGES_REVIEW_NOTE, type OpenTofuEnvironment, type OpenTofuExecutionPort,
+  type OpenTofuPlan, type ManagedResourceType, type PlannedResource, type StructuralChange,
+  type StructuralRecoveryCommand, type StructuralRecoveryResult,
+} from '../../../core/src/managed-resources';
+import {
+  STRUCTURAL_CHANGE_QUEUE, FIRST_GITHUB_DEPLOY_SETUP_NOTE, type StructuralJob, type ChangeRow, type TargetEnvironment,
+  changeColumns, transaction, findEnvironment, changeConfirmedOverrides, appendAudit, ensureStructuralQueue, enqueue,
+  reconcileStuckChangesEverywhere, recoveryAuditDetails, confirmedDatabaseDeletions, forgetCallers,
+} from './structural-change-records';
+
+/** Every minute the worker records changes whose job died (`reconcileStuckChangesEverywhere`). */
+const STRUCTURAL_RECONCILIATION_QUEUE = 'structural-change-reconciliation';
+
+async function loadDesiredResources(client: PoolClient, execution: OpenTofuEnvironment, plan = false) {
+  const { rows: resources } = await client.query<PlannedResource>(`
+    SELECT id, resource_type AS "resourceType", CASE WHEN changed THEN spec ELSE applied_spec END AS spec
+    FROM (
+      SELECT id, resource_type, spec, applied_spec, (id = $3 OR ${isBlueprintMember('$5')}) AS changed
+      FROM managed_resources WHERE organization_id = $1 AND environment_id = $2
+        AND adoption IS NULL AND released_at IS NULL
+    ) desired
+    WHERE CASE WHEN changed THEN NOT $4::boolean ELSE applied_spec IS NOT NULL END ORDER BY id`,
+  [execution.organizationId, execution.environmentId, execution.resourceId, execution.action === 'destroy', execution.changeId]);
+  const ids = resources.flatMap(resource => resource.resourceType === 'service' || resource.resourceType === 'job'
+    ? resource.spec.externalDatabaseIds ?? [] : []);
+  execution.externalDatabaseIdentities = await resolveExternalDatabaseIdentities(
+    client, execution.organizationId, execution.environmentId, ids,
+  );
+  if (plan) {
+    const { rows } = await client.query<PlannedResource>(`
+      SELECT id, resource_type AS "resourceType", applied_spec AS spec
+      FROM managed_resources WHERE organization_id = $1 AND environment_id = $2
+        AND adoption IS NULL AND released_at IS NULL
+        AND applied_spec IS NOT NULL AND resource_type IN ('database', 'service', 'job', 'secret')
+      ORDER BY id`, [execution.organizationId, execution.environmentId]);
+    execution.appliedDatabaseWorkloads = rows;
+  }
+  return resources;
+}
+
+async function finish(client: PoolClient, environment: TargetEnvironment, change: ChangeRow,
+  result: { consoleUrl: string | null } | { errorMessage: string; structuralApplyCompleted?: boolean }, phase: StructuralJob['phase']) {
+  const keys = [change.organizationId, change.id];
+  const failed = 'errorMessage' in result;
+  const outcome = failed ? 'failed' : 'succeeded';
+  await client.query(`UPDATE structural_changes SET status = $3, completed_at = clock_timestamp(),
+    error_message = $4 WHERE organization_id = $1 AND id = $2`,
+  [...keys, outcome, failed ? result.errorMessage : null]);
+  const resourceKeys = [change.organizationId, change.environmentId, change.resourceId];
+  if (failed && result.structuralApplyCompleted) {
+    // The setup reached Google Cloud, so the service counts as set up: the first deploy it kept is
+    // never run by a later change (the Deploy page says so and offers to deploy to the service).
+    await client.query(`UPDATE structural_changes SET github_deploy = github_deploy || jsonb_build_object('ended', 'setup_incomplete')
+      WHERE organization_id = $1 AND id = $2 AND github_deploy IS NOT NULL
+        AND NOT (github_deploy ? 'firstDeploymentId') AND NOT (github_deploy ? 'ended')`, keys);
+  }
+  if (failed) {
+    await client.query(`UPDATE managed_resources SET status = 'failed',
+      applied_spec = CASE WHEN NOT $4::boolean THEN applied_spec WHEN $5::boolean THEN NULL ELSE spec END,
+      updated_at = clock_timestamp()
+      WHERE organization_id = $1 AND environment_id = $2 AND (id = $3 OR ${isBlueprintMember('$6')})`,
+    [...resourceKeys, result.structuralApplyCompleted === true, change.action === 'destroy', change.id]);
+  } else {
+    const { rows: [done] } = await client.query<{ name: string; resourceType: ManagedResourceType }>(`UPDATE managed_resources SET status = 'healthy',
+      applied_spec = CASE WHEN $5::boolean THEN NULL ELSE spec END, console_url = $4,
+      updated_at = clock_timestamp() WHERE organization_id = $1 AND environment_id = $2 AND id = $3
+      RETURNING name, resource_type AS "resourceType"`,
+    [...resourceKeys, result.consoleUrl, change.action === 'destroy']);
+    // A deleted service is no longer anybody's caller: a service that later takes its name gets nothing.
+    if (change.action === 'destroy' && done?.resourceType === 'service') {
+      await forgetCallers(client, change.organizationId, change.environmentId, [done.name]);
+    }
+    const { rows: members } = await client.query<{ id: string; name: string; resourceType: ManagedResourceType }>(`
+      SELECT id, name, resource_type AS "resourceType" FROM managed_resources
+      WHERE organization_id = $1 AND environment_id = $2 AND id <> $3 AND ${isBlueprintMember('$4')}`,
+    [...resourceKeys, change.id]);
+    for (const member of members) {
+      await client.query(`UPDATE managed_resources SET status = 'healthy', applied_spec = spec,
+        console_url = $4, updated_at = clock_timestamp()
+        WHERE organization_id = $1 AND environment_id = $2 AND id = $3`,
+      [change.organizationId, change.environmentId, member.id,
+        gcpConsoleUrl(environment.projectId, environment.region, member.resourceType, member.name)]);
+    }
+    await client.query(`UPDATE database_admin_mutations SET rollout_applied_at=clock_timestamp(), reconcile_after=clock_timestamp()
+      WHERE organization_id=$1 AND rollout_change_id=$2`, keys);
+  }
+  if (failed) {
+    await client.query(`UPDATE database_admin_mutations SET reconcile_after=clock_timestamp()
+      WHERE organization_id=$1 AND (rollout_change_id=$2 OR cutover_plan_change_id=$2)`, keys);
+  }
+  await appendAudit(client, environment, change, 'structural worker',
+    failed ? 'structural_change_failed' : 'structural_change_applied', outcome,
+    { phase, diffSummary: change.diffSummary, planOutput: change.planOutput, ...result });
+}
+
+async function markRecoveryRequired(
+  client: PoolClient,
+  environment: TargetEnvironment,
+  change: ChangeRow,
+  error: StructuralApplyOutcomeUnknownError,
+) {
+  const errorMessage = executionError(error);
+  const recoveryReason = error.recoveryReason ?? 'apply_outcome_unknown';
+  const recoveryPlanRef = error.planRef ?? change.planRef;
+  await client.query(`UPDATE structural_changes
+    SET status = 'recovery_required',
+        error_message = $3,
+        recovery_reason = $4,
+        recovery_plan_ref = $5,
+        completed_at = NULL
+    WHERE organization_id = $1 AND id = $2`,
+  [change.organizationId, change.id, errorMessage, recoveryReason, recoveryPlanRef]);
+  await client.query(`UPDATE database_admin_mutations SET reconcile_after=clock_timestamp()
+    WHERE organization_id=$1 AND (rollout_change_id=$2 OR cutover_plan_change_id=$2)`,
+  [change.organizationId, change.id]);
+  await appendAudit(client, environment, change, 'structural worker', 'structural_change_failed', 'recovery_required', {
+    phase: 'apply',
+    diffSummary: change.diffSummary,
+    planOutput: change.planOutput,
+    errorMessage,
+    recoveryReason,
+  });
+}
+
+async function applyConsoleUrl(client: PoolClient, execution: OpenTofuEnvironment, change: ChangeRow, nativeName: string) {
+  if (change.action === 'destroy') return null;
+  const { rows: [target] } = await client.query<{ type: ManagedResourceType }>(`SELECT resource_type AS type
+    FROM managed_resources WHERE organization_id = $1 AND environment_id = $2 AND id = $3`,
+  [change.organizationId, change.environmentId, change.resourceId]);
+  return gcpConsoleUrl(execution.projectId, execution.region, target.type, nativeName);
+}
+
+async function reconcileStructuralApply(
+  client: PoolClient, boss: PgBoss, tofu: OpenTofuExecutionPort, execution: OpenTofuEnvironment, environment: TargetEnvironment,
+  change: ChangeRow, command: StructuralRecoveryCommand,
+) {
+  const keys = [change.organizationId, change.id];
+  const details = recoveryAuditDetails(command);
+  let result: StructuralRecoveryResult;
+  try {
+    if (environment.disconnected) throw new StructuralRecoveryConflictError('The project is disconnected.');
+    if (!tofu.reconcileEnvironment || !change.planRef) {
+      throw new StructuralRecoveryConflictError('Recovery requires a saved plan and an OpenTofu recovery adapter.');
+    }
+    result = await tofu.reconcileEnvironment(execution, change.planRef, command);
+  } catch (error) {
+    const errorMessage = executionError(error);
+    if (error instanceof ServiceRolloutIncompleteError) {
+      // Applied, but a new revision did not become ready or its traffic did not move: final, with where traffic is.
+      await client.query(`UPDATE structural_changes SET recovery_reason = NULL, recovery_plan_ref = NULL
+        WHERE organization_id = $1 AND id = $2`, keys);
+      await finish(client, environment, change, { errorMessage, structuralApplyCompleted: true }, 'apply');
+      await recordServiceTraffic(client, environment, change, error.results);
+      return;
+    }
+    await client.query(`UPDATE structural_changes SET error_message = $3 WHERE organization_id = $1 AND id = $2`,
+      [...keys, errorMessage]);
+    await appendAudit(client, environment, change, command.actor, 'structural_change_reconciled', 'recovery_required',
+      { ...details, errorMessage });
+    return;
+  }
+
+  if (result.outcome === 'resumed') {
+    const consoleUrl = await applyConsoleUrl(client, execution, change, result.nativeName);
+    await finish(client, environment, change, { consoleUrl }, 'apply');
+    await recordServiceTraffic(client, environment, change, result.serviceRollouts ?? []);
+    if (change.hasFirstDeploy) await queueProvisionedFirstDeployment(client, boss, change.organizationId, environment, change.id, change.resourceId);
+    // Invalidate a polling lease that may have read the old, interrupted rollout status.
+    await client.query(`UPDATE database_admin_mutations
+      SET status = 'running', stage = 'rolling_out', recovery_code = NULL,
+          worker_lease_token = NULL, worker_lease_expires_at = NULL,
+          rollout_applied_at = COALESCE(rollout_applied_at, clock_timestamp()),
+          reconcile_after = clock_timestamp(), updated_at = clock_timestamp()
+      WHERE organization_id = $1 AND COALESCE(rollout_change_id, cutover_plan_change_id) = $2
+        AND ((status = 'recovery_required' AND recovery_code = $3) OR (status = 'running' AND stage = 'rolling_out'))`,
+    [...keys, ADMIN_RECOVERY_CODES.CUTOVER_ROLLOUT_FAILED]);
+  } else {
+    await client.query(`UPDATE structural_changes SET status = 'failed', completed_at = clock_timestamp(),
+      error_message = 'Saved OpenTofu plan was abandoned. Create a new plan.'
+      WHERE organization_id = $1 AND id = $2`, keys);
+    await client.query(`UPDATE managed_resources
+      SET status = 'failed',
+          updated_at = clock_timestamp()
+      WHERE organization_id = $1 AND environment_id = $2 AND (id = $3 OR ${isBlueprintMember('$4')})`,
+    [change.organizationId, change.environmentId, change.resourceId, change.id]);
+    await client.query(`UPDATE database_admin_mutations SET reconcile_after = clock_timestamp()
+      WHERE organization_id = $1 AND (rollout_change_id = $2 OR cutover_plan_change_id = $2)`, keys);
+  }
+  await client.query(`UPDATE structural_changes SET recovery_reason = NULL, recovery_plan_ref = NULL
+    WHERE organization_id = $1 AND id = $2`, keys);
+  await appendAudit(client, environment, change, command.actor, 'structural_change_reconciled', result.outcome,
+    { ...details, state: result.state });
+}
+
+export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTofuExecutionPort,
+  prepareFirstDeployment?: (target: OpenTofuEnvironment) => Promise<void>) {
+  await ensureStructuralQueue(boss);
+  await boss.createQueue(STRUCTURAL_RECONCILIATION_QUEUE);
+  await boss.schedule(STRUCTURAL_RECONCILIATION_QUEUE, '* * * * *');
+  await runBackgroundSweep(boss, STRUCTURAL_RECONCILIATION_QUEUE,
+    async () => reconcileStuckChangesEverywhere(pool, await backgroundHiddenTargets(boss)));
+  async function execute(job: StructuralJob, canRetry: boolean) {
+    const { organizationId, changeId, phase } = job;
+    return transaction(pool, async client => {
+      const keys = [organizationId, changeId];
+      const { rows: [change] } = await client.query<ChangeRow>(`SELECT ${changeColumns}, plan_ref AS "planRef",
+        confirmation_token AS "confirmationToken",
+        held_for_admin_mutation_id AS "heldForAdminMutationId",
+        recovery_plan_ref AS "recoveryPlanRef",
+        github_deploy IS NOT NULL AND github_deploy->>'kind' IS DISTINCT FROM 'image' AS "hasGitHubDeploy",
+        github_deploy IS NOT NULL AS "hasFirstDeploy",
+        setup_approved_at IS NOT NULL AS "setupApproved"
+        FROM structural_changes
+        WHERE organization_id = $1 AND id = $2 AND status = $3 FOR UPDATE`,
+      [...keys, phase === 'plan' ? 'planning' : phase === 'apply' ? 'applying' : 'recovery_required']);
+      if (!change) return;
+
+      const environment = await findEnvironment(client, organizationId, change.environmentId, 'FOR SHARE OF e, ct');
+      const execution: OpenTofuEnvironment = {
+        changeId, organizationId, environmentId: environment.id, projectId: environment.projectId,
+        region: environment.region, protectionTier: environment.protectionTier, cloudTargetId: environment.cloudTargetId,
+        resourceId: change.resourceId, action: change.action,
+      };
+      const install = await getInstallIdentity(client);
+      execution.installId = install.installId;
+      execution.ownPreviousInstallIds = install.ownPreviousInstallIds;
+      // Another running copy of this install (same id, another database) is refused by the runner.
+      execution.instance = await installInstanceScope(client);
+      execution.databaseDeletions = await confirmedDatabaseDeletions(client, organizationId, environment.id);
+      // A service whose automatic promotion is paused keeps its traffic when its settings change.
+      execution.pausedServices = await pausedServices(client, organizationId, environment.projectId, environment.region);
+      // Worker-side gate: an environment from a copy of another install's database is never
+      // planned, applied or reconciled here, unless the user accepted the warning for this change.
+      const confirmedOverrides = await changeConfirmedOverrides(client, organizationId, changeId);
+      execution.confirmedOverrides = confirmedOverrides;
+      const conflict = await unconfirmedInstallConflict(client, organizationId, environment.id, confirmedOverrides);
+      if (conflict) {
+        if (job.phase === 'reconcile') {
+          await client.query(`UPDATE structural_changes SET error_message = $3 WHERE organization_id = $1 AND id = $2`,
+            [...keys, conflict.reason]);
+          await appendAudit(client, environment, change, job.recovery.actor, 'structural_change_reconciled', 'recovery_required',
+            { ...recoveryAuditDetails(job.recovery), errorMessage: conflict.reason });
+        } else {
+          await finish(client, environment, change, { errorMessage: conflict.reason }, phase);
+        }
+        return;
+      }
+      if (job.phase === 'reconcile') {
+        await reconcileStructuralApply(client, boss, tofu, execution, environment, change, job.recovery);
+        return;
+      }
+      if (environment.disconnected) {
+        await finish(client, environment, change, { errorMessage: 'The project is disconnected.' }, phase);
+        return;
+      }
+
+      if (phase === 'plan') {
+        // A change that will wait for someone to apply it is only previewed here: the preview changes
+        // nothing in Google Cloud. The APIs it needs are named in the preview and turned on when it is
+        // applied; a missing records bucket is a setup step approved on its own (below). A change that
+        // will not wait was approved when it was requested, so planning may prepare the project.
+        // The first change after a rebuild from a records copy (or after this database's records
+        // replaced a newer copy) always waits: the records may know less than the state (records-rebuild.ts).
+        const afterRecords = await firstChangeAfterRecords(client, organizationId, environment.id);
+        const holdForApproval = Boolean(change.heldForAdminMutationId) ||
+          ((changesWaitForReview(environment) || afterRecords !== null) && !change.confirmedAt);
+        execution.previewOnly = holdForApproval;
+        execution.mayCreateRecordsBucket = !holdForApproval || change.setupApproved === true;
+        let plan: OpenTofuPlan;
+        try {
+          plan = await tofu.planEnvironment(execution, await loadDesiredResources(client, execution, true));
+        } catch (error) {
+          await recordMarkerConflict(client, execution, error);
+          await finish(client, environment, change, { errorMessage: executionError(error) }, phase);
+          return;
+        }
+        if (plan.setupRequired) {
+          // Nothing was planned: the project first needs Soldeck's records bucket. The change waits for
+          // that setup to be approved; approving it makes the bucket and then the real preview.
+          await client.query(`UPDATE structural_changes SET status = 'awaiting_confirmation', diff_summary = $3,
+            plan_output = $4, plan_ref = NULL, confirmation_token = gen_random_uuid()
+            WHERE organization_id = $1 AND id = $2`, [...keys, plan.diffSummary, plan.planOutput]);
+          await appendAudit(client, environment, change, 'structural worker', 'structural_setup_required', 'awaiting_confirmation',
+            { planOutput: plan.planOutput });
+          return false;
+        }
+        if (holdForApproval && change.hasGitHubDeploy) plan.planOutput += `\n${FIRST_GITHUB_DEPLOY_SETUP_NOTE}`;
+        if (change.hasFirstDeploy && !change.hasGitHubDeploy) {
+          // Approving this change also approves the first image deploy: the preview names it.
+          const { rows: [carried] } = await client.query<{ intent: FirstImageDeployIntent }>(`SELECT github_deploy AS intent
+            FROM structural_changes WHERE organization_id = $1 AND id = $2 AND github_deploy->>'kind' = 'image'
+              AND NOT (github_deploy ? 'firstDeploymentId') AND NOT (github_deploy ? 'ended')`, keys);
+          if (carried) plan.planOutput += `\n${await firstImagePreviewNote(client, organizationId, environment, change.resourceId, carried.intent)}`;
+        }
+        // Previewed again because Google Cloud changed after the earlier preview (or it was too old): say so.
+        if (change.errorMessage) plan.planOutput = `${PREVIEWED_AGAIN_NOTE} ${change.errorMessage}\n${plan.planOutput}`;
+        // A change that sets back or removes something changed outside Soldeck waits in every
+        // environment: whoever asked for it could not have known. Its preview says why, first.
+        const undoesOutside = Boolean(plan.outsideChanges?.length);
+        if (undoesOutside) plan.planOutput = `${OUTSIDE_CHANGES_REVIEW_NOTE}\n${plan.planOutput}`;
+        const recordsNote = afterRecords ? await firstChangeAfterRecordsNote(client, change, plan.planOutput) : null;
+        if (recordsNote) plan.planOutput = `${recordsNote}\n${plan.planOutput}`;
+        const waits = holdForApproval || undoesOutside;
+        await client.query(`UPDATE structural_changes SET status = $3, diff_summary = $4, plan_output = $5, plan_ref = $6,
+          confirmation_token = CASE WHEN $3 = 'awaiting_confirmation' THEN gen_random_uuid() ELSE NULL END,
+          error_message = NULL
+          WHERE organization_id = $1 AND id = $2`,
+        [...keys, waits ? 'awaiting_confirmation' : 'applying', plan.diffSummary, plan.planOutput, plan.planRef]);
+        if (undoesOutside && !holdForApproval) {
+          await appendAudit(client, environment, change, 'structural worker', 'structural_outside_changes_held', 'awaiting_confirmation',
+            { outsideChanges: plan.outsideChanges });
+        }
+        if (change.heldForAdminMutationId) {
+          await client.query(`UPDATE database_admin_mutations SET reconcile_after=clock_timestamp()
+            WHERE organization_id=$1 AND id=$2`, [organizationId, change.heldForAdminMutationId]);
+        }
+        if (!waits) await enqueue(client, boss, change, 'apply');
+        return !waits;
+      }
+
+      if ((changesWaitForReview(environment) || await firstChangeAfterRecords(client, organizationId, environment.id)) &&
+          !change.confirmedAt) {
+        // Protection or review may have been turned on after the plan queued an automatic apply.
+        await client.query(`UPDATE structural_changes SET status = 'awaiting_confirmation', confirmation_token = gen_random_uuid()
+          WHERE organization_id = $1 AND id = $2`, keys);
+        return;
+      }
+
+      let nativeName: string;
+      let serviceRollouts: ServiceRolloutResult[] | undefined;
+      try {
+        if (!change.planRef || change.confirmationToken) {
+          throw new ConfirmationRequiredError('Apply requires a saved plan and completed confirmation.');
+        }
+        await loadDesiredResources(client, execution);
+        if (change.hasGitHubDeploy) await prepareFirstDeployment?.(execution);
+        ({ nativeName, serviceRollouts } = await tofu.applyEnvironment(execution, change.planRef));
+      } catch (error) {
+        if (error instanceof StructuralApplyOutcomeUnknownError) {
+          await markRecoveryRequired(client, environment, change, error);
+          return;
+        }
+        if (error instanceof PreviewOutdatedError) {
+          await previewAgain(client, boss, environment, change, error.message);
+          return;
+        }
+        if (error instanceof StructuralApplyReconciliationError && canRetry) throw error;
+        await recordMarkerConflict(client, execution, error);
+        await finish(client, environment, change, {
+          errorMessage: executionError(error),
+          structuralApplyCompleted: error instanceof StructuralApplyReconciliationError || error instanceof ServiceRolloutIncompleteError,
+        }, phase);
+        if (error instanceof ServiceRolloutIncompleteError) await recordServiceTraffic(client, environment, change, error.results);
+        return;
+      }
+      const consoleUrl = await applyConsoleUrl(client, execution, change, nativeName);
+      await finish(client, environment, change, { consoleUrl }, phase);
+      await recordServiceTraffic(client, environment, change, serviceRollouts ?? []);
+      if (change.hasFirstDeploy) await queueProvisionedFirstDeployment(client, boss, change.organizationId, environment, change.id, change.resourceId);
+    });
+  }
+
+  const workerOptions = { pollingIntervalSeconds: 1, includeMetadata: true } as const;
+  return boss.work<StructuralJob, void, typeof workerOptions>(STRUCTURAL_CHANGE_QUEUE, workerOptions, async ([job]) => {
+    const applyNow = await execute(job.data, job.retryCount < job.retryLimit);
+    // The queued apply can recover a Standard change if this worker stops after committing the plan.
+    if (applyNow) {
+      try {
+        await execute({ ...job.data, phase: 'apply' }, true);
+      } catch (error) {
+        if (!(error instanceof StructuralApplyReconciliationError)) throw error;
+      }
+    }
+  });
+}
+
+/** The services of a project and region whose automatic promotion is paused. */
+async function pausedServices(client: PoolClient, organizationId: string, projectId: string, region: string) {
+  const { rows } = await client.query<{ name: string }>(`SELECT native_name AS name FROM service_traffic_controls
+    WHERE organization_id = $1 AND project_id = $2 AND region = $3 AND auto_promote_paused ORDER BY native_name`,
+  [organizationId, projectId, region]);
+  return rows.map(row => row.name);
+}
+
+/** One Activity entry per service whose settings change gave it a new revision: where its traffic went. */
+async function recordServiceTraffic(client: PoolClient, environment: TargetEnvironment, change: ChangeRow,
+  results: readonly ServiceRolloutResult[]) {
+  for (const result of results) {
+    if (result.outcome === 'unchanged') continue;
+    await appendAudit(client, environment, change, 'structural worker', 'structural_service_traffic', result.outcome, {
+      serviceName: result.service, ...(result.revision ? { revision: result.revision } : {}),
+      ...(result.percent !== undefined ? { percent: result.percent } : {}), ...(result.from ? { from: result.from } : {}),
+      summary: result.sentence,
+    });
+  }
+}
+
+/**
+ * The saved preview no longer describes Google Cloud (something changed after it was made, or it is
+ * too old). Nothing was applied. The change is previewed again and, as a new preview, asks for
+ * approval again wherever changes wait. The reason is kept until the new preview says it.
+ * A change held for a database password switch-over is failed instead: its switch-over decides.
+ */
+async function previewAgain(client: PoolClient, boss: PgBoss, environment: TargetEnvironment, change: ChangeRow, reason: string) {
+  if (change.heldForAdminMutationId) {
+    await finish(client, environment, change, { errorMessage: reason }, 'apply');
+    return;
+  }
+  const { rows: [replanned] } = await client.query<StructuralChange>(`UPDATE structural_changes
+    SET status = 'planning', plan_ref = NULL, confirmed_at = NULL, confirmation_token = NULL,
+        diff_summary = NULL, plan_output = NULL, error_message = $3
+    WHERE organization_id = $1 AND id = $2 RETURNING ${changeColumns}`, [change.organizationId, change.id, reason]);
+  await enqueue(client, boss, replanned, 'plan');
+  await appendAudit(client, environment, change, 'structural worker', 'structural_preview_outdated', 'planning', {
+    reason, planOutput: change.planOutput,
+  });
+}
+
+/** The runner found the environment's state marker naming another install: keep that evidence for the web app. */
+async function recordMarkerConflict(client: PoolClient, execution: OpenTofuEnvironment, error: unknown) {
+  if (!isInstallConflictError(error) || error.conflict.kind !== 'state_marker') return;
+  await recordInstallConflict(client, {
+    organizationId: execution.organizationId, environmentId: execution.environmentId, kind: 'state_marker',
+    otherInstallId: error.conflict.otherInstallId, evidence: { source: 'structural_worker', changeId: execution.changeId },
+    seenRunningAt: error.conflict.seenRunningAt ?? null,
+  });
+}
+
+function executionError(error: unknown) {
+  return error instanceof Error && error.message ? error.message : 'OpenTofu execution failed.';
+}

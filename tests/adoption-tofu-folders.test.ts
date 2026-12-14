@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OpenTofuEnvironment, PlannedResource } from '../packages/core/src/managed-resources';
 import type { OwnershipChange } from '../packages/core/src/resource-adoption';
 import { adoptedServiceAddress, adoptedServiceProviderId } from '../apps/worker/src/adoption-plan';
-import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import { planTimeLock, planWithLock } from './tofu-plan-fixture';
 
 const mocks = vi.hoisted(() => ({
@@ -51,7 +51,7 @@ vi.mock('node:fs/promises', async importOriginal => {
   };
 });
 vi.mock('node:child_process', () => ({ execFile: mocks.execFile, spawnSync: vi.fn() }));
-vi.mock('../apps/worker/src/gcp-user-credentials', () => ({
+vi.mock('../packages/gcp/src/gcp-user-credentials', () => ({
   getUserAccessToken: mocks.getUserAccessToken,
   describeCredentials: mocks.describeCredentials,
 }));

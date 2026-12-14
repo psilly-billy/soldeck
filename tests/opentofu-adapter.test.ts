@@ -8,14 +8,22 @@ import {
   StructuralApplyOutcomeUnknownError, StructuralApplyReconciliationError, StructuralRecoveryConflictError,
   type OpenTofuEnvironment, type PlannedResource, type StructuralRecoveryCommand,
 } from '../packages/core/src/managed-resources';
+import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
 import {
-  apisTurnedOnNote, buildOpenTofuVariables, checkRequiredGcpApis, fetchGoogleApi, GcpOpenTofuStructuralAdapter,
-  hasIamAuthDatabaseBinding, inspectExternalDatabase, parseOpenTofuPlan, readDatabaseDiskSize,
-  reconcileRuntimeCloudSqlIamUser, requiredApisForResources, runtimeServiceAccountEmail,
-} from '../apps/worker/src/opentofu-runner';
+  apisTurnedOnNote,
+  checkRequiredGcpApis,
+  fetchGoogleApi,
+  inspectExternalDatabase,
+  readDatabaseDiskSize,
+  requiredApisForResources,
+} from '../apps/worker/src/opentofu-google-apis';
+import { buildOpenTofuVariables } from '../apps/worker/src/opentofu-variables';
+import { hasIamAuthDatabaseBinding, reconcileRuntimeCloudSqlIamUser, runtimeServiceAccountEmail } from '../apps/worker/src/opentofu-runtime-iam';
+import { parseOpenTofuPlan } from '../apps/worker/src/opentofu-plan-checks';
 
-import { artifactDigest, artifactJson, InMemoryStructuralArtifactStore, readArtifact, structuralPlanKey } from '../apps/worker/src/structural-artifact-store';
-import type { DesiredRuntimeSqlUser, RuntimeSqlUserPort } from '../apps/worker/src/runtime-sql-user-reconciler';
+import { artifactDigest, artifactJson, readArtifact, structuralPlanKey } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
+import type { DesiredRuntimeSqlUser, RuntimeSqlUserPort } from '../packages/gcp/src/runtime-sql-user-reconciler';
 
 const execFile = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', () => ({ execFile }));

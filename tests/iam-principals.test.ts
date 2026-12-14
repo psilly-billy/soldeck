@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
-import { FakeIamAdapter, GcpIamAdapter } from '../apps/worker/src/gcp-iam';
+import { GcpIamAdapter } from '../packages/gcp/src/gcp-iam';
+import { FakeIamAdapter } from '../packages/gcp/src/fakes/gcp-iam';
 import { ACCESS_PRESETS } from '../packages/core/src';
 import { IamError } from '../packages/core/src/iam';
 import { DEFAULT_ORGANIZATION_ID, iam } from '../packages/db/src';

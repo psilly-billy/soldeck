@@ -13,16 +13,12 @@
  */
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import {
-  GcpCloudAuditAdapter,
-  GcpExternalResourceDiscoveryAdapter,
-  GcpUserTokenProvider,
-  SOLDECK_MANAGED_BY_LABEL,
-  SOLDECK_MANAGED_BY_VALUE,
-  type GcpFetch,
-} from '../../apps/worker/src/gcp-ops-adapter';
-import { GcpDatabaseAdminAdapter } from '../../apps/worker/src/gcp-database-admin';
-import { GcpDatabaseMetricsAdapter } from '../../apps/worker/src/gcp-database-metrics';
+import { GcpCloudAuditAdapter } from '../../packages/gcp/src/gcp-cloud-audit-adapter';
+import { GcpExternalResourceDiscoveryAdapter } from '../../packages/gcp/src/gcp-discovery-adapter';
+import { GcpUserTokenProvider, type GcpFetch } from '../../packages/gcp/src/gcp-token-provider';
+import { SOLDECK_MANAGED_BY_LABEL, SOLDECK_MANAGED_BY_VALUE } from '../../packages/gcp/src/gcp-resource-shapes';
+import { GcpDatabaseAdminAdapter } from '../../packages/gcp/src/gcp-database-admin';
+import { GcpDatabaseMetricsAdapter } from '../../packages/gcp/src/gcp-database-metrics';
 import type { CloudTarget, DatabaseTarget, ExternalResource } from '../../packages/core/src/index';
 import type { CloudSqlOperationHandle } from '../../packages/core/src/operations';
 import {

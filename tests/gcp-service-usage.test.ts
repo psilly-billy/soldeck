@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { GcpServiceUsageAdapter } from '../apps/worker/src/gcp-service-usage';
+import { GcpServiceUsageAdapter } from '../packages/gcp/src/gcp-service-usage';
 
 const projectId = 'example-project';
 const serviceName = 'run.googleapis.com';

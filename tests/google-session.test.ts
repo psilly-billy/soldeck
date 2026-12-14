@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
 import { SignInRequiredError } from '../packages/core/src/actor';
 import { authErrorResponse, authorizeRequest } from '../apps/web/src/auth';
 import {

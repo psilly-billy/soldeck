@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'vitest';
-import { FakeDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
-import { FakeJobsAdapter } from '../apps/worker/src/gcp-jobs';
-import { FakeDay2OperationsAdapter } from '../packages/core/src/operations';
+import { FakeDatabaseAdminAdapter } from '../packages/gcp/src/fakes/gcp-database-admin';
+import { FakeJobsAdapter } from '../packages/gcp/src/fakes/gcp-jobs';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { applications, DEFAULT_ORGANIZATION_ID, jobs, managedResources } from '../packages/db/src';
 import { databaseAdministration } from '../packages/db/src/database-admin';
 import { day2Operations } from '../packages/db/src/operations';

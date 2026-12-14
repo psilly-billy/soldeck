@@ -1,13 +1,14 @@
 import { BucketError } from '../../../packages/core/src/buckets';
 import { DatabaseDeleteRequestError } from '../../../packages/core/src/database-deletion';
 import type { ActorContext } from '../../../packages/core/src/actor';
-import { FakeSecretValueAdapter, type ManagedExtraType, type SecretValuePort } from '../../../packages/core/src/managed-extras';
+import { type ManagedExtraType, type SecretValuePort } from '../../../packages/core/src/managed-extras';
+import { FakeSecretValueAdapter } from '../../../packages/core/src/fakes/managed-extras';
 import { EditConfirmationRequiredError } from '../../../packages/core/src/managed-edits';
 import {
   ConfirmationRequiredError, EnvironmentLockedError, InvalidConfirmationError, InvalidManagedResource, ManagedResourceNotFound,
 } from '../../../packages/core/src/managed-resources';
 import { managedExtras } from '../../../packages/db/src/managed-extras';
-import { GcpDay2OperationsAdapter } from '../../worker/src/gcp-ops-adapter';
+import { GcpDay2OperationsAdapter } from '@soldeck/gcp/gcp-day2-operations-adapter';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { requestJson } from './json-body';

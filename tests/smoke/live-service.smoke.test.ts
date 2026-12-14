@@ -10,9 +10,10 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { expect, test, vi } from 'vitest';
 import { confirmOperationHandler, createOperationHandler, type GetOperationsService } from '../../apps/web/src/operations-api';
-import {
-  GcpApiError, GcpDay2OperationsAdapter, GcpDeploymentExecutionAdapter, GcpUserTokenProvider,
-} from '../../apps/worker/src/gcp-ops-adapter';
+import { GcpApiError } from '../../packages/gcp/src/gcp-api-error';
+import { GcpDay2OperationsAdapter } from '../../packages/gcp/src/gcp-day2-operations-adapter';
+import { GcpDeploymentExecutionAdapter } from '../../packages/gcp/src/gcp-deployment-adapter';
+import { GcpUserTokenProvider } from '../../packages/gcp/src/gcp-token-provider';
 import { parseApprovedImageDigest, type ServiceRolloutCheckpoint } from '../../packages/core/src/deployments';
 import { desiredTrafficConfigurationsMatch, effectiveTrafficMatches, OperationDeferredError, type DurableServiceTrafficExecutionContext, type OperationRecord, type ServiceTrafficTarget } from '../../packages/core/src/operations';
 import { applications, DEFAULT_ORGANIZATION_ID, LOCAL_DATABASE_URL } from '../../packages/db/src/index';

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { deleteDeletedDatabaseBackup } from '../apps/web/src/retained-backups-api';
 import type { ActorContext } from '../packages/core/src/actor';
-import { FakeRetainedDatabaseBackupAdapter, type RetainedDatabaseBackup } from '../packages/core/src/database-deletion';
+import { type RetainedDatabaseBackup } from '../packages/core/src/database-deletion';
+import { FakeRetainedDatabaseBackupAdapter } from '../packages/core/src/fakes/database-deletion';
 import { retainedDatabaseBackups } from '../packages/db/src/retained-backups';
 import { createHarness } from './harness';
 

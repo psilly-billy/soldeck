@@ -3,12 +3,12 @@ import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import {
   assertStructuralMutationAllowed,
   ExternalResourceMutationForbidden,
-  FakeExternalResourceDiscoveryAdapter,
   gcpConsoleUrl,
   type DiscoveredExternalResource,
   type ExternalResource,
   type ExternalResourceObservation,
 } from '../packages/core/src/external-resources';
+import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/fakes/external-resources';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import {
   EXTERNAL_RESOURCE_DISCOVERY_QUEUE,

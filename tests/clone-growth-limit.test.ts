@@ -8,8 +8,9 @@
  * `settings.userLabels`; `clone` and `PATCH` return an Operation that `operations.get` reports DONE.
  */
 import { beforeEach, afterEach, expect, test, vi } from 'vitest';
-import { GcpDay2OperationsAdapter, type GcpFetch } from '../apps/worker/src/gcp-ops-adapter';
-import { resetQuotaProjectMemory, userCredentials } from '../apps/worker/src/gcp-user-credentials';
+import { GcpDay2OperationsAdapter } from '../packages/gcp/src/gcp-day2-operations-adapter';
+import type { GcpFetch } from '../packages/gcp/src/gcp-token-provider';
+import { resetQuotaProjectMemory, userCredentials } from '../packages/gcp/src/gcp-user-credentials';
 import type { CloudSqlOperationHandle, DurableDatabaseExecutionContext } from '../packages/core/src/operations';
 import { buildCloneRequestPayload } from '../apps/web/src/components/workspace/database-manage-model';
 

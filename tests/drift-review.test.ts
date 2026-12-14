@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { FakeExternalResourceDiscoveryAdapter, type DiscoveredExternalResource } from '../packages/core/src/external-resources';
+import { type DiscoveredExternalResource } from '../packages/core/src/external-resources';
+import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/fakes/external-resources';
 import { driftReview, externalResources, runDiscoveryWorker } from '../packages/db/src/index';
 import { compareDiscoverySnapshots, normalizeDriftResource } from '../packages/db/src/discovery-snapshots';
 import type { DiscoverySnapshot } from '../packages/core/src/drift-review';

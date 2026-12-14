@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { describeLiveService } from '../apps/worker/src/gcp-adoption-reader';
-import { FakeResourceAdoptionAdapter } from '../apps/worker/src/resource-adoption-adapter';
+import { FakeResourceAdoptionAdapter } from '../apps/worker/src/fakes/resource-adoption-adapter';
 import { runResourceAdoptionWorker } from '../apps/worker/src/resource-adoption-worker';
 import { StateBucketClaimCheck } from '../apps/worker/src/resource-claim-check';
 import { fixedStateLocation } from '../apps/worker/src/state-location';
-import { GcsStructuralArtifactStore, InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-artifact-store';
+import { GcsStructuralArtifactStore } from '../packages/gcp/src/structural-artifact-store';
+import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import {
   CLAIM_CHECK_FAILED_REFUSAL, CLAIM_LABELS_CHANGED_REFUSAL, CLAIM_NAME_MISMATCH_REFUSAL, CLAIM_NOT_ORPHAN_REFUSAL,
   CLAIM_UNSUPPORTED_TYPE_REFUSAL, FOREIGN_INSTALL_CODE, FOREIGN_INSTALL_REFUSAL, claimLiveInstallRefusal,

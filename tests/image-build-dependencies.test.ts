@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { GcpApiError, GcpUserTokenProvider } from '../apps/worker/src/gcp-ops-adapter';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { GcpUserTokenProvider } from '../packages/gcp/src/gcp-token-provider';
 import { ensureImageBuildDependencies } from '../apps/worker/src/image-build-dependencies';
 import type { ImageCleanupSettings } from '../packages/core/src/image-cleanup';
-import { checkRequiredGcpApis } from '../apps/worker/src/opentofu-runner';
+import { checkRequiredGcpApis } from '../apps/worker/src/opentofu-google-apis';
 
-vi.mock('../apps/worker/src/opentofu-runner', async importOriginal => ({
-  ...await importOriginal<typeof import('../apps/worker/src/opentofu-runner')>(),
+vi.mock('../apps/worker/src/opentofu-google-apis', async importOriginal => ({
+  ...await importOriginal<typeof import('../apps/worker/src/opentofu-google-apis')>(),
   checkRequiredGcpApis: vi.fn(async () => []),
 }));
 

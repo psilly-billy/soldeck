@@ -5,13 +5,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ getUserAccessToken: vi.fn() }));
-vi.mock('../apps/worker/src/gcp-user-credentials', async original => ({
-  ...(await original<typeof import('../apps/worker/src/gcp-user-credentials')>()),
+vi.mock('../packages/gcp/src/gcp-user-credentials', async original => ({
+  ...(await original<typeof import('../packages/gcp/src/gcp-user-credentials')>()),
   getUserAccessToken: mocks.getUserAccessToken,
 }));
 
 import { readCloudRunService } from '../apps/worker/src/gcp-adoption-reader';
-import { GoogleCallError } from '../apps/worker/src/gcp-denied';
+import { GoogleCallError } from '../packages/gcp/src/gcp-denied';
 
 const identity = { projectId: 'example-project', region: 'us-central1', nativeName: 'web' };
 const SERVICE = 'projects/example-project/locations/us-central1/services/web';

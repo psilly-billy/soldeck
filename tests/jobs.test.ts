@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { FakeJobsAdapter } from '../apps/worker/src/gcp-jobs';
+import { FakeJobsAdapter } from '../packages/gcp/src/fakes/gcp-jobs';
 import { JobError } from '../packages/core/src';
 import { applications, DEFAULT_ORGANIZATION_ID, jobs } from '../packages/db/src';
 import { createHarness } from './harness';

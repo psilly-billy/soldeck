@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
-import { GcpDay2OperationsAdapter } from '../apps/worker/src/gcp-ops-adapter';
+import { GcpDay2OperationsAdapter } from '../packages/gcp/src/gcp-day2-operations-adapter';
 import {
-  CloudSqlSubmissionRejectedError, FakeDay2OperationsAdapter, InvalidOperationError, OperationSubmissionUnknownError,
+  CloudSqlSubmissionRejectedError, InvalidOperationError, OperationSubmissionUnknownError,
   type TemporaryBucketGrant,
 } from '../packages/core/src/operations';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { DAY2_OPERATION_QUEUE, DEFAULT_ORGANIZATION_ID as org, day2Operations, runOperationsWorker } from '../packages/db/src/index';
 import { createHarness } from './harness';
 

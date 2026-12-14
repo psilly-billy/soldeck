@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { cloudTargets, createDatabase, DEFAULT_ORGANIZATION_ID, migrate } from '../packages/db/src/index';
-import type { LegacyOperatorDescription, LegacyOperatorRemoval } from '../apps/worker/src/gcp-legacy-operator';
-import { GcpApiError } from '../apps/worker/src/gcp-ops-adapter';
+import type { LegacyOperatorDescription, LegacyOperatorRemoval } from '../packages/gcp/src/gcp-legacy-operator';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
 import { legacyOperatorRoutes } from '../apps/web/src/legacy-operator-api';
 import { createTestDatabase, type TestDatabase } from './test-database';
 

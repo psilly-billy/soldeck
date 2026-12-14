@@ -15,7 +15,7 @@
  * that change on every update (etag, generation, timestamps) are never set back by a plan. What is
  * still filtered, and why, is listed in NOISE below.
  */
-import type { TofuPlanView } from './structural-apply-recovery';
+import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 import type { CoveredPaths } from './service-env';
 import { planNameMap, planResourceLabel, planResourceName } from './plan-names';
 

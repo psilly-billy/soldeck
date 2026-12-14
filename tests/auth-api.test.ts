@@ -12,14 +12,14 @@ import { createTestDatabase, type TestDatabase } from './test-database';
 import { auditLogExplorer } from '../packages/db/src/audit-log';
 import { databaseAdministration } from '../packages/db/src/database-admin';
 import { day2Operations } from '../packages/db/src/operations';
-import { FakeDay2OperationsAdapter } from '../packages/core/src/operations';
-import { FakeDatabaseAdminAdapter } from '../apps/worker/src/gcp-database-admin';
+import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
+import { FakeDatabaseAdminAdapter } from '../packages/gcp/src/fakes/gcp-database-admin';
 import type { ActorContext } from '../packages/core/src/actor';
 import type { AdminMutationRecord, AdminMutationResult } from '../packages/core/src/database-admin';
 import {
   createMemoryGoogleSessionStore, setGoogleSessionDependencies,
 } from '../apps/web/src/google-session';
-import { FakeAccountAccessAdapter } from '../packages/core/src/gcp-permissions';
+import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
 import {
   createApplication,
   requestApplicationDeletion,

@@ -4,13 +4,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { OwnershipChange, OwnershipPreview } from '../../../packages/core/src/resource-adoption';
 import { adoptedServiceAddress, adoptedServiceProviderId, adoptedServiceStatePrefix, verifyAdoptionPlan } from './adoption-plan';
-import { describeLiveService, readCloudRunService } from './gcp-adoption-reader';
-import { GoogleCallError } from './gcp-denied';
-import { artifactDigest, readArtifact, writtenGeneration, type StructuralArtifactStore } from './structural-artifact-store';
+import { type describeLiveService, readCloudRunService } from './gcp-adoption-reader';
+import { GoogleCallError } from '@soldeck/gcp/gcp-denied';
+import { artifactDigest, readArtifact, writtenGeneration, type StructuralArtifactStore } from '@soldeck/gcp/structural-artifact-store';
 import { fixedStateLocation, RecordsBucketMissingError, type ResolveStateOptions, type StateLocationResolver } from './state-location';
 import { TeardownNetworkDelayError } from '@soldeck/core';
 import { OpenTofuCommandError } from './structural-transient-retry';
-import type { TofuStateLockStore } from './tofu-state-lock';
+import type { TofuStateLockStore } from '@soldeck/gcp/tofu-state-lock';
 import {
   copyPrivateFile, createPrivateWorkFolder, initTofuSession, limitMessage, redactSensitiveText, removeWorkFolder,
   TofuCommandFailure, writePrivateFile,
@@ -98,7 +98,7 @@ function shownFailure(error: unknown): never {
 
 type State = { version: string | null; exactBinding: boolean };
 
-function statePrefix(change: OwnershipChange) {
+export function statePrefix(change: OwnershipChange) {
   if (!change.environmentId) throw new StaleOwnershipPreview('The Environment was deleted.');
   return adoptedServiceStatePrefix(change.organizationId, change.environmentId, change.managedResourceId);
 }
@@ -114,7 +114,7 @@ export function adoptionSetupNote(projectId: string) {
     'It then checks with OpenTofu that the takeover imports exactly this service and changes nothing, and only then imports it.';
 }
 
-function previewOf(change: OwnershipChange, live?: ReturnType<typeof describeLiveService>): OwnershipPreview {
+export function previewOf(change: OwnershipChange, live?: ReturnType<typeof describeLiveService>): OwnershipPreview {
   const canConfirm = change.action === 'release' || live?.spec !== undefined;
   return {
     identity: change.identity, stateAddress: adoptedServiceAddress, canConfirm,
@@ -319,56 +319,5 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
     }
     if (state.version && state.exactBinding === (change.action === 'adopt')) return 'complete';
     return 'unknown';
-  }
-}
-
-export class FakeResourceAdoptionAdapter implements AdoptionExecutionPort {
-  readonly bindings = new Map<string, { revision: number; present: boolean }>();
-  /** Live Cloud Run labels by service name (none by default). */
-  readonly labels = new Map<string, Record<string, string>>();
-  readonly drift = new Set<string>();
-  readonly unsupported = new Set<string>();
-  readonly uncertain = new Set<string>();
-
-  async plan(change: OwnershipChange) {
-    const state = this.bindings.get(statePrefix(change));
-    if ((state?.present ?? false) !== (change.action === 'release')) throw new StaleOwnershipPreview('The isolated binding has changed.');
-    const live = describeLiveService(change.identity, {
-      name: adoptedServiceProviderId(change.identity), uid: 'fake-service', etag: 'initial',
-      ingress: 'INGRESS_TRAFFIC_ALL', labels: this.labels.get(change.identity.nativeName),
-      template: {
-        containers: [{ image: 'fake/image', resources: { limits: {
-          cpu: this.unsupported.has(change.identity.nativeName) ? '8' : '1', memory: '512Mi',
-        } }, ports: [{ containerPort: 8080 }] }],
-        scaling: { minInstanceCount: 0, maxInstanceCount: 10 },
-        maxInstanceRequestConcurrency: 80, timeout: '300s',
-      },
-    }, change.claim);
-    return { preview: previewOf(change, change.action === 'adopt' ? live : undefined), snapshot: {
-      fingerprint: 'initial', stateVersion: String(this.bindings.get(statePrefix(change))?.revision ?? 0),
-      bundleDigest: change.action === 'adopt' ? change.id : null,
-    } };
-  }
-
-  async verify(change: OwnershipChange, snapshot: OwnershipSnapshot) {
-    if (this.drift.has(change.identity.nativeName) ||
-        String(this.bindings.get(statePrefix(change))?.revision ?? 0) !== snapshot.stateVersion) {
-      throw new StaleOwnershipPreview('The service or its isolated state changed. Request a new preview.');
-    }
-  }
-
-  async mutate(change: OwnershipChange, snapshot: OwnershipSnapshot) {
-    await this.verify(change, snapshot);
-    this.bindings.set(statePrefix(change), {
-      revision: Number(snapshot.stateVersion) + 1,
-      present: change.action === 'adopt',
-    });
-    if (this.uncertain.has(change.identity.nativeName)) throw new Error('Fake interrupted mutation.');
-  }
-
-  async inspect(change: OwnershipChange, snapshot: OwnershipSnapshot) {
-    const state = this.bindings.get(statePrefix(change));
-    if (String(state?.revision ?? 0) === snapshot.stateVersion) return 'unchanged';
-    return state?.present === (change.action === 'adopt') ? 'complete' : 'unknown';
   }
 }

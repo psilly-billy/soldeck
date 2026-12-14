@@ -5,14 +5,16 @@ import {
   type ImagesInUse, type RepositoryImage, type ServiceRevisions,
 } from '../packages/core/src/image-cleanup';
 import { canonicalCleanupPolicies, type ArtifactCleanupPolicies } from '../packages/core/src/image-cleanup';
-import { isEtagGuardedWrite } from '../apps/worker/src/transient-read';
-import { GcpApiError, GcpDeploymentExecutionAdapter, GcpUserTokenProvider, isClosedRegionAnswer } from '../apps/worker/src/gcp-ops-adapter';
+import { isEtagGuardedWrite } from '../packages/gcp/src/transient-read';
+import { GcpApiError, isClosedRegionAnswer } from '../packages/gcp/src/gcp-api-error';
+import { GcpDeploymentExecutionAdapter } from '../packages/gcp/src/gcp-deployment-adapter';
+import { GcpUserTokenProvider } from '../packages/gcp/src/gcp-token-provider';
 import {
   applyImageCleanup, checkImageMarks, clearUnusedImageMark, ImageCleanupPreviewChanged, previewImageCleanup, readImagesInUse,
   refreshUnusedImageMarks, rolloutImageCleanup, type DeletedRevision,
-} from '../apps/worker/src/image-cleanup';
+} from '../packages/gcp/src/image-cleanup';
 import type { DeploymentExecution } from '../packages/core/src/deployments';
-import { MAX_REVISIONS_PER_APPLY } from '../apps/worker/src/image-cleanup';
+import { MAX_REVISIONS_PER_APPLY } from '../packages/gcp/src/image-cleanup';
 import { EU_ONLY_POLICY, NO_LOCATION_POLICY } from './location-policy-answers';
 
 /**
