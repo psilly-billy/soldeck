@@ -106,7 +106,7 @@ const validContext = {
   auditEvidence: { logEntryId: 'audit-entry-1', summary: 'Verified UPDATE_USER' },
 };
 
-test('H4: accepts authentic wire-shaped Cloud Audit Log start entries across all five Cloud SQL methods, both authentic logNames, and both operation correlation fields', async () => {
+test('accepts authentic wire-shaped Cloud Audit Log start entries across all five Cloud SQL methods, both authentic logNames, and both operation correlation fields', async () => {
   const methodCases: Array<{
     kind: AdminMutationKind;
     opType: string;
@@ -234,7 +234,7 @@ test('H4: accepts authentic wire-shaped Cloud Audit Log start entries across all
   await expect(opIdOnly.verifyMutationOperation(target, 'rotate_password', handle, startedAt, validContext)).resolves.toBeUndefined();
 });
 
-test('H3: pending and running non-rotation operations require verified audit evidence, reject unknown status, and enforce endedAt', async () => {
+test('pending and running non-rotation operations require verified audit evidence, reject unknown status, and enforce endedAt', async () => {
   for (const status of ['PENDING', 'RUNNING'] as const) {
     const adapter = makeAdapter({
       operation: {
@@ -312,7 +312,7 @@ test('rejects operation with missing operation.user even on non-rotation single-
   ).rejects.toThrow('principal is missing');
 });
 
-test('H4: fails closed on forged custom logName, old sqladmin serviceName, .insert method, conflicting IDs, completion-only entry, and Logging API errors', async () => {
+test('fails closed on forged custom logName, old sqladmin serviceName, .insert method, conflicting IDs, completion-only entry, and Logging API errors', async () => {
   const base = makeWireAuditStartEntry();
   const cases: Array<[string, Record<string, unknown>]> = [
     ['wrong insertId', makeWireAuditStartEntry({ insertId: 'different-id' })],
@@ -379,7 +379,7 @@ test('H4: fails closed on forged custom logName, old sqladmin serviceName, .inse
   expect(err.message).not.toContain('RAW_AUDIT_PAYLOAD_SECRET');
 });
 
-test('F5: completed single-candidate create_user operation still requires verified Cloud Audit Log evidence', async () => {
+test('completed single-candidate create_user operation still requires verified Cloud Audit Log evidence', async () => {
   const adapter = makeAdapter({
     operation: {
       name: 'op-rot-1',

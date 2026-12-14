@@ -1,5 +1,5 @@
 /**
- * Round 18: a resource Soldeck did not create can be deleted from Soldeck. The server asks first
+ * A resource Soldeck did not create can be deleted from Soldeck. The server asks first
  * (one 409 with every warning), wants the typed name and, for a database, the backup choice, then
  * deletes it through the Google API as the signed-in account, as a tracked operation. No real GCP:
  * the Google side is `FakeGoogleResourceDeletionAdapter` / `FakeBucketsAdapter`.

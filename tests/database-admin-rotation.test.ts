@@ -77,7 +77,7 @@ test('SQL rejection or failure after cutover approval destroys staging and never
   }
 });
 
-test('M3: adopt_destination_version verifies payload with timingSafeEqual and rejects wrong version, disabled version, or missing staging', async () => {
+test('adopt_destination_version verifies payload with timingSafeEqual and rejects wrong version, disabled version, or missing staging', async () => {
   const f = await fixture('publish-unknown');
   const publishOnce = f.port.publishDestinationPassword.bind(f.port);
   const publish = vi.spyOn(f.port, 'publishDestinationPassword').mockImplementationOnce(async (...args) => {
@@ -237,7 +237,7 @@ test('the GCP adapter verifies ownership, enabled state, and constant-time paylo
   expect(fetchImpl).not.toHaveBeenCalled();
 });
 
-test('M4: GCP adapter verifyMutationOperation rejects wrong principal, multiple candidates across pages, wrong object state, and rotation without audit evidence', async () => {
+test('GCP adapter verifyMutationOperation rejects wrong principal, multiple candidates across pages, wrong object state, and rotation without audit evidence', async () => {
   const target = {
     organizationId: org, id: randomUUID(), cloudTargetId: randomUUID(), projectId: 'soldeck-m4-test',
     name: 'main', region: 'europe-west1', applicationId: null, environmentId: randomUUID(),
@@ -356,7 +356,7 @@ test('M4: GCP adapter verifyMutationOperation rejects wrong principal, multiple 
   ).resolves.toBeUndefined();
 });
 
-test('M3: GCP adapter disableDestinationSecretVersion disables enabled owned numeric versions idempotently and rejects invalid targets', async () => {
+test('GCP adapter disableDestinationSecretVersion disables enabled owned numeric versions idempotently and rejects invalid targets', async () => {
   const target = {
     organizationId: org, id: randomUUID(), cloudTargetId: randomUUID(), projectId: 'soldeck-disable-test',
     name: 'main', region: 'europe-west1', applicationId: null, environmentId: randomUUID(),
@@ -387,7 +387,7 @@ test('M3: GCP adapter disableDestinationSecretVersion disables enabled owned num
   await expect(adapter.disableDestinationSecretVersion(target, { secretId: 'db-password', secretVersion: 'latest' })).rejects.toThrow();
 });
 
-test('M4/M2: GCP adapter fails closed when Cloud SQL operation pagination exceeds the 50-page cap', async () => {
+test('GCP adapter fails closed when Cloud SQL operation pagination exceeds the 50-page cap', async () => {
   const target = {
     organizationId: org, id: randomUUID(), cloudTargetId: randomUUID(), projectId: 'soldeck-cap-test',
     name: 'main', region: 'europe-west1', applicationId: null, environmentId: randomUUID(),

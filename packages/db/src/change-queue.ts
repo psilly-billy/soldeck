@@ -1,5 +1,5 @@
 /**
- * The one server helper for "this request would have to wait for a running change" (round 20).
+ * The one server helper for "this request would have to wait for a running change".
  *
  * A running change keeps its project row locked (`FOR SHARE OF ct`, and its environment row) for
  * its whole transaction: the structural, teardown, adoption, deployment and operation workers do

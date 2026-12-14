@@ -43,15 +43,15 @@ export function repeatUntilDone(everyMs: number, step: () => Promise<boolean>): 
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const run = async () => {
-    let done = false;
+    let done: boolean;
     try {
       done = await step();
     } catch {
       done = false;
     }
-    if (!stopped && !done) timer = setTimeout(run, everyMs);
+    if (!stopped && !done) timer = setTimeout(() => void run(), everyMs);
   };
-  timer = setTimeout(run, everyMs);
+  timer = setTimeout(() => void run(), everyMs);
   return () => {
     stopped = true;
     clearTimeout(timer);

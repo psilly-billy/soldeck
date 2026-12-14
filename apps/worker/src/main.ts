@@ -72,7 +72,7 @@ const useFake = process.env.SOLDECK_USE_FAKE_CLOUD === 'true';
 const tokenProvider = new GcpUserTokenProvider();
 const githubApp = githubAppClientFromEnv(process.env);
 
-// The connection check is read-only: it never changes the project (round 17).
+// The connection check is read-only: it never changes the project.
 const verificationAdapter: CloudExecutionPort = useFake
   ? {
       async verifyCloudTarget() {
@@ -167,7 +167,7 @@ try {
       readSessionAccount: async () => (await readSoldeckSession(pool))?.account ?? null,
       readGcloudAccount: () => accountPort.signedInAccount(),
       log: line => console.log(line),
-      // The worker leaves alone every stored project the signed-in account cannot reach (round 21).
+      // The worker leaves alone every stored project the signed-in account cannot reach.
       readHiddenProjects: async account => ({
         organizationId: DEFAULT_ORGANIZATION_ID,
         ...await resolveProjectReach(pool, useFake ? fakeProjectLifecycle : projectLifecycle, DEFAULT_ORGANIZATION_ID, account),
@@ -183,7 +183,7 @@ try {
     });
     await runDiscoveryWorker(pool, boss, discoveryAdapter, useFake ? undefined
       : (target, context) => discoverGcpProjectArchitecture(tokenProvider, target.projectId, syncReads, context?.syncId),
-    // A project deleted in Google Cloud outside Soldeck joins the deleted projects (round 21).
+    // A project deleted in Google Cloud outside Soldeck joins the deleted projects.
     useFake ? undefined : target => projectLifecycle.readProject(target.projectId));
     // A deleted project restored and deleted again outside Soldeck: its 30 days count from the later deletion.
     await runDeletedProjectTimesWorker(pool, boss, useFake ? fakeProjectLifecycle : projectLifecycle);
@@ -208,7 +208,7 @@ try {
           store: new GcsStructuralArtifactStore(`${projectId}-soldeck-state`, refresh => getUserAccessToken({ forceRefresh: refresh })),
         })));
     }
-    await runAuditTeardownWorker(pool, boss, auditAdapter, destroyAdapter);
+    await runAuditTeardownWorker(pool, boss, auditAdapter, destroyAdapter, { stopping: shutdown.signal });
     // Deletes one resource in Google Cloud as the signed-in account.
     const resourceDeletion = useFake ? new FakeGoogleResourceDeletionAdapter() : new GcpResourceDeletionAdapter(tokenProvider);
     // Deleting an Application: watches the teardowns of its Environments, deletes what was added

@@ -1,5 +1,5 @@
 /**
- * Overridable warnings (round 17).
+ * Overridable warnings.
  *
  * Soldeck adds no restrictions on top of Google Cloud. A safety check that is not a GCP permission
  * and not a data-integrity guard never refuses outright: the server answers HTTP 409 with

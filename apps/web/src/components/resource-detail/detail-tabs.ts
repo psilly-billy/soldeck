@@ -102,7 +102,7 @@ export const DETAIL_TAB_SPECS: Readonly<Record<ResourceKind, DetailTabSpec>> = {
   },
   secret: {
     tabs: [{ id: SECRET_VERSIONS_TAB, label: 'Versions' }],
-    // No Logs & Metrics tab for Secrets (round 8 contract). Its recent changes in GCP are listed under Versions.
+    // No Logs & Metrics tab for Secrets . Its recent changes in GCP are listed under Versions.
     observability: false,
     aliases: {
       logs: { tab: SECRET_VERSIONS_TAB },

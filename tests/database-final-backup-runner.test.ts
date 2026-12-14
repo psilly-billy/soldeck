@@ -150,7 +150,7 @@ describe('deleting a Cloud SQL instance with a final backup', () => {
     projectId: 'example-project', deletions: extra, choices: new Map([['orders-db', backup]]), http: sql.http, sleep: async () => {},
   });
 
-  it('says "1 day", not "1 days" (seen live in round 19)', async () => {
+  it('says "1 day", not "1 days" (seen live)', async () => {
     await expect(run(fakeSql({ state: 'RUNNABLE' }), finalBackup(1).backup))
       .resolves.toEqual(['Deleted orders-db. Cloud SQL keeps its final backup for 1 day.']);
   });
@@ -304,7 +304,7 @@ describe('environment teardown with databases', () => {
 });
 
 /**
- * Round 19, found live: Google refuses to delete a private service connection for a long time after
+ * Found live: Google refuses to delete a private service connection for a long time after
  * the Cloud SQL instance on it is deleted, so the worker removes the peering on the network's side.
  */
 describe('private service connection of a deleted database', () => {

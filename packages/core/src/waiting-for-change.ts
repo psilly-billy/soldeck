@@ -1,5 +1,5 @@
 /**
- * "Waiting for <change> to finish in <project>." (round 20)
+ * "Waiting for <change> to finish in <project>."
  *
  * One change at a time per project is a data-integrity guard: a running change keeps the project
  * row locked in the database, and a second action on the same project has to wait for it. The

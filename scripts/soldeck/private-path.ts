@@ -18,6 +18,7 @@ import { execFile } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
+import { windowsPowerShellEnvironment, windowsPowerShellProgram, windowsSystemRoot } from '../../packages/core/src/windows-powershell';
 
 /** What the privacy steps run; tests replace it. */
 export interface PrivacyCommands {
@@ -26,13 +27,16 @@ export interface PrivacyCommands {
   run(file: string, args: string[]): Promise<{ ok: boolean; stdout: string; stderr: string }>;
 }
 
-function runProgram(file: string, args: string[]): Promise<{ ok: boolean; stdout: string; stderr: string }> {
-  return new Promise(resolve => {
-    execFile(file, args, { timeout: 30_000, windowsHide: true }, (error, stdout, stderr) => {
-      resolve({ ok: !error, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
-    });
+/** Runs `file` by itself (no shell); `env` replaces the environment when given. */
+type ProgramRunner = (
+  file: string, args: string[], env?: NodeJS.ProcessEnv,
+) => Promise<{ ok: boolean; stdout: string; stderr: string }>;
+
+const runProgram: ProgramRunner = (file, args, env) => new Promise(resolve => {
+  execFile(file, args, { timeout: 30_000, windowsHide: true, ...(env ? { env } : {}) }, (error, stdout, stderr) => {
+    resolve({ ok: !error, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
   });
-}
+});
 
 type WindowsProgram = 'icacls' | 'whoami' | 'powershell';
 const WINDOWS_PROGRAMS = new Set<string>(['icacls', 'whoami', 'powershell']);
@@ -42,15 +46,21 @@ const WINDOWS_PROGRAMS = new Set<string>(['icacls', 'whoami', 'powershell']);
  * on PATH (Git for Windows puts a Unix `whoami` there, which prints a name, not a security id).
  */
 export function windowsSystemProgram(name: WindowsProgram, env: Record<string, string | undefined> = process.env): string {
-  const root = env.SystemRoot || env.SYSTEMROOT || env.windir || 'C:\\Windows';
-  return name === 'powershell'
-    ? win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    : win32.join(root, 'System32', `${name}.exe`);
+  const root = windowsSystemRoot(env);
+  return name === 'powershell' ? windowsPowerShellProgram(root) : win32.join(root, 'System32', `${name}.exe`);
 }
 
-export const systemPrivacyCommands = (platform: NodeJS.Platform = process.platform, run: PrivacyCommands['run'] = runProgram): PrivacyCommands => ({
+/**
+ * The real programs. On Windows, PowerShell gets only its own modules folder (see windows-powershell.ts): started
+ * from PowerShell 7 it would otherwise fail to load Get-Acl, and the path's owner could not be read.
+ */
+export const systemPrivacyCommands = (platform: NodeJS.Platform = process.platform, run: ProgramRunner = runProgram): PrivacyCommands => ({
   platform,
-  run: (file, args) => run(platform === 'win32' && WINDOWS_PROGRAMS.has(file) ? windowsSystemProgram(file as WindowsProgram) : file, args),
+  run: (file, args) => {
+    if (platform !== 'win32' || !WINDOWS_PROGRAMS.has(file)) return run(file, args);
+    const program = windowsSystemProgram(file as WindowsProgram);
+    return file === 'powershell' ? run(program, args, windowsPowerShellEnvironment()) : run(program, args);
+  },
 });
 
 /** Who keeps access on Windows besides the user: SYSTEM and Administrators (who can take any file anyway). */

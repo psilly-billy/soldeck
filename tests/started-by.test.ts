@@ -1,5 +1,4 @@
-import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { postDeployment } from '../apps/web/src/deployments-api';
 import { createOperationHandler } from '../apps/web/src/operations-api';
 import type { ActorContext } from '../packages/core/src/actor';

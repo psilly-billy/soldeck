@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * "Waiting for <change> to finish in <project>." (round 20).
+ * "Waiting for <change> to finish in <project>.".
  *
  * `WaitingForChangeNotice` is the one way the sentence is shown: the running change is a link to
  * the place where it is shown, and the region is announced to screen readers (`role="status"`).

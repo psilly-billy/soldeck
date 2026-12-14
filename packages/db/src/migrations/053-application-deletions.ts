@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 
 /**
- * Round 18: deleting an Application removes everything it owns in Google Cloud, then Soldeck's
+ * Deleting an Application removes everything it owns in Google Cloud, then Soldeck's
  * records. The run is tracked here so it survives a reload and a worker restart, shows per-resource
  * progress, and can be retried or cancelled after a partial failure.
  * Additive only: one new table and its indexes. Nothing existing is changed.

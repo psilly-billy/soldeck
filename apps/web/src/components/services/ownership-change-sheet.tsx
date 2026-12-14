@@ -210,7 +210,8 @@ export function OwnershipChangeSheet({
   useEffect(() => {
     if (!open || !change || !ACTIVE_STATUS.has(change.status)) return;
     const controller = new AbortController();
-    const timer = setTimeout(async () => {
+    // Catches its own errors and shows them.
+    const poll = async () => {
       try {
         const next = await fetchJson<OwnershipChange>(
           `/api/ownership-changes/${encodeURIComponent(change.id)}`,
@@ -229,7 +230,8 @@ export function OwnershipChangeSheet({
           setError(errorMessage(pollError, 'Could not read ownership change status.'));
         }
       }
-    }, POLL_MS);
+    };
+    const timer = setTimeout(() => void poll(), POLL_MS);
     return () => {
       clearTimeout(timer);
       controller.abort();

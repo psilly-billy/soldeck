@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * A one-time, dismissible note for projects connected before round 17: they still have the
+ * A one-time, dismissible note for projects connected by an older version of Soldeck: they still have the
  * `soldeck-operator` service account that Soldeck used to act through. Soldeck no longer uses it
  * and never removes it on its own. The note gives the commands to delete it by hand and a
  * "Remove it for me" button that, after a confirmation listing exactly what goes, removes it as

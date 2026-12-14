@@ -208,6 +208,19 @@ describe('Delete project in the Danger zone', () => {
     expect(gatedReason(deleteButton())).toBe('Remove what Soldeck manages in this project first.');
   });
 
+  it('says what to remove first while the Google account check has not answered yet, not "Checking…"', async () => {
+    const answered = stub({
+      preview: { ...emptyPreview, blockers: [{ kind: 'work', message: 'A change is still running in this project.', href: '/activity?projectId=target-1', linkLabel: 'Open Activity' }] },
+    });
+    // The account check never answers.
+    vi.stubGlobal('fetch', vi.fn((input: string | URL, init?: RequestInit) =>
+      String(input).includes('/access') ? new Promise<Response>(() => {}) : answered(input, init)));
+    shown(<DeleteProject disconnected={false} />);
+    expect(await screen.findByText(/A change is still running in this project\./)).toBeTruthy();
+    expect(isBlocked(deleteButton())).toBe(true);
+    expect(gatedReason(deleteButton())).toBe('Remove what Soldeck manages in this project first.');
+  });
+
   it('closes the dialog and shows what is left when the server refuses because something was added meanwhile', async () => {
     let asked = 0;
     const withBlocker: ProjectDeletionPreview = {

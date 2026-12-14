@@ -1,7 +1,7 @@
 import { GcpApiError, GcpUserTokenProvider } from './gcp-ops-adapter';
 
 /**
- * Projects connected before round 17 have a `soldeck-operator` service account that Soldeck used
+ * Projects connected by an older version of Soldeck have a `soldeck-operator` service account that Soldeck used
  * to act through. Soldeck no longer uses it. This module tells the user what that account still
  * holds and, only when the user asks, removes it: its own project roles, its roles on every state
  * bucket Soldeck used for the project (the project's own bucket and, on installs that set

@@ -1,5 +1,5 @@
 /**
- * What the browser remembers about one Google account's projects (round 21).
+ * What the browser remembers about one Google account's projects.
  *
  * When the signed-in account changes, nothing of the previous account's projects may stay behind.
  * Pages reload on sign-in and sign-out, which drops everything held in memory. localStorage

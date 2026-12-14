@@ -672,7 +672,7 @@ function createdAtOf(metadata: Record<string, unknown> | null | undefined): stri
  * `this_unrecorded` (an admin can claim it later).
  *
  * A resource labelled with one of this install's environments but another install's id means this
- * database is a copy of that install's: the environment's conflict is recorded (round 14).
+ * database is a copy of that install's: the environment's conflict is recorded.
  */
 export async function classifySoldeckLabelled<T extends DiscoveredExternalResource>(
   db: Pool | PoolClient, resources: readonly T[], options: { projectId?: string } = {},

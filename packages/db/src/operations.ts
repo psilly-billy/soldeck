@@ -562,7 +562,7 @@ async function lockDatabaseTargets(client: PoolClient, organizationId: string, t
 }
 
 /**
- * Who checks the copied-database warning of an operation (round 17):
+ * Who checks the copied-database warning of an operation:
  * - a request (`confirmed`: the codes it accepted; `operationId` when it confirms an existing
  *   operation): asks first with HTTP 409 `confirmation_required` unless `copied_database` was
  *   accepted now or when the operation was requested;
@@ -2670,12 +2670,26 @@ function createTrafficExecutionContext(
   };
 }
 
+/**
+ * True when operation `o` has a job that will still run: one waiting, or one running whose worker is
+ * alive. An operation has one job at a time; the sweep adds one only where this is false.
+ */
+const operationHasLiveJob = `EXISTS (
+  SELECT 1 FROM pgboss.job j WHERE j.name = $1
+    AND j.data->>'organizationId' = o.organization_id::text AND j.data->>'operationId' = o.id::text
+    AND (j.state IN ('created', 'retry') OR
+      (j.state = 'active' AND j.started_on + j.expire_seconds * interval '1 second' > clock_timestamp()
+        AND NOT (o.status = 'running' AND o.worker_lease_token IS NOT NULL
+          AND o.worker_lease_expires_at <= clock_timestamp())))
+)`;
+
 export async function reconcileOperations(pool: Pool, boss: PgBoss): Promise<void> {
   await transaction(pool, async client => {
     const { rows } = await client.query<{
-      organizationId: string; id: string; resourceName: string; parameters: Record<string, unknown>;
+      organizationId: string; id: string; resourceName: string; parameters: Record<string, unknown>; liveJob: boolean;
     }>(`
-      SELECT o.organization_id AS "organizationId", o.id, o.resource_name AS "resourceName", o.parameters
+      SELECT o.organization_id AS "organizationId", o.id, o.resource_name AS "resourceName", o.parameters,
+        ${operationHasLiveJob} AS "liveJob"
       FROM operations o
       WHERE o.status IN ('queued', 'running')
         AND (o.worker_lease_token IS NULL OR o.worker_lease_expires_at <= clock_timestamp())
@@ -2688,14 +2702,7 @@ export async function reconcileOperations(pool: Pool, boss: PgBoss): Promise<voi
           SELECT 1 FROM operation_provider_steps s
           WHERE s.organization_id = o.organization_id AND s.operation_id = o.id
             AND s.state = 'submitting' AND s.provider_operation_name IS NULL
-        ) OR NOT EXISTS (
-          SELECT 1 FROM pgboss.job j WHERE j.name = $1
-            AND j.data->>'organizationId' = o.organization_id::text AND j.data->>'operationId' = o.id::text
-            AND (j.state IN ('created', 'retry') OR
-              (j.state = 'active' AND j.started_on + j.expire_seconds * interval '1 second' > clock_timestamp()
-                AND NOT (o.status = 'running' AND o.worker_lease_token IS NOT NULL
-                  AND o.worker_lease_expires_at <= clock_timestamp())))
-        ))
+        ) OR NOT ${operationHasLiveJob})
       ORDER BY o.reconcile_after NULLS FIRST, o.created_at
       LIMIT 100 FOR UPDATE OF o SKIP LOCKED
     `, [DAY2_OPERATION_QUEUE]);
@@ -2716,7 +2723,9 @@ export async function reconcileOperations(pool: Pool, boss: PgBoss): Promise<voi
             worker_lease_token = NULL, worker_lease_expires_at = NULL
           WHERE organization_id = $1 AND id = $2
         `, [row.organizationId, row.id, JSON.stringify({ state: 'submission_unknown', nextAttemptAt: null, message })]);
-      } else {
+      } else if (!row.liveJob) {
+        // A traffic change cut off mid-submission is resolved by its job; one that already has a
+        // job waiting (the worker signed out, or the project out of reach) gets no second one.
         await enqueueOperation(client, boss, row.organizationId, row.id);
       }
     }

@@ -262,7 +262,7 @@
   .collapsible-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }
 @media (max-width: 560px) {
-  /* Phones (N15): two rows, so every destination shows in full. Brand and System health on the
+  /* Phones: two rows, so every destination shows in full. Brand and System health on the
      first, the navigation across the full width on the second. */
   .sidebar { flex-wrap: wrap; row-gap: 4px; }
   .sidebar-footer { margin-left: auto; }

@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Projects deleted in Google Cloud (round 21), on the Projects page under the managed ones. A
+ * Projects deleted in Google Cloud, on the Projects page under the managed ones. A
  * project lands here when it was deleted from Soldeck, or when Soldeck finds it deleted during a
  * check or a sync. Google keeps a deleted project for 30 days: until then **Restore** brings it
  * back. After that it can only be removed from this list. Its Activity history stays either way.

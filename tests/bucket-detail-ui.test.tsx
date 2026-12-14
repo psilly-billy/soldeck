@@ -72,7 +72,7 @@ describe('BucketDetailView observation & resilience', () => {
     // The retention period in plain units, like the soft-delete retention ("1 day", not "1d").
     expect(screen.getByText('1 day')).toBeTruthy();
     expect(screen.getByText('7 days')).toBeTruthy();
-    // Plain words, not raw enums (N8).
+    // Plain words, not raw enums.
     expect(screen.getByText('Standard')).toBeTruthy();
     expect(screen.getByText('On: nothing in this bucket can be public')).toBeTruthy();
     expect(screen.queryByText('STANDARD')).toBeNull();
@@ -164,7 +164,7 @@ describe('BucketDetailView observation & resilience', () => {
       .toBe('/projects/22222222-2222-4222-8222-222222222222?tab=map&view=unassigned&env=33333333-3333-4333-8333-333333333333');
     expect(screen.getAllByText('This bucket has a locked retention policy, so it cannot be deleted yet.').length).toBeGreaterThan(0);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: /Delete bucket…/ }).getAttribute('aria-disabled')).toBe('true');
-    // Round 12: an External bucket's configuration is read-only in Soldeck, and Settings says why.
+    // An External bucket's configuration is read-only in Soldeck, and Settings says why.
     expect(screen.getByText(/This bucket is Existing in GCP: Soldeck did not create it, so its configuration is read-only here/)).toBeTruthy();
     expect(screen.queryByRole('link', { name: /^Edit/ })).toBeNull();
   });

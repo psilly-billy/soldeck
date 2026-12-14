@@ -1,5 +1,5 @@
 /**
- * The old `soldeck-operator` service account (round 17). Projects connected before this version
+ * The old `soldeck-operator` service account. Projects connected before this version
  * have it; Soldeck no longer uses it and never removes it on its own.
  *
  * - `GET /api/cloud-targets/{id}/legacy-operator` describes what it still holds (read-only).

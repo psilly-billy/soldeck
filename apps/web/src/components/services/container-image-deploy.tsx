@@ -507,7 +507,7 @@ function StepRow({ state, title, children }: { state: 'waiting' | 'active' | 'do
 }
 
 function ImageDeployProgress({
-  run, name, image, existing, promote, cloudTargetId, environmentId, protectedName, onRetryProvision, onRetryStage, onRetryFollow,
+  run, name, image, existing, promote, cloudTargetId, environmentId, onRetryProvision, onRetryStage, onRetryFollow,
 }: {
   run: RunState;
   name: string;

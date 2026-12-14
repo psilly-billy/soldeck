@@ -502,7 +502,6 @@ test('lets any signed-in account release a repeatedly missing handle after provi
       (organization_id, id, cloud_target_id, resource_type, native_name, region)
       VALUES ($1, $2, $3, 'service', 'checkout', $4)`, [organizationId, id, cloud.id, region]);
     const admin = day2Operations(pool, boss, { actor: 'admin', organizationId });
-    const operator = day2Operations(pool, boss, { actor: 'operator', organizationId });
     await admin.setExternalServiceWritesEnabled(id, true);
     const adapter = new FakeDay2OperationsAdapter();
     const baseline = {

@@ -244,6 +244,7 @@ test('a refusal found after the 1.5 s answer window is still answered with its o
   // holding back its last step (releasing its lease) past the window.
   const f = await setupCutoverEnv('reject-latest-slow', { secretVersion: 'latest' });
   const query = harness.pool.query.bind(harness.pool);
+  // eslint-disable-next-line @typescript-eslint/no-misused-promises -- pg's query has a callback overload that returns void; this stand-in replaces the promise form only.
   const slow = vi.spyOn(harness.pool, 'query').mockImplementation((async (sql: unknown, values?: unknown[]) => {
     if (typeof sql === 'string' && sql.includes('SET worker_lease_token=NULL, worker_lease_expires_at=NULL')) {
       await new Promise(resolve => setTimeout(resolve, 1_800));
@@ -343,7 +344,7 @@ test('failed rollout holds reservation and staging, and retry_rollout succeeds w
     expect(cleanupSpy).not.toHaveBeenCalled();
     await expect(f.service.createDatabase(f.dbId, { name: 'still_blocked' })).rejects.toMatchObject({ status: 409 });
 
-    // M1: retry_rollout re-verifies candidate secret and on Protected requires fresh structural confirmation WITHOUT repeating Cloud SQL.
+    // retry_rollout re-verifies candidate secret and on Protected requires fresh structural confirmation WITHOUT repeating Cloud SQL.
     const retried = await f.service.reconcileMutation(f.dbId, started.mutation.id, { action: 'retry_rollout' });
     expect(retried.status).toBe('running');
     expect(submitSpy).toHaveBeenCalledOnce();
@@ -781,7 +782,7 @@ test('release_unsubmitted on an approved managed rotation cancels its held plan,
         computeDriver: 'cloud_run',
       }),
     ).resolves.toMatchObject({ change: { status: 'planning' } });
-    // M3: Verified-unsubmitted rotation disables abandoned candidate version v2 while leaving v1 enabled.
+    // Verified-unsubmitted rotation disables abandoned candidate version v2 while leaving v1 enabled.
     expect(f.port.isSecretVersionDisabled(f.projectId, 'db-password', '2')).toBe(true);
     expect(f.port.isSecretVersionDisabled(f.projectId, 'db-password', '1')).toBe(false);
   } finally {
@@ -789,7 +790,7 @@ test('release_unsubmitted on an approved managed rotation cancels its held plan,
   }
 }, 20_000);
 
-test('H3: pre-SQL verification fails closed on disabled candidate secret, missing bundle, or missing verifier with zero SQL calls', async () => {
+test('pre-SQL verification fails closed on disabled candidate secret, missing bundle, or missing verifier with zero SQL calls', async () => {
   for (const mode of ['disabled-secret', 'missing-bundle', 'missing-verifier'] as const) {
     const f = await setupCutoverEnv('h3-' + mode, { protectionTier: 'protected' });
     const { tofu } = f;
@@ -846,7 +847,7 @@ test('H3: pre-SQL verification fails closed on disabled candidate secret, missin
   }
 }, 45_000);
 
-test('M3: abandoned destination disable retries cleanly preserving terminal status, and never disables on submission_unknown or rollout failure', async () => {
+test('abandoned destination disable retries cleanly preserving terminal status, and never disables on submission_unknown or rollout failure', async () => {
   const f = await setupCutoverEnv('m3-cleanup-retry', { protectionTier: 'protected' });
   const disableSpy = vi.spyOn(f.port, 'disableDestinationSecretVersion')
     .mockRejectedValueOnce(new Error('transient disable error'));
@@ -893,7 +894,7 @@ test('M3: abandoned destination disable retries cleanly preserving terminal stat
   // Two whole rotations (each with its cutover preparation) and two recoveries, like the file's other multi-rotation tests.
 }, 20_000);
 
-test('H2 integrated E2E: structural recovery_required -> abandon_for_replan -> retry_rollout succeeds with SQL called ONCE', async () => {
+test('integrated: structural recovery_required -> abandon_for_replan -> retry_rollout succeeds with SQL called ONCE', async () => {
   const f = await setupCutoverEnv('h2-e2e-abandon-retry', { protectionTier: 'protected' });
   const submitSpy = vi.spyOn(f.port, 'submitMutation');
   const applySpy = vi.spyOn(f.tofu, 'applyEnvironment');
@@ -986,7 +987,7 @@ test('H2 integrated E2E: structural recovery_required -> abandon_for_replan -> r
   }
 }, 25_000);
 
-test('H2 integrated E2E: structural recovery_required -> reverify_and_resume wakes linked cutover to succeeded without replaying SQL or apply', async () => {
+test('integrated: structural recovery_required -> reverify_and_resume wakes linked cutover to succeeded without replaying SQL or apply', async () => {
   const f = await setupCutoverEnv('h2-e2e-resume-wake', { protectionTier: 'protected' });
   const submitSpy = vi.spyOn(f.port, 'submitMutation');
   const applySpy = vi.spyOn(f.tofu, 'applyEnvironment');
@@ -1057,7 +1058,7 @@ test('H2 integrated E2E: structural recovery_required -> reverify_and_resume wak
   }
 }, 25_000);
 
-test('H1: destination cleanup respects provenance, active references, deferred reservation, and adoption clears stale cleanup', async () => {
+test('destination cleanup respects provenance, active references, deferred reservation, and adoption clears stale cleanup', async () => {
   // 1. Adopted existing version (same bytes as pre-existing pinned v1) is NEVER disabled on cancel or SQL failure!
   const f1 = await setupCutoverEnv('h1-adopted-active', { protectionTier: 'protected' });
   f1.port.seedSecretVersion(f1.projectId, 'db-password', '1', password);
@@ -1201,7 +1202,7 @@ test('H1: destination cleanup respects provenance, active references, deferred r
   });
 }, 25_000);
 
-test('M1: retry_rollout auto-applies on Standard, blocks with zero new jobs on disabled candidate, payload mismatch, or unreadable staging', async () => {
+test('retry_rollout auto-applies on Standard, blocks with zero new jobs on disabled candidate, payload mismatch, or unreadable staging', async () => {
   // 1. Standard environment retry_rollout auto-applies cleanly without manual structural confirmation.
   const fStd = await setupCutoverEnv('m1-retry-standard', { protectionTier: 'standard' });
   const applySpy = vi.spyOn(fStd.tofu, 'applyEnvironment').mockRejectedValueOnce(new Error('transient apply fail'));
@@ -1266,7 +1267,7 @@ test('M1: retry_rollout auto-applies on Standard, blocks with zero new jobs on d
   }
 }, 25_000);
 
-test('M2: pre-SQL planning failures disable owned unused candidate versions and retain adopted versions with zero SQL calls', async () => {
+test('pre-SQL planning failures disable owned unused candidate versions and retain adopted versions with zero SQL calls', async () => {
   // 1. Failed structural plan during prepareRotationCutover disables owned candidate v2 with zero SQL calls.
   const fFail = await setupCutoverEnv('m2-plan-fail-owned', { protectionTier: 'protected' });
   const submitSpy = vi.spyOn(fFail.port, 'submitMutation');
@@ -1323,7 +1324,7 @@ test('M2: pre-SQL planning failures disable owned unused candidate versions and 
     await harness.boss.offWork(STRUCTURAL_CHANGE_QUEUE);
   }
 
-  // 3. M2 remaining exits: missing queue (boss=undefined), upsert failure (no applied secret), and invalid approval state (unpinned consumer drift).
+  // 3. The remaining exits: missing queue (boss=undefined), upsert failure (no applied secret), and invalid approval state (unpinned consumer drift).
   const fNoBoss = await setupCutoverEnv('m2-missing-queue', { protectionTier: 'protected' });
   const svcWithBoss = fNoBoss.service;
   const svcNoBoss = databaseAdministration(harness.pool, admin, fNoBoss.port, undefined, {
@@ -1357,7 +1358,7 @@ test('M2: pre-SQL planning failures disable owned unused candidate versions and 
       const m = await svcNoBoss.reconcileMutation(fNoBoss.dbId, started.mutation.id);
       expect(m).toMatchObject({ status: 'failed', cleanupState: 'complete' });
     }, { timeout: 10_000, interval: 100 });
-    // Because 'drift-latest' pins 'latest', H1 conservatively retains v2 (must NOT disable while a consumer uses latest!).
+    // Because 'drift-latest' pins 'latest', the cleanup conservatively retains v2 (must NOT disable while a consumer uses latest!).
     expect(fNoBoss.port.isSecretVersionDisabled(fNoBoss.projectId, 'db-password', '2')).toBe(false);
     const { rows: [latestRow] } = await harness.pool.query(
       'SELECT recovery_evidence FROM database_admin_mutations WHERE id=$1',
@@ -1393,7 +1394,7 @@ test('M2: pre-SQL planning failures disable owned unused candidate versions and 
   expect(resNoBoss).toMatchObject({ status: 'failed', cleanupState: 'complete' });
   expect(fNoQueue.port.isSecretVersionDisabled(fNoQueue.projectId, 'db-password', '2')).toBe(true);
 
-  // 4. H1 edge cases: legacy released-reservation cleanup & reference-check DB failure both retain without disabling (and still clean staging!).
+  // 4. Edge cases: legacy released-reservation cleanup & reference-check DB failure both retain without disabling (and still clean staging!).
   const fLegacy = await setupCutoverEnv('h1-legacy-released', { protectionTier: 'protected' });
   const disableSpyLegacy = vi.spyOn(fLegacy.port, 'disableDestinationSecretVersion');
   const prepL = await fLegacy.service.rotatePassword(fLegacy.dbId, {
@@ -1468,7 +1469,7 @@ test('M2: pre-SQL planning failures disable owned unused candidate versions and 
   });
 }, 30_000);
 
-test('H1 audit fixes: cross-org physical project scan, cross-env/org secret cleanup exclusion, and already-failed held plan restoration on cancel/release', async () => {
+test('cross-org physical project scan, cross-env/org secret cleanup exclusion, and already-failed held plan restoration on cancel/release', async () => {
   // 1. Cross-organization reference in the SAME physical GCP project blocks disabling!
   const fCrossOrg = await setupCutoverEnv('h1-cross-org', { protectionTier: 'protected' });
   const disableSpyCross = vi.spyOn(fCrossOrg.port, 'disableDestinationSecretVersion');

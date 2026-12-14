@@ -1,5 +1,5 @@
 /**
- * The signed-in Google account is the Soldeck user (round 17).
+ * The signed-in Google account is the Soldeck user.
  *
  * "Signed in" means both:
  * 1. gcloud has Application Default Credentials on this machine (`AccountAccessPort.signedInAccount()`
@@ -185,7 +185,7 @@ export async function readGoogleSessionState(options: { fresh?: boolean; now?: n
 }
 
 /**
- * Whether the worker starts new work (round 18). It does only while somebody is signed in: the
+ * Whether the worker starts new work. It does only while somebody is signed in: the
  * same rule the worker applies (packages/db/src/background-work.ts), from the same two accounts.
  *
  * `hidden` names the projects the signed-in account cannot reach: jobs that belong only to them

@@ -82,7 +82,7 @@ export interface StateLocationResolverOptions {
  * Recording the location never waits for the change that asked for it. That change keeps the
  * project row locked until it finishes (`FOR SHARE OF ct` in the structural, teardown, adoption,
  * deployment and operation workers), and it is waiting for this resolver, so an UPDATE that waited
- * for the row would hang the first change in every project forever (found live in round 19). When
+ * for the row would hang the first change in every project forever (found live). When
  * the row is locked, the bucket is used at once, remembered here, and written as soon as the row
  * is free.
  */

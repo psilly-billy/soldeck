@@ -69,7 +69,8 @@ test('end to end: sendWithOverrides opens the dialog and re-sends after Continue
       : Response.json(new OverrideRequiredError([systemWarning]).toBody(), { status: 409 });
   }));
   render(<OverrideDialogHost />);
-  let result: Promise<unknown> | null = null;
+  // Set inside act(); a promise from the start, so TypeScript does not narrow it to null.
+  let result: Promise<unknown> = Promise.resolve(null);
   act(() => {
     result = sendWithOverrides('/api/buckets/1', { confirmation: 'logs' }, { method: 'DELETE' });
   });

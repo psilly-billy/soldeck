@@ -119,7 +119,7 @@ test('lists mutation history only for an in-scope, provisioned Database on a con
     expect(response.headers.get('cache-control')).toBe('no-store');
     if (status === 200) expect(await response.json()).toMatchObject({ mutations: [{ id: created.mutation.id }] });
   }
-  // M7: Protected built-in user creation requires the exact confirmation; passwordless IAM users need none.
+  // Protected built-in user creation requires the exact confirmation; passwordless IAM users need none.
   const missingConfirmBuiltIn = await databaseAdminHandler(id, 'users', request(database + '/users', 'POST',
     JSON.stringify({ name: 'app_user', password: secret })), get);
   expect(missingConfirmBuiltIn.status).toBe(409);

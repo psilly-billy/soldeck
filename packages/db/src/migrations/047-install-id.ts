@@ -10,7 +10,7 @@ export const INSTALL_CONFLICT_GUARDED_TABLES = [
 export const INSTALL_CONFLICT_SQLSTATE = 'SD409';
 
 /**
- * The install id (round 14). Additive only: one new singleton table, one new conflict table, one
+ * The install id. Additive only: one new singleton table, one new conflict table, one
  * new nullable column on `environments` (filled with this install's id), two SQL functions and a
  * guard trigger on the tables that start work. No existing column, row or constraint changes.
  *

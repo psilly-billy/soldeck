@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * Deleting an Application (round 18): everything it has in Google Cloud, in all of its
+ * Deleting an Application: everything it has in Google Cloud, in all of its
  * environments, then Soldeck's records of it.
  *
  * The dialog first shows exactly what will be deleted (read from the server, nothing is changed),

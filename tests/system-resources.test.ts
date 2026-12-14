@@ -148,7 +148,7 @@ describe('Soldeck system resources', () => {
     expect(bucket.reason).not.toMatch(/—|OpenTofu/);
   });
 
-  it('turns each system resource into an overridable warning (round 17)', () => {
+  it('turns each system resource into an overridable warning', () => {
     const bucket = classifySystemResource({ projectId: 'p', kind: 'bucket', name: 'acme-soldeck-state' }, config)!;
     expect(systemResourceWarning(bucket, 'delete or empty this bucket', 'my-project')).toEqual({
       code: 'state_bucket',

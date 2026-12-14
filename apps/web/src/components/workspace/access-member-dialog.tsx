@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import type { IamMutationResult, ProjectIamBinding } from '@soldeck/core';
 import {
-  ACCESS_PRESETS, ACCESS_PRESET_IDS, type AccessPresetId,
+  ACCESS_PRESETS, ACCESS_PRESET_IDS,
 } from '../../../../../packages/core/src/access-presets';
 import { errorMessage, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
 import { maskServiceAccountEmail, Sensitive, SensitiveServiceAccount, useSensitivePreferences } from '@/components/sensitive';

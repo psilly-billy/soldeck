@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Round 11: "Who can reach it" in a service's Settings (the workspace resource form) is the same
+ * "Who can reach it" in a service's Settings (the workspace resource form) is the same
  * three-way choice as Deploy, saved through the normal plan/apply. Turning Public on needs the
  * Google account's run.services.setIamPolicy and the confirmation; keeping a Public service Public
  * on a later edit does not.

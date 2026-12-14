@@ -303,7 +303,7 @@ describe('Delete application dialog', () => {
     expect(calls.some(call => call.method === 'GET' && call.url.endsWith('/deletion'))).toBe(false);
     expect(within(dialog).queryByRole('textbox')).toBeNull();
     const production = within(dialog).getByTestId('deletion-environment-production');
-    // Round 19: the reason every unfinished resource shares is said once, and may be a long unbroken text.
+    // The reason every unfinished resource shares is said once, and may be a long unbroken text.
     expect(within(production).getAllByText('Google Cloud refused to delete it.')).toHaveLength(1);
     expect(within(production).getByTestId('deletion-environment-reason').className).toContain('[overflow-wrap:anywhere]');
     expect(within(production).getAllByText('Not finished').length).toBeGreaterThan(0);

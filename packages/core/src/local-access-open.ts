@@ -20,9 +20,10 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { closeSync, openSync, readdirSync, statSync, unlinkSync, writeSync } from 'node:fs';
-import { posix, win32 } from 'node:path';
+import { posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { accessDirectory } from './local-access-key';
+import { windowsSystem32Program } from './windows-system-root.mjs';
 
 export const OPEN_BROWSER_SETTING = 'SOLDECK_OPEN_BROWSER';
 
@@ -64,8 +65,7 @@ export interface OpenCommand {
 export function openCommand(target: string, env: Env = process.env, platform: NodeJS.Platform = process.platform): OpenCommand {
   if (platform === 'win32') {
     // The full path: a program named `rundll32` earlier on PATH must not be started instead.
-    const root = env.SystemRoot?.trim() || env.SYSTEMROOT?.trim() || env.windir?.trim() || 'C:\\Windows';
-    return { file: win32.join(root, 'System32', 'rundll32.exe'), args: ['url.dll,FileProtocolHandler', target] };
+    return { file: windowsSystem32Program('rundll32', env), args: ['url.dll,FileProtocolHandler', target] };
   }
   if (platform === 'darwin') return { file: '/usr/bin/open', args: [target] };
   return { file: 'xdg-open', args: [target] };

@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * The project's access summary on the Overview (round 17): what the signed-in Google account can
+ * The project's access summary on the Overview: what the signed-in Google account can
  * do in this project (its level and one chip per capability), "Check my access again", and a link
  * to the Access tab. Soldeck acts as the user's own account, so there is nothing to set up here.
  * Projects connected by an older Soldeck also show the legacy `soldeck-operator` note.

@@ -1,5 +1,5 @@
 /**
- * Round 18: "delete this discovered resource in Google as the user" against a fake Google.
+ * "Delete this discovered resource in Google as the user" against a fake Google.
  * One call sends exactly one DELETE for exactly the named resource, follows the long-running
  * operation, and turns Google's refusals into plain reasons. No real GCP.
  */

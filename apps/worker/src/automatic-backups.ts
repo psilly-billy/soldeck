@@ -61,7 +61,7 @@ export async function dailyBackupTick(context: DailyBackupContext): Promise<'off
   const installId = await context.readInstallId().catch(() => null);
   // Kept current for pnpm doctor and the Status page, which tell this install's backups apart by it.
   writeInstallNote(context.dir, context.database, installId);
-  let newestAt: Date | null = null;
+  let newestAt: Date | null;
   try {
     newestAt = newestOwnBackup(listBackups(context.dir, context.database), backupInstallTag(installId), now)?.takenAt ?? null;
   } catch {

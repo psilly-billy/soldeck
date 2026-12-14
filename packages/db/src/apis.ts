@@ -206,7 +206,7 @@ export function projectApis(pool: Pool, actor: ActorContext, port: ServiceUsageP
     const correlationId = randomUUID();
     let accepted: OverrideCode[] = [];
     /**
-     * Every warning for this change, asked once (round 17): turning off an API something uses (or
+     * Every warning for this change, asked once: turning off an API something uses (or
      * Soldeck needs) and any change in a project running Protected Environments. Checked again
      * right before dispatch, under the project lock: something may have started using it.
      */

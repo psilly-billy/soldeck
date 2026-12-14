@@ -1,5 +1,5 @@
--- A Soldeck database as a real older version left it: built by commit 6fd81a9 (UX round 4,
--- schema version 44) with its own migrate(), then one project, application and environment added
+-- A Soldeck database as a real older version left it: built by commit 6fd81a9 (schema
+-- version 44) with its own migrate(), then one project, application and environment added
 -- through that version's own APIs (fake project id, no GCP). Public schema only, from pg_dump
 -- --column-inserts with psql-only lines removed. Used by tests/schema-upgrade.test.ts. Do not edit by hand.
 

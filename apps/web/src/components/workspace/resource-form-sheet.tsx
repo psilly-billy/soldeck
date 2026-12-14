@@ -84,7 +84,7 @@ export function SheetHeading({ icon, title, description, className }: {
 const NAME_PATTERN = /^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 /** Same rule for the `pattern` attribute, which browsers compile with the `v` flag. */
 const NAME_PATTERN_ATTRIBUTE = '[a-z]([a-z0-9\\-]{0,46}[a-z0-9])?';
-const CRON_PATTERN = /^[0-9*,/\-]+(?:\s+[0-9*,/\-]+){4}$/;
+const CRON_PATTERN = /^[0-9*,/-]+(?:\s+[0-9*,/-]+){4}$/;
 const CRON_PATTERN_ATTRIBUTE = '\\s*[0-9*,\\/\\-]+(\\s+[0-9*,\\/\\-]+){4}\\s*';
 const POSTGRES_VERSIONS = ['POSTGRES_18', 'POSTGRES_17', 'POSTGRES_16', 'POSTGRES_15', 'POSTGRES_14', 'POSTGRES_13'] as const;
 

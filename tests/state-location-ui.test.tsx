@@ -47,7 +47,7 @@ describe('StateLocationPanel', () => {
     renderPanel();
     expect(await screen.findByText('In this project: gs://example-project-soldeck-state')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Move records to this project/ })).toBeNull();
-    // Plain heading, no engine name (round 14).
+    // Plain heading, no engine name.
     expect(screen.getByText("Soldeck's records bucket")).toBeTruthy();
     expect(screen.queryByText('OpenTofu state')).toBeNull();
   });

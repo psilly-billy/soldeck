@@ -128,7 +128,7 @@ export function pruneBackups(dir: string, database: string, now: Date, install: 
     }
   }
   const prefix = `soldeck-${safeDatabaseName(database)}-`;
-  let names: string[] = [];
+  let names: string[];
   try {
     names = readdirSync(dir);
   } catch {

@@ -1,5 +1,5 @@
 /**
- * What the signed-in Google account can see and do (round 17), read-only.
+ * What the signed-in Google account can see and do, read-only.
  *
  * - `GET /api/account/discovery` answers the account, its organisations, folders and every project
  *   it can see, each with the last known access check (`GcpProjectAccess`), whether Soldeck already
@@ -128,7 +128,7 @@ function accountKey(account: string) {
 }
 
 /**
- * A project Soldeck just created for the account (round 20). The cached list of projects is
+ * A project Soldeck just created for the account. The cached list of projects is
  * forgotten, and until Google's search lists the project it is added to the answer, so it is
  * neither hidden nor shown as "Google no longer lists this project".
  */

@@ -3,7 +3,7 @@ import { INSTALL_CONFLICT_GUARDED_TABLES, INSTALL_CONFLICT_SQLSTATE } from './04
 import { INSTALL_CONFLICT_OVERRIDE_SETTING } from './050-install-conflict-override';
 
 /**
- * Round 17: the work a user started after accepting the `copied_database` warning remembers it, so
+ * The work a user started after accepting the `copied_database` warning remembers it, so
  * the worker (and the OpenTofu runner's marker check) does not refuse later what the user confirmed.
  * Additive only: one new column, `confirmed_overrides text[] NOT NULL DEFAULT '{}'`, on each table
  * that starts work on an environment, and a new body for the guard trigger's function (no table

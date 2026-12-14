@@ -1,5 +1,5 @@
 /**
- * Deleting an Application: the preview, the confirmed request and the tracked run (round 18).
+ * Deleting an Application: the preview, the confirmed request and the tracked run.
  * See `packages/core/src/application-deletion.ts` for the rules.
  *
  * Every Environment that has something in Google Cloud is torn down by the existing Environment
@@ -29,6 +29,8 @@ import { isOverrideRequiredError, requireOverrides, type OverridableWarning } fr
 import { isGithubWebhookServiceName, systemResourceConfigFromEnv } from '../../core/src/system-resources';
 import { findEnvironmentBlockingWork } from './applications';
 import { APPLICATION_DELETION_APPROVAL, cloudAuditsAndTeardown, ensureAuditTeardownQueues } from './audit-teardown';
+import { putBackJobs } from './background-work';
+import { ensureQueueOptions, JOB_HEARTBEAT_SECONDS } from './queue-limits';
 import { hasActiveBucketOperationForEnvironment } from './buckets';
 import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from './change-queue';
 import { copiedDatabaseCheck } from './install-identity';
@@ -316,7 +318,7 @@ function previewEnvironment(environment: ScopeEnvironment): ApplicationDeletionP
         'The container images built for them',
         'The uploaded source archives of their builds',
       ] : []),
-      // A database gets a private address on a network Soldeck creates for the environment (round 19).
+      // A database gets a private address on a network Soldeck creates for the environment.
       ...(items.some(item => item.kind === 'database') ? ['The private network Soldeck created for its databases'] : []),
       `Soldeck's records of ${environment.name} in the project's records bucket`,
     ] : [],
@@ -446,19 +448,58 @@ async function appendAudit(db: Pool | PoolClient, entry: AuditEntry) {
     entry.action, entry.outcome, entry.details]);
 }
 
+/**
+ * A step waits on Google for at most one deletion (a Cloud Run delete is waited on for up to 10
+ * minutes), so 30 minutes is never reached by a step that is at work. A step that dies with its
+ * worker is noticed by the heartbeat and picked up again; the run itself is the durable record.
+ */
+export const APPLICATION_DELETION_QUEUE_OPTIONS = {
+  expireInSeconds: 1800, heartbeatSeconds: JOB_HEARTBEAT_SECONDS, retryLimit: 50, retryDelay: 15,
+} as const;
+
 export async function ensureApplicationDeletionQueue(boss: PgBoss): Promise<void> {
-  // A step that dies with its worker is picked up again; the run itself is the durable record.
-  const options = { expireInSeconds: 900, retryLimit: 50, retryDelay: 15 };
-  await boss.createQueue(APPLICATION_DELETION_QUEUE, options);
-  if (typeof boss.updateQueue === 'function') await boss.updateQueue(APPLICATION_DELETION_QUEUE, options);
+  await ensureQueueOptions(boss, APPLICATION_DELETION_QUEUE, APPLICATION_DELETION_QUEUE_OPTIONS);
 }
 
-async function enqueue(boss: PgBoss, payload: ApplicationDeletionJob, client?: PoolClient, startAfterSeconds = 0) {
+async function enqueue(boss: PgBoss, payload: ApplicationDeletionJob, client?: PoolClient) {
   const jobId = await boss.send(APPLICATION_DELETION_QUEUE, payload, {
-    ...(startAfterSeconds > 0 ? { startAfter: startAfterSeconds } : {}),
     ...(client ? { db: { executeSql: (sql: string, values?: unknown[]) => client.query(sql, values) } } : {}),
   });
   if (!jobId) throw new Error('The application deletion could not be queued.');
+}
+
+/** A job of this deletion other than `exceptJobId` in one of `states`. */
+async function otherJobExists(db: Pool | PoolClient, deletionId: string, states: readonly string[], exceptJobId: string | null = null) {
+  const { rowCount } = await db.query(`SELECT 1 FROM pgboss.job
+    WHERE name = $1 AND data->>'deletionId' = $2 AND state::text = ANY($3::text[]) AND ($4::uuid IS NULL OR id <> $4::uuid)
+    LIMIT 1`, [APPLICATION_DELETION_QUEUE, deletionId, [...states], exceptJobId]);
+  return Boolean(rowCount);
+}
+
+/**
+ * Queues the deletion's job unless one is already waiting: one job per deletion. A running job does
+ * not count. Retry is only offered for a run that stopped, so a job running at that moment is a
+ * step that has just ended the run and returns without coming back; counted, it would leave the
+ * retried run with no job. If it does come back, it sees the waiting job and ends (`others` below).
+ */
+async function enqueueOnce(boss: PgBoss, payload: ApplicationDeletionJob, client: PoolClient) {
+  if (await otherJobExists(client, payload.deletionId, ['created', 'retry'])) return;
+  await enqueue(boss, payload, client);
+}
+
+/**
+ * Running deletions with no job waiting or running: their job was lost (a database restored from a
+ * backup, a queue cleared). Each deletion has one job for its whole run, put back while it waits,
+ * so a restart adds a job only where there is none.
+ */
+async function deletionsWithoutJob(pool: Pool): Promise<ApplicationDeletionJob[]> {
+  const { rows } = await pool.query<ApplicationDeletionJob>(`SELECT d.organization_id AS "organizationId", d.id AS "deletionId"
+    FROM application_deletions d
+    WHERE d.status = 'running' AND NOT EXISTS (SELECT 1 FROM pgboss.job j
+      WHERE j.name = $1 AND j.state IN ('created', 'retry', 'active')
+        AND j.data->>'deletionId' = d.id::text AND j.data->>'organizationId' = d.organization_id::text)`,
+  [APPLICATION_DELETION_QUEUE]);
+  return rows;
 }
 
 /** Removes Soldeck's records of Environments (with the history rows that would otherwise hold them). */
@@ -749,7 +790,7 @@ export function applicationDeletions(pool: Pool, boss: PgBoss, scope: string | A
           organizationId, applicationId, actor: actorName, action: 'application_deletion_retried', outcome: 'queued',
           details: { deletionId: open.id, name: application.name, attempt: row.attempt },
         });
-        await enqueue(boss, { organizationId, deletionId: open.id }, client);
+        await enqueueOnce(boss, { organizationId, deletionId: open.id }, client);
         return toRun(row);
       }, requestQueue(applicationId));
     },
@@ -877,9 +918,11 @@ export async function advanceApplicationDeletion(pool: Pool, boss: PgBoss, audit
    * Deletes what was added from Google Cloud in one Environment, one resource at a time, as the
    * signed-in account, and releases Soldeck's record of each one Google deleted. A resource Google
    * did not delete keeps its record and carries Google's reason; Retry tries it again. Returns
-   * false when the run was cancelled meanwhile.
+   * `cancelled` when the run was cancelled meanwhile, and `handBack` after one resource Google was
+   * asked to delete: a step waits on Google for at most one deletion, so it always ends well within
+   * its job's time limit (queue-limits.ts), and the next step goes on with the next resource.
    */
-  async function deleteAddedResources(environment: StoredEnvironment): Promise<boolean> {
+  async function deleteAddedResources(environment: StoredEnvironment): Promise<'done' | 'handBack' | 'cancelled'> {
     for (const [index, item] of environment.items.entries()) {
       if (!item.adopted || item.state === 'deleted' || item.state === 'failed') continue;
       const { rows: [live] } = await pool.query<{ projectId: string; region: string; nativeName: string }>(`SELECT
@@ -892,7 +935,7 @@ export async function advanceApplicationDeletion(pool: Pool, boss: PgBoss, audit
       if (live) {
         item.state = 'deleting';
         item.reason = null;
-        if (!await checkpoint()) return false;
+        if (!await checkpoint()) return 'cancelled';
         try {
           await deletionPort.deleteResourceInGoogleAsUser({ ...live, resourceType: 'service' });
         } catch (error) {
@@ -908,15 +951,18 @@ export async function advanceApplicationDeletion(pool: Pool, boss: PgBoss, audit
         }
       }
       if (item.state !== 'failed') Object.assign(item, { state: 'deleted', reason: null });
-      if (await checkpoint()) continue;
+      if (await checkpoint()) {
+        if (live) return 'handBack';
+        continue;
+      }
       // Cancelled while Google was at work on this one: the cancelled run still says what became of it.
       await pool.query(`UPDATE application_deletions SET plan = jsonb_set(plan, $3::text[], $4::jsonb), updated_at = clock_timestamp()
         WHERE organization_id = $1 AND id = $2 AND plan #>> ($3::text[] || '{id}') = $5`,
       [organizationId, deletionId, ['environments', String(plan.environments.indexOf(environment)), 'items', String(index)],
         JSON.stringify(item), item.id]);
-      return false;
+      return 'cancelled';
     }
-    return true;
+    return 'done';
   }
 
   /** Which of the Environment's own resources Soldeck still has a record of (still in Google Cloud). */
@@ -1031,7 +1077,12 @@ export async function advanceApplicationDeletion(pool: Pool, boss: PgBoss, audit
   let working = false;
   for (const environment of plan.environments) {
     if (environment.recordsRemoved || !environment.hasCloudResources) continue;
-    if (!await deleteAddedResources(environment)) return 'settled';
+    const added = await deleteAddedResources(environment);
+    if (added === 'cancelled') return 'settled';
+    if (added === 'handBack') {
+      working = true;
+      break;
+    }
     const notDeleted = environment.items.filter(item => item.adopted && item.state === 'failed');
     let state = environment.teardownId ? await teardownState(environment.teardownId) : null;
     const stopped = !state || state.status === 'failed' || state.status === 'recovery_required';
@@ -1146,6 +1197,11 @@ export const APPLICATION_DELETION_STUCK_MESSAGE =
 /**
  * Advances Application deletions. Registered on the worker's queue like every other worker, so it
  * obeys the sign-in gate (`gateBackgroundWork`): while nobody is signed in, runs wait.
+ *
+ * Each deletion has one job. A step that has to come back later puts that same job back with a
+ * later start, as the sign-in gate does, instead of queueing a new one; a job that was running when
+ * the worker stopped is retried by the queue. At start, only a running deletion with no job at all
+ * gets one. A second job left by an older version ends as soon as it meets the first.
  */
 export async function runApplicationDeletionWorker(pool: Pool, boss: PgBoss, auditPort: CloudAuditPort,
   deletionPort: GoogleResourceDeletionPort, options: ApplicationDeletionWorkerOptions = {}) {
@@ -1183,11 +1239,16 @@ export async function runApplicationDeletionWorker(pool: Pool, boss: PgBoss, aud
         outcome = 'working';
       }
     }
-    if (outcome === 'working') await enqueue(boss, job.data, undefined, pollSeconds);
+    if (outcome === 'settled') return;
+    // Still running: this job comes back later, unless another job of the same deletion carries it.
+    // After a step of its own, only a waiting job counts (one that is running now is busy and ends);
+    // when another step holds the run, a running one counts too. This relies on one handler at a time
+    // (the worker's default): two "busy" jobs running at the same moment would each count the other
+    // and both end, leaving the run with no job until the next worker start.
+    const others = outcome === 'working' ? ['created', 'retry'] : ['created', 'retry', 'active'];
+    if (await otherJobExists(pool, deletionId, others, job.id)) return;
+    await putBackJobs(pool, APPLICATION_DELETION_QUEUE, [job.id], pollSeconds);
   });
-  // Runs left without a queued step (a worker that stopped mid-step) are picked up again.
-  const { rows } = await pool.query<ApplicationDeletionJob>(`SELECT organization_id AS "organizationId", id AS "deletionId"
-    FROM application_deletions WHERE status = 'running'`);
-  for (const row of rows) await enqueue(boss, row);
+  for (const row of await deletionsWithoutJob(pool)) await enqueue(boss, row);
   return { workerId };
 }

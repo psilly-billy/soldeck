@@ -34,6 +34,7 @@ import {
 } from '../../core/src/deployments';
 import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
+import { ensureQueueOptions, JOB_HEARTBEAT_SECONDS, LONG_JOB_EXPIRE_SECONDS } from './queue-limits';
 import { changesWaitForReview, isUuid, type Environment } from '../../core/src/applications';
 import { databaseNameMatchesSql } from './database-targets';
 import { ADMIN_RECOVERY_CODES } from '../../core/src/database-admin';
@@ -274,8 +275,17 @@ async function appendAudit(client: PoolClient, environment: TargetEnvironment, c
     actor, action, outcome, { changeId: change.id, resourceId: change.resourceId, ...details }]);
 }
 
+/**
+ * One job runs a plan and often its apply right after: several OpenTofu commands of up to 90
+ * minutes each, so an hour was not enough and pg-boss started the job again while it still ran.
+ * The heartbeat notices a worker that stopped (queue-limits.ts).
+ */
+export const STRUCTURAL_CHANGE_QUEUE_OPTIONS = {
+  expireInSeconds: LONG_JOB_EXPIRE_SECONDS, heartbeatSeconds: JOB_HEARTBEAT_SECONDS,
+} as const;
+
 export async function ensureStructuralQueue(boss: PgBoss) {
-  await boss.createQueue(STRUCTURAL_CHANGE_QUEUE, { expireInSeconds: 3600 });
+  await ensureQueueOptions(boss, STRUCTURAL_CHANGE_QUEUE, STRUCTURAL_CHANGE_QUEUE_OPTIONS);
 }
 
 async function enqueue(client: PoolClient, boss: PgBoss, change: StructuralChange,
@@ -647,7 +657,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         if (adopted.rowCount) throw new EnvironmentLockedError('Dependencies cannot be attached to adopted Services.');
       }
       if (resourceType === 'secret' || resourceType === 'service' || resourceType === 'job') {
-        // H1: Shared physical-secret exclusion across all organizations and environments in this GCP project.
+        // Shared physical-secret exclusion across all organizations and environments in this GCP project.
         const referencedSecrets = new Set<string>();
         if (resourceType === 'secret') {
           referencedSecrets.add(name);

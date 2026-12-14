@@ -1,0 +1,132 @@
+/**
+ * One queued job per Application deletion: a run that has to come back later puts its own job back
+ * instead of queueing a new one, and a worker that starts again adds a job only to a run that has
+ * none. Without this, every check and every restart added one more job for each running deletion.
+ */
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
+import { FakeCloudAuditAdapter } from '../packages/core/src/audit-teardown';
+import { FakeGoogleResourceDeletionAdapter } from '../packages/core/src/external-resources';
+import { applications } from '../packages/db/src/applications';
+import { APPLICATION_DELETION_QUEUE, applicationDeletions, runApplicationDeletionWorker } from '../packages/db/src/application-deletion';
+import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
+import { createHarness } from './harness';
+
+const ORG = DEFAULT_ORGANIZATION_ID;
+let harness: Awaited<ReturnType<typeof createHarness>>;
+beforeAll(async () => { harness = await createHarness(); }, 30_000);
+afterAll(async () => { await harness?.close(); }, 30_000);
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * A running deletion whose stored plan the worker cannot read, so every step fails inside Soldeck
+ * and ends with "look again later" (the same answer a step gives while a teardown is still running).
+ */
+async function runningDeletion() {
+  const app = await applications(harness.pool, ORG).createApplication({ name: `Queue ${Math.random().toString(36).slice(2, 8)}` });
+  const { rows: [row] } = await harness.pool.query<{ id: string }>(`
+    INSERT INTO application_deletions (organization_id, application_id, application_name, status, requested_by, scope_digest, plan)
+    VALUES ($1, $2, $3, 'running', 'dana@example.com', 'x', '{"environments": 5}') RETURNING id`, [ORG, app.id, app.name]);
+  return row!.id;
+}
+
+async function jobsOf(deletionId: string) {
+  return (await harness.pool.query<{ id: string; state: string }>(
+    `SELECT id, state FROM pgboss.job WHERE name = $1 AND data->>'deletionId' = $2 ORDER BY created_on`,
+    [APPLICATION_DELETION_QUEUE, deletionId])).rows;
+}
+
+const live = (jobs: { state: string }[]) => jobs.filter(job => ['created', 'retry', 'active'].includes(job.state));
+
+const startWorker = () => runApplicationDeletionWorker(harness.pool, harness.boss, new FakeCloudAuditAdapter(),
+  new FakeGoogleResourceDeletionAdapter(), { pollSeconds: 1, maxUnexpectedFailures: 1_000 });
+/** A worker that stops and starts again: one handler at a time, as in Soldeck. */
+async function restartWorker() {
+  await harness.boss.offWork(APPLICATION_DELETION_QUEUE);
+  await startWorker();
+}
+
+test('a running deletion keeps one job across its checks and across worker restarts', async () => {
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const deletionId = await runningDeletion();
+    const steps = () => errors.mock.calls.filter(call => String(call[0]).includes(deletionId)).length;
+
+    // A worker that starts finds the run without a job and gives it exactly one.
+    await startWorker();
+    const [first] = await jobsOf(deletionId);
+    expect(first).toBeTruthy();
+
+    // Several checks go by, one second apart: still that same single job.
+    await expect.poll(steps, { timeout: 20_000, interval: 200 }).toBeGreaterThanOrEqual(3);
+    expect((await jobsOf(deletionId)).map(job => job.id)).toEqual([first!.id]);
+
+    // The worker starts again twice: no second job.
+    await restartWorker();
+    await restartWorker();
+    const before = steps();
+    await expect.poll(steps, { timeout: 20_000, interval: 200 }).toBeGreaterThanOrEqual(before + 2);
+    expect((await jobsOf(deletionId)).map(job => job.id)).toEqual([first!.id]);
+    await harness.boss.offWork(APPLICATION_DELETION_QUEUE);
+
+    // A run whose job is gone (a queue cleared, a database restored) gets exactly one at the next start.
+    await harness.pool.query(`DELETE FROM pgboss.job WHERE name = $1`, [APPLICATION_DELETION_QUEUE]);
+    await startWorker();
+    await restartWorker();
+    expect(live(await jobsOf(deletionId))).toHaveLength(1);
+    await harness.boss.offWork(APPLICATION_DELETION_QUEUE);
+    await harness.pool.query(`UPDATE application_deletions SET status = 'cancelled' WHERE id = $1`, [deletionId]);
+  } finally {
+    errors.mockRestore();
+  }
+}, 60_000);
+
+test('a run held by a step that died comes back once the hold runs out, and extra jobs from before end', async () => {
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const deletionId = await runningDeletion();
+    const steps = () => errors.mock.calls.filter(call => String(call[0]).includes(deletionId)).length;
+    // A worker stopped in the middle of a step: its hold on the run lasts a few more seconds (long
+    // enough that a slow start of the worker below still begins inside it).
+    await harness.pool.query(`UPDATE application_deletions SET worker_lease_token = gen_random_uuid(),
+      worker_lease_expires_at = clock_timestamp() + interval '10 seconds' WHERE id = $1`, [deletionId]);
+    // Three jobs for the same run, as an older version left them after restarts.
+    for (let index = 0; index < 3; index++) {
+      await harness.boss.send(APPLICATION_DELETION_QUEUE, { organizationId: ORG, deletionId });
+    }
+    await startWorker();
+    // While the hold lasts, nothing runs; the run is not dropped either.
+    await sleep(2_000);
+    expect(steps()).toBe(0);
+    expect(live(await jobsOf(deletionId)).length).toBeGreaterThanOrEqual(1);
+    // Once the hold runs out the run is looked at again, and one job is left.
+    await expect.poll(steps, { timeout: 20_000, interval: 200 }).toBeGreaterThanOrEqual(2);
+    await expect.poll(async () => live(await jobsOf(deletionId)).length, { timeout: 10_000, interval: 200 }).toBe(1);
+    const before = steps();
+    await expect.poll(steps, { timeout: 20_000, interval: 200 }).toBeGreaterThanOrEqual(before + 2);
+    expect(live(await jobsOf(deletionId))).toHaveLength(1);
+    await harness.boss.offWork(APPLICATION_DELETION_QUEUE);
+    await harness.pool.query(`UPDATE application_deletions SET status = 'cancelled' WHERE id = $1`, [deletionId]);
+  } finally {
+    errors.mockRestore();
+  }
+}, 60_000);
+
+test('Retry right as the last step of a run ends still leaves the run one job', async () => {
+  const app = await applications(harness.pool, ORG).createApplication({ name: `Retry ${Math.random().toString(36).slice(2, 8)}` });
+  const { rows: [row] } = await harness.pool.query<{ id: string }>(`
+    INSERT INTO application_deletions (organization_id, application_id, application_name, status, requested_by, scope_digest, plan, error_message)
+    VALUES ($1, $2, $3, 'incomplete', 'dana@example.com', 'x', '{"environments": []}', 'Stopped.') RETURNING id`, [ORG, app.id, app.name]);
+  const deletionId = row!.id;
+  // The step that saved the run as incomplete is still finishing: its job is running for a moment more.
+  const ending = await harness.boss.send(APPLICATION_DELETION_QUEUE, { organizationId: ORG, deletionId });
+  await harness.pool.query(`UPDATE pgboss.job SET state = 'active', started_on = now() WHERE id = $1`, [ending]);
+
+  await applicationDeletions(harness.pool, harness.boss, ORG).retry(app.id);
+  // That job ends without coming back (the run was settled when its step looked).
+  await harness.pool.query(`UPDATE pgboss.job SET state = 'completed', completed_on = now() WHERE id = $1`, [ending]);
+
+  expect((await jobsOf(deletionId)).filter(job => ['created', 'retry'].includes(job.state))).toHaveLength(1);
+  await harness.pool.query(`UPDATE application_deletions SET status = 'cancelled' WHERE id = $1`, [deletionId]);
+  await harness.pool.query(`DELETE FROM pgboss.job WHERE name = $1 AND data->>'deletionId' = $2`, [APPLICATION_DELETION_QUEUE, deletionId]);
+}, 60_000);

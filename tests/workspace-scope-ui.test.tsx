@@ -154,7 +154,7 @@ describe('A5: External Resources that belong to no environment', () => {
     expect(link.getAttribute('href')).toBe(`/projects/${target.id}?tab=map&view=unassigned&env=${environment.id}`);
   });
 
-  it('leaves Soldeck system resources out of the link count, as the Map does (round 14)', async () => {
+  it('leaves Soldeck system resources out of the link count, as the Map does', async () => {
     const stateBucket = {
       ...external('example-project-soldeck-state', 'bucket'),
       system: { role: 'state_bucket', label: 'Soldeck system', reason: 'State.' },

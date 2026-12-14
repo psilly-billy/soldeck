@@ -1,5 +1,5 @@
 /**
- * `compute.networks.removePeering` (round 20): Soldeck removes the private service connection of an
+ * `compute.networks.removePeering`: Soldeck removes the private service connection of an
  * environment's network after it deletes the last database it created there. The permission is
  * asked about in advance, belongs to no capability, and gates the controls that reach that cleanup.
  * An answer cached before the permission was asked about never reads as "permission missing".

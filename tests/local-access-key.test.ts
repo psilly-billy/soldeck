@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
   ACCESS_COOKIE_MAX_AGE_SECONDS, ACCESS_KEY_FAILURE_MEMORY_MS, ACCESS_LINK_TTL_MS, accessCookieHeader, accessCookieValues, accessDirectory,
   AccessKeyError, accessLinkOutstanding, accessLinkUrl, accessSetCookie, cookieCarriesKey, createAccessLinkTicket,
-  forgetCachedAccessKey, readOrCreateAccessKey, resetAccessKey, safeLocalPath, secretsEqual, useAccessLinkTicket,
+  forgetCachedAccessKey, readOrCreateAccessKey, resetAccessKey, safeLocalPath, secretsEqual, redeemAccessLinkTicket,
 } from '../packages/core/src/local-access-key';
 
 let folder: string;
@@ -109,7 +109,7 @@ describe('the key', () => {
     expect(after).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(after).not.toBe(before);
     expect(cookieCarriesKey(accessCookieHeader(before), after)).toBe(false);
-    expect(useAccessLinkTicket(link.ticket, folder)).toBe(false);
+    expect(redeemAccessLinkTicket(link.ticket, folder)).toBe(false);
     expect(readdirSync(folder).sort()).toEqual(['access-key', 'links']);
   });
 
@@ -166,8 +166,8 @@ describe('one-time links', () => {
     expect(expiresAt).toBe(1_000_000 + ACCESS_LINK_TTL_MS);
     expect(ACCESS_LINK_TTL_MS).toBe(10 * 60 * 1000);
     expect(accessLinkOutstanding(hash, folder, 1_000_001)).toBe(true);
-    expect(useAccessLinkTicket(ticket, folder, 1_000_001)).toBe(true);
-    expect(useAccessLinkTicket(ticket, folder, 1_000_002)).toBe(false);
+    expect(redeemAccessLinkTicket(ticket, folder, 1_000_001)).toBe(true);
+    expect(redeemAccessLinkTicket(ticket, folder, 1_000_002)).toBe(false);
     expect(accessLinkOutstanding(hash, folder, 1_000_002)).toBe(false);
     expect(readdirSync(path.join(folder, 'links'))).toEqual([]);
   });
@@ -187,19 +187,19 @@ describe('one-time links', () => {
   test('a ticket that ran out does not work, and is gone after the try', () => {
     const { ticket, hash } = createAccessLinkTicket(folder, 1_000_000);
     expect(accessLinkOutstanding(hash, folder, 1_000_000 + ACCESS_LINK_TTL_MS)).toBe(false);
-    expect(useAccessLinkTicket(ticket, folder, 1_000_000 + ACCESS_LINK_TTL_MS)).toBe(false);
-    expect(useAccessLinkTicket(ticket, folder, 1_000_001)).toBe(false);
+    expect(redeemAccessLinkTicket(ticket, folder, 1_000_000 + ACCESS_LINK_TTL_MS)).toBe(false);
+    expect(redeemAccessLinkTicket(ticket, folder, 1_000_001)).toBe(false);
   });
 
   test('a wrong or malformed ticket does not work and uses up nothing', () => {
     const { ticket, hash } = createAccessLinkTicket(folder);
     for (const wrong of ['', 'x', '../access-key', `${ticket}x`, ticket.slice(1), 'A'.repeat(43), `${hash.slice(0, 43)}`]) {
-      expect(useAccessLinkTicket(wrong, folder), wrong).toBe(false);
+      expect(redeemAccessLinkTicket(wrong, folder), wrong).toBe(false);
     }
     // Knowing the stored name (the hash) is not knowing the ticket.
-    expect(useAccessLinkTicket(hash, folder)).toBe(false);
+    expect(redeemAccessLinkTicket(hash, folder)).toBe(false);
     expect(accessLinkOutstanding(hash, folder)).toBe(true);
-    expect(useAccessLinkTicket(ticket, folder)).toBe(true);
+    expect(redeemAccessLinkTicket(ticket, folder)).toBe(true);
   });
 
   test('making a link tidies up the ones that ran out, and keeps the others', () => {
@@ -298,7 +298,7 @@ describe('what a change could break without another test noticing', () => {
     rmSync(file);
     mkdirSync(file);
     writeFileSync(path.join(file, 'keep'), 'x');
-    expect(useAccessLinkTicket(ticket, folder)).toBe(false);
+    expect(redeemAccessLinkTicket(ticket, folder)).toBe(false);
     expect(accessLinkOutstanding(hash, folder)).toBe(false);
   });
 
@@ -307,20 +307,20 @@ describe('what a change could break without another test noticing', () => {
       const { ticket, hash } = createAccessLinkTicket(folder);
       writeFileSync(path.join(folder, 'links', hash), content);
       expect(accessLinkOutstanding(hash, folder), content).toBe(false);
-      expect(useAccessLinkTicket(ticket, folder), content).toBe(false);
+      expect(redeemAccessLinkTicket(ticket, folder), content).toBe(false);
     }
   });
 
   test('only a ticket of the right shape is looked up at all', () => {
     const { ticket, hash } = createAccessLinkTicket(folder);
     for (const wrong of ['', 'x', `${ticket}x`, ticket.slice(1), `../${hash}`, `${ticket} `, ticket.replace(/.$/, '!')]) {
-      expect(useAccessLinkTicket(wrong, folder), wrong).toBe(false);
+      expect(redeemAccessLinkTicket(wrong, folder), wrong).toBe(false);
     }
     expect(accessLinkOutstanding(hash, folder)).toBe(true);
     for (const wrong of ['', 'x', hash.toUpperCase(), `${hash}0`, hash.slice(1), `../${hash}`]) {
       expect(accessLinkOutstanding(wrong, folder), wrong).toBe(false);
     }
-    expect(useAccessLinkTicket(ticket, folder)).toBe(true);
+    expect(redeemAccessLinkTicket(ticket, folder)).toBe(true);
   });
 });
 
@@ -333,12 +333,12 @@ describe('a ticket whose file cannot be deleted', () => {
     const links = path.join(folder, 'links');
     chmodSync(links, 0o500);
     try {
-      expect(useAccessLinkTicket(ticket, folder)).toBe(false);
+      expect(redeemAccessLinkTicket(ticket, folder)).toBe(false);
     } finally {
       chmodSync(links, 0o700);
     }
     // Still there, and still good once it can be deleted.
-    expect(useAccessLinkTicket(ticket, folder)).toBe(true);
+    expect(redeemAccessLinkTicket(ticket, folder)).toBe(true);
   });
 });
 

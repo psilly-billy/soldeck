@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Round 18: the one dialog that deletes a resource Soldeck did not create. It shows what the
+ * The one dialog that deletes a resource Soldeck did not create. It shows what the
  * server will ask about, takes the typed name (and the database backup choice), then follows the
  * deletion to a clear result. The control is disabled only by a missing Google permission.
  */
@@ -99,7 +99,7 @@ describe('ExternalDeleteDialog', () => {
     expect(screen.getByRole('dialog').textContent).toContain('Cloud SQL keeps a final backup for 30 days.');
   });
 
-  it('keeps the typed name and the progress when the page builds the same target again (round 19)', async () => {
+  it('keeps the typed name and the progress when the page builds the same target again', async () => {
     // Found live: the workspace passes a new target object on every refresh, which emptied the form
     // and, after the deletion started, swapped its progress for "External Resource not found."
     stub(service);

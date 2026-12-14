@@ -57,7 +57,8 @@ describe('where the worker starts a program', () => {
     expect(sources.get('process-tree.ts')).not.toMatch(/tofu/i);
     const stopper = sources.get('process-tree.ts')!;
     expect([...stopper.matchAll(/(?<![\w.])spawnSync\(/g)]).toHaveLength(1);
-    expect(stopper).toMatch(/spawnSync\(file, args, \{ stdio: 'ignore', windowsHide: true, timeout: timeoutMs \}\)/);
+    // The only option it may add is the environment (PowerShell's own modules, windows-powershell.ts).
+    expect(stopper).toMatch(/spawnSync\(file, args, \{ stdio: 'ignore', windowsHide: true, timeout: timeoutMs, \.\.\.\(env \? \{ env \} : \{\}\) \}\)/);
     for (const other of ['spawn', 'exec', 'execFile', 'execSync', 'execFileSync', 'fork']) {
       expect([...stopper.matchAll(new RegExp(`(?<![\\w.])${other}\\(`, 'g'))], other).toHaveLength(0);
     }

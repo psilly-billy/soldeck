@@ -115,7 +115,7 @@ type ManagedIdentity = DriftResourceIdentity & {
 
 function withProviderName<T extends DriftResourceIdentity & { consoleUrl?: string | null }>(resource: T): T {
   if (!resource.consoleUrl) return resource;
-  const { projectId, region, resourceType, nativeName } = resource;
+  const { projectId, region, resourceType } = resource;
   const segments = new URL(gcpConsoleUrl(projectId, region, resourceType, 'soldeck-identity-placeholder')).pathname.split('/');
   const nativeIndex = segments.indexOf('soldeck-identity-placeholder');
   try {
@@ -367,7 +367,7 @@ function autoResolvedItem(id: string, discoveryId: string, change: DriftChange, 
 
 /**
  * Open items stored as "outside Soldeck" because, when they were found, no Soldeck change matched
- * them (before round 15 a removed managed secret was looked up at the default region instead of
+ * them (older versions looked a removed managed secret up at the default region instead of
  * "global"). Each sync matches them again against Soldeck's finished changes in the same window the
  * original comparison used, and closes the ones Soldeck did itself.
  */

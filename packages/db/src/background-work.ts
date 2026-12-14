@@ -1,5 +1,5 @@
 /**
- * Signing out pauses background work (round 18).
+ * Signing out pauses background work.
  *
  * The worker starts new work only while somebody is signed in to Soldeck: there is a Soldeck session
  * and the Google account on this computer (the one the worker would act as) is that session's
@@ -13,7 +13,7 @@
  * seconds later, so they start by themselves once somebody signs in. Tests that run workers on an
  * ungated queue (tests/harness.ts) are not affected: without `gateBackgroundWork` nothing is gated.
  *
- * Round 21: the worker acts as the signed-in account, so it also leaves alone every stored project
+ * The worker acts as the signed-in account, so it also leaves alone every stored project
  * that account cannot reach in Google Cloud (packages/db/src/project-reach.ts). A queued job that
  * names anything in such a project goes back to the queue the same way and waits there until an
  * account that can reach the project is signed in; sweeps and polling loops skip those projects
@@ -207,18 +207,23 @@ export interface GateBackgroundWorkOptions {
  * `holdSeconds`, and their retention is extended so a long pause never drops them.
  * (pg-boss has no public call for this; its own `restore` does the same for the first-attempt case.)
  * Used by the sign-in gate, and by a worker that comes back to the same job later (project creation).
+ * A job queued by an older version also takes on its queue's current heartbeat and a longer time
+ * limit (queue-limits.ts), so a job that comes back for days does not keep the old ones.
  */
 export async function putBackJobs(pool: Pool, name: string, ids: string[], holdSeconds: number) {
   if (!ids.length) return;
   await pool.query(`
-    UPDATE pgboss.job SET
-      state = CASE WHEN retry_count > 0 THEN 'retry' ELSE 'created' END::pgboss.job_state,
-      started_on = CASE WHEN retry_count > 0 THEN started_on ELSE NULL END,
-      retry_count = GREATEST(retry_count - 1, 0),
+    UPDATE pgboss.job j SET
+      state = CASE WHEN j.retry_count > 0 THEN 'retry' ELSE 'created' END::pgboss.job_state,
+      started_on = CASE WHEN j.retry_count > 0 THEN j.started_on ELSE NULL END,
+      retry_count = GREATEST(j.retry_count - 1, 0),
       heartbeat_on = NULL,
+      heartbeat_seconds = coalesce(j.heartbeat_seconds, q.heartbeat_seconds),
+      expire_seconds = GREATEST(j.expire_seconds, q.expire_seconds),
       start_after = now() + make_interval(secs => $3),
-      keep_until = GREATEST(keep_until, now() + interval '14 days')
-    WHERE name = $1 AND id = ANY($2::uuid[]) AND state = 'active'`, [name, ids, holdSeconds]);
+      keep_until = GREATEST(j.keep_until, now() + interval '14 days')
+    FROM pgboss.queue q
+    WHERE q.name = j.name AND j.name = $1 AND j.id = ANY($2::uuid[]) AND j.state = 'active'`, [name, ids, holdSeconds]);
 }
 
 /**

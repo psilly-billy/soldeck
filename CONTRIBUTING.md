@@ -34,6 +34,7 @@ pnpm test:db                            # everything that needs PostgreSQL
 pnpm vitest run tests/foo.test.ts       # one file
 pnpm test:coverage                      # the whole suite with a coverage report in coverage/
 pnpm typecheck                          # tsc --noEmit over the whole repo
+pnpm lint                               # ESLint over the whole repo (about two minutes)
 pnpm build                              # typecheck, then the production web build
 ```
 
@@ -49,12 +50,12 @@ pnpm build                              # typecheck, then the production web bui
 
 Every pull request and every push to `main` runs `.github/workflows/ci.yml` on GitHub Actions, in four jobs:
 
-- **Typecheck, build and test:** `pnpm install --frozen-lockfile`, `pnpm typecheck`, the production web build, which it then starts once and checks that it answers, and `pnpm test`, on Linux with Node 22 and Node 24 and a PostgreSQL service container with the same image as `docker-compose.yml`. With Node 24 it then runs the browser smoke test (below) against that build.
+- **Typecheck, build and test:** `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint` (once, with Node 24), the production web build, which it then starts once and checks that it answers, and `pnpm test`, on Linux with Node 22 and Node 24 and a PostgreSQL service container with the same image as `docker-compose.yml`. With Node 24 it then runs the browser smoke test (below) against that build.
 - **Typecheck, build and test on Windows:** the same install, typecheck, build and `pnpm test` (all three groups) on Windows with Node 24. GitHub cannot run a service container on Windows, so the job unpacks PostgreSQL 16 itself from EnterpriseDB's binaries, a fixed release checked against its SHA-256 (`PG_VERSION` and `PG_SHA256` in the workflow), and starts it with the same user, password and port as the Linux job. Tests with a Windows-only branch (`it.runIf(process.platform === 'win32')`) run for real here, among them `tests/private-path-windows.test.ts`, which runs the real `icacls` on a temporary folder and checks the access list it leaves.
 - **Dependency audit:** `pnpm audit --prod --audit-level high`. It fails on a known high or critical advisory in a package Soldeck runs with; moderate and low ones are listed without failing.
 - **OpenTofu modules:** `tofu fmt -check -recursive infra/opentofu`, then for `serverless-core` and `adopted-service` `tofu init -backend=false -lockfile=readonly`, `tofu validate` and `tofu test`, with OpenTofu 1.13.9.
 
-It uses no Google credentials and no secrets, so it also runs for pull requests from forks. The repository has no lint step. A pull request needs a green run; run the same commands locally first (see above and below).
+It uses no Google credentials and no secrets, so it also runs for pull requests from forks. A pull request needs a green run; run the same commands locally first (see above and below).
 
 Every action in the workflow is pinned to a full commit, with its release in a comment, and the PostgreSQL image is pinned to a digest, with its version in the tag. A tag can be moved to other contents; a commit or digest cannot. To update an action, find the commit of the new release (`git ls-remote --tags https://github.com/<owner>/<action>`) and change the commit and the comment. To update PostgreSQL, read the digest with `docker buildx imagetools inspect postgres:16` and change it in `docker-compose.yml` and the workflow together (a test checks that they match). For the Windows job, download `https://get.enterprisedb.com/postgresql/postgresql-<version>-windows-x64-binaries.zip`, take its SHA-256 (`Get-FileHash` or `sha256sum`) and change `PG_VERSION` and `PG_SHA256` together.
 
@@ -174,11 +175,17 @@ Typed-name confirmations on delete stay as they are. A delete with no typed name
 - Register it at the end of the list in `packages/db/src/index.ts` and bump `DATABASE_SCHEMA_VERSION` in `packages/db/src/schema-version.ts`. `tests/schema-upgrade.test.ts` checks they agree. Update tests and docs that mention the current version.
 - Prefer additive changes (new tables, new nullable columns). Never rewrite existing rows to change wording; map at render time instead.
 - Old stored values must keep working: readers handle rows written before the migration.
+
+### Linting
+
+`pnpm lint` runs ESLint with `eslint.config.mjs`. It looks for mistakes, not style: the recommended rules of ESLint and typescript-eslint, a promise nobody waits for or handles (`no-floating-promises`, `no-misused-promises`), `==` where `===` was meant, unused variables and imports (a name starting with `_` is unused on purpose), imports used only as types without `type`, the React hooks rules (`rules-of-hooks`, `exhaustive-deps`) and the Next.js rules for the web app. Fix what it finds. A `// eslint-disable-next-line <rule> -- <why>` comment is only for a line where the code is right and the rule is wrong, and it says why; an unused one is itself an error.
+
+Comments, test names and docs say why something is the way it is, not when it changed or which review found it: no internal round names or review finding numbers (`tests/no-internal-review-names.test.ts` checks every file except CHANGELOG.md).
 - A migration must upgrade every older schema. `tests/schema-upgrade.test.ts` upgrades a real version-44 database (`tests/fixtures/schema-v44-6fd81a9.sql`) and checks that a database from a newer version is refused before anything changes. See [docs/upgrading.md](docs/upgrading.md) for what the person upgrading does.
 
 ### Commits and pull requests
 
-- Keep a change focused. Run `pnpm typecheck` and `pnpm test` before opening a pull request. CI runs them again, with the build, on every pull request.
+- Keep a change focused. Run `pnpm typecheck`, `pnpm lint` and `pnpm test` before opening a pull request. CI runs them again, with the build, on every pull request.
 - Describe what the person using Soldeck will notice, and how you checked it.
 - Do not commit `.env`, credentials or anything from `.scratch/`.
 

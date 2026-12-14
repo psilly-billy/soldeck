@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * What the signed-in Google account can do in a project, on the client (round 17).
+ * What the signed-in Google account can do in a project, on the client.
  *
  *   const { gate } = useProjectAccess();                       // under <ProjectAccessProvider>
  *   const { gate } = useProjectAccess({ cloudTargetId, project }); // anywhere else
@@ -55,6 +55,8 @@ const EMPTY: Entry = { answer: null, loading: false, error: '' };
 const entries = new Map<string, Entry>();
 const inFlight = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
+/** Bumped by `resetProjectAccessCache`: an answer to a request sent before the reset is dropped. */
+let generation = 0;
 
 function emit() {
   for (const listener of listeners) listener();
@@ -70,12 +72,16 @@ function load(id: string, refresh: boolean): Promise<void> {
   if (running && !refresh) return running;
   const previous = entries.get(id) ?? EMPTY;
   setEntry(id, { ...previous, loading: true, error: '' });
+  const sentIn = generation;
   const request = fetchJson<ProjectAccessAnswer>(
     `/api/cloud-targets/${encodeURIComponent(id)}/access${refresh ? '?refresh=1' : ''}`,
   ).then(answer => {
-    setEntry(id, { answer, loading: false, error: '' });
+    // After a reset (the next test) this answer belongs to a page that is gone.
+    if (sentIn === generation) setEntry(id, { answer, loading: false, error: '' });
   }, (error: unknown) => {
-    setEntry(id, { answer: previous.answer, loading: false, error: errorMessage(error, 'Could not check what your Google account can do.') });
+    if (sentIn === generation) {
+      setEntry(id, { answer: previous.answer, loading: false, error: errorMessage(error, 'Could not check what your Google account can do.') });
+    }
   }).finally(() => {
     if (inFlight.get(id) === request) inFlight.delete(id);
   });
@@ -83,8 +89,14 @@ function load(id: string, refresh: boolean): Promise<void> {
   return request;
 }
 
-/** Forgets every cached answer (tests, and after signing in as another account). */
+/**
+ * Forgets every cached answer, and drops answers to requests still on their way. For tests only, so
+ * one test's late answer never fills the next test's page. The app needs no call: signing in, signing
+ * out and switching account reload the page, which starts with an empty cache. A page that stays
+ * mounted does not ask again after this call, so it would show "Checking…" until it changes project.
+ */
 export function resetProjectAccessCache(): void {
+  generation += 1;
   entries.clear();
   inFlight.clear();
   emit();

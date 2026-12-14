@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useId, useRef, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import type { StructuralChange, StructuralRecoveryRequest } from '@soldeck/core';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';

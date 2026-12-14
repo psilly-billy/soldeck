@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 
 /**
- * The backup choice made when a Cloud SQL database is deleted (round 16). Additive only: one new
+ * The backup choice made when a Cloud SQL database is deleted. Additive only: one new
  * nullable column on `managed_resources`. It is written when a database removal or an environment
  * teardown is requested (typed name plus "keep a final backup for N days" or "delete without a
  * final backup"), cleared when the database is edited again, and read by the structural and

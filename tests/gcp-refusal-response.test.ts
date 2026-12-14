@@ -1,5 +1,5 @@
 /**
- * Round 17: a Google refusal reaches the client as `403 { error, code: 'gcp_permission_denied' }`
+ * A Google refusal reaches the client as `403 { error, code: 'gcp_permission_denied' }`
  * with Google's own reason, and an expired Google sign-in as `401 sign_in_required`.
  */
 import { describe, expect, it } from 'vitest';

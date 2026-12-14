@@ -34,6 +34,7 @@ import { openChoiceFromArgs, readyLines, repeatUntilDone, shouldOpenBrowser } fr
 import { accessDirectory, browserWasLinked } from '../../packages/core/src/local-access-key';
 import { browserOpeningUnavailable, openInBrowser } from '../../packages/core/src/local-access-open';
 import { databaseUrlFromEnv, localDatabasePort, parsePort } from '../../packages/db/src/local-database-url';
+import { windowsSystem32Program } from '../../packages/core/src/windows-system-root.mjs';
 
 // A closed terminal or a pipe whose reader went away (`pnpm start | tee log`, then Ctrl-C) must not crash us
 // before the children are stopped.
@@ -170,7 +171,8 @@ function signalGroup(proc: Proc, signal: NodeJS.Signals) {
 
 function killTreeWindows(proc: Proc) {
   if (proc.pid === undefined || proc.exited) return;
-  spawnSync('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+  // The full path, so a taskkill earlier on PATH (Git for Windows, a tool folder) is never the one that runs.
+  spawnSync(windowsSystem32Program('taskkill'), ['/pid', String(proc.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
 }
 
 function forceAll() {

@@ -247,7 +247,7 @@ describe('Workspace header running indicator and disconnected Reconnect banner',
     expect(screen.queryByText(/operators and administrators/)).toBeNull();
   });
 
-  it('mounts the delete dialog in the Project area too, where resources in no environment are listed (round 19)', () => {
+  it('mounts the delete dialog in the Project area too, where resources in no environment are listed', () => {
     // Found live: the delete item on the project Map did nothing, the dialog was not on the page.
     useWorkspaceMock.mockReturnValue(baseContext({ scope: 'project', tab: 'map' }));
     render(inRouter(<Workspace scope="project" target={target} environment={environment} initialExternalResources={[]} initialAuditEntries={[]} />));

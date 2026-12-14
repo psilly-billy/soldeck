@@ -1,5 +1,5 @@
 /**
- * Deleting a resource Soldeck did not create (round 18).
+ * Deleting a resource Soldeck did not create.
  *
  * The user's rule: "we need to be able to delete them even if created outside Soldeck, but of
  * course we need to have permission". So nothing here refuses because of where a resource came

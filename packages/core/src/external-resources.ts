@@ -12,7 +12,7 @@ export const MANAGEABLE_RESOURCE_TYPES = ['service', 'job', 'database', 'secret'
 export type ManageableResourceType = (typeof MANAGEABLE_RESOURCE_TYPES)[number];
 
 /**
- * Every kind discovery lists. `schedule` is a Cloud Scheduler job made outside Soldeck (round 19):
+ * Every kind discovery lists. `schedule` is a Cloud Scheduler job made outside Soldeck:
  * it is listed and can be deleted, but Soldeck never creates one as a resource of its own (the
  * schedule of a managed Job belongs to that Job and is never listed here).
  */
@@ -125,7 +125,7 @@ export interface ForeignInstallMarker {
   reason: string;
   /** The `soldeck-env` label value, when present. */
   environmentId: string | null;
-  /** The `soldeck-install` label value, when present (round 14). */
+  /** The `soldeck-install` label value, when present. */
   installId?: string | null;
   /**
    * `other_install` (default): another install manages it. `this_install_unrecorded`: this
@@ -331,7 +331,7 @@ export class ExternalResourceNotFound extends Error {}
 
 export class ExternalResourceMutationForbidden extends Error {
   readonly code = 'EXTERNAL_RESOURCE_MUTATION_FORBIDDEN' as const;
-  readonly ownership: 'external' = 'external';
+  readonly ownership = 'external' as const;
   readonly mutationType?: string;
 
   constructor(message: string, mutationType?: string) {
@@ -381,7 +381,7 @@ export function gcpConsoleUrl(
 }
 
 /*
- * Cloud Scheduler jobs made outside Soldeck ("Schedules", round 19).
+ * Cloud Scheduler jobs made outside Soldeck ("Schedules").
  *
  * Scheduler jobs carry no labels, so discovery cannot tell Soldeck's own by label. Soldeck gives
  * the schedule of a managed Job one fixed name (`managedScheduleName`, the same expression as
@@ -570,7 +570,7 @@ export class UnconfiguredExternalResourceDiscoveryAdapter implements ExternalRes
 }
 
 /*
- * Deleting an External Resource (round 18).
+ * Deleting an External Resource.
  *
  * Soldeck did not create these, but the signed-in account may delete them if Google allows it. The
  * server asks first (`not_created_by_soldeck` plus every other warning that applies, in one

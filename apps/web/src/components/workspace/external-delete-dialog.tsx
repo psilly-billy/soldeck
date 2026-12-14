@@ -60,7 +60,7 @@ function Progress({ target, operation, onClose }: {
   const result = operation.result as Partial<ExternalResourceDeleteResult> | null;
   const failed = operation.status === 'failed';
   const done = operation.status === 'succeeded';
-  // The Delete button that had the focus is gone now: keep the focus inside the dialog (round 19).
+  // The Delete button that had the focus is gone now: keep the focus inside the dialog.
   const close = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (document.activeElement === document.body || document.activeElement === null) close.current?.focus();
@@ -329,7 +329,7 @@ export function ExternalDeleteDialog({ target, onClose, onAccepted, onFinished, 
   // Keep the last target while the dialog animates out; a new ask starts with an empty form.
   // The ask is known by the resource's id, not by the object: a caller that builds the target again on
   // every render (the workspace does, on each refresh) must not empty the form or lose the progress
-  // of a deletion that is running (seen live in round 19).
+  // of a deletion that is running (seen live).
   const targetId = target?.id ?? null;
   const [session, setSession] = useState({ targetId, shown: target, id: 0 });
   if (targetId !== session.targetId) {

@@ -1,4 +1,4 @@
-# Round 16 (eval-4 N1): an existing Cloud SQL instance, possibly stopped, must never get an
+# An existing Cloud SQL instance, possibly stopped, must never get an
 # incidental settings update. Cloud SQL refuses every settings change on a stopped instance except
 # activation policy and deletion protection, so adding the soldeck-install label to an existing
 # database used to fail an unrelated apply. The module ignores user_labels and activation_policy on

@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 
 /**
- * The Google account the user confirmed in Soldeck (round 17, table `soldeck_session`, one row
+ * The Google account the user confirmed in Soldeck (table `soldeck_session`, one row
  * at most). Soldeck stores only the email and the time: never a token or a password.
  */
 export interface SoldeckSession {

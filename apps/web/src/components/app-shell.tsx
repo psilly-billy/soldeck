@@ -260,7 +260,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     document.documentElement.classList.toggle('dark', next);
     try {
       localStorage.setItem('soldeck-theme', next ? 'dark' : 'light');
-    } catch {}
+    } catch {
+      // Storage can be off (private window); the theme still changes for this visit.
+    }
   }
 
   return <EnsureSensitiveProvider><div className="app-frame">

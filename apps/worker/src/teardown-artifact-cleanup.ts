@@ -427,8 +427,8 @@ export async function cleanupGcpEnvironmentArtifacts(
     const tagUrl = `${ARTIFACT_REGISTRY_API}/${packagePath}/tags/${encodeURIComponent(image.tag)}`;
     const tagRef = formatArtifactRegistryTagRef(image);
 
-    let resolvedDigest: string | null = null;
-    let tagExists = false;
+    let resolvedDigest: string | null;
+    let tagExists: boolean;
 
     try {
       const tag = await tokenProvider.requestJson<ArtifactRegistryTag>(

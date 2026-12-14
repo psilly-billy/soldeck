@@ -41,7 +41,7 @@ export function projectAccessSummary(projectId: string, access: GcpProjectAccess
 }
 
 /**
- * The connection check (round 17): read-only. It answers two questions, as the signed-in Google
+ * The connection check: read-only. It answers two questions, as the signed-in Google
  * account: can the account reach the project, and what can it do there. It never changes the
  * project: no service account, no role, no API, no bucket. A project the account can only read is
  * still connected (healthy). APIs that are off are reported as notes, not fixed.

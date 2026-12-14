@@ -144,7 +144,7 @@ function plainReadFailure(error: unknown): string {
 }
 
 /**
- * "Create project" as the signed-in Google account (round 20).
+ * "Create project" as the signed-in Google account.
  *
  * Reads: `organizations|folders|billingAccounts:testIamPermissions` (read-only POSTs) and
  * `billingAccounts.list`. Changes, only when the user confirmed: Resource Manager v3

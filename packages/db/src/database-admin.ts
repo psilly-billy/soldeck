@@ -183,7 +183,7 @@ export function databaseAdministration(
         throw new DatabaseAdminError('Database target changed. Retry the request.', 409);
       }
       if (options.disruptive) {
-        // M7: Protected built-in user creation, rotation, and destructive mutations all require the exact confirmation.
+        // Protected built-in user creation, rotation, and destructive mutations all require the exact confirmation.
         requireDatabaseConfirmation(locked, options.confirmation);
       }
       if (options.secretId) await assertAuthorizedSecretTarget(client, locked, options.secretId);
@@ -197,7 +197,7 @@ export function databaseAdministration(
         throw new DatabaseAdminError('Database not found.', 404);
       }
       if (options.secretId) {
-        // H1: Serialize new mutations referencing a physical secret against pending destination candidate cleanup.
+        // Serialize new mutations referencing a physical secret against pending destination candidate cleanup.
         await lockPhysicalSecretCleanup(client, target.projectId, options.secretId);
         if (await hasPendingPhysicalSecretCleanup(client, target.projectId, [options.secretId])) {
           throw new DatabaseAdminError(
@@ -248,7 +248,7 @@ export function databaseAdministration(
         ON CONFLICT (project_id,instance_name) WHERE reservation_released_at IS NULL DO NOTHING`,
       [organizationId, mutationId, id, target.cloudTargetId, target.applicationId, target.environmentId,
         target.projectId, target.name, target.region, kind, name, options.type, options.host, actor.actor,
-        // requested_role is NOT NULL from before round 17; Soldeck has no roles, so it records a constant.
+        // requested_role is NOT NULL from when Soldeck had roles; it has none now, so it records a constant.
         'google_account',
         options.disruptive && locked.protectionTier === 'protected' ? actor.actor : null, options.secretId,
         JSON.stringify(options.metadata ?? {}), options.cutoverStrategy ?? null, Boolean(options.maintenanceAcknowledged),
@@ -364,7 +364,7 @@ export function databaseAdministration(
           throw new DatabaseAdminError('Provide a verifiable Cloud SQL operation for an unknown submission.', 409);
         }
         const auditEvidence = parseAuditEvidence(body.auditEvidence);
-        // H3: Bound operation verification with a fixed window from the snapshot before acquiring any recovery lease.
+        // Bound operation verification with a fixed window from the snapshot before acquiring any recovery lease.
         const startedAt = row.submission_started_at ?? row.created_at;
         const endedAt = row.updated_at;
         if (
@@ -405,7 +405,7 @@ export function databaseAdministration(
       } else if (handle !== undefined) {
         throw new DatabaseAdminError('Unexpected Cloud SQL operation for this recovery action.');
       } else if (action === 'release_unsubmitted') {
-        // M2: Narrowly gated audited release for verified non-submitted submission_unknown mutations.
+        // Narrowly gated audited release for verified non-submitted submission_unknown mutations.
         if (row.status !== 'recovery_required' || row.stage !== 'submission_unknown' || row.recovery_code !== SQL_SUBMISSION_UNKNOWN) {
           throw unavailable();
         }
@@ -468,7 +468,7 @@ export function databaseAdministration(
             if (!locked.rowCount) {
               throw new DatabaseAdminError('Soldeck lost track of this database change while releasing it. Refresh and try again.', 409);
             }
-            // H1: Cancel held plan and restore its secret spec (including if structural worker already failed it) BEFORE checking active references.
+            // Cancel held plan and restore its secret spec (including if structural worker already failed it) BEFORE checking active references.
             if (row.cutover_plan_change_id) {
               await client.query(
                 `UPDATE structural_changes
@@ -570,7 +570,7 @@ export function databaseAdministration(
           if (!claimed.rowCount) {
             throw new DatabaseAdminError('This database change moved on while Soldeck was checking it. Refresh and try again.', 409);
           }
-          // H1: Cancel held plan and restore secret spec (including if structural worker already failed it) BEFORE checking active references.
+          // Cancel held plan and restore secret spec (including if structural worker already failed it) BEFORE checking active references.
           if (row.cutover_plan_change_id) {
             await client.query(
               `UPDATE structural_changes
@@ -627,7 +627,7 @@ export function databaseAdministration(
         password = passwordInput(body.password);
         recovery = { action, fields: "status='running', stage='reserved'" };
       } else if (action === 'adopt_destination_version') {
-        // M3: Require staging password comparison (constant-time) before adopting any destination version.
+        // Require staging password comparison (constant-time) before adopting any destination version.
         if (row.recovery_code !== SECRET_PUBLICATION_AMBIGUOUS || !row.destination_secret_id ||
             !port.verifyDestinationSecretVersion) throw unavailable();
         if (typeof secretVersion !== 'string' || !/^[1-9][0-9]*$/.test(secretVersion)) {
@@ -679,7 +679,7 @@ export function databaseAdministration(
           },
         };
       } else if (action === 'confirm_cutover') {
-        // H2: Explicit approval bound to planDigest, destination version, consumers, actor, and protection tier.
+        // Explicit approval bound to planDigest, destination version, consumers, actor, and protection tier.
         if (row.kind !== 'rotate_password' || row.status !== 'recovery_required' || row.recovery_code !== CUTOVER_APPROVAL_REQUIRED) {
           throw unavailable();
         }
@@ -722,7 +722,7 @@ export function databaseAdministration(
           auditExtra: { planDigest: live.planDigest, cutoverStrategy: row.cutover_strategy },
         };
       } else if (action === 'retry_rollout') {
-        // M1: Re-verify candidate destination secret before queueing replacement rollout, and use normal structural confirmation on Protected Environments.
+        // Re-verify candidate destination secret before queueing replacement rollout, and use normal structural confirmation on Protected Environments.
         if (row.kind !== 'rotate_password' || row.status !== 'recovery_required' || row.recovery_code !== CUTOVER_ROLLOUT_FAILED) {
           throw unavailable();
         }
@@ -795,7 +795,7 @@ export function databaseAdministration(
         if (claimed.worker_lease_token === leaseToken) await processAdminMutation(pool, port, boss, claimed, undefined, dependencies);
         return toAdminMutation(await readAdminMutation(pool, organizationId, databaseId, mutationId));
       } else if (action === 'complete_manual_cutover') {
-        // H2: Explicit operator verification before releasing reservation on manual maintenance cutover.
+        // Explicit operator verification before releasing reservation on manual maintenance cutover.
         if (row.kind !== 'rotate_password' || row.status !== 'recovery_required' || row.recovery_code !== MANUAL_CUTOVER_REQUIRED) {
           throw unavailable();
         }
@@ -891,7 +891,7 @@ export function databaseAdministration(
       if (type === 'BUILT_IN' && !body.password && !secretId) {
         throw new DatabaseAdminError('Provide a password or a Secret Manager secret ID for the generated password.');
       }
-      // M7: Creating BUILT_IN password users on Protected databases requires the exact Environment confirmation.
+      // Creating BUILT_IN password users on Protected databases requires the exact Environment confirmation.
       // Passwordless CLOUD_IAM_USER / CLOUD_IAM_SERVICE_ACCOUNT creation needs none.
       return mutate(id, 'create_user', name, {
         type,

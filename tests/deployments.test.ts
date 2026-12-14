@@ -743,7 +743,7 @@ describe('Git-connected Deployments', () => {
       expect((await stage(env.environmentId, { ...body, managedResourceId: otherResourceId })).status).toBe(404);
       expect((await stage(env.environmentId, { ...body, managedResourceId: released.id })).status).toBe(404);
       expect((await stage(env.environmentId, { ...body, managedResourceId: randomUUID() })).status).toBe(404);
-      // A Job takes an image (round 12) but has no traffic to promote; a service still being set up is refused.
+      // A Job takes an image but has no traffic to promote; a service still being set up is refused.
       const jobPromote = await stage(env.environmentId, { ...body, managedResourceId: env.jobId });
       expect(jobPromote.status).toBe(400);
       expect(await errorOf(jobPromote)).toContain('no traffic to promote');
@@ -1094,7 +1094,6 @@ describe('Git-connected Deployments', () => {
       operationType: 'service_rollback', resourceId: env.resourceId, status: 'awaiting_confirmation',
       parameters: { revisionName: prior.revisionName, expectedTraffic, expectedEtag: 'reviewed-etag' },
     });
-    const operatorOperations = await getOperations(operator);
     const adminOperations = await getOperations(admin);
     await expect(adminOperations.confirmOperation(pending.id, 'wrong')).rejects.toThrow('exact Environment name');
     await adminOperations.confirmOperation(pending.id, 'protected-audit');
@@ -1189,7 +1188,7 @@ describe('Git-connected Deployments', () => {
     const restored = await waitFor(unblocked.id, 'succeeded');
     expect(restored.active).toBe(true);
 
-    // N1: Migration 18 backfills pre-upgrade migrating rows even when v17 was already applied.
+    // Migration 18 backfills pre-upgrade migrating rows even when v17 was already applied.
     const legacyMigratingId = randomUUID();
     await harness.pool.query(
       `INSERT INTO deployments (id, organization_id, environment_id, managed_resource_id, source_config,

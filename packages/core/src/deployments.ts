@@ -254,7 +254,7 @@ export function parseDeploymentSource(input: unknown): DeploymentSourceConfig {
     throw new InvalidDeploymentConfig('Enter a GitHub repository as owner/repository.');
   }
   if (typeof branch !== 'string' || !branch || branch.length > 255 || branch === '@' ||
-    /[\x00-\x20\x7f~^:?*\[\\]|\.\.|@\{|\.$/.test(branch) ||
+    /[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\.$/.test(branch) ||
     branch.split('/').some(part => !part || part.startsWith('.') || part.endsWith('.lock'))) {
     throw new InvalidDeploymentConfig('Enter a valid Git branch.');
   }

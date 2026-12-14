@@ -1,5 +1,5 @@
 /**
- * "Delete project" and "Restore project" (round 21): a Google Cloud project deleted, and restored,
+ * "Delete project" and "Restore project": a Google Cloud project deleted, and restored,
  * as the signed-in Google account.
  *
  * - `GET /api/cloud-targets/{id}/deletion` answers what the row shows: what still blocks the

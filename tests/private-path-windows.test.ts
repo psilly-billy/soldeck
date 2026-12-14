@@ -6,7 +6,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { makePathPrivate, othersWhoCanRead, windowsSystemProgram, WINDOWS_KEEP } from '../scripts/soldeck/private-path';
+import {
+  makePathPrivate, othersWhoCanRead, systemPrivacyCommands, windowsOwnerSid, windowsSystemProgram, WINDOWS_KEEP,
+} from '../scripts/soldeck/private-path';
+import { windowsPowerShellEnvironment } from '../packages/core/src/windows-powershell';
 
 const SYSTEM = 'S-1-5-18';
 const ADMINISTRATORS = 'S-1-5-32-544';
@@ -31,8 +34,9 @@ function accessList(path: string): AccessList {
     '    [pscustomobject]@{ sid = $_.IdentityReference.Value; type = [string]$_.AccessControlType; inherited = $_.IsInherited } }) }',
     '| ConvertTo-Json -Depth 4 -Compress',
   ].join(' ');
+  // Windows PowerShell's own modules only, also when the tests run from PowerShell 7 (as on the CI runner).
   const output = execFileSync(windowsSystemProgram('powershell'), ['-NoProfile', '-NonInteractive', '-Command', script],
-    { encoding: 'utf8', windowsHide: true });
+    { encoding: 'utf8', windowsHide: true, env: windowsPowerShellEnvironment() });
   const parsed = JSON.parse(output) as AccessList;
   return { ...parsed, entries: Array.isArray(parsed.entries) ? parsed.entries : [parsed.entries] };
 }
@@ -106,6 +110,11 @@ describe.runIf(process.platform === 'win32')('makePathPrivate on Windows, for re
     expectPrivate(file);
     expect(await othersWhoCanRead(file)).toEqual([]);
     expect(readFileSync(file, 'utf8')).toBe('EXAMPLE=1\n');
+  }, 60_000);
+
+  test('the owner is read through the real PowerShell, also when started from PowerShell 7', async () => {
+    // The test runner itself may run under PowerShell 7 (the CI runner does): its PSModulePath must not reach powershell.exe.
+    expect(await windowsOwnerSid(file, systemPrivacyCommands())).toBe(accessList(file).owner);
   }, 60_000);
 
   test('a second run changes nothing', async () => {

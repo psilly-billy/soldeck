@@ -1,6 +1,6 @@
 /**
  * The signed-in Google account sees, and the worker works on, only the stored projects that account
- * can reach in Google Cloud (round 21). Two and three accounts with different projects, against
+ * can reach in Google Cloud. Two and three accounts with different projects, against
  * simulated Google answers: no real second account is signed in anywhere.
  */
 import { randomUUID } from 'node:crypto';

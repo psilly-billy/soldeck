@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Round 12, item 13: a Managed Job's and Bucket's Settings (the workspace resource form) edit every
+ * A Managed Job's and Bucket's Settings (the workspace resource form) edit every
  * field and save through the normal plan/apply. Risky changes show a statement to confirm, and the
  * form refuses to save until each is ticked (turning public access prevention off is one of
  * them). An edit that changes nothing is not sent.

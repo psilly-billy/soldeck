@@ -196,6 +196,33 @@ describe('a failed "This is mine" shows what Google said', () => {
       'Google Cloud was briefly unavailable (HTTP 502), also after trying again for a while. Wait a minute, then try again.'],
   ];
 
+  it('records the failure and its Activity entry together: a failed claim is never read without its entry', async () => {
+    const subject = await setup('mine-held', { read: { status: 403, body: PERMISSION_DENIED } }, true);
+    const change = await subject.request();
+    // Hold every new Activity entry back until the worker is waiting to write this claim's. Its own
+    // connections: the harness pool (two) is busy with the worker and the reads below.
+    const SidePool = harness.pool.constructor as new (options: typeof harness.pool.options) => typeof harness.pool;
+    const side = new SidePool({ ...harness.pool.options, max: 2 });
+    const holder = await side.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('LOCK TABLE audit_log IN EXCLUSIVE MODE');
+      await expect.poll(async () => (await side.query(`SELECT 1 FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+        WHERE l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND c.relname = 'audit_log' AND NOT l.granted`)).rowCount, { timeout: 10_000 }).toBeGreaterThan(0);
+      // The entry cannot be written yet, so the outcome is not visible yet either.
+      expect((await subject.service.read(change.id)).status).toBe('planning');
+    } finally {
+      await holder.query('COMMIT');
+      holder.release();
+      await side.end();
+    }
+    await subject.wait(change.id, 'failed');
+    const { rowCount } = await harness.pool.query(
+      `SELECT 1 FROM audit_log WHERE action = 'resource_claim_failed' AND details->>'ownershipChangeId' = $1`, [change.id]);
+    expect(rowCount).toBe(1);
+  }, 30_000);
+
   it('a very long answer of Google is stored cut to the limit', async () => {
     const subject = await setup('long-answer', { read: { status: 400, body: googleError(400, `The request is not valid: ${'detail '.repeat(2_000)}`, 'INVALID_ARGUMENT') } }, true);
     const change = await subject.request();

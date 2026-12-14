@@ -149,7 +149,7 @@ async function reconcileStuckVerification(
 }
 
 /**
- * A read-only connection check (round 17): can the signed-in Google account reach the project, and
+ * A read-only connection check: can the signed-in Google account reach the project, and
  * what can it do there. Nothing is set up.
  */
 interface VerificationJob {

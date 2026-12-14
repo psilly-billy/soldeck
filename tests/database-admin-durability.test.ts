@@ -123,6 +123,7 @@ test.each([undefined, 'attach_provider_operation'])('a rejected handle write req
     return handle;
   });
   const query = harness.pool.query.bind(harness.pool);
+  // eslint-disable-next-line @typescript-eslint/no-misused-promises -- pg's query has a callback overload that returns void; this stand-in replaces the promise form only.
   const failure = vi.spyOn(harness.pool, 'query').mockImplementation(((sql: string, values: unknown[]) => {
     if (typeof sql === 'string' && sql.includes("SET stage='polling', provider_operation_project=")) {
       return Promise.reject(new Error('handle persistence unavailable'));
@@ -261,7 +262,7 @@ test.each(['cancel', 'retry_with_password'])('password re-entry recovery support
   });
 });
 
-test('migrations 12 and 13 backfill legacy attribution once and preserve Wave 1 evidence', async () => {
+test('migrations 12 and 13 backfill legacy attribution once and preserve earlier evidence', async () => {
   const { id, target, projectId } = await fixture('migration');
   const operationId = randomUUID();
   await harness.pool.query(`
@@ -295,7 +296,7 @@ test('migrations 12 and 13 backfill legacy attribution once and preserve Wave 1 
   expect((await harness.pool.query('SELECT * FROM audit_log ORDER BY id')).rows).toEqual(originalAudit);
 });
 
-test('M2: release_unsubmitted enforces tenant scope, active lease exclusion, full evidence, no matching ops, and atomic audit release', async () => {
+test('release_unsubmitted enforces tenant scope, active lease exclusion, full evidence, no matching ops, and atomic audit release', async () => {
   const { id, projectId } = await fixture('release-unsubmitted');
   const port = new FakeDatabaseAdminAdapter();
   const submit = vi.spyOn(port, 'submitMutation').mockRejectedValueOnce(new Error('network reset before send'));
@@ -379,7 +380,7 @@ test('M2: release_unsubmitted enforces tenant scope, active lease exclusion, ful
   expect(projectId).toContain('durable-');
 });
 
-test('H3: attach_provider_operation passes fixed endedAt bound and worker postcondition blocks wrong-object completion and sql_succeeded restart', async () => {
+test('attach_provider_operation passes fixed endedAt bound and worker postcondition blocks wrong-object completion and sql_succeeded restart', async () => {
   // 1. Fixed endedAt bound passed from mutation snapshot updated_at.
   const f1 = await fixture('h3-bounded-endedat');
   const port1 = new FakeDatabaseAdminAdapter();

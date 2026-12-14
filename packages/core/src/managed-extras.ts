@@ -517,7 +517,7 @@ export function parseJobSpec(input: unknown): JobSpec {
   } = fields(input);
   if (computeDriver !== 'cloud_run') throw new InvalidManagedResource('Choose the Cloud Run compute driver.');
   if (schedule !== undefined && (typeof schedule !== 'string' ||
-      !/^[0-9*,/\-]+(?:\s+[0-9*,/\-]+){4}$/.test(schedule.trim()))) {
+      !/^[0-9*,/-]+(?:\s+[0-9*,/-]+){4}$/.test(schedule.trim()))) {
     throw new InvalidManagedResource('Enter a five-field cron schedule.');
   }
   const cpu = preset(cpuPreset, cpuPresets, 'CPU preset');

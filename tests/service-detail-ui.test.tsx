@@ -379,7 +379,7 @@ describe('ServiceDetail UI (PR 1)', () => {
       expect(screen.getByText('Existing in GCP: Cloud Run Service')).toBeTruthy();
     });
     expect(screen.getByText('Access unknown')).toBeTruthy();
-    // Plain words instead of "Structural edits are blocked" (round 14).
+    // Plain words instead of "Structural edits are blocked".
     expect(screen.getByText(/Soldeck can't change its configuration/)).toBeTruthy();
     expect(screen.getByText('Internal only')).toBeTruthy();
 

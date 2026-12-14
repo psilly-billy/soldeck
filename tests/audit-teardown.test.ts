@@ -674,7 +674,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
     await provisionManagedService(recoveryEnv.id, 'locked-svc');
     const [svc] = await managedResources(harness.pool, harness.boss, DEFAULT_ORGANIZATION_ID).listForEnvironment(recoveryEnv.id);
 
-    // F3: Structural change in recovery_required blocks requestTeardown.
+    // A structural change in recovery_required blocks requestTeardown.
     const recoveryChangeId = randomUUID();
     await harness.pool.query(
       `INSERT INTO structural_changes (organization_id, id, environment_id, resource_id, action, status, recovery_reason)
@@ -693,7 +693,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
     await harness.pool.query(`UPDATE structural_changes SET status = 'recovery_required' WHERE id = $1`, [recoveryChangeId]);
     await expect(adminService.confirmTeardown(awaiting.id, 'recovery-locked', awaiting.planDigest)).rejects.toThrow(/recovery/i);
 
-    // Clear recovery_required, confirm teardown cleanly, and verify authenticated actor attribution in audit_log (F9).
+    // Clear recovery_required, confirm teardown cleanly, and verify authenticated actor attribution in audit_log.
     await harness.pool.query(`UPDATE structural_changes SET status = 'failed' WHERE id = $1`, [recoveryChangeId]);
     await adminService.confirmTeardown(awaiting.id, 'recovery-locked', awaiting.planDigest);
     await waitForTeardown(recoveryEnv.id, awaiting.id, 'destroyed');

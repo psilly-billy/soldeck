@@ -6,7 +6,7 @@ import { iamMemberKind } from '../packages/core/src/iam';
 import { OVERRIDE_CODES, parseConfirmOverrides, requireOverrides } from '../packages/core/src/overrides';
 
 /*
- * Round 19: giving access to an identity from outside Google (workload or workforce identity
+ * Giving access to an identity from outside Google (workload or workforce identity
  * federation, a Kubernetes service account) asks `external_identity`. The words say what the member
  * string means.
  */

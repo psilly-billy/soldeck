@@ -210,7 +210,7 @@ describe('Workspace disconnected banner reconnect', () => {
   });
 });
 
-describe('Copied-database banner (round 14, moved in round 15)', () => {
+describe('Copied-database banner (on the install-wide Settings page)', () => {
   it('links to the install-wide Settings page, where the take-over lives', async () => {
     const copied = { ...environment, installConflict: installConflict('copied_database', 'abcdef01-2345-4678-9abc-def012345678') };
     stubWorkspaceFetch({ environment: copied });

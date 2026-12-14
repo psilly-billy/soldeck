@@ -22,7 +22,7 @@ export async function billingRequestJson<T>(url: string, init?: RequestInit): Pr
       ...(init?.headers ?? {}),
     },
   });
-  let payload: unknown = null;
+  let payload: unknown;
   try {
     payload = await response.json();
   } catch {

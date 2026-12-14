@@ -288,7 +288,7 @@ describe('Database detail page skeleton', () => {
       .toBe(`/projects/${PROJECT.id}/environments/${OTHER_ENV}?tab=resources&kind=database`);
     expect(crumbs.getByText('legacy-db').getAttribute('aria-current')).toBe('page');
     await screen.findByText('Regional HA');
-    // External databases are configured in GCP: no edit. They can be deleted from Google Cloud (round 18).
+    // External databases are configured in GCP: no edit. They can be deleted from Google Cloud.
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
     expect(screen.queryByRole('button', { name: /Edit configuration/ })).toBeNull();
     expect(screen.getByRole('heading', { name: 'Delete database from Google Cloud' })).toBeTruthy();
@@ -301,7 +301,7 @@ describe('Database detail page skeleton', () => {
     expect(screen.getByText('Not provisioned yet')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Back up orders-new' }) as HTMLButtonElement).disabled).toBe(true);
     // Only the Google account check (what it may do in the project); nothing from Cloud SQL.
-    expect(fetchMock.mock.calls.map(([input]) => String(input)).filter(url => !url.includes('/access'))).toEqual([]);
+    expect(fetchMock.mock.calls.map(([input]) => String(input)).filter(url => url !== `/api/cloud-targets/${PROJECT.id}/access`)).toEqual([]);
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
     expect(screen.getByRole('button', { name: /Edit configuration/ })).toBeTruthy();
   });
@@ -312,7 +312,8 @@ describe('Database detail page skeleton', () => {
     expect(screen.getByText('Project disconnected')).toBeTruthy();
     expect(screen.getByText('Live data is turned off')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Back up orders-primary' }) as HTMLButtonElement).disabled).toBe(true);
-    expect(fetchMock).not.toHaveBeenCalled();
+    // Only the Google account check (what it may do in the project); nothing from Cloud SQL.
+    expect(fetchMock.mock.calls.map(([input]) => String(input)).filter(url => url !== `/api/cloud-targets/${PROJECT.id}/access`)).toEqual([]);
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
     expect((screen.getByRole('button', { name: /Edit configuration/ }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: /Delete database/ }) as HTMLButtonElement).disabled).toBe(true);

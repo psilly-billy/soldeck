@@ -633,7 +633,7 @@ describe('every store function that is given an id on behalf of an account', () 
         // A store: every one of its methods. Building one reads nothing, so it is built here with
         // no database at all; a function that is no store fails or answers with a promise.
         const build = (db: unknown) => fn(...names.map(name => (isPlumbing(name) ? plumbing(name, db as Pool) : undefined)));
-        let store: Record<string, unknown> | null = null;
+        let store: Record<string, unknown> | null;
         try { store = build(noCloud) as Record<string, unknown> | null; } catch { store = null; }
         if (store && typeof (store as { then?: unknown }).then === 'function') { (store as unknown as Promise<unknown>).catch(() => {}); store = null; }
         if (!store || typeof store !== 'object') { noId.push(exportName); continue; }

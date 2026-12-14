@@ -79,7 +79,9 @@ function visibleTextOf(root: HTMLElement): string {
 beforeEach(() => {
   try {
     window.localStorage.clear();
-  } catch {}
+  } catch {
+    // No storage in this environment: nothing to clear.
+  }
   clearCookie();
   cookiesMock.mockReset();
   resolvePageAuthMock.mockReset();

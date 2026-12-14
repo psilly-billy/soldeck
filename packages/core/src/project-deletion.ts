@@ -1,5 +1,5 @@
 /**
- * Deleting a Google Cloud project from Soldeck, and restoring it (round 21).
+ * Deleting a Google Cloud project from Soldeck, and restoring it.
  *
  * Soldeck asks Google to delete the project as the signed-in Google account (Resource Manager v3
  * `projects.delete`). Google marks the project `DELETE_REQUESTED`: everything in it stops working

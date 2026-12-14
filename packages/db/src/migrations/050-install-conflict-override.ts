@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import { INSTALL_CONFLICT_SQLSTATE } from './047-install-id';
 
 /**
- * Round 17: work on an environment that came from a copied database is an overridable warning
+ * Work on an environment that came from a copied database is an overridable warning
  * (`copied_database`), not a lock. Replaces the guard trigger's function only (no table changes):
  * it still refuses, unless the same transaction confirmed the warning for that environment by
  * setting `soldeck.install_conflict_override` (transaction-local, via

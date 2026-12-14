@@ -8,7 +8,7 @@ import { DAY2_OPERATION_QUEUE, day2Operations, runOperationsWorker } from '../pa
 import { createHarness } from './harness';
 
 /**
- * Round 17: an environment from a copy of another install's database (or one another install was
+ * An environment from a copy of another install's database (or one another install was
  * seen working on) asks "Are you sure?" (`copied_database`) instead of refusing. The accepted answer
  * is kept with the record, so the worker started later honours it.
  */

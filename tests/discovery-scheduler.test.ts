@@ -46,7 +46,7 @@ test('claims once across ticks, skips active or unhealthy targets, and rolls bac
   }
 }, 30_000);
 
-test('a paused schedule never runs, says when it was paused, and a check-triggered sync is not called scheduled (N13)', async () => {
+test('a paused schedule never runs, says when it was paused, and a check-triggered sync is not called scheduled', async () => {
   const { driftReview } = await import('../packages/db/src/drift-review');
   const { auditLogExplorer } = await import('../packages/db/src/audit-log');
   const { loadActivityPage, parseActivityQuery } = await import('../apps/web/src/activity-api');

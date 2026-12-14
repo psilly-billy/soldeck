@@ -352,7 +352,7 @@ export function createAccessLinkTicket(folder: string = accessDirectory(), now: 
  * first, and only the request whose delete succeeded goes on, so two requests at the same moment
  * cannot both use it.
  */
-export function useAccessLinkTicket(ticket: string, folder: string = accessDirectory(), now: number = Date.now()): boolean {
+export function redeemAccessLinkTicket(ticket: string, folder: string = accessDirectory(), now: number = Date.now()): boolean {
   if (!SECRET_PATTERN.test(ticket)) return false;
   const file = join(folder, LINKS_FOLDER, ticketHash(ticket));
   const expiresAt = linkExpiry(file);

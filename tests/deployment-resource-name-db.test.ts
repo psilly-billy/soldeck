@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'vitest';
 import { applications, DEFAULT_ORGANIZATION_ID, deployments } from '../packages/db/src/index';
 import { createHarness } from './harness';
 
-// N14: a Deployment keeps the name of its Service after the Service is removed from Soldeck.
+// a Deployment keeps the name of its Service after the Service is removed from Soldeck.
 let harness: Awaited<ReturnType<typeof createHarness>>;
 beforeAll(async () => { harness = await createHarness(); }, 30_000);
 afterAll(async () => { await harness?.close(); }, 20_000);

@@ -290,12 +290,14 @@ function JobDetailBody({
     ...(deleteItem ? [deleteItem] : []),
   ];
   const live = detail.provisioned && !detail.disconnected;
+  // What is known already (the server's own reason) comes before the account check, which says
+  // "Checking…" until Google has answered.
   const runReason = detail.disconnected
     ? 'Reconnect this project to run the Job.'
     : !detail.provisioned
       ? 'Available once this Job is provisioned in GCP.'
-      : gate(JOB_RUN_PERMISSION)
-        ?? (detail.capability.canRun ? null : (detail.capability.reason ?? 'Running this Job is not allowed.'));
+      : (detail.capability.canRun ? null : (detail.capability.reason ?? 'Running this Job is not allowed.'))
+        ?? gate(JOB_RUN_PERMISSION);
 
   const hasRestrictedNotice = !detail.capability.canRun && detail.capability.reason && detail.provisioned && !detail.disconnected;
   const notices = (detail.disconnected || !detail.provisioned || hasRestrictedNotice || notice || unknownSubmission) ? (

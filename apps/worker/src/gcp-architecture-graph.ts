@@ -191,7 +191,7 @@ export class ArchitectureGraph {
         if (denied.length) details.denied = denied;
         break;
       }
-      case 'route':
+      case 'route': {
         if (basename(string(value.nextHopGateway)) === 'default-internet-gateway') {
           this.edge(id, this.internet(), 'Internet gateway', 'nextHopGateway');
         } else link(value.nextHopGateway, 'Next hop gateway', 'nextHopGateway');
@@ -204,6 +204,7 @@ export class ArchitectureGraph {
           this.edge(id, node.networkId + '/peerings/' + peering, 'Next hop peering', 'nextHopPeering');
         }
         break;
+      }
       case 'router': {
         const bgp = object(value.bgp);
         if (typeof bgp?.asn === 'number') details.bgpAsn = bgp.asn;

@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * What the signed-in Google account can do in one project, as small chips (round 17): one chip per
+ * What the signed-in Google account can do in one project, as small chips: one chip per
  * capability (Deploy, Databases, …) with its level. The permissions the account lacks show on hover
  * and in a "What's missing" fold-out, so nothing depends on hovering (phones).
  */

@@ -7,7 +7,7 @@ import { InMemoryStructuralArtifactStore } from '../apps/worker/src/structural-a
 import type { TofuPlanView } from '../apps/worker/src/structural-apply-recovery';
 import { parseDatabaseSpec } from '../packages/core/src/managed-extras';
 
-// Eval-4 N1: Cloud SQL refuses every settings update on a stopped instance except activation policy and
+// Cloud SQL refuses every settings update on a stopped instance except activation policy and
 // deletion protection. Such an update must be refused while planning, never fail halfway through an apply.
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -115,7 +115,7 @@ describe('updates to a stopped Cloud SQL instance', () => {
 describe('main.tf never sends incidental updates to an existing Cloud SQL instance', () => {
   it('both SQL resources ignore activation_policy and user_labels', async () => {
     // If you remove user_labels from ignore_changes, Soldeck's label changes (soldeck-install) reach
-    // existing databases again and fail every apply while one is stopped (eval-4 N1). Replace it only
+    // existing databases again and fail every apply while one is stopped. Replace it only
     // with another guard that keeps labels off stopped instances, and update this test and
     // infra/opentofu/serverless-core/tests/stopped_database_labels.tftest.hcl with it.
     const main = await readFile(join(here, '../infra/opentofu/serverless-core/main.tf'), 'utf8');

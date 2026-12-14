@@ -105,7 +105,7 @@ export function IamTab({
     );
   }
 
-  const policyBindings = iam?.policy.data?.bindings ?? [];
+  const policyBindings = useMemo(() => iam?.policy.data?.bindings ?? [], [iam]);
   const filteredBindings = useMemo(() => filterBindings(policyBindings, query), [policyBindings, query]);
 
   const advancedContent = iam ? (

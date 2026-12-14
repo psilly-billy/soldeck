@@ -12,13 +12,13 @@ import type { AddressInfo, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { refuseBeforeTheServer } from '../apps/web/src/front-check';
 import * as checks from '../scripts/soldeck/checks';
 import { checkAccessKey, checkWebPort, fetchHealth, newAccessLink, probeHttp } from '../scripts/soldeck/checks';
 import {
   accessConnectionName, accessProof, accessProofMatches, cookieCarriesKey, forgetCachedAccessKey, newAccessProofChallenge,
-  readOrCreateAccessKey, signAccessRequest, useAccessLinkTicket,
+  readOrCreateAccessKey, signAccessRequest, redeemAccessLinkTicket,
 } from '../packages/core/src/local-access-key';
 
 /** The folder the web app (this test process, through the front check) keeps its key in. */
@@ -425,8 +425,8 @@ describe('asking the running web app for its health', () => {
     const link = newAccessLink(3456, { SOLDECK_ACCESS_DIR: folder });
     const ticket = /^http:\/\/127\.0\.0\.1:3456\/api\/access\?link=([A-Za-z0-9_-]{43})$/.exec(link)?.[1];
     expect(ticket, link).toBeTruthy();
-    expect(useAccessLinkTicket(ticket!, folder)).toBe(true);
-    expect(useAccessLinkTicket(ticket!, folder)).toBe(false);
+    expect(redeemAccessLinkTicket(ticket!, folder)).toBe(true);
+    expect(redeemAccessLinkTicket(ticket!, folder)).toBe(false);
     expect(newAccessLink(3456, { SOLDECK_ACCESS_DIR: folder }, '/projects/p1?tab=map'))
       .toMatch(/^http:\/\/127\.0\.0\.1:3456\/api\/access\?link=[A-Za-z0-9_-]{43}&next=%2Fprojects%2Fp1%3Ftab%3Dmap$/);
     expect(newAccessLink(3456, { SOLDECK_ACCESS_DIR: folder }, 'https://evil.example/')).toMatch(/\?link=[A-Za-z0-9_-]{43}$/);
@@ -451,7 +451,7 @@ describe('pnpm access-link', () => {
     const ticket = /Open this link once to use Soldeck in this browser: http:\/\/127\.0\.0\.1:3456\/api\/access\?link=([A-Za-z0-9_-]{43})\n/.exec(stdout)?.[1];
     expect(ticket, stdout).toBeTruthy();
     expect(stdout).not.toContain(serverKey);
-    expect(useAccessLinkTicket(ticket!, folder)).toBe(true);
+    expect(redeemAccessLinkTicket(ticket!, folder)).toBe(true);
     expect((await command('--port', '4567')).stdout).toContain('http://127.0.0.1:4567/api/access?link=');
   }, 60_000);
 

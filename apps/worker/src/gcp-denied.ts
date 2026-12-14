@@ -1,5 +1,5 @@
 /**
- * Google's own reason for a refusal, in plain language (round 17).
+ * Google's own reason for a refusal, in plain language.
  *
  * Soldeck adds no restrictions of its own, so when Google Cloud refuses a call the user must see
  * Google's reason: the permission and resource when Google names them, or the organisation policy,

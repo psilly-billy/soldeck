@@ -138,6 +138,27 @@ test('an expired submission without a handle keeps the operation running and is 
   expect(submit).not.toHaveBeenCalled();
 });
 
+test('a traffic change whose submission was cut off gets one job, not one more at every sweep', async () => {
+  // A traffic change stays running with its submission recorded and no Cloud Run handle: the worker
+  // was stopped mid-submit. The sweep queues it for the worker to resolve; a sweep that runs again
+  // before the worker gets to it (signed out, or the project out of reach) must not add another.
+  const id = await seedOperation('service_traffic_update', 'running', {}, randomUUID());
+  await harness.pool.query(
+    `INSERT INTO operation_provider_steps (organization_id, operation_id, step_key, attempt_id, state, submission_started_at)
+     VALUES ($1, $2, 'service-traffic', gen_random_uuid(), 'submitting', clock_timestamp())`, [org, id]);
+  await harness.pool.query("UPDATE operations SET worker_lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [id]);
+  const waiting = async () => (await harness.pool.query(
+    `SELECT 1 FROM pgboss.job WHERE name=$1 AND data->>'operationId'=$2 AND state IN ('created', 'retry')`,
+    [DAY2_OPERATION_QUEUE, id])).rowCount;
+  await reconcileOperations(harness.pool, harness.boss);
+  expect(await waiting()).toBe(1);
+  await reconcileOperations(harness.pool, harness.boss);
+  await reconcileOperations(harness.pool, harness.boss);
+  expect(await waiting()).toBe(1);
+  await harness.pool.query("UPDATE operations SET status='failed' WHERE id=$1", [id]);
+  await harness.pool.query(`DELETE FROM pgboss.job WHERE name=$1 AND data->>'operationId'=$2`, [DAY2_OPERATION_QUEUE, id]);
+});
+
 test('worker startup recovers all nine durable database operations and finalizes backup once', async () => {
   const adapter = new FakeDay2OperationsAdapter();
   const lookup = vi.spyOn(adapter, 'getCloudSqlOperation');
@@ -305,6 +326,7 @@ test('clone cleanup handle-persistence failure keeps operation running, retains 
   // Inject a PostgreSQL handle-persistence failure right after GCP accepts the cleanup PATCH.
   const originalQuery = harness.pool.query.bind(harness.pool);
   let failedOnce = false;
+  // eslint-disable-next-line @typescript-eslint/no-misused-promises -- pg's query has a callback overload that returns void; this stand-in replaces the promise form only.
   const querySpy = vi.spyOn(harness.pool, 'query').mockImplementation(((sql: unknown, ...rest: unknown[]) => {
     if (!failedOnce && typeof sql === 'string' && sql.includes("SET state = 'submitted'")) {
       failedOnce = true;

@@ -7,9 +7,9 @@ import { DEFAULT_ORGANIZATION_ID, iam } from '../packages/db/src';
 import { createHarness } from './harness';
 
 /*
- * Round 18: the Access page changes every kind of member Google IAM takes (a domain, everyone,
+ * The Access page changes every kind of member Google IAM takes (a domain, everyone,
  * workload identities, deleted accounts), not only people, groups and service accounts.
- * Round 19: giving access to a workload identity (or another identity from outside Google) asks first.
+ * Giving access to a workload identity (or another identity from outside Google) asks first.
  */
 
 const actor = { actor: 'Alice', organizationId: DEFAULT_ORGANIZATION_ID, googleEmail: 'alice@example.com' };
@@ -40,7 +40,7 @@ async function setup() {
 }
 
 /*
- * Round 19: a workload identity, a workforce identity or a Kubernetes service account is an identity
+ * A workload identity, a workforce identity or a Kubernetes service account is an identity
  * from outside Google. Giving it access asks `external_identity`, in words that say who it is.
  */
 const workloadPool = 'iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/ci';

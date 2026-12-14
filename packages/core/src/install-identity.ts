@@ -10,7 +10,7 @@ import type { OverridableWarning } from './overrides';
  * Postgres fingerprint and takes a new install id. Its existing environments keep the original
  * install's id, so Soldeck knows they came from a copied database.
  *
- * Since round 17 that is an overridable warning (`copied_database`), not a lock: work on such an
+ * That is an overridable warning (`copied_database`), not a lock: work on such an
  * environment asks "Are you sure?" first and proceeds once the user confirms (the confirmation is
  * recorded). "This install replaces the original" (take-over) stays the permanent fix. What stays
  * hard is the OpenTofu state lock in the state bucket: two installs never run OpenTofu against the
@@ -135,7 +135,7 @@ export function installConflict(kind: InstallConflictKind, otherInstallId: strin
 }
 
 /**
- * The "Are you sure?" warning for starting work on an environment in conflict (round 17). Accepting
+ * The "Are you sure?" warning for starting work on an environment in conflict. Accepting
  * it lets that one request proceed; taking over makes it permanent.
  */
 export function installConflictWarning(conflict: Pick<InstallConflict, 'kind' | 'otherInstallId'>): OverridableWarning {
@@ -250,7 +250,7 @@ export function ownInstallIds(context: Pick<OwnershipContext, 'installId' | 'own
  * Which install a resource belongs to, from its GCP labels. The one rule every caller uses:
  * - `soldeck-install` present: it decides (ours, or another install's even when `soldeck-env` is
  *   one of ours, which is a copied database and must also raise a conflict on that environment).
- * - No install label (resources made before install ids existed): the round-13 rule. A known
+ * - No install label (resources made before install ids existed): the older rule. A known
  *   `soldeck-env` is ours; `managed-by=soldeck` with an unknown or missing `soldeck-env` is another
  *   install's; anything else is not Soldeck's (`unknown`).
  */

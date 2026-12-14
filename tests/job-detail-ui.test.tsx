@@ -6,11 +6,13 @@ import { JobDetailView } from '../apps/web/src/components/jobs/job-detail';
 import { JobExecutionLogsPanel } from '../apps/web/src/components/jobs/job-execution-logs';
 import { JobExecutionsPanel } from '../apps/web/src/components/jobs/job-executions';
 import { JobImageDeploy } from '../apps/web/src/components/jobs/job-image-deploy';
+import { resetProjectAccessCache } from '../apps/web/src/components/project-access';
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
+  resetProjectAccessCache();
 });
 
 const baseDetail: JobDetail = {
@@ -106,12 +108,15 @@ describe('JobDetailView', () => {
 
     const { unmount } = render(<JobDetailView initialDetail={{ ...baseDetail, provisioned: false }} />);
     expect(screen.getByText('Not yet provisioned in GCP')).toBeTruthy();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    // Only the Google account check (what it may do in the project); nothing from Cloud Run.
+    const accessCheck = `/api/cloud-targets/${baseDetail.target.id}/access`;
+    const liveReads = () => fetchSpy.mock.calls.map(([input]) => String(input)).filter(url => url !== accessCheck);
+    expect(liveReads()).toEqual([]);
     unmount();
 
     render(<JobDetailView initialDetail={{ ...baseDetail, provisioned: true, disconnected: true }} />);
     expect(screen.getByText('Project disconnected')).toBeTruthy();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(liveReads()).toEqual([]);
   });
 
   it('links managed job breadcrumb to filtered resources and renders Settings Edit/Delete links', () => {
@@ -137,7 +142,7 @@ describe('JobDetailView', () => {
       .toBe('/projects/22222222-2222-4222-8222-222222222222/environments/33333333-3333-4333-8333-333333333333?tab=resources&kind=job&resource=11111111-1111-4111-8111-111111111111&action=delete');
   });
 
-  it('disables Run job with the server reason when capability.canRun is false and uses contextEnvironmentId for external breadcrumb', () => {
+  it('disables Run job with the server reason when capability.canRun is false and uses contextEnvironmentId for external breadcrumb', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url.endsWith('/observe')) return Response.json(obsWithUnavailableSchedule);
       if (url.includes('/executions')) return Response.json({ executions: [] });
@@ -155,13 +160,15 @@ describe('JobDetailView', () => {
     );
     const run = screen.getByRole<HTMLButtonElement>('button', { name: /Run job/ });
     expect(run.disabled).toBe(true);
-    // The reason is the button's description and the visible notice.
+    // The reason is the button's description and the visible notice, at once: the server's own reason
+    // is known before the Google account check has answered, so it never says "Checking…" first.
     expect(document.getElementById(run.getAttribute('aria-describedby')!)?.textContent).toBe(restrictedReason);
+    await waitFor(() => expect(document.getElementById(run.getAttribute('aria-describedby')!)?.textContent).toBe(restrictedReason));
     expect(screen.getByText('Job actions restricted')).toBeTruthy();
     const trail = screen.getByRole('navigation', { name: 'Breadcrumb' });
     expect(within(trail).getByRole('link', { name: 'example-project' }).getAttribute('href'))
       .toBe('/projects/22222222-2222-4222-8222-222222222222/environments/33333333-3333-4333-8333-333333333333?tab=resources&kind=job');
-    // Round 12: an External Job's configuration is read-only in Soldeck, and Settings says why.
+    // An External Job's configuration is read-only in Soldeck, and Settings says why.
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
     expect(screen.getByText(/This Job is Existing in GCP: Soldeck did not create it, so its configuration is read-only here/)).toBeTruthy();
   });

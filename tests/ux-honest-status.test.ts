@@ -1,5 +1,5 @@
 /**
- * UX round 2: one status per resource, honest Deployment history labels, stale-snapshot counts,
+ * One status per resource, honest Deployment history labels, stale-snapshot counts,
  * Back up locks, Revoke cautions, and Deploy explanations. Pure helpers only.
  */
 import { describe, expect, it } from 'vitest';
@@ -93,7 +93,7 @@ describe('deploymentHistoryStatuses', () => {
     const statuses = deploymentHistoryStatuses(history, new Set(['svc-a']), serving);
     expect(statuses.get('staged-new')).toBeUndefined(); // still staged, not serving
     expect(statuses.get('staged-promoted')).toBe('promoted');
-    // Never promoted, and a newer one (staged-promoted) is live: Superseded, no Promote step (M9).
+    // Never promoted, and a newer one (staged-promoted) is live: Superseded, no Promote step.
     expect(statuses.get('staged-old')).toBe('superseded');
     expect(statuses.get('auto')).toBe('superseded');
     // Without observed traffic nothing changes: the automatic one stays the live one.

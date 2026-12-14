@@ -205,7 +205,7 @@ export async function hasActiveSecretVersionReference(
   candidateVersion: string,
   excludeMutationId?: string | null,
 ): Promise<boolean> {
-  // H1: Scan ALL non-destroyed secrets/services/jobs across ALL organizations sharing the physical GCP project.
+  // Scan ALL non-destroyed secrets/services/jobs across ALL organizations sharing the physical GCP project.
   const { rows } = await db.query<{
     resource_type: 'secret' | 'service' | 'job';
     name: string;
@@ -229,7 +229,7 @@ export async function hasActiveSecretVersionReference(
       return true;
     }
   }
-  // H1: Also scan ALL other mutations across ALL organizations/environments targeting this physical secret.
+  // Also scan ALL other mutations across ALL organizations/environments targeting this physical secret.
   const { rowCount: activeMutationRefs } = await db.query(
     `SELECT 1
      FROM database_admin_mutations m
@@ -707,7 +707,7 @@ export async function processAdminMutation(
     },
   ) {
     await adminTransaction(pool, async client => {
-      // H1: Cancel held, unapplied candidate plan and restore its secret spec BEFORE checking active references.
+      // Cancel held, unapplied candidate plan and restore its secret spec BEFORE checking active references.
       if (status === 'failed' && row.cutover_plan_change_id) {
         await client.query(
           `UPDATE structural_changes
@@ -1242,7 +1242,7 @@ export async function processAdminMutation(
     }
 
     if (isCutoverRotation) {
-      // H2 cutover rotation: publish candidate secret BEFORE SQL, prepare plan, pause for explicit cutover approval.
+      // Cutover rotation: publish candidate secret BEFORE SQL, prepare plan, pause for explicit cutover approval.
       if (row.status === 'running' && row.stage === 'secret_staged' && row.destination_secret_id && !row.destination_secret_version) {
         await publishDestinationSecret('fail_before_sql');
       }
@@ -1345,7 +1345,7 @@ export async function processAdminMutation(
               [JSON.stringify(retainedEvidence)],
             );
           } else if (row.reservation_released_at) {
-            // H1: Legacy cleanup jobs whose reservation was already released must not disable without active exclusion.
+            // Legacy cleanup jobs whose reservation was already released must not disable without active exclusion.
             const retainedEvidence = {
               ...(row.recovery_evidence ?? {}),
               destinationCandidateCleanup: {

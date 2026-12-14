@@ -7,11 +7,11 @@ import {
   formatMetricValue,
 } from '../apps/web/src/components/workspace/database-manage-model';
 
-describe('Wave 3 metrics presentation, sparklines, and PITR clone UI helpers', () => {
+describe('Metrics presentation, sparklines, and PITR clone UI helpers', () => {
   test('formats ratios as percentages in presentation and labels num_backends as Connections', () => {
     expect(DATABASE_METRIC_CARD_META.connections.label).toBe('Connections');
     expect(DATABASE_METRIC_CARD_META.connections.label.toLowerCase()).not.toContain('active queries');
-    // Plain descriptions: no Cloud Monitoring terms (round 14).
+    // Plain descriptions: no Cloud Monitoring terms.
     for (const meta of Object.values(DATABASE_METRIC_CARD_META)) {
       expect(meta.description).not.toMatch(/aligned|num_backends/i);
     }

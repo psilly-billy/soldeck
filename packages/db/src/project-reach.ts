@@ -1,5 +1,5 @@
 /**
- * Which stored projects the signed-in Google account can reach (round 21).
+ * Which stored projects the signed-in Google account can reach.
  *
  * Soldeck acts as one Google account, and that account sees exactly what Google lets it see. A
  * project somebody added while signed in as another account stays in Soldeck's database, but it is

@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 
 /**
- * Round 21: a project deleted in Google Cloud (from Soldeck, or found deleted during a check).
+ * A project deleted in Google Cloud (from Soldeck, or found deleted during a check).
  * Additive only: five nullable columns on `cloud_targets`, one check and one new table. No row is rewritten and
  * nothing that was allowed before is refused. Safe to run again.
  *
@@ -15,7 +15,7 @@ import type { Pool } from 'pg';
  * - `google_purged_at`: when Soldeck learned that Google no longer has the project.
  * - `deleted_dismissed_at`: when the user removed a permanently deleted project from the list.
  *
- * Also round 21: `account_project_reach` remembers, per Google account, whether Google shows it
+ * Also: `account_project_reach` remembers, per Google account, whether Google shows it
  * each project Soldeck stores (packages/db/src/project-reach.ts). Soldeck shows a project only to
  * an account that can reach it. `seen_at` is the last time the account could.
  */

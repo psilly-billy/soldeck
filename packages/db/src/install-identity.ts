@@ -242,7 +242,7 @@ export async function copiedDatabaseCheck(
 }
 
 /**
- * The copied-database gate of every request that starts work on environments (round 17).
+ * The copied-database gate of every request that starts work on environments.
  * `confirmed` is the request's accepted warning codes:
  * - no conflict: returns [];
  * - a conflict the user confirmed (`copied_database`): lets this transaction proceed (see

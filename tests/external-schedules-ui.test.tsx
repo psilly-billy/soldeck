@@ -2,7 +2,7 @@
 // @vitest-environment-options {"url":"https://soldeck.example/projects/11111111-1111-4111-8111-111111111111/environments/22222222-2222-4222-8222-222222222222"}
 
 /**
- * Round 19: a Cloud Scheduler job made outside Soldeck is a "Schedule" row with the other
+ * A Cloud Scheduler job made outside Soldeck is a "Schedule" row with the other
  * resources Soldeck did not create. It has no detail page: the row says when it runs, its state
  * and what it starts, and its menu deletes it from Google Cloud through the shared dialog.
  * Real WorkspaceProvider, only `fetch` stubbed.

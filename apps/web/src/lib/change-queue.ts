@@ -1,5 +1,5 @@
 /**
- * Browser side of "Waiting for <change> to finish in <project>." (round 20). No React here.
+ * Browser side of "Waiting for <change> to finish in <project>.". No React here.
  *
  * `fetchWhenFree` is `fetch` for requests that change something. When the server answers HTTP 409
  * `waiting_for_change` (another change is running in the same project; nothing was changed), it

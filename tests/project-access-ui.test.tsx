@@ -103,3 +103,21 @@ test('gateReason has no role-based reasons: only disconnected, a missing permiss
   expect(gateReason({ access: { granted: [], error: 'offline' }, permission: 'x', project: 'Shop' })).toBeNull();
   expect(gateReason({ access: summarizeProjectAccess('p', [], 'a'), project: 'Shop' })).toBeNull();
 });
+
+test('an answer that arrives after the cache was reset is dropped, so the next test asks again', async () => {
+  let resolveFirst: (response: Response) => void = () => undefined;
+  const fetchMock = vi.fn((_url: string) => new Promise<Response>(done => { resolveFirst = done; }));
+  vi.stubGlobal('fetch', fetchMock);
+  const { unmount } = render(<Probe target={{ cloudTargetId: TARGET }} />);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  unmount();
+
+  // Reset (the next test starts) while the first request is still on its way; then it answers.
+  resetProjectAccessCache();
+  await act(async () => resolveFirst(Response.json(answer(['run.services.update']))));
+
+  // The old answer did not fill the cache: the next page sends its own request.
+  render(<Probe target={{ cloudTargetId: TARGET }} />);
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(latest?.loading).toBe(true);
+});

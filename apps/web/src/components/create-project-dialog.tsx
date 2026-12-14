@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * "Create project" (round 20): a new Google Cloud project, created as the signed-in Google account.
+ * "Create project": a new Google Cloud project, created as the signed-in Google account.
  *
  * `CreateProject` is the button, the dialog and a short status line. The dialog asks for a name,
  * a project ID (suggested from the name), where the project goes and an optional billing account,

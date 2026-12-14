@@ -21,7 +21,7 @@ interface Checkpoint {
   claim?: ResourceClaimRecord;
   /** The last live-install check of a claim. */
   claimCheck?: ClaimLiveCheck;
-  /** "Are you sure?" warnings the user accepted at request time (round 17), re-checked at confirm. */
+  /** "Are you sure?" warnings the user accepted at request time, re-checked at confirm. */
   acceptedOverrides?: string[];
 }
 
@@ -58,13 +58,24 @@ async function checkClaim(pool: Pool, change: Row, claim: ResourceClaimRecord, c
   return liveCheck;
 }
 
-function claimAudit(pool: Pool, change: OwnershipChange, claim: ResourceClaimRecord,
+/**
+ * The Activity entry of a claim's outcome, in the transaction that records the outcome: whoever reads
+ * the outcome finds the entry too. An entry that cannot be written (it never holds back the outcome)
+ * is rolled back alone, to its savepoint.
+ */
+async function claimAudit(client: PoolClient, change: OwnershipChange, claim: ResourceClaimRecord,
   step: 'refused' | 'succeeded' | 'failed', details: Record<string, unknown>) {
-  return recordClaimAudit(pool, {
-    organizationId: change.organizationId, cloudTargetId: change.cloudTargetId, environmentId: change.environmentId,
-    actor: 'soldeck worker', step, outcome: step,
-    details: { ...claim, ownershipChangeId: change.id, externalResourceId: change.externalResourceId, ...details },
-  }).catch(() => {});
+  await client.query('SAVEPOINT claim_audit');
+  try {
+    await recordClaimAudit(client, {
+      organizationId: change.organizationId, cloudTargetId: change.cloudTargetId, environmentId: change.environmentId,
+      actor: 'soldeck worker', step, outcome: step,
+      details: { ...claim, ownershipChangeId: change.id, externalResourceId: change.externalResourceId, ...details },
+    });
+    await client.query('RELEASE SAVEPOINT claim_audit');
+  } catch {
+    await client.query('ROLLBACK TO SAVEPOINT claim_audit');
+  }
 }
 
 async function currentEnvironment(client: PoolClient, change: OwnershipChange) {
@@ -218,13 +229,15 @@ async function processOwnershipJob(pool: Pool, adapter: AdoptionExecutionPort, j
       // A cancelled preview is not a failure: the change is already `cancelled`, and the update below finds nothing.
       if (!cancel.signal.aborted) logFailure(change, job.phase, error);
       const message = failureMessage(error, 'The ownership preview could not be prepared. The worker log has the details.');
-      const failed = await pool.query(`UPDATE resource_ownership_changes SET status = 'failed', completed_at = clock_timestamp(), error_message = $3
-        WHERE organization_id = $1 AND id = $2 AND status = 'planning'`, [job.organizationId, job.id, message]);
-      if (claim && failed.rowCount) {
-        await claimAudit(pool, change, claim, error instanceof ClaimRefused ? 'refused' : 'failed', {
-          reason: message, phase: 'plan', ...(error instanceof ClaimRefused && error.liveCheck ? { liveCheck: error.liveCheck } : {}),
-        });
-      }
+      await ownershipTransaction(pool, async client => {
+        const failed = await client.query(`UPDATE resource_ownership_changes SET status = 'failed', completed_at = clock_timestamp(), error_message = $3
+          WHERE organization_id = $1 AND id = $2 AND status = 'planning'`, [job.organizationId, job.id, message]);
+        if (claim && failed.rowCount) {
+          await claimAudit(client, change, claim, error instanceof ClaimRefused ? 'refused' : 'failed', {
+            reason: message, phase: 'plan', ...(error instanceof ClaimRefused && error.liveCheck ? { liveCheck: error.liveCheck } : {}),
+          });
+        }
+      });
     } finally {
       cancel.stop();
     }
@@ -265,14 +278,13 @@ async function processOwnershipJob(pool: Pool, adapter: AdoptionExecutionPort, j
       return;
     }
     if (result !== 'complete' || !mutationStarted) throw new Error('The ownership mutation could not be verified.');
-    const finished = await ownershipTransaction(pool, async client => {
+    await ownershipTransaction(pool, async client => {
       await currentEnvironment(client, change);
       const row = await load(client, job, true);
-      if (row?.status !== 'executing') return false;
+      if (row?.status !== 'executing') return;
       await finish(client, row);
-      return true;
+      if (claim) await claimAudit(client, change, claim, 'succeeded', { managedResourceId: change.managedResourceId });
     });
-    if (claim && finished) await claimAudit(pool, change, claim, 'succeeded', { managedResourceId: change.managedResourceId });
   } catch (error) {
     const recovery = mutationStarted || job.phase === 'reconcile';
     logFailure(change, job.phase, error, recovery);
@@ -281,16 +293,18 @@ async function processOwnershipJob(pool: Pool, adapter: AdoptionExecutionPort, j
     const message = recovery
       ? (isExplained(error) ? limitMessage(`${RECONCILIATION_NEEDED} ${error.message}`) : RECONCILIATION_NEEDED)
       : failureMessage(error, 'The approved ownership change could not be executed. The worker log has the details.');
-    const updated = await pool.query(`UPDATE resource_ownership_changes SET status = $3, error_message = $4,
-      completed_at = CASE WHEN $3 = 'failed' THEN clock_timestamp() ELSE NULL END
-      WHERE organization_id = $1 AND id = $2 AND status = 'executing'`,
-    [job.organizationId, job.id, recovery ? 'recovery_required' : 'failed', message]);
-    if (claim && updated.rowCount) {
-      await claimAudit(pool, change, claim, error instanceof ClaimRefused && !recovery ? 'refused' : 'failed', {
-        reason: message, phase: job.phase, ...(recovery ? { recoveryRequired: true } : {}),
-        ...(error instanceof ClaimRefused && error.liveCheck ? { liveCheck: error.liveCheck } : {}),
-      });
-    }
+    await ownershipTransaction(pool, async client => {
+      const updated = await client.query(`UPDATE resource_ownership_changes SET status = $3, error_message = $4,
+        completed_at = CASE WHEN $3 = 'failed' THEN clock_timestamp() ELSE NULL END
+        WHERE organization_id = $1 AND id = $2 AND status = 'executing'`,
+      [job.organizationId, job.id, recovery ? 'recovery_required' : 'failed', message]);
+      if (claim && updated.rowCount) {
+        await claimAudit(client, change, claim, error instanceof ClaimRefused && !recovery ? 'refused' : 'failed', {
+          reason: message, phase: job.phase, ...(recovery ? { recoveryRequired: true } : {}),
+          ...(error instanceof ClaimRefused && error.liveCheck ? { liveCheck: error.liveCheck } : {}),
+        });
+      }
+    });
   }
 }
 

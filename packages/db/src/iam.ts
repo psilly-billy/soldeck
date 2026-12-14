@@ -24,7 +24,7 @@ import {
 } from '../../core/src/system-resources';
 
 /*
- * The Access page: a front-end to Google Cloud IAM, as the signed-in Google account (round 17).
+ * The Access page: a front-end to Google Cloud IAM, as the signed-in Google account.
  * Google decides what the account may change. Soldeck adds no restriction of its own: what used to
  * be refused (basic roles, the account's own access, the last Owner, Google service agents,
  * Soldeck's own service accounts, Protected Environments, access for everyone or a whole domain,
@@ -39,7 +39,7 @@ const services = [...requiredGcpApis, 'iam.googleapis.com', 'cloudbilling.google
   'vpcaccess.googleapis.com', 'artifactregistry.googleapis.com'];
 const snapshotKey = 'organization_id = $1 AND cloud_target_id = $2';
 /**
- * `target_capability_checks.catalog_version` of every snapshot written since round 17 (policy, service
+ * `target_capability_checks.catalog_version` of every snapshot the signed-in account wrote (policy, service
  * accounts and APIs as one Google account reads them; no operator capability check). Older rows
  * belong to the operator account and never match the signed-in account's principal.
  */

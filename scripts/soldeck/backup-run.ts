@@ -157,7 +157,7 @@ async function ownContainerMismatch(input: { docker: string; target: DatabaseTar
  */
 export async function readServerIdentityViaUrl(connectionString: string, rootDir: string): Promise<ServerIdentityAnswer> {
   const hide = (text: string) => {
-    let password = '';
+    let password: string;
     try {
       password = decodeURIComponent(new URL(connectionString).password);
     } catch {
@@ -333,7 +333,7 @@ export async function readSchemaState(connectionString: string, rootDir: string)
   } catch (error) {
     const reason = (error as Error).message.split(/\r?\n/)[0] ?? 'no details';
     // Never the connection string or its password.
-    let password = '';
+    let password: string;
     try {
       password = decodeURIComponent(new URL(connectionString).password);
     } catch {
@@ -402,7 +402,7 @@ export async function backupBeforeMigration(input: {
     // planBackup reports it.
   }
   // A start retried within minutes (an upgrade that failed) takes no second backup of the same version.
-  let existing: ReturnType<typeof listBackups> = [];
+  let existing: ReturnType<typeof listBackups>;
   try {
     existing = listBackups(dir, database);
   } catch {

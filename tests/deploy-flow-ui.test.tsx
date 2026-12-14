@@ -135,7 +135,7 @@ describe('Deploy flow: source step', () => {
     { id: 'env-2', name: 'prod', protectionTier: 'protected' as const },
   ];
 
-  it('offers the two code sources, shows the matching step 2, and links blueprints from a quiet footer (M8)', () => {
+  it('offers the two code sources, shows the matching step 2, and links blueprints from a quiet footer', () => {
     render(<DeployFlow cloudTargetId="t-1" environmentId="env-1" environments={environments} canInstall githubSetup="connected" />);
     const sources = within(screen.getByRole('group', { name: '1. Source' })).getAllByRole('radio');
     expect(sources.map(radio => (radio as HTMLInputElement).value)).toEqual(['github', 'image']);
@@ -744,7 +744,7 @@ describe('Deployments tab sources', () => {
     expect(within(history).getByText('ddddddd')).toBeTruthy();
   });
 
-  it('keeps the recorded name of a removed resource: "api (removed)" (N14)', () => {
+  it('keeps the recorded name of a removed resource: "api (removed)"', () => {
     const at = (day: number) => `2026-12-0${day}T00:00:00.000Z`;
     workspace = tabWorkspace({
       deployments: [

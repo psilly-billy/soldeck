@@ -5,7 +5,7 @@
  * was closed. (The form itself is covered by create-project-ui.test.tsx.)
  */
 import type { ReactElement } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AppRouterContext, type AppRouterInstance,

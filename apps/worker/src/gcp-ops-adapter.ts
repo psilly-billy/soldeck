@@ -826,31 +826,6 @@ interface CloudSqlOperation {
   error?: { errors?: Array<{ code?: string; message?: string }> };
 }
 
-async function listPaginated<TItem, TPage extends { nextPageToken?: string }>(
-  tokenProvider: GcpUserTokenProvider,
-  projectId: string,
-  baseUrl: string,
-  extractItems: (page: TPage) => TItem[] | undefined,
-): Promise<TItem[]> {
-  const results: TItem[] = [];
-  let pageToken: string | undefined;
-
-  do {
-    const separator = baseUrl.includes('?') ? '&' : '?';
-    const url = pageToken
-      ? `${baseUrl}${separator}pageToken=${encodeURIComponent(pageToken)}`
-      : baseUrl;
-    const page = await tokenProvider.requestJson<TPage>(projectId, url);
-    const items = extractItems(page);
-    if (Array.isArray(items)) {
-      results.push(...items);
-    }
-    pageToken = page.nextPageToken || undefined;
-  } while (pageToken);
-
-  return results;
-}
-
 const CONCRETE_REGION_PATTERN = /^[a-z]+-[a-z]+[0-9]+$/;
 
 async function scanProjectResources(
@@ -1293,7 +1268,7 @@ export async function scanSchedulerJobs(
   });
   const regions = [...new Set(locations.items.map(item => item.locationId))];
   const jobLists: Awaited<ReturnType<typeof readInventoryListing<CloudSchedulerJobResource>>>[] = [];
-  // About 35 locations, each one small read (measured live in round 19): ten at a time keeps a sync short.
+  // About 35 locations, each one small read (measured live): ten at a time keeps a sync short.
   const regionalConcurrency = 10;
   for (let offset = 0; offset < regions.length; offset += regionalConcurrency) {
     signal?.throwIfAborted();

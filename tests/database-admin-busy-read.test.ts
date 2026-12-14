@@ -49,6 +49,7 @@ test('attaching an operation while Cloud SQL Admin stays busy says what could no
   const handle = { projectId, operationName: 'accepted-first' };
   vi.spyOn(port, 'submitMutation').mockResolvedValue(handle);
   const query = harness.pool.query.bind(harness.pool);
+  // eslint-disable-next-line @typescript-eslint/no-misused-promises -- pg's query has a callback overload that returns void; this stand-in replaces the promise form only.
   const failure = vi.spyOn(harness.pool, 'query').mockImplementation(((sql: string, values: unknown[]) => {
     if (typeof sql === 'string' && sql.includes("SET stage='polling', provider_operation_project=")) {
       return Promise.reject(new Error('handle persistence unavailable'));

@@ -297,7 +297,7 @@ describe('Delete environment: only in the environment Settings danger zone, with
     fireEvent.click(deleteButton());
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText(/Resources in GCP are not touched\./)).toBeTruthy();
-    // Nothing is left to tear down here, so the dialog does not ask for it (round 14).
+    // Nothing is left to tear down here, so the dialog does not ask for it.
     expect(document.body.textContent).not.toMatch(/Tear down all resources first/);
     const confirm = within(dialog).getByRole('button', { name: 'Delete environment' }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);

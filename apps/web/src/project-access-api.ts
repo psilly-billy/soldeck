@@ -1,5 +1,5 @@
 /**
- * What the signed-in Google account may do in a project (round 17): the replacement for Soldeck
+ * What the signed-in Google account may do in a project: the replacement for Soldeck
  * roles. `getProjectAccess` is the server API; `projectAccessRoute` serves
  * `GET /api/cloud-targets/{id}/access` (`?refresh=1` asks Google again).
  */

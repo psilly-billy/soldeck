@@ -33,7 +33,7 @@ export { AuthConfigurationError, assertLocalOnlyConfiguration, assertLocalReques
  *    computer, once the user confirmed it (see google-session.ts). That account is the actor
  *    recorded in audit entries, and Google alone decides what it may do.
  *
- * The account also sees only the projects it can reach in Google Cloud (round 21, see
+ * The account also sees only the projects it can reach in Google Cloud (see
  * project-scope.ts): a request that names anything in another stored project is answered 404, and
  * the actor carries the hidden projects so that lists leave them out.
  */
@@ -89,7 +89,7 @@ export function jsonNoStore(body: unknown, init?: ResponseInit): Response {
 
 /**
  * Every API route's error mapper calls `authErrorResponse` first, so this is also the one place
- * that answers an install-conflict refusal (round 15): the explicit checks' `InstallConflictError`
+ * that answers an install-conflict refusal: the explicit checks' `InstallConflictError`
  * (or a domain error carrying `code: install_conflict`), and the guard trigger's raw Postgres error
  * (SQLSTATE SD409), which would otherwise surface as a 500. Always HTTP 409 with the plain refusal.
  */

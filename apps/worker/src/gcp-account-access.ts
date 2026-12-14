@@ -32,7 +32,7 @@ function plainFailure(error: unknown): string {
 }
 
 /**
- * Read-only discovery of what the signed-in Google account can see and do (round 17).
+ * Read-only discovery of what the signed-in Google account can see and do.
  * Uses Cloud Resource Manager v3 search (organisations, folders, active projects) and
  * `projects.testIamPermissions` against the catalog in packages/core/src/gcp-permissions.ts.
  * It never changes anything in Google Cloud.

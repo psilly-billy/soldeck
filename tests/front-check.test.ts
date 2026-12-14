@@ -22,7 +22,7 @@ import {
 } from '../apps/web/src/local-access';
 import { hasSecurityHeaders } from '../apps/web/src/security-headers';
 import {
-  accessConnectionName, accessProof, createAccessLinkTicket, newAccessProofChallenge, readOrCreateAccessKey, useAccessLinkTicket,
+  accessConnectionName, accessProof, createAccessLinkTicket, newAccessProofChallenge, readOrCreateAccessKey, redeemAccessLinkTicket,
 } from '../packages/core/src/local-access-key';
 import { accessCookie, pretendFrontCheck } from './access-cookie';
 
@@ -711,7 +711,7 @@ describe('the front check: who is asking, and what it tells them', () => {
     // Use up whatever link is outstanding, so that the next refused page view prints one.
     await send(server.port, { path: '/', headers: PAGE_VIEW });
     await wait(300);
-    for (const link of printedLinks(server.output())) useAccessLinkTicket(new URL(link).searchParams.get('link') ?? '');
+    for (const link of printedLinks(server.output())) redeemAccessLinkTicket(new URL(link).searchParams.get('link') ?? '');
     const before = printedLinks(server.output()).length;
     await send(server.port, { path: '/', headers: { ...PAGE_VIEW, Host: '127.0.0.1:9' } });
     for (let tries = 0; tries < 20 && printedLinks(server.output()).length === before; tries++) await wait(100);
@@ -720,7 +720,7 @@ describe('the front check: who is asking, and what it tells them', () => {
     for (const link of links) expect(link).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${server.port}/api/access\\?link=[A-Za-z0-9_-]{43}$`));
     expect(server.output()).not.toContain('127.0.0.1:9/');
     // The printed link is a real one.
-    expect(useAccessLinkTicket(new URL(links.at(-1)!).searchParams.get('link')!)).toBe(true);
+    expect(redeemAccessLinkTicket(new URL(links.at(-1)!).searchParams.get('link')!)).toBe(true);
   });
 });
 

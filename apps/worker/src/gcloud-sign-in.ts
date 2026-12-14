@@ -1,5 +1,5 @@
 /**
- * "Sign in with Google" on the computer Soldeck runs on (round 17).
+ * "Sign in with Google" on the computer Soldeck runs on.
  *
  * Soldeck starts the gcloud CLI for the user: `gcloud auth application-default login` opens
  * Google's sign-in page in the browser and, when the user is done, writes gcloud's Application
@@ -381,7 +381,7 @@ export class GcloudSignIn {
       });
       return;
     }
-    let account: string | null = null;
+    let account: string | null;
     try {
       account = await this.dependencies.readAdcAccount();
     } catch {

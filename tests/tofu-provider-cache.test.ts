@@ -174,6 +174,12 @@ describe('init and the provider cache', () => {
     expect(existsSync(join(cache, CACHE_LOCK_NAME))).toBe(false);
   });
 
+  /**
+   * Another Soldeck process's id. Never this process's own: a lock in its own id is taken over at once
+   * (an earlier process's), and a fixed number can be this test's id on a fresh CI runner.
+   */
+  const OTHER_PID = process.pid === 4242 ? 4243 : 4242;
+
   /** A lock folder as another Soldeck process leaves it. */
   async function lockOf(cache: string, owner: Record<string, unknown>) {
     const lock = join(cache, CACHE_LOCK_NAME);
@@ -184,7 +190,7 @@ describe('init and the provider cache', () => {
 
   it('waits for a lock another Soldeck process holds and renews, and takes over one whose process has ended', async () => {
     const cache = join(scratch, 'cache');
-    const lock = await lockOf(cache, { pid: 4242, at: Date.now() });
+    const lock = await lockOf(cache, { pid: OTHER_PID, at: Date.now() });
     let alive = true;
     let ran = false;
     const work = withProviderCache(cache, async () => { ran = true; }, { isProcessAlive: () => alive, pollMs: 5, notice: () => {} });
@@ -246,7 +252,7 @@ describe('init and the provider cache', () => {
   it('says once, after a few seconds, what it waits for', async () => {
     const cache = join(scratch, 'cache');
     // Renewed by its holder all along (its time stays ahead of this waiter's clock), so never stale.
-    const lock = await lockOf(cache, { pid: 4242, at: Date.now() + 3_600_000 });
+    const lock = await lockOf(cache, { pid: OTHER_PID, at: Date.now() + 3_600_000 });
     let clock = Date.now();
     const notices: string[] = [];
     const work = withProviderCache(cache, async () => {}, {
@@ -255,7 +261,7 @@ describe('init and the provider cache', () => {
     });
     await new Promise(resolve => setTimeout(resolve, 150));
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toContain('process 4242');
+    expect(notices[0]).toContain(`process ${OTHER_PID}`);
     expect(notices[0]).toContain(lock);
     await rm(lock, { recursive: true });
     await work;
@@ -264,7 +270,7 @@ describe('init and the provider cache', () => {
 
   it('lets only one of two waiters take over a stale lock', async () => {
     const cache = join(scratch, 'cache');
-    const lock = await lockOf(cache, { pid: 4242, at: Date.now() - CACHE_LOCK_STALE_MS - 1_000 });
+    const lock = await lockOf(cache, { pid: OTHER_PID, at: Date.now() - CACHE_LOCK_STALE_MS - 1_000 });
     const dead = { isProcessAlive: () => false };
     // Another waiter is taking it over right now: this one leaves the lock alone.
     await mkdir(join(cache, CACHE_TAKEOVER_NAME));
@@ -278,7 +284,7 @@ describe('init and the provider cache', () => {
     expect(await takeOverStaleLock(cache, lock, {})).toBe(true);
     expect(existsSync(lock)).toBe(true);
     // A stale one is removed, and the take-over folder with it.
-    await writeFile(join(lock, 'owner.json'), JSON.stringify({ instance: 'x', pid: 4242, at: 0 }));
+    await writeFile(join(lock, 'owner.json'), JSON.stringify({ instance: 'x', pid: OTHER_PID, at: 0 }));
     expect(await takeOverStaleLock(cache, lock, dead)).toBe(true);
     expect(existsSync(lock)).toBe(false);
     expect(existsSync(join(cache, CACHE_TAKEOVER_NAME))).toBe(false);

@@ -1,5 +1,5 @@
 /**
- * Removing an environment's private service connection after its last database is deleted (round 19).
+ * Removing an environment's private service connection after its last database is deleted.
  *
  * A database gets a private address through a "private service connection": a VPC peering named
  * `servicenetworking-googleapis-com` between the environment's own network and Google's services

@@ -17,7 +17,7 @@ import {
 } from '../apps/web/src/local-access';
 import {
   ACCESS_LINK_TTL_MS, accessCookieHeader, browserWasLinked, createAccessLinkTicket, forgetCachedAccessKey, readOrCreateAccessKey, resetAccessKey,
-  safeLocalPath, ticketFromPastedLink, useAccessLinkTicket,
+  safeLocalPath, ticketFromPastedLink, redeemAccessLinkTicket,
 } from '../packages/core/src/local-access-key';
 
 const ORIGIN = 'http://127.0.0.1:3000';
@@ -112,7 +112,7 @@ const hasButton = (html: string) => html.includes('<input type="hidden" name="do
 describe('the page a browser without the key gets', () => {
   test('is the same page however the browser arrived, and remembers where it was going', async () => {
     const used = createAccessLinkTicket().ticket;
-    expect(useAccessLinkTicket(used)).toBe(true);
+    expect(redeemAccessLinkTicket(used)).toBe(true);
     const deep = '/projects/p1/services?tab=logs';
     const arrivals: [string, Response, string][] = [
       ['the start page', localRefusalResponse(get('/'), checkThisComputerAndUser(get('/'))!), '/'],
@@ -139,7 +139,7 @@ describe('the page a browser without the key gets', () => {
 
   test('says in one sentence what just happened, and only sentences of its own', async () => {
     const used = createAccessLinkTicket().ticket;
-    useAccessLinkTicket(used);
+    redeemAccessLinkTicket(used);
     expect(await pageOf(shown(answerAccessGet(get(`/api/access?link=${used}`))))).toContain(`<p class="notice" role="status">${NOT_LINKED_NOTICES.used}</p>`);
     for (const notice of Object.keys(NOT_LINKED_NOTICES) as (keyof typeof NOT_LINKED_NOTICES)[]) {
       const html = await pageOf(answerAccessGet(get(noticeAddress(notice, '/'))));
@@ -280,7 +280,7 @@ describe('a one-time link', () => {
   test('no page is ever shown at an address that holds a link, and a link is written nowhere', async () => {
     const good = createAccessLinkTicket().ticket;
     const used = createAccessLinkTicket().ticket;
-    useAccessLinkTicket(used);
+    redeemAccessLinkTicket(used);
     const fetched = { 'sec-fetch-mode': 'cors', 'sec-fetch-dest': 'empty', accept: '*/*' };
     const answers: [string, Response][] = [];
     for (const ticket of [used, 'abc', '', good]) {
@@ -562,7 +562,7 @@ describe('the access address through the check in front of the server', () => {
     }
     expect(opened).toEqual([]);
     // The ticket was never used up by any of it.
-    expect(useAccessLinkTicket(ticket)).toBe(true);
+    expect(redeemAccessLinkTicket(ticket)).toBe(true);
   });
 
   test('what a browser really sends with a form of the page is accepted, and the same without a known origin is not', async () => {

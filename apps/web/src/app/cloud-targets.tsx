@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * The projects Soldeck manages (round 17). Each card shows the read-only check's notes and what the
+ * The projects Soldeck manages. Each card shows the read-only check's notes and what the
  * signed-in Google account can do there. Adding projects happens on "Add projects" (`/?add=1`),
  * which lists every project the account can see; connecting changes nothing in Google Cloud.
  */

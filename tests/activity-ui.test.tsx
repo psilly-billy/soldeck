@@ -30,7 +30,6 @@ type Operation = import('../packages/core/src/operations').OperationRecord;
 
 const OP1 = '00000000-0000-4000-8000-0000000000a1';
 const DEP1 = '00000000-0000-4000-8000-0000000000d1';
-const DEP2 = '00000000-0000-4000-8000-0000000000d2';
 
 beforeEach(() => {
   resetInspectorForTests();
@@ -619,7 +618,7 @@ describe('links to removed pages & Activity filters', () => {
     expect(dep.links[0]).toEqual({ label: 'web', href: '', removed: 'removed' });
   });
 
-  it('lists a request and its result as one Action option and has one intro (N16, N17)', () => {
+  it('lists a request and its result as one Action option and has one intro', () => {
     const options: AuditLogFilterOptions = {
       ...minimalFilterOptions,
       actions: ['discovery_requested', 'discovered', 'cloud_audit_requested', 'cloud_audit_completed', 'gcp_api_disable', 'gcp_api_disable_requested'],

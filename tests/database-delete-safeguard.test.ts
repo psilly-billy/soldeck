@@ -1,5 +1,5 @@
 /**
- * Server-side enforcement of the database delete safeguard (round 16): a Cloud SQL database is only
+ * Server-side enforcement of the database delete safeguard: a Cloud SQL database is only
  * removed with its typed instance name and an explicit backup choice, the choice travels with the
  * staged removal to the worker, and an environment teardown with databases needs one too.
  * Uses a throw-away database (tests/harness.ts) and fake cloud adapters only.

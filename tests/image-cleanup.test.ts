@@ -808,7 +808,6 @@ describe('the regular check of the marks', () => {
 });
 
 describe('review fixes', () => {
-  const servicePath = `projects/${project}/locations/${region}/services/web`;
   const revisionName = (i: number) => `web-${String(i + 1).padStart(5, '0')}-r`;
   const scope = { services: ['web'], references: [] as string[] };
   const noWait = async () => {};

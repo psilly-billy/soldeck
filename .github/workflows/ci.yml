@@ -1,9 +1,9 @@
-# Checks every pull request and every push to main: install, typecheck, the production build and the
-# whole test suite on Linux; the same on Windows, where most people who run Soldeck run it; one walk
-# through Soldeck in a real browser; a dependency audit; and the OpenTofu modules (format, validate,
-# their own tests). It needs no Google credentials and no secrets: tests run against a throw-away
-# PostgreSQL and a fake cloud adapter, the OpenTofu tests use mock providers, and nothing calls Google
-# Cloud (see CONTRIBUTING.md, "Tests"). The repository has no lint step; add it here when one exists.
+# Checks every pull request and every push to main: install, typecheck, the linter, the production
+# build and the whole test suite on Linux; the same (without the linter) on Windows, where most people
+# who run Soldeck run it; one walk through Soldeck in a real browser; a dependency audit; and the
+# OpenTofu modules (format, validate, their own tests). It needs no Google credentials and no secrets:
+# tests run against a throw-away PostgreSQL and a fake cloud adapter, the OpenTofu tests use mock
+# providers, and nothing calls Google Cloud (see CONTRIBUTING.md, "Tests").
 #
 # Every action is pinned to a full commit, with its release in a comment: a tag can be moved to
 # other code, a commit cannot. To update one, look up the commit of the new release
@@ -79,7 +79,14 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      # ESLint (eslint.config.mjs): mistakes such as a promise nobody handles, a missed hook
+      # dependency or `==` for `===`. Its result does not depend on the Node.js line, so it runs once.
+      - name: Lint
+        if: matrix.node == 24
+        run: pnpm lint
+
       - name: Build
+        id: build
         run: pnpm --filter @soldeck/web build
 
       # The build `pnpm start` serves: it starts, listens on 127.0.0.1 and asks for the access key
@@ -104,12 +111,14 @@ jobs:
       # production build from above with its worker, in the fake cloud mode, on its own port (3129) and its
       # own database on the PostgreSQL service. Once, on one Node line: the browser does not depend on it.
       # The Chromium version is the one @playwright/test (pinned in package.json) was released with.
+      # It needs only the build, so it also runs when a test above failed and gives its own result
+      # (the job still fails for that test).
       - name: Install Chromium for the browser smoke test
-        if: matrix.node == 24
+        if: ${{ !cancelled() && matrix.node == 24 && steps.build.outcome == 'success' }}
         run: pnpm exec playwright install --with-deps --only-shell chromium
 
       - name: Browser smoke test
-        if: matrix.node == 24
+        if: ${{ !cancelled() && matrix.node == 24 && steps.build.outcome == 'success' }}
         env:
           SOLDECK_BROWSER_SERVER: start
         run: pnpm test:browser

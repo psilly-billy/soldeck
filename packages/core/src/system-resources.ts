@@ -4,7 +4,7 @@
  * Cloud Run service that receives GitHub webhooks.
  *
  * They are recognised at read time from configured names and labels (no stored flag), so the UI can
- * badge them "Part of Soldeck". Since round 17 nothing is refused because of it: every server path
+ * badge them "Part of Soldeck". Nothing is refused because of it: every server path
  * that could delete, empty, adopt or revoke access on one asks "Are you sure?" first, with an
  * overridable warning (`systemResourceWarning`: `state_bucket` for Soldeck's records, otherwise
  * `system_resource`). Matching is exact: never a prefix, so a user's unrelated resource with a
@@ -301,7 +301,7 @@ export function webhookServiceNameReservation(projectId: string, name: string, c
 const RECORD_ROLES: ReadonlySet<SystemResourceRole> = new Set(['state_bucket', 'holds_state', 'former_state_bucket']);
 
 /**
- * The "Are you sure?" warning for changing one of Soldeck's own resources (round 17). Buckets that
+ * The "Are you sure?" warning for changing one of Soldeck's own resources. Buckets that
  * hold Soldeck's records warn with `state_bucket`, everything else with `system_resource`.
  * `projectName` names the project in the state bucket sentence; `action` ends the question
  * ("delete this bucket").

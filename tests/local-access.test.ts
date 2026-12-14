@@ -10,9 +10,8 @@ import {
   localRefusalResponse, notLinkedPage, ownOrigin, rememberServerAddress, requestCarriesAccessKey, signedRequestConnection, startedByAnotherPage,
 } from '../apps/web/src/local-access';
 import { ACCESS_LINK_REQUIRED_CODE as CLIENT_CODE } from '../apps/web/src/lib/change-queue';
-import { hasSecurityHeaders } from '../apps/web/src/security-headers';
 import {
-  forgetCachedAccessKey, readOrCreateAccessKey, signAccessRequest, useAccessLinkTicket,
+  forgetCachedAccessKey, readOrCreateAccessKey, signAccessRequest, redeemAccessLinkTicket,
 } from '../packages/core/src/local-access-key';
 import { accessCookie } from './access-cookie';
 
@@ -270,7 +269,7 @@ describe('the link the server prints', () => {
   test('once the printed link was used, the next refused page view prints a new one', () => {
     localRefusalResponse(request('/', NAVIGATION), refusal);
     const ticket = /link=([A-Za-z0-9_-]{43})/.exec(printedLinks()[0])![1];
-    expect(useAccessLinkTicket(ticket)).toBe(true);
+    expect(redeemAccessLinkTicket(ticket)).toBe(true);
     localRefusalResponse(request('/', NAVIGATION), refusal);
     expect(printedLinks()).toHaveLength(2);
     expect(printedLinks()[1]).not.toContain(ticket);

@@ -381,7 +381,7 @@ describe('Bucket deletion UX & safety gates', () => {
     render(<BucketDetailView initialDetail={managedDetail} />);
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
     await screen.findByText(/including older versions of files/);
-    // One "Danger zone" heading, not repeated in the panel title (round 14).
+    // One "Danger zone" heading, not repeated in the panel title.
     expect(screen.getByRole('heading', { name: 'Delete this bucket' })).toBeTruthy();
     expect(screen.queryByText(/Danger zone: /)).toBeNull();
 

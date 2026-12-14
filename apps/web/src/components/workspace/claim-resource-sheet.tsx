@@ -153,7 +153,8 @@ export function ClaimResourceSheet({ open, onOpenChange, resource, options }: {
   useEffect(() => {
     if (!open || !change || (change.status !== 'planning' && change.status !== 'executing')) return;
     const controller = new AbortController();
-    const timer = setTimeout(async () => {
+    // Catches its own errors and shows them.
+    const poll = async () => {
       try {
         const next = await fetchJson<OwnershipChange>(`/api/ownership-changes/${encodeURIComponent(change.id)}`,
           { signal: controller.signal });
@@ -163,7 +164,8 @@ export function ClaimResourceSheet({ open, onOpenChange, resource, options }: {
       } catch (pollError) {
         if (!controller.signal.aborted && !isAbortError(pollError)) setError(errorMessage(pollError, 'Could not read the claim status.'));
       }
-    }, POLL_MS);
+    };
+    const timer = setTimeout(() => void poll(), POLL_MS);
     return () => {
       clearTimeout(timer);
       controller.abort();

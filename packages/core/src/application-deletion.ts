@@ -1,5 +1,5 @@
 /**
- * Deleting an Application (round 18).
+ * Deleting an Application.
  *
  * "We remove the Soldeck records and anything that shows also in Google Cloud related to that
  * application." Deleting an Application tears down every Google Cloud resource of its Environments

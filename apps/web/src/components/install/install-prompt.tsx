@@ -30,7 +30,7 @@ async function closeNotice(notice: RecentInstallTakeOver): Promise<InstallSummar
 
 /**
  * Shown at the top of every page after Soldeck found that this database was restored or copied,
- * until the user answers (round 15). Taking over is the recommended answer. Without an answer,
+ * until the user answers. Taking over is the recommended answer. Without an answer,
  * changes to the affected environments still work: each one asks "Are you sure?" first.
  */
 /**

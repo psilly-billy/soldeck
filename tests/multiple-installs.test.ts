@@ -277,7 +277,7 @@ describe('G2: resources managed by another Soldeck install', () => {
     })).rejects.toMatchObject({ code: expect.stringMatching(/foreign_install_resource|invalid_request/) });
     expect((await jobStore.detail('external', ids.job)).capability).toMatchObject({ reason: FOREIGN_INSTALL_REFUSAL });
 
-    // Buckets (round 17): another install's bucket is an in_use warning at admission and in the detail; the worker re-checks (see below).
+    // Buckets: another install's bucket is an in_use warning at admission and in the detail; the worker re-checks (see below).
     const theirBucket = bucketMetadata('their-bucket');
     theirBucket.identity.projectId = projectId;
     port.seedBucket(theirBucket, []);

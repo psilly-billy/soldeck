@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 import { externalResourceDeleteTypeSql } from './052-external-resource-delete';
 
 /**
- * Round 19: Cloud Scheduler jobs made outside Soldeck are listed with the other resources Soldeck
+ * Cloud Scheduler jobs made outside Soldeck are listed with the other resources Soldeck
  * did not create (resource type `schedule`) and can be deleted the same way.
  * Additive only: one more value in two CHECK constraints. Every value allowed before is still
  * allowed, no row is rewritten, and no table, column or index is added or removed.

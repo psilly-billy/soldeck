@@ -6,7 +6,7 @@ import { retainedDatabaseBackups } from '../packages/db/src/retained-backups';
 import { createHarness } from './harness';
 
 /*
- * Round 18: deleting a backup whose database still exists, through the project's backup list, is an
+ * Deleting a backup whose database still exists, through the project's backup list, is an
  * "Are you sure?" (`in_use`), not a refusal that sends the user to another page.
  */
 describe('Deleting a backup of a database that still exists', () => {

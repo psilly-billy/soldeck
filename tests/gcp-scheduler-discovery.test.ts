@@ -1,5 +1,5 @@
 /**
- * Round 19: Cloud Scheduler jobs are read with the other resources of a project, as the signed-in
+ * Cloud Scheduler jobs are read with the other resources of a project, as the signed-in
  * account, against a fake Google. Scheduler has no "all locations" listing, so the locations are
  * read first and then each location's jobs. No real GCP.
  */

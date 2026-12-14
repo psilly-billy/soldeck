@@ -1,7 +1,7 @@
 import type { OverridableWarning } from './overrides';
 
 /*
- * Identities that are not Google accounts (round 19): workload and workforce identity federation
+ * Identities that are not Google accounts: workload and workforce identity federation
  * (`principal://iam.googleapis.com/...`, `principalSet://iam.googleapis.com/...`) and GKE workload
  * identity written as a service account (`serviceAccount:<project>.svc.id.goog[<namespace>/<name>]`).
  *

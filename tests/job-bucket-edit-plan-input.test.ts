@@ -1,5 +1,5 @@
 /**
- * Round 12, item 13: what the worker hands OpenTofu for an edited Job or Bucket, and the plan
+ * What the worker hands OpenTofu for an edited Job or Bucket, and the plan
  * guard that refuses to recreate a Bucket or Job.
  */
 import { describe, expect, it } from 'vitest';

@@ -153,7 +153,7 @@ export function isGoogleServiceAgent(member: string): boolean {
 
 export function isIamEmail(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 254 &&
-    /^[a-z0-9][a-z0-9_%+\-]*(?:\.[a-z0-9_%+\-]+)*@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(value) &&
+    /^[a-z0-9][a-z0-9_%+-]*(?:\.[a-z0-9_%+-]+)*@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i.test(value) &&
     !/[\s\p{Cc}]/u.test(value);
 }
 
@@ -164,7 +164,7 @@ const domainPattern = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]
 /** GKE workload identity written as a service account: `serviceAccount:<project>.svc.id.goog[<namespace>/<name>]`. */
 const gkeWorkloadPattern = /^[a-z][a-z0-9-]{4,28}[a-z0-9]\.svc\.id\.goog\[[a-z0-9-]+\/[a-z0-9.-]+\]$/;
 /** Workload and workforce identity: `principal://iam.googleapis.com/...` and `principalSet://iam.googleapis.com/...`. */
-const federatedPattern = /^principal(?:Set)?:\/\/iam\.googleapis\.com\/[A-Za-z0-9._~%!$&'()*+,;=:@\/-]+$/;
+const federatedPattern = /^principal(?:Set)?:\/\/iam\.googleapis\.com\/[A-Za-z0-9._~%!$&'()*+,;=:@/-]+$/;
 const deletedPattern = /^deleted:(?:user|group|serviceAccount):[^\s?]+\?uid=\d+$/;
 
 /**

@@ -478,7 +478,7 @@ describe('refusals for environments in conflict', () => {
   }
 });
 
-describe('copied database: an overridable warning (round 17)', () => {
+describe('copied database: an overridable warning', () => {
   let harness: Harness;
   beforeAll(async () => { harness = await createHarness(); }, 30_000);
   afterAll(async () => { await harness?.close(); }, 20_000);

@@ -88,7 +88,7 @@ function refusal(action: 'delete' | 'restore', projectId: string, http: number, 
 }
 
 /**
- * "Delete project" and "Restore project" as the signed-in Google account (round 21).
+ * "Delete project" and "Restore project" as the signed-in Google account.
  *
  * Changes, only when the user confirmed: Resource Manager v3 `projects.delete` and
  * `projects.undelete`. Reads: `projects.get` and `projects.testIamPermissions`. It makes no other

@@ -662,12 +662,15 @@ export function SyncLink({ children = 'Sync now' }: { children?: ReactNode }) {
   );
 }
 
-/** Why creating a resource of this kind is blocked right now (GCP permission, then the environment lock), or null. */
+/**
+ * Why creating a resource of this kind is blocked right now, or null: the environment lock first (known
+ * at once), then the Google Cloud permission (which says "Checking…" until Google has answered).
+ */
 export function useCreateReason(kind: ResourceKind): string | null {
   const { locked, lockReason } = useWorkspace();
   const { gate } = useProjectAccess();
   // A schedule is never created here, so no permission is asked for it.
-  return (isManageableKind(kind) ? gate(CREATE_PERMISSION[kind]) : null) ?? (locked ? (lockReason ?? 'Changes are paused.') : null);
+  return (locked ? (lockReason ?? 'Changes are paused.') : null) ?? (isManageableKind(kind) ? gate(CREATE_PERMISSION[kind]) : null);
 }
 
 /**

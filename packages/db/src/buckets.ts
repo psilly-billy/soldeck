@@ -138,7 +138,7 @@ export function protectedAliasesWarning(
  * The content check for Soldeck state in any bucket, whatever its name, labels or Soldeck's own
  * config say (for example another install's unlabelled legacy state bucket). Lists each Soldeck
  * prefix, noncurrent versions included. Returns a `state_bucket` warning when anything is there or
- * when the check failed or was inconclusive (round 17: a warning, not a refusal), null when the
+ * when the check failed or was inconclusive (a warning, not a refusal), null when the
  * bucket has none or is gone.
  */
 export async function soldeckStateWarning(port: BucketsPort, target: { projectId: string; bucketName: string },
@@ -272,7 +272,7 @@ export function buckets(pool: Pool, actor: ActorContext, port: BucketsPort,
         : aliases.filter(alias => alias.organizationId === actor.organizationId && alias.protectionTier === 'protected')
           .map(({ id, name }) => ({ id, name }));
       const system = systemBucket(bucket, systemConfig);
-      // Hard blockers only (round 17): a disconnected project or another change already running.
+      // Hard blockers only: a disconnected project or another change already running.
       let blocker: [string, string] | null = null;
       if (bucket.disconnected) blocker = ['target_disconnected', 'Connect the project first.'];
       else if (await hasActiveBucketOperation(pool, bucket.bucketName)) {

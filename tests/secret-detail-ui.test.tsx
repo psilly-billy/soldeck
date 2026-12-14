@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { WorkspaceValue } from '../apps/web/src/components/workspace/workspace-context';
 import { ENV_ID, PROJECT, makeSecretResource, makeWorkspace, stubBrowserApis } from './detail-workspace-fixtures';
+import { resetProjectAccessCache } from '../apps/web/src/components/project-access';
 
 const workspaceState: { current: WorkspaceValue } = { current: null as unknown as WorkspaceValue };
 
@@ -93,7 +94,14 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  resetProjectAccessCache();
 });
+
+/** The button once the Google account check has answered (it is disabled with "Checking…" until then). */
+async function enabledButton(name: string | RegExp): Promise<HTMLButtonElement> {
+  await waitFor(() => expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false));
+  return screen.getByRole('button', { name }) as HTMLButtonElement;
+}
 
 describe('Secret detail page skeleton', () => {
   test('renders Overview, Versions and Settings with Rotate as the one primary action', async () => {
@@ -120,7 +128,7 @@ describe('Secret detail page skeleton', () => {
     expect(badge.getAttribute('title')).toMatch(/first value/);
     expect(header.queryByText('Healthy')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Rotate api-key' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Set value api-key' }));
+    fireEvent.click(await enabledButton('Set value api-key'));
     expect(rotate).toHaveBeenCalledWith(empty);
     expect(screen.getByText(/Set a value to mount it/)).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('tab', { name: /Versions/ })).toBeTruthy());
@@ -195,7 +203,7 @@ describe('Secret detail page skeleton', () => {
     await screen.findByText('version-3');
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
     expect(screen.queryByRole('button', { name: /Edit configuration/ })).toBeNull();
-    // Not editable here, but it can be deleted from Google Cloud (round 18).
+    // Not editable here, but it can be deleted from Google Cloud.
     expect(screen.getByRole('heading', { name: 'Delete secret from Google Cloud' })).toBeTruthy();
     expect(screen.getByRole('button', { name: /Delete secret/ })).toBeTruthy();
   });
@@ -206,7 +214,8 @@ describe('Secret detail page skeleton', () => {
     expect(screen.getByText('Project disconnected')).toBeTruthy();
     expect((screen.getByRole('button', { name: 'Rotate api-key' }) as HTMLButtonElement).disabled).toBe(true);
     expect(workspaceState.current.rotate).not.toHaveBeenCalled();
-    expect(fetchMock).not.toHaveBeenCalled();
+    // Only the Google account check (what it may do in the project); nothing from Secret Manager.
+    expect(fetchMock.mock.calls.map(([input]) => String(input)).filter(url => url !== `/api/cloud-targets/${PROJECT.id}/access`)).toEqual([]);
   });
 });
 
@@ -217,7 +226,8 @@ describe('Rotate', () => {
     const secret = makeSecretResource('sec-1', 'api-key');
     const { rerenderWith } = renderPage(secret, { initialAction: 'rotate', initialTab: 'versions' });
     const rotate = workspaceState.current.rotate as ReturnType<typeof vi.fn>;
-    expect(rotate).toHaveBeenCalledTimes(1);
+    // It opens once the Google account check has answered.
+    await waitFor(() => expect(rotate).toHaveBeenCalledTimes(1));
     expect(rotate).toHaveBeenCalledWith(secret);
     expect(window.location.search).toBe('?tab=versions');
     rerenderWith({});
@@ -328,7 +338,7 @@ describe('Secret Settings', () => {
     const askRemove = vi.fn();
     const secret = makeSecretResource('sec-1', 'api-key');
     renderPage(secret, { workspace: { openForm, askRemove }, initialTab: 'settings' });
-    fireEvent.click(screen.getByRole('button', { name: /Edit configuration/ }));
+    fireEvent.click(await enabledButton(/Edit configuration/));
     expect(openForm).toHaveBeenCalledWith('secret', secret);
     fireEvent.click(screen.getByRole('button', { name: /Delete secret/ }));
     expect(askRemove).toHaveBeenCalledWith(secret);

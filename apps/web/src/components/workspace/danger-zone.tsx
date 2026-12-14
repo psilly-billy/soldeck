@@ -351,7 +351,7 @@ function DeleteEnvironment({ disconnected }: { disconnected: boolean }) {
 export const FORGET_ENVIRONMENT_TITLE = 'Forget this environment';
 
 /**
- * For an environment from another install's database only (round 15): removes just its record in
+ * For an environment from another install's database only: removes just its record in
  * Soldeck. Database only: nothing in Google Cloud is changed, nothing is torn down, no state is
  * touched. Never gated on a Google permission.
  */

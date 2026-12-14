@@ -1,5 +1,5 @@
 /**
- * Round 19: Cloud Scheduler jobs made outside Soldeck ("schedules") are listed with the other
+ * Cloud Scheduler jobs made outside Soldeck ("schedules") are listed with the other
  * resources Soldeck did not create and can be deleted through the same confirmation. Soldeck's own
  * schedules (the schedule of a Job it manages) are told apart by their exact name and never listed.
  * Throw-away database, fake Google: nothing here can reach a real project.

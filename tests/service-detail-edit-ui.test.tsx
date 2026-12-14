@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Editing a Managed Service in place on its detail page (round 8, Item C): "Edit configuration"
+ * Editing a Managed Service in place on its detail page (Item C): "Edit configuration"
  * in the header "⋯" menu and on Settings opens the same workspace resource form (`openForm`), Delete
  * opens the same removal dialog (`askRemove`), both behind the same gates, and `?action=edit` (the
  * old workspace edit link, now also a detail page link) opens the form once on arrival.

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-  InvalidProjectCreation, newProjectIdProblem, newProjectNameProblem, parseProjectCreationRequest, PROJECT_ID_TAKEN_MESSAGE,
+import type {
+  InvalidProjectCreation} from '../packages/core/src/project-creation';
+import { newProjectIdProblem, newProjectNameProblem, parseProjectCreationRequest, PROJECT_ID_TAKEN_MESSAGE,
   ProjectCreationRefused, randomProjectIdSuffix, soldeckNameForNewProject, suggestProjectId,
 } from '../packages/core/src/project-creation';
 import { ALL_CHECKED_PERMISSIONS } from '../packages/core/src/gcp-permissions';

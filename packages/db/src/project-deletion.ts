@@ -1,5 +1,5 @@
 /**
- * A project deleted in Google Cloud, and its way back (round 21). The rules are in
+ * A project deleted in Google Cloud, and its way back. The rules are in
  * `packages/core/src/project-deletion.ts`.
  *
  * - `deleteFromGoogle` deletes the project as the signed-in account. It holds the project row
@@ -21,7 +21,7 @@ import {
   deletedProjectStatus, effectiveDeletedAt, InvalidProjectDeletion, isLaterDeletion, isProjectLifecycleRefused, notVisibleProject, ProjectNotEmptyError, PROJECT_RESTORE_DAYS, unansweredProject,
   projectRestorableUntil,
   type DeletedProjectStatus, type GoogleProjectLifecycle, type GoogleProjectState, type ProjectDeletionBlocker,
-  type ProjectDeletionPreview, type ProjectLifecyclePort, type UnmanagedResourceCount,
+  type ProjectDeletionPreview, type ProjectLifecyclePort,
   summarizeProjectContents, type ClassifiedProjectResource, type ProjectContents,
 } from '../../core/src/project-deletion';
 import { isUuid } from '../../core/src/applications';

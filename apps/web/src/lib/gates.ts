@@ -1,5 +1,5 @@
 /**
- * Why an action is blocked, in one set of words (round 17). No React: shared by `GatedButton`
+ * Why an action is blocked, in one set of words. No React: shared by `GatedButton`
  * call sites and tests.
  *
  * Soldeck has no roles. A control is disabled only when the signed-in Google account lacks the

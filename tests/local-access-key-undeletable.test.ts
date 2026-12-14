@@ -21,7 +21,7 @@ vi.mock('node:fs', async importOriginal => {
 });
 
 import {
-  accessLinkOutstanding, createAccessLinkTicket, forgetCachedAccessKey, useAccessLinkTicket,
+  accessLinkOutstanding, createAccessLinkTicket, forgetCachedAccessKey, redeemAccessLinkTicket,
 } from '../packages/core/src/local-access-key';
 
 let folder: string;
@@ -43,11 +43,11 @@ test('a ticket whose file cannot be deleted does not link a browser, however oft
   const { ticket, hash } = createAccessLinkTicket(folder);
   deleting.refused = true;
   deleting.tried = 0;
-  for (let attempt = 0; attempt < 3; attempt++) expect(useAccessLinkTicket(ticket, folder)).toBe(false);
+  for (let attempt = 0; attempt < 3; attempt++) expect(redeemAccessLinkTicket(ticket, folder)).toBe(false);
   expect(deleting.tried).toBe(3);
   // The ticket is still there and still good: it works for the first request whose delete succeeds, once.
   expect(accessLinkOutstanding(hash, folder)).toBe(true);
   deleting.refused = false;
-  expect(useAccessLinkTicket(ticket, folder)).toBe(true);
-  expect(useAccessLinkTicket(ticket, folder)).toBe(false);
+  expect(redeemAccessLinkTicket(ticket, folder)).toBe(true);
+  expect(redeemAccessLinkTicket(ticket, folder)).toBe(false);
 });

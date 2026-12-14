@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * "Choose your projects" (round 17): every Google Cloud project the signed-in account can see,
+ * "Choose your projects": every Google Cloud project the signed-in account can see,
  * grouped by organisation and folder, with what the account can do in each. Selecting projects
  * makes Soldeck manage them; that changes nothing in Google Cloud.
  *

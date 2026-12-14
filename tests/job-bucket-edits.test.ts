@@ -1,5 +1,5 @@
 /**
- * Round 12, item 13: core rules for editing a Managed Job or Bucket. Field validation (same limits
+ * Core rules for editing a Managed Job or Bucket. Field validation (same limits
  * as create), reserved labels, which changes are risky and need confirmation, and no-op
  * detection.
  */

@@ -138,7 +138,7 @@ describe('Outside changes in plain words', () => {
   });
 });
 
-describe('Activity Action filter groups a request with its result (N16)', () => {
+describe('Activity Action filter groups a request with its result', () => {
   it('offers one outcome-level choice that matches the request and the result', async () => {
     const { auditActionFilterLabel } = await import('../apps/web/src/lib/audit-labels');
     expect(actionsWithSameLabel('discovered')).toEqual(['discovered', 'discovery_requested']);

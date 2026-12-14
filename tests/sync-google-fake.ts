@@ -140,9 +140,8 @@ export function syncGoogle(scenario: SyncScenario = {}) {
   const failed = new Set<string>();
   const disabled = new Set(scenario.disabled ?? []);
   const denied = new Set(scenario.denied ?? []);
-  const answer = async (input: string | URL | Request, init?: RequestInit) => {
+  const answer = async (input: string | URL | Request, _init?: RequestInit) => {
     const url = new URL(String(input));
-    const method = init?.method ?? 'GET';
     const api = url.hostname;
     const path = url.pathname;
     const project = `/projects/${SYNC_PROJECT}`;

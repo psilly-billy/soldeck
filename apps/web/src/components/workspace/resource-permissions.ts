@@ -1,5 +1,5 @@
 /**
- * The GCP permission each workspace action needs, for `useProjectAccess().gate(...)` (round 17).
+ * The GCP permission each workspace action needs, for `useProjectAccess().gate(...)`.
  * Only permissions Soldeck checks (`ALL_CHECKED_PERMISSIONS` in packages/core/src/gcp-permissions.ts)
  * appear here: an unchecked one would always read as missing. `null` means Soldeck can't tell in
  * advance (for example bucket settings, which Google decides per bucket), so nothing is disabled.

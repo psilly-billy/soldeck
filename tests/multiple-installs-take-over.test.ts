@@ -24,7 +24,6 @@ type Harness = Awaited<ReturnType<typeof createHarness>>;
 const org = DEFAULT_ORGANIZATION_ID;
 const admin = { organizationId: org, actor: 'admin@example.test' };
 const operator = { organizationId: org, actor: 'operator@example.test' };
-const viewer = { organizationId: org, actor: 'viewer@example.test' };
 const service = (name: string) => ({
   name, port: 8080, cpuPreset: '1', memoryPreset: '512Mi', minInstances: 0, maxInstances: 1,
   ingress: 'private', computeDriver: 'cloud_run',
@@ -278,7 +277,7 @@ describe('forgetting a copied environment\'s record', () => {
     expect(await environmentInstallConflict(harness.pool, org, normal.id)).toBeNull();
 
     const jobsBefore = await jobCount();
-    const store = (actor: typeof admin | typeof operator | typeof viewer) => applications(harness.pool, actor);
+    const store = (actor: typeof admin | typeof operator) => applications(harness.pool, actor);
     const get = async (actor: Parameters<typeof applications>[1]) => applications(harness.pool, actor);
 
     // (b) A normal environment is refused (tear down first), with or without resources.

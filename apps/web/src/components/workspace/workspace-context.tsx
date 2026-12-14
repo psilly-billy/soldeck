@@ -829,7 +829,7 @@ export function WorkspaceProvider({
         if (controller.signal.aborted) return;
         const hidden = document.visibilityState === 'hidden';
         const busy = liveWorkRef.current || auditsActiveRef.current || auditRequestRef.current || syncActiveRef.current;
-        timer = setTimeout(run, hidden ? HIDDEN_POLL_MS : busy ? FAST_POLL_MS : IDLE_POLL_MS);
+        timer = setTimeout(() => void run(), hidden ? HIDDEN_POLL_MS : busy ? FAST_POLL_MS : IDLE_POLL_MS);
       });
       return inFlight;
     };
@@ -889,7 +889,7 @@ export function WorkspaceProvider({
 
   const activeItems = useMemo(() => liveItems.filter(isLiveActive), [liveItems]);
 
-  // An environment from a copy of another install's database is not locked here (round 17): the
+  // An environment from a copy of another install's database is not locked here: the
   // server asks "Are you sure?" (`copied_database`) when a change is sent.
   const lockReason = useMemo(() => {
     if (teardowns.some(run => ACTIVE_TEARDOWN.has(run.status))) {

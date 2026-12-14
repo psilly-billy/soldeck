@@ -1,5 +1,5 @@
 /**
- * Words and links for "Waiting for <change> to finish in <project>." (round 20).
+ * Words and links for "Waiting for <change> to finish in <project>.".
  *
  * The database layer says what is running (`RunningChange`); this module turns it into the plain
  * description and the place in Soldeck where that change is shown. The API layer uses it to build

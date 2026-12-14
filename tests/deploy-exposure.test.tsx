@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://soldeck.example"}
 
-/** M8: one "Who can reach it" choice in Deploy, the same default for both sources. */
+/** one "Who can reach it" choice in Deploy, the same default for both sources. */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ContainerImageDeploy } from '../apps/web/src/components/services/container-image-deploy';

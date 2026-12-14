@@ -78,31 +78,27 @@ export class GcpIamAdapter implements IamPort {
   async readApiStates(projectId: string, services: readonly string[], signal?: AbortSignal) {
     if (!services.length) return {};
     const states: Record<string, ApiState> = Object.fromEntries(services.map(service => [service, 'unknown']));
-    try {
-      const { projectNumber } = await this.request<{ projectNumber?: string }>(
-        projectId, `${resourceManager}/${encodeURIComponent(projectId)}`, signal);
-      if (!projectNumber || !/^\d+$/.test(projectNumber)) {
-        throw new IamError('provider_unavailable', 'Google Cloud did not return a project number.', 502);
-      }
-      const names = [...new Set(services)];
-      for (let offset = 0; offset < names.length; offset += 30) {
-        const params = new URLSearchParams();
-        for (const service of names.slice(offset, offset + 30)) {
-          params.append('names', `projects/${projectNumber}/services/${service}`);
-        }
-        const { services: results = [] } = await this.request<{ services?: { name: string; state: string }[] }>(
-          projectId, `${serviceUsage}/${projectNumber}/services:batchGet?${params}`, signal);
-        for (const result of results) {
-          const name = result.name.split('/').at(-1)!;
-          if (!Object.hasOwn(states, name)) continue;
-          if (result.state === 'ENABLED') states[name] = 'enabled';
-          if (result.state === 'DISABLED') states[name] = 'disabled';
-        }
-      }
-      return states;
-    } catch (error) {
-      throw error;
+    const { projectNumber } = await this.request<{ projectNumber?: string }>(
+      projectId, `${resourceManager}/${encodeURIComponent(projectId)}`, signal);
+    if (!projectNumber || !/^\d+$/.test(projectNumber)) {
+      throw new IamError('provider_unavailable', 'Google Cloud did not return a project number.', 502);
     }
+    const names = [...new Set(services)];
+    for (let offset = 0; offset < names.length; offset += 30) {
+      const params = new URLSearchParams();
+      for (const service of names.slice(offset, offset + 30)) {
+        params.append('names', `projects/${projectNumber}/services/${service}`);
+      }
+      const { services: results = [] } = await this.request<{ services?: { name: string; state: string }[] }>(
+        projectId, `${serviceUsage}/${projectNumber}/services:batchGet?${params}`, signal);
+      for (const result of results) {
+        const name = result.name.split('/').at(-1)!;
+        if (!Object.hasOwn(states, name)) continue;
+        if (result.state === 'ENABLED') states[name] = 'enabled';
+        if (result.state === 'DISABLED') states[name] = 'disabled';
+      }
+    }
+    return states;
   }
 
   async getProjectPolicy(projectId: string, signal?: AbortSignal) {

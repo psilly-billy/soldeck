@@ -697,7 +697,7 @@ describe('Account-scoping in shared lookups', () => {
     };
     const creationRoutes = projectCreationRoutes(async () => creationDeps);
 
-    let createdTargetId: string | null = null;
+    let createdTargetId: string | null;
     try {
       // Create a project while reachable.
       googleStates.set(CREATED_HIDDEN_PROJECT, 'ACTIVE');

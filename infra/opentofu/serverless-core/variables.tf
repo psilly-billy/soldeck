@@ -14,7 +14,7 @@ variable "environment_id" {
   type = string
 }
 
-# The Soldeck install that applies this environment (round 14). Added to resource labels as
+# The Soldeck install that applies this environment. Added to resource labels as
 # `soldeck-install`. Empty (the default) leaves the label out, so callers that do not pass it plan
 # exactly as before.
 variable "install_id" {

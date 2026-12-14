@@ -1,5 +1,5 @@
 /**
- * Creating a new Google Cloud project from Soldeck (round 20).
+ * Creating a new Google Cloud project from Soldeck.
  *
  * Soldeck asks Google to create the project as the signed-in Google account (Resource Manager v3
  * `projects.create`) and, when a billing account was chosen, links it (Cloud Billing

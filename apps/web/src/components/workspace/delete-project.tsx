@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * "Delete project" in the project's Danger zone (round 21): deletes the Google Cloud project
+ * "Delete project" in the project's Danger zone: deletes the Google Cloud project
  * itself, as the signed-in account. It is not Disconnect, which changes nothing in Google Cloud.
  *
  * The button is disabled only when Google would refuse (`resourcemanager.projects.delete`) or
@@ -222,9 +222,10 @@ export function DeleteProject({ disconnected }: { disconnected: boolean }) {
   }, [disconnected, load]);
 
   const blockers = preview?.blockers ?? [];
+  // What is known already comes before the account check, which says "Checking…" until Google answers.
   const reason = (disconnected ? 'This project is disconnected. Reconnect it first.' : null)
-    ?? gate(PROJECT_DELETE_PERMISSION)
-    ?? (blockers.length ? 'Remove what Soldeck manages in this project first.' : null);
+    ?? (blockers.length ? 'Remove what Soldeck manages in this project first.' : null)
+    ?? gate(PROJECT_DELETE_PERMISSION);
   // What goes with the project is shown before the user can confirm (or why it could not be read).
   const canSubmit = !pending && text === target.projectId && (contents !== null || contentsError !== '');
 

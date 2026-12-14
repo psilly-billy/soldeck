@@ -120,7 +120,7 @@ test('executes all Ticket 07 day-2 Operations across Managed and External Resour
     status => status === 'succeeded',
   );
 
-  const { resource: stagingDb, change: stagingDbChange } = await extras.upsertDatabase(stagingEnv.id, {
+  const { change: stagingDbChange } = await extras.upsertDatabase(stagingEnv.id, {
     name: 'orders-staging',
     postgresVersion: 'POSTGRES_16',
     tierPreset: 'micro',

@@ -1,7 +1,7 @@
 /**
  * Walks the whole API route table (every `route.ts` under apps/web/src/app/api) as a Google
  * account that cannot reach one of the stored projects, and fails when any route answers with
- * something from that project (round 21).
+ * something from that project.
  *
  * Every route is walked with every kind of hidden id in its path, in its query and in its body, and
  * the body is sent in every way a handler could read it: as JSON, as JSON under a `text/plain`

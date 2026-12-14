@@ -16,7 +16,7 @@ export const EXISTING_RESOURCES_NOTE = 'Resources created before Soldeck had ins
   + 'This is by design: Soldeck recognises them by their environment instead.';
 
 /**
- * Settings → Install (install-wide, round 15): this install's id, when it was created, and
+ * Settings → Install (install-wide): this install's id, when it was created, and
  * environments that came from a copy of another install's database. Every earlier install they came
  * from is listed with its environments. You can take them over ("This install replaces the
  * original") or answer that this database is a copy: database only, no GCP calls, never gated.

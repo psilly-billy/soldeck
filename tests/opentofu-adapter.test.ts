@@ -334,7 +334,7 @@ describe('audited structural recovery', () => {
       const rejected = expect(apply).rejects.toThrow('lease expired');
       try {
         const expires = await finalWrite.promise;
-        // F4: Obsolete Cloud SQL IAM grants must NOT be revoked before OpenTofu apply succeeds.
+        // Obsolete Cloud SQL IAM grants must NOT be revoked before OpenTofu apply succeeds.
         expect(reconcileRuntimeIam).not.toHaveBeenCalled();
         time.mockReturnValue(Date.parse(expires));
         await expect(adapter.reconcileEnvironment(environment, planRef, abandon))

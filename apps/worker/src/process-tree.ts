@@ -4,12 +4,18 @@
  */
 import { spawnSync, type ChildProcess } from 'node:child_process';
 import { win32 } from 'node:path';
+import { windowsPowerShellEnvironment, windowsPowerShellProgram, windowsSystemRoot } from '../../../packages/core/src/windows-powershell';
 
-/** Runs a system program to its end and says how it ended (`status` is null when it could not run or was cut off). */
-export type StopProgramRunner = (file: string, args: string[], timeoutMs: number) => { status: number | null };
+/**
+ * Runs a system program to its end and says how it ended (`status` is null when it could not run or was cut off).
+ * `env` replaces the environment when given.
+ */
+export type StopProgramRunner = (
+  file: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv,
+) => { status: number | null };
 
-const runStopProgram: StopProgramRunner = (file, args, timeoutMs) =>
-  spawnSync(file, args, { stdio: 'ignore', windowsHide: true, timeout: timeoutMs });
+const runStopProgram: StopProgramRunner = (file, args, timeoutMs, env) =>
+  spawnSync(file, args, { stdio: 'ignore', windowsHide: true, timeout: timeoutMs, ...(env ? { env } : {}) });
 
 /** How long a program gets to stop by itself (POSIX) before it is killed. */
 export const PROCESS_STOP_GRACE_MS = 10_000;
@@ -46,21 +52,23 @@ export function stopProcessTree(
   child: Pick<ChildProcess, 'pid' | 'kill'> & Partial<Pick<ChildProcess, 'exitCode' | 'signalCode'>>,
   platform: NodeJS.Platform = process.platform,
   run: StopProgramRunner = runStopProgram,
-  systemRoot: string = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows',
+  systemRoot: string = windowsSystemRoot(),
 ): void {
   if (platform === 'win32') {
     if (child.pid !== undefined) {
-      const attempt = (file: string, args: string[], timeoutMs: number) => {
+      const attempt = (file: string, args: string[], timeoutMs: number, env?: NodeJS.ProcessEnv) => {
         try {
-          return run(file, args, timeoutMs).status === 0;
+          return (env ? run(file, args, timeoutMs, env) : run(file, args, timeoutMs)).status === 0;
         } catch {
           return false;
         }
       };
       const pid = String(child.pid);
       if (!attempt(win32.join(systemRoot, 'System32', 'taskkill.exe'), ['/pid', pid, '/T', '/F'], 10_000)) {
-        attempt(win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', powershellTreeStop(child.pid)], 30_000);
+        // Only Windows PowerShell's own modules: started from PowerShell 7 it could not load Get-CimInstance.
+        attempt(windowsPowerShellProgram(systemRoot),
+          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', powershellTreeStop(child.pid)], 30_000,
+          windowsPowerShellEnvironment(process.env, systemRoot));
       } else {
         return;
       }

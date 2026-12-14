@@ -348,7 +348,7 @@ test('the first-visit check runs once under concurrency, and again when the snap
     await service.get(id);
     expect(port.calls).toHaveLength(callsAfterSettle);
 
-    // A snapshot the operator account wrote before round 17 is not this account's: read again, never shown.
+    // A snapshot the old operator account wrote is not this account's: read again, never shown.
     await pool.query(`UPDATE target_capability_checks SET execution_principal = $1, next_check_at = NULL`,
       [`serviceAccount:${legacyOperator}`]);
     const again = await service.get(id);

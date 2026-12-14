@@ -121,7 +121,7 @@ function validateTarget(bucket: BucketRecord, projectId: string, bucketName: str
 /**
  * Admits "Delete bucket" for a bucket Soldeck did not create. The typed bucket name stays required.
  * Soldeck's own buckets, Soldeck state found inside, another install's bucket, an Environment that
- * manages it, Protected Environments and emptying a non-empty bucket are warnings (round 17), asked
+ * manages it, Protected Environments and emptying a non-empty bucket are warnings, asked
  * once together; the accepted codes are stored in `authorization.confirmedOverrides` so the worker
  * re-checks against them.
  */

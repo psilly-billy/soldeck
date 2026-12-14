@@ -96,7 +96,7 @@ describe('This is mine', () => {
     fireEvent.click(button('their-web'));
     const sheet = document.querySelector('[data-claim-sheet]') as HTMLElement;
     expect(sheet.textContent).toContain(CLAIM_RISK_EXPLANATION);
-    // The title's "?" sits with the name, not as its own flex item with a gap before it (round 14).
+    // The title's "?" sits with the name, not as its own flex item with a gap before it.
     const title = within(sheet).getByRole('heading', { name: 'Claim their-web?' });
     expect(title.querySelector('.font-mono')!.parentElement).not.toBe(title);
     const labels = sheet.querySelector('[data-claim-labels]')!;

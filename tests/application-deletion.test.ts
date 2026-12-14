@@ -140,8 +140,8 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
         { kind: 'secret', count: 1, names: ['api-token'] },
       ],
       addedFromGoogleCloud: { names: ['legacy-web'], note: 'Soldeck did not create it. It is deleted from Google Cloud too.' },
-      // Round 19: the delete permission of the Job's schedule is asked about now, so it is listed too.
-      // Round 20: so is removing the private service connection of the database Soldeck created.
+      // The delete permission of the Job's schedule is asked about too, so it is listed.
+      // So is removing the private service connection of the database Soldeck created.
       requiredPermissions: [
         'run.services.delete', 'run.jobs.delete', 'cloudscheduler.jobs.delete', 'cloudsql.instances.delete',
         'storage.buckets.delete', 'secretmanager.secrets.delete', 'compute.networks.removePeering',
@@ -570,6 +570,35 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
       { kind: 'service', name: 'added-one', outcome: 'failed', addedFromGoogleCloud: true, reason },
       { kind: 'service', name: 'added-two', outcome: 'deleted', addedFromGoogleCloud: true },
     ]));
+  }, 90_000);
+
+  it('asks Google to delete at most one added service per step, so no step outlasts its job', async () => {
+    const app = await addApplication('One per step');
+    const env = await addEnvironment(app.id, 'dev', projectOne.id);
+    for (const name of ['step-one', 'step-two', 'step-three']) await addAdoptedService(env.id, name, projectOne);
+    // Each step holds the run with a token of its own: the token seen while Google deletes tells the steps apart.
+    const steps: string[] = [];
+    const deleteInGoogle = googleDeletes.deleteResourceInGoogleAsUser.bind(googleDeletes);
+    googleDeletes.deleteResourceInGoogleAsUser = async (target, options) => {
+      const { rows: [run] } = await harness.pool.query<{ token: string }>(`SELECT worker_lease_token AS token
+        FROM application_deletions WHERE application_id = $1 AND status = 'running'`, [app.id]);
+      steps.push(run!.token);
+      return deleteInGoogle(target, options);
+    };
+    try {
+      const seen = await preview(app.id);
+      const accepted = await requestApplicationDeletion(app.id, post({
+        applicationName: app.name, previewDigest: seen.digest, confirmOverrides: ['permanent_delete', 'not_created_by_soldeck'],
+      }), getDeletions);
+      expect(accepted.status).toBe(202);
+      const { deletion } = await accepted.json() as { deletion: ApplicationDeletionRun };
+      const done = await waitFor(deletion.id, 'completed');
+      expect(done.summary).toEqual({ deleted: 3, failed: 0, remaining: 0 });
+      expect(steps).toHaveLength(3);
+      expect(new Set(steps).size).toBe(3);
+    } finally {
+      googleDeletes.deleteResourceInGoogleAsUser = deleteInGoogle;
+    }
   }, 90_000);
 
   it('lets the user cancel what remains: records stay for everything that was not deleted', async () => {

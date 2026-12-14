@@ -21,7 +21,7 @@
  */
 import {
   ACCESS_LINK_PATH, ACCESS_NEXT_PARAM, AccessKeyError, accessSetCookie, cookieCarriesKey, noteBrowserLinked, readOrCreateAccessKey,
-  safeLocalPath, ticketFromPastedLink, useAccessLinkTicket,
+  safeLocalPath, ticketFromPastedLink, redeemAccessLinkTicket,
 } from '../../../packages/core/src/local-access-key';
 import {
   ACCESS_FORM, accessKeyUnavailable, isDocumentNavigation, localRefusalResponse, NOT_LINKED_NOTICES, notLinkedPage,
@@ -53,7 +53,7 @@ export function noticeAddress(notice: NotLinkedNotice, next: string): string {
  * (`openLinkInBrowser`): that limit counts tabs, whatever becomes of their links.
  */
 function linkWith(ticket: string, key: string, next: string, linked: boolean): Response | null {
-  const good = useAccessLinkTicket(ticket);
+  const good = redeemAccessLinkTicket(ticket);
   if (linked) return goTo(next);
   if (!good) return null;
   // The ticket itself is never written anywhere.

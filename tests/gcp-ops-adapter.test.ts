@@ -407,7 +407,7 @@ describe('GcpExternalResourceDiscoveryAdapter', () => {
           expect(req).toMatchObject({ method: 'POST', body: { constraint: 'constraints/gcp.resourceLocations' } });
           return locationPolicy();
         }
-        // Cloud Scheduler is read in the same sync (round 19): this project has no scheduler jobs.
+        // Cloud Scheduler is read in the same sync: this project has no scheduler jobs.
         if (url.hostname === 'cloudscheduler.googleapis.com') return jsonResponse({});
         const regionalMatch = /\/v2\/projects\/[^/]+\/locations\/([a-z0-9-]+)\/(services|jobs)$/.exec(url.pathname);
         if (regionalMatch && regionalMatch[1] !== '-') return regional(regionalMatch[1]!, regionalMatch[2] as 'services' | 'jobs', url);
@@ -2785,8 +2785,7 @@ test('rejects an invalid revision filter before making GCP requests', async () =
 test('aborts an in-flight GcpCloudAuditAdapter scan when its lease signal aborts', async () => {
   const controller = new AbortController();
   const seenSignals: AbortSignal[] = [];
-  const fetchImpl = vi.fn<GcpFetch>(async (input, init) => {
-    const url = String(input);
+  const fetchImpl = vi.fn<GcpFetch>(async (_input, init) => {
     if (init?.signal) seenSignals.push(init.signal);
     return await new Promise<Response>((_resolve, reject) => {
       const onAbort = () => reject(init?.signal?.reason ?? new DOMException('Aborted', 'AbortError'));

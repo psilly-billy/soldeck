@@ -10,7 +10,7 @@ export interface CloudTargetInput {
 }
 
 /**
- * The read-only connection check (round 17): can the signed-in Google account reach the project,
+ * The read-only connection check: can the signed-in Google account reach the project,
  * and what can it do there. The check never changes the project.
  */
 export interface VerificationResult {

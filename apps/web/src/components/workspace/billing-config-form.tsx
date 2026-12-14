@@ -35,7 +35,7 @@ export function BillingConfigForm({
     setDatasetId(config?.datasetId ?? '');
     setTableName(config?.tableName ?? '');
     setError('');
-  }, [targetId, config?.revision]);
+  }, [targetId, config?.revision, config?.billingProjectId, config?.datasetId, config?.tableName]);
 
   useEffect(() => {
     setSavedNotice(false);

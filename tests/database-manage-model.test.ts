@@ -335,7 +335,7 @@ test('legacy recorded backup with null sourceProjectId merged with matching live
 test('userRequiresConfirmation and managedSecretsForEnvironment enforce protection tier and environment scope', () => {
   expect(userRequiresConfirmation({ protectionTier: 'protected', editing: true, builtIn: true, secretId: '' })).toBe(true);
   expect(userRequiresConfirmation({ protectionTier: 'protected', editing: false, builtIn: true, secretId: 'db-pass' })).toBe(true);
-  // M7: Protected built-in password user creation requires confirmation even without a Secret Manager target.
+  // Protected built-in password user creation requires confirmation even without a Secret Manager target.
   expect(userRequiresConfirmation({ protectionTier: 'protected', editing: false, builtIn: true, secretId: '   ' })).toBe(true);
   expect(userRequiresConfirmation({ protectionTier: 'protected', editing: false, builtIn: false, secretId: '' })).toBe(false);
   expect(userRequiresConfirmation({ protectionTier: 'standard', editing: true, builtIn: true, secretId: 'db-pass' })).toBe(false);

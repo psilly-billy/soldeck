@@ -76,7 +76,7 @@ test('managed and external administration is scoped, protected, audited and neve
   await expect(service.deleteDatabase(id, { name: 'postgres', confirmation: 'prod' })).rejects.toMatchObject(needs('system_resource'));
   await service.deleteDatabase(id, { name: 'analytics', confirmation: 'prod' });
   const password = 'NeverPersist-\n"<sensitive>-432';
-  // M7: Protected built-in user creation requires the exact Environment confirmation.
+  // Protected built-in user creation requires the exact Environment confirmation.
   await expect(service.createUser(id, { name: 'app_user', password })).rejects.toThrow('Type "prod"');
   const response = await databaseAdminHandler(id, 'users', request('POST', { name: 'app_user', password, confirmation: 'prod' }), get);
   expect(response.status).toBe(201);
@@ -400,7 +400,7 @@ test('secret ownership, rollout sync, external DB restrictions, and Protected cr
     expect(port.getSecretMetadata(projectId, secretId)?.version).toBe(1);
   }
 
-  // 5. M7: Explicit-password built-in creation on Protected env requires the typed confirmation; IAM creation needs none.
+  // 5. Explicit-password built-in creation on Protected env requires the typed confirmation; IAM creation needs none.
   await expect(service.createUser(dbA, { name: 'explicit_user', password: 'StrongPassword123!' }))
     .rejects.toThrow('Type "prod-a"');
   const explicit = await service.createUser(dbA, { name: 'explicit_user', password: 'StrongPassword123!', confirmation: 'prod-a' });
@@ -521,8 +521,7 @@ test('GcpDatabaseAdminAdapter enforces secret labels, 403/409 fail-closed rules,
   const detailsAdapter = (ipAddresses: { type: string; ipAddress: string }[]) => new GcpDatabaseAdminAdapter({
     accessToken: 'runtime',
     pollIntervalMs: 0,
-    fetchImpl: async input => {
-      const url = String(input);
+    fetchImpl: async () => {
       return Response.json({ connectionName: 'gcp-proj:europe-west1:prod-db', state: 'RUNNABLE', ipAddresses });
     },
   });

@@ -1,5 +1,5 @@
 /**
- * "Delete this discovered resource in Google as the user" (round 18).
+ * "Delete this discovered resource in Google as the user".
  *
  * One call deletes one Cloud Run service, Cloud Run job, Cloud SQL instance, Secret Manager
  * secret or Cloud Scheduler job through its Google API with the signed-in account's own credentials (no service account

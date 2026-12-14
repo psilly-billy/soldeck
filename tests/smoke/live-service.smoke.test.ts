@@ -88,7 +88,7 @@ async function smokeServiceTraffic(protectedTraffic: boolean) {
               effectiveTraffic: redactEndpoints(live.effectiveTraffic),
               reconciling: live.reconciling,
               latestReadyRevision: live.latestReadyRevision,
-            }, null, 2));
+            }, null, 2), { cause: error });
           }
           await wait(1000);
         }
@@ -170,8 +170,10 @@ async function smokeServiceTraffic(protectedTraffic: boolean) {
             throw error;
           });
         if (!resource) { await wait(1500); continue; }
+        // eslint-disable-next-line no-unsafe-finally -- clean-up runs in finally on purpose: a smoke resource that could not be removed must fail the run, even if the test itself passed.
         if (resource.labels?.['soldeck-smoke-run'] !== runId) throw new Error('Refusing to clean up a Service without this run ownership label.');
         const deletion = await tokenProvider.requestJson<{ name?: string }>(projectId, serviceUrl, { method: 'DELETE', redirect: 'error' });
+        // eslint-disable-next-line no-unsafe-finally -- clean-up runs in finally on purpose: a smoke resource that could not be removed must fail the run, even if the test itself passed.
         if (!deletion.name) throw new Error('Cloud Run Service cleanup did not return an operation.');
         await waitForRunOperation(deletion.name);
         await expect(tokenProvider.requestJson(projectId, serviceUrl, { redirect: 'error' })).rejects.toMatchObject({ status: 404 });
@@ -211,11 +213,11 @@ async function verifyProtectedTraffic({
         VALUES ($1, $2, $3, 'service', $4, '{}', '{}', 'healthy')`, [resourceId, organizationId, environment.id, serviceName]);
 
       // Soldeck has no roles: both labels act as the signed-in Google account.
-      const tokens = { operator: 'operator', admin: 'admin' };
+      type Role = 'operator' | 'admin';
       const adminActor = { actor: 'admin@smoke.test', organizationId };
       const get: GetOperationsService = async actor => day2Operations(pool, boss, actor, traffic);
       const admin = await get(adminActor);
-      const post = (path: string, _role: keyof typeof tokens, body: unknown) => new Request(`http://127.0.0.1/api/operations${path}`, {
+      const post = (path: string, _role: Role, body: unknown) => new Request(`http://127.0.0.1/api/operations${path}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
@@ -236,7 +238,7 @@ async function verifyProtectedTraffic({
         const requested: OperationRecord = await response.json();
         expect(response.status, JSON.stringify(requested)).toBe(202);
         expect(requested.status).toBe('awaiting_confirmation');
-        const confirm = (role: keyof typeof tokens, confirmationText: string) => confirmOperationHandler(
+        const confirm = (role: Role, confirmationText: string) => confirmOperationHandler(
           requested.id, post(`/${requested.id}/confirm`, role, { confirmationText }), get,
         );
         expect((await confirm('operator', environment.name)).status).toBe(403);

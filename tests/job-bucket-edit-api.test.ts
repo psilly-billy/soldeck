@@ -1,11 +1,10 @@
 /**
- * Round 12, item 13: editing a Managed Job or Bucket in place through the same plan/apply as a
+ * Editing a Managed Job or Bucket in place through the same plan/apply as a
  * Service (POST /api/environments/{id}/jobs|buckets with the same name). Covers auth, Managed-only
  * edits, Soldeck system bucket refusal, refusal while another change is active, server-enforced
  * risk confirmations, no-op edits, the plan
  * input the worker receives, and what the database holds after a failed apply.
  */
-import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createMemoryGoogleSessionStore, setGoogleSessionDependencies } from '../apps/web/src/google-session';
 import { managedExtrasRoute } from '../apps/web/src/managed-extras-api';

@@ -1,6 +1,6 @@
 /**
  * `install.sh` must be executable in git (mode 100755), or `./install.sh` fails on macOS and Linux
- * with "permission denied" straight after a clone (round 20).
+ * with "permission denied" straight after a clone.
  *
  * The mode is read from git's index, not from the file system: Windows has no executable bit, and
  * git on Windows keeps the recorded mode whatever the file on disk looks like. Outside a git

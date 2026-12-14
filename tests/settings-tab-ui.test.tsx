@@ -28,7 +28,7 @@ const mockRouter: AppRouterInstance = {
   bfcacheId: 'test-bfcache',
 };
 
-let mockWorkspace = {
+const mockWorkspace = {
   target: {
     id: 'target-1',
     organizationId: 'org-1',
@@ -227,7 +227,7 @@ describe('SettingsTab scope split and sub-navigation', () => {
     expect(posts).toContain('/api/cloud-targets/target-1');
     expect(notifyMock).toHaveBeenCalledWith(expect.objectContaining({ title: 'Connection check started' }));
 
-    // Pointer rows that only link elsewhere are removed (M4).
+    // Pointer rows that only link elsewhere are removed.
     expect(screen.queryByRole('link', { name: 'Open Cost & Billing tab' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Go to Danger zone' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Disconnect in Danger zone' })).toBeNull();
@@ -579,7 +579,7 @@ describe('DiscoveryScheduleControls', () => {
     expect(screen.getByText(/Reconnect this project/)).toBeTruthy();
   });
 
-  it('says since when and by whom it was paused, and names the last scheduled sync (N13)', async () => {
+  it('says since when and by whom it was paused, and names the last scheduled sync', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(makeSchedule({
       pausedAt: '2026-12-02T15:00:00.000Z', pausedBy: 'ada@example.com', lastEnqueuedAt: '2026-12-01T10:00:00.000Z',
     }))));
@@ -589,7 +589,7 @@ describe('DiscoveryScheduleControls', () => {
     expect(screen.getByText(/Last scheduled sync/)).toBeTruthy();
   });
 
-  it('says when no scheduled sync has run (N13)', async () => {
+  it('says when no scheduled sync has run', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(makeSchedule())));
     render(<DiscoveryScheduleControls />);
     expect(await screen.findByText(/No scheduled sync has run yet/)).toBeTruthy();

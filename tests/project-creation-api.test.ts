@@ -703,7 +703,7 @@ describe('cancelling a creation (DELETE ?id=)', () => {
 });
 
 /**
- * Round 21: the paths round 20 could not try against real Google Cloud (the live test created one
+ * The paths the live test could not try against real Google Cloud (it created one
  * project with no organisation and no billing account). Same simulated Google as above.
  */
 describe('with billing, under a folder, and refusals for quota and organisation policy', () => {

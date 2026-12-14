@@ -5,7 +5,7 @@ import {
 import { hiddenTargetsOf } from './project-reach';
 
 /**
- * What the signed-in Google account may do per GCP project (round 17, table
+ * What the signed-in Google account may do per GCP project (table
  * `account_project_access`). Google is asked with `projects.testIamPermissions` (read-only) and
  * the answer is kept for `PROJECT_ACCESS_TTL_MS`, so access is re-checked regularly without
  * asking Google on every page load. Accounts are stored in lower case.

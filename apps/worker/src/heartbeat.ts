@@ -132,7 +132,7 @@ export function heartbeatErrorReason(error: unknown, connectionString: string): 
   const raw = error instanceof Error
     ? error.message || (typeof code === 'string' ? code : '') || error.name
     : String(error);
-  let password = '';
+  let password: string;
   try {
     password = decodeURIComponent(new URL(connectionString).password);
   } catch {

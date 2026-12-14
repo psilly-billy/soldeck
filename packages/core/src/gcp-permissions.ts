@@ -1,5 +1,5 @@
 /**
- * What the signed-in Google account can do in a GCP project (round 17).
+ * What the signed-in Google account can do in a GCP project.
  *
  * Soldeck has no roles of its own. A control is enabled or disabled only by the account's real
  * permissions in that project, read with `projects.testIamPermissions` (read-only). This file is
@@ -58,7 +58,7 @@ export const GCP_CAPABILITIES: Readonly<Record<GcpCapabilityId, GcpCapability>> 
     view: ['storage.buckets.list'],
     // Not storage.buckets.update / setIamPolicy: Owners and Editors hold those on each bucket (through
     // the projectOwner/projectEditor convenience bindings), not on the project, so a project-level
-    // check reports them missing for an Owner (measured live in round 17). Google decides per bucket.
+    // check reports them missing for an Owner (measured live). Google decides per bucket.
     manage: ['storage.buckets.create', 'storage.buckets.delete'],
   },
   secrets: {
@@ -118,7 +118,7 @@ export const PROJECT_VISIBLE_PERMISSION = 'resourcemanager.projects.get';
  *   the controls that delete such a database: removing it, tearing down its environment, deleting
  *   its application. It is valid in a project-level `testIamPermissions` call.
  * - `resourcemanager.projects.delete`: "Delete project" in the project's Danger zone, which deletes
- *   the Google Cloud project itself (round 21).
+ *   the Google Cloud project itself.
  * - `iam.serviceAccounts.disable` / `iam.serviceAccounts.enable`: Disable and Enable on a service
  *   account on the project's Access page. Google refuses either without its own permission, which
  *   `roles/iam.serviceAccountAdmin` holds; they are not part of the Access capability, so a

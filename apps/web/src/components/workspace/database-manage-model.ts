@@ -48,7 +48,7 @@ export interface UserConfirmationInput {
 
 /**
  * Protected environments require an Admin and typed environment confirmation for
- * password rotation AND for creating any built-in password user (M7).
+ * password rotation AND for creating any built-in password user.
  * Passwordless IAM users retain the standard policy.
  */
 export function userRequiresConfirmation(input: UserConfirmationInput): boolean {

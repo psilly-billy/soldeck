@@ -239,7 +239,7 @@ describe('POST /api/account/discovery/check', () => {
   });
 
   test('changes nothing in Google Cloud: only listing and permission checks are used', async () => {
-    const { routes, accounts } = setup({ hierarchy: personalHierarchy(2) });
+    const { accounts } = setup({ hierarchy: personalHierarchy(2) });
     const used = new Set<string>();
     const port = new Proxy(accounts, {
       get(target, property, receiver) {

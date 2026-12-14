@@ -147,7 +147,7 @@ describe('Overview tab', () => {
       .toBe(`/projects/${TARGET_ID}?tab=billing&env=env-1`);
   });
 
-  it('separates a Recent activity title from its subject with a real space (round 14)', async () => {
+  it('separates a Recent activity title from its subject with a real space', async () => {
     const base = stubFetch();
     const event = {
       id: 'audit:1', kind: 'entry', category: 'infrastructure', action: 'managed_resource_remove', title: 'Remove resource',

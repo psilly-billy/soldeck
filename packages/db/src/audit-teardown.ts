@@ -16,6 +16,8 @@ import { requireOverrides, type OverridableWarning } from '../../core/src/overri
 import { hasActiveServiceTrafficOperation, reconcileOrphanedRollbacks } from './deployments';
 import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
+import { ensureQueueOptions, JOB_HEARTBEAT_SECONDS, LONG_JOB_EXPIRE_SECONDS } from './queue-limits';
+import { backgroundHiddenTargets, runBackgroundSweep } from './background-work';
 import { CloudTargetNotFound } from '../../core/src/index';
 import { changesWaitForReview, isUuid, type Environment } from '../../core/src/applications';
 import type { ManageableResourceType } from '../../core/src/external-resources';
@@ -58,12 +60,16 @@ export const ENVIRONMENT_TEARDOWN_QUEUE = 'environment-teardown';
 interface CloudAuditJob {
   organizationId: string;
   auditId: string;
+  /** Only on a job the lost-work check sent: its recoveries in a row (`LOST_WORK_RECOVERY_LIMIT`). */
+  recoveries?: number;
 }
 
 interface TeardownJob {
   organizationId: string;
   teardownId: string;
   reconcilePlanRef?: string;
+  /** Only on a job the lost-work check sent: its recoveries in a row (`LOST_WORK_RECOVERY_LIMIT`). */
+  recoveries?: number;
 }
 
 interface TargetEnvironment extends Environment {
@@ -440,7 +446,7 @@ async function teardownConfirmedOverrides(db: Pool | PoolClient, organizationId:
 }
 
 /**
- * The teardown's safety checks. "Are you sure?" warnings (round 17): an environment from a copied
+ * The teardown's safety checks. "Are you sure?" warnings: an environment from a copied
  * database (`copied_database`) and services added from Google Cloud, which a teardown leaves
  * running (`in_use`). With `confirmed` (a request) they are asked once, together with what the
  * teardown already recorded, and the accepted codes are returned for the caller to record. Without
@@ -568,15 +574,162 @@ async function appendTeardownAuditLog(
   );
 }
 
+/**
+ * A cost scan only reads Google Cloud (each read gives up after 45 seconds), so 30 minutes is far
+ * more than one needs. A teardown job runs several OpenTofu commands of up to 90 minutes each plus
+ * Cloud SQL deletions, so it gets the long limit, longer than its own `TEARDOWN_TIME_LIMIT_MS`; the
+ * heartbeat, not the limit, notices a worker that stopped (queue-limits.ts).
+ */
+export const CLOUD_TARGET_AUDIT_QUEUE_OPTIONS = { expireInSeconds: 1800, retryDelay: 300 } as const;
+export const ENVIRONMENT_TEARDOWN_QUEUE_OPTIONS = {
+  expireInSeconds: LONG_JOB_EXPIRE_SECONDS, heartbeatSeconds: JOB_HEARTBEAT_SECONDS, retryDelay: 300,
+} as const;
+
+/**
+ * How long one teardown job may run before Soldeck stops it. A real teardown needs far less: each
+ * OpenTofu command already stops after 90 minutes, a Cloud SQL deletion with its final backup
+ * usually takes minutes to half an hour (Soldeck waits up to 45), and one job runs about ten
+ * commands. Twelve hours is room for eight commands that each run to their own limit. The queue's
+ * limit (`LONG_JOB_EXPIRE_SECONDS`, a day) is longer, so this stop, with its plain reason, always
+ * comes first (docs/adr/0004, queue-limits.ts).
+ */
+export const TEARDOWN_TIME_LIMIT_MS = 12 * 60 * 60_000;
+
+/** The reason a teardown stopped at `TEARDOWN_TIME_LIMIT_MS` shows (the user then chooses what to do). */
+export function teardownTimeLimitReason(limitMs = TEARDOWN_TIME_LIMIT_MS): string {
+  const minutes = Math.max(1, Math.round(limitMs / 60_000));
+  const span = minutes >= 120 ? `${Number((minutes / 60).toFixed(1))} hours` : minutes === 1 ? '1 minute' : `${minutes} minutes`;
+  return `Soldeck stopped this teardown because it was still running after ${span}. Part of the environment may ` +
+    'already be deleted. Check whether the teardown finished in Google Cloud, or prepare it again.';
+}
+
+export interface AuditTeardownWorkerOptions {
+  /**
+   * Aborted when the worker is stopping (Ctrl+C, the terminal closed). A running teardown stops its
+   * OpenTofu command, keeps its status, and carries on when the worker starts again.
+   */
+  stopping?: AbortSignal;
+  /** Tests only: a shorter `TEARDOWN_TIME_LIMIT_MS`. */
+  teardownTimeLimitMs?: number;
+}
+
+/** The recurring check for teardowns and cost scans whose job ran out of tries (`queueLostAuditTeardownWork`). */
+export const AUDIT_TEARDOWN_RECOVERY_QUEUE = 'audit-teardown-recovery';
+
 export async function ensureAuditTeardownQueues(boss: PgBoss): Promise<void> {
-  const auditOptions = { expireInSeconds: 1800, retryDelay: 300 };
-  const teardownOptions = { expireInSeconds: 3600, retryDelay: 300 };
-  await boss.createQueue(CLOUD_TARGET_AUDIT_QUEUE, auditOptions);
-  await boss.createQueue(ENVIRONMENT_TEARDOWN_QUEUE, teardownOptions);
-  if (typeof boss.updateQueue === 'function') {
-    await boss.updateQueue(CLOUD_TARGET_AUDIT_QUEUE, auditOptions);
-    await boss.updateQueue(ENVIRONMENT_TEARDOWN_QUEUE, teardownOptions);
-  }
+  await ensureQueueOptions(boss, CLOUD_TARGET_AUDIT_QUEUE, CLOUD_TARGET_AUDIT_QUEUE_OPTIONS);
+  await ensureQueueOptions(boss, ENVIRONMENT_TEARDOWN_QUEUE, ENVIRONMENT_TEARDOWN_QUEUE_OPTIONS);
+}
+
+/**
+ * Cost scans and teardowns in progress with no job waiting or running: their job was lost (a
+ * database restored from a backup, a queue cleared, a job that ran out of tries). A teardown that
+ * waits for the user (approval, recovery) is left to the user.
+ */
+interface LostWork {
+  /** Recoveries in a row: the `recoveries` of the newest job of this work (0 when a user or a step queued it). */
+  recoveries: number;
+  /** A run still holds the work's lease (its job was failed while it is alive, for example after a sleep). */
+  leaseHeld: boolean;
+  /** pg-boss's record of why the newest job ended, for the Activity entry. */
+  lastError: string | null;
+}
+
+async function workWithoutJob(client: PoolClient, hiddenCloudTargetIds: readonly string[]) {
+  const noLiveJob = (key: string) => `NOT EXISTS (SELECT 1 FROM pgboss.job j WHERE j.name = $1
+    AND j.state IN ('created', 'retry', 'active') AND j.data->>'${key}' = x.id::text
+    AND j.data->>'organizationId' = x.organization_id::text)`;
+  const newestJob = (key: string) => `LEFT JOIN LATERAL (SELECT j.data, j.output FROM pgboss.job j WHERE j.name = $1
+    AND j.data->>'${key}' = x.id::text AND j.data->>'organizationId' = x.organization_id::text
+    ORDER BY j.created_on DESC LIMIT 1) newest ON true`;
+  const lostColumns = `coalesce((newest.data->>'recoveries')::int, 0) AS recoveries,
+    coalesce(x.worker_lease_expires_at > clock_timestamp(), false) AS "leaseHeld",
+    newest.output->>'message' AS "lastError"`;
+  const hidden = [...hiddenCloudTargetIds];
+  const { rows: audits } = await client.query<CloudAuditJob & LostWork>(`SELECT x.organization_id AS "organizationId",
+      x.id AS "auditId", ${lostColumns}
+    FROM cloud_audits x ${newestJob('auditId')}
+    WHERE x.status IN ('queued', 'running') AND ${noLiveJob('auditId')}
+      AND NOT (x.cloud_target_id = ANY($2::uuid[]))`, [CLOUD_TARGET_AUDIT_QUEUE, hidden]);
+  const { rows: teardowns } = await client.query<TeardownJob & LostWork & { environmentId: string; status: string }>(`SELECT
+      x.organization_id AS "organizationId", x.id AS "teardownId", x.environment_id AS "environmentId", x.status, ${lostColumns}
+    FROM environment_teardowns x JOIN environments e ON (e.organization_id, e.id) = (x.organization_id, x.environment_id)
+    ${newestJob('teardownId')}
+    WHERE x.status IN ('planning', 'destroying', 'auditing') AND ${noLiveJob('teardownId')}
+      AND NOT (e.cloud_target_id = ANY($2::uuid[]))`, [ENVIRONMENT_TEARDOWN_QUEUE, hidden]);
+  return { audits, teardowns };
+}
+
+/**
+ * How many times in a row Soldeck gives a teardown or cost scan a new job after its job ran out of
+ * tries. Each job is tried three times (pg-boss's first try and two retries, five minutes apart), so
+ * work that fails every time is tried twelve times, about an hour, before Soldeck stops and says so.
+ * The count is kept on the jobs themselves (`recoveries` in the job's data), so a restart does not
+ * reset it; a job queued by the user (Retry, Prepare again) or by a step that moved on carries no
+ * count, which starts it from zero again.
+ */
+export const LOST_WORK_RECOVERY_LIMIT = 3;
+const TRIES_PER_JOB = 3;
+
+export function teardownGaveUpReason(): string {
+  return `Soldeck tried this teardown ${TRIES_PER_JOB * (LOST_WORK_RECOVERY_LIMIT + 1)} times and it failed each time, so it ` +
+    'stopped trying. Part of the environment may already be deleted. Check whether the teardown finished in Google Cloud, ' +
+    'or prepare it again.';
+}
+
+export function costScanGaveUpReason(): string {
+  return `This cost scan failed ${TRIES_PER_JOB * (LOST_WORK_RECOVERY_LIMIT + 1)} times in a row, so Soldeck stopped trying. ` +
+    'Run a new cost scan to try again.';
+}
+
+/**
+ * Sends one job for each cost scan and teardown in progress that has none: at worker start, and
+ * every minute (a job that ran out of tries leaves its work with no job). Checking and sending
+ * happen under one lock, so two checks at the same moment never send two jobs for the same work.
+ * After `LOST_WORK_RECOVERY_LIMIT` recoveries in a row it stops: a teardown waits for the user
+ * ("Recovery required", with a plain reason and an Activity entry), a cost scan is marked failed.
+ * Projects the signed-in account cannot reach are left alone, like every sweep.
+ */
+export async function queueLostAuditTeardownWork(pool: Pool, boss: PgBoss, hiddenCloudTargetIds: readonly string[] = []) {
+  await transaction(pool, async client => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['audit-teardown-lost-work']);
+    const lost = await workWithoutJob(client, hiddenCloudTargetIds);
+    // A run that still holds the lease is alive: its new job waits for it and is not a failure in a row.
+    const nextCount = (work: LostWork) => (work.leaseHeld ? work.recoveries : work.recoveries + 1);
+    for (const { organizationId, auditId, ...work } of lost.audits) {
+      if (!work.leaseHeld && work.recoveries >= LOST_WORK_RECOVERY_LIMIT) {
+        await client.query(`UPDATE cloud_audits SET status = 'failed', error_message = $3, completed_at = clock_timestamp(),
+            worker_lease_token = NULL, worker_lease_expires_at = NULL
+          WHERE organization_id = $1 AND id = $2 AND status IN ('queued', 'running')`,
+        [organizationId, auditId, costScanGaveUpReason()]);
+        continue;
+      }
+      if (!await boss.send(CLOUD_TARGET_AUDIT_QUEUE, { organizationId, auditId, recoveries: nextCount(work) }, {
+        retryDelay: 300, db: { executeSql: (sql, values) => client.query(sql, values) },
+      })) throw new Error('Project cost scan could not be queued.');
+    }
+    for (const { organizationId, teardownId, environmentId, status, ...work } of lost.teardowns) {
+      if (!work.leaseHeld && work.recoveries >= LOST_WORK_RECOVERY_LIMIT) {
+        const reason = teardownGaveUpReason();
+        const updated = await client.query(`UPDATE environment_teardowns SET status = 'recovery_required',
+            error_message = $3, recovery_reason = $3, worker_lease_token = NULL, worker_lease_expires_at = NULL
+          WHERE organization_id = $1 AND id = $2 AND status IN ('planning', 'destroying', 'auditing')`,
+        [organizationId, teardownId, reason]);
+        if (updated.rowCount) {
+          const environment = await findEnvironment(client, organizationId, environmentId);
+          await appendTeardownAuditLog(client, environment, 'teardown worker', 'environment_teardown_recovery_required',
+            'failed', { teardownId, phase: status, errorMessage: reason, attempts: TRIES_PER_JOB * (LOST_WORK_RECOVERY_LIMIT + 1),
+              ...(work.lastError ? { lastError: work.lastError } : {}) });
+        }
+        continue;
+      }
+      if (!await boss.send(ENVIRONMENT_TEARDOWN_QUEUE, { organizationId, teardownId, recoveries: nextCount(work) }, {
+        retryDelay: 300, db: { executeSql: (sql, values) => client.query(sql, values) },
+      })) {
+        throw new Error('Environment teardown Operation could not be queued.');
+      }
+    }
+  });
 }
 
 export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string | ActorContext) {
@@ -1000,8 +1153,11 @@ export async function runAuditTeardownWorker(
   boss: PgBoss,
   auditPort: CloudAuditPort,
   destroyPort: EnvironmentDestroyPort,
+  options: AuditTeardownWorkerOptions = {},
 ) {
   await ensureAuditTeardownQueues(boss);
+  const { stopping } = options;
+  const timeLimitMs = options.teardownTimeLimitMs ?? TEARDOWN_TIME_LIMIT_MS;
 
   const auditWorkerId = await boss.work<CloudAuditJob>(
     CLOUD_TARGET_AUDIT_QUEUE,
@@ -1022,7 +1178,7 @@ export async function runAuditTeardownWorker(
           [organizationId, auditId, token],
         );
         if (!report) {
-          await retryAfterLease(client, boss, CLOUD_TARGET_AUDIT_QUEUE, job.data);
+          await retryAfterLease(client, boss, CLOUD_TARGET_AUDIT_QUEUE, { organizationId, auditId });
           return null;
         }
 
@@ -1105,7 +1261,7 @@ export async function runAuditTeardownWorker(
       const leaseLost = () => controller.abort(new Error('Cloud audit worker lease lost.'));
       let leaseDeadline = setTimeout(leaseLost, Math.max(0, 295_000 - (performance.now() - claimStartedAt)));
       let renewing = false;
-      const heartbeat = setInterval(async () => {
+      const heartbeat = setInterval(() => void (async () => {
         if (renewing || signal.aborted) return;
         renewing = true;
         const startedAt = performance.now();
@@ -1127,7 +1283,7 @@ export async function runAuditTeardownWorker(
         } finally {
           renewing = false;
         }
-      }, 30_000);
+      })(), 30_000);
 
       let items: CloudAuditItem[];
       try {
@@ -1216,6 +1372,10 @@ export async function runAuditTeardownWorker(
     { pollingIntervalSeconds: 1 },
     async ([job]) => {
       const { organizationId, teardownId, reconcilePlanRef } = job.data;
+      // What a job this run sends on carries: never the recovery count (a run that got this far moved on).
+      const ownJob: TeardownJob = { organizationId, teardownId, ...(reconcilePlanRef ? { reconcilePlanRef } : {}) };
+      // A job picked up while the worker stops is left for the next start (pg-boss tries it again).
+      if (stopping?.aborted) throw new Error('Soldeck is stopping. The teardown carries on when it starts again.');
       const token = randomUUID();
 
       const claimStartedAt = performance.now();
@@ -1231,7 +1391,7 @@ export async function runAuditTeardownWorker(
           [organizationId, teardownId, token, reconcilePlanRef ?? null],
         );
         if (!teardown) {
-          await retryAfterLease(client, boss, ENVIRONMENT_TEARDOWN_QUEUE, job.data);
+          await retryAfterLease(client, boss, ENVIRONMENT_TEARDOWN_QUEUE, ownJob);
           return null;
         }
 
@@ -1295,12 +1455,17 @@ export async function runAuditTeardownWorker(
       ].map(resource => [resource.id, resource])).values()];
       let imageArtifacts = persisted.imageArtifacts;
       let sourceArchiveArtifacts = persisted.sourceArchiveArtifacts;
+      // The teardown stops when its own lease is lost, at its own time limit, or when the worker stops.
+      // Not on pg-boss's job signal: pg-boss aborts it when the job's heartbeat looked stale, which a
+      // computer that slept for a few minutes causes while this run is alive and still holds its lease.
       const controller = new AbortController();
-      const signal = AbortSignal.any([controller.signal, job.signal, AbortSignal.timeout(3_600_000)]);
+      const timeLimit = new AbortController();
+      const timeLimitTimer = setTimeout(() => timeLimit.abort(new Error(teardownTimeLimitReason(timeLimitMs))), timeLimitMs);
+      const signal = AbortSignal.any([controller.signal, timeLimit.signal, ...(stopping ? [stopping] : [])]);
       const leaseLost = () => controller.abort(new Error('Teardown worker lease lost.'));
       let leaseDeadline = setTimeout(leaseLost, Math.max(0, 295_000 - (performance.now() - claimStartedAt)));
       let renewing = false;
-      const heartbeat = setInterval(async () => {
+      const heartbeat = setInterval(() => void (async () => {
         if (renewing || signal.aborted) return;
         renewing = true;
         const startedAt = performance.now();
@@ -1322,7 +1487,7 @@ export async function runAuditTeardownWorker(
         } finally {
           renewing = false;
         }
-      }, 30_000);
+      })(), 30_000);
       // A protected Environment, or one that reviews its changes, waits for its own confirmation, unless
       // the user already confirmed it as part of deleting the whole Application: the typed application
       // name after the list of what is deleted (APPLICATION_DELETION_APPROVAL), plus `protected_environment` when Protected.
@@ -1393,6 +1558,8 @@ export async function runAuditTeardownWorker(
             }
           }
         } catch (error) {
+          // Stopped (lease lost, time limit, worker stopping): decided once, below.
+          if (signal.aborted) throw signal.reason ?? error;
           if (error instanceof PreviewOutdatedError && status === 'destroying') {
             // Nothing was destroyed: make the destroy preview again and wait for approval again.
             await transaction(pool, async client => {
@@ -1591,13 +1758,62 @@ export async function runAuditTeardownWorker(
             },
           );
         });
+      } catch (error) {
+        // Lease lost: another run may hold the teardown now, so nothing is written (pg-boss tries the job again).
+        if (controller.signal.aborted) throw error;
+        if (stopping?.aborted) {
+          // The worker is stopping: give up the lease and leave one job, so the next start carries on at once.
+          const handedBack = await transaction(pool, async client => {
+            const released = await client.query(
+              `UPDATE environment_teardowns SET worker_lease_token = NULL, worker_lease_expires_at = NULL
+               WHERE organization_id = $1 AND id = $2 AND worker_lease_token = $3
+                 AND worker_lease_expires_at > clock_timestamp()
+                 AND status IN ('planning', 'destroying', 'auditing', 'recovery_required')`,
+              [organizationId, teardownId, token],
+            );
+            if (released.rowCount) await enqueueTeardown(client, boss, ownJob);
+            return Boolean(released.rowCount);
+          });
+          if (handedBack) return;
+          throw error;
+        }
+        if (timeLimit.signal.aborted) {
+          const reason = teardownTimeLimitReason(timeLimitMs);
+          await transaction(pool, async client => {
+            const { rows: [stopped] } = await client.query<{ phase: string }>(
+              `UPDATE environment_teardowns t SET status = 'recovery_required', error_message = $3, recovery_reason = $3,
+                 worker_lease_token = NULL, worker_lease_expires_at = NULL
+               FROM environment_teardowns before
+               WHERE before.organization_id = t.organization_id AND before.id = t.id
+                 AND t.organization_id = $1 AND t.id = $2 AND t.worker_lease_token = $4
+                 AND t.worker_lease_expires_at > clock_timestamp()
+                 AND t.status IN ('planning', 'destroying', 'auditing', 'recovery_required')
+               RETURNING before.status AS phase`,
+              [organizationId, teardownId, reason, token],
+            );
+            if (!stopped) throw new Error('Teardown worker lease lost.');
+            await appendTeardownAuditLog(client, environment, 'teardown worker', 'environment_teardown_recovery_required',
+              'failed', { teardownId, phase: stopped.phase, errorMessage: reason });
+          });
+          return;
+        }
+        throw error;
       } finally {
         controller.abort();
         clearInterval(heartbeat);
         clearTimeout(leaseDeadline);
+        clearTimeout(timeLimitTimer);
       }
     },
   );
+
+  // One job each for work whose job was lost, at start and then every minute (a job that ran out of
+  // tries); work that has a job gets none, so neither a restart nor the check ever adds a second.
+  await queueLostAuditTeardownWork(pool, boss);
+  await boss.createQueue(AUDIT_TEARDOWN_RECOVERY_QUEUE);
+  await boss.schedule(AUDIT_TEARDOWN_RECOVERY_QUEUE, '* * * * *');
+  await runBackgroundSweep(boss, AUDIT_TEARDOWN_RECOVERY_QUEUE,
+    async () => queueLostAuditTeardownWork(pool, boss, await backgroundHiddenTargets(boss)));
 
   return { auditWorkerId, teardownWorkerId };
 }

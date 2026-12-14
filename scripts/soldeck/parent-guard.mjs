@@ -3,6 +3,8 @@
 // instead of running on with nobody watching. Normal stops (Ctrl-C, SIGTERM, one child exiting) are handled
 // by start.ts; this is only the backstop.
 import { spawnSync } from 'node:child_process';
+// Plain JavaScript with no dependencies, so this guard needs nothing installed or compiled.
+import { windowsSystem32Program } from '../../packages/core/src/windows-system-root.mjs';
 
 const parent = process.ppid;
 const alive = pid => {
@@ -18,7 +20,7 @@ const timer = setInterval(() => {
   if (process.ppid === parent && alive(parent)) return;
   clearInterval(timer);
   if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/pid', String(process.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+    spawnSync(windowsSystem32Program('taskkill'), ['/pid', String(process.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
     return;
   }
   // start.ts runs each child as the leader of its own process group: stop the whole group gently, then for sure.

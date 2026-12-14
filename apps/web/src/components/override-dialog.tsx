@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * The one "Are you sure?" dialog for overridable warnings (round 17). Mounted once in the root
+ * The one "Are you sure?" dialog for overridable warnings. Mounted once in the root
  * layout; `sendWithOverrides` (lib/api.ts) opens it whenever the server answers 409
  * `confirmation_required`, so call sites need no JSX of their own.
  *

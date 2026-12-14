@@ -10,6 +10,7 @@ import { candidateHealthTag, type CandidateHealthResult, type CandidateHealthTar
 import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
+import { ensureQueueOptions, JOB_HEARTBEAT_SECONDS, LONG_JOB_EXPIRE_SECONDS } from './queue-limits';
 import type { ActorContext } from '../../core/src/actor';
 import { requireOverrides } from '../../core/src/overrides';
 import { startedByDetails, startedByOperator, type StartedBy } from '../../core/src/started-by';
@@ -414,8 +415,17 @@ async function acceptedProtectedPromotion(db: Database, organizationId: string, 
   return Boolean(rowCount);
 }
 
+/**
+ * One job builds the image, runs its migrations and rolls it out, each waited on for up to 450
+ * polls, so an hour could run out while it still ran. The heartbeat notices a worker that stopped
+ * (queue-limits.ts).
+ */
+export const DEPLOYMENT_QUEUE_OPTIONS = {
+  expireInSeconds: LONG_JOB_EXPIRE_SECONDS, heartbeatSeconds: JOB_HEARTBEAT_SECONDS,
+} as const;
+
 export async function ensureDeploymentQueue(boss: PgBoss) {
-  await boss.createQueue(DEPLOYMENT_QUEUE, { expireInSeconds: 3600 });
+  await ensureQueueOptions(boss, DEPLOYMENT_QUEUE, DEPLOYMENT_QUEUE_OPTIONS);
 }
 
 async function insertDeployment(client: PoolClient, boss: PgBoss, organizationId: string,

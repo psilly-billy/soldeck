@@ -109,7 +109,7 @@ describe('statusFromDeployment', () => {
     const live = { status: 'succeeded' as const };
     const staged = { status: 'succeeded' as const, mode: 'candidate' as const, rolloutOutcome: 'staged' as const };
     expect(state(statusFromDeployment(live, { resourceExists: false, superseded: true }))).toBe('removed');
-    // A never-promoted staged deployment under a newer live one is Superseded (M9), not Staged.
+    // A never-promoted staged deployment under a newer live one is Superseded, not Staged.
     expect(state(statusFromDeployment(staged, { superseded: true }))).toBe('superseded');
     expect(statusFromDeployment(staged).explanation).toMatch(/Staged at 0% traffic/);
     expect(state(statusFromDeployment(live, { superseded: true }))).toBe('superseded');

@@ -58,9 +58,9 @@ import {
 } from './runtime-iam-reconciler';
 
 import { cloudSqlRuntimeUserPort, computeDesiredRuntimeSqlUsers, reconcileRuntimeSqlUsers,
-  type DesiredRuntimeSqlUser, type RuntimeSqlUserPort } from './runtime-sql-user-reconciler';
+  type RuntimeSqlUserPort } from './runtime-sql-user-reconciler';
 import {
-  ArtifactConflictError, artifactDigest, artifactJson, readArtifact, structuralPlanKey,
+  ArtifactConflictError, artifactDigest, artifactJson, structuralPlanKey,
   writtenGeneration, type StructuralArtifactStore,
 } from './structural-artifact-store';
 import {
@@ -711,7 +711,7 @@ function withoutInstallLabel(value: unknown, parentKey = ''): unknown {
 }
 
 /**
- * The first apply after round 14 adds `soldeck-install` to every existing resource. Those in-place
+ * The first apply after install ids were added puts `soldeck-install` on to every existing resource. Those in-place
  * updates change nothing else, so the plan shows them as one quiet line instead of one "~ Update"
  * per resource: the label arrives with the next normal apply and is never a reason to apply.
  */

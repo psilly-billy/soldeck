@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * What a page shows instead of its content when the request is not signed in (round 17).
+ * What a page shows instead of its content when the request is not signed in.
  *
  * One step: the Google account Soldeck acts as, "Sign in with Google". Soldeck starts
  * `gcloud auth application-default login` on this computer, which opens Google's sign-in page in

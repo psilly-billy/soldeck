@@ -1,5 +1,5 @@
 /**
- * "Sign in with Google" routes (round 17): Soldeck starts the gcloud browser sign-in on the
+ * "Sign in with Google" routes: Soldeck starts the gcloud browser sign-in on the
  * computer it runs on (apps/worker/src/gcloud-sign-in.ts).
  *
  * - `POST /api/auth/google/start` `{ "kind"?: "application_default" | "cli" }` starts the flow

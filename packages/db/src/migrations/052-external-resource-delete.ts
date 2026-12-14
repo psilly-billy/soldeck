@@ -4,7 +4,7 @@ export const externalResourceDeleteTypeSql = "'external_resource_delete'";
 export const activeExternalResourceDeleteStatusesSql = "('queued', 'awaiting_confirmation', 'running')";
 
 /**
- * Round 18: deleting a resource Soldeck did not create (a Cloud Run service or job, a Cloud SQL
+ * Deleting a resource Soldeck did not create (a Cloud Run service or job, a Cloud SQL
  * instance, a secret) is a tracked operation. Additive only: one more value in the operation type
  * constraint (every value from 045 is kept), a shape check for the new type's parameters, and one
  * index so a resource has at most one deletion running.

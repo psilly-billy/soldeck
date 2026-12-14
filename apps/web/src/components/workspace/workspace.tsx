@@ -306,13 +306,13 @@ function WorkspaceOwnershipSheets() {
   );
 }
 
-/** The install-wide Settings page, Install section (round 15). */
+/** The install-wide Settings page, Install section. */
 export const INSTALL_SETTINGS_HREF = '/settings#install';
 
 /**
  * Shown when an environment was made by another Soldeck install: it came from a copy of that
  * install's database, or was rebuilt from its records.
- * Changes still work: the server asks "Are you sure?" (round 17). On the project area, lists
+ * Changes still work: the server asks "Are you sure?". On the project area, lists
  * every such environment.
  */
 function InstallConflictBanner({ scope }: { scope: WorkspaceScope }) {
@@ -455,7 +455,7 @@ function WorkspaceBody({
 
         {!isProject && <ResourceFormSheet />}
         {/* Also in the Project area: "Delete from Google Cloud" on a resource that is in no environment
-            (the only place an outside schedule is usually listed) opens this dialog (round 19). */}
+            (the only place an outside schedule is usually listed) opens this dialog. */}
         <RemoveResourceDialog />
         <RotateSecretSheet />
         <WorkspaceOwnershipSheets />

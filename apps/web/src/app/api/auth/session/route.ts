@@ -1,5 +1,5 @@
 /**
- * The Soldeck session (round 17): the signed-in Google account is the user.
+ * The Soldeck session: the signed-in Google account is the user.
  *
  * - `GET` answers the sign-in state: `{ signedIn, account, gcloudAccount, sessionAccount,
  *   signedInAt, actor, backgroundWork }`. `signedIn` is the one answer to "is somebody signed in".

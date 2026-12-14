@@ -33,7 +33,7 @@ export async function jobFetchJson<T>(url: string, init?: RequestInit): Promise<
       ...(init?.headers ?? {}),
     },
   });
-  let payload: unknown = null;
+  let payload: unknown;
   try {
     payload = await response.json();
   } catch {

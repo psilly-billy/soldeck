@@ -11,7 +11,7 @@ import { Pencil, Trash2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useProjectAccess } from '@/components/project-access';
 import { Button } from '@/components/ui/button';
-import { deleteActionLabel, RESOURCE_KINDS, type ResourceKind, type WorkspaceResource } from '@/components/workspace/model';
+import { deleteActionLabel, RESOURCE_KINDS, type WorkspaceResource } from '@/components/workspace/model';
 import { DELETE_PERMISSION, deletePermissions, UPDATE_PERMISSION } from '@/components/workspace/resource-permissions';
 import { useWorkspace } from '@/components/workspace/workspace-context';
 import type { ResourceDetailMenuItem } from './resource-detail-layout';
@@ -85,7 +85,6 @@ export function useStructuralMenuItems(resource: WorkspaceResource, disconnected
   const { locked, lockReason, openForm, askRemove, managed } = useWorkspace();
   const gate = useWorkspaceGate();
   if (!canDeleteResource(resource)) return [];
-  const { label } = RESOURCE_KINDS[resource.kind];
   if (resource.origin !== 'managed') {
     const reason = structuralActionReason(resource, disconnected, locked, lockReason, gate, 'delete');
     return [{

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test } from 'vitest';
 import { parseCloudTarget } from '../packages/core/src/index';
 import { ALL_CHECKED_PERMISSIONS, summarizeProjectAccess } from '../packages/core/src/gcp-permissions';
 import { listProjectAccess } from '../packages/db/src/account-access';
-import { applications, cloudTargets, DEFAULT_ORGANIZATION_ID, migrate } from '../packages/db/src/index';
+import { applications, DEFAULT_ORGANIZATION_ID, migrate } from '../packages/db/src/index';
 import { changeCloudTarget, listCloudTargets, reconnectCloudTarget, registerCloudTarget } from '../apps/web/src/cloud-target-api';
 import { createHarness } from './harness';
 

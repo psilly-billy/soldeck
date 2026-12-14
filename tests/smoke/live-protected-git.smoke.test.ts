@@ -61,7 +61,7 @@ test.skipIf(!enabled)('stages, approves, and automatically deploys protected Git
   let buildAttempted = false;
   const org = DEFAULT_ORGANIZATION_ID;
   // Soldeck has no roles: both labels act as the signed-in Google account.
-  const tokens = { operator: 'operator', admin: 'admin' };
+  type Role = 'operator' | 'admin';
   const actors = {
     operator: { actor: 'operator@smoke.test', organizationId: org },
     admin: { actor: 'admin@smoke.test', organizationId: org },
@@ -115,10 +115,10 @@ test.skipIf(!enabled)('stages, approves, and automatically deploys protected Git
       const getOperations = async (actor: ActorContext) => day2Operations(pool, boss, actor, traffic);
       const store = await get(actors.admin);
       const operations = await getOperations(actors.admin);
-      const request = (_role: keyof typeof tokens, body: unknown) => new Request('http://127.0.0.1', {
+      const request = (_role: Role, body: unknown) => new Request('http://127.0.0.1', {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       });
-      const post = (role: keyof typeof tokens, body: object) => postDeployment(environment.id, request(role, { managedResourceId: resourceId, ...body }), get, git);
+      const post = (role: Role, body: object) => postDeployment(environment.id, request(role, { managedResourceId: resourceId, ...body }), get, git);
       // A push reaches the store the way the worker's Pub/Sub receiver hands it over: headers and the raw body.
       const webhookStore = deployments(pool, boss, { actor: 'github-webhook', organizationId: org });
       const deliver = (eventHeaders: Headers) => webhookStore.handleGitWebhook(eventHeaders, new Uint8Array(rawBody), git);
@@ -172,7 +172,7 @@ test.skipIf(!enabled)('stages, approves, and automatically deploys protected Git
       const approval = await requested.json();
       expect(requested.status, JSON.stringify(approval)).toBe(202);
       expect(approval.status).toBe('awaiting_confirmation');
-      const confirm = (role: keyof typeof tokens, confirmationText: string) =>
+      const confirm = (role: Role, confirmationText: string) =>
         confirmOperationHandler(approval.id, request(role, { confirmationText }), getOperations);
       expect((await confirm('operator', name)).status).toBe(403);
       expect((await confirm('admin', 'wrong-name')).status).toBe(400);
@@ -236,6 +236,7 @@ test.skipIf(!enabled)('stages, approves, and automatically deploys protected Git
         console.info('Deleted Artifact Registry package and verified HTTP 404', packageName);
       }
     }
+    // eslint-disable-next-line no-unsafe-finally -- clean-up runs in finally on purpose: a smoke resource that could not be removed must fail the run, even if the test itself passed.
     for (const result of cleanupResults) if (result.status === 'rejected') throw result.reason;
   }
 }, 660_000);

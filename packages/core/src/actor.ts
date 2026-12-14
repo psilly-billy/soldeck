@@ -1,17 +1,17 @@
 /**
- * Who is acting. Since round 17 the actor is the Google account Soldeck is signed in as (the
+ * Who is acting. The actor is the Google account Soldeck is signed in as (the
  * gcloud Application Default Credentials of the machine Soldeck runs on). What it may do is
  * decided by Google Cloud alone (see `gcp-permissions.ts`), never by Soldeck.
  */
 export interface ActorContext {
-  /** Recorded in audit entries. The signed-in Google account email for every request since round 17. */
+  /** Recorded in audit entries. The signed-in Google account email. */
   actor: string;
   /** The signed-in Google account email. */
   googleEmail?: string;
   organizationId: string;
   /**
    * Connected projects (Cloud Target ids) the signed-in account cannot reach in Google Cloud right
-   * now (round 21). Soldeck answers as if they, and everything in them, did not exist. Absent or
+   * now. Soldeck answers as if they, and everything in them, did not exist. Absent or
    * empty: nothing is hidden. Set by the request authoriser (apps/web/src/project-scope.ts).
    */
   hiddenCloudTargetIds?: readonly string[];

@@ -1,7 +1,7 @@
 import type { Pool } from 'pg';
 
 /**
- * The Google account is the user (round 17). Additive only: two new tables, nothing else changes.
+ * The Google account is the user. Additive only: two new tables, nothing else changes.
  *
  * - `soldeck_session` is a singleton: the Google account the user confirmed in Soldeck, and when.
  *   Signing out deletes the row. No token, refresh token or password is ever stored: Soldeck uses

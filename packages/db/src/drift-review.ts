@@ -9,7 +9,7 @@ import {
 } from '../../core/src/drift-review';
 import { driftIdentityKey, readManagedDriftIdentities } from './discovery-snapshots';
 import { appendDiscoveryAudit } from './discovery-audit';
-import { discoveryTransaction, requestedDiscoveryTransaction } from './external-resources';
+import { requestedDiscoveryTransaction } from './external-resources';
 import { refuseHidden } from './project-reach';
 
 export class DriftReviewConflict extends Error {}

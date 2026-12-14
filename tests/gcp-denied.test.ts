@@ -3,7 +3,7 @@ import {
   explainGoogleRefusal, explainProviderRefusal, googleErrorReason, googleRefusalMessage, isUserProjectDenied,
 } from '../apps/worker/src/gcp-denied';
 
-// Payloads as Google returned them in round 17 (read-only calls against a project the account cannot use; email redacted).
+// Payloads as Google returned them (read-only calls against a project the account cannot use; email redacted).
 const live = {
   quotaDenied: { error: { code: 403, status: 'PERMISSION_DENIED',
     message: 'Caller does not have required permission to use project bigquery-public-data. Grant the caller the roles/serviceusage.serviceUsageConsumer role, or a custom role with the serviceusage.services.use permission, by visiting https://console.developers.google.com/iam-admin/iam?project=bigquery-public-data and then retry. Propagation of the new permission may take a few minutes.',

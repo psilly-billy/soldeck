@@ -1,5 +1,5 @@
 /**
- * The ONE place Soldeck obtains a Google token (round 17).
+ * The ONE place Soldeck obtains a Google token.
  *
  * Soldeck acts as the signed-in Google account, nothing more: it reads Application Default
  * Credentials (ADC) in Google's standard order and uses them directly.
@@ -515,7 +515,7 @@ export function describeCredentials(signal?: AbortSignal): Promise<CredentialsDe
 }
 
 /**
- * Quota project policy (measured live against real projects in round 17):
+ * Quota project policy (measured live against real projects):
  * project-scoped calls name the target project in `x-goog-user-project`, so API quota is charged to
  * the project being managed and not to Google's shared sign-in client. When Google answers
  * USER_PROJECT_DENIED (the account lacks serviceusage.services.use there) the call is repeated once
