@@ -5,3 +5,5 @@ export declare const COMMANDS: ReadonlySet<string>;
 export declare function serverArguments(args: readonly string[]):
   | { args: string[]; hostname: string; error?: undefined }
   | { error: string; args?: undefined; hostname?: undefined };
+/** The values of the repo-root .env, or none when `SOLDECK_ROOT_ENV=off`. */
+export declare function rootEnvValues(rootDir: string, processEnv?: Record<string, string | undefined>): Record<string, string>;

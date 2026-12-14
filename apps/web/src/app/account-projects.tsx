@@ -134,8 +134,22 @@ interface AddResult {
   cloudTargetId?: string;
 }
 
-export function AccountProjects({ disconnected = [] }: { disconnected?: DisconnectedProjectEnvironments[] }) {
+/**
+ * `startPage`: shown as the start page because Soldeck manages no project yet. The first project
+ * added would turn the start page into the Projects list and take the result lines with it, so the
+ * page moves to "Add projects" (`/?add=1`) instead: the results stay until the user moves on with
+ * "Go to Projects" or "Back to Projects".
+ */
+export function AccountProjects({ disconnected = [], startPage = false }: {
+  disconnected?: DisconnectedProjectEnvironments[];
+  startPage?: boolean;
+}) {
   const router = useRouter();
+  /** Reads the page's own data again, staying on this choice (see `startPage`). */
+  const reloadHere = useCallback(() => {
+    if (startPage) router.replace('/?add=1', { scroll: false });
+    else router.refresh();
+  }, [router, startPage]);
   const { hideSensitive } = useSensitivePreferences();
   const [discovery, setDiscovery] = useState<AccountDiscovery | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -171,8 +185,8 @@ export function AccountProjects({ disconnected = [] }: { disconnected?: Disconne
   /** A project was created (or refused): read the list again and refresh the page's own data. */
   const projectCreated = useCallback(() => {
     void check(false);
-    router.refresh();
-  }, [check, router]);
+    reloadHere();
+  }, [check, reloadHere]);
 
   const running = Boolean(discovery?.check.running);
   useEffect(() => {
@@ -231,7 +245,7 @@ export function AccountProjects({ disconnected = [] }: { disconnected?: Disconne
     setSelected(previous => new Set([...previous].filter(id => !outcome.some(result => result.ok && result.projectId === id))));
     setAdding(false);
     await check(false);
-    router.refresh();
+    reloadHere();
   }
 
   async function reconnect(project: DisconnectedProjectEnvironments) {
@@ -240,7 +254,7 @@ export function AccountProjects({ disconnected = [] }: { disconnected?: Disconne
       await fetchJson(`/api/cloud-targets/${encodeURIComponent(project.id)}/reconnect`, { method: 'POST' });
       setResults([{ projectId: project.projectId, ok: true, message: 'Reconnected.', cloudTargetId: project.id }]);
       await check(false);
-      router.refresh();
+      reloadHere();
     } catch (failure) {
       setResults([{ projectId: project.projectId, ok: false, message: errorMessage(failure, 'Could not reconnect this project.') }]);
     } finally {

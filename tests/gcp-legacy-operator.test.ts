@@ -1,7 +1,8 @@
-import { describe, expect, test } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import { GcpUserTokenProvider } from '../apps/worker/src/gcp-ops-adapter';
 import {
-  describeLegacyOperator, isLegacyOperatorMember, legacyOperatorEmail, legacyStateBuckets, policyWithoutMember, removeLegacyOperator,
+  describeLegacyOperator, isLegacyOperatorMember, legacyOperatorEmail, legacyOperatorGoogle, legacyStateBuckets, policyWithoutMember,
+  removeLegacyOperator,
 } from '../apps/worker/src/gcp-legacy-operator';
 
 const PROJECT = 'demo-project-1';
@@ -327,5 +328,33 @@ describe('legacy soldeck-operator', () => {
     });
     await expect(removeLegacyOperator(PROJECT, tokens)).rejects.toThrow('did not return a version tag');
     expect(calls.map(call => call.url)).toEqual([PROJECT_GET]);
+  });
+});
+
+describe('the fake cloud mode', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  test('describes and removes without asking Google: a project that never had the old account', async () => {
+    // No request may leave Soldeck, and no sign-in may be looked up (tests/process-guard.ts blocks gcloud).
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Google was asked in the fake cloud mode.'));
+    const google = legacyOperatorGoogle({ SOLDECK_USE_FAKE_CLOUD: 'true' });
+
+    const description = await google.describe(PROJECT, [SHARED]);
+    expect(description).toEqual({
+      projectId: PROJECT, email: EMAIL, member: MEMBER, exists: false, disabled: false,
+      projectRoles: [], stateBuckets: [], canActAs: [], removalCommands: [], notes: [],
+    });
+    await expect(google.remove(PROJECT, [SHARED])).resolves.toEqual({
+      projectId: PROJECT, email: EMAIL, projectRolesRemoved: [], bucketRolesRemoved: [], deleted: false,
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  test('outside the fake cloud mode the calls go to Google as the signed-in account', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no network in tests'));
+    const google = legacyOperatorGoogle({});
+    // There is no Google sign-in in tests, so the real path stops before any answer.
+    await expect(google.describe(PROJECT, [])).rejects.toThrow();
+    expect(fetchSpy.mock.calls.every(([input]) => !String(input).includes('storage.googleapis.com'))).toBe(true);
   });
 });

@@ -48,7 +48,7 @@ function server(accepts: boolean) {
 describe('the take-over notice at the top of every page', () => {
   test('is closed on the server for the account, so it stays closed in a browser that never saw it', async () => {
     const state = server(true);
-    const { unmount } = render(<InstallPrompt pathname="/" />);
+    const { unmount } = render(<InstallPrompt account="ada@example.com" pathname="/" />);
     const banner = await screen.findByTestId('install-take-over-notice');
     expect(banner.textContent).toContain('ended the earlier "No, this is a copy" answer');
     expect(banner.textContent).toContain('Recorded in Activity.');
@@ -60,7 +60,7 @@ describe('the take-over notice at the top of every page', () => {
     expect(window.localStorage.length).toBe(0);
 
     unmount();
-    render(<InstallPrompt pathname="/projects" />);
+    render(<InstallPrompt account="ada@example.com" pathname="/projects" />);
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(3));
     expect(screen.queryByTestId('install-take-over-notice')).toBeNull();
   });
@@ -71,13 +71,13 @@ describe('the take-over notice at the top of every page', () => {
     for (const key of ['soldeck.install.takeOverNotice', 'soldeck:install-take-over-notice', `soldeck.install.takeOverNotice.${notice.installId}`]) {
       window.localStorage.setItem(key, `${notice.installId}:${notice.occurredAt}`);
     }
-    render(<InstallPrompt pathname="/" />);
+    render(<InstallPrompt account="ada@example.com" pathname="/" />);
     expect(await screen.findByTestId('install-take-over-notice')).toBeTruthy();
   });
 
   test('comes back when the server could not record that it was closed', async () => {
     const state = server(false);
-    render(<InstallPrompt pathname="/" />);
+    render(<InstallPrompt account="ada@example.com" pathname="/" />);
     await screen.findByTestId('install-take-over-notice');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(state.posts).toHaveLength(1));

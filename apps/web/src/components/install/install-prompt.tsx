@@ -33,20 +33,29 @@ async function closeNotice(notice: RecentInstallTakeOver): Promise<InstallSummar
  * until the user answers (round 15). Taking over is the recommended answer. Without an answer,
  * changes to the affected environments still work: each one asks "Are you sure?" first.
  */
-export function InstallPrompt({ pathname }: { pathname: string }) {
+/**
+ * `account` is the signed-in Google account, or null while nobody is signed in. The install summary
+ * is only for a signed-in account (it names environments and who took them over), so it is not
+ * asked for before the sign-in: that request could only answer "sign in first".
+ */
+export function InstallPrompt({ pathname, account }: { pathname: string; account: string | null }) {
   const [install, setInstall] = useState<InstallSummaryWithNotice | null>(null);
   const [done, setDone] = useState<string | null>(null);
   // The notice being closed: hidden at once, and for good when the server has recorded it.
   const [closing, setClosing] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!account) {
+      setInstall(null);
+      return;
+    }
     const controller = new AbortController();
     void fetchWhenFree('/api/install', { cache: 'no-store', signal: controller.signal })
       .then(async response => (response.ok ? installSummary(await response.json()) : null))
       .then(summary => { if (!controller.signal.aborted) setInstall(summary); })
       .catch(() => {});
     return () => controller.abort();
-  }, [pathname]);
+  }, [pathname, account]);
 
   // Environments held by their records copy come first, on every page (Settings too): nothing in
   // them changes until the user answers.

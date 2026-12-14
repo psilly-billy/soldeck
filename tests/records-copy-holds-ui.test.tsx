@@ -54,7 +54,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe('records-copy holds at the top of every page', () => {
   it.each(['/', '/settings'])('are shown on %s, name each environment and explain why changes stopped', async pathname => {
     stubApi(summary([newer, running]), summary([]));
-    render(<InstallPrompt pathname={pathname} />);
+    render(<InstallPrompt account="ada@example.com" pathname={pathname} />);
     const banner = await screen.findByTestId('records-copy-holds');
     expect(within(banner).getByRole('heading').textContent).toContain('Soldeck stopped changing 2 environments until you decide');
     expect(within(screen.getByTestId('records-copy-holds-newer')).getByText(newer.message)).toBeTruthy();
@@ -66,7 +66,7 @@ describe('records-copy holds at the top of every page', () => {
 
   it('replaces the copy only after the environment\'s name is typed, sending the generation it was shown', async () => {
     const calls = stubApi(summary([newer]), summary([]));
-    render(<InstallPrompt pathname="/" />);
+    render(<InstallPrompt account="ada@example.com" pathname="/" />);
     const banner = await screen.findByTestId('records-copy-holds');
     fireEvent.click(within(banner).getByRole('button', { name: `${RECORDS_COPY_REPLACE_LABEL}…` }));
     const replace = within(banner).getByRole('button', { name: 'Replace the copy' }) as HTMLButtonElement;
@@ -83,7 +83,7 @@ describe('records-copy holds at the top of every page', () => {
 
   it('says the other copy is stopped only after the box is ticked', async () => {
     const calls = stubApi(summary([running]), summary([]));
-    render(<InstallPrompt pathname="/" />);
+    render(<InstallPrompt account="ada@example.com" pathname="/" />);
     const banner = await screen.findByTestId('records-copy-holds');
     const stopped = within(banner).getByRole('button', { name: OTHER_COPY_STOPPED_LABEL }) as HTMLButtonElement;
     expect(stopped.disabled).toBe(true);

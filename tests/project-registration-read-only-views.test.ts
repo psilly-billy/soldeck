@@ -34,6 +34,7 @@
  */
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { accessCookie } from './access-cookie';
+import { fakeGitHubApp, mainPathAddress, mainPathQuery, REDIRECTING_PAGES, seedMainPathRows, type MainPathRows } from './route-walk-fakes';
 import { startScopeWorld, type ScopeWorld } from './scope-fixtures';
 import { createTestDatabase } from './test-database';
 
@@ -61,39 +62,10 @@ const nav = vi.hoisted(() => {
 /**
  * Project creation and project deletion refuse to run in tests without fakes (their defaults would
  * reach Google Cloud). The route files build their routes with no arguments, so the fakes are given
- * here: the app's own fake-cloud adapters, and a project-contents read that answers like Google for
- * a project with nothing in it (`{ resources: [], coverage: [] }`).
+ * here (tests/route-walk-fakes.ts, shared with the hidden-or-missing walks).
  */
-vi.mock('../apps/web/src/project-deletion-api', async importOriginal => {
-  const real = await importOriginal<typeof import('../apps/web/src/project-deletion-api')>();
-  return {
-    ...real,
-    projectDeletionRoutes: (load?: Parameters<typeof real.projectDeletionRoutes>[0]) => real.projectDeletionRoutes(load ?? (async () => {
-      const runtime = await import('../apps/web/src/runtime');
-      return {
-        deletions: runtime.getProjectDeletionsRuntime,
-        lifecycle: runtime.getProjectLifecyclePort(),
-        readContents: async () => ({ resources: [], coverage: [] }),
-      };
-    })),
-  };
-});
-vi.mock('../apps/web/src/project-creation-api', async importOriginal => {
-  const real = await importOriginal<typeof import('../apps/web/src/project-creation-api')>();
-  return {
-    ...real,
-    projectCreationRoutes: (load?: Parameters<typeof real.projectCreationRoutes>[0]) => real.projectCreationRoutes(load ?? (async () => {
-      const runtime = await import('../apps/web/src/runtime');
-      const { getAccountAccessPort } = await import('../apps/web/src/google-session');
-      return {
-        pool: (await runtime.getRuntime()).pool,
-        accounts: await getAccountAccessPort(),
-        creator: runtime.getProjectCreationPort(),
-        targets: actor => runtime.getCloudTargets(actor),
-      };
-    })),
-  };
-});
+vi.mock('../apps/web/src/project-deletion-api', async importOriginal => (await import('./route-walk-fakes')).projectDeletionApiWithFakes(importOriginal));
+vi.mock('../apps/web/src/project-creation-api', async importOriginal => (await import('./route-walk-fakes')).projectCreationApiWithFakes(importOriginal));
 vi.mock('next/headers', nav.headers);
 vi.mock('../apps/web/node_modules/next/headers.js', nav.headers);
 vi.mock('next/navigation', nav.navigation);
@@ -121,37 +93,24 @@ const EXPECTED_ANSWERS: Record<string, { status: number; why: string }> = {
   '/api/github/app/callback': { status: 503, why: 'no GitHub App is set up on this install; the answer says how to set one up' },
   '/api/github/app/setup': { status: 503, why: 'no GitHub App is set up on this install; the answer says how to set one up' },
   '/api/github/app/start': { status: 503, why: 'no GitHub App is set up on this install; the answer says how to set one up' },
-  '/api/cloud-targets/[id]/legacy-operator': { status: 401, why: 'it asks Google as the signed-in account, and the fake cloud has no gcloud sign-in; the answer asks to sign in' },
   '/api/cloud-targets/[id]/records-copies': { status: 404, why: 'without `?job=` it names no listing request; the answer says to start it again' },
   '/api/cloud-targets/[id]/records-copies/rebuild': { status: 404, why: 'without `?job=` it names no rebuild request; the answer says to start it again' },
-  '/api/databases/[id]/mutations/[mutationId]': { status: 404, why: 'the seeded mutation names another database: the route answers only a mutation of the database in its address' },
   '/api/buckets/[origin]/[id]/observe': { status: 404, why: 'it reads the bucket from Google Cloud, and the fake cloud holds no bucket of that name; the answer says the bucket is missing' },
   '/api/jobs/[origin]/[id]/executions/[executionName]/logs': { status: 404, why: 'the execution name is made up: the fake cloud has no execution of that name' },
 };
 
 /** Pages that only send the browser to their current address (older addresses), and the start of where they send it. */
 const EXPECTED_REDIRECTS: Record<string, string> = {
-  '/applications': 'REDIRECT /',
-  '/audit-log': 'REDIRECT /activity',
-  '/external-resources': 'REDIRECT /',
-  '/operations': 'REDIRECT /activity?category=operations',
-  '/environments/[id]': 'REDIRECT /projects/',
-  '/environments/[id]/github-deploy': 'REDIRECT /projects/',
-  '/projects/[id]': 'REDIRECT /projects/',
+  ...Object.fromEntries(Object.entries(REDIRECTING_PAGES).map(([template, { answer }]) => [template, answer])),
   '/projects/[id]?tab=activity': 'REDIRECT /projects/',
 };
 
-/** One Soldeck-made resource of each kind in the visible project, so each kind's routes and pages find theirs. */
-const kinds: Record<string, string> = {};
-/** A project deleted from Soldeck by this account, which Google no longer shows to it. */
-const gone = { id: '', projectId: 'example-readonly-gone-0001' };
+/** One Soldeck-made resource of each kind, and a project deleted from Soldeck that Google no longer shows (route-walk-fakes.ts). */
+let mainPath: MainPathRows;
 
 let world: ScopeWorld;
 /** A change stuck in "planning" whose job is gone, and an orphaned rollback (see the header). */
 const deadWork = { change: '', rollback: '', ownership: '', expiredPreview: '', environment: '' };
-/** A records-copy listing and an environment rebuild the visible project queued, still waiting for the worker. */
-const recordsJobs = { list: '', rebuild: '' };
-
 beforeAll(async () => {
   world = await startScopeWorld('readonly', await createTestDatabase());
   nav.state.cookie = accessCookie();
@@ -189,46 +148,20 @@ beforeAll(async () => {
     VALUES ($1, $2, $3, 'someone@example.com', gen_random_uuid()::text, 'digest', 'adopt', 'awaiting_confirmation', $4, 'europe-west1',
       'expired-adoption', gen_random_uuid(), clock_timestamp() - interval '1 hour') RETURNING id`,
   [organizationId, second.id, target!.id, target!.project])).rows[0]!.id;
-  for (const kind of ['database', 'bucket', 'job', 'secret']) {
-    kinds[kind] = (await world.pool.query<{ id: string }>(`INSERT INTO managed_resources
-        (organization_id, environment_id, resource_type, name, spec, applied_spec, status)
-      VALUES ($1, $2, $3, $4, '{}'::jsonb, '{}'::jsonb, 'healthy') RETURNING id`, [organizationId, environmentId, kind, `seen-${kind}`])).rows[0]!.id;
-  }
-  kinds.service = world.visible.rows.managed_resources!;
-  // Applied once, like every healthy resource Soldeck made: its pages and routes read it as provisioned.
-  await world.pool.query(`UPDATE managed_resources SET applied_spec = spec WHERE id = $1`, [kinds.service]);
-  // Deleted from Soldeck by this account inside the 30 days; Google shows it to nobody now (403/404).
-  const { cloudTargets } = await import('../packages/db/src/index');
-  const runtime = await import('../apps/web/src/runtime');
-  gone.id = (await cloudTargets(world.pool, (await runtime.getRuntime()).boss, organizationId)
-    .register({ projectId: gone.projectId, displayName: 'Gone Project', defaultRegion: 'europe-west1' })).id;
-  await world.pool.query(`UPDATE cloud_targets SET disconnected_at = clock_timestamp(), google_deleted_at = clock_timestamp() - interval '2 days',
-      google_deleted_from = 'soldeck', google_deleted_by = 'you@example.com' WHERE id = $1`, [gone.id]);
-  (runtime.getProjectLifecyclePort() as import('../packages/core/src/project-deletion').FakeProjectLifecycleAdapter)
-    .states.set(gone.projectId, { state: 'NOT_VISIBLE', deleteTime: null });
-  // Queued as "Find copies" and "Rebuild this environment here" queue them; no worker runs here.
-  const { RECORDS_COPY_LIST_QUEUE, ENVIRONMENT_REBUILD_QUEUE } = await import('../packages/db/src/records-rebuild');
-  const { boss } = await runtime.getRuntime();
-  const job = { organizationId, cloudTargetId: world.visible.rows.cloud_targets!, actor: 'you@example.com' };
-  for (const [kind, queue] of [['list', RECORDS_COPY_LIST_QUEUE], ['rebuild', ENVIRONMENT_REBUILD_QUEUE]] as const) {
-    if (!await boss.getQueue(queue)) await boss.createQueue(queue);
-    recordsJobs[kind] = (await boss.send(queue, job))!;
-  }
+  // One resource of each kind; the service applied once; a project deleted from Soldeck by this
+  // account inside the 30 days, which Google shows to nobody now (403/404); a records-copy listing
+  // and an environment rebuild queued as "Find copies" and "Rebuild this environment here" queue them.
+  mainPath = await seedMainPathRows(world, 'readonly');
 }, 120_000);
 
 /** Query strings a route is opened with besides none: the ones that reach its single-row path. */
 function queriesFor(template: string): string[] {
   if (template === '/api/environments/[id]/changes') return ['', `?changeId=${deadWork.change}`];
   if (template === '/api/environments/[id]/deployments') return ['', `?managedResourceId=${world.visible.rows.managed_resources}`];
-  if (template === '/api/environments/[id]/observe') return [`?resourceId=${world.visible.rows.managed_resources}`];
-  if (template === '/api/deployments/[id]/diagnostics') return ['?phase=build'];
-  if (template === '/api/github/app/picker') return [`?serviceId=${world.visible.rows.managed_resources}`];
-  if (template === '/api/cloud-targets/[id]/records-copies') return ['', `?job=${recordsJobs.list}`];
-  if (template === '/api/cloud-targets/[id]/records-copies/rebuild') return ['', `?job=${recordsJobs.rebuild}`];
-  if (template === '/api/services/[origin]/[id]/observability/[stream]') {
-    return [`?startTime=${encodeURIComponent('2026-12-01T00:00:00.000Z')}&endTime=${encodeURIComponent('2026-12-01T01:00:00.000Z')}`];
-  }
-  return [''];
+  const query = mainPathQuery(world, mainPath)[template];
+  // The records requests are also opened without `?job=` (EXPECTED_ANSWERS).
+  if (template.includes('/records-copies')) return ['', `?${query}`];
+  return [query ? `?${query}` : ''];
 }
 
 afterAll(async () => {
@@ -256,35 +189,10 @@ function changed(before: Map<string, string>, after: Map<string, string>): strin
   return [...after].filter(([table, value]) => before.get(table) !== value).map(([table]) => table);
 }
 
-/** The value for one dynamic segment: the visible project's row of the table its rule names. */
-async function valueFor(template: string, name: string): Promise<string> {
-  const kind = /^(?:\/api)?\/(service|database|bucket|job|secret)s\//.exec(template)?.[1];
-  if (name === 'id' && kind && kinds[kind]) return kinds[kind]!;
-  const exempt: Record<string, string> = {
-    stream: 'logs', domain: 'shop.example.com', executionName: 'seen-job-abc12', email: 'app@example.com',
-  };
-  if (template.startsWith('/api/audit-log/') && name === 'id') return world.visible.auditEntry;
-  if (exempt[name]) return exempt[name]!;
-  const { addressRules } = await import('../apps/web/src/project-scope');
-  const rule = addressRules(template).get(name)?.rule;
-  if (rule && !('exempt' in rule)) {
-    for (const table of rule) if (world.visible.rows[table]) return world.visible.rows[table]!;
-  }
-  if (name === 'origin') return 'managed';
-  return 'not-an-id';
-}
-
 async function fill(template: string): Promise<{ address: string; params: Record<string, string> }> {
-  const params: Record<string, string> = {};
-  const parts: string[] = [];
-  for (const part of template.split('/').filter(Boolean)) {
-    const name = /^\[(.+)\]$/.exec(part)?.[1];
-    if (name) {
-      params[name] = await valueFor(template, name);
-      parts.push(encodeURIComponent(params[name]!));
-    } else parts.push(part);
-  }
-  return { address: `/${parts.join('/')}`, params };
+  const { addressRules } = await import('../apps/web/src/project-scope');
+  const { pathname, params } = mainPathAddress(world, mainPath, addressRules, template);
+  return { address: pathname, params };
 }
 
 test('no page and no GET route writes what Soldeck stores', async () => {
@@ -390,30 +298,13 @@ test('the routes that answer the dead work show it to the account', async () => 
 }, 60_000);
 
 test('with a GitHub App set up, only GitHub\'s return writes, and it writes only the connection', async () => {
-  const { generateKeyPairSync } = await import('node:crypto');
-  const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs1' }).toString();
-  vi.stubEnv('SOLDECK_GITHUB_APP_BASE_URL', BASE);
-  vi.stubEnv('SOLDECK_GITHUB_APP_SLUG', 'soldeck-readonly');
-  vi.stubEnv('SOLDECK_GITHUB_APP_CLIENT_ID', 'Iv1.readonly');
-  vi.stubEnv('SOLDECK_GITHUB_APP_CLIENT_SECRET', 'readonly-client-secret');
-  vi.stubEnv('SOLDECK_GITHUB_APP_PRIVATE_KEY', pem);
-  // GitHub's answers, shaped as its REST API gives them: the code exchange, the installation, the
-  // GitHub user who approved it, and that user's installations.
-  const installation = { id: 4242, account: { id: 99, login: 'octocat', type: 'User' }, suspended_at: null };
-  const github = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
-    const address = String(url);
-    if (address.includes('/login/oauth/access_token')) return Response.json({ access_token: 'github-user-token' });
-    if (address.endsWith('/app/installations/4242')) return Response.json(installation);
-    if (address.endsWith('/user')) return Response.json({ id: 99, login: 'octocat' });
-    if (address.includes('/user/installations')) return Response.json({ installations: [installation] });
-    throw new Error(`Unexpected GitHub request ${address}`);
-  });
+  const github = await fakeGitHubApp(BASE);
   try {
     const route = async (step: string) => routeModules[`../apps/web/src/app/api/github/app/${step}/route.ts`]!() as Promise<{
       GET: Handler; POST?: Handler;
     }>;
     const none = { params: Promise.resolve({}) };
-    const serviceId = kinds.service!;
+    const serviceId = mainPath.kinds.service;
     const get = async (step: string, query: string, setup = '') => {
       const before = await fingerprint();
       const answer = await (await route(step)).GET(new Request(`${BASE}/api/github/app/${step}${query}`, {
@@ -451,10 +342,9 @@ test('with a GitHub App set up, only GitHub\'s return writes, and it writes only
     expect(finished.answer.status).toBe(303);
     expect(finished.answer.headers.get('location')).toContain('githubSetup=connected');
     expect(finished.tables.sort()).toEqual(['github_app_connections', 'github_app_installations']);
-    expect(github).toHaveBeenCalled();
+    expect(github.fetch).toHaveBeenCalled();
   } finally {
-    github.mockRestore();
-    vi.unstubAllEnvs();
+    github.restore();
   }
 }, 60_000);
 

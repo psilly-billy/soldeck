@@ -433,6 +433,46 @@ describe('Create project: a reload or a second tab', () => {
   });
 });
 
+describe('Create project: cancelling before Google is asked', () => {
+  it('offers Cancel while Soldeck has not asked Google, and shows the creation ended with nothing created', async () => {
+    const cancelledMessage = 'You cancelled the creation before Soldeck asked Google. Nothing was created in Google Cloud.';
+    const waiting = creation({ step: 'queued', cancellable: true, waiting: 'Waiting for the background worker to start.' });
+    const calls: Call[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      calls.push({ url, method });
+      if (url === '/api/account/project-creation' && method === 'GET') return Response.json({ creation: waiting });
+      if (url === `/api/account/project-creation?id=${RUN_ID}` && method === 'DELETE') {
+        return Response.json({ creation: creation({
+          step: 'queued', status: 'failed', cancellable: false, project: 'not_created', finishedAt: '2026-12-07T10:01:00.000Z',
+          error: { message: cancelledMessage, kind: 'cancelled', field: null },
+        }) });
+      }
+      if (url.startsWith('/api/account/project-creation?id=')) return Response.json({ creation: waiting });
+      return Response.json({});
+    }));
+    renderWithRouter(<CreateProject />);
+    const status = await screen.findByTestId('creation-status');
+    fireEvent.click(within(status).getByRole('button', { name: 'Show progress' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('Until Soldeck asks Google, you can cancel it');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel creation' })); });
+    expect(calls.filter(call => call.method === 'DELETE').map(call => call.url)).toEqual([`/api/account/project-creation?id=${RUN_ID}`]);
+    expect(await within(dialog).findByText('The project was not created')).toBeTruthy();
+    expect(dialog.textContent).toContain(cancelledMessage);
+    expect(within(dialog).queryByRole('button', { name: 'Cancel creation' })).toBeNull();
+  });
+
+  it('offers no Cancel once Soldeck has asked Google', async () => {
+    stubApi({ current: creation({ step: 'creating', cancellable: false }), polls: [creation({ step: 'creating', cancellable: false })] });
+    renderWithRouter(<CreateProject />);
+    fireEvent.click(within(await screen.findByTestId('creation-status')).getByRole('button', { name: 'Show progress' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByRole('button', { name: 'Cancel creation' })).toBeNull();
+  });
+});
+
 describe('the start page', () => {
   it('offers "Create project" next to the list of projects, and reads the list again after a creation', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });

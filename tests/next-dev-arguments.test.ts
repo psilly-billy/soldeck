@@ -6,7 +6,10 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { serverArguments } from '../scripts/soldeck/next-dev.mjs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { rootEnvValues, serverArguments } from '../scripts/soldeck/next-dev.mjs';
+import { serverEnvironment } from './browser/settings';
 
 const nextRequire = createRequire(join(__dirname, '..', 'apps', 'web', 'package.json'));
 /** The part of commander this test uses. */
@@ -54,5 +57,20 @@ describe('the address Next.js listens on', () => {
       expect(serverArguments(args).error, args.join(' ')).toBeDefined();
     }
     expect(serverArguments(['-Hlocalhost', '-p', '3000'])).toEqual({ args: ['--hostname', 'localhost', '-p', '3000'], hostname: 'localhost' });
+  });
+});
+
+describe('the repo-root .env', () => {
+  test('is read, unless SOLDECK_ROOT_ENV=off, as the browser smoke test server sets it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'soldeck-root-env-'));
+    try {
+      writeFileSync(join(dir, '.env'), 'SOLDECK_GITHUB_APP_SLUG=from-a-developer\n');
+      expect(rootEnvValues(dir, {})).toEqual({ SOLDECK_GITHUB_APP_SLUG: 'from-a-developer' });
+      expect(rootEnvValues(dir, { SOLDECK_ROOT_ENV: 'off' })).toEqual({});
+      const settings = { databaseUrl: 'postgres://x', accessDir: dir, gcloudDir: dir } as Parameters<typeof serverEnvironment>[0];
+      expect(rootEnvValues(dir, serverEnvironment(settings, {} as NodeJS.ProcessEnv))).toEqual({});
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

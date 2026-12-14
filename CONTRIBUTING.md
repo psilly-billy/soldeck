@@ -47,15 +47,37 @@ pnpm build                              # typecheck, then the production web bui
 
 ### Continuous integration
 
-Every pull request and every push to `main` runs `.github/workflows/ci.yml` on GitHub Actions, in three jobs:
+Every pull request and every push to `main` runs `.github/workflows/ci.yml` on GitHub Actions, in four jobs:
 
-- **Typecheck, build and test:** `pnpm install --frozen-lockfile`, `pnpm typecheck`, the production web build, which it then starts once and checks that it answers, and `pnpm test`, on Linux with Node 22 and Node 24 and a PostgreSQL service container with the same image as `docker-compose.yml`.
+- **Typecheck, build and test:** `pnpm install --frozen-lockfile`, `pnpm typecheck`, the production web build, which it then starts once and checks that it answers, and `pnpm test`, on Linux with Node 22 and Node 24 and a PostgreSQL service container with the same image as `docker-compose.yml`. With Node 24 it then runs the browser smoke test (below) against that build.
+- **Typecheck, build and test on Windows:** the same install, typecheck, build and `pnpm test` (all three groups) on Windows with Node 24. GitHub cannot run a service container on Windows, so the job unpacks PostgreSQL 16 itself from EnterpriseDB's binaries, a fixed release checked against its SHA-256 (`PG_VERSION` and `PG_SHA256` in the workflow), and starts it with the same user, password and port as the Linux job. Tests with a Windows-only branch (`it.runIf(process.platform === 'win32')`) run for real here, among them `tests/private-path-windows.test.ts`, which runs the real `icacls` on a temporary folder and checks the access list it leaves.
 - **Dependency audit:** `pnpm audit --prod --audit-level high`. It fails on a known high or critical advisory in a package Soldeck runs with; moderate and low ones are listed without failing.
 - **OpenTofu modules:** `tofu fmt -check -recursive infra/opentofu`, then for `serverless-core` and `adopted-service` `tofu init -backend=false -lockfile=readonly`, `tofu validate` and `tofu test`, with OpenTofu 1.13.9.
 
 It uses no Google credentials and no secrets, so it also runs for pull requests from forks. The repository has no lint step. A pull request needs a green run; run the same commands locally first (see above and below).
 
-Every action in the workflow is pinned to a full commit, with its release in a comment, and the PostgreSQL image is pinned to a digest, with its version in the tag. A tag can be moved to other contents; a commit or digest cannot. To update an action, find the commit of the new release (`git ls-remote --tags https://github.com/<owner>/<action>`) and change the commit and the comment. To update PostgreSQL, read the digest with `docker buildx imagetools inspect postgres:16` and change it in `docker-compose.yml` and the workflow together (a test checks that they match).
+Every action in the workflow is pinned to a full commit, with its release in a comment, and the PostgreSQL image is pinned to a digest, with its version in the tag. A tag can be moved to other contents; a commit or digest cannot. To update an action, find the commit of the new release (`git ls-remote --tags https://github.com/<owner>/<action>`) and change the commit and the comment. To update PostgreSQL, read the digest with `docker buildx imagetools inspect postgres:16` and change it in `docker-compose.yml` and the workflow together (a test checks that they match). For the Windows job, download `https://get.enterprisedb.com/postgresql/postgresql-<version>-windows-x64-binaries.zip`, take its SHA-256 (`Get-FileHash` or `sha256sum`) and change `PG_VERSION` and `PG_SHA256` together.
+
+### Browser smoke test
+
+`tests/browser` holds one test that walks through Soldeck in a real browser (Chromium, through Playwright): it opens a one-time access link, signs in as the fake Google account, adds a project by its ID, opens the project, its environment tabs and its project tabs, and then Blueprints, Activity, Settings and System health. Any error in the browser console, any uncaught error in a page and any failed request to Soldeck fails it, also before the sign-in. It also checks that the result line of the first project added stays on the page, and that the project page's question about the old operator account is answered by the fake cloud.
+
+It is not part of `pnpm test`. Run it on its own:
+
+```sh
+pnpm exec playwright install --only-shell chromium   # once, and after a Playwright update
+pnpm test:browser                                     # starts its own Soldeck, runs the test, stops it
+```
+
+It starts its own Soldeck (web app and worker) in the fake cloud mode, so nothing calls Google Cloud and your Google sign-in is not used. It never uses your Soldeck: it runs on port 3129, in its own database `soldeck_browser_smoke` on the PostgreSQL server the tests use (`TEST_DATABASE_URL`, or the bundled database), with an access key in its own temporary folder. It refuses port 3000 and the database `soldeck`, stops with an error when something already listens on its port, creates the database fresh, and drops it at the end. Settings, all optional:
+
+| Setting | Default | |
+|---|---|---|
+| `SOLDECK_BROWSER_PORT` | `3129` | The web port. |
+| `SOLDECK_BROWSER_DATABASE` | `soldeck_browser_smoke` | The database it creates and drops. |
+| `SOLDECK_BROWSER_SERVER` | `dev` | `dev` runs the development server, which compiles each page on its first visit (about a minute in all). `start` serves the production build: run `pnpm --filter @soldeck/web build` first (CI does this). |
+
+The screenshot and trace of a failed run are in `.local/browser-smoke` (`pnpm exec playwright show-trace <folder>/trace.zip`).
 
 ### OpenTofu modules
 
@@ -115,7 +137,7 @@ A request that "should be refused" or "should ask for confirmation" is still des
 | `infra/github-webhook` | The optional GitHub webhook receiver. |
 | `scripts/soldeck` | `setup:local`, `start`, `doctor`, `backup` and the take-over helper. |
 | `scripts` | `register-github-app.mjs` and `activate-github-app.ps1`, for registering a GitHub App ([docs/github-app.md](docs/github-app.md)). |
-| `tests` | Vitest suites for every package (unit, integration and UI). `tests/smoke` holds the opt-in live tests. |
+| `tests` | Vitest suites for every package (unit, integration and UI). `tests/smoke` holds the opt-in live tests, `tests/browser` the browser smoke test. |
 | `docs` | User guides; `docs/adr` holds design decisions. |
 | `CONTEXT.md` | The domain glossary (Environment, Managed Resource, Operation…). Use these words in code and copy. |
 

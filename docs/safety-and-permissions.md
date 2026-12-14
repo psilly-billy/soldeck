@@ -38,7 +38,7 @@ Soldeck keeps the answer for 15 minutes. Click **Check my access again** to ask 
 | Action | What changes in Google Cloud | Permission your account needs |
 |---|---|---|
 | Choosing a project | Nothing. Soldeck only reads. | `resourcemanager.projects.get`, so the project is visible to you |
-| Creating a project | Soldeck creates the project and, if you chose a billing account, links it. It creates no bucket and turns on no APIs. | `resourcemanager.projects.create` where the project goes, `billing.resourceAssociate` on the billing account |
+| Creating a project | Soldeck creates the project and, if you chose a billing account, links it. The project gets one label, `soldeck-creation`, so Soldeck recognises it after a restart. It creates no bucket and turns on no APIs. | `resourcemanager.projects.create` where the project goes, `billing.resourceAssociate` on the billing account |
 | The first change in a project | Soldeck creates a private bucket named `<project-id>-soldeck-state` to store its record of what it creates. The change preview says so. | `storage.buckets.create` |
 | A deploy or another change | Soldeck turns on the Google Cloud APIs the change needs, and names each one in the change preview. It creates the resources you asked for, with a service account (a Google Cloud identity) for each service or job. | The permissions for that kind of resource |
 | A deploy from GitHub | Soldeck also creates a Docker repository in Artifact Registry, a short-lived source bucket and a Cloud Build build. See [Deploys from GitHub](github-deploys.md). | `cloudbuild.builds.create`, among others |

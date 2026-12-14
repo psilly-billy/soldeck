@@ -8,6 +8,11 @@
  * content type, as a URL-encoded form and as a multipart form. The only routes left out are the
  * ones named, one by one and with a reason, in `TAKES_NO_PROJECT`.
  *
+ * A filter set to the hidden project is compared, on a read, at the address of something the account
+ * reaches, with the rows and fakes of Google its main path needs (route-walk-fakes.ts); the answer
+ * for an id of nothing must be a success or listed in `FILTERED_READS_NOT_ANSWERED`, so two answers
+ * that are alike only because the route failed early are not taken for parity.
+ *
  * The routes run against the real web runtime on a throw-away database with the in-memory cloud
  * adapters (SOLDECK_USE_FAKE_CLOUD): nothing leaves the process and no server listens on any port.
  */
@@ -16,7 +21,13 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import type { Pool } from 'pg';
 import type { GoogleProjectLifecycle } from '../packages/core/src/project-deletion';
 import { accessCookie } from './access-cookie';
+import { AllowList, mainPathAddress, mainPathQuery, seedMainPathRows, type MainPathRows, type WalkWorld } from './route-walk-fakes';
+import { seedProject, type SeededProject } from './scope-fixtures';
 import { createTestDatabase, type TestDatabase } from './test-database';
+
+// Project creation and deletion refuse to run in tests without fakes of Google: with them, their routes run their main path.
+vi.mock('../apps/web/src/project-deletion-api', async importOriginal => (await import('./route-walk-fakes')).projectDeletionApiWithFakes(importOriginal));
+vi.mock('../apps/web/src/project-creation-api', async importOriginal => (await import('./route-walk-fakes')).projectCreationApiWithFakes(importOriginal));
 
 type Handler = (request: Request, context: { params: Promise<Record<string, string>> }) => Promise<Response> | Response;
 type RouteModule = Partial<Record<'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', Handler>>;
@@ -54,6 +65,17 @@ const NAMES_A_HIDDEN_PROJECT_ON_PURPOSE: Record<string, string> = {
   'POST cloud-targets': 'adds a project: Google is asked first, and a project it does not show is refused whether or not Soldeck stores it',
   'POST cloud-targets/unreachable/disconnect': 'disconnects a project this account can no longer reach, by its typed project ID; any other project ID gets one answer',
 };
+/**
+ * Reads that, opened at the address of something the account reaches with a filter set to an id of
+ * nothing, answer other than a success, by `METHOD route`: why that is what a real user gets. A
+ * listed answer no longer given fails the walk.
+ */
+const FILTERED_READS_NOT_ANSWERED: Record<string, { answer: number; why: string }> = {
+  'GET buckets/[origin]/[id]/observe': { answer: 404, why: 'it reads the bucket from Google Cloud, and the fake cloud holds no bucket of that name; the answer says the bucket is missing' },
+  'GET github/app/start': { answer: 503, why: 'no GitHub App is set up here; the answer says how to set one up' },
+  'GET jobs/[origin]/[id]/executions': { answer: 400, why: 'it takes only the query it reads (page size and token): any other parameter is refused, for every value alike' },
+  'GET jobs/[origin]/[id]/executions/[executionName]/logs': { answer: 400, why: 'it takes only the query it reads: any other parameter is refused, for every value alike' },
+};
 /** Never called by the walk: it would sign the test account out. */
 const SKIPPED = new Set(['DELETE auth/session', 'POST auth/session', 'POST auth/google/revoke']);
 
@@ -71,38 +93,25 @@ let visible: Seeded;
 /** Google's answer per project for the account under test. */
 const googleStates = new Map<string, GoogleProjectLifecycle['state']>();
 
-async function seed(projectId: string, label: string): Promise<Seeded> {
-  const { cloudTargets, applications } = await import('../packages/db/src/index');
+/** The visible project's rows in every table (scope-fixtures.ts), for the main path of every route. */
+let visibleRows: SeededProject;
+let mainPath: MainPathRows;
+
+/** One stored project with a row in every table an id can name (scope-fixtures.ts `seedProject`). */
+async function seed(projectId: string, label: string): Promise<Seeded & { project: SeededProject }> {
   const { getRuntime } = await import('../apps/web/src/runtime');
   const { boss } = await getRuntime();
-  const target = await cloudTargets(pool, boss, organizationId).register({ projectId, displayName: `${label} Project`, defaultRegion: 'europe-west1' });
-  const environment = await applications(pool, organizationId).createProjectEnvironment(target.id, { name: `${label.toLowerCase()}-env`, protectionTier: 'standard' });
-  const one = async (sql: string, values: unknown[]) => String((await pool.query<{ id: string }>(sql, values)).rows[0]!.id);
-  const managedResourceId = await one(
-    `INSERT INTO managed_resources (organization_id, environment_id, resource_type, name, spec, status)
-     VALUES ($1, $2, 'service', $3, '{}'::jsonb, 'healthy') RETURNING id`,
-    [organizationId, environment.id, `${label.toLowerCase()}-svc`]);
-  const externalResourceId = await one(
-    `INSERT INTO external_resources (organization_id, cloud_target_id, resource_type, native_name, region)
-     VALUES ($1, $2, 'service', $3, 'europe-west1') RETURNING id`,
-    [organizationId, target.id, `${label.toLowerCase()}-ext`]);
-  const operationId = await one(
-    `INSERT INTO operations (organization_id, operation_type, ownership, resource_id, resource_name, cloud_target_id, environment_id, status)
-     VALUES ($1, 'db_backup', 'managed', $2, $3, $4, $5, 'succeeded') RETURNING id`,
-    [organizationId, managedResourceId, `${label.toLowerCase()}-svc`, target.id, environment.id]);
-  const deploymentId = await one(
-    `INSERT INTO deployments (organization_id, environment_id, managed_resource_id, source_config, commit_sha, actor, status)
-     VALUES ($1, $2, $3, '{}'::jsonb, 'abc1234', 'someone@example.com', 'succeeded') RETURNING id`,
-    [organizationId, environment.id, managedResourceId]);
-  const auditId = await one(
-    `INSERT INTO audit_log (organization_id, application_id, environment_id, cloud_target_id, actor, action, outcome, details)
-     VALUES ($1, $2, $3, $4, 'someone@example.com', 'environment_created', 'succeeded', $5::jsonb) RETURNING id`,
-    [organizationId, environment.applicationId, environment.id, target.id, JSON.stringify({ projectId, name: `${label.toLowerCase()}-env` })]);
+  const project = await seedProject(pool, boss, organizationId, projectId, label);
+  const { rows } = project;
   return {
-    targetId: target.id, environmentId: environment.id, applicationId: environment.applicationId,
-    managedResourceId, externalResourceId, operationId, deploymentId, auditId,
+    targetId: rows.cloud_targets!, environmentId: rows.environments!, applicationId: rows.applications!,
+    managedResourceId: rows.managed_resources!, externalResourceId: rows.external_resources!,
+    operationId: rows.operations!, deploymentId: rows.deployments!, auditId: project.auditEntry, project,
   };
 }
+
+/** What the main path of a route needs (route-walk-fakes.ts). */
+const walkWorld = (): WalkWorld => ({ pool, organizationId, visible: visibleRows });
 
 beforeAll(async () => {
   database = await createTestDatabase();
@@ -116,8 +125,11 @@ beforeAll(async () => {
     await pool.end().catch(() => {});
   };
   organizationId = (await import('../packages/db/src/index')).DEFAULT_ORGANIZATION_ID;
-  visible = await seed(VISIBLE_PROJECT, 'Visible');
+  const seenProject = await seed(VISIBLE_PROJECT, 'Visible');
+  visible = seenProject;
+  visibleRows = seenProject.project;
   hidden = await seed(HIDDEN_PROJECT, 'Hidden');
+  mainPath = await seedMainPathRows(walkWorld(), 'visibility');
   googleStates.set(VISIBLE_PROJECT, 'ACTIVE');
   googleStates.set(HIDDEN_PROJECT, 'NOT_VISIBLE');
   // The hidden project is another account's: that account reaches it (so this one cannot disconnect it unseen).
@@ -312,10 +324,19 @@ describe('an account that cannot reach a stored project', () => {
       cloudTargetId: hidden.targetId, environmentId: hidden.environmentId, applicationId: hidden.applicationId, projectId: HIDDEN_PROJECT,
     };
     const notFound = JSON.stringify({ error: 'Not found.' });
+    const { addressRules } = await import('../apps/web/src/project-scope');
+    const allow = new AllowList(FILTERED_READS_NOT_ANSWERED);
     let calls = 0;
     for (const route of await routes()) {
-      // Path parameters name nothing here (random ids): only the query or the body names the hidden project.
+      // A change is sent with path parameters that name nothing (random ids): only the query or the
+      // body names the hidden project, and the change is never made.
       const params = { id: randomUUID(), origin: 'managed' };
+      // A read is opened at the address of something the account reaches, with the query that reaches
+      // its main path: so a filter is compared on what the handler answers, not on an early refusal.
+      const template = `/api/${route.name}`;
+      const reachable = mainPathAddress(walkWorld(), mainPath, addressRules, template).params;
+      const main = mainPathQuery(walkWorld(), mainPath)[template];
+      const filtered = (key: string, value: string) => `?${[main, `${key}=${value}`].filter(Boolean).join('&')}`;
       for (const method of METHODS) {
         const entry = `${method} ${route.name}`;
         if (!route.module[method] || SKIPPED.has(entry)) continue;
@@ -333,13 +354,20 @@ describe('an account that cannot reach a stored project', () => {
           if (key !== 'projectId' && parameterDecision('query', key, `/api/${route.name}`)?.kind === 'filter') {
             // The id only narrows what is listed (docs/adr/0006). The handler answers, with nothing of
             // the project, and with the answer an id that names nothing gets.
-            const withNothing = await call(route, method, params, { query: `?${key}=${randomUUID()}` });
+            const read = method === 'GET';
+            const hiddenAnswer = read ? await call(route, method, reachable, { query: filtered(key, value) }) : inQuery;
+            const hiddenText = read ? await hiddenAnswer.text() : queryText;
+            const withNothing = await call(route, method, read ? reachable : params, { query: read ? filtered(key, randomUUID()) : `?${key}=${randomUUID()}` });
             const nothingText = await withNothing.text();
-            calls++;
+            calls += read ? 2 : 1;
             filters++;
-            if (leaks(queryText.replaceAll(value, '')).length) failures.push(`${entry}?${key}= the hidden one shows ${leaks(queryText.replaceAll(value, '')).join(', ')}`);
-            if (inQuery.status !== withNothing.status || stable(queryText) !== stable(nothingText)) {
-              failures.push(`${entry}?${key}= the hidden one: ${inQuery.status} ${queryText.slice(0, 160)}, an id of nothing: ${withNothing.status} ${nothingText.slice(0, 160)}`);
+            // The read answered from its main path: a success, or an answer listed with its reason.
+            if (read && withNothing.status >= 300 && !allow.accepts(entry, withNothing.status)) {
+              failures.push(`${entry}?${key}= an id of nothing, at the address of something the account reaches: ${withNothing.status} ${nothingText.slice(0, 160)}`);
+            }
+            if (leaks(hiddenText.replaceAll(value, '')).length) failures.push(`${entry}?${key}= the hidden one shows ${leaks(hiddenText.replaceAll(value, '')).join(', ')}`);
+            if (hiddenAnswer.status !== withNothing.status || stable(hiddenText) !== stable(nothingText)) {
+              failures.push(`${entry}?${key}= the hidden one: ${hiddenAnswer.status} ${hiddenText.slice(0, 160)}, an id of nothing: ${withNothing.status} ${nothingText.slice(0, 160)}`);
             }
           } else if (inQuery.status !== 404 || queryText !== notFound) {
             failures.push(`${entry}?${key}= the hidden one: ${inQuery.status} ${queryText.slice(0, 160)}`);
@@ -369,6 +397,7 @@ describe('an account that cannot reach a stored project', () => {
       }
     }
     expect(failures).toEqual([]);
+    expect(allow.unused(), 'listed in FILTERED_READS_NOT_ANSWERED, but now answered').toEqual([]);
     expect(calls).toBeGreaterThan(1500);
     // Both rules were walked: a filter on many routes, and an address (a body field on every route, a project's name in any query).
     expect(filters).toBeGreaterThan(200);

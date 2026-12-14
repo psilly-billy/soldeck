@@ -120,6 +120,9 @@ function toAuditLogEntry(row: AuditLogRow): AuditLogEntry {
  */
 const PROJECT_BOUND_INSTALL_ACTIONS = ['install_copy_confirmed', 'install_copy_answer_cleared', 'install_take_over'] as const;
 
+/** "Create project" (project-creation.ts). Kept here as text: this file does not load the creation code. */
+const PROJECT_CREATED_ACTION = 'project_created';
+
 /**
  * `hiddenCloudTargetIds`: projects the signed-in account cannot reach (project-reach.ts). Their
  * entries are left out everywhere: entries of the project, of its Environments, of a grouping
@@ -132,9 +135,24 @@ const PROJECT_BOUND_INSTALL_ACTIONS = ['install_copy_confirmed', 'install_copy_a
  * of, which lives on for a project it cannot see, reads like a deleted one: its entries stay up to
  * the last one that ties it to a project the account reaches (the end of that deletion), later
  * ones are left out, and none carries its current name.
+ *
+ * `viewer`: the signed-in Google account. A "Create project" entry follows the creation it is
+ * about: one with no project (refused, failed, cancelled, unknown, or created but not added) is
+ * shown only to the account that asked; one with its project is shown to the accounts that reach
+ * that project, and to any account other than the one that asked without the billing account ID.
+ * Left out (internal callers): every entry, as stored.
  */
-export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloudTargetIds: readonly string[] = []) {
+export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloudTargetIds: readonly string[] = [],
+  viewer?: string | null) {
   const hidden = [...hiddenCloudTargetIds];
+  const viewerAccount = viewer === undefined ? undefined : (viewer ?? '').trim().toLowerCase();
+  /** The parameters `visibleEntry(first)` reads, from `$first` on: the hidden ids (when any), then the viewer (when given). */
+  const visibilityValues = (): unknown[] => [...(hidden.length ? [hidden] : []), ...(viewerAccount !== undefined ? [viewerAccount] : [])];
+  const hiddenAt = (first: number) => (hidden.length ? first : null);
+  const viewerAt = (first: number) => (viewerAccount === undefined ? null : first + (hidden.length ? 1 : 0));
+  /** `$n`: the viewer. A "Create project" entry with no project is the asking account's only. */
+  const creationEntryRule = (n: number) =>
+    `NOT (al.action = '${PROJECT_CREATED_ACTION}' AND al.cloud_target_id IS NULL AND lower(al.actor) <> $${n}::text)`;
   const SELECT_AUDIT_ENTRY = selectAuditEntry('a.name');
   /** `$n` is the hidden Cloud Target ids. */
   const selectVisibleEntry = (n: number) => hidden.length === 0 ? SELECT_AUDIT_ENTRY
@@ -195,7 +213,7 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
    * its own entry) covers Environments of projects it does not name, so nothing in it can be shown
    * to an account that has any hidden project: it is left out whole, with its count and its ids.
    */
-  const visibleEntry = (n: number) => hidden.length === 0 ? 'TRUE' : `(
+  const hiddenEntryRule = (n: number) => `(
     (al.cloud_target_id IS NULL OR NOT (al.cloud_target_id = ANY($${n}::uuid[])))
     AND NOT (al.cloud_target_id IS NULL AND al.action = ANY('{${PROJECT_BOUND_INSTALL_ACTIONS.join(',')}}'::text[]))
     AND NOT EXISTS (SELECT 1 FROM environments he WHERE he.organization_id = al.organization_id
@@ -207,6 +225,23 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
       OR NOT ((al.details->>'deletionId') IN (SELECT deletion_id FROM hidden_deletions)))
     AND NOT EXISTS (SELECT 1 FROM cloud_targets hp WHERE hp.organization_id = al.organization_id
       AND hp.id = ANY($${n}::uuid[]) AND ${mentionsProjectIdSql('al.details::text', 'hp.project_id')}))`;
+  /** True for an entry the account may see. Its parameters start at `$first` (`visibilityValues`). */
+  const visibleEntry = (first: number) => {
+    const rules: string[] = [];
+    const h = hiddenAt(first);
+    const v = viewerAt(first);
+    if (h !== null) rules.push(hiddenEntryRule(h));
+    if (v !== null) rules.push(creationEntryRule(v));
+    return rules.length ? rules.join(' AND ') : 'TRUE';
+  };
+  /** What a "Create project" entry shows an account other than the one that asked: no billing account ID. */
+  function forViewer(entry: AuditLogEntry): AuditLogEntry {
+    if (viewerAccount === undefined || entry.action !== PROJECT_CREATED_ACTION || entry.actor.trim().toLowerCase() === viewerAccount) return entry;
+    const details = entry.details && typeof entry.details === 'object' && !Array.isArray(entry.details)
+      ? Object.fromEntries(Object.entries(entry.details as Record<string, unknown>).filter(([key]) => key !== 'billingAccount'))
+      : entry.details;
+    return { ...entry, details: details as AuditLogEntry['details'] };
+  }
   /**
    * Makes each install answer or take-over in `entries` speak for every entry of the same click
    * the account may see: the Environments counted together, the install ids together, and
@@ -280,11 +315,10 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
 
       const conditions: string[] = ['al.organization_id = $1'];
       const values: unknown[] = [organizationId];
-      let hiddenParam: number | null = null;
-      if (hidden.length) {
-        values.push(hidden);
-        hiddenParam = values.length;
-        conditions.push(visibleEntry(hiddenParam));
+      const hiddenParam = hiddenAt(values.length + 1);
+      if (visibilityValues().length) {
+        conditions.push(visibleEntry(values.length + 1));
+        values.push(...visibilityValues());
       }
 
       if (filter.applicationId) {
@@ -374,7 +408,7 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
       const { rows } = await pool.query<AuditLogRow>(sql, values);
       const hasMore = rows.length > limit;
       const pageRows = hasMore ? rows.slice(0, limit) : rows;
-      const entries = pageRows.map(toAuditLogEntry);
+      const entries = pageRows.map(toAuditLogEntry).map(forViewer);
       const nextCursor = hasMore && entries.length > 0 ? entries[entries.length - 1].id : null;
       if (mergeInstallEvents) await mergeInstallEventEntries(entries);
 
@@ -386,7 +420,7 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
       const { rows } = await pool.query<{ id: string }>(
         `${visibilityCte(2)}
          SELECT al.id::text AS id FROM audit_log al WHERE al.organization_id = $1 AND ${visibleEntry(2)}`,
-        hidden.length ? [organizationId, hidden] : [organizationId],
+        [organizationId, ...visibilityValues()],
       );
       return rows.map(row => row.id);
     },
@@ -399,13 +433,13 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
         `${visibilityCte(3)}
          ${selectVisibleEntry(3)}
          WHERE al.organization_id = $1 AND al.id = $2::bigint AND ${visibleEntry(3)}`,
-        hidden.length ? [organizationId, id, hidden] : [organizationId, id],
+        [organizationId, id, ...visibilityValues()],
       );
       if (!row) {
         throw new AuditLogEntryNotFound(NOT_FOUND_MESSAGE);
       }
       // An entry of an install answer or a take-over opens as the whole click, as the list shows it.
-      const entry = toAuditLogEntry(row);
+      const entry = forViewer(toAuditLogEntry(row));
       await mergeInstallEventEntries([entry]);
       return entry;
     },
@@ -479,7 +513,7 @@ export function auditLogExplorer(pool: Pool, organizationId: string, hiddenCloud
     },
 
     async listFilterOptions(): Promise<AuditLogFilterOptions> {
-      const visibleParams = hidden.length ? [organizationId, hidden] : [organizationId];
+      const visibleParams = [organizationId, ...visibilityValues()];
       const [actionsRes, outcomesRes, appsRes, envsRes, targetsRes] = await Promise.all([
         pool.query<{ action: string }>(
           `${visibilityCte(2)}

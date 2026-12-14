@@ -312,7 +312,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
         </div>
       </header>
-      <InstallPrompt pathname={pathname} />
+      <InstallPrompt pathname={pathname} account={session?.actor ?? null} />
       <ViewerContext.Provider value={session?.actor ?? null}>{children}</ViewerContext.Provider>
     </div>
   </div></EnsureSensitiveProvider>;

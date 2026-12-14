@@ -126,6 +126,8 @@ Click **Create project** and fill in:
 
 Click **Continue** to see a summary of what Soldeck will ask Google to do. Click **Create project** to create the project as you and, if you chose a billing account, link it. Nothing else happens: no bucket is created and no APIs are turned on.
 
+Soldeck's background worker does this, so you can close the window or the browser at any time. When you come back, the project chooser shows how the creation went. Until Soldeck asks Google, you can cancel it. See [Creating a project](projects.md#creating-a-project).
+
 Soldeck then starts managing the new project and opens it. If there is something to read first, such as billing that could not be linked, the dialog stays open and offers **Open project**.
 
 Your account needs `resourcemanager.projects.create` where the project goes, and `billing.resourceAssociate` on the billing account. Most resources need billing. Without a billing account, most things you deploy fail until you link one. See [Projects](projects.md) for more.

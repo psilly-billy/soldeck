@@ -7,7 +7,7 @@ import { createDatabase, DEFAULT_ORGANIZATION_ID, migrate } from '../packages/db
 import { listProjectAccess, upsertProjectAccess } from '../packages/db/src/account-access';
 import { SignInRequiredError } from '../apps/worker/src/gcp-user-credentials';
 import {
-  accountDiscoveryRoutes, DISCOVERY_CONCURRENCY, HIERARCHY_TTL_MS, resetAccountDiscovery, waitForDiscoveryCheck,
+  accountDiscoveryRoutes, DISCOVERY_CONCURRENCY, noteCreatedProject, HIERARCHY_TTL_MS, resetAccountDiscovery, waitForDiscoveryCheck,
   type AccountDiscovery, type AccountDiscoveryDependencies, type ManagedTarget,
 } from '../apps/web/src/account-discovery-api';
 import { createTestDatabase, type TestDatabase } from './test-database';
@@ -165,6 +165,18 @@ describe('GET /api/account/discovery', () => {
     expect(failed.status).toBe(503);
     expect((await failed.json()).error).toBe('Soldeck could not list your Google Cloud projects. Try again in a minute.');
   });
+  test('a project the worker created while no browser followed it is listed in its place, not as missing', async () => {
+    const { accounts } = setup();
+    const noteCreatedProjects = vi.fn(async (actor: ActorContext) => {
+      noteCreatedProject(actor.googleEmail ?? actor.actor, { projectId: 'made-by-worker', projectNumber: null, displayName: 'Made', parent: null });
+    });
+    const withNotes = accountDiscoveryRoutes(async () => ({ pool, accounts, listTargets: async () => [{ id: 'made-by-worker', projectId: 'made-by-worker', displayName: 'Made', status: 'verified' }], noteCreatedProjects }));
+    const discovery = await body(await withNotes.GET(get()));
+    expect(noteCreatedProjects).toHaveBeenCalledTimes(1);
+    const made = discovery.projects.find(project => project.projectId === 'made-by-worker');
+    expect(made).toBeDefined();
+    expect(made?.missing).toBeUndefined();
+  });
 });
 
 describe('POST /api/account/discovery/check', () => {
@@ -240,7 +252,6 @@ describe('POST /api/account/discovery/check', () => {
     await watched.POST(post('?refresh=1'));
     await waitForDiscoveryCheck(ACCOUNT);
     expect([...used].sort()).toEqual(['checkProject', 'listHierarchy']);
-    void routes;
   });
 });
 

@@ -11,9 +11,10 @@ import { SignInRequiredError } from '../apps/worker/src/gcp-user-credentials';
 import { accountDiscoveryRoutes, resetAccountDiscovery, type AccountDiscovery } from '../apps/web/src/account-discovery-api';
 import { activityEventFromEntries } from '../apps/web/src/lib/activity';
 import {
-  NEW_PROJECT_ACCESS_PENDING, projectCreationRoutes, resetProjectCreations, waitForProjectCreation,
+  advanceProjectCreationWith, NEW_PROJECT_ACCESS_PENDING, projectCreationRoutes, resetProjectCreations, waitForProjectCreation,
   type ProjectCreationDependencies, type ProjectCreationOptions, type ProjectCreationRun,
 } from '../apps/web/src/project-creation-api';
+import { WAITING_FOR_SIGN_IN } from '../packages/db/src/project-creation';
 import { createHarness } from './harness';
 
 const ACCOUNT = 'you@example.com';
@@ -26,9 +27,11 @@ let harness: Awaited<ReturnType<typeof createHarness>>;
 beforeAll(async () => { harness = await createHarness(); }, 30_000);
 afterAll(async () => { await harness?.close(); }, 30_000);
 
-beforeEach(() => {
+beforeEach(async () => {
   resetProjectCreations();
   resetAccountDiscovery();
+  // Each test starts with no creation: "the latest creation" is the test's own.
+  await harness.pool.query('DELETE FROM project_creations');
 });
 
 interface Call { url: URL; method: string; body?: Record<string, unknown>; quotaProject: string | null }
@@ -49,6 +52,8 @@ interface GoogleScript {
   billingListError?: Error;
   /** Project IDs the account can already see. */
   ownProjects?: string[];
+  /** Projects as Resource Manager v3 `projects.get` answers them, or an error to throw. */
+  projects?: Record<string, Record<string, unknown> | Error>;
   /** Held until released: lets a test look at a creation while it runs. */
   gate?: Promise<void>;
 }
@@ -101,6 +106,7 @@ function simulatedGoogle(script: GoogleScript = {}) {
         }
         const project = /^cloudresourcemanager\.googleapis\.com\/v3\/projects\/([a-z0-9-]+)$/.exec(path)?.[1];
         if (method === 'GET' && project) {
+          if (script.projects?.[project]) return answer(script.projects[project]);
           if (script.ownProjects?.includes(project)) return answer({ projectId: project, state: 'ACTIVE' });
           throw new GcpApiError('Google Cloud refused this for your Google account.', 403, 'x');
         }
@@ -116,7 +122,7 @@ function setup(script: GoogleScript = {}, options: { hierarchy?: Partial<GcpAcco
   const accounts = new FakeAccountAccessAdapter();
   accounts.hierarchy = { account: ACCOUNT, organizations: [], folders: [], projects: [], notes: [], ...options.hierarchy };
   const deps: ProjectCreationDependencies = {
-    pool: harness.pool, accounts, creator: google.creator,
+    pool: harness.pool, boss: harness.boss, accounts, creator: google.creator,
     targets: async actor => {
       expect(actor.organizationId).toBe(DEFAULT_ORGANIZATION_ID);
       return harness.targets;
@@ -295,13 +301,15 @@ describe('creating a project', () => {
     expect(response.status).toBe(202);
     expect(response.headers.get('cache-control')).toContain('no-store');
     const started = (await response.json() as { creation: ProjectCreationRun }).creation;
+    // Recorded and queued; Google is asked nothing by the request itself.
     expect(started).toMatchObject({
-      projectId, displayName: "Bob's shop!", parent: null, parentName: 'No organisation', billing: 'none', status: 'running', step: 'creating',
+      projectId, displayName: "Bob's shop!", parent: null, parentName: 'No organisation', billing: 'none', status: 'running', step: 'queued',
     });
+    expect(calls).toEqual([]);
 
     await waitForProjectCreation(ACCOUNT, projectId);
     const done = (await (await routes.GET(get(`?id=${started.id}`))).json() as { creation: ProjectCreationRun }).creation;
-    expect(done).toMatchObject({ status: 'succeeded', billing: 'none', error: null, note: null });
+    expect(done).toMatchObject({ status: 'succeeded', billing: 'none', error: null, note: null, project: 'created', waiting: null });
 
     // Google was asked to create the project once, with no parent, and then only for the operation.
     expect(calls.map(call => `${call.method} ${call.url.hostname}${call.url.pathname}`)).toEqual([
@@ -309,7 +317,8 @@ describe('creating a project', () => {
       'GET cloudresourcemanager.googleapis.com/v3/operations/cp.1234567890',
       'GET cloudresourcemanager.googleapis.com/v3/operations/cp.1234567890',
     ]);
-    expect(calls[0]!.body).toEqual({ projectId, displayName: "Bob's shop!" });
+    // The only label Soldeck sets: the creation's id, so a restarted worker recognises the project.
+    expect(calls[0]!.body).toEqual({ projectId, displayName: "Bob's shop!", labels: { 'soldeck-creation': started.id } });
     expect(calls.every(call => call.quotaProject === null)).toBe(true);
 
     // The Cloud Target exists, with a name Soldeck accepts and the chosen region, and its check is queued.
@@ -346,7 +355,8 @@ describe('creating a project', () => {
     calls.length = 0;
     const response = await routes.POST(post(request(projectId, { parent: ORGANIZATION, billingAccount: BILLING, defaultRegion: 'us-central1' })));
     expect(response.status).toBe(202);
-    expect((await response.json()).creation).toMatchObject({
+    const started = (await response.json() as { creation: ProjectCreationRun }).creation;
+    expect(started).toMatchObject({
       parentName: 'example.com', billingAccountName: 'My billing account', billing: 'pending',
     });
     await waitForProjectCreation(ACCOUNT, projectId);
@@ -356,7 +366,7 @@ describe('creating a project', () => {
       'GET cloudresourcemanager.googleapis.com/v3/operations/cp.1234567890',
       `PUT cloudbilling.googleapis.com/v1/projects/${projectId}/billingInfo`,
     ]);
-    expect(calls[0]!.body).toEqual({ projectId, displayName: 'Example project', parent: ORGANIZATION });
+    expect(calls[0]!.body).toEqual({ projectId, displayName: 'Example project', parent: ORGANIZATION, labels: { 'soldeck-creation': started.id } });
     expect(calls[2]!.body).toEqual({ billingAccountName: BILLING });
 
     const creation = (await (await routes.GET(get())).json() as { creation: ProjectCreationRun }).creation;
@@ -445,6 +455,9 @@ describe('creating a project', () => {
 
     await routes.POST(post(request(projectId, { parent: ORGANIZATION })));
     await waitForProjectCreation(ACCOUNT, projectId);
+    // The worker created it; the project chooser hands recent creations to the list (no browser followed it).
+    const { noteRecentlyCreatedProjects } = await import('../apps/web/src/project-creation-api');
+    await noteRecentlyCreatedProjects(harness.pool, { organizationId: DEFAULT_ORGANIZATION_ID, actor: ACCOUNT, googleEmail: ACCOUNT });
     const after = await (await discovery.GET(new Request(`${BASE}/api/account/discovery`))).json() as AccountDiscovery;
     const listed = after.projects.find(project => project.projectId === projectId);
     // Google's search (the fake hierarchy) still does not list it: it is shown anyway, in its place, not as missing.
@@ -455,12 +468,48 @@ describe('creating a project', () => {
   });
 });
 
+describe('recognising the project a creation asked for', () => {
+  test("projects.get as Google answers it: this creation's label, another project with the ID, none, or no answer", async () => {
+    const marker = '11111111-2222-4333-8444-555555555555';
+    // Shaped like Resource Manager v3 `projects.get`.
+    const project = (labels?: Record<string, string>, state = 'ACTIVE') => ({
+      name: 'projects/100000000001', parent: 'organizations/123456789012', projectId: 'example-ours', state,
+      displayName: 'Example project', createTime: '2026-12-14T10:00:00.000Z', updateTime: '2026-12-14T10:00:00.000Z',
+      etag: 'W/"abc"', ...(labels ? { labels } : {}),
+    });
+    const ours = setup({ projects: { 'example-ours': project({ 'soldeck-creation': marker }) } });
+    expect(await ours.creator.findCreatedProject('example-ours', marker)).toEqual({ found: 'ours', active: true });
+    const other = setup({ projects: { 'example-ours': project({ team: 'shop' }) } });
+    expect(await other.creator.findCreatedProject('example-ours', marker)).toEqual({ found: 'other', active: true });
+    const deleting = setup({ projects: { 'example-ours': project({ 'soldeck-creation': marker }, 'DELETE_REQUESTED') } });
+    expect(await deleting.creator.findCreatedProject('example-ours', marker)).toEqual({ found: 'ours', active: false });
+    // 403 (no such project, or not visible to the account) and 404 alike: none.
+    const hidden = setup();
+    expect(await hidden.creator.findCreatedProject('example-ours', marker)).toEqual({ found: 'none', active: false });
+    const missing = setup({ projects: { 'example-ours': new GcpApiError('Not found.', 404, 'x') } });
+    expect(await missing.creator.findCreatedProject('example-ours', marker)).toEqual({ found: 'none', active: false });
+    // No answer says nothing about the project: the worker tries again later.
+    const down = setup({ projects: { 'example-ours': new GcpApiError('backend error', 503, 'x') } });
+    await expect(down.creator.findCreatedProject('example-ours', marker)).rejects.toThrow();
+  });
+
+  test('the ID is taken by the very project this creation asked for (Google accepted, the answer was lost): it goes on', async () => {
+    const projectId = freshId('lost-answer');
+    const script: GoogleScript = { createError: new GcpApiError('Requested entity already exists', 409, 'x') };
+    const { routes, calls } = setup(script);
+    const started = (await (await routes.POST(post(request(projectId)))).json() as { creation: ProjectCreationRun }).creation;
+    script.projects = { [projectId]: { projectId, state: 'ACTIVE', labels: { 'soldeck-creation': started.id } } };
+    await waitForProjectCreation(ACCOUNT, projectId);
+    expect((await (await routes.GET(get())).json()).creation).toMatchObject({ status: 'succeeded', project: 'created', error: null });
+    expect(calls.filter(call => call.method === 'POST' && call.url.pathname === '/v3/projects')).toHaveLength(1);
+    expect(await targetFor(projectId)).not.toBeNull();
+  });
+});
+
 describe('one creation per project ID', () => {
   test('a double click (two POSTs at once) and a repeated POST create the project once', async () => {
     const projectId = freshId();
-    let open!: () => void;
-    const gate = new Promise<void>(resolve => { open = resolve; });
-    const { routes, calls } = setup({ gate });
+    const { routes, calls } = setup();
     const [first, second] = await Promise.all([routes.POST(post(request(projectId))), routes.POST(post(request(projectId)))]);
     expect([first.status, second.status].sort()).toEqual([200, 202]);
     const runs = await Promise.all([first.json(), second.json()]) as Array<{ creation: ProjectCreationRun }>;
@@ -468,11 +517,13 @@ describe('one creation per project ID', () => {
 
     // A reload or a second tab sees the running creation.
     const current = (await (await routes.GET(get())).json() as { creation: ProjectCreationRun }).creation;
-    expect(current).toMatchObject({ id: runs[0]!.creation.id, status: 'running', step: 'creating' });
+    expect(current).toMatchObject({ id: runs[0]!.creation.id, status: 'running', step: 'queued' });
     const third = await routes.POST(post(request(projectId)));
     expect(third.status).toBe(200);
+    // One job was queued for the worker, not three.
+    const { rows: jobs } = await harness.pool.query(`SELECT 1 FROM pgboss.job WHERE name = 'project-creation' AND data->>'creationId' = $1`, [runs[0]!.creation.id]);
+    expect(jobs).toHaveLength(1);
 
-    open();
     await waitForProjectCreation(ACCOUNT, projectId);
     // Once it is done, the same request still answers the finished creation and asks Google nothing.
     const fourth = await routes.POST(post(request(projectId, { displayName: 'Another name' })));
@@ -493,13 +544,17 @@ describe('one creation per project ID', () => {
 });
 
 describe('when Google refuses', () => {
+  /** Google refuses the create request itself. The request was accepted (202); the creation ends failed. */
   async function refusedAtOnce(script: GoogleScript, overrides: Record<string, unknown> = {}) {
     const projectId = freshId('refused');
     const context = setup(script);
     const response = await context.routes.POST(post(request(projectId, overrides)));
-    const body = await response.json() as { error: string; code: string; kind?: string; field?: string; creation?: ProjectCreationRun };
+    expect(response.status).toBe(202);
+    await waitForProjectCreation(ACCOUNT, projectId);
+    const creation = (await (await context.routes.GET(get())).json() as { creation: ProjectCreationRun }).creation;
+    expect(creation).toMatchObject({ projectId, status: 'failed', project: 'not_created', cloudTargetId: null });
     const entries = (await entriesFor(projectId)).filter(entry => entry.action === 'project_created');
-    return { ...context, projectId, response, body, entries };
+    return { ...context, projectId, creation, entries };
   }
 
   test('ID taken (409, and the 400 "already in use" variant): a clear message on the ID field, nothing added', async () => {
@@ -507,9 +562,8 @@ describe('when Google refuses', () => {
       new GcpApiError('Requested entity already exists', 409, 'x'),
       new GcpApiError('Project ID is already in use by another project.', 400, 'x'),
     ]) {
-      const { response, body, entries, projectId, calls } = await refusedAtOnce({ createError });
-      expect(response.status).toBe(409);
-      expect(body).toMatchObject({ error: PROJECT_ID_TAKEN_MESSAGE, code: 'project_id_taken', field: 'projectId' });
+      const { creation, entries, projectId, calls } = await refusedAtOnce({ createError });
+      expect(creation.error).toEqual({ message: PROJECT_ID_TAKEN_MESSAGE, kind: 'id_taken', field: 'projectId' });
       expect(await targetFor(projectId)).toBeNull();
       expect(entries).toHaveLength(1);
       expect(entries[0]).toMatchObject({ actor: ACCOUNT, outcome: 'refused', cloudTargetId: null });
@@ -523,43 +577,50 @@ describe('when Google refuses', () => {
   test('ID taken by a project of the same account says so', async () => {
     const projectId = freshId('owned');
     const { routes } = setup({ createError: new GcpApiError('Requested entity already exists', 409, 'x'), ownProjects: [projectId] });
-    const response = await routes.POST(post(request(projectId)));
-    expect(response.status).toBe(409);
-    expect(await response.json()).toMatchObject({ error: PROJECT_ID_OWNED_MESSAGE, code: 'project_id_taken', field: 'projectId' });
+    expect((await routes.POST(post(request(projectId)))).status).toBe(202);
+    await waitForProjectCreation(ACCOUNT, projectId);
+    const creation = (await (await routes.GET(get())).json() as { creation: ProjectCreationRun }).creation;
+    expect(creation).toMatchObject({ status: 'failed', error: { message: PROJECT_ID_OWNED_MESSAGE, kind: 'id_taken', field: 'projectId' } });
+    expect(await targetFor(projectId)).toBeNull();
   });
 
-  test("permission denied on the parent on the first call: 403 gcp_permission_denied with Google's reason", async () => {
+  test("permission denied on the parent on the first call: Google's reason, on the parent field", async () => {
     const reason = "Your Google account doesn't have resourcemanager.projects.create on organizations/123456789012.";
-    const { response, body, entries, projectId } = await refusedAtOnce({ createError: new GcpApiError(reason, 403, 'x') }, { parent: ORGANIZATION });
-    expect(response.status).toBe(403);
-    expect(body).toMatchObject({ error: reason, code: 'gcp_permission_denied', kind: 'permission', field: 'parent' });
+    const { creation, entries, projectId } = await refusedAtOnce({ createError: new GcpApiError(reason, 403, 'x') }, { parent: ORGANIZATION });
+    expect(creation.error).toEqual({ message: reason, kind: 'permission', field: 'parent' });
     expect(await targetFor(projectId)).toBeNull();
     expect(entries.map(entry => [entry.actor, entry.outcome, entry.details.reason])).toEqual([[ACCOUNT, 'refused', reason]]);
   });
 
   test('an invalid ID or name that only Google knows about, and an organisation policy', async () => {
     const invalid = await refusedAtOnce({ createError: new GcpApiError('project_id is reserved', 400, 'x') });
-    expect(invalid.response.status).toBe(400);
-    expect(invalid.body).toMatchObject({
-      error: 'Google did not accept this project. Google said: project_id is reserved.', code: 'project_creation_refused', field: 'projectId',
+    expect(invalid.creation.error).toEqual({
+      message: 'Google did not accept this project. Google said: project_id is reserved.', kind: 'invalid', field: 'projectId',
     });
     const policy = await refusedAtOnce({
       createError: new GcpApiError('An organization policy (constraints/resourcemanager.allowedProjectParents) does not allow this.', 400, 'x'),
     });
-    expect(policy.response.status).toBe(403);
-    expect(policy.body).toMatchObject({
-      error: 'An organization policy (constraints/resourcemanager.allowedProjectParents) does not allow this.', kind: 'org_policy',
+    expect(policy.creation.error).toMatchObject({
+      message: 'An organization policy (constraints/resourcemanager.allowedProjectParents) does not allow this.', kind: 'org_policy',
     });
   });
 
-  test('sign-in expired: 401 sign_in_required, nothing recorded, and the same ID can be tried again', async () => {
-    const { response, body, entries, projectId, routes } = await refusedAtOnce({ createError: new SignInRequiredError() });
-    expect(response.status).toBe(401);
-    expect(body.code).toBe('sign_in_required');
-    expect(entries).toEqual([]);
-    expect(await targetFor(projectId)).toBeNull();
-    // The refusal was this request's answer: it is not offered to a reload as "the latest creation".
-    expect(await (await routes.GET(get())).json()).toEqual({ creation: null });
+  test('sign-in expired before Google was asked: the creation waits, says why, and carries on after the sign-in', async () => {
+    const projectId = freshId('signin');
+    const script: GoogleScript = { createError: new SignInRequiredError() };
+    const { routes, deps, calls } = setup(script);
+    const started = (await (await routes.POST(post(request(projectId)))).json() as { creation: ProjectCreationRun }).creation;
+    expect(await advanceProjectCreationWith(deps, ACCOUNT, DEFAULT_ORGANIZATION_ID, started.id)).toEqual({ outcome: 'waiting', again: 30 });
+    const waiting = (await (await routes.GET(get())).json() as { creation: ProjectCreationRun }).creation;
+    expect(waiting).toMatchObject({ id: started.id, status: 'running', waiting: WAITING_FOR_SIGN_IN, error: null });
+    expect(await entriesFor(projectId)).toEqual([]);
+    // Signed in again: the next step looks for the project first (Google may have it), then asks once.
+    script.createError = undefined;
+    expect(await advanceProjectCreationWith(deps, ACCOUNT, DEFAULT_ORGANIZATION_ID, started.id)).toEqual({ outcome: 'settled' });
+    expect((await (await routes.GET(get())).json()).creation).toMatchObject({ status: 'succeeded', waiting: null, project: 'created' });
+    expect(calls.filter(call => call.method === 'POST' && call.url.pathname === '/v3/projects')).toHaveLength(2);
+    expect(calls.filter(call => call.method === 'GET' && call.url.pathname === `/v3/projects/${projectId}`)).toHaveLength(1);
+    expect((await entriesFor(projectId)).filter(entry => entry.action === 'project_created')).toHaveLength(1);
   });
 
   test("quota refusal arriving in the operation's error: the run fails with Google's reason and nothing is added", async () => {
@@ -594,6 +655,51 @@ describe('when Google refuses', () => {
     const creation = (await (await routes.GET(get())).json() as { creation: ProjectCreationRun }).creation;
     expect(creation).toMatchObject({ status: 'failed', error: { kind: 'id_taken', field: 'projectId', message: PROJECT_ID_TAKEN_MESSAGE } });
   });
+
+  test('an answer to the create request that Soldeck cannot read is not a refusal: Google answered 200, so the project may exist', async () => {
+    // Google answered 200 with a body that is no long-running operation.
+    const adapter = new GcpProjectCreationAdapter({ tokens: { requestJson: async <T>() => ({ unexpected: true }) as T } });
+    await expect(adapter.requestProject({ projectId: freshId('unreadable'), displayName: 'Example project', parent: null, marker: 'm' }))
+      .rejects.toMatchObject({ name: 'ProjectCreationRefused', kind: 'unavailable' });
+  });
+});
+
+describe('cancelling a creation (DELETE ?id=)', () => {
+  const del = (query: string) => new Request(`${BASE}/api/account/project-creation${query}`, { method: 'DELETE' });
+
+  test('before Google is asked it ends "cancelled, nothing created"; afterwards, and once ended, it answers 409', async () => {
+    const projectId = freshId('cancel');
+    const { routes, calls, deps } = setup({ looksUntilDone: 2 });
+    const started = (await (await routes.POST(post(request(projectId)))).json() as { creation: ProjectCreationRun }).creation;
+    expect(started.cancellable).toBe(true);
+    expect((await routes.DELETE(del(''))).status).toBe(400);
+    expect((await routes.DELETE(del('?id=not-an-id'))).status).toBe(404);
+    expect((await routes.DELETE(del('?id=00000000-0000-4000-8000-000000000000'))).status).toBe(404);
+
+    const cancelled = await routes.DELETE(del(`?id=${started.id}`));
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.headers.get('cache-control')).toContain('no-store');
+    expect((await cancelled.json() as { creation: ProjectCreationRun }).creation).toMatchObject({
+      id: started.id, status: 'failed', project: 'not_created', cancellable: false, error: { kind: 'cancelled' },
+    });
+    // The worker's step asks Google nothing for it.
+    expect(await advanceProjectCreationWith(deps, ACCOUNT, DEFAULT_ORGANIZATION_ID, started.id)).toEqual({ outcome: 'settled' });
+    expect(calls).toEqual([]);
+    const again = await routes.DELETE(del(`?id=${started.id}`));
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ code: 'project_creation_not_cancellable' });
+    expect((await entriesFor(projectId)).map(entry => entry.outcome)).toEqual(['cancelled']);
+
+    // Asked Google already: 409, and the creation goes on.
+    const later = freshId('cancel-late');
+    const { routes: slowRoutes, deps: slowDeps } = setup({ createError: new GcpApiError('Google Cloud did not answer.', 503, 'x') });
+    const asked = (await (await slowRoutes.POST(post(request(later)))).json() as { creation: ProjectCreationRun }).creation;
+    expect(await advanceProjectCreationWith(slowDeps, ACCOUNT, DEFAULT_ORGANIZATION_ID, asked.id)).toMatchObject({ outcome: 'waiting' });
+    const refused = await slowRoutes.DELETE(del(`?id=${asked.id}`));
+    expect(refused.status).toBe(409);
+    expect((await (await slowRoutes.GET(get(`?id=${asked.id}`))).json() as { creation: ProjectCreationRun }).creation)
+      .toMatchObject({ status: 'running', cancellable: false });
+  });
 });
 
 /**
@@ -621,7 +727,7 @@ describe('with billing, under a folder, and refusals for quota and organisation 
     expect((await response.json()).creation).toMatchObject({ parentName: 'Team projects', billingAccountName: 'My billing account' });
     await waitForProjectCreation(ACCOUNT, projectId);
 
-    expect(calls[0]!.body).toEqual({ projectId, displayName: 'Example project', parent: FOLDER });
+    expect(calls[0]!.body).toMatchObject({ projectId, displayName: 'Example project', parent: FOLDER });
     expect(calls.at(-1)!.body).toEqual({ billingAccountName: BILLING });
     expect(calls.every(call => call.quotaProject === null)).toBe(true);
     expect(forbiddenCalls(calls)).toEqual([]);
@@ -641,16 +747,16 @@ describe('with billing, under a folder, and refusals for quota and organisation 
     expect(text).toContain(`Your Google account doesn't have resourcemanager.projects.create`);
   });
 
-  test('project quota refused on the call itself: 429, nothing added, recorded as refused, and the same ID can be tried again', async () => {
+  test('project quota refused on the call itself: nothing added, recorded as refused, and the same ID can be tried again', async () => {
     const projectId = freshId('quota-now');
     const message = 'Quota exceeded for quota metric \'Project creation requests\' and limit \'Project creation requests per day\'.';
     const { routes, calls } = setup({ createError: new GcpApiError(message, 429, 'x') });
-    const response = await routes.POST(post(request(projectId, { billingAccount: BILLING })));
-    const body = await response.json() as { error: string; code: string; kind?: string };
-    expect(response.status).toBe(429);
-    expect(body.kind).toBe('quota');
-    expect(body.error).toContain('a project limit is reached');
-    expect(body.error).toContain(message);
+    expect((await routes.POST(post(request(projectId, { billingAccount: BILLING })))).status).toBe(202);
+    await waitForProjectCreation(ACCOUNT, projectId);
+    const creation = await latest(routes);
+    expect(creation).toMatchObject({ status: 'failed', project: 'not_created', error: { kind: 'quota' } });
+    expect(creation.error!.message).toContain('a project limit is reached');
+    expect(creation.error!.message).toContain(message);
     expect(calls.some(call => call.method === 'PUT')).toBe(false);
     expect(await targetFor(projectId)).toBeNull();
     expect((await created(projectId)).map(entry => [entry.actor, entry.outcome])).toEqual([[ACCOUNT, 'refused']]);
@@ -698,14 +804,18 @@ describe('with billing, under a folder, and refusals for quota and organisation 
     }
   });
 
-  test('the sign-in is lost after the project exists: the project is added, billing is reported as not linked', async () => {
+  test('the sign-in is lost after the project exists: the creation waits with the project created, then links billing', async () => {
     const projectId = freshId('billing-signin');
-    const { routes } = setup({ billingAccounts, billingError: new SignInRequiredError() });
-    expect((await routes.POST(post(request(projectId, { billingAccount: BILLING })))).status).toBe(202);
-    await waitForProjectCreation(ACCOUNT, projectId);
-    const creation = await latest(routes);
-    expect(creation).toMatchObject({ status: 'succeeded', billing: 'not_linked' });
-    expect(creation.billingReason).toBeTruthy();
+    const script: GoogleScript = { billingAccounts, billingError: new SignInRequiredError() };
+    const { routes, deps, calls } = setup(script);
+    const started = (await (await routes.POST(post(request(projectId, { billingAccount: BILLING })))).json() as { creation: ProjectCreationRun }).creation;
+    expect(await advanceProjectCreationWith(deps, ACCOUNT, DEFAULT_ORGANIZATION_ID, started.id)).toMatchObject({ outcome: 'waiting' });
+    expect(await latest(routes)).toMatchObject({ status: 'running', step: 'linking_billing', billing: 'pending', waiting: WAITING_FOR_SIGN_IN });
+    script.billingError = undefined;
+    expect(await advanceProjectCreationWith(deps, ACCOUNT, DEFAULT_ORGANIZATION_ID, started.id)).toEqual({ outcome: 'settled' });
+    expect(await latest(routes)).toMatchObject({ status: 'succeeded', billing: 'linked', waiting: null });
+    // Google was asked to create the project once.
+    expect(calls.filter(call => call.method === 'POST' && call.url.pathname === '/v3/projects')).toHaveLength(1);
     expect(await targetFor(projectId)).not.toBeNull();
   });
 

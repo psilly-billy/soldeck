@@ -17,7 +17,7 @@ import type { ActorContext } from '../../../packages/core/src/actor';
 import { legacyStateBucketFromEnv } from '../../../packages/core/src/state-location';
 import { findAccessProject, type AccessProject } from '../../../packages/db/src/account-access';
 import {
-  describeLegacyOperator, removeLegacyOperator, type LegacyOperatorDescription, type LegacyOperatorRemoval,
+  legacyOperatorGoogle, type LegacyOperatorDescription, type LegacyOperatorRemoval,
 } from '../../worker/src/gcp-legacy-operator';
 import { GcpApiError } from '../../worker/src/gcp-ops-adapter';
 import { GcpCredentialsError } from '../../worker/src/gcp-user-credentials';
@@ -35,11 +35,8 @@ export interface LegacyOperatorDependencies {
 async function defaultDependencies(): Promise<LegacyOperatorDependencies> {
   const { getRuntime } = await import('./runtime');
   const { pool } = await getRuntime();
-  return {
-    pool,
-    describe: (projectId, buckets) => describeLegacyOperator(projectId, undefined, buckets),
-    remove: (projectId, buckets) => removeLegacyOperator(projectId, undefined, buckets),
-  };
+  // The fake cloud mode answers from the fake, like every other route that reads Google.
+  return { pool, ...legacyOperatorGoogle() };
 }
 
 /**

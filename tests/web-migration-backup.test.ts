@@ -26,7 +26,7 @@ async function oneVersionBehind(url: string) {
   const pool = createDatabase(url);
   try {
     await pool.query('DELETE FROM soldeck_migrations WHERE version = $1', [DATABASE_SCHEMA_VERSION]);
-    await pool.query('DROP TABLE IF EXISTS environment_records_copies');
+    await pool.query('DROP TABLE IF EXISTS project_creations');
   } finally {
     await pool.end();
   }

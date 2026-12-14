@@ -187,6 +187,25 @@ export interface GcpBillingAccountList {
   note: string | null;
 }
 
+/**
+ * The label Soldeck puts on a project it creates: `soldeck-creation=<id of the creation record>`.
+ * After a restart Soldeck can tell the project it asked for from one that happens to have the same
+ * ID (packages/db/src/project-creation.ts). It is the only label Soldeck sets on the project.
+ */
+export const PROJECT_CREATION_LABEL = 'soldeck-creation';
+
+/**
+ * What Google shows of a project ID, for a creation that may already have reached Google:
+ * - `ours`: the account sees the project and it carries this creation's label;
+ * - `other`: the account sees a project with this ID without that label;
+ * - `none`: Google does not show the account a project with this ID.
+ * `active`: the project is ACTIVE (not being deleted).
+ */
+export interface CreatedProjectLookup {
+  found: 'ours' | 'other' | 'none';
+  active: boolean;
+}
+
 /** Google's long-running operation for `projects.create`. */
 export interface ProjectCreationOperation {
   name: string;
@@ -201,10 +220,18 @@ export interface ProjectCreationPort {
   /** Per parent: whether the account holds `resourcemanager.projects.create` there. Null: the check failed. */
   canCreateProjectsIn(parents: readonly string[], signal?: AbortSignal): Promise<Record<string, boolean | null>>;
   listBillingAccounts(signal?: AbortSignal): Promise<GcpBillingAccountList>;
-  /** Asks Google to create the project. Throws `ProjectCreationRefused` with Google's reason. */
+  /**
+   * Asks Google to create the project. Throws `ProjectCreationRefused` with Google's reason. With
+   * `marker`, the project gets the label `soldeck-creation=<marker>`.
+   */
   requestProject(
-    input: Pick<ProjectCreationRequest, 'projectId' | 'displayName' | 'parent'>, signal?: AbortSignal,
+    input: Pick<ProjectCreationRequest, 'projectId' | 'displayName' | 'parent'> & { marker?: string }, signal?: AbortSignal,
   ): Promise<ProjectCreationOperation>;
+  /**
+   * Whether the project with this ID is the one created with `marker` (its `soldeck-creation`
+   * label). Throws when Google could not be asked.
+   */
+  findCreatedProject(projectId: string, marker: string, signal?: AbortSignal): Promise<CreatedProjectLookup>;
   /** Waits until Google finished creating it. Throws `ProjectCreationRefused` when the operation ends in an error. */
   waitForProject(operation: ProjectCreationOperation, signal?: AbortSignal): Promise<void>;
   /** Links the billing account. Throws `ProjectCreationRefused` (kind `billing`) with Google's reason. */
@@ -215,7 +242,7 @@ export interface ProjectCreationPort {
 
 /** In-memory adapter for SOLDECK_USE_FAKE_CLOUD and tests of the callers. It never calls Google. */
 export class FakeProjectCreationAdapter implements ProjectCreationPort {
-  readonly created: Array<Pick<ProjectCreationRequest, 'projectId' | 'displayName' | 'parent'>> = [];
+  readonly created: Array<Pick<ProjectCreationRequest, 'projectId' | 'displayName' | 'parent'> & { labels: Record<string, string> }> = [];
   readonly linked: Array<{ projectId: string; billingAccount: string }> = [];
   readonly deniedParents = new Set<string>();
   billingAccounts: GcpBillingAccountChoice[] = [];
@@ -232,13 +259,25 @@ export class FakeProjectCreationAdapter implements ProjectCreationPort {
     return { accounts: structuredClone(this.billingAccounts), note: null };
   }
 
-  async requestProject(input: Pick<ProjectCreationRequest, 'projectId' | 'displayName' | 'parent'>): Promise<ProjectCreationOperation> {
+  async requestProject(
+    input: Pick<ProjectCreationRequest, 'projectId' | 'displayName' | 'parent'> & { marker?: string },
+  ): Promise<ProjectCreationOperation> {
     if (this.refuseCreate) throw this.refuseCreate;
     if (this.created.some(project => project.projectId === input.projectId)) {
       throw new ProjectCreationRefused(PROJECT_ID_TAKEN_MESSAGE, 'id_taken', 'projectId', 409);
     }
-    this.created.push({ projectId: input.projectId, displayName: input.displayName, parent: input.parent });
+    this.created.push({
+      projectId: input.projectId, displayName: input.displayName, parent: input.parent,
+      labels: input.marker ? { [PROJECT_CREATION_LABEL]: input.marker } : {},
+    });
     return { name: `operations/fake-${input.projectId}`, done: false };
+  }
+
+  /** Like Google: a project this adapter created is shown to the account, with its labels. */
+  async findCreatedProject(projectId: string, marker: string): Promise<CreatedProjectLookup> {
+    const project = this.created.find(entry => entry.projectId === projectId);
+    if (!project) return { found: 'none', active: false };
+    return { found: project.labels[PROJECT_CREATION_LABEL] === marker ? 'ours' : 'other', active: true };
   }
 
   async waitForProject(): Promise<void> {

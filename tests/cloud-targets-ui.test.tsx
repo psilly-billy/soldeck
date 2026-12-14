@@ -307,6 +307,18 @@ describe('AccountProjects (choose your projects)', () => {
     expect(mockRouter.refresh).toHaveBeenCalled();
   });
 
+  it('on the start page, the first project added keeps its result line: the page moves to "Add projects", not to the list', async () => {
+    stubDiscovery();
+    renderWithRouter(<AccountProjects startPage />);
+    await screen.findByTestId('access-summary');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Manage Shop prod with Soldeck' }));
+    await act(async () => { fireEvent.click(within(screen.getByTestId('selection-bar')).getByRole('button', { name: 'Manage with Soldeck' })); });
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith('/?add=1', { scroll: false }));
+    // A refresh would turn the start page into the Projects list and the line would vanish at once.
+    expect(mockRouter.refresh).not.toHaveBeenCalled();
+    expect(screen.getByTestId('add-results').textContent).toContain('shop-prod: Added. Soldeck is reading what is there.');
+  });
+
   it('remembers the region chosen last time', async () => {
     window.localStorage.setItem('soldeck-default-region', 'asia-east1');
     stubDiscovery();

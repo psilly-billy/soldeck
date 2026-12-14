@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import type { ActorContext } from '../packages/core/src/actor';
 import { cacheForActor, deserializeActorKey, serializeActorKey } from '@/lib/cached-actor';
 import { accessCookie } from './access-cookie';
+import { AllowList, REDIRECTING_PAGES } from './route-walk-fakes';
 import { marksOf, startScopeWorld, type ScopeWorld } from './scope-fixtures';
 import { createTestDatabase } from './test-database';
 
@@ -299,8 +300,15 @@ describe('every page, with a project the account cannot reach in the database', 
       }
     }
     expect(leaks).toEqual([]);
-    // The pages did their work: none ended as "not found", and the ones with content rendered it.
-    expect(Object.entries(outcomes).filter(([, outcome]) => outcome === 'NOT FOUND')).toEqual([]);
+    // The pages did their work: each was shown, or sent the browser on as listed (an older address),
+    // so the comparison above is of pages that ran their loaders. A listed redirect no longer given fails.
+    const redirects = new AllowList(REDIRECTING_PAGES);
+    const notShown = visibleAddresses().filter(([template, address]) => {
+      const outcome = outcomes[address.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>')]!;
+      return outcome !== 'RENDERED' && !redirects.accepts(template, outcome);
+    }).map(([, address]) => `${address.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>')}: ${outcomes[address.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>')]}`);
+    expect(notShown).toEqual([]);
+    expect(redirects.unused(), 'listed as sending the browser on, but now shown').toEqual([]);
     for (const address of ['/', '/activity', '/settings', '/services/external/<id>', '/services/managed/<id>', '/secrets/external/<id>',
       '/databases/external/<id>', '/buckets/external/<id>', '/jobs/external/<id>', '/projects/<id>/environments/<id>', '/projects/<id>?tab=settings']) {
       expect(outcomes[address], address).toBe('RENDERED');

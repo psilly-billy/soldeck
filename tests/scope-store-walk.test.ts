@@ -70,6 +70,8 @@ const NOT_DECIDED_BY_THE_WALK: Record<string, string> = {
   'resourceAdoption.claim environmentId': CHECKED_BY_THE_ADOPTION_TEST,
   'cloudTargets.disconnectUnreachable projectId':
     "Takes a typed project ID, not a row id, and acts only on a project hidden from the account on purpose. tests/unreachable-projects-api.test.ts checks that another account's project and a project ID never stored end alike.",
+  'cancelProjectCreation id':
+    'The id of a project creation, which belongs to the Google account that asked, not to a stored project: the query is limited to that account, and a creation whose project the account cannot reach is answered like one that does not exist. tests/project-creation-worker.test.ts checks that another account gets nothing.',
   'projectDeletions.deleteFromGoogle confirmProjectId':
     'No id of a row: the project ID typed to confirm. It is compared with the project found through `targetId`, which the walk decides.',
   'projectDeletions.findDeleted targetId': ONLY_A_DELETED_PROJECT,
@@ -126,6 +128,7 @@ const NOT_AN_ID: Record<string, string> = {
   target: 'The database a caller has found already (auditAdminMutation, which only writes an entry).',
   details: 'What a caller writes into an Activity entry.',
   extraDetails: 'What a caller writes into an Activity entry.',
+  hidden: 'The stored projects the account cannot reach, which the function leaves out. It narrows what is found and names no row to act on.',
 };
 
 /**
@@ -248,6 +251,8 @@ const THE_CHECK_ITSELF = new Set(['isHiddenFrom', 'hiddenTargetsOf', 'refuseHidd
 const CHANGE_QUEUE = 'Its `scope` is not an account: it is the project or Environment a change waits for, with the hidden projects of whoever asked. tests/waiting-for-change.test.ts and tests/scope-project-deletion.test.ts check that a change of a hidden project is not told.';
 const INSTALL_ANSWER = 'Takes no id of a row: it acts on every Environment of the projects the account reaches. tests/scope-install-notice-and-activity.test.ts and tests/multiple-installs-take-over.test.ts check what it leaves alone.';
 
+const CREATION = 'A project creation belongs to the Google account that asked, not to a stored project: every query is limited to that account (and leaves out a creation whose project the account cannot reach), so the hidden projects do not decide it. tests/project-creation-worker.test.ts checks that another account does not see it.';
+
 /** Exported functions that take an actor but no id of a stored row, with what they are. */
 const TAKE_NO_ID: Record<string, string> = {
   findRunningChange: CHANGE_QUEUE,
@@ -260,6 +265,9 @@ const TAKE_NO_ID: Record<string, string> = {
   takeOverInstall: INSTALL_ANSWER,
   closeTakeOverNotice: INSTALL_ANSWER,
   answerInstallCopy: INSTALL_ANSWER,
+  requestProjectCreation: CREATION,
+  readProjectCreation: CREATION,
+  recentCreations: CREATION,
   answerOtherCopyStopped: 'Takes no id of a row: "the other copy is stopped" is about the other database, so it holds for the whole install. It refuses when the account reaches no environment held by another running copy; tests/records-copy-holds.test.ts checks it.',
 };
 

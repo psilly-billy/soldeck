@@ -1,6 +1,6 @@
 import {
-  BILLING_LINK_PERMISSION, PROJECT_CREATE_PERMISSION, PROJECT_ID_TAKEN_MESSAGE, ProjectCreationRefused,
-  type GcpBillingAccountChoice, type GcpBillingAccountList, type ProjectCreationField, type ProjectCreationOperation,
+  BILLING_LINK_PERMISSION, PROJECT_CREATE_PERMISSION, PROJECT_CREATION_LABEL, PROJECT_ID_TAKEN_MESSAGE, ProjectCreationRefused,
+  type CreatedProjectLookup, type GcpBillingAccountChoice, type GcpBillingAccountList, type ProjectCreationField, type ProjectCreationOperation,
   type ProjectCreationPort, type ProjectCreationRefusalKind, type ProjectCreationRequest,
 } from '@soldeck/core';
 import { explainGoogleRefusal } from './gcp-denied';
@@ -244,15 +244,17 @@ export class GcpProjectCreationAdapter implements ProjectCreationPort {
   }
 
   async requestProject(
-    input: Pick<ProjectCreationRequest, 'projectId' | 'displayName' | 'parent'>, signal?: AbortSignal,
+    input: Pick<ProjectCreationRequest, 'projectId' | 'displayName' | 'parent'> & { marker?: string }, signal?: AbortSignal,
   ): Promise<ProjectCreationOperation> {
     let operation: GoogleOperation;
     try {
-      // Not retried: one click asks Google once.
+      // Not retried: one click asks Google once. The label lets Soldeck recognise the project
+      // after a restart (findCreatedProject).
       operation = await this.send<GoogleOperation>(`${CRM}/v3/projects`, {
         method: 'POST',
         body: JSON.stringify({
           projectId: input.projectId, displayName: input.displayName, ...(input.parent ? { parent: input.parent } : {}),
+          ...(input.marker ? { labels: { [PROJECT_CREATION_LABEL]: input.marker } } : {}),
         }),
       }, signal);
     } catch (error) {
@@ -263,7 +265,8 @@ export class GcpProjectCreationAdapter implements ProjectCreationPort {
     if (operation.error) throw refusalFromOperation(operation.error);
     if (!operation.name || !/^operations\/[A-Za-z0-9._-]+$/.test(operation.name)) {
       if (operation.done) return { name: '', done: true };
-      throw new ProjectCreationRefused('Google Cloud gave an answer Soldeck could not read. Check your project list in a minute.', 'other', undefined, 502);
+      // Google answered 200, so it may have the project: not a refusal. The worker looks for it by its label.
+      throw new ProjectCreationRefused('Google Cloud gave an answer Soldeck could not read. Check your project list in a minute.', 'unavailable', undefined, 502);
     }
     return { name: operation.name, done: operation.done === true };
   }
@@ -312,6 +315,27 @@ export class GcpProjectCreationAdapter implements ProjectCreationPort {
         : 'Google Cloud did not answer.';
       throw new ProjectCreationRefused(reason, 'billing', 'billingAccount', error instanceof GcpApiError ? error.status : 502);
     }
+  }
+
+  /**
+   * Resource Manager v3 `projects.get`. Google answers 403 (or 404) alike for a project that does
+   * not exist and one the account may not see: both are `none`. Any other failure throws, because
+   * it says nothing about the project.
+   */
+  async findCreatedProject(projectId: string, marker: string, signal?: AbortSignal): Promise<CreatedProjectLookup> {
+    let project: { projectId?: string; state?: string; labels?: Record<string, string> };
+    try {
+      project = await this.read(`${CRM}/v3/projects/${encodeURIComponent(projectId)}`, {}, signal);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (error instanceof GcpApiError && (error.status === 403 || error.status === 404)) return { found: 'none', active: false };
+      throw error;
+    }
+    if (project.projectId !== projectId) return { found: 'none', active: false };
+    return {
+      found: project.labels?.[PROJECT_CREATION_LABEL] === marker ? 'ours' : 'other',
+      active: !project.state || project.state === 'ACTIVE',
+    };
   }
 
   async accountHasProject(projectId: string, signal?: AbortSignal): Promise<boolean> {

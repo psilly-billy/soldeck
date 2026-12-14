@@ -59,7 +59,7 @@ export default async function Page({ searchParams }: { searchParams?: Promise<{ 
             <Link href="/" className={buttonVariants({ variant: 'outline', size: 'sm' })}>Back to Projects</Link>
           )}
         </PageHeading>
-        <AccountProjects disconnected={disconnected} />
+        <AccountProjects disconnected={disconnected} startPage={!adding} />
         <DeletedProjects initial={deleted} />
       </main>
     );

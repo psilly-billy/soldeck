@@ -88,7 +88,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe('the take-over prompt at the top of every page', () => {
   it('asks once, lists every earlier install, and one click takes over all of them', async () => {
     const calls = stubApi(summary(), { askTakeOver: false, takeOverCandidates: [] });
-    render(<InstallPrompt pathname="/" />);
+    render(<InstallPrompt account="ada@example.com" pathname="/" />);
     const prompt = await screen.findByTestId('install-prompt');
     expect(within(prompt).getByRole('heading', { name: TAKE_OVER_QUESTION })).toBeTruthy();
     expect(prompt.textContent).toContain('3 environments were created by an earlier install and are marked as copied until you decide. Until then, every change to them asks you to confirm first.');
@@ -114,7 +114,7 @@ describe('the take-over prompt at the top of every page', () => {
 
   it('"No, this is a copy" keeps them marked as copied and stops asking', async () => {
     const calls = stubApi(summary(), { askTakeOver: false, copyAnswer: { actor: 'local operator', answeredAt: new Date().toISOString() } });
-    render(<InstallPrompt pathname="/" />);
+    render(<InstallPrompt account="ada@example.com" pathname="/" />);
     const prompt = await screen.findByTestId('install-prompt');
     expect(prompt.textContent).toContain(COPY_EXPLANATION);
     await act(async () => { fireEvent.click(within(prompt).getByRole('button', { name: TAKE_OVER_NO })); });
@@ -126,7 +126,7 @@ describe('the take-over prompt at the top of every page', () => {
   it('asks for the typed id instead of one click when another install was seen recently', async () => {
     const live = summary({ liveInstall: { lastSeenAt: new Date(now - 2 * 3600_000).toISOString(), environmentCount: 1, windowHours: 24 } });
     const calls = stubApi(live, { askTakeOver: false });
-    render(<InstallPrompt pathname="/" />);
+    render(<InstallPrompt account="ada@example.com" pathname="/" />);
     const prompt = await screen.findByTestId('install-prompt');
     expect(within(prompt).queryByRole('button', { name: TAKE_OVER_YES })).toBeNull();
     expect(prompt.textContent).toContain('Another Soldeck install appears to be running');
@@ -140,7 +140,7 @@ describe('the take-over prompt at the top of every page', () => {
 
   it('is not repeated on the Settings page, whose Install section asks the same question', async () => {
     const calls = stubApi(summary(), {});
-    render(<InstallPrompt pathname="/settings" />);
+    render(<InstallPrompt account="ada@example.com" pathname="/settings" />);
     await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0));
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByTestId('install-prompt')).toBeNull();
@@ -148,7 +148,7 @@ describe('the take-over prompt at the top of every page', () => {
 
   it('shows the server\'s refusal and changes nothing', async () => {
     stubApi(summary(), {}, { status: 409, error: 'Another Soldeck install was seen working on one of these environments in the last 24 hours.' });
-    render(<InstallPrompt pathname="/" />);
+    render(<InstallPrompt account="ada@example.com" pathname="/" />);
     const prompt = await screen.findByTestId('install-prompt');
     await act(async () => { fireEvent.click(within(prompt).getByRole('button', { name: TAKE_OVER_YES })); });
     expect(within(prompt).getByRole('alert').textContent).toContain('Another Soldeck install was seen working');
@@ -157,7 +157,7 @@ describe('the take-over prompt at the top of every page', () => {
 
   it('is not shown once answered, or when there is nothing to decide', async () => {
     stubApi(summary({ askTakeOver: false, copyAnswer: { actor: 'a', answeredAt: new Date().toISOString() } }));
-    const { container } = render(<InstallPrompt pathname="/" />);
+    const { container } = render(<InstallPrompt account="ada@example.com" pathname="/" />);
     await act(async () => {});
     expect(container.textContent).toBe('');
   });
@@ -169,9 +169,27 @@ describe('the take-over prompt at the top of every page', () => {
     expect(prompt.compareDocumentPosition(screen.getByText('Page body')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it('is not asked for before the sign-in (it could only answer "sign in first")', async () => {
+    const calls = stubApi(summary());
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method ?? 'GET', body: null });
+      if (url === '/api/auth/session') {
+        return Response.json({ signedIn: false, account: null, actor: null, gcloudAccount: 'ada@example.com' });
+      }
+      if (url === '/api/install') return Response.json({ error: 'Sign in first.', code: 'sign_in_required' }, { status: 401 });
+      return Response.json({});
+    }));
+    render(<AppShell><main>Start page</main></AppShell>);
+    await waitFor(() => expect(calls.some(call => call.url === '/api/auth/session')).toBe(true));
+    await act(async () => {});
+    expect(calls.map(call => call.url)).not.toContain('/api/install');
+    expect(screen.queryByTestId('install-prompt')).toBeNull();
+  });
+
   it('fits a 390px screen: full-width, 16px side gutter, long buttons wrap', async () => {
     stubApi(summary());
-    render(<InstallPrompt pathname="/" />);
+    render(<InstallPrompt account="ada@example.com" pathname="/" />);
     const prompt = await screen.findByTestId('install-prompt');
     expect(prompt.className).toContain('px-4');
     expect(prompt.className).not.toMatch(/\bw-\[|min-w-\[/);

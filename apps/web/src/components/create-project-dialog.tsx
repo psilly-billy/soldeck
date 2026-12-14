@@ -7,8 +7,9 @@
  * a project ID (suggested from the name), where the project goes and an optional billing account,
  * shows a summary of exactly what will be created, then shows progress.
  *
- * The server owns the creation (`/api/account/project-creation`), so this component only starts it
- * and reads it: a reload or a second tab picks the running creation up and never starts a second one.
+ * Soldeck's worker carries the creation and saves each step (`/api/account/project-creation`), so
+ * this component only starts it and reads it: a reload, a second tab or a browser opened again later
+ * picks the creation up as it really is, and never starts a second one.
  * An option is disabled only when Google would refuse it, with the reason next to it.
  */
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -63,12 +64,18 @@ export interface Creation {
   billingAccount: string | null;
   billingAccountName: string | null;
   status: 'running' | 'succeeded' | 'failed';
-  step: 'creating' | 'linking_billing' | 'adding';
+  step: 'queued' | 'creating' | 'linking_billing' | 'adding';
   billing: 'none' | 'pending' | 'linked' | 'not_linked';
   billingReason: string | null;
   error: { message: string; kind: string; field: Field | null } | null;
   cloudTargetId: string | null;
   note: string | null;
+  /** What exists in Google Cloud. */
+  project?: 'created' | 'not_created' | 'unknown';
+  /** Why a running creation is waiting, in a plain sentence. */
+  waiting?: string | null;
+  /** True while Soldeck has not asked Google yet: it can still be cancelled. */
+  cancellable?: boolean;
   startedAt: string;
   finishedAt: string | null;
 }
@@ -79,7 +86,7 @@ const DISMISSED_KEY = 'soldeck-project-creation-dismissed';
 export const BILLING_WARNING =
   'Most resources need billing. Without a billing account you can create the project, but most things you deploy into it will fail until you link one.';
 const LINK_LATER = 'You can link a billing account to this project later.';
-const LOST_TRACK = 'Soldeck lost track of this creation. Check your list of projects before you try again.';
+const LOST_TRACK = 'Soldeck no longer shows this creation to your account. Check your list of projects before you try again.';
 
 function dismissedId(): string {
   try {
@@ -136,6 +143,8 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<Field, string>>>({});
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
 
   const nameRef = useRef<HTMLInputElement>(null);
   const idRef = useRef<HTMLInputElement>(null);
@@ -165,7 +174,7 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
         .then(body => { if (!stopped) setCreation(body.creation); })
         .catch(failure => {
           if (stopped || !(failure instanceof ApiError) || failure.status !== 404) return;
-          // The server was restarted: it no longer knows this creation.
+          // The creation is no longer shown to this account (for example, it lost access to the project).
           setCreation(current => current && current.id === creationId
             ? { ...current, status: 'failed', error: { message: LOST_TRACK, kind: 'failed', field: null } }
             : current);
@@ -301,6 +310,21 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
     }
   }
 
+  /** Cancels the creation while Soldeck has not asked Google yet. */
+  async function cancelCreation() {
+    if (!creation || cancelling) return;
+    setCancelling(true);
+    setCancelError('');
+    try {
+      const body = await fetchJson<{ creation: Creation }>(`${ENDPOINT}?id=${encodeURIComponent(creation.id)}`, { method: 'DELETE' });
+      setCreation(body.creation);
+    } catch (failure) {
+      setCancelError(errorMessage(failure, 'Soldeck could not cancel the creation. Try again.'));
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   function dismiss() {
     if (!creation) return;
     rememberDismissed(creation.id);
@@ -342,6 +366,9 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
               onClose={() => setOpen(false)}
               onAnother={startAnother}
               onDismiss={dismiss}
+              onCancel={() => void cancelCreation()}
+              cancelling={cancelling}
+              cancelError={cancelError}
             />
           ) : stage === 'review' ? (
             <>
@@ -389,7 +416,7 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
                 <Button type="button" variant="outline" disabled={submitting} onClick={() => setStage('form')}>Back</Button>
                 <Button type="button" className="primary" disabled={submitting} aria-busy={submitting || undefined} onClick={() => void create()}>
                   {submitting && <LoaderCircle className="animate-spin" aria-hidden="true" />}
-                  {submitting ? 'Asking Google…' : 'Create project'}
+                  {submitting ? 'Starting…' : 'Create project'}
                 </Button>
               </DialogFooter>
             </>
@@ -583,8 +610,9 @@ function StepLine({ state, children, detail }: { state: StepState; children: Rea
 }
 
 function stepStates(creation: Creation): { creating: StepState; billing: StepState; adding: StepState } {
-  const order = { creating: 0, linking_billing: 1, adding: 2 } as const;
+  const order = { queued: 0, creating: 0, linking_billing: 1, adding: 2 } as const;
   const at = order[creation.step];
+  if (creation.step === 'queued' && creation.status === 'running') return { creating: 'waiting', billing: 'waiting', adding: 'waiting' };
   if (creation.status === 'succeeded') {
     return {
       creating: 'done',
@@ -600,18 +628,23 @@ function stepStates(creation: Creation): { creating: StepState; billing: StepSta
   };
 }
 
-function CreationProgress({ creation, onClose, onAnother, onDismiss }: {
+function CreationProgress({ creation, onClose, onAnother, onDismiss, onCancel, cancelling, cancelError }: {
   creation: Creation;
   onClose: () => void;
   onAnother: () => void;
   onDismiss: () => void;
+  onCancel: () => void;
+  cancelling: boolean;
+  cancelError: string;
 }) {
   const steps = stepStates(creation);
   const succeeded = creation.status === 'succeeded';
   const failed = creation.status === 'failed';
+  const unknown = failed && creation.project === 'unknown';
   const title = succeeded
     ? (creation.billing === 'not_linked' ? 'Project created, billing not linked' : 'Project created')
-    : failed ? 'The project was not created' : 'Creating the project';
+    : unknown ? 'Soldeck does not know whether the project was created'
+      : failed ? 'The project was not created' : 'Creating the project';
   return (
     <>
       <DialogHeader>
@@ -636,11 +669,16 @@ function CreationProgress({ creation, onClose, onAnother, onDismiss }: {
         </StepLine>
       </ol>
 
+      {creation.status === 'running' && creation.waiting && (
+        <p role="status" className="text-[13px] text-foreground" data-testid="creation-waiting">{creation.waiting}</p>
+      )}
       {creation.status === 'running' && (
         <p className="text-xs text-muted-foreground">
-          This usually takes under a minute. You can close this window. The creation carries on, and this page shows the result.
+          This usually takes under a minute. You can close this window or the browser. Soldeck carries on, and this page shows the result.
+          {creation.cancellable && ' Until Soldeck asks Google, you can cancel it; if it has not started within 24 hours, Soldeck drops it.'}
         </p>
       )}
+      {cancelError && <p role="alert" className="text-[13px] text-destructive">{cancelError}</p>}
       {failed && creation.error && (
         <p role="alert" className="rounded-xl border border-destructive/25 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
           {creation.error.message}
@@ -659,6 +697,11 @@ function CreationProgress({ creation, onClose, onAnother, onDismiss }: {
       )}
 
       <DialogFooter>
+        {creation.status === 'running' && creation.cancellable && (
+          <Button type="button" variant="outline" disabled={cancelling} aria-busy={cancelling || undefined} onClick={onCancel}>
+            {cancelling ? 'Cancelling…' : 'Cancel creation'}
+          </Button>
+        )}
         {creation.status === 'running' && <Button type="button" variant="outline" onClick={onClose}>Close</Button>}
         {failed && (
           <>
@@ -694,7 +737,9 @@ function CreationStatusLine({ creation, onShow, onDismiss }: { creation: Creatio
       {creation.status === 'running' && (
         <>
           <LoaderCircle size={13} className="shrink-0 animate-spin" aria-hidden="true" />
-          <span className="min-w-0 flex-1 break-words">Creating project {creation.displayName}…</span>
+          <span className="min-w-0 flex-1 break-words">
+            Creating project {creation.displayName}…{creation.waiting && <> {creation.waiting}</>}
+          </span>
           <Button type="button" size="xs" variant="outline" onClick={onShow}>Show progress</Button>
         </>
       )}
@@ -715,7 +760,10 @@ function CreationStatusLine({ creation, onShow, onDismiss }: { creation: Creatio
       {failed && (
         <>
           <span className="min-w-0 flex-1 break-words">
-            Project {creation.displayName} was not created. {creation.error?.message}
+            {creation.project === 'unknown'
+              ? <>Soldeck does not know whether project {creation.displayName} was created. </>
+              : <>Project {creation.displayName} was not created. </>}
+            {creation.error?.message}
           </span>
           <Button type="button" size="xs" variant="outline" onClick={onDismiss}>Dismiss</Button>
         </>

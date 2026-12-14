@@ -1,6 +1,7 @@
 // Runs `next` from apps/web with the repo-root .env added underneath Next's own env files,
 // so one .env serves both the web app and the worker.
 // Precedence: real environment > apps/web/.env*.local / .env* (Next) > repo-root .env.
+// SOLDECK_ROOT_ENV=off leaves the repo-root .env out (the browser smoke test's server: only its own settings).
 //
 // Usage (from apps/web):
 //   node ../../scripts/soldeck/next-dev.mjs start [--port N]   the production server (`pnpm start`)
@@ -24,6 +25,14 @@ export const DEVELOPMENT_ONLY_ENV_FILES = ['.env.development.local', '.env.devel
 export const SERVER_COMMANDS = new Set(['start', 'dev']);
 export const COMMANDS = new Set([...SERVER_COMMANDS, 'build']);
 const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+/**
+ * The values of the repo-root .env, or none when `SOLDECK_ROOT_ENV=off` (a test server that must not pick up a
+ * developer's own settings, such as a GitHub App).
+ */
+export function rootEnvValues(rootDir, processEnv = process.env) {
+  return processEnv.SOLDECK_ROOT_ENV === 'off' ? {} : readEnvFile(join(rootDir, '.env'));
+}
 
 /**
  * The arguments for `next <command>` with the address to listen on settled, first: `--hostname <address>`,
@@ -69,7 +78,7 @@ function main() {
     process.exit(2);
   }
   const envFiles = command === 'dev' ? undefined : NEXT_PRODUCTION_ENV_FILES;
-  const overlay = rootEnvOverlay(readEnvFile(join(rootDir, '.env')), readAppEnvValues(appDir, envFiles), process.env);
+  const overlay = rootEnvOverlay(rootEnvValues(rootDir), readAppEnvValues(appDir, envFiles), process.env);
   const env = { ...process.env, ...overlay };
   // Next.js reports anonymous usage to Vercel unless told not to. Soldeck sends nothing about its user anywhere;
   // whoever wants Next.js to report can set NEXT_TELEMETRY_DISABLED=0.

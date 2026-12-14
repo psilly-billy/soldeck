@@ -32,6 +32,8 @@ To connect projects:
 3. Check the **Default region for new services**. The box shows the region you chose last time in this browser, or `europe-west1` the first time. Soldeck creates new services there.
 4. Choose **Manage with Soldeck**.
 
+Each project gets a result line, such as "Added. Soldeck is reading what is there." with an **Open** link. When it is your first project, the page becomes **Add projects**, so the result stays readable; choose **Back to Projects** or **Go to Projects** when you are done.
+
 If a project you have access to does not appear in the list, enter its ID under **Add a project by its ID**, choose its **Default region for new services**, and choose **Manage with Soldeck**. This box has no region filled in: you always choose one. A project ID is 6 to 30 lower-case letters, digits and hyphens, for example `acme-shop-prod`.
 
 Choosing a project changes nothing in Google Cloud. Before it saves anything, Soldeck asks Google Cloud whether your account can see the project. When Google does not show it to your account (a typing mistake, a project that does not exist, or one where your account has no role), Soldeck adds nothing and says what to check. It also adds nothing for a project that is being deleted, or when it cannot reach Google Cloud. Otherwise Soldeck saves the Cloud Target in its local database, creates its `default` environment, and starts a read-only check as your Google account to read your permissions and project status. You can still connect projects where you have read-only access. Soldeck shows their data and disables controls that need permissions your account does not hold.
@@ -53,6 +55,30 @@ On the project chooser, choose **Create project** to ask Google Cloud to create 
 | **Default region for new services** | Stored in Soldeck only. Nothing is created in that region. |
 
 Choose **Continue** to review a summary of what Soldeck will ask Google Cloud to do, then choose **Create project**. Soldeck creates the project, links the billing account if you selected one, and adds the project to Soldeck. Nothing else is created: no records bucket is made and no APIs are turned on. If Google creates the project but refuses to link billing, the project stays created and Soldeck reports Google's reason so you can link billing later.
+
+Soldeck's background worker does the work, not the browser and not the web page. **Create project** saves what you asked for in Soldeck's database and returns at once. The worker then creates the project, waits for Google to finish, links the billing account and adds the project, and it saves each step as it goes. So you can close the window, the browser or the terminal at any time:
+
+- When you open the project chooser again, it shows the creation as it really is: still running, finished, or stopped with a reason.
+- When the worker stops halfway (a closed terminal, a crash, a restart), it carries on from the last saved step when it starts again. It never creates the project twice and never adds it to Soldeck twice. If it stopped just after Google accepted the request, or Google's answer was lost, it first looks for the project. It recognises the project by its ID and by the label `soldeck-creation`, which holds the id of the creation. This is the only label Soldeck puts on a project it creates.
+- When Google says the project ID is already in use, Soldeck says the ID is taken only when it is sure: Google showed a project with that ID without this creation's label, or Soldeck had not asked Google for this project before. If an earlier request's answer was lost, the project in the way may be the one Soldeck asked for, which Google shows only once it has finished creating it. Soldeck then says it is checking, and looks again.
+- While the worker is not running, the creation says it is waiting for the worker. It starts by itself when the worker starts, which `pnpm start` does for you.
+- Until Soldeck asks Google, you can choose **Cancel creation**. The creation then ends and nothing is created. A creation that has not reached Google 24 hours after you asked for it ends by itself the same way ("nothing was created, try again"), without asking Google. So a creation you forgot about is never made days later.
+- The creation runs as the Google account that asked for it. Soldeck checks which account is signed in right before every request to Google. When another account is signed in, or nobody is, it waits, and it carries on when that account signs in again. When the Google sign-in on this computer ends partway, the creation says so and waits for you to sign in again. If Soldeck had already asked Google and that account does not come back within 24 hours, the creation ends with what Soldeck knows.
+- Soldeck waits for Google for up to 30 minutes, counted from its first request to Google: while Google is still creating the project, does not show it yet, or cannot be reached. While Google cannot be reached it tries again with longer and longer waits, up to 4 minutes apart. After 30 minutes it ends as "does not know" (below).
+
+Every creation ends with one of these, on the project chooser and in Activity (**Create project**):
+
+| What you see | What exists in Google Cloud | What to do |
+|---|---|---|
+| **Project created** | The project, with billing linked if you chose a billing account, and added to Soldeck. | Nothing. |
+| **Project created, billing not linked** | The project, without billing. Google's reason is shown. | Link a billing account to the project in the Google Cloud console under **Billing**. Then choose **Check again** on the project. |
+| **Project created** with a note to choose it from the list | The project. Soldeck could not add it, for example because Google still did not show it to your account after 30 minutes. | Choose it on the project chooser. |
+| **The project was not created** | Nothing. Google's reason is shown, next to the field it is about (the project ID, or where it goes). | Change what Google refused, and try again. |
+| **Project created** with a note that it is being deleted | The project, being deleted: someone deleted it in Google Cloud before Soldeck added it. Billing was not linked. | Nothing, or restore it in the Google Cloud console and choose it on the project chooser. |
+| **The project was not created** after you cancelled, or after 24 hours without starting | Nothing. Soldeck never asked Google. | Try again if you still want the project. |
+| **Soldeck does not know whether the project was created** | Perhaps the project. Google did not say whether it finished, or Soldeck could not reach Google, for 30 minutes after its first request. | Look for the project ID on the project chooser. If it is there, choose it. If not, try again. |
+
+In Activity, a creation that did not add a project to Soldeck (refused, cancelled, not started, unknown, or created but not added) is shown only to the Google account that asked for it. One that added its project is shown to the accounts that reach that project, and to other accounts without the billing account ID.
 
 ## The project workspace and its tabs
 

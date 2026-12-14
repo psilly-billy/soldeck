@@ -36,12 +36,12 @@ function groupOf(file: string): Group {
   return 'unit';
 }
 
-/** Test files under tests/, at any depth, except the live smoke tests. */
+/** Test files under tests/, at any depth, except the live smoke tests and the browser smoke test (Playwright). */
 function testFiles(dir: string): string[] {
   return fs.readdirSync(path.join(rootDir, dir), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))
     .flatMap(entry => {
       const relative = `${dir}/${entry.name}`;
-      if (entry.isDirectory()) return relative === 'tests/smoke' ? [] : testFiles(relative);
+      if (entry.isDirectory()) return relative === 'tests/smoke' || relative === 'tests/browser' ? [] : testFiles(relative);
       return /\.(test|spec)\.[cm]?[jt]sx?$/.test(entry.name) ? [relative] : [];
     });
 }
@@ -71,7 +71,8 @@ export default defineConfig({
       '@': path.resolve(rootDir, 'apps/web/src'),
     },
   },
-  // Opt-in live GCP smoke tests live under tests/smoke/** and run only via vitest.live.config.ts.
+  // Opt-in live GCP smoke tests live under tests/smoke/** and run only via vitest.live.config.ts; the
+  // browser smoke test under tests/browser/** runs only with Playwright (`pnpm test:browser`).
   // Tests use throw-away soldeck_test_* databases (tests/test-database.ts); the setup file refuses
   // any connection to the dev database, and the global setup sweeps leftovers from crashed runs and
   // prepares the migrated template database the tests copy.
@@ -95,7 +96,7 @@ export default defineConfig({
     },
     setupFiles: ['tests/database-guard.ts', 'tests/process-guard.ts'],
     globalSetup: ['tests/global-setup.ts'],
-    exclude: ['**/node_modules/**', '**/dist/**', '.scratch/**', 'tests/smoke/**'],
+    exclude: ['**/node_modules/**', '**/dist/**', '.scratch/**', 'tests/smoke/**', 'tests/browser/**'],
     // Tests never use the developer's real Google sign-in: no ADC file, no gcloud folder, and a
     // metadata server address that refuses at once. Tests that need credentials inject them.
     env: {

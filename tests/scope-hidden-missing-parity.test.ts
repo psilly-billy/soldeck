@@ -10,6 +10,12 @@
  *   runs, and its own queries leave out what the account cannot reach, so the id of a hidden row
  *   is ignored exactly like an id of nothing: the two answers are compared here byte for byte.
  *
+ * Two answers alike prove nothing when the handler failed early for both (a dependency that throws
+ * in tests answers the same error to every id). So every walk also opens the route or page at the
+ * address of something the account reaches, with the rows and fakes of Google its main path needs
+ * (route-walk-fakes.ts), and that answer must be a success or listed with its reason
+ * (`REACHABLE_NON_SUCCESS`, `REACHABLE_PAGES_NOT_SHOWN`); a listed answer no longer given fails too.
+ *
  * This walks every API route and every page with every parameter of that one table, and with every
  * id in an address. Nothing is skipped. The decisions are pinned below and compared with the code
  * in both directions: a route, page or parameter that is added without a decision fails here, and
@@ -20,6 +26,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { accessCookie } from './access-cookie';
+import { AllowList, mainPathQuery, mainPathSegment, REDIRECTING_PAGES, seedMainPathRows, type MainPathRows } from './route-walk-fakes';
 import { ACCOUNT, marksOf, startScopeWorld, type ScopeWorld } from './scope-fixtures';
 import { createTestDatabase } from './test-database';
 
@@ -44,6 +51,9 @@ const nav = vi.hoisted(() => {
     }),
   };
 });
+// Project creation and deletion refuse to run in tests without fakes of Google: with them, their routes run their main path.
+vi.mock('../apps/web/src/project-deletion-api', async importOriginal => (await import('./route-walk-fakes')).projectDeletionApiWithFakes(importOriginal));
+vi.mock('../apps/web/src/project-creation-api', async importOriginal => (await import('./route-walk-fakes')).projectCreationApiWithFakes(importOriginal));
 vi.mock('next/headers', nav.headers);
 vi.mock('../apps/web/node_modules/next/headers.js', nav.headers);
 vi.mock('next/navigation', nav.navigation);
@@ -211,7 +221,6 @@ const BODY_NAMES_NOT_SENT_AS_ROW_IDS: Record<string, string> = {
   projectId: 'In a body: the Google Cloud project ID, never a UUID. In a query it is in the table.',
   confirmProjectId: 'The Google Cloud project ID typed to confirm a deletion.',
   projectIds: 'Google Cloud project IDs, never UUIDs: the answer that lists projects the signed-in account can no longer reach.',
-  hiddenCloudTargetIds: 'What the account check itself computed; never read from a request.',
   organizationId: 'The Organization of the signed-in account, set by the server. Never read from a request.',
   // Names Google Cloud and GitHub use for their own things. None is a UUID of a stored row.
   accountId: 'The name of a service account to create in Google Cloud.',
@@ -285,19 +294,15 @@ const PAGES_WITHOUT_THE_ACCOUNT_CHECK: Record<string, string> = {
   '/status': 'Shows whether the server is up. Reads no stored row of a project.',
 };
 
-/** A value for a segment that is not a row id. */
-const OTHER_SEGMENT: Record<string, string> = {
-  origin: 'managed', backupId: 'backup-1', email: 'sa@example.iam.gserviceaccount.com', executionName: 'execution-1',
-  domain: 'example.com', stream: 'logs',
-};
-
 let world: ScopeWorld;
+let mainPath: MainPathRows;
 let scope: Scope;
 let session: typeof import('../apps/web/src/google-session');
 let cookie: string;
 
 beforeAll(async () => {
   world = await startScopeWorld('parity', await createTestDatabase());
+  mainPath = await seedMainPathRows(world, 'parity');
   scope = await import('../apps/web/src/project-scope');
   session = await import('../apps/web/src/google-session');
   cookie = accessCookie();
@@ -317,15 +322,16 @@ afterAll(async () => {
 const segmentsOf = (template: string) => template.split('/').filter(Boolean)
   .map(part => /^\[(.+)\]$/.exec(part)?.[1]).filter((name): name is string => Boolean(name));
 
-/** The address of a template with every segment filled: `fill` first, then rows of the visible project. */
+/**
+ * The address of a template with every segment filled: `fill` first, then what the handler's main
+ * path needs (route-walk-fakes.ts): a row of the visible project of the kind the address is about.
+ */
 function addressOf(template: string, fill: Record<string, string> = {}): { pathname: string; params: Record<string, string> } {
-  const rules = scope.addressRules(template);
   const params: Record<string, string> = {};
   const pathname = template.split('/').map(part => {
     const name = /^\[(.+)\]$/.exec(part)?.[1];
     if (!name) return part;
-    const rule = rules.get(name)?.rule;
-    const value = fill[name] ?? (rule && !('exempt' in rule) ? world.visible.rows[rule[0]!]! : OTHER_SEGMENT[name]!);
+    const value = fill[name] ?? mainPathSegment(world, mainPath, scope.addressRules, template, name);
     params[name] = value;
     return encodeURIComponent(value);
   }).join('/');
@@ -345,11 +351,12 @@ async function answerOf(response: Response): Promise<Answer> {
 }
 
 async function callRoute(handler: Handler, method: Method, pathname: string, params: Record<string, string>,
-  options: { query?: string; body?: string; contentType?: string } = {}): Promise<Answer> {
+  options: { query?: string; body?: string; contentType?: string; noBody?: boolean } = {}): Promise<Answer> {
   const headers: Record<string, string> = { cookie };
-  if (method !== 'GET') headers['Content-Type'] = options.contentType ?? 'application/json';
+  const withBody = method !== 'GET' && !options.noBody;
+  if (withBody) headers['Content-Type'] = options.contentType ?? 'application/json';
   const request = new Request(`${BASE}${pathname}${options.query ? `?${options.query}` : ''}`, {
-    method, headers, ...(method !== 'GET' ? { body: options.body ?? '{}' } : {}),
+    method, headers, ...(withBody ? { body: options.body ?? '{}' } : {}),
   });
   try {
     return await answerOf(await handler(request, { params: Promise.resolve(params) }));
@@ -359,9 +366,119 @@ async function callRoute(handler: Handler, method: Method, pathname: string, par
   }
 }
 
+/**
+ * What a route answers for the address of something the account reaches, when that is not a
+ * success, by `METHOD template`, with why it is what a real user gets in the same state. Without
+ * this check a route that failed early (a dependency that throws in tests, a fixture it cannot
+ * read, an id of the wrong kind) would answer the hidden id and the id of nothing alike, with the
+ * same error, and pass. An entry that is no longer answered so fails the walk, so the list cannot rot.
+ *
+ * A GET is opened with the visible project's rows of the kind its address is about, and with the
+ * query that reaches its main path (route-walk-fakes.ts). A request that changes something is sent
+ * an empty body (`{}`), as in the walks below: its handler's answer is a 400 that asks for what the
+ * body lacks, which shows the handler ran past its dependencies to its own checks. A change that
+ * takes no body refuses `{}` (some before they load their dependencies), so it is sent again
+ * without one and must succeed. Every other answer to it is listed here. The walk runs in the order of the routes, so a request may meet what
+ * one before it did (both are named).
+ */
+const REACHABLE_NON_SUCCESS: Record<string, { answer: number; why: string }> = {
+  // Reads.
+  'GET /api/health': { answer: 503, why: 'no worker runs in this test, and the health check says so' },
+  'GET /api/github/app/callback': { answer: 503, why: 'no GitHub App is set up here; the answer says how to set one up (the read-only views test opens it with one)' },
+  'GET /api/github/app/setup': { answer: 503, why: 'no GitHub App is set up here; the answer says how to set one up (the read-only views test opens it with one)' },
+  'GET /api/github/app/start': { answer: 503, why: 'no GitHub App is set up here; the answer says how to set one up (the read-only views test opens it with one)' },
+  'GET /api/buckets/[origin]/[id]/observe': { answer: 404, why: 'it reads the bucket from Google Cloud, and the fake cloud holds no bucket of that name; the answer says the bucket is missing' },
+  'GET /api/jobs/[origin]/[id]/executions/[executionName]/logs': { answer: 404, why: 'the execution name is made up: the fake cloud has no execution of that name' },
+  // Changes, sent an empty body.
+  'POST /api/github/app/start': { answer: 503, why: 'no GitHub App is set up here; the answer says how to set one up' },
+  'POST /api/audit-log': { answer: 405, why: 'Activity is never changed; the answer says so' },
+  'PUT /api/audit-log': { answer: 405, why: 'Activity is never changed; the answer says so' },
+  'PATCH /api/audit-log': { answer: 405, why: 'Activity is never changed; the answer says so' },
+  'DELETE /api/audit-log': { answer: 405, why: 'Activity is never changed; the answer says so' },
+  'PUT /api/audit-log/[id]': { answer: 405, why: 'an Activity entry is never changed; the answer says so' },
+  'PATCH /api/audit-log/[id]': { answer: 405, why: 'an Activity entry is never changed; the answer says so' },
+  'DELETE /api/audit-log/[id]': { answer: 405, why: 'an Activity entry is never changed; the answer says so' },
+  'DELETE /api/applications/[id]': { answer: 409, why: 'the fixture left a deletion of this Application unfinished: it is retried or cancelled first' },
+  'POST /api/applications/[id]/deletion': { answer: 409, why: 'the fixture left a deletion of this Application unfinished: it is retried or cancelled first' },
+  'POST /api/applications/[id]/deletion/retry': { answer: 404, why: 'POST .../deletion/cancel, just before it, ended the unfinished deletion: there is none left to retry' },
+  'DELETE /api/cloud-targets/[id]/deleted-database-backups/[backupId]': { answer: 404, why: 'the backup id is made up: the fake Cloud SQL has no such backup, and the answer says it may have expired' },
+  'POST /api/deployments/[id]/rollback': { answer: 409, why: 'the seeded deployment never got a Cloud Run revision: there is nothing to roll back to' },
+  'POST /api/environments/[id]/blueprints/preview': { answer: 404, why: 'an empty body names no blueprint; the answer says the blueprint was not found' },
+  'DELETE /api/environments/[id]/buckets': { answer: 404, why: 'without `?resourceId=` it names no bucket to remove' },
+  'DELETE /api/environments/[id]/databases': { answer: 404, why: 'without `?resourceId=` it names no database to remove' },
+  'DELETE /api/environments/[id]/jobs': { answer: 404, why: 'without `?resourceId=` it names no job to remove' },
+  'DELETE /api/environments/[id]/secrets': { answer: 404, why: 'without `?resourceId=` it names no secret to remove' },
+  'POST /api/environments/[id]/forget': { answer: 409, why: "only an Environment from another install's database can be forgotten, and the answer says how to remove this one" },
+  'POST /api/environments/[id]/teardown': { answer: 409, why: 'POST /api/databases/[id]/backups, earlier in the walk, queued a backup that waits for the worker (none runs here): no teardown while it waits' },
+  'PUT /api/external-resources/[id]': { answer: 403, why: 'Soldeck never reconfigures what it did not create; the answer says what can be done instead' },
+  'PATCH /api/external-resources/[id]': { answer: 403, why: 'Soldeck never reconfigures what it did not create; the answer says what can be done instead' },
+  'DELETE /api/external-resources/[id]': { answer: 409, why: 'deleting what Soldeck did not create asks for a confirmation first' },
+  'POST /api/external-resources/[id]/delete': { answer: 409, why: 'deleting what Soldeck did not create asks for a confirmation first' },
+  'POST /api/install/records-copy/other-stopped': { answer: 409, why: 'no other running copy of this install was found, and the answer says there is nothing to answer' },
+  'POST /api/install/records-copy/replace': { answer: 404, why: 'an empty body names no Environment to replace; the answer says it was not found' },
+  'POST /api/ownership-changes/[id]/cancel': { answer: 409, why: 'the seeded ownership change failed already: it can no longer be cancelled' },
+  'POST /api/ownership-changes/[id]/reconcile': { answer: 409, why: 'the seeded ownership change failed already and needs no recovery' },
+  'POST /api/teardowns/[id]/discard': { answer: 409, why: 'the seeded teardown failed already: it is no longer waiting for approval' },
+  // Changes that take no body, sent without one: their handlers load what they need (the fakes of Google
+  // among it) before these answers, so a missing fake would answer 500 instead.
+  'POST /api/cloud-targets/[id]/deletion/dismiss': { answer: 404, why: 'the visible project was never deleted, so it is not on the list of deleted projects to remove; the answer says it was not found' },
+  'POST /api/cloud-targets/[id]/deletion/restore': { answer: 409, why: 'the visible project is not deleted, and the answer says there is nothing to restore' },
+  'POST /api/cloud-targets/[id]/reconnect': { answer: 409, why: 'the visible project is connected already, and the answer says so' },
+};
+
+/**
+ * What changes answer the second time, in the body walk, because the first walk above sent them
+ * an empty body already: by `METHOD template`, with why. Added to `REACHABLE_NON_SUCCESS` there.
+ */
+const REACHABLE_AGAIN_NON_SUCCESS: Record<string, { answer: number; why: string }> = {
+  'POST /api/applications/[id]/deletion/cancel': { answer: 404, why: 'the first walk cancelled the unfinished deletion: there is none left to cancel' },
+  'POST /api/cloud-targets/[id]/billing/refresh': { answer: 429, why: 'the first walk refreshed the billing figures a moment ago: the answer says when to try again' },
+  'POST /api/cloud-targets/[id]/iam/check': { answer: 429, why: 'the first walk checked IAM a moment ago: the answer says when to try again' },
+  'POST /api/databases/[id]/backups': { answer: 409, why: 'the backup the first walk queued still waits for the worker (none runs here): one operation at a time' },
+};
+
+/** Pages that, opened for something the account reaches, send the browser to their current address instead (route-walk-fakes.ts). */
+const REACHABLE_PAGES_NOT_SHOWN = REDIRECTING_PAGES;
+
+/** The guard's answer to an address it cannot read: not a handler's answer. */
+const UNREADABLE_ADDRESS = '{"error":"The address of this request is not valid."}';
+
+/**
+ * A change that takes no body refuses the walk's `{}`, and some refuse it before they load what
+ * they need (the fakes of Google among it): such a 400 proves nothing about the main path.
+ */
+const REFUSES_A_BODY = /does not accept a request body/;
+
+/**
+ * Opens a route at the address of something the account reaches, the way its main path runs: a
+ * read with `query`, a change with an empty body (`{}`), and a change that takes no body without
+ * one (it refused `{}`): its answer must then be a success or listed, as for a read.
+ */
+async function reachMainPath(handler: Handler, method: Method, pathname: string, params: Record<string, string>, query?: string): Promise<Answer> {
+  const first = await callRoute(handler, method, pathname, params, { query });
+  if (method === 'GET' || first.status !== 400 || !REFUSES_A_BODY.test(first.body)) return first;
+  return callRoute(handler, method, pathname, params, { query, noBody: true });
+}
+
+/**
+ * Whether `answer`, for the address of something the account reaches, shows the handler ran: a
+ * success; for a change sent an empty body, its handler's 400 asking for what is missing (not the
+ * refusal of a body it does not take); or an answer listed in `REACHABLE_NON_SUCCESS`. Null when it
+ * did; otherwise why not. The list hears of every route asked about, a success too, so an entry
+ * that turned into a success is named by `unused` in every walk.
+ */
+function mainPathProblem(allow: AllowList, route: string, answer: Answer): string | null {
+  const listed = allow.accepts(route, answer.status);
+  if (answer.status < 300 || listed) return null;
+  if (!route.startsWith('GET ') && answer.status === 400 && answer.body !== UNREADABLE_ADDRESS && !REFUSES_A_BODY.test(answer.body)) return null;
+  return `${route}: the address of something the account reaches answered ${answer.status} ${answer.body.slice(0, 160)}`;
+}
+
 const NOT_FOUND: Omit<Answer, 'headers'> = { status: 404, body: UNIFORM, requestId: true };
 const isUniform = (answer: Answer) => answer.status === 404 && answer.body === UNIFORM && answer.requestId;
 
+/** Whether the walk of every id in a path ran (it sends every change an empty body; see REACHABLE_AGAIN_NON_SUCCESS). */
+let firstWalkRan = false;
 const unchecked = new Set<string>();
 const bodyOnPurpose = new Set<string>();
 
@@ -409,8 +526,9 @@ function same(differences: string[], label: string, answers: Record<string, Answ
   const even = Object.fromEntries(Object.entries(answers).map(([name, answer]) => [name, {
     status: answer.status, body: withoutSent(answer.body, sent[name]!), headers: withoutSent(answer.headers, sent[name]!),
   }]));
-  // A request that creates something answers with the new row, whose id is new every time.
-  const comparable = (text: string) => (creates ? text.replace(ANY_UUID, '<an id>') : text);
+  // A request that creates something answers with the new row, whose id is new every time, and a
+  // request that starts something in Google Cloud with the name Google gave the new long-running operation.
+  const comparable = (text: string) => (creates ? text.replace(ANY_UUID, '<an id>').replace(/\/operations\/[^"/\\]+/g,'/operations/<an operation>') : text);
   const [first, ...rest] = Object.entries(even);
   for (const [name, answer] of rest) {
     if (answer.status !== first![1].status || comparable(answer.body) !== comparable(first![1].body) || answer.headers !== first![1].headers) {
@@ -634,12 +752,21 @@ describe('an address that names nothing is answered exactly like the address of 
     const differences: string[] = [];
     const exercised: string[] = [];
     const expected: string[] = [];
+    /** Routes that did not answer the address of something the account reaches from their main path. */
+    const offPath: string[] = [];
+    const allow = new AllowList(REACHABLE_NON_SUCCESS);
     for (const { template, load } of routes) {
       const rules = scope.addressRules(template);
       const covered = segmentsOf(template).filter(name => { const rule = rules.get(name)!.rule; return !('exempt' in rule); });
       const module = await load();
       for (const method of METHODS) {
         if (!module[method]) continue;
+        // Something the account reaches, at the same address: the handler runs (see REACHABLE_NON_SUCCESS).
+        const { pathname: reachable, params: reachableParams } = addressOf(template);
+        const reached = await reachMainPath(module[method]!, method, reachable, reachableParams,
+          method === 'GET' ? mainPathQuery(world, mainPath)[template] : undefined);
+        const problem = mainPathProblem(allow, `${method} ${template}`, reached);
+        if (problem) offPath.push(problem);
         for (const name of covered) {
           expected.push(`${method} ${template} ${name}`);
           const tables = rules.get(name)!.rule as readonly string[];
@@ -653,7 +780,10 @@ describe('an address that names nothing is answered exactly like the address of 
         }
       }
     }
+    firstWalkRan = true;
     expect(differences).toEqual([]);
+    expect(offPath).toEqual([]);
+    expect(allow.unused(), 'listed in REACHABLE_NON_SUCCESS, but no longer answered so').toEqual([]);
     // Every route and method with an id in its path was compared: none was left out.
     expect(exercised).toEqual(expected);
     expect(exercised.length).toBeGreaterThan(130);
@@ -661,6 +791,8 @@ describe('an address that names nothing is answered exactly like the address of 
 
   test('every query parameter of the table, on every API route and method: an address is refused alike, a filter is answered alike', async () => {
     const differences: string[] = [];
+    const offPath: string[] = [];
+    const allow = new AllowList(REACHABLE_NON_SUCCESS);
     const count = { address: 0, filter: 0, other: 0 };
     for (const { template, load } of routes) {
       const module = await load();
@@ -669,6 +801,12 @@ describe('an address that names nothing is answered exactly like the address of 
         const handler = module[method];
         if (!handler) continue;
         const route = `${method} ${template}`;
+        // A read is opened with the query that reaches its main path, the walked parameter added (or put in its place).
+        const main = method === 'GET' ? mainPathQuery(world, mainPath)[template] : undefined;
+        const query = (name: string, value: string) => [
+          ...[...new URLSearchParams(main ?? '').entries()].filter(([key]) => key !== name).map(([key, entry]) => `${key}=${encodeURIComponent(entry)}`),
+          `${name}=${value}`,
+        ].join('&');
         let baseline: Answer | undefined;
         for (const name of queryNames()) {
           const decision = scope.parameterDecision('query', name, template)!;
@@ -676,18 +814,23 @@ describe('an address that names nothing is answered exactly like the address of 
           if (decision.kind === 'address') {
             const answers: Record<string, Answer> = {};
             for (const [what, id] of Object.entries(idsFor(tablesToTry(decision)))) {
-              answers[what] = await callRoute(handler, method, pathname, params, { query: `${name}=${id}` });
+              answers[what] = await callRoute(handler, method, pathname, params, { query: query(name, id) });
             }
             compare(differences, route, label, answers);
           } else {
             // A handler that changes something is not run again and again: what it would do with a
             // filter is what it does with any query it does not read. Reads are compared in full.
             if (method !== 'GET') continue;
-            baseline ??= await callRoute(handler, method, pathname, params);
+            if (!baseline) {
+              baseline = await reachMainPath(handler, method, pathname, params, main);
+              // Without the filter the read answers from its main path, so the two answers compared below are its main path's too.
+              const problem = mainPathProblem(allow, route, baseline);
+              if (problem) offPath.push(problem);
+            }
             for (const { sent, write } of comparisonsFor(decision)) {
               const answers: Record<string, Answer> = {};
               for (const [what, id] of Object.entries(sent)) {
-                answers[what] = await callRoute(handler, method, pathname, params, { query: `${name}=${write(id)}` });
+                answers[what] = await callRoute(handler, method, pathname, params, { query: query(name, write(id)) });
               }
               same(differences, label, answers, sent, baseline);
             }
@@ -697,6 +840,8 @@ describe('an address that names nothing is answered exactly like the address of 
       }
     }
     expect(differences).toEqual([]);
+    expect(offPath).toEqual([]);
+    expect(allow.unused(true), 'listed in REACHABLE_NON_SUCCESS, but no longer answered so').toEqual([]);
     expect(count.address).toBeGreaterThan(700);
     expect(count.filter).toBeGreaterThan(1000);
     expect(count.other).toBeGreaterThan(100);
@@ -728,6 +873,9 @@ describe('an address that names nothing is answered exactly like the address of 
 
   test('every field of the table in a body, on every API route and method that takes one', async () => {
     const differences: string[] = [];
+    const offPath: string[] = [];
+    // Run alone (`-t`), the first walk has not sent anything: the changes answer as the first time.
+    const allow = new AllowList({ ...REACHABLE_NON_SUCCESS, ...(firstWalkRan ? REACHABLE_AGAIN_NON_SUCCESS : {}) });
     const count = { address: 0, filter: 0, other: 0 };
     for (const { template, load } of routes) {
       const module = await load();
@@ -748,7 +896,11 @@ describe('an address that names nothing is answered exactly like the address of 
             }
             compare(differences, route, label, answers);
           } else {
-            baseline ??= await callRoute(module[method]!, method, pathname, params);
+            if (!baseline) {
+              baseline = await reachMainPath(module[method]!, method, pathname, params);
+              const problem = mainPathProblem(allow, route, baseline);
+              if (problem) offPath.push(problem);
+            }
             const sent = idsForUnrefused(decision);
             for (const [what, id] of Object.entries(sent)) {
               answers[what] = await callRoute(module[method]!, method, pathname, params, { body: JSON.stringify({ [field]: field.endsWith('s') ? [id] : id }) });
@@ -760,6 +912,8 @@ describe('an address that names nothing is answered exactly like the address of 
       }
     }
     expect(differences).toEqual([]);
+    expect(offPath).toEqual([]);
+    expect(allow.unused(true), 'listed in REACHABLE_NON_SUCCESS, but no longer answered so').toEqual([]);
     expect(count.address).toBeGreaterThan(1000);
     expect(count.other).toBeGreaterThan(300);
     // No body field is a filter today. One that is added is compared like the others above.
@@ -810,6 +964,8 @@ describe('an address that names nothing is answered exactly like the address of 
   test('every page, for every id in its path and every query parameter of the table', async () => {
     const differences: string[] = [];
     const exercised: string[] = [];
+    const offPath: string[] = [];
+    const pageAllow = new AllowList(REACHABLE_PAGES_NOT_SHOWN);
     session.setGoogleSessionDependencies(null);
     const uncheckedPages = new Set<string>();
     type Outcome = Awaited<ReturnType<typeof openPage>>;
@@ -865,6 +1021,11 @@ describe('an address that names nothing is answered exactly like the address of 
       }
       const { pathname, params } = addressOf(template);
       const baseline = await openPage(load, pathname, params);
+      // The page of something the account reaches is shown, so the comparisons below are of pages that ran their loaders.
+      if (baseline.page !== 'RENDERED' && !pageAllow.accepts(template, baseline.page)) {
+        offPath.push(`${template}: the page of something the account reaches gave ${baseline.page}`);
+      }
+      if (baseline.title.startsWith('"threw')) offPath.push(`${template}: its title ${baseline.title}`);
       for (const name of queryNames()) {
         const decision = scope.parameterDecision('query', name, template)!;
         if (decision.kind === 'address') {
@@ -879,6 +1040,8 @@ describe('an address that names nothing is answered exactly like the address of 
       }
     }
     expect(differences).toEqual([]);
+    expect(offPath).toEqual([]);
+    expect(pageAllow.unused(), 'listed in REACHABLE_PAGES_NOT_SHOWN, but now shown').toEqual([]);
     expect([...uncheckedPages].sort(), 'the pages listed as running no account check').toEqual(Object.keys(PAGES_WITHOUT_THE_ACCOUNT_CHECK).sort());
     for (const reason of Object.values(PAGES_WITHOUT_THE_ACCOUNT_CHECK)) expect(reason.length).toBeGreaterThan(10);
     expect(exercised.length).toBe(pages.reduce((count, { template }) => count + queryNames().length

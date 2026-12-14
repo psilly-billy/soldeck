@@ -44,6 +44,8 @@ export interface AccountDiscoveryDependencies {
   accounts: AccountAccessPort;
   /** The Organization's connected projects. */
   listTargets: (actor: ActorContext) => Promise<ManagedTarget[]>;
+  /** Hands projects the worker created for this account to the list (in memory) before Google's search shows them. Read-only. */
+  noteCreatedProjects?: (actor: ActorContext) => Promise<void>;
   now?: () => number;
 }
 
@@ -112,9 +114,10 @@ export function setAccountDiscoveryDependencies(load: (() => Promise<AccountDisc
 
 async function defaultDependencies(): Promise<AccountDiscoveryDependencies> {
   const { getRuntime, getCloudTargets } = await import('./runtime');
-  const [{ pool }, accounts] = await Promise.all([getRuntime(), getAccountAccessPort()]);
+  const [{ pool }, accounts, { noteRecentlyCreatedProjects }] = await Promise.all([getRuntime(), getAccountAccessPort(), import('./project-creation-api')]);
   return {
     pool, accounts,
+    noteCreatedProjects: actor => noteRecentlyCreatedProjects(pool, actor),
     listTargets: async actor => (await (await getCloudTargets(actor)).list())
       .map(target => ({ id: target.id, projectId: target.projectId, displayName: target.displayName, status: target.status })),
   };
@@ -196,6 +199,8 @@ export async function readAccountDiscovery(
 ): Promise<AccountDiscovery> {
   const account = actor.googleEmail ?? actor.actor;
   const key = accountKey(account);
+  // A project the worker created while no browser followed it shows in its place, not as "missing".
+  await deps.noteCreatedProjects?.(actor);
   const [{ hierarchy, at }, cachedAccess, targets, hiddenProjects] = await Promise.all([
     loadHierarchy(deps, account, options.refresh === true),
     listProjectAccess(deps.pool, account),

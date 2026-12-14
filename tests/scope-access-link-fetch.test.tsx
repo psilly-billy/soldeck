@@ -87,7 +87,7 @@ describe('access-link 401 recovery across components', () => {
     restoreReload = setPageReload(reload);
     vi.stubGlobal('fetch', vi.fn(async () => accessLinkResponse()));
 
-    render(<InstallPrompt pathname="/" />);
+    render(<InstallPrompt account="ada@example.com" pathname="/" />);
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
   });
 

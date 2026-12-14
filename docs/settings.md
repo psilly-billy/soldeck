@@ -87,7 +87,7 @@ For settings from earlier versions that are now ignored, see [Signing in](signin
 | Variable | Default | Purpose |
 |---|---|---|
 | `TEST_DATABASE_URL` | the bundled database | The PostgreSQL server where the test suite creates throw-away databases. See [CONTRIBUTING.md](../CONTRIBUTING.md). |
-| `SOLDECK_USE_FAKE_CLOUD` | unset | Set to `true` to make the web app and worker use built-in fakes without calling Google Cloud. For development only. |
+| `SOLDECK_USE_FAKE_CLOUD` | unset | Set to `true` to make the web app and worker use built-in fakes without calling Google Cloud. Every screen that reads Google Cloud answers from the fakes then, even when this computer has a real gcloud sign-in. For development only. |
 | `SOLDECK_LIVE_SMOKE_PROJECT_ID` | unset | Throw-away project for the opt-in live tests. See [CONTRIBUTING.md](../CONTRIBUTING.md). Live tests read more `SOLDECK_LIVE_*` variables (such as region, image and switches that turn single tests on); each test file under `tests/smoke/` names the ones it reads. |
 
 ## Commands

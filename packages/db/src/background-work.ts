@@ -206,8 +206,9 @@ export interface GateBackgroundWorkOptions {
  * waiting for a retry), same attempt count, no failure recorded. They become visible again after
  * `holdSeconds`, and their retention is extended so a long pause never drops them.
  * (pg-boss has no public call for this; its own `restore` does the same for the first-attempt case.)
+ * Used by the sign-in gate, and by a worker that comes back to the same job later (project creation).
  */
-async function putBack(pool: Pool, name: string, ids: string[], holdSeconds: number) {
+export async function putBackJobs(pool: Pool, name: string, ids: string[], holdSeconds: number) {
   if (!ids.length) return;
   await pool.query(`
     UPDATE pgboss.job SET
@@ -233,13 +234,13 @@ export function gateBackgroundWork<T extends PgBoss>(boss: T, pool: Pool, gate: 
     const handler = args.at(-1) as (jobs: { id: string }[], ...rest: unknown[]) => Promise<unknown>;
     return work(name, ...args.slice(0, -1), async (jobs: { id: string }[], ...rest: unknown[]) => {
       if ((await gate.check()).paused) {
-        await putBack(pool, name, jobs.map(job => job.id), holdSeconds);
+        await putBackJobs(pool, name, jobs.map(job => job.id), holdSeconds);
         return undefined;
       }
       // Jobs for projects the signed-in account cannot reach wait; the others run.
       const waiting = await unreachableJobs(pool, gate, jobs);
       if (waiting.length) {
-        await putBack(pool, name, waiting, options.unreachableHoldSeconds ?? 60);
+        await putBackJobs(pool, name, waiting, options.unreachableHoldSeconds ?? 60);
         const runnable = jobs.filter(job => !waiting.includes(job.id));
         if (!runnable.length) return undefined;
         return handler(runnable, ...rest);

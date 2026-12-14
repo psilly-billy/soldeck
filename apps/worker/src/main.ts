@@ -28,7 +28,7 @@ import {
 } from '@soldeck/core';
 import { githubAppClientFromEnv } from '@soldeck/core/github-app';
 import {
-  backfillLegacyStateBuckets, backgroundWorkAllowed, createBackgroundWorkGate, createDatabase, DEFAULT_ORGANIZATION_ID, deployments, dispatchGitHubAppWebhook, findStateRowFor, getInstallIdentity, databaseUrlFromEnv, migrate,
+  backfillLegacyStateBuckets, backgroundWorkAllowed, cloudTargets, createBackgroundWorkGate, createDatabase, DEFAULT_ORGANIZATION_ID, deployments, dispatchGitHubAppWebhook, findStateRowFor, getInstallIdentity, databaseUrlFromEnv, migrate,
   gateBackgroundWork, pollGitHubBranches, queueChecksForUncheckedProjects, readSoldeckSession, resolveProjectReach, runAuditTeardownWorker, runDeploymentWorker, runDiscoveryWorker,
   runDatabaseAdminWorker, runDiscoverySchedulerTick, runOperationsWorker, runStructuralWorker, runVerificationWorker, startQueue,
 } from '@soldeck/db';
@@ -61,6 +61,9 @@ import { runApplicationDeletionWorker } from '../../../packages/db/src/applicati
 import { runDeletedProjectTimesWorker } from '../../../packages/db/src/project-deletion';
 import { runRecordsCopyWriter } from './records-copy-writer';
 import { recordsRebuildOptions, runRecordsRebuildWorker } from './records-rebuild-worker';
+import { runProjectCreationWorker } from '../../../packages/db/src/project-creation';
+import { FakeProjectCreationAdapter } from '../../../packages/core/src/project-creation';
+import { GcpProjectCreationAdapter } from './gcp-project-creation';
 
 const connectionString = databaseUrlFromEnv();
 logWorkerStartupSummary(process.env, connectionString);
@@ -227,6 +230,22 @@ try {
       useFake ? new FakeDatabaseAdminAdapter() : new GcpDatabaseAdminAdapter({}, tokenProvider),
       tofuAdapter.verifyPlanBundle ? { verifyPlanBundle: tofuAdapter.verifyPlanBundle.bind(tofuAdapter) } : {},
     );
+    // "Create project": creates the project, links billing and adds it to Soldeck, as the account that asked.
+    await runProjectCreationWorker(boss, {
+      pool,
+      creator: useFake ? new FakeProjectCreationAdapter() : new GcpProjectCreationAdapter({ tokens: tokenProvider }),
+      accounts: accountPort,
+      // The same registration as choosing an existing project: Google is asked first whether it shows it.
+      targets: async actor => {
+        const service = cloudTargets(pool, boss, actor);
+        const probe = useFake ? fakeProjectLifecycle : projectLifecycle;
+        return {
+          register: input => service.register(input, { reach: { probe, account: actor.googleEmail ?? actor.actor } }),
+          verify: id => service.verify(id),
+        };
+      },
+      signedInAccount: async () => (await readSoldeckSession(pool))?.account ?? null,
+    });
     // "Records from another install": reads the records buckets and rebuilds environments (records-rebuild-worker.ts).
     await runRecordsRebuildWorker(pool, boss, recordsRebuildOptions({ useFake, stateLocation, legacyBucket: legacyStateBucket,
       storeFor: bucket => new GcsStructuralArtifactStore(bucket, refresh => getUserAccessToken({ forceRefresh: refresh })) }));

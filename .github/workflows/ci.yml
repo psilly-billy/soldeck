@@ -1,8 +1,9 @@
 # Checks every pull request and every push to main: install, typecheck, the production build and the
-# whole test suite; a dependency audit; and the OpenTofu modules (format, validate, their own tests).
-# It needs no Google credentials and no secrets: tests run against a throw-away PostgreSQL and a fake
-# cloud adapter, the OpenTofu tests use mock providers, and nothing calls Google Cloud (see
-# CONTRIBUTING.md, "Tests"). The repository has no lint step; add it here when one exists.
+# whole test suite on Linux; the same on Windows, where most people who run Soldeck run it; one walk
+# through Soldeck in a real browser; a dependency audit; and the OpenTofu modules (format, validate,
+# their own tests). It needs no Google credentials and no secrets: tests run against a throw-away
+# PostgreSQL and a fake cloud adapter, the OpenTofu tests use mock providers, and nothing calls Google
+# Cloud (see CONTRIBUTING.md, "Tests"). The repository has no lint step; add it here when one exists.
 #
 # Every action is pinned to a full commit, with its release in a comment: a tag can be moved to
 # other code, a commit cannot. To update one, look up the commit of the new release
@@ -96,6 +97,120 @@ jobs:
           cat ../../serve.log
           [ "$status" = 401 ] || { echo "Expected 401 from the production server, got $status"; exit 1; }
 
+      - name: Test
+        run: pnpm test
+
+      # One walk through Soldeck in Chromium (tests/browser, CONTRIBUTING.md "Browser smoke test"): the
+      # production build from above with its worker, in the fake cloud mode, on its own port (3129) and its
+      # own database on the PostgreSQL service. Once, on one Node line: the browser does not depend on it.
+      # The Chromium version is the one @playwright/test (pinned in package.json) was released with.
+      - name: Install Chromium for the browser smoke test
+        if: matrix.node == 24
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+
+      - name: Browser smoke test
+        if: matrix.node == 24
+        env:
+          SOLDECK_BROWSER_SERVER: start
+        run: pnpm test:browser
+
+      # The screenshot and trace of a failed run. They hold only the fake cloud's data and the access key
+      # of this one run, which dies with the runner.
+      - name: Keep what the browser smoke test saw
+        if: failure() && matrix.node == 24
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-smoke
+          path: .local/browser-smoke
+          if-no-files-found: ignore
+          retention-days: 7
+
+  windows:
+    name: Typecheck, build and test on Windows (Node 24)
+    # A fixed image rather than windows-latest, so a new image cannot change the result unseen.
+    runs-on: windows-2025
+    # `pnpm test` keeps about 2,800 seconds of worker time busy in all; a 4-processor runner runs two
+    # files at a time, so the tests alone take about 25 to 50 minutes depending on the runner's speed,
+    # plus about 10 for PostgreSQL, install, typecheck and build. 75 leaves room without hiding a hang.
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: pwsh
+
+    env:
+      # GitHub cannot run a PostgreSQL service container on Windows, so the job unpacks PostgreSQL itself:
+      # the same major version as docker-compose.yml, a fixed release from EnterpriseDB's binaries, checked
+      # against this SHA-256 before use. To update, download the new zip, take its SHA-256 and change both.
+      PG_VERSION: 16.16-1
+      PG_SHA256: 5c0d06f3d26a929ecb36dd931409f1e51a4181355794a259b90aae8bffc57a9f
+      TEST_DATABASE_URL: postgres://soldeck:ci-throwaway-password@127.0.0.1:5439/soldeck
+      NEXT_TELEMETRY_DISABLED: '1'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .local/pnpm-store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+
+      # The same user, password, port and database as the Linux job's service container. pg_ctl is started
+      # in its own hidden window: started directly, the server would keep this step's output open and the
+      # step would never end.
+      - name: Start PostgreSQL ${{ env.PG_VERSION }}
+        env:
+          PGUSER: soldeck
+          PGPASSWORD: ci-throwaway-password
+          PGPORT: '5439'
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'postgresql.zip'
+          Invoke-WebRequest -Uri "https://get.enterprisedb.com/postgresql/postgresql-$env:PG_VERSION-windows-x64-binaries.zip" -OutFile $zip
+          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:PG_SHA256) { throw "The PostgreSQL download has SHA-256 $hash, expected $env:PG_SHA256." }
+          # Windows' own tar (bsdtar) reads a zip; the GNU tar of Git for Windows, which may come first on PATH, cannot.
+          & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $env:RUNNER_TEMP pgsql/bin pgsql/lib pgsql/share
+          if ($LASTEXITCODE -ne 0) { throw 'Could not unpack PostgreSQL.' }
+          $bin = Join-Path $env:RUNNER_TEMP 'pgsql\bin'
+          $data = Join-Path $env:RUNNER_TEMP 'pgdata'
+          $log = Join-Path $env:RUNNER_TEMP 'postgresql.log'
+          $passwordFile = Join-Path $env:RUNNER_TEMP 'pgpassword'
+          [IO.File]::WriteAllText($passwordFile, $env:PGPASSWORD)
+          & "$bin\initdb.exe" -D $data -U $env:PGUSER --pwfile=$passwordFile --auth=scram-sha-256 --encoding=UTF8 --no-locale
+          if ($LASTEXITCODE -ne 0) { throw 'initdb failed.' }
+          Remove-Item $passwordFile
+          Start-Process -FilePath "$bin\pg_ctl.exe" -WindowStyle Hidden -ArgumentList @(
+            'start', '-D', "`"$data`"", '-l', "`"$log`"", '-o', "`"-p $env:PGPORT -c listen_addresses=127.0.0.1`""
+          )
+          $ready = $false
+          for ($attempt = 0; $attempt -lt 60 -and -not $ready; $attempt++) {
+            Start-Sleep -Seconds 1
+            & "$bin\pg_isready.exe" -h 127.0.0.1 -p $env:PGPORT -U $env:PGUSER | Out-Null
+            $ready = $LASTEXITCODE -eq 0
+          }
+          if (-not $ready) { if (Test-Path $log) { Get-Content $log }; throw 'PostgreSQL did not start.' }
+          & "$bin\createdb.exe" -h 127.0.0.1 -p $env:PGPORT -U $env:PGUSER soldeck
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create the soldeck database.' }
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      # `pnpm start` builds the web app on the user's computer: the build must work on Windows too.
+      - name: Build
+        run: pnpm --filter @soldeck/web build
+
+      # All three groups. The tests with a Windows-only branch (stopping a process tree with taskkill,
+      # Windows paths, OpenTofu program checks) run for real here; their macOS/Linux twins run in the
+      # Linux job.
       - name: Test
         run: pnpm test
 
