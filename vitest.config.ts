@@ -7,6 +7,7 @@ import { readEnvFile } from './scripts/soldeck/env.mjs';
 import { DATABASE_TEST_TIME_MS } from './tests/wait-time';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
+const OTHER_TEST_TIMEOUT_MS = 30_000;
 
 // The bundled database's port and password come from the repo-root .env (`pnpm setup:local` writes a
 // random password there), unless the real environment sets them. Set here, before the global setup and
@@ -92,6 +93,10 @@ export default defineConfig({
         // (up to WAIT_TIME_MS each): on a slow runner (Windows CI) that takes far longer than the 5-second
         // default, so the whole group gets more time than one full wait.
         ...(name === 'database' ? { testTimeout: DATABASE_TEST_TIMEOUT_MS, hookTimeout: DATABASE_TEST_TIMEOUT_MS } : {}),
+        // Page tests render whole forms in jsdom and guard tests read many files: on the Windows runner
+        // either can pass 5 seconds while the other groups run, so they get room too (a fast test is
+        // not slowed by this; only a hung one waits longer before it fails).
+        ...(name !== 'database' ? { testTimeout: OTHER_TEST_TIMEOUT_MS } : {}),
       },
     })),
     // `pnpm test:coverage`: which product code the tests run, as a report in coverage/ (not in git).
