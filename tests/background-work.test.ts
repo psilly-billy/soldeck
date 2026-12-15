@@ -215,7 +215,9 @@ describe('the worker', () => {
     // The retry comes due while signed out: it is put back as a retry, with its one retry intact.
     await pause(4_000);
     expect(attempts).toEqual([0]);
-    expect(await jobState(queue, id)).toEqual({ state: 'retry', retry_count: 0 });
+    // The gate may be holding the job for a moment (taken, then put back), so wait for it to settle.
+    await expect.poll(() => jobState(queue, id), { timeout: 4_000 }).toEqual({ state: 'retry', retry_count: 0 });
+    expect(attempts).toEqual([0]);
 
     await saveSoldeckSession(harness.pool, A);
     await expect.poll(() => attempts, { timeout: 8_000 }).toEqual([0, 1]);
