@@ -5,6 +5,7 @@ import { RelativeTime } from '@/components/relative-time';
 import { SensitiveServiceAccount, useSensitivePreferences } from '@/components/sensitive';
 import { DetailErrorState, DetailLoadingState } from '@/components/resource-detail/detail-states';
 import { InlineAlert, Panel, StatusPill } from '@/components/workspace/primitives';
+import { upstreamImageOf } from '@/lib/image-reference';
 
 export function JobObservationPanel({
   observation,
@@ -82,7 +83,7 @@ export function JobObservationPanel({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-mono font-semibold text-foreground">{container.name}</span>
                 {container.image && (
-                  <span className="break-all font-mono text-[11px] text-muted-foreground">{container.image}</span>
+                  <span className="break-all font-mono text-[11px] text-muted-foreground">{upstreamImageOf(container.image)}</span>
                 )}
               </div>
               {container.env.length > 0 && (

@@ -9,7 +9,7 @@
  * 1. `POST /api/environments/{envId}/services` with `firstImage: { image, confirmationText, promote }`
  *    queues the infrastructure plan (Environment lock checked; a Protected Environment holds the
  *    plan for your approval) and keeps the image on it. `image` is what the user typed or picked: an
- *    Artifact Registry or public Docker Hub image by tag or digest; the server resolves a tag to its
+ *    Artifact Registry image or a public Docker Hub, ghcr.io or quay.io image by tag or digest; the server resolves a tag to its
  *    digest and deploys the digest. The server checks the image and the
  *    typed confirmation here, as "Deploy image" does. A Public service (`allowUnauthenticated:
  *    true`) also needs `confirmPublicAccess: true` (see `buildServiceRequest`). Google checks the
@@ -30,7 +30,7 @@
  */
 import type { FirstImageOutcome, RolloutReason, StructuralChangeFirstImage } from '@soldeck/core';
 import { NEW_SERVICE_DEFAULTS } from '@/components/workspace/service-defaults';
-import { imageBaseName, imageReferenceProblem, parseImageReference } from '@/lib/image-reference';
+import { imageBaseName, imageReferenceProblem, parseImageReference, upstreamImageOf } from '@/lib/image-reference';
 import { exposureSpec, type ServiceExposure } from './service-exposure';
 
 /**
@@ -229,12 +229,16 @@ export function deploymentFinished(deployment: Pick<DeploymentProgress, 'status'
  * Whether a deployment of the new service is the one this page asked for. The server records the
  * pinned digest in `image` and, for a tag, the canonical tag reference in `imageReference`
  * (`docker.io/library/nginx:1.27` for `nginx:1.27`); a digest the user typed is the image itself.
- * `resolvedImage` is the digest the page saw the tag resolve to, as a fallback.
+ * `resolvedImage` is the digest the page saw the tag resolve to, as a fallback. A ghcr.io or quay.io
+ * image is recorded as its path in the project's remote repository and matched as the image it came
+ * from (`upstreamImageOf`).
  */
 export function isRequestedDeployment(item: { image?: string | null; imageReference?: string | null },
   submittedImage: string, resolvedImage?: string | null): boolean {
   const parsed = parseImageReference(submittedImage);
   const canonical = parsed.ok ? parsed.reference.canonical : null;
-  return item.image === submittedImage || (canonical !== null && (item.image === canonical || item.imageReference === canonical))
-    || Boolean(resolvedImage && item.image === resolvedImage);
+  // A ghcr.io or quay.io image runs from the project's remote repository: read it as the image it came from.
+  const shown = item.image ? upstreamImageOf(item.image) : null;
+  return item.image === submittedImage || (canonical !== null && (item.image === canonical || item.imageReference === canonical || shown === canonical))
+    || Boolean(resolvedImage && (item.image === resolvedImage || shown === resolvedImage));
 }

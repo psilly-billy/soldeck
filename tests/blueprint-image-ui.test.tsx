@@ -42,4 +42,24 @@ describe('Blueprint launch: application image', () => {
     expect(screen.getByText('docker.io/n8nio/n8n:3.6.4')).toBeTruthy();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('says a launch cannot deploy a ghcr.io image (the server refuses it), and shows no such line for Docker Hub', async () => {
+    const fetchMock = vi.fn(async () => Response.json({
+      canonical: `ghcr.io/acme/app@${DIGEST}`, registry: 'ghcr', repository: 'ghcr.io/acme/app', tag: 'v1', digest: DIGEST,
+      platforms: ['linux/amd64'],
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BlueprintImageNote image={{ ...n8n, reference: 'ghcr.io/acme/app:v1' }} projectId="target-1" />);
+    expect(await screen.findByText('Now: ghcr.io/acme/app:v1 → digest sha256:c2539249dee5… (linux/amd64)')).toBeTruthy();
+    expect(screen.getByTestId('image-pull-through').textContent).toBe(
+      'A Blueprint launch cannot deploy an image from ghcr.io: it would need a repository in your project that the launch does not create.');
+    // No question about a repository the launch would never create.
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe('/api/images/resolve?ref=ghcr.io%2Facme%2Fapp%3Av1&projectId=target-1');
+    cleanup();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ canonical: `docker.io/n8nio/n8n@${DIGEST}`, registry: 'docker-hub',
+      repository: 'docker.io/n8nio/n8n', tag: '3.6.4', digest: DIGEST, platforms: [] })));
+    render(<BlueprintImageNote image={n8n} projectId="target-1" />);
+    await screen.findByText(/^Now:/);
+    expect(screen.queryByTestId('image-pull-through')).toBeNull();
+  });
 });

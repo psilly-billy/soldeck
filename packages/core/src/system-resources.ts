@@ -11,6 +11,8 @@
  * similar name is never flagged.
  */
 
+import { pullThroughRegistryOfRepository } from './image-reference';
+
 /** The Artifact Registry repository id Soldeck builds and pushes images into, in every project. */
 export const SOLDECK_ARTIFACT_REPOSITORY = 'soldeck';
 /** Service accounts of the GitHub push receivers (infra/github-webhook). */
@@ -36,7 +38,9 @@ export type SystemResourceRole = 'state_bucket' | 'github_source_bucket' | 'arti
   /** A bucket found to contain Soldeck state objects (`soldeck/`, `soldeck-artifacts/`), possibly another install's. */
   | 'holds_state'
   /** A state bucket Soldeck moved away from ("Move state"): it keeps a copy, Soldeck no longer writes there. */
-  | 'former_state_bucket';
+  | 'former_state_bucket'
+  /** A remote repository Soldeck pulls ghcr.io or quay.io images through (`soldeck-ghcr`, `soldeck-quay`). */
+  | 'pull_through_repository';
 export type SystemResourceKind = 'bucket' | 'artifact_repository' | 'service_account' | 'service' | (string & {});
 
 export interface SystemResource {
@@ -147,6 +151,9 @@ const reasons: Record<SystemResourceRole, string> = {
   state_bucket: 'This bucket holds Soldeck\'s records of every resource it manages. Deleting or emptying it would break Soldeck for this project.',
   github_source_bucket: 'Soldeck keeps source code here while it builds GitHub deployments. Deleting or emptying it would break deploys from GitHub.',
   artifact_repository: 'Soldeck stores the container images it builds here. Deleting it would break deploys and rollbacks.',
+  pull_through_repository: 'Soldeck pulls public images from another registry (ghcr.io or quay.io) through this remote repository. '
+    + 'It holds only cached copies, and running services keep their own copy of the image they run. Deleting it stops new deploys '
+    + 'of those images in every environment of this project and region until it is there again: the next such deploy asks to create it.',
   service_account: 'Soldeck uses this service account (for example to receive GitHub pushes). Removing its access or disabling it could break that part of Soldeck.',
   labelled: 'This resource is labelled as part of Soldeck itself. Deleting or changing it from here could break Soldeck for this project.',
   webhook_service: 'This Cloud Run service receives GitHub pushes for Soldeck. Deleting or changing it from here would stop deploys from GitHub.',
@@ -261,6 +268,9 @@ export function classifySystemResource(subject: SystemResourceSubject, config: S
   }
   if (kind === 'artifact_repository') {
     const id = name.split('/').at(-1);
+    // Matched by name: deploys of ghcr.io and quay.io images run from the repository with that name. (Soldeck
+    // does not list Artifact Registry repositories yet, so no page shows this today.)
+    if (id && pullThroughRegistryOfRepository(id)) return system('pull_through_repository');
     return id === config.artifactRepository || hasSystemLabel(labels) ? system('artifact_repository') : null;
   }
   if (kind === 'service_account') {

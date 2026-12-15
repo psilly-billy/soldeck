@@ -2,7 +2,7 @@
 // turning them on, a database's disk size, an external database's details.
 import type { OpenTofuEnvironment, OpenTofuPlan, PlannedResource } from '@soldeck/core';
 import { googleRefusalMessage } from '@soldeck/gcp/gcp-denied';
-import { googleFetch, isTransientAnswer, transientReadMessage, type TransientReadOptions } from '@soldeck/gcp/transient-read';
+import { googleFetch, isTransientAnswer, TransientReadError, type TransientReadOptions } from '@soldeck/gcp/transient-read';
 import { readGoogleError, readGoogleJson } from '@soldeck/gcp/google-json';
 
 export interface RunnerGoogleFetchOptions {
@@ -52,7 +52,7 @@ export async function readDatabaseDiskSize(projectId: string, instanceName: stri
   if (response.status === 404) return null;
   if (!response.ok) {
     const payload = await readGoogleError(response);
-    if (isTransientAnswer(response.status, payload)) throw new Error(transientReadMessage(url, response.status));
+    if (isTransientAnswer(response.status, payload)) throw new TransientReadError(url, response.status);
     throw new Error(`Could not read the current Cloud SQL disk size (HTTP ${response.status}).`);
   }
   const instance = await readGoogleJson<{ settings?: { dataDiskSizeGb?: string | number } }>(response);
@@ -175,7 +175,7 @@ export async function readMissingGcpApis(
   const response = await fetchGoogleApi(url, accessToken, { timeoutMs: 8_000, fetchImpl: options.fetchImpl });
   if (!response.ok) {
     const payload = await readGoogleError(response);
-    if (isTransientAnswer(response.status, payload)) throw new Error(transientReadMessage(url, response.status));
+    if (isTransientAnswer(response.status, payload)) throw new TransientReadError(url, response.status);
     throw new Error(`Soldeck could not check which APIs are on in ${projectId}. ${googleRefusalMessage(response.status, payload)}`);
   }
   const payload = await readGoogleJson<{
@@ -282,7 +282,7 @@ export async function inspectExternalDatabase(identity: ExternalIdentity, token:
   const response = await fetchGoogleApi(url, token, { timeoutMs: 15_000 });
   if (!response.ok) {
     const payload = await readGoogleError(response);
-    if (isTransientAnswer(response.status, payload)) throw new Error(transientReadMessage(url, response.status));
+    if (isTransientAnswer(response.status, payload)) throw new TransientReadError(url, response.status);
     throw new Error(`Cannot inspect external database ${identity.instanceName} (HTTP ${response.status}).`);
   }
   return readGoogleJson<{

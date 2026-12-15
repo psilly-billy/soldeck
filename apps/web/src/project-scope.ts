@@ -268,6 +268,8 @@ export const PARAMETER_DECISIONS: readonly ParameterDecision[] = [
     reason: 'The id of a project creation of the account, kept in memory. Anywhere else `?id=` is an id-like name nobody listed, and so an address.' },
   { where: 'query', name: 'installationId', kind: 'other', tables: NO_ROW, reason: 'The number GitHub gave an App installation.' },
   { where: 'query', name: 'repositoryId', kind: 'other', tables: NO_ROW, reason: 'The number GitHub gave a repository.' },
+  { where: 'query', name: 'region', kind: 'other', tables: NO_ROW,
+    reason: 'A Google Cloud region name (GET /api/images/resolve?region=: where a ghcr.io or quay.io image would be pulled through), no row.' },
 
   // Body fields (JSON keys at any depth, and form fields) that name the row to act on or with.
   { where: 'body', name: 'cloudTargetId', kind: 'address', tables: CLOUD_TARGET, reason: 'The project to create something in.' },

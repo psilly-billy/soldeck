@@ -15,7 +15,7 @@ This guide explains how you create, configure, deploy, inspect, route traffic on
 Inside an environment workspace, you can create a managed service (a service created by Soldeck) in two ways:
 
 - **Deploy** (in the workspace header): opens a four-step deploy flow (**1. Source**, **2. Repository** or **Image**, **3. Service**, **4. Review**).
-  - Choose a **GitHub repository** (see [GitHub deploys](github-deploys.md)) or a **Container image**: an Artifact Registry image or a public Docker Hub image, by tag or by digest (see [Choosing the image](#choosing-the-image)).
+  - Choose a **GitHub repository** (see [GitHub deploys](github-deploys.md)) or a **Container image**: an Artifact Registry image or a public image from Docker Hub, ghcr.io or quay.io, by tag or by digest (see [Choosing the image](#choosing-the-image)).
   - Under **Deploy to**, pick **New service** or an existing managed service in the environment.
   - For a container image on a Standard environment, the new revision (one deployed version of a service) receives 100% of traffic unless you tick **Deploy without traffic (promote later from the service page)**.
   - On a Protected environment, services always stage at 0% traffic until you promote them.
@@ -33,9 +33,10 @@ The **Image to deploy** field takes these forms:
 | `nginx`, `nginx:1.27`, `library/nginx:1.27` | An official Docker Hub image. Without a tag Soldeck uses `latest` and says so under the field. |
 | `n8nio/n8n:latest`, `docker.io/n8nio/n8n:3.6.4` | Any other public Docker Hub image. |
 | `REGION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE:TAG` | An Artifact Registry image by tag, in any region and any project your Google account can read. |
+| `ghcr.io/OWNER/NAME:TAG`, `quay.io/ORG/NAME:TAG` | A public image from GitHub's registry (ghcr.io) or Quay (quay.io). See [Images from ghcr.io and quay.io](#images-from-ghcrio-and-quayio). |
 | `...@sha256:` and 64 hex characters | Any of the above pinned by digest. An Artifact Registry digest works exactly as before. |
 
-Other registries, such as `ghcr.io`, `quay.io` or `gcr.io`, and private Docker Hub images are refused with a message that says what is supported. An image that offers linux/amd64 in a variant (such as `linux/amd64/v2`) counts as linux/amd64.
+Other registries, such as `gcr.io` or `registry.gitlab.com`, and private images on Docker Hub, ghcr.io or quay.io are refused with a message that says what is supported. An image that offers linux/amd64 in a variant (such as `linux/amd64/v2`) counts as linux/amd64.
 
 Once you have typed a repository, the field lists its tags, newest first, each with the date it was last updated. Choose one to use it. Under the field Soldeck shows what will run before you deploy, for example "nginx:1.27 → digest sha256:ab12cd34ef56… (linux/amd64)". Cloud Run runs linux/amd64 images only; an image without that version is flagged here and refused when you deploy.
 
@@ -43,7 +44,27 @@ What runs is always pinned, and it is the digest you saw. When you choose **Depl
 
 In the Google Cloud console a revision of a Docker Hub image shows another name and digest, for example `mirror.gcr.io/library/nginx@sha256:fafd5f552965…`: Cloud Run pulls Docker Hub images through Google's mirror and names the linux/amd64 image it picked from the multi-platform image. A multi-platform image from Artifact Registry shows its linux/amd64 digest the same way. It is the image you deployed. Soldeck checks this before it counts the revision as deployed, and the service page shows the tag and digest you deployed.
 
-Soldeck reads Artifact Registry as your signed-in Google account and Docker Hub without signing in. If a registry is slow, refuses, or limits requests (Docker Hub does this for busy computers), the field says so in plain words and you can still type a tag yourself. The tag list and the preview only read; nothing changes until you deploy.
+Soldeck reads Artifact Registry as your signed-in Google account, and Docker Hub, ghcr.io and quay.io without signing in. If a registry is slow, refuses, or limits requests (Docker Hub does this for busy computers), the field says so in plain words and you can still type a tag yourself. The tag list and the preview only read; nothing changes until you deploy.
+
+#### Images from ghcr.io and quay.io
+
+Cloud Run cannot pull images from ghcr.io or quay.io itself. Soldeck pulls them through a small Artifact Registry repository in your project, one for each registry and region: `soldeck-ghcr` for ghcr.io and `soldeck-quay` for quay.io. It is a "remote" repository: it fetches an image from ghcr.io or quay.io the first time Cloud Run asks for it and keeps a copy.
+
+How to deploy one:
+
+1. Type the image, for example `ghcr.io/OWNER/NAME:TAG`, and choose a tag from the list if you like. When the registry gives no dates, the tags are listed without them.
+2. Under the field Soldeck says what will run, as for any image, and how the image is pulled. If the project has no `soldeck-ghcr` (or `soldeck-quay`) repository in that region yet, it says so: Soldeck asks before it creates it, it stores the images you deploy at Artifact Registry's storage price (the first 0.5 GB a month are free) with image scanning off, and copies cached more than 30 days ago are deleted, except the 3 most recent of each image. It stays when an environment is deleted, because other environments in the same project and region may use it. If the repository is already there, it says nothing new is created.
+3. Choose **Deploy**. The first time in a region, Soldeck asks before it creates the repository: for an existing service or job, an "Are you sure?" question with the cost; for a new service, the setup's preview names it, and approving the setup approves it. Nothing about the repository appears under **Changes**: the deploy creates it, just before the image is deployed.
+
+The service page, the Deployments tab, the Job's **Container image** panel and Activity name the image as you gave it, for example "ghcr.io/OWNER/NAME:TAG (sha256:ab12cd34ef56…)", never by its path in the repository. The deployment's technical details also list that path (`REGION-docker.pkg.dev/PROJECT/soldeck-ghcr/OWNER/NAME@sha256:…`) under **Pulled through Artifact Registry as**, because that is the name the Google Cloud console shows.
+
+Only public images work. A private image is refused before anything is deployed, with "Soldeck deploys public images from ghcr.io and quay.io only." If ghcr.io or quay.io limits requests, the field says so and you can try again a minute later. For a repository with more than 3,000 tags on ghcr.io the field does not list tags (the newest ones are past what Soldeck reads); type the tag you want.
+
+The names `soldeck-ghcr` and `soldeck-quay` are Soldeck's. Pages show any image in a repository with one of these names as the ghcr.io or quay.io image it came from, so do not give your own repositories these names. An Artifact Registry image you type by its own address is always deployed as it is, whatever its repository is called.
+
+If the Artifact Registry API is turned off in the project (a project that only ran Docker Hub images can have it off), the field says so under the image: turn it on in **APIs**, then try again.
+
+What happens on the server: Soldeck reads ghcr.io and quay.io without signing in and never sends your Google sign-in to them. For an existing service, the deploy asks "Are you sure?" before the repository is created; for a new service, the setup asks and its preview says it again. The repository itself is created by the deployment, just before Cloud Run is told the image, and only when you approved it with that deploy. Soldeck creates it with vulnerability scanning turned off: when a project has the Container Scanning API on, Google scans every image that lands in a Docker repository, remote ones included, and charges for each scan. Creating it needs the Artifact Registry Administrator role (or Owner) on the project. If Google refuses the creation for good (for example an organization policy, or a quota), the deploy fails at once with Google's reason. If Google does not answer, or asks Soldeck to slow down, the deploy waits and tries again on its own; nothing has been sent to Cloud Run yet, so the deployment's page offers **Recheck rollout** (try now) and **Mark rollout failed** (end it). When the tries run out, about an hour later, the deployment ends as failed with the reason, and the environment is free again. A repository with the same name that is not a remote repository of that registry stops the deploy; Soldeck never changes it. Image cleanup never deletes the copies in these repositories. Soldeck does not list these repositories on the Map; to remove one you no longer need, delete it in the Google Cloud console or with `gcloud artifacts repositories delete soldeck-ghcr --location REGION --project PROJECT`. The next deploy that needs it asks to create it again. See [ADR 0020](adr/0020-pull-public-registries-through-a-remote-repository.md).
 
 You can also start a multi-resource setup, such as a service with a database, from **Start from a blueprint** at the bottom of the Deploy page. See [Blueprints](blueprints.md).
 

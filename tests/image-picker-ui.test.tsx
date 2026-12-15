@@ -42,9 +42,11 @@ function resolvedNginx(tag: string, platforms = ['linux/amd64', 'linux/arm64']) 
   });
 }
 
-function Harness({ initial = '', onResolved }: { initial?: string; onResolved?: (value: ResolvedImage | null) => void }) {
+function Harness({ initial = '', onResolved, region }: {
+  initial?: string; onResolved?: (value: ResolvedImage | null) => void; region?: string;
+}) {
   const [value, setValue] = useState(initial);
-  return <ImagePicker value={value} onChange={setValue} projectId="t-1" debounceMs={0} onResolved={onResolved} />;
+  return <ImagePicker value={value} onChange={setValue} projectId="t-1" region={region} debounceMs={0} onResolved={onResolved} />;
 }
 
 function type(value: string) {
@@ -137,9 +139,98 @@ describe('image picker', () => {
     type(AR_DIGEST);
     expect(screen.getByTestId('image-preview').textContent).toBe(
       'europe-docker.pkg.dev/my-project/app/web at digest sha256:ab12cd34ef56…. It runs exactly as given.');
-    type('ghcr.io/acme/app:1');
-    expect(screen.getByTestId('image-problem').textContent).toMatch(/^Images from ghcr\.io are not supported yet\. Use an Artifact Registry image/);
+    type('registry.gitlab.com/acme/app:1');
+    expect(screen.getByTestId('image-problem').textContent).toMatch(/^Images from registry\.gitlab\.com are not supported yet\./);
     await new Promise(resolve => setTimeout(resolve, 10));
     expect(calls).toEqual([]);
+  });
+});
+
+/**
+ * ghcr.io and quay.io through the server's image read API. The tag list is what the server passes on
+ * from the registry's `/v2/<name>/tags/list` (names only, so no dates); the resolve answer names the
+ * image as the user gave it and, for the region the page sent, whether the project already has
+ * Soldeck's remote repository (`pullThrough`).
+ */
+describe('image picker for ghcr.io and quay.io', () => {
+  const GHCR_TAGS = { registry: 'ghcr', repository: 'ghcr.io/acme/app', tags: [
+    { tag: 'v1', digest: DIGEST, updatedAt: null }, { tag: 'v2', digest: `sha256:${'2'.repeat(64)}`, updatedAt: null },
+  ] };
+  function resolvedGhcr(pullThrough?: unknown) {
+    return Response.json({
+      canonical: `ghcr.io/acme/app@${DIGEST}`, registry: 'ghcr', repository: 'ghcr.io/acme/app', tag: 'v1', digest: DIGEST,
+      platforms: ['linux/amd64'], ...(pullThrough === undefined ? {} : { pullThrough }),
+    });
+  }
+
+  it('accepts a ghcr.io tag, lists its tags, shows what will run as given, and sends the region', async () => {
+    const calls = stubImages({ tags: () => Response.json(GHCR_TAGS),
+      resolve: () => resolvedGhcr({ repository: 'soldeck-ghcr', location: 'europe-west1', exists: false }) });
+    render(<Harness region="europe-west1" />);
+    type('ghcr.io/acme/app:v1');
+    expect(screen.queryByTestId('image-problem')).toBeNull();
+    expect(await screen.findByText('ghcr.io/acme/app:v1 → digest sha256:ab12cd34ef56… (linux/amd64)')).toBeTruthy();
+    expect(screen.getByTestId('tag-list').textContent).toContain('v2');
+    expect(screen.getByTestId('image-pull-through').textContent).toBe(
+      'Soldeck pulls images from ghcr.io through a small Artifact Registry repository in your project (soldeck-ghcr, region europe-west1). '
+      + "Soldeck asks before it creates it. It keeps copies of the images you deploy, at Artifact Registry's storage price (first 0.5 GB a month free), "
+      + 'with image scanning off; copies cached more than 30 days ago are deleted, except the 3 most recent of each image.');
+    expect(calls.find(url => url.startsWith('/api/images/resolve?'))).toBe(
+      '/api/images/resolve?ref=ghcr.io%2Facme%2Fapp%3Av1&projectId=t-1&region=europe-west1');
+    expect(screen.getByTestId('image-preview').textContent).not.toContain('docker.pkg.dev');
+  });
+
+  it('says nothing new is created when the project already has the repository in that region', async () => {
+    stubImages({ tags: () => Response.json(GHCR_TAGS),
+      resolve: () => resolvedGhcr({ repository: 'soldeck-ghcr', location: 'europe-west1', exists: true }) });
+    render(<Harness region="europe-west1" />);
+    type('ghcr.io/acme/app:v1');
+    await screen.findByText(/Will run:/);
+    await waitFor(() => expect(screen.getByTestId('image-pull-through').textContent).toMatch(/It is already there, so nothing new is created\. It keeps copies of the images you deploy, at Artifact Registry's storage price \(first 0\.5 GB a month free\); if Soldeck created it, copies cached/));
+  });
+
+  it('shows the notice before the lookup answers, and does not claim either way when the server does not say', async () => {
+    stubImages({ tags: () => Response.json({ registry: 'quay', repository: 'quay.io/acme/app', tags: [] }),
+      resolve: () => Response.json({ canonical: `quay.io/acme/app@${DIGEST}`, registry: 'quay', repository: 'quay.io/acme/app',
+        tag: 'latest', digest: DIGEST, platforms: [] }) });
+    render(<Harness region="us-central1" />);
+    type('quay.io/acme/app');
+    expect(screen.getByTestId('image-pull-through').textContent).toMatch(
+      /^Soldeck pulls images from quay\.io through a small Artifact Registry repository in your project \(soldeck-quay, region us-central1\)\. If it is not there yet, Soldeck asks before it creates it\./);
+    await screen.findByText(/Will run:/);
+    expect(screen.getByTestId('image-pull-through').textContent).toMatch(/If it is not there yet/);
+  });
+
+  it('shows a pinned ghcr.io digest as given, with the notice, and looks nothing up', async () => {
+    const calls = stubImages({});
+    render(<Harness region="europe-west1" />);
+    type(`ghcr.io/acme/app@${DIGEST}`);
+    expect(screen.getByTestId('image-preview').textContent).toBe('ghcr.io/acme/app at digest sha256:ab12cd34ef56…. It runs exactly as given.');
+    expect(screen.getByTestId('image-pull-through').textContent).toMatch(/soldeck-ghcr, region europe-west1/);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(calls).toEqual([]);
+  });
+
+  it('shows the private-image refusal and the rate limit as the server sends them', async () => {
+    stubImages({
+      tags: () => Response.json({ error: 'rate_limited', message: 'ghcr.io is limiting requests right now. Wait a minute and try again.' }, { status: 429 }),
+      resolve: () => Response.json({ error: 'private',
+        message: 'ghcr.io/acme/secret is private or does not exist. Soldeck deploys public images from ghcr.io and quay.io only.' }, { status: 403 }),
+    });
+    render(<Harness region="europe-west1" />);
+    type('ghcr.io/acme/secret:1');
+    expect((await screen.findByTestId('tag-list-error')).textContent).toMatch(
+      /^Tags are not available right now: ghcr\.io is limiting requests right now\. Wait a minute and try again\. You can still type a tag\./);
+    expect(await screen.findByText(/^ghcr\.io\/acme\/secret is private or does not exist\. Soldeck deploys public images from ghcr\.io and quay\.io only\./))
+      .toBeTruthy();
+  });
+
+  it('shows no notice for Docker Hub or Artifact Registry, and sends no region for them', async () => {
+    const calls = stubImages({ tags: () => Response.json(NGINX_TAGS), resolve: () => resolvedNginx('1.27') });
+    render(<Harness region="europe-west1" />);
+    type('nginx:1.27');
+    await screen.findByText(/Will run:/);
+    expect(screen.queryByTestId('image-pull-through')).toBeNull();
+    expect(calls.find(url => url.startsWith('/api/images/resolve?'))).toBe('/api/images/resolve?ref=nginx%3A1.27&projectId=t-1');
   });
 });

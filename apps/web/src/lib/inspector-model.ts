@@ -18,7 +18,7 @@ import {
 import { auditActionLabel, auditOutcomeLabel } from './audit-labels';
 import { describeFailure, type FailureCause, type FailureLink } from './failure-causes';
 import { plainMessage } from './plain-messages';
-import { recordedImageReference } from './image-reference';
+import { recordedImageReference, upstreamImageOf } from './image-reference';
 import { inspectHref, type InspectKind } from './inspect-url';
 import { makeStatus, statusFromDeployment, type ResourceStatus, type StatusState } from './status';
 import {
@@ -371,7 +371,9 @@ export function deploymentView(deployment: Deployment, context: DeploymentViewCo
         fact(kind === 'job' ? 'Job ID' : 'Service ID', deployment.managedResourceId),
         fact('Environment ID', deployment.environmentId),
         fact('Commit', deployment.commitSha),
-        fact('Image', deployment.image),
+        fact('Image', deployment.image ? upstreamImageOf(deployment.image) : deployment.image),
+        // A ghcr.io or quay.io image: the path in the project's remote repository that Cloud Run pulled, as the Cloud Console shows it.
+        fact('Pulled through Artifact Registry as', deployment.image && upstreamImageOf(deployment.image) !== deployment.image ? deployment.image : null),
         fact('Image as requested', imageReference),
         fact('Revision', deployment.revisionName),
         fact('Cloud Build ID', deployment.buildId),

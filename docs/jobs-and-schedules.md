@@ -16,7 +16,7 @@ Inside an environment workspace, choose **New resource → Job**. Your Google ac
 To deploy your own container image to that managed job:
 
 - Open the job's **Settings** tab and choose **Deploy image** under **Container image**.
-- Enter the image under **Image to deploy**: an Artifact Registry image or a public Docker Hub image, by tag or digest. The field lists the repository's tags and shows the digest a tag points to now, as described in [Choosing the image](services.md#choosing-the-image). Soldeck deploys that digest, so the job keeps running the same image when the tag moves later.
+- Enter the image under **Image to deploy**: an Artifact Registry image or a public image from Docker Hub, ghcr.io or quay.io, by tag or digest. A ghcr.io or quay.io image is pulled through a small Artifact Registry repository in your project; the field says so before you deploy, and the first time in a region Soldeck asks "Are you sure?" before the deploy creates it (see [Images from ghcr.io and quay.io](services.md#images-from-ghcrio-and-quayio)). The field lists the repository's tags and shows the digest a tag points to now, as described in [Choosing the image](services.md#choosing-the-image). Soldeck deploys that digest, so the job keeps running the same image when the tag moves later.
 - Type the same image reference again to confirm it. On a Protected environment, type the environment name instead.
 - Choose **Confirm deploy**.
 

@@ -44,7 +44,7 @@ import { deploymentHistoryStatuses, deploymentResourceLabel, stagedDeploymentSer
 import { useServingRevisions } from './use-serving-revisions';
 import { useWorkspace } from './workspace-context';
 import { ACTIVE_DEPLOYMENT_STATES } from '@/lib/active-states';
-import { imageDeploymentChip, recordedImageReference } from '@/lib/image-reference';
+import { imageDeploymentChip, recordedImageReference, upstreamImageOf } from '@/lib/image-reference';
 
 const HISTORY_PAGE = 20;
 /** History filter value that groups every Deployment whose resource name is no longer known. */
@@ -551,7 +551,7 @@ function DeploymentRow({ deployment, live, historyStatus, selected, onOpen }: {
               {resourceLabel}
             </span>
             <code
-              title={deployment.commitSha || deployment.image || undefined}
+              title={deployment.commitSha || (deployment.image ? upstreamImageOf(deployment.image) : undefined)}
               className="min-w-0 max-w-[22rem] shrink truncate rounded-md border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] leading-none text-foreground/85"
             >
               {(deployment.commitSha.slice(0, 7) || imageDeploymentChip(deployment))}

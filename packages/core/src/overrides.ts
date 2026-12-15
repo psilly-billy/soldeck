@@ -78,6 +78,11 @@ export const OVERRIDE_CODES = [
    * every environment, also when changes do not wait for review.
    */
   'high_cost',
+  /**
+   * A deploy of a ghcr.io or quay.io image that creates Soldeck's Artifact Registry remote repository for
+   * that registry in the project and region (docs/adr/0020-pull-public-registries-through-a-remote-repository.md).
+   */
+  'pull_through_repository',
 ] as const;
 export type OverrideCode = (typeof OVERRIDE_CODES)[number];
 

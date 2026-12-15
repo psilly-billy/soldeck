@@ -63,7 +63,11 @@ export async function runDeploymentWorker(pool: Pool, boss: PgBoss, deployPort: 
   await boss.schedule(ROLLBACK_RECONCILIATION_QUEUE, '* * * * *');
   await runBackgroundSweep(boss, ROLLBACK_RECONCILIATION_QUEUE,
     async () => reconcileOrphanedRollbacksEverywhere(pool, await backgroundHiddenTargets(boss)));
-  return boss.work<DeploymentJob>(DEPLOYMENT_QUEUE, { pollingIntervalSeconds: 1 }, async ([{ data }]) => {
+  const workerOptions = { pollingIntervalSeconds: 1, includeMetadata: true } as const;
+  return boss.work<DeploymentJob, void, typeof workerOptions>(DEPLOYMENT_QUEUE, workerOptions, async ([job]) => {
+    const { data } = job;
+    // The queue tries a deployment up to `retryLimit + 1` times; on the last try nothing sends it again.
+    const lastTry = job.retryCount >= job.retryLimit;
     await withClient(pool, async client => {
       const { organizationId, deploymentId } = data;
       const queued = await findDeployment(client, organizationId, deploymentId);
@@ -250,6 +254,29 @@ export async function runDeploymentWorker(pool: Pool, boss: PgBoss, deployPort: 
           const errorMessage = error instanceof Error ? error.message : 'Deployment execution failed.';
           const current = await findDeployment(client, organizationId, deploymentId);
           if (current.completedAt) return;
+          // "Try again later" before anything was sent that a recovery action could pick up (no Service
+          // checkpoint, no submitted Job update, Cloud Build or migration): the queue tries again, and the
+          // last try ends the deployment as failed, so it never stays open with no way to end it.
+          const awaitingRecovery = Boolean(current.checkpoint) || Boolean(current.jobCheckpoint?.submitted) ||
+            (current.status === 'building' && Boolean(current.buildSubmitted)) ||
+            (current.status === 'migrating' && Boolean(current.migrationSubmittedAt));
+          if (!awaitingRecovery && (error instanceof ServiceRolloutPending || error instanceof JobRolloutPending || error instanceof BuildPending)) {
+            if (!lastTry) {
+              await client.query(`UPDATE deployments SET error_message = $3
+                WHERE organization_id = $1 AND id = $2 AND completed_at IS NULL`, [...keys, errorMessage]);
+              throw error;
+            }
+            const finalMessage = `${errorMessage} Soldeck tried ${job.retryLimit + 1} times and stopped. `
+              + 'Nothing was sent to Cloud Run. Deploy again once the problem has cleared.';
+            await transaction(client, async () => {
+              const { rows: [failed] } = await client.query<Deployment>(`UPDATE deployments SET status = 'failed',
+                error_message = $3, completed_at = clock_timestamp()
+                WHERE organization_id = $1 AND id = $2 AND completed_at IS NULL RETURNING ${columns}`,
+              [...keys, finalMessage]);
+              if (failed) await appendAudit(client, environment, failed, 'deployment_failed', { errorMessage: finalMessage });
+            });
+            return;
+          }
           if (error instanceof JobRolloutPending || (current.jobCheckpoint?.submitted && !(error instanceof JobRolloutRejected))) {
             await client.query(`UPDATE deployments SET status = 'rolling_out', error_message = $3, completed_at = NULL
               WHERE organization_id = $1 AND id = $2 AND completed_at IS NULL`, [...keys, errorMessage]);

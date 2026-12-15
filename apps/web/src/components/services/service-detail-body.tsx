@@ -396,6 +396,7 @@ export function ServiceDetailBody({
         <StageServiceRevision
           url={deploymentUrl}
           cloudTargetId={target.id}
+          region={region}
           resourceId={resourceId}
           serviceName={serviceName}
           gitSource={gitSource}

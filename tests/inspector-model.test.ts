@@ -117,6 +117,19 @@ describe('deploymentView', () => {
     expect(view.technical.logs.map(item => item.label)).toEqual(['Build output', 'Rollout output']);
   });
 
+  it('names a ghcr.io image as the user gave it, and the remote-repository path only as a labelled technical fact', () => {
+    const digest = `sha256:${'ab12cd34ef56'.padEnd(64, '0')}`;
+    const pulled = `europe-west1-docker.pkg.dev/my-project/soldeck-ghcr/acme/app@${digest}`;
+    const view = deploymentView(deployment({ sourceType: 'image_digest', commitSha: '', image: pulled, imageReference: 'ghcr.io/acme/app:v1' } as Partial<Deployment>), context);
+    expect(view.title).toBe('Deploy web from image ghcr.io/acme/app:v1');
+    expect(view.technical.facts).toContainEqual({ label: 'Image', value: `ghcr.io/acme/app@${digest}` });
+    expect(view.technical.facts).toContainEqual({ label: 'Image as requested', value: 'ghcr.io/acme/app:v1' });
+    expect(view.technical.facts).toContainEqual({ label: 'Pulled through Artifact Registry as', value: pulled });
+    const docker = deploymentView(deployment({ commitSha: '', image: `docker.io/library/nginx@${digest}` } as Partial<Deployment>), context);
+    expect(docker.technical.facts).toContainEqual({ label: 'Image', value: `docker.io/library/nginx@${digest}` });
+    expect(docker.technical.facts.map(item => item.label)).not.toContain('Pulled through Artifact Registry as');
+  });
+
   it('shows a protected staged Deployment as Staged · not serving with a promote step', () => {
     const view = deploymentView(deployment({ mode: 'candidate', rolloutOutcome: 'staged', rolloutReason: 'protected_environment', active: false }), context);
     expect(view.status).toMatchObject({ state: 'staged', label: 'Staged · not serving', tone: 'info' });

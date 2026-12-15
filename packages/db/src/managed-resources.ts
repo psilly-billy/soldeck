@@ -22,7 +22,7 @@ import { resolveExternalDatabaseIdentities } from './external-database-bindings'
 import { isDeepStrictEqual } from 'node:util';
 import type { FirstDeployEnd, FirstImageDeployIntent } from './deployments';
 import type { ImageResolverPort } from '../../core/src/image-reference';
-import { confirmsImage, parseFirstImageRequest } from './internal/image-deploy';
+import { confirmsImage, parseFirstImageRequest, pullThroughWarning } from './internal/image-deploy';
 import { githubConnectionAccount, requireGitHubConnection } from './github-app-installations';
 import { AuthorizationError, type ActorContext } from '../../core/src/actor';
 import {
@@ -580,11 +580,12 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       const confirmPublicAccess = (input as { confirmPublicAccess?: unknown }).confirmPublicAccess;
       const requestedImage = (input as { firstImage?: unknown }).firstImage;
       // The Environment is found for the account before any registry is asked about the image.
-      if (requestedImage !== undefined) await findEnvironment(pool, scope, environmentId);
-      const firstImage = await parseFirstImageRequest(requestedImage, options.imageResolver);
+      const located = requestedImage !== undefined ? await findEnvironment(pool, scope, environmentId) : undefined;
+      // A ghcr.io or quay.io image runs from Soldeck's remote repository in the environment's project and region.
+      const firstImage = await parseFirstImageRequest(requestedImage, options.imageResolver, located);
       const isPublic = spec.allowUnauthenticated === true;
       let intent: FirstImageDeployIntent | undefined;
-      return upsertResource(environmentId, 'service', spec.name, spec.computeDriver, async (environment, existing) => {
+      return upsertResource(environmentId, 'service', spec.name, spec.computeDriver, async (environment, existing, confirm) => {
         // Keeping an already-Public service Public (any later edit) needs no new confirmation.
         authorizePublicAccess({ wasPublic: serviceExposure(existing?.spec) === 'public', isPublic, confirmPublicAccess });
         if (firstImage) {
@@ -602,8 +603,15 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
             throw new InvalidManagedResource(
               `${protectedName} is a protected Environment: a new service's first image starts without traffic. Move traffic from the service's Deployments tab afterwards.`);
           }
+          if (firstImage.deploy.pullThrough && (environment.projectId !== located?.projectId || environment.region !== located?.region)) {
+            throw new DeploymentConflict('The project changed. Refresh before deploying.');
+          }
+          // Creating Soldeck's remote repository for the image is asked here, and the setup's preview says it again.
+          const creates = pullThroughWarning(firstImage.deploy);
+          confirm([creates]);
           intent = { kind: 'image', image: firstImage.deploy.image, promote: firstImage.promote, actor: actorName, protectedName,
-            ...(firstImage.deploy.imageReference ? { imageReference: firstImage.deploy.imageReference } : {}) };
+            ...(firstImage.deploy.imageReference ? { imageReference: firstImage.deploy.imageReference } : {}),
+            ...(creates ? { createPullThroughRepository: true as const } : {}) };
         }
         await assertNoBoundSecretEnvClash(pool, organizationId, environment.id, spec);
         await assertInvokersAreServices(pool, organizationId, environment.id, spec.invokers ?? [], serviceInvokers(existing?.spec));

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CloudTargetIam, ProjectIamBinding } from '../packages/core/src/iam';
 import { IamProvider } from '../apps/web/src/components/workspace/iam-context';
 import { IamTab } from '../apps/web/src/components/workspace/iam-tab';
+import { SystemResourcesGroup } from '../apps/web/src/components/workspace/system-resources';
 import { GOOGLE_AGENT_CAUTION } from '../apps/web/src/components/workspace/iam-model';
 import { useAccessAdvancedUrl } from '../apps/web/src/components/workspace/use-access-advanced';
 import { applyProjectLocation, projectHref, resolveProjectLocation } from '../apps/web/src/lib/workspace-urls';
@@ -95,6 +96,17 @@ function wrap(children: ReactNode, disconnected = false) {
     </ProjectAccessProvider>
   );
 }
+
+describe("the Map's Soldeck system group", () => {
+  it("lists Soldeck's own service accounts from the access read of the project, not the accounts of your services", async () => {
+    stubFetch(sampleIam);
+    const { container } = render(wrap(<SystemResourcesGroup resources={[]} />));
+    await waitFor(() => expect(container.querySelectorAll('[data-system-account]')).toHaveLength(1));
+    const row = container.querySelector('[data-system-account]')!;
+    expect(row.textContent).toContain(SOLDECK_REASON);
+    expect(container.textContent).not.toContain('app@example-project');
+  });
+});
 
 describe('IamTab', () => {
   it('shows the signed-in Google account, searchable conditions and no Soldeck role or operator account', async () => {

@@ -2,7 +2,7 @@
 
 /**
  * Deploy flow, "Container image" source: deploys an existing image (Artifact Registry or a public
- * Docker Hub image, by tag or digest; see `image-picker.tsx`) either to a new Cloud Run Service (created first) or to a Soldeck-managed Service of this environment. The
+ * Docker Hub, ghcr.io or quay.io image, by tag or digest; see `image-picker.tsx`) either to a new Cloud Run Service (created first) or to a Soldeck-managed Service of this environment. The
  * steps and the endpoints behind them are described in `container-image-deploy-model.ts`. Each
  * step keeps its own server-side checks; this form only collects what those calls require.
  *
@@ -75,7 +75,10 @@ export function ContainerImageDeploy({
 }: {
   environmentId: string;
   cloudTargetId: string;
-  /** The project's region, for the cost estimate of a new service. Without it no estimate is shown. */
+  /**
+   * The project's region, for the cost estimate of a new service and for where a ghcr.io or quay.io
+   * image is pulled through. Without it no estimate is shown.
+   */
   region?: string;
   /** Name of the Environment when it is Protected. The deploy then needs it typed. */
   protectedName?: string;
@@ -329,7 +332,7 @@ export function ContainerImageDeploy({
     <form onSubmit={event => void start(event)} className="grid gap-6 text-sm" noValidate>
       <DeployStep number={2} title="Image">
         <Panel className="grid gap-4 p-5">
-          <ImagePicker value={image} onChange={setImage} projectId={cloudTargetId} onResolved={setResolved}
+          <ImagePicker value={image} onChange={setImage} projectId={cloudTargetId} region={region} onResolved={setResolved}
             debounceMs={imageDebounceMs} recheck={recheck} />
         </Panel>
       </DeployStep>

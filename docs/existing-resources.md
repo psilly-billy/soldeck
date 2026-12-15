@@ -90,7 +90,7 @@ A service can use a secret or a database of another project. The preview lists i
 
 Resources Soldeck itself uses in a project appear in their own **Soldeck system** group under **Map → Not in any environment**. They are never mixed with **Existing in GCP** or an environment's resources.
 
-This group covers Soldeck's records (state) bucket, GitHub source bucket, Artifact Registry repository (`soldeck`), GitHub webhook receiver Cloud Run service, Soldeck service accounts (including the legacy `soldeck-operator` account) and any resource labelled `soldeck-system` or `soldeck-purpose`.
+This group covers Soldeck's records (state) bucket, GitHub source bucket, GitHub webhook receiver Cloud Run service, Soldeck's own service accounts (the GitHub push receivers' accounts, the legacy `soldeck-operator` account and any named in `SOLDECK_SYSTEM_SERVICE_ACCOUNTS`; they come from the project's **Access & setup** read, so they show once Soldeck has checked the project's access, and the accounts of your own services and jobs are not among them) and any resource labelled `soldeck-system` or `soldeck-purpose`. Artifact Registry repositories are not on the Map, because discovery does not read them. That includes Soldeck's image repository `soldeck` and the remote repositories `soldeck-ghcr` and `soldeck-quay` that ghcr.io and quay.io images are pulled through. See them in the Google Cloud console.
 
 System resources carry one of three badges:
 

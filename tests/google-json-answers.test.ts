@@ -193,7 +193,7 @@ const BODY_READERS: Record<string, { reads: number; why: string }> = {
   'packages/gcp/src/gcp-user-credentials.ts': { reads: 5, why: 'the sign-in itself: OAuth token endpoint, metadata server, userinfo (not Google Cloud API answers; their own formats)' },
   'packages/core/src/deployments.ts': { reads: 1, why: 'GitHub API' },
   'packages/core/src/github-app.ts': { reads: 1, why: 'GitHub API' },
-  'packages/gcp/src/docker-hub-registry.ts': { reads: 1, why: 'Docker Hub (token, manifests, tags): not Google answers; their own formats, read as a stream and stopped at 1 MB (readBodyText)' },
+  'packages/gcp/src/oci-registry.ts': { reads: 1, why: 'public container registries (Docker Hub, ghcr.io, quay.io: tokens, manifests, tags): not Google answers; their own formats, read as a stream and stopped at 1 MB (readBodyText)' },
   'packages/gcp/src/github-app-build-source.ts': { reads: 1, why: 'GitHub source archive download: not a Google answer; read as a stream with a size limit' },
 };
 

@@ -10,7 +10,7 @@ import { RelativeTime } from '@/components/relative-time';
 import { Sensitive } from '@/components/sensitive';
 import { StartedByText } from '@/components/started-by';
 import { Button } from '@/components/ui/button';
-import { imageDeploymentChip, revisionImageLabel } from '@/lib/image-reference';
+import { imageDeploymentChip, revisionImageLabel, upstreamImageOf } from '@/lib/image-reference';
 import { workspaceHref } from '@/lib/workspace-urls';
 import { KindIcon, Panel, StatusBadge } from '@/components/workspace/primitives';
 import { statusFromCloudRunConditions } from '@/components/workspace/resource-status';
@@ -102,7 +102,7 @@ export function ServiceRevisionList({
                     )}
                   </p>
                   {revision.image && (
-                    <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground" title={revision.image}>
+                    <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground" title={upstreamImageOf(revision.image)}>
                       {revisionImageLabel(revision.image, deployment)}
                     </p>
                   )}

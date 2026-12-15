@@ -431,8 +431,8 @@ describe('Job image deploy', () => {
     const { onDeployed } = renderPanel();
     fireEvent.click(screen.getByRole('button', { name: /Deploy image/ }));
     // A registry Soldeck does not support is refused on the page, with what is supported.
-    fireEvent.change(screen.getByLabelText(/^Image to deploy$/), { target: { value: 'ghcr.io/acme/report:1' } });
-    expect(screen.getByText(/Images from ghcr\.io are not supported yet\./)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^Image to deploy$/), { target: { value: 'registry.gitlab.com/acme/report:1' } });
+    expect(screen.getByText(/Images from registry\.gitlab\.com are not supported yet\./)).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/^Image to deploy$/), { target: { value: image } });
     const confirm = screen.getByRole<HTMLButtonElement>('button', { name: 'Confirm deploy' });
     expect(confirm.disabled).toBe(true);

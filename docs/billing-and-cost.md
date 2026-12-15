@@ -11,6 +11,7 @@ This page covers the approximate cost Soldeck shows before you create or change 
 - A change that adds more than $100 a month to that estimate, or lets a database's storage grow with no limit, asks "Are you sure?" first. You can change the amount in **Settings**.
 - Soldeck does not set budgets or spending limits.
 - Old deployment images, and old revisions with no traffic, are deleted by image cleanup, so Artifact Registry storage does not grow without end. Rollback then reaches only the newest ready revisions. See [Services](services.md#image-cleanup).
+- ghcr.io and quay.io images are pulled through a remote repository in your project (`soldeck-ghcr`, `soldeck-quay`). It stores copies at Artifact Registry's storage price, about $0.10 per GB a month, and the first 0.5 GB a month of each billing account is free. Copies cached more than 30 days ago are deleted, except the 3 most recent of each image. Soldeck creates it with vulnerability scanning off, so it adds no scanning charge (Artifact Analysis charges about $0.26 for each image it scans when the Container Scanning API is on). Soldeck's own image repository `soldeck`, which holds images it builds from GitHub, follows the project's scanning setting.
 
 ## Approximate cost before you create something
 

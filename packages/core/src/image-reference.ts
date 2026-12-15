@@ -7,6 +7,11 @@
  *   `:TAG` or `@sha256:DIGEST`.
  * - Public Docker Hub images: `nginx`, `library/nginx`, `n8nio/n8n`, `docker.io/n8nio/n8n`, with
  *   `:TAG` or `@sha256:DIGEST`. Their canonical form is `docker.io/NAMESPACE/NAME`.
+ * - Public images of the registries in `PULL_THROUGH_REGISTRIES` (`ghcr.io/OWNER/NAME`,
+ *   `quay.io/ORG/NAME`), with `:TAG` or `@sha256:DIGEST`. Cloud Run cannot pull from them, so Soldeck
+ *   deploys them through an Artifact Registry remote repository in the environment's project and
+ *   region (`soldeck-ghcr`, `soldeck-quay`): `pullThroughImageOf` names the image there.
+ *   docs/adr/0020-pull-public-registries-through-a-remote-repository.md.
  * Without a tag or digest the tag is `latest`, and the result says so (`defaultTag`). Every other
  * registry is refused with a message that names what is supported.
  *
@@ -18,7 +23,59 @@
  * authority.
  */
 
-export type ImageRegistry = 'artifact-registry' | 'docker-hub';
+import { GLOBAL_PRICES } from './gcp-prices';
+
+export type ImageRegistry = 'artifact-registry' | 'docker-hub' | PullThroughRegistryId;
+
+/**
+ * A public registry Cloud Run cannot pull from, which Soldeck pulls through a remote repository of
+ * Artifact Registry in the user's project (docs/adr/0020-pull-public-registries-through-a-remote-repository.md).
+ * Adding a registry is one entry here plus its reader in packages/gcp/src/public-registries.ts.
+ */
+export interface PullThroughRegistry {
+  id: PullThroughRegistryId;
+  /** The host the user types: `ghcr.io`. */
+  host: string;
+  /** The id of Soldeck's remote repository for it, in each project and region that uses it. */
+  remoteRepository: string;
+  /** The upstream the remote repository pulls from. */
+  upstreamUri: string;
+  /** The fewest and most path components after the host (`owner/name`). */
+  minComponents: number;
+  maxComponents: number;
+  /** An example, for messages. */
+  example: string;
+}
+
+export type PullThroughRegistryId = 'ghcr' | 'quay';
+
+export const PULL_THROUGH_REGISTRIES: Readonly<Record<PullThroughRegistryId, PullThroughRegistry>> = {
+  ghcr: { id: 'ghcr', host: 'ghcr.io', remoteRepository: 'soldeck-ghcr', upstreamUri: 'https://ghcr.io', minComponents: 2, maxComponents: 8,
+    example: 'ghcr.io/OWNER/NAME:TAG' },
+  quay: { id: 'quay', host: 'quay.io', remoteRepository: 'soldeck-quay', upstreamUri: 'https://quay.io', minComponents: 2, maxComponents: 2,
+    example: 'quay.io/ORG/NAME:TAG' },
+};
+
+const PULL_THROUGH_BY_HOST: ReadonlyMap<string, PullThroughRegistry> = new Map(
+  Object.values(PULL_THROUGH_REGISTRIES).map(registry => [registry.host, registry]));
+
+/** The pull-through registry of `registry`, or null for Artifact Registry and Docker Hub (Cloud Run pulls those itself). */
+export function pullThroughRegistry(registry: string): PullThroughRegistry | null {
+  return Object.hasOwn(PULL_THROUGH_REGISTRIES, registry) ? PULL_THROUGH_REGISTRIES[registry as PullThroughRegistryId] : null;
+}
+
+/** The pull-through registry whose remote repository is `repositoryId` (`soldeck-ghcr`), or null. */
+export function pullThroughRegistryOfRepository(repositoryId: string): PullThroughRegistry | null {
+  return Object.values(PULL_THROUGH_REGISTRIES).find(registry => registry.remoteRepository === repositoryId) ?? null;
+}
+
+/** The parts of an image on a pull-through registry: `ghcr.io/<path>`. */
+export interface PullThroughImagePath {
+  registry: PullThroughRegistryId;
+  host: string;
+  /** `owner/name`, as on the registry. */
+  path: string;
+}
 
 /** The parts of an Artifact Registry repository: `<location>-docker.pkg.dev/<project>/<repository>/<package>`. */
 export interface ArtifactRegistryImagePath {
@@ -40,7 +97,8 @@ export interface DockerHubImagePath {
 /** A repository without tag or digest. */
 export type ImageRepository =
   | { registry: 'artifact-registry'; repository: string; artifactRegistry: ArtifactRegistryImagePath }
-  | { registry: 'docker-hub'; repository: string; dockerHub: DockerHubImagePath };
+  | { registry: 'docker-hub'; repository: string; dockerHub: DockerHubImagePath }
+  | { registry: PullThroughRegistryId; repository: string; pullThrough: PullThroughImagePath };
 
 export type ImageReference = ImageRepository & {
   /** The tag the user gave, or `latest` when they gave neither tag nor digest. Null for a digest without a tag. */
@@ -62,7 +120,8 @@ export class ImageReferenceError extends Error {
 }
 
 export const SUPPORTED_IMAGES_SENTENCE =
-  'Use an Artifact Registry image (REGION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE) or a public Docker Hub image (such as nginx:1.27 or n8nio/n8n:latest).';
+  'Use an Artifact Registry image (REGION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE), a public Docker Hub image (such as nginx:1.27 '
+  + 'or n8nio/n8n:latest), or a public image from ghcr.io or quay.io (such as ghcr.io/OWNER/NAME:TAG).';
 const IMAGE_EXAMPLES = 'nginx:1.27, n8nio/n8n:latest or us-docker.pkg.dev/my-project/app/web:v2';
 
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
@@ -126,6 +185,17 @@ function repositoryOf(host: string | null, path: string[]): ImageRepository {
     const namespace = path.length === 1 ? 'library' : path[0];
     const name = path.at(-1)!;
     return { registry: 'docker-hub', repository: `docker.io/${namespace}/${name}`, dockerHub: { namespace, name } };
+  }
+  const pullThrough = PULL_THROUGH_BY_HOST.get(host);
+  if (pullThrough) {
+    if (path.length === 0) throw new ImageReferenceError(`Enter the image name after ${host}/, for example ${pullThrough.example}.`);
+    if (path.length < pullThrough.minComponents || path.length > pullThrough.maxComponents) {
+      throw new ImageReferenceError(`An image on ${host} is written ${pullThrough.example}.`);
+    }
+    if (!path.every(part => COMPONENT.test(part))) {
+      throw new ImageReferenceError(`Image names on ${host} use lowercase letters, digits, and single periods, underscores or hyphens between them.`);
+    }
+    return { registry: pullThrough.id, repository: `${host}/${path.join('/')}`, pullThrough: { registry: pullThrough.id, host, path: path.join('/') } };
   }
   throw unsupportedHost(host);
 }
@@ -194,8 +264,9 @@ export function parseImageRepository(input: unknown): ImageRepository {
 
 /**
  * Parses a pinned image as Soldeck stores and deploys it: an Artifact Registry digest exactly as
- * Soldeck always accepted it, or a Docker Hub digest in its canonical form
- * `docker.io/<namespace>/<name>@sha256:…`. No tag. Throws `ImageReferenceError`.
+ * Soldeck always accepted it (an image in Soldeck's remote repositories is one), or a Docker Hub digest
+ * in its canonical form `docker.io/<namespace>/<name>@sha256:…`. No tag, and never a ghcr.io or quay.io
+ * address, which Cloud Run cannot pull. Throws `ImageReferenceError`.
  */
 export function parsePinnedImage(value: unknown): string {
   const refused = () => new ImageReferenceError('Enter an image pinned by digest: an Artifact Registry image or a public Docker Hub image '
@@ -208,12 +279,98 @@ export function parsePinnedImage(value: unknown): string {
     throw refused();
   }
   if (!reference.digest || reference.tag !== null || reference.canonical !== value) throw refused();
+  // Cloud Run cannot pull from a pull-through registry: such an image runs from Soldeck's remote
+  // repository (`pullThroughImageOf`), which is an Artifact Registry image.
+  if (pullThroughRegistry(reference.registry)) throw refused();
   return value;
 }
 
 /** The pinned image of a repository and a digest: what Cloud Run runs. */
 export function pinnedImageOf(repository: Pick<ImageRepository, 'repository'>, digest: string): string {
   return `${repository.repository}@${digest}`;
+}
+
+/** Where an environment deploys: its project and region. A pull-through image is deployed from a repository there. */
+export interface DeployLocation {
+  projectId: string;
+  region: string;
+}
+
+/** Soldeck's remote repository for `registry` in a project and region (`soldeck-ghcr` in `europe-west1`). */
+export interface PullThroughRepositoryTarget extends DeployLocation {
+  registry: PullThroughRegistryId;
+  /** The repository id: `soldeck-ghcr`. */
+  repository: string;
+}
+
+/**
+ * The image Cloud Run runs for a pull-through image pinned to `digest`: the same image in Soldeck's
+ * remote repository in `location`, `<region>-docker.pkg.dev/<project>/soldeck-ghcr/<owner>/<name>@sha256:…`.
+ * That repository pulls `ghcr.io/<owner>/<name>` from the registry the first time it is asked for it.
+ */
+export function pullThroughImageOf(path: PullThroughImagePath, digest: string, location: DeployLocation): string {
+  const registry = PULL_THROUGH_REGISTRIES[path.registry];
+  return `${location.region}-docker.pkg.dev/${location.projectId}/${registry.remoteRepository}/${path.path}@${digest}`;
+}
+
+const REMOTE_REPOSITORY_IMAGE = /^([a-z0-9-]+)-docker\.pkg\.dev\/([a-z0-9-]+)\/([a-z0-9-]+)\/(.+)$/;
+
+/**
+ * An image as the user knows it: an image in one of Soldeck's remote repositories
+ * (`europe-west1-docker.pkg.dev/PROJECT/soldeck-ghcr/acme/app@sha256:…`) is the image on the registry
+ * it came from (`ghcr.io/acme/app@sha256:…`). Every other image is returned unchanged.
+ */
+export function upstreamImageOf(image: string): string {
+  const match = REMOTE_REPOSITORY_IMAGE.exec(image);
+  const registry = match ? pullThroughRegistryOfRepository(match[3]) : null;
+  return match && registry ? `${registry.host}/${match[4]}` : image;
+}
+
+/** The remote repository a pinned image is deployed from, when it is one of Soldeck's (`soldeck-ghcr`), or null. */
+export function pullThroughRepositoryOfImage(image: string): PullThroughRepositoryTarget | null {
+  const match = REMOTE_REPOSITORY_IMAGE.exec(image);
+  const registry = match ? pullThroughRegistryOfRepository(match[3]) : null;
+  return match && registry ? { registry: registry.id, repository: registry.remoteRepository, region: match[1], projectId: match[2] } : null;
+}
+
+/**
+ * The remote repository a deployment runs its image from, only when the deployment is a pull-through
+ * deploy: the reference the user gave (`imageReference`) is a ghcr.io or quay.io image, and the pinned
+ * image is that same image in Soldeck's repository for that registry. An Artifact Registry image the user
+ * gave by its own address is never one, whatever its repository is called. Null otherwise.
+ */
+export function pullThroughRepositoryOfDeployment(image: string, imageReference: string | null | undefined): PullThroughRepositoryTarget | null {
+  const target = pullThroughRepositoryOfImage(image);
+  if (!target || !imageReference) return null;
+  let reference: ImageReference;
+  try {
+    reference = parseImageReference(imageReference);
+  } catch {
+    return null;
+  }
+  if (!('pullThrough' in reference) || reference.pullThrough.registry !== target.registry) return null;
+  return upstreamImageOf(image).split('@')[0] === `${reference.pullThrough.host}/${reference.pullThrough.path}` ? target : null;
+}
+
+/** Versions a remote repository cached more than this many days ago are deleted by its cleanup policy. */
+export const PULL_THROUGH_DELETE_AFTER_DAYS = 30;
+/** The most recent versions of each image the cleanup policy of a remote repository always keeps. */
+export const PULL_THROUGH_KEEP_RECENT = 3;
+
+/**
+ * What creating Soldeck's remote repository means, in plain words: the preview of a new service's setup
+ * and the confirmation of a deploy to an existing service both say it before it is created.
+ */
+export function pullThroughCreationNotice(target: PullThroughRepositoryTarget, options: { later?: boolean } = {}): string {
+  const registry = PULL_THROUGH_REGISTRIES[target.registry];
+  // `later`: said by a preview that is applied some time after it was made; another deploy may have created it by then.
+  const creates = options.later ? 'If it is not there when the image is deployed, the deploy creates it' : 'It does not exist yet, so this deploy creates it';
+  return `Cloud Run cannot pull images from ${registry.host} itself, so Soldeck pulls them through a remote repository of Artifact Registry `
+    + `in your project: ${target.repository} in ${target.region} of project ${target.projectId}. ${creates}, with image scanning off. `
+    + `It keeps copies of the ${registry.host} images you deploy: Artifact Registry charges about $${GLOBAL_PRICES.artifactRegistryGib.toFixed(2)} `
+    + `per GB a month for storage, and the first ${GLOBAL_PRICES.artifactRegistryFreeGib} GB a month of each billing account is free. `
+    + `Copies cached more than ${PULL_THROUGH_DELETE_AFTER_DAYS} days ago are deleted, except the ${PULL_THROUGH_KEEP_RECENT} most recent of each image. `
+    + 'It stays when an environment is deleted, because other environments in this project and region may deploy through it.';
 }
 
 /** True for an image in Docker Hub (by its canonical pinned or tag form). */
@@ -279,7 +436,9 @@ export interface ImageInspection {
 
 export type ImageLookupErrorCode =
   | 'not_found' | 'private' | 'denied' | 'rate_limited' | 'timeout' | 'unavailable' | 'no_amd64' | 'unsupported_manifest' | 'sign_in'
-  | 'tag_moved';
+  | 'tag_moved' | 'pull_through_conflict'
+  /** Google refused a request for good (not a permission, not "try again"): asking again gives the same answer. */
+  | 'refused';
 
 /** A registry could not answer, or answered that the image cannot be deployed. The message is plain and complete. */
 export class ImageLookupError extends Error {
@@ -291,7 +450,7 @@ export class ImageLookupError extends Error {
   /** The HTTP status the read API answers with. */
   get status(): number {
     return ({ not_found: 404, private: 403, denied: 403, rate_limited: 429, timeout: 504, unavailable: 502, no_amd64: 422,
-      unsupported_manifest: 422, sign_in: 401, tag_moved: 409 } satisfies Record<ImageLookupErrorCode, number>)[this.code];
+      unsupported_manifest: 422, sign_in: 401, tag_moved: 409, pull_through_conflict: 409, refused: 502 } satisfies Record<ImageLookupErrorCode, number>)[this.code];
   }
 }
 
@@ -304,6 +463,13 @@ export interface ImageResolverPort {
   inspect(reference: ImageReference, signal?: AbortSignal): Promise<ImageInspection>;
   /** The tags of a repository, newest first, at most 100. Throws `ImageLookupError`. */
   listTags(repository: ImageRepository, signal?: AbortSignal): Promise<ImageTag[]>;
+  /**
+   * Whether Soldeck's remote repository for a pull-through registry exists in a project and region,
+   * read as the signed-in account. Throws `ImageLookupError` when it cannot be read, and
+   * `pull_through_conflict` when a repository with that id exists but is not a remote repository of
+   * that registry. Without it, pull-through images cannot be deployed.
+   */
+  pullThroughRepository?(target: PullThroughRepositoryTarget, signal?: AbortSignal): Promise<{ exists: boolean }>;
 }
 
 /** Cloud Run runs `linux/amd64` images only (any `linux/amd64/<variant>` too). */
@@ -354,13 +520,25 @@ export async function resolveImageReference(reference: ImageReference, resolver:
 
 /** The image a deploy runs, and the tag reference it came from. */
 export interface ImageForDeploy {
-  /** The pinned image: `repository@sha256:…`. */
+  /**
+   * The pinned image: `repository@sha256:…`. For a pull-through image it is the image in Soldeck's
+   * remote repository of the environment's project and region (`pullThroughImageOf`).
+   */
   image: string;
   /**
    * The tag form the user gave (`docker.io/library/nginx:1.27`), recorded with the deployment. Null
-   * when the user gave a digest: the image is then the whole story.
+   * when the user gave a digest: the image is then the whole story. A pull-through image always keeps
+   * the reference the user gave (`ghcr.io/acme/app:v1`, or `ghcr.io/acme/app@sha256:…`), because the
+   * image that runs is named after Soldeck's remote repository.
    */
   imageReference: string | null;
+  /** The remote repository a pull-through image is deployed from. Absent for every other image. */
+  pullThrough?: PullThroughRepositoryTarget;
+  /**
+   * Whether that repository existed when the deploy was asked for (`ImageResolverPort.pullThroughRepository`).
+   * False: the deploy creates it, which the user approves first. Unset until it was read.
+   */
+  pullThroughExists?: boolean;
   /** What the user typed, trimmed: what a confirmation may repeat. */
   typed: string;
   /** True when `latest` was assumed because the user gave neither tag nor digest. */
@@ -375,7 +553,7 @@ export interface ImageForDeploy {
  * registry refused or did not answer; both messages are plain.
  */
 export async function resolveImageForDeploy(input: unknown, resolver: ImageResolverPort | undefined,
-  signal?: AbortSignal): Promise<ImageForDeploy> {
+  signal?: AbortSignal, location?: DeployLocation): Promise<ImageForDeploy> {
   const reference = parseImageReference(input);
   const typed = (input as string).trim();
   if (reference.digest && reference.registry === 'artifact-registry') {
@@ -384,7 +562,19 @@ export async function resolveImageForDeploy(input: unknown, resolver: ImageResol
   if (!resolver) {
     throw new ImageLookupError('Soldeck cannot look up images here. Enter an Artifact Registry image by its sha256 digest.', 'unavailable');
   }
+  if ('pullThrough' in reference && !location) {
+    // Unreachable through the request paths, which all pass the environment's project and region.
+    throw new ImageLookupError(`Soldeck needs the project and region to deploy an image from ${reference.pullThrough.host}.`, 'unavailable');
+  }
   const resolved = await resolveImageReference(reference, resolver, signal);
+  if ('pullThrough' in reference) {
+    const registry = PULL_THROUGH_REGISTRIES[reference.pullThrough.registry];
+    return {
+      image: pullThroughImageOf(reference.pullThrough, resolved.digest, location!),
+      imageReference: reference.canonical, typed, defaultTag: reference.defaultTag,
+      pullThrough: { registry: registry.id, repository: registry.remoteRepository, projectId: location!.projectId, region: location!.region },
+    };
+  }
   return {
     image: resolved.canonical,
     imageReference: reference.digest ? null : `${reference.repository}:${reference.tag}`,
@@ -422,5 +612,11 @@ export function shortDigest(digest: string): string {
  */
 export function describeDeployedImage(image: string, imageReference?: string | null): string {
   const digest = image.split('@')[1];
-  return imageReference && digest && DIGEST.test(digest) ? `${imageReference} (digest ${shortDigest(digest)})` : image;
+  if (!digest || !DIGEST.test(digest)) return image;
+  // A reference given by digest (a pull-through image keeps it): its repository and the digest once.
+  const reference = imageReference?.includes('@') ? imageReference.split('@')[0] : imageReference;
+  if (reference) return `${reference} (digest ${shortDigest(digest)})`;
+  // An image pulled through Soldeck's remote repository is named as the user knows it.
+  const upstream = upstreamImageOf(image);
+  return upstream === image ? image : `${upstream.split('@')[0]} (digest ${shortDigest(digest)})`;
 }

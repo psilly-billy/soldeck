@@ -2,7 +2,10 @@
 
 /**
  * The image field of every deploy-from-image form. Accepts an Artifact Registry image by tag or
- * digest and public Docker Hub images (`nginx:1.27`, `n8nio/n8n:latest`). Once a repository is
+ * digest and public Docker Hub, ghcr.io and quay.io images (`nginx:1.27`, `n8nio/n8n:latest`,
+ * `ghcr.io/owner/name:tag`). For ghcr.io and quay.io it says, before anything is deployed, that
+ * Soldeck pulls the image through a small Artifact Registry repository in the project, and what that
+ * costs (`pullThroughNotice`). Once a repository is
  * typed it lists the repository's tags, newest first, and shows what will run before anything is
  * deployed: "nginx:1.27 → digest sha256:ab12cd34ef56… (linux/amd64)". The form sends that digest with
  * the deploy (`expectedDigest`); Soldeck resolves the tag again and refuses the deploy when the tag
@@ -18,7 +21,7 @@ import { Input } from '@/components/ui/input';
 import { fetchImageTags, ImageApiError, resolveImage, type ImageTagList, type ResolvedImage } from '@/lib/image-api';
 import { IMAGE_EXAMPLES } from '@/lib/image-reference';
 import {
-  defaultTagNote, lacksCloudRunPlatform, pickerLookup, pinnedPreview, referenceWithTag, resolvedPreview, tagUpdatedLabel,
+  defaultTagNote, lacksCloudRunPlatform, pickerLookup, pinnedPreview, pullThroughNotice, referenceWithTag, resolvedPreview, tagUpdatedLabel,
 } from './image-picker-model';
 
 type Read<T> =
@@ -80,12 +83,14 @@ function useRead<T>(key: string | null, load: (key: string, signal: AbortSignal)
 }
 
 export function ImagePicker({
-  value, onChange, projectId, label = 'Image to deploy', onResolved, debounceMs = DEFAULT_DEBOUNCE_MS, className, disabled, recheck = 0,
+  value, onChange, projectId, region, label = 'Image to deploy', onResolved, debounceMs = DEFAULT_DEBOUNCE_MS, className, disabled, recheck = 0,
 }: {
   value: string;
   onChange(value: string): void;
   /** Soldeck's id of the connected project: the reads run with its access checks. */
   projectId: string;
+  /** The region the image is deployed to: where a ghcr.io or quay.io image is pulled through. */
+  region?: string | null;
   label?: string;
   /** The digest the typed tag resolves to now, or null while unknown. */
   onResolved?(resolved: ResolvedImage | null): void;
@@ -104,7 +109,7 @@ export function ImagePicker({
   const [tags, retryTags] = useRead<ImageTagList>(lookup.tagsFor,
     (repository, signal) => fetchImageTags(repository, projectId, signal), debounceMs, 'Could not list the tags. Try again.');
   const [resolved, retryResolve] = useRead<ResolvedImage>(lookup.resolve,
-    (reference, signal) => resolveImage(reference, projectId, signal), debounceMs, 'Could not check this image. Try again.', recheck);
+    (reference, signal) => resolveImage(reference, projectId, signal, region), debounceMs, 'Could not check this image. Try again.', recheck);
 
   const resolvedValue = resolved.state === 'done' ? resolved.value : null;
   const reported = useRef<ResolvedImage | null>(null);
@@ -120,6 +125,7 @@ export function ImagePicker({
   }, [resolvedValue]);
 
   const note = lookup.reference ? defaultTagNote(lookup.reference) : null;
+  const pullThrough = pullThroughNotice(lookup.reference, region, resolvedValue?.pullThrough ?? null);
 
   return (
     <div className={cn('grid min-w-0 gap-2', className)} data-testid="image-picker">
@@ -129,12 +135,13 @@ export function ImagePicker({
         aria-invalid={lookup.problem ? true : undefined}
         placeholder="nginx:1.27" className="font-mono text-[13px]" />
       <p id={hintId} className="text-xs leading-relaxed text-muted-foreground">
-        An Artifact Registry image or a public Docker Hub image, by tag or digest, for example {IMAGE_EXAMPLES}.
+        An Artifact Registry image or a public image from Docker Hub, ghcr.io or quay.io, by tag or digest, for example {IMAGE_EXAMPLES}.
         Soldeck pins a tag to its digest when you deploy.
       </p>
 
       {lookup.problem && <p className="text-xs text-destructive" role="alert" data-testid="image-problem">{lookup.problem}</p>}
       {note && <p className="text-xs text-muted-foreground">{note}</p>}
+      {pullThrough && <p className="text-xs leading-relaxed text-muted-foreground" data-testid="image-pull-through">{pullThrough}</p>}
 
       {lookup.reference?.digest && (
         <p className="break-all text-xs text-muted-foreground" data-testid="image-preview">{pinnedPreview(lookup.reference)}</p>

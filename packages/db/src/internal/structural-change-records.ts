@@ -30,7 +30,7 @@ export const FIRST_GITHUB_DEPLOY_SETUP_NOTE = 'When you apply this change, Solde
   'and creates the private bucket for GitHub source archives if it is missing.';
 
 export type StructuralJob = { organizationId: string; changeId: string } & (
-  | { phase: 'plan' | 'apply' }
+  | { phase: 'plan' | 'apply'; /** Plans made again because Google was busy (structural-worker.ts). */ waitedForGoogle?: number }
   | { phase: 'reconcile'; recovery: StructuralRecoveryCommand }
 );
 

@@ -10,7 +10,7 @@ import { firstImagePreviewNote, queueProvisionedFirstDeployment, type FirstImage
 import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import { changesWaitForReview } from '../../../core/src/applications';
-import { ADMIN_RECOVERY_CODES } from '../../../core/src/database-admin';
+import { ADMIN_RECOVERY_CODES, unavailableReadMessage } from '../../../core/src/database-admin';
 import { gcpConsoleUrl } from '../../../core/src/external-resources';
 import {
   ConfirmationRequiredError, PreviewOutdatedError, PREVIEWED_AGAIN_NOTE, StructuralApplyOutcomeUnknownError,
@@ -324,6 +324,16 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
         try {
           plan = await tofu.planEnvironment(execution, await loadDesiredResources(client, execution, true));
         } catch (error) {
+          // Google was busy or limiting requests (a per-minute quota) also after the read's own retries:
+          // the plan is made again a minute later, a few times, before the change fails with that message.
+          const waited = job.phase === 'plan' ? job.waitedForGoogle ?? 0 : 0;
+          if (unavailableReadMessage(error) && waited < PLAN_BUSY_RETRIES) {
+            const again: StructuralJob = { organizationId, changeId, phase: 'plan', waitedForGoogle: waited + 1 };
+            await boss.send(STRUCTURAL_CHANGE_QUEUE, again, {
+              startAfter: PLAN_BUSY_WAIT_SECONDS, db: { executeSql: (sql, values) => client.query(sql, values) },
+            });
+            return;
+          }
           await recordMarkerConflict(client, execution, error);
           await finish(client, environment, change, { errorMessage: executionError(error) }, phase);
           return;
@@ -485,6 +495,10 @@ async function recordMarkerConflict(client: PoolClient, execution: OpenTofuEnvir
     seenRunningAt: error.conflict.seenRunningAt ?? null,
   });
 }
+
+/** How many times a plan Google was too busy to read for is made again, and how long it waits before each. */
+export const PLAN_BUSY_RETRIES = 3;
+export const PLAN_BUSY_WAIT_SECONDS = 60;
 
 function executionError(error: unknown) {
   return error instanceof Error && error.message ? error.message : 'OpenTofu execution failed.';

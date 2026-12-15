@@ -181,7 +181,7 @@ describe('internal words never reach the person using Soldeck', () => {
     [/^The registry did not return a usable digest for /, "Docker's and Google's word, shown in the image field"],
     [/^The registry answered another digest for /, "Docker's and Google's word, shown in the image field"],
     [/^Soldeck cannot look up images here\. Enter an Artifact Registry image by its sha256 digest\.$/, "Docker's and Google's word, shown in the image field"],
-    [/^(Docker Hub|Artifact Registry) did not say which digest /, "Docker's and Google's word, shown in the image field"],
+    [/^(Docker Hub|Artifact Registry|\$\{this\.profile\.label\}) did not say which digest /, "Docker's and Google's word, shown in the image field"],
     [/^The tag now points to another image: /, "Docker's and Google's word, shown in the image field"],
     [/^Send expectedDigest \(the digest the page showed\) as /, 'request field for scripts'],
     // Setup errors for whoever starts the worker, not shown in the app.

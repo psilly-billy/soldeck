@@ -30,7 +30,7 @@ const ALLOWED: Record<string, { calls: number; why: string }> = {
   'apps/web/src/app/api/environments/[id]/observe/route.ts': { calls: 1, why: 'a fetch implementation handed to the worker adapters, which retry' },
   'apps/web/src/external-resources-api.ts': { calls: 1, why: 'a fetch implementation handed to the worker adapters, which retry' },
   'apps/web/src/lib/change-queue.ts': { calls: 1, why: "the browser calling Soldeck's own API" },
-  'packages/gcp/src/docker-hub-registry.ts': { calls: 1, why: 'Docker Hub (auth.docker.io, registry-1.docker.io, hub.docker.com), read anonymously: not Google, so never the Google token; every request has a 10 s limit, redirects refused (except the settings blob) and bodies stopped at 1 MB' },
+  'packages/gcp/src/oci-registry.ts': { calls: 1, why: 'public container registries (Docker Hub, ghcr.io, quay.io: their token services, registry APIs and tag lists), read anonymously: not Google, so never the Google token; every request has a 10 s limit, redirects refused (except the settings blob) and bodies stopped at 1 MB' },
 };
 
 function sourceFiles(dir: string): string[] {

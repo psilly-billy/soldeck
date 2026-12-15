@@ -6,13 +6,18 @@
  *   `.../versions/<digest>?view=FULL`, `.../versions?orderBy=update_time desc`) and its Docker
  *   registry API (the manifest of a multi-platform image), as the signed-in Google account, like
  *   every other Google call (gcp-token-provider.ts).
- * - Docker Hub is read anonymously (docker-hub-registry.ts).
+ * - Docker Hub is read anonymously (docker-hub-registry.ts), and so are ghcr.io and quay.io
+ *   (public-registries.ts), which Soldeck deploys through its remote repository in the environment's
+ *   project and region (pull-through-repository.ts, read here as the signed-in account).
  * Never through a credential of Soldeck's own. Only reads.
  */
 import {
   ImageLookupError, type ArtifactRegistryImagePath, type ImageInspection, type ImageReference, type ImageRepository,
-  type ImageResolverPort, type ImageTag,
+  type ImageResolverPort, type ImageTag, type PullThroughRepositoryTarget,
 } from '@soldeck/core/image-reference';
+import { pullThroughReaders, type PullThroughRegistryReader } from './public-registries';
+import { readPullThroughRepository } from './pull-through-repository';
+import type { PullThroughRegistryId } from '@soldeck/core/image-reference';
 import { GcpApiError, GcpReadUnavailableError } from './gcp-api-error';
 import { GcpUserTokenProvider, type GcpOpsAdapterOptions, type GcpReads } from './gcp-token-provider';
 import { GcpCredentialsError } from './gcp-user-credentials';
@@ -178,28 +183,37 @@ export class ArtifactRegistryImages {
 }
 
 export interface ImageResolverOptions extends GcpOpsAdapterOptions {
-  /** Docker Hub requests (tests and the fake cloud). Defaults to `fetchImpl`, then the global fetch. */
+  /** Docker Hub, ghcr.io and quay.io requests (tests and the fake cloud). Defaults to `fetchImpl`, then the global fetch. */
   dockerHubFetch?: typeof fetch;
   dockerHubTimeoutMs?: DockerHubOptions['timeoutMs'];
 }
 
-/** Artifact Registry as the signed-in account, Docker Hub anonymously. */
+/** Artifact Registry as the signed-in account; Docker Hub, ghcr.io and quay.io anonymously. */
 export class RegistryImageResolver implements ImageResolverPort {
+  private readonly reads: GcpReads;
   private readonly artifactRegistry: ArtifactRegistryImages;
   private readonly dockerHub: DockerHubRegistry;
+  private readonly pullThrough: Record<PullThroughRegistryId, PullThroughRegistryReader>;
 
   constructor(options: ImageResolverOptions = {}) {
-    this.artifactRegistry = new ArtifactRegistryImages(new GcpUserTokenProvider(options));
-    this.dockerHub = new DockerHubRegistry({
-      fetchImpl: options.dockerHubFetch ?? options.fetchImpl, timeoutMs: options.dockerHubTimeoutMs,
-    });
+    this.reads = new GcpUserTokenProvider(options);
+    this.artifactRegistry = new ArtifactRegistryImages(this.reads);
+    const publicOptions = { fetchImpl: options.dockerHubFetch ?? options.fetchImpl, timeoutMs: options.dockerHubTimeoutMs };
+    this.dockerHub = new DockerHubRegistry(publicOptions);
+    this.pullThrough = pullThroughReaders(publicOptions);
   }
 
   inspect(reference: ImageReference, signal?: AbortSignal): Promise<ImageInspection> {
     if (reference.registry === 'artifact-registry') {
       return this.artifactRegistry.inspect(reference.artifactRegistry, reference.tag, reference.digest, signal);
     }
-    return this.dockerHub.inspect(reference.dockerHub, reference.digest ?? reference.tag!, signal);
+    if (reference.registry === 'docker-hub') return this.dockerHub.inspect(reference.dockerHub, reference.digest ?? reference.tag!, signal);
+    return this.pullThrough[reference.registry].inspect(reference.pullThrough, reference.digest ?? reference.tag!, signal);
+  }
+
+  /** Whether Soldeck's remote repository for a pull-through registry exists (pull-through-repository.ts). */
+  pullThroughRepository(target: PullThroughRepositoryTarget, signal?: AbortSignal): Promise<{ exists: boolean }> {
+    return readPullThroughRepository(this.reads, target, signal);
   }
 
   /**
@@ -208,14 +222,14 @@ export class RegistryImageResolver implements ImageResolverPort {
    */
   cloudRunDigests(reference: ImageReference, signal?: AbortSignal): Promise<string[]> {
     if (!reference.digest) return Promise.resolve([]);
-    return reference.registry === 'artifact-registry'
-      ? this.artifactRegistry.cloudRunDigests(reference.artifactRegistry, reference.digest, signal)
-      : this.dockerHub.cloudRunDigests(reference.dockerHub, reference.digest, signal);
+    if (reference.registry === 'artifact-registry') return this.artifactRegistry.cloudRunDigests(reference.artifactRegistry, reference.digest, signal);
+    if (reference.registry === 'docker-hub') return this.dockerHub.cloudRunDigests(reference.dockerHub, reference.digest, signal);
+    return this.pullThrough[reference.registry].cloudRunDigests(reference.pullThrough, reference.digest, signal);
   }
 
   listTags(repository: ImageRepository, signal?: AbortSignal): Promise<ImageTag[]> {
-    return repository.registry === 'artifact-registry'
-      ? this.artifactRegistry.listTags(repository.artifactRegistry, signal)
-      : this.dockerHub.listTags(repository.dockerHub, signal);
+    if (repository.registry === 'artifact-registry') return this.artifactRegistry.listTags(repository.artifactRegistry, signal);
+    if (repository.registry === 'docker-hub') return this.dockerHub.listTags(repository.dockerHub, signal);
+    return this.pullThrough[repository.registry].listTags(repository.pullThrough, signal);
   }
 }

@@ -24,7 +24,7 @@ import {
   type GitWebhookDelivery,
 } from '../../core/src/deployments';
 import { parsePinnedImage, type ImageResolverPort } from '../../core/src/image-reference';
-import { confirmsImage, imageForDeploy } from './internal/image-deploy';
+import { confirmsImage, imageDeploymentSource, imageForDeploy, pullThroughWarning } from './internal/image-deploy';
 import {
   DEPLOYMENT_QUEUE, branchPollInterval, type BranchPollClaim, type DeploymentJob, type EnvironmentTarget,
   type Database, columns, summaryColumns, transaction, withClient, resourceLockKey, findEnvironment, findResource,
@@ -277,9 +277,14 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
     // The resource is found first: a registry is never asked about an image for a service the
     // account cannot reach.
     // `expectedDigest`: the digest the page showed. A tag that moved since is refused (HTTP 409).
-    const deploy = await imageForDeploy(imageInput, options.imageResolver, expectedDigest);
+    // A ghcr.io or quay.io image runs from Soldeck's remote repository in the environment's project and region.
+    const located = await findEnvironment(pool, scope, resource.environmentId);
+    const deploy = await imageForDeploy(imageInput, options.imageResolver, expectedDigest, located);
     return withClient(pool, client => transaction(client, async () => {
       const environment = await lockDeploymentEnvironment(client, resource);
+      if (deploy.pullThrough && (environment.projectId !== located.projectId || environment.region !== located.region)) {
+        throw new DeploymentConflict('The project changed. Refresh before deploying.');
+      }
       const image = parsePinnedImage(deploy.image);
       const protectedName = await protectionName(client, environment, resource);
       // Protected environments normally move traffic only through the separate, confirmed traffic
@@ -288,7 +293,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
       const overrides = requireOverrides(confirmOverrides, [copied.warning, Boolean(protectedName && promote) && {
         code: 'protected_environment',
         message: `${protectedName} is a protected Environment. Deploying this image sends all traffic to it right away.`,
-      }]).map(warning => warning.code);
+      }, pullThroughWarning(deploy)]).map(warning => warning.code);
       if (copied.warning) await copied.allow();
       if (protectedName ? confirmationText !== protectedName : !confirmsImage(confirmationText, deploy)) {
         throw new InvalidDeploymentConfig(protectedName
@@ -296,8 +301,7 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
           : deploy.imageReference ? 'Enter the exact image reference to confirm staging.'
             : 'Enter the exact image digest reference to confirm staging.');
       }
-      const deployment = await enqueue(client, environment, resource.id,
-        { sourceType: 'image_digest', image, ...(deploy.imageReference ? { imageReference: deploy.imageReference } : {}) },
+      const deployment = await enqueue(client, environment, resource.id, imageDeploymentSource(deploy, image),
         '', defaultActor, null, promote || resource.type === 'job' ? 'automatic' : 'candidate', false, null, undefined, overrides);
       if (!deployment) throw new DeploymentConflict('The candidate could not be queued.');
       return deployment;
@@ -459,8 +463,20 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
       }
       const recoverable = resource.type === 'job' ? deployment.jobCheckpoint?.submitted
         : deployment.checkpoint && (deployment.checkpoint.submitted || deployment.errorMessage);
-      if (!recoverable || deployment.status !== 'rolling_out' || deployment.completedAt) {
+      // A try that stopped before anything reached Cloud Run (the queue tries it again on its own): it can
+      // be ended, or tried again now, like a rollout awaiting recovery. Nothing in Cloud Run needs checking.
+      const waitingToRetry = !recoverable && Boolean(deployment.errorMessage) &&
+        (deployment.status === 'queued' || deployment.status === 'rolling_out') &&
+        (resource.type === 'job' ? !deployment.jobCheckpoint?.submitted : !deployment.checkpoint);
+      if ((!recoverable && !waitingToRetry) || (recoverable && deployment.status !== 'rolling_out') || deployment.completedAt) {
         throw new DeploymentConflict('This deployment has no rollout awaiting recovery.');
+      }
+      if (waitingToRetry && resource.type === 'service') {
+        // The worker holds this lock while it tries the deployment.
+        const { rows: [lock] } = await client.query<{ acquired: boolean }>(
+          'SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired', [resourceLockKey(organizationId, resource.id)],
+        );
+        if (!lock?.acquired) throw new DeploymentConflict('The deployment worker is trying this deployment right now. Try again once it settles.');
       }
       const protectedName = await protectionName(client, environment, resource);
       if (resolution === 'mark_failed') {

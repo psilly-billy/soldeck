@@ -485,10 +485,10 @@ describe('Deploy flow: container image', () => {
   it('rejects an image from a registry Soldeck does not support before creating anything', async () => {
     const calls = stubApi();
     await renderImage();
-    fireEvent.change(screen.getByLabelText(/^Image to deploy$/), { target: { value: 'quay.io/acme/web:1.0' } });
+    fireEvent.change(screen.getByLabelText(/^Image to deploy$/), { target: { value: 'registry.gitlab.com/acme/web:1.0' } });
     fireEvent.change(screen.getByLabelText(/Service name/), { target: { value: 'web' } });
     fireEvent.click(screen.getByRole('button', { name: /^Deploy$/ }));
-    expect(screen.getAllByText(/Images from quay\.io are not supported yet\. Use an Artifact Registry image/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Images from registry\.gitlab\.com are not supported yet\. Use an Artifact Registry image/).length).toBeGreaterThan(0);
     expect(calls).toHaveLength(0);
   });
 

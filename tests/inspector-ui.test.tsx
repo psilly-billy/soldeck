@@ -171,6 +171,19 @@ describe('Deployment actions keep their gates', () => {
     expect(dialog.textContent).not.toMatch(/administrator/i);
   });
 
+  it('offers to recheck or end a deploy that waits to be tried again before anything reached Cloud Run', async () => {
+    window.history.replaceState(null, '', `/projects/${CT}/environments/${ENV}?inspect=deployment:${DEP}`);
+    stubFetch(deployment({ status: 'queued', rolloutSubmitted: false, completedAt: null, active: false,
+      errorMessage: 'Artifact Registry did not answer while Soldeck looked for the Artifact Registry repository soldeck-ghcr. Try again in a minute.' }));
+    setWorkspace({});
+    render(<WorkspaceInspector />);
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByRole('button', { name: 'Recheck rollout' })).toBeTruthy();
+    expect(within(dialog).getByRole('button', { name: 'Mark rollout failed' })).toBeTruthy();
+    expect(dialog.textContent).toContain('This deploy stopped on a problem Soldeck expects to clear, and Soldeck tries it again on its own.');
+    expect(dialog.textContent).not.toContain('This rollout was sent to Cloud Run');
+  });
+
   it('marks the rollout failed only after typing the environment name', async () => {
     window.history.replaceState(null, '', `/projects/${CT}/environments/${ENV}?inspect=deployment:${DEP}`);
     stubFetch(stuck);

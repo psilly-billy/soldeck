@@ -136,6 +136,7 @@ const DECISIONS: Record<string, string> = {
   'query id on /api/account/project-creation': 'other',
   'query installationId': 'other',
   'query repositoryId': 'other',
+  'query region': 'other',
   'body cloudTargetId': 'address cloud_targets',
   'body applicationId': 'address applications',
   'body environmentId': 'address environments',

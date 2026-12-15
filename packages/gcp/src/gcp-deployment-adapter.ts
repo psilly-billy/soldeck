@@ -2,8 +2,11 @@
 // running a migration job.
 import { createHash } from 'node:crypto';
 import type { GitHubAppClient } from '@soldeck/core/github-app';
-import { isCloudRunReportOf, parseImageReference, parsePinnedImage } from '@soldeck/core/image-reference';
+import {
+  ImageLookupError, isCloudRunReportOf, parseImageReference, parsePinnedImage, pullThroughRepositoryOfDeployment,
+} from '@soldeck/core/image-reference';
 import { RegistryImageResolver } from './image-resolver';
+import { ensurePullThroughRepository } from './pull-through-repository';
 import {
   isValidCloudRunRevisionName,
   InvalidOperationError,
@@ -535,11 +538,44 @@ export class GcpDeploymentExecutionAdapter implements DeploymentExecutionPort {
     hooks: JobRolloutHooks,
   ): Promise<{ revisionName: string }> {
     if (execution.resourceType === 'service') throw new Error('Managed Service rollouts require a durable candidate checkpoint.');
+    if (!hooks.checkpoint?.submitted) await this.preparePullThrough(execution, hooks.checkpoint?.image ?? image, log);
     for (const line of await this.options.imageCleanup?.beforeRollout(execution, hooks.checkpoint?.image ?? image) ?? []) await log(`${line}\n`);
     try {
       return await this.rolloutJob(execution, image, log, hooks);
     } finally {
       await this.afterImageRollout(execution, hooks.checkpoint?.image ?? image, log);
+    }
+  }
+
+  /**
+   * Before Cloud Run is told an image that is pulled through Soldeck's remote repository in the
+   * execution's project and region (`soldeck-ghcr`, docs/adr/0020): the repository must be there.
+   * Only for a pull-through deploy (the user gave a ghcr.io or quay.io reference): an Artifact Registry
+   * image given by its own address is deployed as it is, whatever its repository is called.
+   * It is created only when the user approved it with this deploy (`createPullThroughRepository`); a
+   * missing one without approval fails the deploy with a plain message, and nothing is created. A
+   * repository that could not be read or created yet (Google did not answer, or asked to slow down)
+   * leaves the deploy waiting to try again: nothing was sent to Cloud Run, and the worker ends the
+   * deployment as failed when its last try ends that way. A refusal that is final fails it at once.
+   */
+  private async preparePullThrough(execution: DeploymentExecution, image: string, log: DeploymentLog) {
+    const reference = execution.source?.sourceType === 'image_digest' ? execution.source.imageReference : undefined;
+    const target = pullThroughRepositoryOfDeployment(image, reference);
+    if (!target) return;
+    if (target.projectId !== execution.projectId || target.region !== execution.region) {
+      throw new DeploymentConflict(`The image ${image} is in Soldeck's repository of another project or region. `
+        + 'Deploy it again from this environment.');
+    }
+    const create = execution.source.sourceType === 'image_digest' && execution.source.createPullThroughRepository === true;
+    try {
+      const created = await ensurePullThroughRepository(this.tokenProvider, target, create,
+        { pollIntervalMs: this.pollIntervalMs, maxPollAttempts: Math.min(this.maxPollAttempts, 120) });
+      if (created) await log(`${created}\n`);
+    } catch (error) {
+      if (error instanceof ImageLookupError && ['unavailable', 'rate_limited', 'timeout'].includes(error.code)) {
+        throw execution.resourceType === 'service' ? new ServiceRolloutPending(error.message) : new JobRolloutPending(error.message);
+      }
+      throw new DeploymentConflict(error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -654,6 +690,7 @@ export class GcpDeploymentExecutionAdapter implements DeploymentExecutionPort {
 
   async rolloutService(execution: DeploymentExecution, image: string, log: DeploymentLog, hooks: ServiceRolloutHooks):
     Promise<{ revisionName: string; promoted: boolean; reason?: RolloutReason }> {
+    if (!hooks.checkpoint?.submitted) await this.preparePullThrough(execution, image, log);
     for (const line of await this.options.imageCleanup?.beforeRollout(execution, image) ?? []) await log(`${line}\n`);
     try {
       return await this.rolloutServiceRevision(execution, image, log, hooks);

@@ -17,11 +17,13 @@ import { isTagMovedRefusal, withExpectedDigest, type ResolvedImage } from '@/lib
 import { imageReferenceProblem } from '@/lib/image-reference';
 
 export function StageServiceRevision({
-  url, cloudTargetId, resourceId, serviceName, gitSource, historyHref, runningDeployment, latestDeployment, protectedName, permissionReason, disabled, onSubmitted,
+  url, cloudTargetId, region, resourceId, serviceName, gitSource, historyHref, runningDeployment, latestDeployment, protectedName, permissionReason, disabled, onSubmitted,
 }: {
   url: string;
   /** Soldeck's id of the connected project, for the image field's tag list. */
   cloudTargetId: string;
+  /** The service's region: where a ghcr.io or quay.io image is pulled through. */
+  region?: string | null;
   resourceId: string;
   serviceName: string;
   gitSource?: GitDeploymentSourceSummary;
@@ -83,9 +85,12 @@ export function StageServiceRevision({
               <Link href={historyHref} className="underline">Open Deployment history</Link>
             </InlineAlert>
           )}
-          {runningDeployment.status === 'rolling_out' && runningDeployment.errorMessage && (
+          {(runningDeployment.status === 'rolling_out' || runningDeployment.status === 'queued') && runningDeployment.errorMessage && (
             <>
-              <InlineAlert title="Rollout awaiting recovery">{plainMessage(runningDeployment.errorMessage)}</InlineAlert>
+              <InlineAlert title={runningDeployment.status === 'queued' ? 'Deploy waiting to try again' : 'Rollout awaiting recovery'}>
+                {plainMessage(runningDeployment.errorMessage)}
+                {runningDeployment.status === 'queued' && ' Nothing was sent to Cloud Run yet. Soldeck tries again on its own; you can try now, or mark it failed to end it.'}
+              </InlineAlert>
               {/* Shown to everyone; disabled with the reason when the Google account cannot update the Service. */}
               <div className="flex flex-wrap gap-2">
                 <GatedButton type="button" size="sm" reason={permissionReason} disabled={submitting} onClick={() => void recover('recheck')}>Resume rollout recovery</GatedButton>
@@ -133,7 +138,7 @@ export function StageServiceRevision({
           else void submit({ action: 'stage_image', image: image.trim(), confirmationText, ...withExpectedDigest(image, resolved) });
         }}>
           {action === 'stage_image' ? (
-            <ImagePicker value={image} onChange={setImage} projectId={cloudTargetId} onResolved={setResolved} recheck={recheck} />
+            <ImagePicker value={image} onChange={setImage} projectId={cloudTargetId} region={region} onResolved={setResolved} recheck={recheck} />
           ) : action === 'stage_git' && gitSource ? (
             <p>Stage the current branch tip of <SensitiveGitHubRepo repository={gitSource.config.repo} /> @ {gitSource.config.branch} with 0% traffic.
               {gitSource.config.preDeployMigrationJobId

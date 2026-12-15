@@ -59,6 +59,8 @@ Read these before choosing:
 
 Two blueprints name a public Docker Hub image by a fixed version tag. Soldeck never runs a tag as such: it looks the tag up when the image is deployed and runs the digest the tag points to at that moment, as for any image deploy ([Choosing the image](services.md#choosing-the-image)). The launch form shows the image under **Application image**, with the digest it points to now. For n8n the launch deploys that digest: the form sends it, and if the tag was moved to another image in the meantime the launch is refused with "The tag now points to another image" and nothing is created; the form then shows the new digest and you launch again.
 
+To run another public image after the launch, including one from ghcr.io or quay.io, deploy it to the main service with **Stage image** on the service page. A ghcr.io or quay.io image is pulled through a small Artifact Registry repository in your project, and the image field says so before you deploy ([Images from ghcr.io and quay.io](services.md#images-from-ghcrio-and-quayio)).
+
 | Blueprint | Image | Deployed at launch | Main service settings |
 |---|---|---|---|
 | n8n automation | `docker.io/n8nio/n8n:3.6.4` | Yes, once the service is set up | Port 5678, 2Gi of memory, at most 1 instance, and the variables `N8N_PORT=5678`, `N8N_PROTOCOL=https`, `N8N_ENDPOINT_HEALTH=health` and `GENERIC_TIMEZONE=UTC` |

@@ -12,6 +12,7 @@ import { LoaderCircle } from 'lucide-react';
 import type { BlueprintImage } from '@soldeck/core';
 import { lacksCloudRunPlatform, resolvedPreview } from '@/components/services/image-picker-model';
 import { ImageApiError, resolveImage, type ResolvedImage } from '@/lib/image-api';
+import { parseImageReference, pullThroughRegistry } from '@/lib/image-reference';
 
 type State = { state: 'loading' } | { state: 'done'; value: ResolvedImage } | { state: 'failed'; message: string };
 
@@ -46,6 +47,13 @@ export function BlueprintImageNote({ image, projectId, serviceName, onResolved, 
   }, [image.reference, projectId, recheck]);
 
   const target = serviceName ?? 'the main service';
+  const parsed = parseImageReference(image.reference);
+  // Every Blueprint image is on Docker Hub. One on a registry Soldeck pulls through a repository in the
+  // project would need that repository approved first, which a launch does not ask: the server refuses it.
+  const pullThroughHost = parsed.ok ? pullThroughRegistry(parsed.reference.registry)?.host ?? null : null;
+  const pullThrough = pullThroughHost
+    ? `A Blueprint launch cannot deploy an image from ${pullThroughHost}: it would need a repository in your project that the launch does not create.`
+    : null;
   return (
     <section className="grid gap-1.5 rounded-lg border border-border bg-muted/20 p-3 text-xs" data-testid="blueprint-image">
       <h3 className="font-semibold text-foreground">Application image</h3>
@@ -64,6 +72,7 @@ export function BlueprintImageNote({ image, projectId, serviceName, onResolved, 
         </>
       )}
       {projectId && read.state === 'failed' && <p className="text-destructive">{read.message}</p>}
+      {pullThrough && <p className="text-destructive" data-testid="image-pull-through">{pullThrough}</p>}
       <p className="text-muted-foreground">
         {image.deployOnLaunch
           ? `Soldeck pins this tag to its digest when you launch, and deploys it to ${target} once the service is set up.`

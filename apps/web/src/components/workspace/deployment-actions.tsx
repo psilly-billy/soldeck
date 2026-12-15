@@ -188,7 +188,9 @@ function RolloutRecovery({ deployment, protectedName }: { deployment: Deployment
   return (
     <div className="grid gap-2 rounded-lg border border-border p-3 text-xs">
       <p>
-        This rollout was sent to Cloud Run and Cloud Run has not finished it yet. Check the live Service again before marking it failed.
+        {deployment.rolloutSubmitted
+          ? 'This rollout was sent to Cloud Run and Cloud Run has not finished it yet. Check the live Service again before marking it failed.'
+          : 'This deploy stopped on a problem Soldeck expects to clear, and Soldeck tries it again on its own. Recheck it now, or mark it failed to end it.'}
       </p>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" type="button" disabled={pending} onClick={() => void recover('recheck')}>Recheck rollout</Button>
@@ -337,7 +339,10 @@ export function DeploymentActions({ deployment, protectedName }: { deployment: D
     && Boolean(deployment.revisionName || deployment.baselineTraffic?.length);
   const migration = deployment.status === 'migrating' && deployment.migrationSubmitted && deployment.errorMessage;
   const build = deployment.status === 'building' && deployment.buildSubmitted && deployment.errorMessage;
-  const rollout = deployment.status === 'rolling_out' && deployment.rolloutSubmitted;
+  // A rollout sent to Cloud Run, or a deploy waiting to be tried again after a problem (it has an error and
+  // has not ended): both can be rechecked or marked failed.
+  const rollout = (deployment.status === 'rolling_out' && (deployment.rolloutSubmitted || Boolean(deployment.errorMessage)))
+    || (deployment.status === 'queued' && Boolean(deployment.errorMessage));
   if (!canRollback && !migration && !build && !rollout) return null;
   return (
     <div className="grid gap-3" data-testid="deployment-actions">

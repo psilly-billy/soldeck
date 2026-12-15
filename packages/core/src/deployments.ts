@@ -31,6 +31,12 @@ export type DeploymentSource = DeploymentSourceConfig | {
    * supported. Kept in `deployments.source_config`, so no column was added for it.
    */
   imageReference?: string;
+  /**
+   * True when the user approved creating Soldeck's remote repository the image is pulled through
+   * (`pull_through_repository`): it did not exist when the deploy was asked for, and the deploy creates
+   * it before Cloud Run pulls the image. Absent otherwise; a deploy without it never creates one.
+   */
+  createPullThroughRepository?: true;
   preDeployMigrationJobId?: undefined;
 };
 

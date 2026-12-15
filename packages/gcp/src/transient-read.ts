@@ -332,6 +332,19 @@ export function transientReadMessage(url: string, status: number): string {
     + 'Soldeck stopped here instead of going on without it. Wait a minute, then try again.';
 }
 
+/**
+ * A read that still failed after its retries because Google was busy or limiting requests (its message is
+ * `transientReadMessage`). Marked `unavailableRead`, like `GcpReadUnavailableError`, so background work can
+ * tell "try again in a minute" from a refusal (`unavailableReadMessage` in packages/core).
+ */
+export class TransientReadError extends Error {
+  readonly unavailableRead = true;
+  constructor(url: string, readonly status: number) {
+    super(transientReadMessage(url, status));
+    this.name = 'TransientReadError';
+  }
+}
+
 /** The same, for a caller whose message already names what it read: why, and what to do. */
 export function transientReadReason(status: number): string {
   const why = transientReason(status);

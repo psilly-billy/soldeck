@@ -3,8 +3,8 @@
 /**
  * "Container image" on a Managed Job's Settings. The structural plan never manages a Job's image
  * (the OpenTofu module ignores it, so deploys own it), so changing it is a deployment: the same
- * `stage_image` call a Service uses. The image is an Artifact Registry or public Docker Hub image by
- * tag or digest (`ImagePicker`); the server checks it, resolves a tag to its digest, deploys the
+ * `stage_image` call a Service uses. The image is an Artifact Registry image or a public Docker Hub,
+ * ghcr.io or quay.io image by tag or digest (`ImagePicker`); the server checks it, resolves a tag to its digest, deploys the
  * digest, and checks the typed confirmation (in a Protected Environment it may ask "Are you sure?" first).
  * The Job's next executions run the new image; running executions keep theirs.
  */
@@ -20,12 +20,14 @@ import { fetchWhenFree } from '@/lib/change-queue';
 import { isTagMovedRefusal, withExpectedDigest, type ResolvedImage } from '@/lib/image-api';
 
 export function JobImageDeploy({
-  environmentId, cloudTargetId, resourceId, jobName, currentImage, deployments: givenDeployments, protectedName, unavailableReason, onDeployed,
+  environmentId, cloudTargetId, region, resourceId, jobName, currentImage, deployments: givenDeployments, protectedName, unavailableReason, onDeployed,
   imageDebounceMs,
 }: {
   environmentId: string;
   /** Soldeck's id of the connected project, for the image field's tag list. */
   cloudTargetId: string;
+  /** The Job's region: where a ghcr.io or quay.io image is pulled through. */
+  region?: string | null;
   resourceId: string;
   jobName: string;
   /** The image the Job runs now, from live observation, when known. */
@@ -112,7 +114,7 @@ export function JobImageDeploy({
       )}
       {open && !reason && (
         <form className="grid gap-2 rounded-lg border border-border p-3 text-xs" onSubmit={event => void submit(event)}>
-          <ImagePicker value={image} onChange={setImage} projectId={cloudTargetId} debounceMs={imageDebounceMs}
+          <ImagePicker value={image} onChange={setImage} projectId={cloudTargetId} region={region} debounceMs={imageDebounceMs}
             onResolved={setResolved} recheck={recheck} />
           <label className="grid gap-1 break-all">
             {protectedName ? `Enter the exact Environment name, ${protectedName}` : 'Type the image again to confirm'}

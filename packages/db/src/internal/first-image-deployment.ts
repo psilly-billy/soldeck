@@ -7,7 +7,9 @@ import {
   DeploymentConflict, rolloutModeFor, type Deployment, type DeploymentMode,
   type DeploymentSource, type DeploymentSourceConfig,
 } from '../../../core/src/deployments';
-import { describeDeployedImage, parsePinnedImage } from '../../../core/src/image-reference';
+import {
+  describeDeployedImage, parsePinnedImage, pullThroughCreationNotice, pullThroughRepositoryOfImage,
+} from '../../../core/src/image-reference';
 import {
   branchPollInterval, type EnvironmentTarget, columns, findResource, readPromotionControl,
   protectedServiceEnvironment, appendAudit, insertDeployment,
@@ -24,6 +26,11 @@ export interface FirstImageDeployIntent {
   image: string;
   /** The tag the user gave, when it was resolved to `image`; absent for a digest and on older requests. */
   imageReference?: string;
+  /**
+   * The user approved creating Soldeck's remote repository the image is pulled through (it did not
+   * exist when the service was asked for). The preview of the setup says so, and the deploy creates it.
+   */
+  createPullThroughRepository?: true;
   /** Send 100% of traffic to the new revision. Never true for a Protected environment. */
   promote: boolean;
   actor: string;
@@ -56,10 +63,12 @@ export async function firstImagePreviewNote(client: PoolClient, organizationId: 
     return `The image ${image} was asked for with this service, but a deploy to it now needs the Protected environment name `
       + `${currentProtectedName} typed, so applying this change does not deploy the image. Deploy it to ${resource.name} from Deploy afterwards.`;
   }
-  return intent.promote && !currentProtectedName
+  const deploy = intent.promote && !currentProtectedName
     ? `Applying this change also deploys the image ${image} to ${resource.name} and sends it all traffic.`
     : `Applying this change also deploys the image ${image} to ${resource.name}, without traffic. `
       + `Move traffic to it from the service's Deployments tab when it is ready.`;
+  const repository = intent.createPullThroughRepository ? pullThroughRepositoryOfImage(intent.image) : null;
+  return repository ? `${deploy} ${pullThroughCreationNotice(repository, { later: true })}` : deploy;
 }
 
 /** Recorded instead of deploying when the environment became Protected after the image was confirmed. */
@@ -164,7 +173,8 @@ async function queueFirstImageDeployment(client: PoolClient, boss: PgBoss, organ
   // Pinned when the service was asked for: no registry is asked again here (this runs in the
   // transaction that records the setup).
   const source: DeploymentSource = { sourceType: 'image_digest', image: parsePinnedImage(intent.image),
-    ...(intent.imageReference ? { imageReference: intent.imageReference } : {}) };
+    ...(intent.imageReference ? { imageReference: intent.imageReference } : {}),
+    ...(intent.createPullThroughRepository ? { createPullThroughRepository: true as const } : {}) };
   const startedBy = startedByOperator({ actor: intent.actor });
   if (currentProtectedName && currentProtectedName !== intent.protectedName) {
     // The image was confirmed for a standard environment (or another name): a Protected one needs

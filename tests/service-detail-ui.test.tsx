@@ -159,7 +159,8 @@ describe('ServiceDetail UI (PR 1)', () => {
               status: 'ready',
               createdAt: '2026-11-27T09:00:00.000Z',
               trafficPercent: 0,
-              image: 'europe-west1-docker.pkg.dev/demo-proj/app/checkout@sha256:old',
+              // An image pulled through Soldeck's ghcr.io repository: pages name it as on ghcr.io, also on hover.
+              image: 'europe-west1-docker.pkg.dev/demo-proj/soldeck-ghcr/acme/checkout@sha256:old',
             },
           ],
           logs: [],
@@ -301,6 +302,8 @@ describe('ServiceDetail UI (PR 1)', () => {
     await waitFor(() => {
       expect(screen.getByText('checkout-api-00001-old')).toBeTruthy();
     });
+    expect(screen.getByText('ghcr.io/acme/checkout@sha256:old').getAttribute('title')).toBe('ghcr.io/acme/checkout@sha256:old');
+    expect(document.querySelector('[title*="soldeck-ghcr"]')).toBeNull();
 
     const logButtons = screen.getAllByRole('button', { name: /^Logs$/i });
     fireEvent.click(logButtons[0]);

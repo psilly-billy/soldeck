@@ -46,6 +46,13 @@ export const GLOBAL_PRICES = {
   secretVersion: 0.06,
   /** Cloud Scheduler, one job a month (the first 3 in a billing account are free). */
   schedulerJob: 0.1,
+  /**
+   * Artifact Registry storage, per GiB a month (the page lists $0.000136986 per GiB-hour, which is
+   * $0.10 over 730 hours), for standard and remote repositories alike; https://cloud.google.com/artifact-registry/pricing.
+   */
+  artifactRegistryGib: 0.1,
+  /** Artifact Registry storage free each month, per billing account, in GiB. */
+  artifactRegistryFreeGib: 0.5,
 } as const;
 
 /**

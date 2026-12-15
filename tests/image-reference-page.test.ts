@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   deployedImageLabel, friendlyReference, imageDeploymentChip, imageReferenceProblem, parseImageReference, revisionImageLabel, runningImageLabel,
-  shortDigest,
+  shortDigest, upstreamImageOf,
 } from '../apps/web/src/lib/image-reference';
 import {
   fetchImageTags, ImageApiError, imageApiUrls, isTagMovedRefusal, resolveImage, sortTagsNewestFirst, withExpectedDigest,
 } from '../apps/web/src/lib/image-api';
 import {
-  defaultTagNote, lacksCloudRunPlatform, pickerLookup, platformLabel, referenceWithTag, resolvedPreview, tagUpdatedLabel,
+  defaultTagNote, lacksCloudRunPlatform, pickerLookup, platformLabel, pullThroughNotice, referenceWithTag, resolvedPreview, tagUpdatedLabel,
 } from '../apps/web/src/components/services/image-picker-model';
 import {
   DEFAULT_SERVICE_SIZING, isRequestedDeployment, serviceNameFromImage, validateImageDeploy,
@@ -31,6 +31,10 @@ describe('image references on the page', () => {
     [`${AR}:v2`, 'artifact-registry', `${AR}:v2`, false],
     [`${AR}@${DIGEST}`, 'artifact-registry', `${AR}@${DIGEST}`, false],
     [`  ${AR}:V2-rc.1  `, 'artifact-registry', `${AR}:V2-rc.1`, false],
+    ['ghcr.io/acme/app:v1', 'ghcr', 'ghcr.io/acme/app:v1', false],
+    [`ghcr.io/acme/app@${DIGEST}`, 'ghcr', `ghcr.io/acme/app@${DIGEST}`, false],
+    ['quay.io/acme/app:2.0', 'quay', 'quay.io/acme/app:2.0', false],
+    ['quay.io/acme/app', 'quay', 'quay.io/acme/app:latest', true],
   ])('accepts %s', (input, registry, canonical, defaultTag) => {
     const result = parseImageReference(input);
     expect(result).toMatchObject({ ok: true, reference: { registry, canonical, defaultTag } });
@@ -38,8 +42,7 @@ describe('image references on the page', () => {
 
   it.each([
     ['', /^Enter an image, for example nginx:1\.27/],
-    ['ghcr.io/acme/app:1', /^Images from ghcr\.io are not supported yet\. Use an Artifact Registry image/],
-    ['quay.io/acme/app', /^Images from quay\.io are not supported yet\./],
+    ['registry.gitlab.com/acme/app:1', /^Images from registry\.gitlab\.com are not supported yet\./],
     ['gcr.io/p/app:1', /^Container Registry \(gcr\.io\) is not supported\./],
     ['localhost:5000/app:1', /^A registry address with a port \(localhost:5000\) is not supported\./],
     ['Nginx:1.27', /^Image names use lowercase letters only\./],
@@ -85,7 +88,8 @@ describe('image picker model', () => {
     expect(pickerLookup('nginx')).toMatchObject({ tagsFor: 'docker.io/library/nginx', resolve: 'nginx', problem: null });
     expect(pickerLookup('nginx:1.27')).toMatchObject({ tagsFor: 'docker.io/library/nginx', resolve: 'nginx:1.27' });
     expect(pickerLookup(`${AR}@${DIGEST}`)).toMatchObject({ tagsFor: null, resolve: null, problem: null });
-    expect(pickerLookup('ghcr.io/a/b')).toMatchObject({ tagsFor: null, resolve: null, problem: expect.stringMatching(/ghcr\.io/) });
+    expect(pickerLookup('ghcr.io/a/b')).toMatchObject({ tagsFor: 'ghcr.io/a/b', resolve: 'ghcr.io/a/b', problem: null });
+    expect(pickerLookup('registry.gitlab.com/a/b')).toMatchObject({ tagsFor: null, resolve: null, problem: expect.stringMatching(/registry\.gitlab\.com/) });
     expect(pickerLookup('  ')).toEqual({ reference: null, problem: null, tagsFor: null, resolve: null });
   });
 
@@ -128,7 +132,9 @@ describe('deploy form with tags and Docker Hub', () => {
     for (const image of ['nginx:1.27', 'n8nio/n8n:latest', `${AR}:v2`, `${AR}@${DIGEST}`]) {
       expect(validateImageDeploy({ ...base, image })).toBeNull();
     }
-    expect(validateImageDeploy({ ...base, image: 'ghcr.io/a/b:1' })).toMatch(/^Images from ghcr\.io are not supported yet/);
+    expect(validateImageDeploy({ ...base, image: 'ghcr.io/a/b:1' })).toBeNull();
+    expect(validateImageDeploy({ ...base, image: 'quay.io/a/b:1' })).toBeNull();
+    expect(validateImageDeploy({ ...base, image: 'registry.gitlab.com/a/b:1' })).toMatch(/^Images from registry\.gitlab\.com are not supported yet/);
   });
 
   it('suggests a service name from a tag or Docker Hub image', () => {
@@ -230,5 +236,75 @@ describe('the digest a deploy sends, and the refusal of a moved tag', () => {
     expect(isTagMovedRefusal({ status: 409, code: 'image_tag_moved', message: 'anything' })).toBe(true);
     expect(isTagMovedRefusal({ status: 409, message: 'Another change is running.' })).toBe(false);
     expect(isTagMovedRefusal(null)).toBe(false);
+  });
+});
+
+/**
+ * ghcr.io and quay.io images run from Soldeck's remote repository in the project
+ * (`REGION-docker.pkg.dev/PROJECT/soldeck-ghcr/OWNER/NAME@sha256:…`). The page names them as the user
+ * gave them, never by that path.
+ */
+describe('images pulled through a remote repository', () => {
+  const REMOTE = `europe-west1-docker.pkg.dev/my-project/soldeck-ghcr/acme/app@${DIGEST}`;
+  const QUAY_REMOTE = `us-central1-docker.pkg.dev/my-project/soldeck-quay/acme/app@${DIGEST}`;
+
+  it('reads a remote-repository image as the image on its own registry, and leaves every other image alone', () => {
+    expect(upstreamImageOf(REMOTE)).toBe(`ghcr.io/acme/app@${DIGEST}`);
+    expect(upstreamImageOf(QUAY_REMOTE)).toBe(`quay.io/acme/app@${DIGEST}`);
+    expect(upstreamImageOf(`${AR}@${DIGEST}`)).toBe(`${AR}@${DIGEST}`);
+    expect(upstreamImageOf(`europe-west1-docker.pkg.dev/my-project/soldeck/web@${DIGEST}`)).toBe(`europe-west1-docker.pkg.dev/my-project/soldeck/web@${DIGEST}`);
+    expect(upstreamImageOf(`docker.io/library/nginx@${DIGEST}`)).toBe(`docker.io/library/nginx@${DIGEST}`);
+  });
+
+  it('shows a deployed tag as the user gave it with its digest, and a digest as given', () => {
+    expect(deployedImageLabel({ image: REMOTE, imageReference: 'ghcr.io/acme/app:v1' })).toBe('ghcr.io/acme/app:v1 (sha256:ab12cd34ef56…)');
+    expect(deployedImageLabel({ image: QUAY_REMOTE, imageReference: 'quay.io/acme/app:2.0' })).toBe('quay.io/acme/app:2.0 (sha256:ab12cd34ef56…)');
+    expect(deployedImageLabel({ image: REMOTE })).toBe(`ghcr.io/acme/app@${DIGEST}`);
+    expect(deployedImageLabel({ image: REMOTE, imageReference: `ghcr.io/acme/app@${DIGEST}` })).toBe(`ghcr.io/acme/app@${DIGEST}`);
+    expect(imageDeploymentChip({ image: REMOTE, imageReference: 'ghcr.io/acme/app:v1' })).toBe('ghcr.io/acme/app:v1 (sha256:ab12cd34ef56…)');
+    expect(runningImageLabel(REMOTE, [{ image: REMOTE, imageReference: 'ghcr.io/acme/app:v1' }])).toBe('ghcr.io/acme/app:v1 (sha256:ab12cd34ef56…)');
+    // A revision whose image could not be tied to a deployment still never shows the remote-repository path.
+    const child = `europe-west1-docker.pkg.dev/my-project/soldeck-ghcr/acme/app@sha256:${'c'.repeat(64)}`;
+    expect(revisionImageLabel(child, null)).toBe(`ghcr.io/acme/app@sha256:${'c'.repeat(64)}`);
+  });
+
+  it('says before deploying that the image is pulled through a repository in the project, and what it costs', () => {
+    const ghcr = { registry: 'ghcr' } as Parameters<typeof pullThroughNotice>[0];
+    const quay = { registry: 'quay' } as Parameters<typeof pullThroughNotice>[0];
+    expect(pullThroughNotice(ghcr, 'europe-west1', { repository: 'soldeck-ghcr', location: 'europe-west1', exists: false })).toBe(
+      'Soldeck pulls images from ghcr.io through a small Artifact Registry repository in your project (soldeck-ghcr, region europe-west1). '
+      + "Soldeck asks before it creates it. It keeps copies of the images you deploy, at Artifact Registry's storage price (first 0.5 GB a month free), "
+      + 'with image scanning off; copies cached more than 30 days ago are deleted, except the 3 most recent of each image.');
+    expect(pullThroughNotice(quay, 'us-central1')).toMatch(
+      /^Soldeck pulls images from quay\.io through a small Artifact Registry repository in your project \(soldeck-quay, region us-central1\)\. If it is not there yet, Soldeck asks before it creates it\./);
+    expect(pullThroughNotice(ghcr, null)).toMatch(/\(soldeck-ghcr, in the region you deploy to\)/);
+    expect(pullThroughNotice(ghcr, 'europe-west1', { repository: 'soldeck-ghcr', location: 'europe-west1', exists: true }))
+      .toMatch(/^Soldeck pulls images from ghcr\.io through the Artifact Registry repository soldeck-ghcr, region europe-west1 in your project\. It is already there, so nothing new is created\. It keeps copies of the images you deploy, at Artifact Registry's storage price \(first 0\.5 GB a month free\); if Soldeck created it, copies cached/);
+    expect(pullThroughNotice({ registry: 'docker-hub' } as Parameters<typeof pullThroughNotice>[0], 'europe-west1')).toBeNull();
+    expect(pullThroughNotice({ registry: 'artifact-registry' } as Parameters<typeof pullThroughNotice>[0], 'europe-west1')).toBeNull();
+    expect(pullThroughNotice(null, 'europe-west1')).toBeNull();
+  });
+
+  it('recognises the deployment Soldeck started for a ghcr.io image by what the user gave', () => {
+    expect(isRequestedDeployment({ image: REMOTE, imageReference: 'ghcr.io/acme/app:v1' }, 'ghcr.io/acme/app:v1')).toBe(true);
+    expect(isRequestedDeployment({ image: REMOTE, imageReference: 'ghcr.io/acme/app:v1' }, 'ghcr.io/acme/app:v2')).toBe(false);
+    expect(isRequestedDeployment({ image: REMOTE }, `ghcr.io/acme/app@${DIGEST}`)).toBe(true);
+    expect(isRequestedDeployment({ image: REMOTE }, 'ghcr.io/acme/app:v1', `ghcr.io/acme/app@${DIGEST}`)).toBe(true);
+    expect(isRequestedDeployment({ image: REMOTE }, `quay.io/acme/app@${DIGEST}`)).toBe(false);
+  });
+
+  it('reads the ghcr.io and quay.io registry and the repository it is pulled through from the API answer', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ canonical: `ghcr.io/acme/app@${DIGEST}`, registry: 'ghcr',
+      repository: 'ghcr.io/acme/app', tag: 'v1', digest: DIGEST, platforms: ['linux/amd64'],
+      pullThrough: { repository: 'soldeck-ghcr', location: 'europe-west1', exists: false } })));
+    expect(await resolveImage('ghcr.io/acme/app:v1', 't-1', undefined, 'europe-west1')).toMatchObject({
+      registry: 'ghcr', pullThrough: { repository: 'soldeck-ghcr', location: 'europe-west1', exists: false } });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ registry: 'quay', repository: 'quay.io/acme/app', tags: [] })));
+    expect(await fetchImageTags('quay.io/acme/app', 't-1')).toMatchObject({ registry: 'quay' });
+    // An older server without the field: the page does not know, and does not guess.
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ canonical: `docker.io/library/nginx@${DIGEST}`, registry: 'docker-hub',
+      repository: 'docker.io/library/nginx', tag: '1.27', digest: DIGEST, platforms: [] })));
+    expect(await resolveImage('nginx:1.27', 't-1')).toMatchObject({ registry: 'docker-hub', pullThrough: null });
+    expect(imageApiUrls.resolve('ghcr.io/a/b:1', 't-1', 'europe-west1')).toBe('/api/images/resolve?ref=ghcr.io%2Fa%2Fb%3A1&projectId=t-1&region=europe-west1');
   });
 });

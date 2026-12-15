@@ -149,7 +149,8 @@ describe('deploying an image by tag and from Docker Hub', () => {
     await expect(refuse('nginx:no-such-tag')).rejects.toThrow('Docker Hub has no nginx:no-such-tag.');
     await expect(refuse('someone/private-app')).rejects.toThrow('or it is private');
     await expect(refuse('arm64v8/nginx')).rejects.toThrow('has no linux/amd64 image');
-    await expect(refuse('ghcr.io/owner/app:v1')).rejects.toThrow('Images from ghcr.io are not supported yet');
+    await expect(refuse('ghcr.io/owner/app:v1')).rejects.toThrow('Soldeck deploys public images from ghcr.io and quay.io only.');
+    await expect(refuse('registry.gitlab.com/a/b:v1')).rejects.toThrow('Images from registry.gitlab.com are not supported yet');
     await expect(refuse('nginx:1.27', 'nginx')).rejects.toThrow('Enter the exact image reference to confirm staging.');
     registry.failures.push({ match: 'registry-1.docker.io', answer: 429 });
     try {
@@ -171,10 +172,10 @@ describe('deploying an image by tag and from Docker Hub', () => {
     expect(ok.status).toBe(202);
     expect(await ok.json()).toMatchObject({ image: NGINX, imageReference: 'docker.io/library/nginx:1.27' });
     const refused = await postDeployment(env.environmentId,
-      request({ action: 'stage_image', managedResourceId: env.serviceId, image: 'quay.io/a/b', confirmationText: 'quay.io/a/b' }),
+      request({ action: 'stage_image', managedResourceId: env.serviceId, image: 'registry.gitlab.com/a/b', confirmationText: 'registry.gitlab.com/a/b' }),
       async () => deploys());
     expect(refused.status).toBe(400);
-    expect((await refused.json()).error).toContain('Images from quay.io are not supported yet');
+    expect((await refused.json()).error).toContain('Images from registry.gitlab.com are not supported yet');
   });
 
   it('the first image of a new service, by tag: pinned when asked, deployed after setup with both recorded', async () => {

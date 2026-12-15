@@ -11,12 +11,16 @@
  *   with `:TAG` or `@sha256:DIGEST`.
  * - Public Docker Hub images: `nginx`, `library/nginx`, `n8nio/n8n`, `docker.io/n8nio/n8n`, with
  *   `:TAG` or `@sha256:DIGEST`. Their canonical form is `docker.io/NAMESPACE/NAME`.
+ * - Public images from ghcr.io and quay.io (`ghcr.io/OWNER/NAME:TAG`, `quay.io/ORG/NAME:TAG`), with
+ *   `:TAG` or `@sha256:DIGEST`. Cloud Run cannot pull from these hosts, so Soldeck pulls them
+ *   through an Artifact Registry remote repository in the user's project (`soldeck-ghcr`,
+ *   `soldeck-quay`). The page always shows the reference the user gave, never that repository's path.
  * Without a tag or digest the tag is `latest`, and the result says so (`defaultTag`).
  * Every other registry is refused with a message that names what is supported.
  */
 import {
-  ImageReferenceError, isCloudRunReportOf, parseImageReference as parseOnServerRules, SUPPORTED_IMAGES_SENTENCE as SERVER_SENTENCE,
-  type ImageRegistry as ServerImageRegistry,
+  ImageReferenceError, isCloudRunReportOf, parseImageReference as parseOnServerRules, PULL_THROUGH_DELETE_AFTER_DAYS, PULL_THROUGH_KEEP_RECENT,
+  pullThroughRegistry, SUPPORTED_IMAGES_SENTENCE as SERVER_SENTENCE, upstreamImageOf, type ImageRegistry as ServerImageRegistry,
 } from '../../../../packages/core/src/image-reference';
 
 export type ImageRegistry = ServerImageRegistry;
@@ -42,6 +46,16 @@ export const SUPPORTED_IMAGES_SENTENCE = SERVER_SENTENCE;
 export const IMAGE_EXAMPLES = 'nginx:1.27, n8nio/n8n:latest or us-docker.pkg.dev/my-project/app/web:v2';
 
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
+
+/**
+ * The public registry Soldeck pulls `registry` through (ghcr.io, quay.io), with its host and the name of
+ * Soldeck's remote repository for it (`soldeck-ghcr`), or null for Artifact Registry and Docker Hub.
+ * `upstreamImageOf` names an image in such a repository as the image on its own registry
+ * (`europe-west1-docker.pkg.dev/PROJECT/soldeck-ghcr/acme/app@sha256:…` reads `ghcr.io/acme/app@sha256:…`).
+ * Both are the server's own, as are the numbers of the repository's cleanup policy, so the page and
+ * the server agree on the hosts, names and what the page promises.
+ */
+export { PULL_THROUGH_DELETE_AFTER_DAYS, PULL_THROUGH_KEEP_RECENT, pullThroughRegistry, upstreamImageOf };
 
 /** Parses what the user typed. Leading and trailing spaces are ignored. */
 export function parseImageReference(input: string): ImageReferenceResult {
@@ -74,14 +88,17 @@ export function digestOf(image: string | null | undefined): string | null {
 
 /**
  * How a deployed image is shown: the reference the user gave and the digest it ran,
- * "nginx:1.27 (sha256:ab12cd34ef56…)". A deployment from a digest, or an older one that recorded only
- * the digest, shows the image as before.
+ * "nginx:1.27 (sha256:ab12cd34ef56…)", "ghcr.io/acme/app:v1 (sha256:ab12cd34ef56…)". A deployment from
+ * a digest, or an older one that recorded only the digest, shows the image as before; an image pulled
+ * through one of Soldeck's remote repositories shows as the image on its own registry
+ * (`upstreamImageOf`).
  */
 export function deployedImageLabel(deployment: { image?: string | null; imageReference?: string | null }): string | null {
   const image = deployment.image ?? null;
+  const shown = image === null ? null : upstreamImageOf(image);
   const reference = deployment.imageReference?.trim();
   const digest = digestOf(image);
-  if (!reference || !digest || reference === image || digestOf(reference)) return image;
+  if (!reference || !digest || reference === image || digestOf(reference)) return shown;
   return `${friendlyReference(reference)} (${shortDigest(digest)})`;
 }
 
