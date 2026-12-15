@@ -111,7 +111,9 @@ const waitFor = (ms: number, signal?: AbortSignal) => untilStopped(new Promise<v
  */
 async function writeOwner(lock: string, owner: LockOwner): Promise<void> {
   const file = join(lock, 'owner.json');
-  const temporary = `${file}.${process.pid}.tmp`;
+  // A name of its own for every write: two writes sharing one temporary file could rename a file the
+  // other has just emptied, and a reader would then see an empty owner file.
+  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   await writeFile(temporary, JSON.stringify(owner));
   for (let attempt = 0; ; attempt++) {
     try {
@@ -227,14 +229,18 @@ export async function withProviderCache<T>(cacheDir: string, work: () => Promise
     await mkdir(cacheDir, { recursive: true, mode: 0o700 });
     const { lock, owner } = await acquireCrossProcessLock(cacheDir, options);
     const now = options.now ?? Date.now;
+    // One renewal at a time: a slow disk must not pile up writes.
+    const renewal: { running: Promise<void> | null } = { running: null };
     const heartbeat = setInterval(() => {
-      void writeOwner(lock, { ...owner, at: now() }).catch(() => {});
+      if (renewal.running) return;
+      renewal.running = writeOwner(lock, { ...owner, at: now() }).catch(() => {}).finally(() => { renewal.running = null; });
     }, options.heartbeatMs ?? CACHE_LOCK_HEARTBEAT_MS);
     heartbeat.unref();
     try {
       return await work();
     } finally {
       clearInterval(heartbeat);
+      await renewal.running;
       // Only our own lock: if it was taken over meanwhile (this process stalled past the lease), it is another's now.
       if ((await readOwner(lock))?.instance === INSTANCE) await rm(lock, { recursive: true, force: true }).catch(() => {});
     }
