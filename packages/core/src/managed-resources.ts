@@ -338,6 +338,11 @@ export type StructuralRecoveryRequest =
   | {
       action: 'reverify_and_resume';
       confirmationText?: string;
+      /**
+       * The lock ID (generation) of OpenTofu's lock on the records that the user saw and asked to
+       * release first: removed only while the lock is still that one.
+       */
+      releaseLockId?: string;
     }
   | {
       action: 'abandon_for_replan';
@@ -370,6 +375,15 @@ export type StructuralRecoveryResult =
   | {
       outcome: 'abandoned';
       state: StructuralStateVersion | null;
+    }
+  | {
+      /**
+       * Nothing runs on the records any more and a fresh plan against Google Cloud proved that part
+       * of the change is not done: the change ends as failed, with `message` saying what is left.
+       */
+      outcome: 'unfinished';
+      message: string;
+      state: StructuralStateVersion;
     };
 
 export interface StructuralRecoveryAccepted {
@@ -421,6 +435,13 @@ export interface OpenTofuEnvironment {
    * settings, so what they set counts as Soldeck's, never as set outside Soldeck.
    */
   attemptedSpecs?: PlannedResource[];
+  /**
+   * When each of those applies ran, per resource (set while planning, from the environment's changes
+   * since its last successful one): started (`drift_apply_started_at`), ended (`completed_at`, null
+   * while not ended) and its error. A resource such an apply may have made is taken into the records
+   * only when Google made it inside these times (opentofu-lost-creates.ts).
+   */
+  attemptWindows?: { resourceId: string; startedAt: string | null; endedAt: string | null; errorMessage: string | null }[];
   externalDatabaseBindings?: ResolvedExternalDatabaseBinding[];
   externalDatabaseIdentities?: Pick<ResolvedExternalDatabaseBinding, 'id' | 'projectId' | 'region' | 'instanceName'>[];
   changeId: string;

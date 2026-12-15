@@ -247,11 +247,11 @@ export function BucketDangerZone({
             <li>File versioning is on: older versions of files are removed too.</li>
           )}
           {detail.provisioned && observation?.objects.hasObjects === true && (
-            <li className="text-foreground">Live observation detected objects in this bucket.</li>
+            <li className="text-foreground">This bucket held files when Soldeck last looked. When you delete it, Soldeck counts them again and asks you to confirm the number.</li>
           )}
           {detail.provisioned && (observationError || observation?.objects.status === 'unavailable') && (
             <li className="text-warning">
-              Live bucket contents could not be verified. Do not treat a failed observation as an empty bucket.
+              Soldeck could not see what is in this bucket. That does not mean it is empty: Soldeck looks again when you delete it, and asks before deleting any files.
             </li>
           )}
         </ul>

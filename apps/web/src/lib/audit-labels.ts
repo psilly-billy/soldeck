@@ -23,6 +23,7 @@ const ACTION_LABELS: Record<string, string> = {
   install_take_over_notice_closed: 'Closed the notice about an install take-over',
   install_copy_confirmed: 'This is a copy (environments stay locked)',
   install_copy_answer_cleared: 'Ask again: is this install replacing the original?',
+  install_cost_confirmation_changed: 'Change the amount for expensive changes',
   environment_record_forgotten: 'Forget environment (copied database)',
 
   // "This is mine": claiming an orphaned resource of another (or a forgotten) Soldeck install
@@ -266,6 +267,7 @@ const ACTION_CATEGORIES: Record<string, ActivityEventCategory> = {
   install_take_over_notice_closed: 'access',
   install_copy_confirmed: 'access',
   install_copy_answer_cleared: 'access',
+  install_cost_confirmation_changed: 'billing',
   environment_record_forgotten: 'infrastructure',
   resource_claim_requested: 'infrastructure',
   resource_claim_refused: 'infrastructure',

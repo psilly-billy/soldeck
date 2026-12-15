@@ -115,7 +115,7 @@ async function recoveryBundle(root: string, initialSerial?: number) {
   const stateView = { format_version: '1.2', values: approved.planned_values };
   const verification = vi.fn(async () => events(noChanges));
   const execute = vi.fn(async (args: readonly string[], { cwd }: { cwd: string; signal?: AbortSignal }) => {
-    if (args[0] === 'plan' && args.includes('-detailed-exitcode')) return verification();
+    if (args[0] === 'plan' && args.includes('-out=verify.tfplan')) return verification();
     if (args[0] === 'plan') {
       await writeFile(join(cwd, 'approved.tfplan'), 'binary plan');
       return events(noChanges);
@@ -663,6 +663,40 @@ describe('OpenTofu structural adapter', () => {
     }
   });
 
+  it('names the files counted now in each bucket the change deletes', async () => {
+    const root = await mkdtemp(join(dirname(fileURLToPath(import.meta.url)), '.tofu-test-'));
+    const deleted = { address: 'google_storage_bucket.buckets["bucket"]', mode: 'managed', type: 'google_storage_bucket',
+      name: 'buckets', index: 'bucket', change: { actions: ['delete'], before: { name: 'example-assets' }, after: null } };
+    const execute = vi.fn(async (args: readonly string[], { cwd }: { cwd: string }) => {
+      if (args[0] === 'init') await writeFile(join(cwd, '.terraform.lock.hcl'), '');
+      if (args[0] === 'plan') {
+        await writeFile(join(cwd, args.find(arg => arg.startsWith('-out='))!.slice(5)), '');
+        return events(change('delete', 'bucket', 'google_storage_bucket'), { type: 'change_summary', changes: { add: 0, change: 0, remove: 1 } });
+      }
+      return args[0] === 'show' && args[2]
+        ? JSON.stringify({ format_version: '1.2', planned_values: {}, resource_changes: [deleted] }) : args[0] === 'show' ? JSON.stringify({ format_version: '1.2', values: {} }) : '';
+    });
+    const countBucketFiles = vi.fn(async () => new Map([['example-assets', { count: 12, more: false }]]));
+    try {
+      const adapter = new GcpOpenTofuStructuralAdapter({
+        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root, planDirectory: join(root, 'plans'),
+        accessToken: async () => 'test', execute, countBucketFiles,
+      });
+      const kept: PlannedResource[] = [];
+      const plan = await adapter.planEnvironment({ ...environment, resourceId: 'bucket', action: 'destroy' }, kept);
+      expect(countBucketFiles).toHaveBeenCalledWith('example-project', 'test', ['example-assets']);
+      expect(plan.planOutput).toContain('Bucket example-assets holds 12 files now, older versions included. '
+        + 'Deleting it deletes them too, and Soldeck cannot bring them back. Soldeck counts them again when you approve this change.');
+
+      // Files that could not be counted are named as such, never taken for none.
+      countBucketFiles.mockResolvedValueOnce(new Map());
+      expect((await adapter.planEnvironment({ ...environment, resourceId: 'bucket', action: 'destroy' }, kept)).planOutput)
+        .toContain('Soldeck could not count the files in bucket example-assets now: every file in it is deleted with it.');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('reports creates, updates, deletes and replacements from the JSON stream', () => {
     const plan = parseOpenTofuPlan(events(
       { type: 'version' },
@@ -875,12 +909,10 @@ describe('OpenTofu structural adapter', () => {
       const { planned_values: values } = JSON.parse(showPlan());
       const state = { format_version: '1.2', values };
       const execute = vi.fn(async (args: readonly string[], { cwd }: { cwd: string }) => {
-        if (args[0] === 'plan' && args.includes('-detailed-exitcode')) {
+        if (args[0] === 'plan' && args.includes('-out=verify.tfplan')) {
           // Soldeck holds the records lock for the command (taken without waiting), so OpenTofu takes none.
           expect(args).toContain('-lock=false');
-          return events(crash === 'after a partial apply'
-            ? { type: 'change_summary', changes: { add: 0, change: 1, remove: 0 } }
-            : noChanges);
+          return events(noChanges);
         }
         if (args[0] === 'plan') {
           await writeFile(join(cwd, 'approved.tfplan'), 'binary plan');
@@ -892,7 +924,15 @@ describe('OpenTofu structural adapter', () => {
         }
         if (args[0] === 'show') {
           if (!args[2]) return JSON.stringify(state);
-          if (args[2] === 'verify.tfplan') return JSON.stringify({ ...JSON.parse(showPlan()), prior_state: state });
+          // A fresh plan against Google Cloud: before the CLI started nothing was made (the database is still
+          // to create); after a partial apply one setting is still to change.
+          if (args[2] === 'verify.tfplan') {
+            const left = crash === 'before the CLI starts' ? 'create' : crash === 'after a partial apply' ? 'update' : null;
+            return JSON.stringify({ ...JSON.parse(showPlan()), prior_state: state, resource_changes: left ? [{
+              address: 'google_sql_database_instance.databases["db"]', mode: 'managed', type: 'google_sql_database_instance',
+              change: { actions: [left], before: left === 'create' ? null : { name: 'postgres' }, after: { name: 'postgres' } },
+            }] : [] });
+          }
           return showPlan();
         }
         return '';

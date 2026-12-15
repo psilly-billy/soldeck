@@ -129,8 +129,13 @@ export function previewOf(change: OwnershipChange, live?: ReturnType<typeof desc
 export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
   private readonly stateLocation: StateLocationResolver;
 
-  /** Pass the worker's per-project resolver, or a fixed bucket and store (tests). */
-  constructor(location: StateLocationResolver | string, store?: StructuralArtifactStore) {
+  /**
+   * Pass the worker's per-project resolver, or a fixed bucket and store (tests). `readInstallId`
+   * names this install, so a lock that a stopped worker of this install left on this computer is
+   * removed as for every other OpenTofu run (tofu-state-lock.ts).
+   */
+  constructor(location: StateLocationResolver | string, store?: StructuralArtifactStore,
+    private readonly readInstallId: () => Promise<string | null> = async () => null) {
     if (typeof location === 'function') this.stateLocation = location;
     else if (store) this.stateLocation = fixedStateLocation(location, store);
     else throw new Error('Configure durable storage for adopted-service state.');
@@ -191,6 +196,7 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
       if (savedPlan) await writePrivateFile(join(cwd, 'adopt.tfplan'), savedPlan);
       if (planned) await writePrivateFile(join(cwd, '.terraform.lock.hcl'), planned);
       else await copyPrivateFile(module('.terraform.lock.hcl'), join(cwd, '.terraform.lock.hcl'));
+      const installId = await this.readInstallId().catch(() => null);
       const session = await initTofuSession({
         cwd,
         bucket,
@@ -204,6 +210,7 @@ export class GcpResourceAdoptionAdapter implements AdoptionExecutionPort {
         timeout: ADOPTION_COMMAND_TIMEOUT_MS,
         // Soldeck takes OpenTofu's lock in the records bucket itself, so a stopped command leaves none.
         stateLock: store.remove ? store as TofuStateLockStore : null,
+        ...(installId ? { installId } : {}),
         ...(signal ? { signal } : {}),
       }).catch(commandFailure);
       return await run(cwd, args => session(args).catch(commandFailure));

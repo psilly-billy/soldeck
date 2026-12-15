@@ -75,11 +75,13 @@ Soldeck adds no restrictions on top of Google Cloud. When an action is allowed b
 | Your own access | You remove a role from your own account, or remove the last Owner. |
 | Google service agent | You remove access from an account that Google manages for one of its services. |
 | Still in use | You delete something still in use. This covers an existing bucket or schedule managed by an environment or another install, an existing database used by a managed service (one Soldeck created) or job, an environment that still has resources, or a kept backup of a database that still exists. |
-| Not empty | You delete a bucket together with the files in it (or a bucket Soldeck could not list). Its own code (`not_empty`), so confirming that something else uses a bucket never also confirms deleting its files. |
+| Not empty | You delete a bucket together with the files in it (or a bucket Soldeck could not list). Asked again when you approve a deletion that waited, if the bucket holds more files by then. Its own code (`not_empty`), so confirming that something else uses a bucket never also confirms deleting its files. |
 | Not created by Soldeck | You delete an existing resource, change traffic or domains on a Cloud Run service Soldeck did not create, or delete an application that holds adopted resources. |
 | Skipping a safety step | You delete a database without a final backup. |
 | Permanent delete | A request deletes a managed service, job or secret, tears down an environment or deletes an application without another confirmation. The delete dialogs in the app confirm it for you; a bare API request is asked. |
 | Only environment | You delete the only environment of a connected project. |
+| Expensive change | A change adds more than $100 a month to Soldeck's cost estimate (you can change the amount in **Settings**), or lets a database's storage grow with no limit, or adds a fixed charge Soldeck has no price for. Asked in every environment, also one that does not review its changes. See [Billing and cost](billing-and-cost.md#asking-before-an-expensive-change). |
+| Review changes off | You turn off **Review changes to resources before they are applied** in an environment's settings, or create a Standard environment with it off. Its changes then apply as soon as their preview is ready. |
 | Copied database | Soldeck sees another install working on the same environment, usually after a database was copied or restored. See [Two installs on one project](multiple-installs.md). |
 
 For API clients: the server answers HTTP `409` with code `confirmation_required` and a `warnings` list. Send the same request again with the warning codes in `confirmOverrides`.

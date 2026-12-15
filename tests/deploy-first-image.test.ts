@@ -40,8 +40,10 @@ describe('first image of a new service', () => {
     const target = await harness.targets.register({ projectId: 'first-image-' + name, displayName: name, defaultRegion: 'us-central1' });
     const workspace = applications(harness.pool, actor);
     const app = await workspace.createApplication({ name });
-    return workspace.createEnvironment(app.id, { name, protectionTier: options.protectionTier ?? 'standard', cloudTargetId: target.id,
-      ...(options.reviewChanges === undefined ? {} : { reviewChanges: options.reviewChanges }) });
+    // Left out: changes apply as soon as their preview is ready, as these tests were written for (reviewing off is asked).
+    const reviewChanges = options.reviewChanges ?? false;
+    return workspace.createEnvironment(app.id, { name, protectionTier: options.protectionTier ?? 'standard', cloudTargetId: target.id, reviewChanges },
+      new Set(reviewChanges ? [] : ['review_changes_off']));
   }
 
   const store = () => managedResources(harness.pool, harness.boss, actor);

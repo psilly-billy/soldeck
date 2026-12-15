@@ -8,7 +8,7 @@ import type { ActorContext, CloudTarget } from '@soldeck/core';
 import {
   ApplicationConflict, ApplicationNotFound, EnvironmentConflict, EnvironmentNotFound, InvalidEnvironment,
   isUuid, parseApplication, parseEnvironment, parseEnvironmentDeletion, parseEnvironmentName, parseProjectEnvironment,
-  changesWaitForReview, parseProtectionTier, parseReviewChanges, pickDefaultEnvironment,
+  changesWaitForReview, parseProtectionTier, parseReviewChanges, pickDefaultEnvironment, reviewChangesOffWarning,
   type Application, type DisconnectedProjectEnvironments, type Environment, type ProjectEnvironment,
 } from '../../core/src/applications';
 
@@ -220,7 +220,7 @@ export function applications(pool: Pool, scope: string | ActorContext) {
       if (input.reviewChanges !== undefined && typeof input.reviewChanges !== 'boolean') {
         throw new InvalidEnvironment('reviewChanges must be true or false.');
       }
-      const requestedReview = input.reviewChanges === undefined ? undefined : parseReviewChanges(input.reviewChanges);
+      const requestedReview = input.reviewChanges === undefined ? undefined : parseReviewChanges(input.reviewChanges, false);
       if (requestedTier === undefined && requestedReview === undefined) {
         throw new InvalidEnvironment('Send protectionTier, reviewChanges or both.');
       }
@@ -240,10 +240,7 @@ export function applications(pool: Pool, scope: string | ActorContext) {
               ? 'Its changes still wait for you to review them, and you apply each with one click.'
               : 'Its changes also stop waiting for you: they apply as soon as their preview is ready.'),
         },
-        waitedBefore && !waitsAfter && {
-          code: 'review_changes_off',
-          message: `Changes in ${previous.name} will apply as soon as their preview is ready, without waiting for you.`,
-        },
+        waitedBefore && !waitsAfter && reviewChangesOffWarning(previous.name),
       ]).map(warning => warning.code);
       if (tierChanges) {
         const activeTeardown = await client.query(
@@ -306,7 +303,8 @@ export function applications(pool: Pool, scope: string | ActorContext) {
       });
     },
 
-    async createEnvironment(applicationId: string, input: unknown) {
+    /** `confirmOverrides`: the request's accepted warnings (`review_changes_off` for a Standard environment that does not review). */
+    async createEnvironment(applicationId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
       const { name, cloudTargetId, protectionTier, reviewChanges } = parseEnvironment(input);
       return transaction(async client => {
         await findApplication(applicationId, client);
@@ -315,11 +313,15 @@ export function applications(pool: Pool, scope: string | ActorContext) {
           WHERE organization_id = $1 AND id = $2 AND disconnected_at IS NULL AND NOT (id = ANY($3::uuid[])) FOR SHARE`,
         [organizationId, cloudTargetId, hidden]);
         if (!target.rowCount) throw new InvalidEnvironment('Select a connected project.');
+        // Asked before anything is saved, as turning reviewing off in Settings is.
+        const accepted = requireOverrides(confirmOverrides, [!reviewChanges && reviewChangesOffWarning(name)]).map(warning => warning.code);
         const { rows: [environment] } = await client.query<Environment>(`INSERT INTO environments
           (organization_id, application_id, cloud_target_id, name, protection_tier, review_changes)
           VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${environmentColumns}`,
         [organizationId, applicationId, cloudTargetId, name, protectionTier, reviewChanges]);
-        await appendAudit(client, applicationId, environment, 'environment_created', { name, protectionTier, reviewChanges });
+        await appendAudit(client, applicationId, environment, 'environment_created', {
+          name, protectionTier, reviewChanges, ...(accepted.length ? { acceptedOverrides: accepted } : {}),
+        });
         return environment;
       });
     },
@@ -399,7 +401,7 @@ export function applications(pool: Pool, scope: string | ActorContext) {
      * Adds an Environment to a connected project. It goes into the grouping named after the GCP
      * project ID, which is created when missing. Names are unique within the project.
      */
-    async createProjectEnvironment(cloudTargetId: string, input: unknown): Promise<Environment> {
+    async createProjectEnvironment(cloudTargetId: string, input: unknown, confirmOverrides?: ReadonlySet<string>): Promise<Environment> {
       const { name, protectionTier, reviewChanges } = parseProjectEnvironment(input);
       return transaction(async client => {
         const project = await findProject(cloudTargetId, client);
@@ -414,11 +416,15 @@ export function applications(pool: Pool, scope: string | ActorContext) {
         const application = created ?? (await client.query<Application>(`SELECT ${applicationColumns} FROM applications
           WHERE organization_id = $1 AND name = $2`, [organizationId, project.projectId])).rows[0];
         await assertNameAvailable(client, { cloudTargetId: project.id, applicationId: application.id }, name, null);
+        // Asked before anything is saved (the transaction holds the grouping it may have created), as turning reviewing off in Settings is.
+        const accepted = requireOverrides(confirmOverrides, [!reviewChanges && reviewChangesOffWarning(name)]).map(warning => warning.code);
         const { rows: [environment] } = await client.query<Environment>(`INSERT INTO environments
           (organization_id, application_id, cloud_target_id, name, protection_tier, review_changes)
           VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${environmentColumns}`,
         [organizationId, application.id, project.id, name, protectionTier, reviewChanges]);
-        await appendAudit(client, application.id, environment, 'environment_created', { name, protectionTier, reviewChanges });
+        await appendAudit(client, application.id, environment, 'environment_created', {
+          name, protectionTier, reviewChanges, ...(accepted.length ? { acceptedOverrides: accepted } : {}),
+        });
         return environment;
       });
     },

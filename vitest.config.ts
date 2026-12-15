@@ -64,6 +64,8 @@ const workers: Record<Group, number> = {
   unit: Math.min(6, spare), ui: Math.min(6, spare), database: Math.min(5, spare),
 };
 const order: Group[] = ['unit', 'ui', 'database'];
+/** Per test and per hook in the database group (see below). */
+const DATABASE_TEST_TIMEOUT_MS = 30_000;
 
 export default defineConfig({
   resolve: {
@@ -85,6 +87,9 @@ export default defineConfig({
         include: groups[name].length ? groups[name] : ['tests/no-such-file'],
         maxWorkers: workers[name],
         sequence: { groupOrder: index },
+        // A database test copies the template database and runs pg-boss: on a slow runner (Windows CI)
+        // that takes longer than the 5-second default, so the whole group gets more time.
+        ...(name === 'database' ? { testTimeout: DATABASE_TEST_TIMEOUT_MS, hookTimeout: DATABASE_TEST_TIMEOUT_MS } : {}),
       },
     })),
     // `pnpm test:coverage`: which product code the tests run, as a report in coverage/ (not in git).
@@ -94,7 +99,7 @@ export default defineConfig({
       reporter: ['text-summary', 'html', 'json-summary'],
       reportsDirectory: 'coverage',
     },
-    setupFiles: ['tests/database-guard.ts', 'tests/test-database-cleanup.ts', 'tests/process-guard.ts'],
+    setupFiles: ['tests/database-guard.ts', 'tests/test-database-cleanup.ts', 'tests/process-guard.ts', 'tests/local-folders.ts'],
     globalSetup: ['tests/global-setup.ts'],
     exclude: ['**/node_modules/**', '**/dist/**', '.scratch/**', 'tests/smoke/**', 'tests/browser/**'],
     // Tests never use the developer's real Google sign-in: no ADC file, no gcloud folder, and a

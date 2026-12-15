@@ -107,6 +107,8 @@ export function parseRecoveryRequest(input: unknown): StructuralRecoveryRequest 
   const keys = ['action', 'confirmationText'];
   if (action === 'abandon_for_replan') {
     keys.push('evidenceRef', 'explanation', 'backendLockConfirmedFree', 'acceptsReplanResponsibility');
+  } else {
+    keys.push('releaseLockId');
   }
   if (Object.keys(body).some(key => !keys.includes(key))) {
     throw new InvalidManagedResource('The recovery request contains an unknown field.');
@@ -114,7 +116,15 @@ export function parseRecoveryRequest(input: unknown): StructuralRecoveryRequest 
   if (confirmationText !== undefined && typeof confirmationText !== 'string') {
     throw new InvalidConfirmationError('The Environment confirmation must be text.');
   }
-  if (action === 'reverify_and_resume') return { action, confirmationText };
+  if (action === 'reverify_and_resume') {
+    const { releaseLockId } = body;
+    if (releaseLockId === undefined) return { action, confirmationText };
+    // A lock ID is the generation of the lock object: digits only.
+    if (typeof releaseLockId !== 'string' || !/^\d{1,30}$/.test(releaseLockId)) {
+      throw new InvalidManagedResource('Send the lock ID shown in the message, digits only.');
+    }
+    return { action, confirmationText, releaseLockId };
+  }
 
   const { evidenceRef, explanation, backendLockConfirmedFree, acceptsReplanResponsibility } = body;
   if (typeof evidenceRef !== 'string' || !evidenceRef.trim() || evidenceRef.length > 256) {

@@ -296,7 +296,7 @@ export async function runAuditTeardownWorker(
     ENVIRONMENT_TEARDOWN_QUEUE,
     { pollingIntervalSeconds: 1 },
     async ([job]) => {
-      const { organizationId, teardownId, reconcilePlanRef } = job.data;
+      const { organizationId, teardownId, reconcilePlanRef, releaseLockId } = job.data;
       // What a job this run sends on carries: never the recovery count (a run that got this far moved on).
       const ownJob: TeardownJob = { organizationId, teardownId, ...(reconcilePlanRef ? { reconcilePlanRef } : {}) };
       // A job picked up while the worker stops is left for the next start (pg-boss tries it again).
@@ -439,6 +439,12 @@ export async function runAuditTeardownWorker(
         let { planRef, planDigest, confirmedPlanDigest } = loadedTeardown;
         let destroyOutput = '';
         try {
+          // The user confirmed nothing else works on these records and asked to release exactly this lock.
+          if (releaseLockId && (status === 'planning' || status === 'recovery_required')) {
+            if (!destroyPort.releaseRecordsLock) throw new Error('This worker cannot release the lock on the records.');
+            await destroyPort.releaseRecordsLock(context, releaseLockId);
+            signal.throwIfAborted();
+          }
           if (status === 'planning') {
             const plan = await destroyPort.planEnvironmentDestroy(context);
             signal.throwIfAborted();

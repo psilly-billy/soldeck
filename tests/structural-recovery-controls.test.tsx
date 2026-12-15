@@ -104,6 +104,47 @@ test('shows a failed request and lets the user retry', async () => {
   await waitFor(() => expect(onRecovered).toHaveBeenCalledOnce());
 });
 
+test('offers to release the lock the message names, by its lock ID only, after the user confirms nothing else works on it', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({}, { status: 202 }));
+  vi.stubGlobal('fetch', fetch);
+  const onRecovered = vi.fn(async () => {});
+  const errorMessage = 'OpenTofu apply outcome is unknown. Recovery is required. The OpenTofu backend lock is held. '
+    + 'OpenTofu on this computer took it for an apply at 2026-12-09 14:01 UTC; its lock ID is 1797311077271413. ...';
+  render(<StructuralRecoveryControls {...props} change={{ ...props.change, errorMessage }} onRecovered={onRecovered} />);
+  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Release the lock and check again' });
+  expect(submit.form!.textContent).toContain('lock ID 1797311077271413');
+  fireEvent.submit(submit.form!);
+  expect(screen.getByRole('alert').textContent).toMatch(/Tick the box first/);
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText('Nothing else is working on this environment right now.'));
+  fireEvent.submit(submit.form!);
+  await waitFor(() => expect(onRecovered).toHaveBeenCalledOnce());
+  expect(sentBody(fetch.mock.calls[0]!)).toEqual({ action: 'reverify_and_resume', releaseLockId: '1797311077271413' });
+});
+
+test('says plainly when Soldeck\'s own record says the OpenTofu the stopped worker started may still run, and to wait or restart first', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({}, { status: 202 }));
+  vi.stubGlobal('fetch', fetch);
+  const errorMessage = 'The OpenTofu backend lock is held. A Soldeck worker on this computer took it for an apply at 2026-12-09 14:01 UTC; '
+    + 'its lock ID is 1797311077271413. Soldeck\'s own record on this computer says that OpenTofu (process 4242), which that worker started, is still running, '
+    + 'so it may still write these records. Wait until it has ended (OpenTofu stops by itself within 90 minutes), or restart the computer; ...';
+  render(<StructuralRecoveryControls {...props} change={{ ...props.change, errorMessage }} />);
+  const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Release the lock and check again' });
+  expect(submit.form!.textContent).toContain('may still be running and writing these records');
+  expect(submit.form!.textContent).toContain('Wait until it has ended, or restart the computer');
+  expect(submit.form!.textContent).not.toContain('Soldeck cannot prove that the program that took it has stopped');
+  // The tick says what the user confirms: that they ended that program themselves.
+  fireEvent.click(screen.getByLabelText('I have ended the program Soldeck names, and nothing else is working on this environment right now.'));
+  fireEvent.submit(submit.form!);
+  await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  expect(sentBody(fetch.mock.calls[0]!)).toEqual({ action: 'reverify_and_resume', releaseLockId: '1797311077271413' });
+});
+
+test('offers no lock release when the change did not stop on a lock', () => {
+  render(<StructuralRecoveryControls {...props} change={{ ...props.change, errorMessage: 'Its lock ID is 12 but nothing about a held lock.' }} />);
+  expect(screen.queryByRole('button', { name: 'Release the lock and check again' })).toBeNull();
+});
+
 test('LiveActivityBar and LiveItemCard render StructuralRecoveryControls for a standalone interrupted change without any database-admin mutation', async () => {
   // jsdom lacks IntersectionObserver used by LiveActivityBar's sticky strip.
   vi.stubGlobal('IntersectionObserver', class {

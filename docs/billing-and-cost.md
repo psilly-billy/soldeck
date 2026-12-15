@@ -8,6 +8,7 @@ This page covers the approximate cost Soldeck shows before you create or change 
 - The scan prices what it finds from the same bundled list prices as the forms. It helps you spot billable items; it does not forecast your invoice.
 - To see actual spend, you enable Cloud Billing export to BigQuery in Google Cloud and point Soldeck at the table.
 - Before you create or change something, the forms, the blueprint launch and the change preview show an approximate monthly cost from Google's list prices, bundled with Soldeck and dated.
+- A change that adds more than $100 a month to that estimate, or lets a database's storage grow with no limit, asks "Are you sure?" first. You can change the amount in **Settings**.
 - Soldeck does not set budgets or spending limits.
 - Old deployment images, and old revisions with no traffic, are deleted by image cleanup, so Artifact Registry storage does not grow without end. Rollback then reaches only the newest ready revisions. See [Services](services.md#image-cleanup).
 
@@ -20,6 +21,20 @@ The forms for a database, a service and a deploy from an image, the blueprint la
 - **Job with a schedule**: the Cloud Scheduler job, $0.10 a month (the first 3 in a billing account are free). **Secret** with a stored value: about $0.06 a month per version (the first 6 are free). **Bucket** and a job without a schedule: "charged by use".
 
 When you edit something, the form shows the cost now and after the change. The change preview lists each resource whose fixed charge the change makes different, before and after, the total of the environment before and after, and every database whose storage grows without a limit.
+
+## Asking before an expensive change
+
+When a change adds more than a set amount to the estimated fixed charges, Soldeck asks "Are you sure?" before it records the change. The question shows the estimate of each resource that costs more, before and after, how much the change adds a month, and the amount it compares with. Nothing is sent to Google Cloud until you confirm.
+
+- The amount is $100 a month unless you change it in **Settings → Expensive changes**. It is one setting for the whole install. At $100, a micro or small database, a few warm service instances, jobs, secrets and buckets are not asked about. A medium database, a Regional (HA) database or many warm instances are. Set 0 to be asked about every change that adds a fixed charge.
+- The amount is what one change adds. Several changes that each add less are not asked about, even when together they add more; and raising the amount in **Settings** is not asked about.
+- A change that lets a database's storage grow with no limit is always asked about, because Cloud SQL storage can never be made smaller. This covers a new database with a growth limit of 0, removing the limit of an existing one, and a clone with no limit.
+- Soldeck asks in every environment, also one that does not review its changes, where the change would otherwise apply as soon as its preview is ready. It asks on every path that adds cost: the forms, a deploy that creates a service, a blueprint launch, a database clone and a bare API request.
+- The comparison is with what is in Google Cloud now (the last applied settings). A change that lowers the cost is never asked about.
+- A resource with a fixed monthly charge that Soldeck has no price for (a region missing from its table, for example) is asked about too: "Soldeck has no price for this region, so it can't estimate the cost." Check Google's pricing calculator before you go on. A change that leaves such a resource's size as it is does not ask again.
+- The answer is recorded with the change in **Activity**. Changing the amount is recorded in **Activity** too.
+
+For API clients this is the `high_cost` warning: the server answers HTTP `409` with code `confirmation_required`. Send the same request again with `"confirmOverrides": ["high_cost"]`. Read or change the amount with `GET` and `PATCH /api/install/settings` and the body `{ "costConfirmationUsd": 100 }` (a whole number of US dollars from 0 to 100,000).
 
 The figures come from a price table inside Soldeck (`packages/core/src/gcp-prices.ts`), copied from Google's public pricing pages on the date shown under each estimate. They are list prices: no discounts, no committed use, no free allowances, no taxes. They leave out what you pay by use: requests, CPU and memory while handling them, network traffic, backups, and storage a bucket uses. Prices differ by region. For a region Soldeck has no prices for, it says so and shows no figure. Check a plan with [Google's pricing calculator](https://cloud.google.com/products/calculator). Why a bundled table and not Google's price API: [the decision record](adr/0011-approximate-prices-from-a-bundled-table.md).
 

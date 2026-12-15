@@ -71,6 +71,8 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
     if (command.request.action !== 'reverify_and_resume') {
       throw new StructuralRecoveryConflictError('Recorded recovery fixture does not match requested action.');
     }
+    // Part of the change is proven not done: nothing is deployed.
+    if (fixture.outcome === 'unfinished') return structuredClone(fixture);
     const plan = this.saved.get(planRef)!;
     this.deployed.set(this.key(environment), new Map(plan.resources.map(resource => [resource.id, resource])));
     this.results.set(planRef, { nativeName: fixture.nativeName });

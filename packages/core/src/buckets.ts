@@ -216,3 +216,9 @@ export function parseExternalBucketDeleteRequest(input: unknown): ExternalBucket
   };
 }
 
+
+/** "1 file", "124 files", "at least 10,000 files" (`more`: the count stopped before the end). */
+export function bucketFilesPhrase(files: { count: number; more: boolean }): string {
+  const number = files.count.toLocaleString('en-US');
+  return `${files.more ? 'at least ' : ''}${number} ${files.count === 1 && !files.more ? 'file' : 'files'}`;
+}

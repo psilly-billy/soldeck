@@ -68,7 +68,7 @@ export function changesWaitForReview(environment: Pick<Environment, 'protectionT
 }
 
 /** `reviewChanges` in a request body: true or false; missing means `fallback`. */
-export function parseReviewChanges(value: unknown, fallback = false): boolean {
+export function parseReviewChanges(value: unknown, fallback: boolean): boolean {
   if (value === undefined) return fallback;
   if (typeof value === 'boolean') return value;
   throw new InvalidEnvironment('reviewChanges must be true or false.');
@@ -78,9 +78,24 @@ export function parseEnvironment(input: unknown) {
   const name = parseName(input, 'Environment', InvalidEnvironment);
   const cloudTargetId = field(input, 'cloudTargetId');
   if (!isUuid(cloudTargetId)) throw new InvalidEnvironment('Select a connected project.');
+  const protectionTier = parseProtectionTier(field(input, 'protectionTier'));
+  return { name, cloudTargetId, protectionTier, reviewChanges: newEnvironmentReviewChanges(protectionTier, field(input, 'reviewChanges')) };
+}
+
+/**
+ * Whether a new Environment reviews its changes. Missing means on, the safe side: a change then
+ * waits at its preview until someone applies it. A Protected Environment always reviews. Turning it
+ * off for a new Standard Environment asks `review_changes_off`, as turning it off later does.
+ */
+export function newEnvironmentReviewChanges(protectionTier: ProtectionTier, value: unknown): boolean {
+  return protectionTier === 'protected' || parseReviewChanges(value, true);
+}
+
+/** The "Are you sure?" for an Environment whose changes will not wait for review, at creation and in Settings. */
+export function reviewChangesOffWarning(environmentName: string) {
   return {
-    name, cloudTargetId, protectionTier: parseProtectionTier(field(input, 'protectionTier')),
-    reviewChanges: parseReviewChanges(field(input, 'reviewChanges')),
+    code: 'review_changes_off' as const,
+    message: `Changes in ${environmentName} will apply as soon as their preview is ready, without waiting for you.`,
   };
 }
 
@@ -134,14 +149,15 @@ export function parseEnvironmentName(input: unknown) {
 
 /**
  * Input of `POST /api/cloud-targets/{id}/environments`. A missing tier means Standard. A missing
- * `reviewChanges` means off, as before the setting existed; Soldeck's own pages always send it.
+ * `reviewChanges` means on (`newEnvironmentReviewChanges`).
  */
 export function parseProjectEnvironment(input: unknown) {
   const tier = field(input, 'protectionTier');
+  const protectionTier = tier === undefined ? 'standard' as const : parseProtectionTier(tier);
   return {
     name: parseName(input, 'Environment', InvalidEnvironment),
-    protectionTier: tier === undefined ? 'standard' as const : parseProtectionTier(tier),
-    reviewChanges: parseReviewChanges(field(input, 'reviewChanges')),
+    protectionTier,
+    reviewChanges: newEnvironmentReviewChanges(protectionTier, field(input, 'reviewChanges')),
   };
 }
 

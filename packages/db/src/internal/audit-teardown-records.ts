@@ -33,6 +33,8 @@ export interface TeardownJob {
   organizationId: string;
   teardownId: string;
   reconcilePlanRef?: string;
+  /** A lock on the records the user asked to release before the recovery runs (`TeardownRecoveryRequest.releaseLockId`). */
+  releaseLockId?: string;
   /** Only on a job the lost-work check sent: its recoveries in a row (`LOST_WORK_RECOVERY_LIMIT`). */
   recoveries?: number;
 }

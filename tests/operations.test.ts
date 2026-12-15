@@ -92,10 +92,11 @@ test('executes all Ticket 07 day-2 Operations across Managed and External Resour
   const apps = applications(harness.pool, DEFAULT_ORGANIZATION_ID);
   const app = await apps.createApplication({ name: 'commerce-platform' });
   const stagingEnv = await apps.createEnvironment(app.id, {
+    reviewChanges: false,
     name: 'staging',
     cloudTargetId: target.id,
     protectionTier: 'standard',
-  });
+  }, new Set(['review_changes_off']));
   const prodEnv = await apps.createEnvironment(app.id, {
     name: 'prod',
     cloudTargetId: target.id,
@@ -764,7 +765,7 @@ test('recovers an exhausted queue job on worker startup without leaking job outp
     const target = await isolated.targets.register({ projectId: 'soldeck-recovery-test', displayName: 'Recovery', defaultRegion: 'europe-west1' });
     const apps = applications(isolated.pool, DEFAULT_ORGANIZATION_ID);
     const app = await apps.createApplication({ name: 'recovery-test' });
-    const env = await apps.createEnvironment(app.id, { name: 'dev', cloudTargetId: target.id, protectionTier: 'standard' });
+    const env = await apps.createEnvironment(app.id, { reviewChanges: false, name: 'dev', cloudTargetId: target.id, protectionTier: 'standard' }, new Set(['review_changes_off']));
     const id = randomUUID();
     await isolated.pool.query(`INSERT INTO managed_resources (organization_id,environment_id,id,resource_type,name,spec,applied_spec,status)
       VALUES ($1,$2,$3,'database','recovery-db','{}','{}','healthy')`, [DEFAULT_ORGANIZATION_ID, env.id, id]);

@@ -22,6 +22,61 @@ export function StructuralRecoveryControls(props: StructuralRecoveryControlsProp
   return <RecoveryForms key={props.change.id} {...props} />;
 }
 
+/**
+ * The lock ID of OpenTofu's lock on the records when the change stopped on it: the message names
+ * it ("… its lock ID is 1797311077271413."). Soldeck removes a stopped worker's lock by itself when
+ * it can prove nothing of it still runs; any other lock the user can release here, by this ID only.
+ */
+export function heldLockId(message: string | null | undefined): string | null {
+  if (!message || !/lock is held|records is still held/i.test(message)) return null;
+  return /\block ID is (\d{1,30})\b/.exec(message)?.[1] ?? null;
+}
+
+/**
+ * Whether the message says Soldeck's own record on this computer names a process of the stopped
+ * worker's command that may still run (packages/gcp/src/tofu-state-lock.ts, `describeStateLock`).
+ */
+export function lockStillInUse(message: string | null | undefined): boolean {
+  return !!message && /Soldeck's own record on this computer says/.test(message);
+}
+
+/**
+ * What the "Release the lock and check again" box says, and what the user confirms with its tick.
+ * When Soldeck's record says OpenTofu (or the worker) may still run, it says so first: releasing the
+ * lock then lets that program and the next change write the same records.
+ */
+export function ReleaseLockExplanation({ lockId, message }: { lockId: string; message: string | null | undefined }) {
+  const inUse = lockStillInUse(message);
+  return (
+    <>
+      {inUse ? (
+        <p className="text-sm text-warning">
+          Soldeck&apos;s own record on this computer says that a program the stopped worker started may still be running and
+          writing these records (see the message above). Wait until it has ended, or restart the computer, and then choose
+          &quot;Check again and continue&quot;: Soldeck then removes the lock by itself. Release the lock here only if you have
+          ended that program yourself.
+        </p>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          The lock on this environment&apos;s records (lock ID {lockId}) is still there, and Soldeck cannot prove
+          that the program that took it has stopped. Release it only if nothing else is working on this environment:
+          no other Soldeck worker and no OpenTofu you or a script started.
+        </p>
+      )}
+      <p className="text-sm text-muted-foreground">
+        Soldeck releases exactly this lock (lock ID {lockId}), and only if nobody has taken a new one meanwhile, then checks again.
+      </p>
+    </>
+  );
+}
+
+/** The text of the tick the release needs. */
+export function releaseLockConfirmation(message: string | null | undefined): string {
+  return lockStillInUse(message)
+    ? 'I have ended the program Soldeck names, and nothing else is working on this environment right now.'
+    : 'Nothing else is working on this environment right now.';
+}
+
 function RecoveryForms({ change, environmentName, protectionTier, onRecovered }: StructuralRecoveryControlsProps) {
   const helpId = useId();
   const [pending, setPending] = useState(false);
@@ -29,8 +84,9 @@ function RecoveryForms({ change, environmentName, protectionTier, onRecovered }:
   const [error, setError] = useState('');
   const submitting = useRef(false);
   const protectedEnvironment = protectionTier === 'protected';
+  const lockId = heldLockId(change.errorMessage);
 
-  async function submit(event: FormEvent<HTMLFormElement>, action: StructuralRecoveryRequest['action']) {
+  async function submit(event: FormEvent<HTMLFormElement>, action: StructuralRecoveryRequest['action'] | 'release_lock') {
     event.preventDefault();
     if (submitting.current) return;
     setError('');
@@ -43,6 +99,13 @@ function RecoveryForms({ change, environmentName, protectionTier, onRecovered }:
     }
 
     let request: StructuralRecoveryRequest = { action: 'reverify_and_resume', confirmationText };
+    if (action === 'release_lock') {
+      if (!lockId || !form.has('nothingElseWorking')) {
+        setError('Tick the box first: release the lock only when nothing else is working on this environment.');
+        return;
+      }
+      request = { action: 'reverify_and_resume', confirmationText, releaseLockId: lockId };
+    }
     if (action === 'abandon_for_replan') {
       const evidenceRef = String(form.get('evidenceRef') ?? '');
       const explanation = String(form.get('explanation') ?? '');
@@ -89,12 +152,28 @@ function RecoveryForms({ change, environmentName, protectionTier, onRecovered }:
           <legend className="text-sm font-medium">Check again and continue</legend>
           <p className="text-sm text-muted-foreground">
             Use this once the cause is fixed. Soldeck checks what is in Google Cloud now. If everything this change
-            needed is in place, it finishes the change. If not, nothing is changed and you can choose again.
+            needed is in place, it finishes the change. If part of it is not done and nothing is working on this
+            environment any more, the change ends and says what is left, so you can make it again. Otherwise nothing
+            is changed and you can choose again.
           </p>
           {confirmation('continuing')}
           <Button type="submit" size="sm" className="justify-self-start">Check again and continue</Button>
         </fieldset>
       </form>
+      {lockId && (
+        <form onSubmit={event => void submit(event, 'release_lock')} className="rounded-md border border-warning/30 p-3 lg:col-span-2">
+          <fieldset disabled={pending} className="grid gap-3">
+            <legend className="text-sm font-medium">Release the lock and check again</legend>
+            <ReleaseLockExplanation lockId={lockId} message={change.errorMessage} />
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" name="nothingElseWorking" required className="mt-0.5" />
+              {releaseLockConfirmation(change.errorMessage)}
+            </label>
+            {confirmation('releasing the lock')}
+            <Button type="submit" variant="outline" size="sm" className="justify-self-start">Release the lock and check again</Button>
+          </fieldset>
+        </form>
+      )}
       <form onSubmit={event => void submit(event, 'abandon_for_replan')} className="rounded-md border border-warning/30 p-3">
         <fieldset disabled={pending} className="grid gap-3">
           <legend className="text-sm font-medium">Discard this change and start over</legend>

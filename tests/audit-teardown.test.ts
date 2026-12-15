@@ -103,7 +103,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
   async function createEnvironment(name: string, protectionTier: 'standard' | 'protected' = 'standard') {
     const app = applications(harness.pool, DEFAULT_ORGANIZATION_ID);
     const application = await app.createApplication({ name: `App ${name} ${randomUUID().slice(0, 6)}` });
-    return app.createEnvironment(application.id, { name, protectionTier, cloudTargetId });
+    return app.createEnvironment(application.id, { name, protectionTier, cloudTargetId, reviewChanges: false }, new Set(['review_changes_off']));
   }
 
   async function provisionManagedService(environmentId: string, name: string) {
@@ -451,11 +451,10 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
     const requested = (await teardownRes.json()) as EnvironmentTeardownRun;
     expect(requested.status).toBe('planning');
     const awaiting = await waitForTeardown(prodEnv.id, requested.id, 'awaiting_confirmation');
-    expect(awaiting.destroyPreview).toContain('checkout-prod');
-    expect(awaiting.destroyPreview).toContain('Environment teardown inventory summary');
-    expect(awaiting.destroyPreview).toContain('Managed Resources listed: 1');
-    expect(awaiting.destroyPreview).toContain('networking and service accounts');
-    expect(awaiting.destroyPreview).toContain('empties and deletes Managed Cloud Storage buckets (force_destroy = true)');
+    expect(awaiting.destroyPreview).toContain('- Delete Service checkout-prod');
+    expect(awaiting.destroyPreview).toContain('Saved destroy plan for Environment "production"');
+    expect(awaiting.destroyPreview).toContain('service accounts, access grants and private networking');
+    expect(awaiting.destroyPreview).not.toContain('force_destroy');
     expect(awaiting).not.toHaveProperty('confirmationToken');
 
     // Overlapping teardown request is rejected with 409.
@@ -666,6 +665,25 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
     expect(destroyAttempts).not.toContain(env.id);
     await service.confirmTeardown(started.id, env.name, fresh.planDigest);
     await waitForTeardown(env.id, started.id, 'destroyed');
+  }, 25000);
+
+  it('releases the lock the user confirmed, by its lock ID only, before the teardown is prepared again', async () => {
+    const env = await createEnvironment('teardown-lock-release', 'protected');
+    const service = await getService();
+    const started = await service.requestTeardown(env.id, undefined, new Set(['permanent_delete']));
+    await waitForTeardown(env.id, started.id, 'awaiting_confirmation');
+    await harness.pool.query('UPDATE environment_teardowns SET plan_digest = $2 WHERE id = $1', [started.id, 'tampered-digest']);
+    await service.confirmTeardown(started.id, env.name, 'tampered-digest');
+    await waitForTeardown(env.id, started.id, 'recovery_required');
+    await expect(service.reconcileEnvironmentTeardown(started.id, { action: 'replan', confirmationText: env.name, releaseLockId: '12 or more' }))
+      .rejects.toThrow('Send the lock ID shown in the message, digits only.');
+    const before = destroyAdapter.releasedLocks.length;
+    await service.reconcileEnvironmentTeardown(started.id, { action: 'replan', confirmationText: env.name, releaseLockId: '1797311077271413' });
+    await waitForTeardown(env.id, started.id, 'awaiting_confirmation');
+    expect(destroyAdapter.releasedLocks.slice(before)).toEqual(['1797311077271413']);
+    const { rows: [entry] } = await harness.pool.query<{ details: Record<string, unknown> }>(`SELECT details FROM audit_log
+      WHERE action = 'environment_teardown_recovery_requested' AND details->>'teardownId' = $1 ORDER BY id DESC LIMIT 1`, [started.id]);
+    expect(entry?.details).toMatchObject({ action: 'replan', releasedLockId: '1797311077271413' });
   }, 25000);
 
   it('blocks teardown during structural recovery_required or active deployment and attributes authenticated actors', async () => {

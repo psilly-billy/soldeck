@@ -86,7 +86,7 @@ describe('safety settings through the API', () => {
   async function environment(name: string) {
     const app = applications(harness.pool, DEFAULT_ORGANIZATION_ID);
     const application = await app.createApplication({ name: 'App ' + name });
-    return app.createEnvironment(application.id, { name, protectionTier: 'standard', cloudTargetId });
+    return app.createEnvironment(application.id, { reviewChanges: false, name, protectionTier: 'standard', cloudTargetId }, new Set(['review_changes_off']));
   }
   async function settled(id: string) {
     await expect.poll(async () => (await structural().getChange(id)).status, { timeout: 11000, interval: 100 }).toBe('succeeded');

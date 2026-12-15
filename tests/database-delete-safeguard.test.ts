@@ -75,7 +75,7 @@ describe('database delete safeguard', () => {
   async function environment(name: string) {
     const apps = applications(harness.pool, org);
     const app = await apps.createApplication({ name: 'App ' + name });
-    return apps.createEnvironment(app.id, { name, protectionTier: 'standard', cloudTargetId });
+    return apps.createEnvironment(app.id, { reviewChanges: false, name, protectionTier: 'standard', cloudTargetId }, new Set(['review_changes_off']));
   }
 
   async function waitFor(changeId: string, status: StructuralChange['status']) {

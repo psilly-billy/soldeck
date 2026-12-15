@@ -1,4 +1,7 @@
 import { describeCloneCost } from '../../../core/src/cost-estimate';
+import { cloneCostConfirmationWarning } from '../../../core/src/cost-confirmation';
+import { requireOverrides } from '../../../core/src/overrides';
+import { readInstallSettings } from '../install-settings';
 import { defaultDiskGrowthLimitGb } from '../../../core/src/managed-extras';
 import { parseDatabasePointInTime } from '../../../core/src/database-recovery';
 import type { Pool, PoolClient } from 'pg';
@@ -542,8 +545,14 @@ export function databaseOperationRequests(context: OperationRequestContext) {
         const confirmationEnv = sourceEnv?.protectionTier === 'protected' ? sourceEnv : targetEnv;
         const costSource = await cloneSourceForCost(client, organizationId, sourceOwnership, sourceDb);
         const sourceDisk = Number(costSource.metadata.diskSizeGb);
-        const cloneCostLine = describeCloneCost(costSource, storageGrowthLimitGb
-          ?? (Number.isFinite(sourceDisk) && sourceDisk > 0 ? defaultDiskGrowthLimitGb(sourceDisk) : undefined));
+        const cloneGrowthLimitGb = storageGrowthLimitGb
+          ?? (Number.isFinite(sourceDisk) && sourceDisk > 0 ? defaultDiskGrowthLimitGb(sourceDisk) : undefined);
+        const cloneCostLine = describeCloneCost(costSource, cloneGrowthLimitGb);
+        // A clone is a second database charged from the minute it exists: asked like any change that costs a lot.
+        const { costConfirmationUsd } = await readInstallSettings(client);
+        const acceptedCost = requireOverrides(confirmOverrides, [
+          cloneCostConfirmationWarning(costSource, cloneGrowthLimitGb, costConfirmationUsd, targetInstanceName),
+        ]).map(warning => warning.code);
         const previewSummary = buildDatabaseClonePreview(
           sourceDb.name,
           sourceOwnership,
@@ -625,6 +634,7 @@ export function databaseOperationRequests(context: OperationRequestContext) {
             sourceDatabaseName: sourceDb.name,
             protectionTier: targetEnv.protectionTier,
             previewSummary,
+            ...(acceptedCost.length ? { acceptedOverrides: acceptedCost } : {}),
           },
         );
 

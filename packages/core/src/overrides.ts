@@ -72,6 +72,12 @@ export const OVERRIDE_CODES = [
    * is not held for review (a new Secret value written to Secret Manager).
    */
   'runs_before_review',
+  /**
+   * A change whose estimated fixed charges rise by more than the install's amount (Settings), or that
+   * lets a database's storage grow with no limit (packages/core/src/cost-confirmation.ts). Asked in
+   * every environment, also when changes do not wait for review.
+   */
+  'high_cost',
 ] as const;
 export type OverrideCode = (typeof OVERRIDE_CODES)[number];
 

@@ -36,6 +36,7 @@ import { backupFromChoice, DatabaseBackupChoice, INITIAL_BACKUP_CHOICE, type Bac
 import { DeleteApplications } from './delete-application';
 import { DeleteProject } from './delete-project';
 import { DisconnectProject } from './disconnect-project';
+import { heldLockId, ReleaseLockExplanation, releaseLockConfirmation } from './structural-recovery-controls';
 
 const SETTLED = new Set<EnvironmentTeardownRun['status']>(['destroyed', 'failed', 'discarded']);
 
@@ -43,15 +44,21 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
-function TeardownRecoveryControls({ run }: { run: EnvironmentTeardownRun }) {
+export function TeardownRecoveryControls({ run }: { run: EnvironmentTeardownRun }) {
   const { environment, protectedEnvironment, refresh } = useWorkspace();
   const [confirmationText, setConfirmationText] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+  const [nothingElseWorking, setNothingElseWorking] = useState(false);
 
   const confirmed = !protectedEnvironment || confirmationText === environment.name;
+  // The teardown stopped on OpenTofu's lock on the records that Soldeck could not prove free.
+  const message = run.recoveryReason ?? run.errorMessage;
+  const lockId = heldLockId(message);
+  // With a confirmed saved plan, the release checks that plan again; otherwise the teardown is prepared again.
+  const hasConfirmedPlan = !!run.planRef && !!run.planDigest && run.confirmedPlanDigest === run.planDigest;
 
-  async function reconcile(action: 'reverify_and_resume' | 'replan') {
+  async function reconcile(action: 'reverify_and_resume' | 'replan', releaseLockId?: string) {
     if (!confirmed || pending) return;
     setPending(true);
     setError('');
@@ -59,6 +66,7 @@ function TeardownRecoveryControls({ run }: { run: EnvironmentTeardownRun }) {
       await sendWithOverrides(`/api/teardowns/${encodeURIComponent(run.id)}/reconcile`, {
         action,
         ...(protectedEnvironment ? { confirmationText } : {}),
+        ...(releaseLockId ? { releaseLockId } : {}),
       });
       setConfirmationText('');
       await refresh();
@@ -90,6 +98,21 @@ function TeardownRecoveryControls({ run }: { run: EnvironmentTeardownRun }) {
           Prepare teardown again
         </Button>
       </div>
+      {lockId && (
+        <div className="grid gap-2 rounded-md border border-warning/30 p-2.5">
+          <p className="font-medium text-foreground">Release the lock and check again</p>
+          <ReleaseLockExplanation lockId={lockId} message={message} />
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" checked={nothingElseWorking} onChange={event => setNothingElseWorking(event.target.checked)}
+              disabled={pending} className="mt-0.5" />
+            {releaseLockConfirmation(message)}
+          </label>
+          <Button size="sm" type="button" variant="outline" className="justify-self-start" disabled={pending || !confirmed || !nothingElseWorking}
+            onClick={() => void reconcile(hasConfirmedPlan ? 'reverify_and_resume' : 'replan', lockId)}>
+            Release the lock and check again
+          </Button>
+        </div>
+      )}
       {error && <InlineAlert>{error}</InlineAlert>}
     </div>
   );

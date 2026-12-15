@@ -60,6 +60,26 @@ async function loadDesiredResources(client: PoolClient, execution: OpenTofuEnvir
         AND resource_type IN ('database', 'service', 'job', 'secret', 'bucket')
       ORDER BY id, attempt.position`, [execution.organizationId, execution.environmentId]);
     execution.attemptedSpecs = attempted;
+    // When those applies ran (first reached 'applying', ended) and how each ended, per resource: a
+    // resource one of them may have made is taken into the records only when Google made it then.
+    const { rows: windows } = attempted.length ? await client.query<NonNullable<OpenTofuEnvironment['attemptWindows']>[number]>(`
+      SELECT managed_resources.id AS "resourceId", sc.drift_apply_started_at AS "startedAt",
+        sc.completed_at AS "endedAt", sc.error_message AS "errorMessage"
+      FROM managed_resources JOIN structural_changes sc
+        ON sc.organization_id = managed_resources.organization_id AND sc.environment_id = managed_resources.environment_id
+      WHERE managed_resources.organization_id = $1 AND managed_resources.environment_id = $2
+        AND managed_resources.attempted_specs <> '[]'::jsonb
+        AND sc.status <> 'succeeded' AND sc.drift_apply_started_at IS NOT NULL
+        AND sc.drift_apply_started_at > COALESCE((SELECT max(done.completed_at) FROM structural_changes done
+          WHERE done.organization_id = $1 AND done.environment_id = $2 AND done.status = 'succeeded'), '-infinity'::timestamptz)
+        AND (sc.resource_id = managed_resources.id OR ${isBlueprintMember('sc.id')})
+      ORDER BY managed_resources.id, sc.drift_apply_started_at`,
+    [execution.organizationId, execution.environmentId]) : { rows: [] };
+    execution.attemptWindows = windows.map(window => ({
+      ...window,
+      startedAt: window.startedAt === null ? null : new Date(window.startedAt).toISOString(),
+      endedAt: window.endedAt === null ? null : new Date(window.endedAt).toISOString(),
+    }));
   }
   return resources;
 }
@@ -204,6 +224,10 @@ async function reconcileStructuralApply(
       WHERE organization_id = $1 AND COALESCE(rollout_change_id, cutover_plan_change_id) = $2
         AND ((status = 'recovery_required' AND recovery_code = $3) OR (status = 'running' AND stage = 'rolling_out'))`,
     [...keys, ADMIN_RECOVERY_CODES.CUTOVER_ROLLOUT_FAILED]);
+  } else if (result.outcome === 'unfinished') {
+    // Proven: nothing runs on the records, and part of the change is not in Google Cloud. An ordinary
+    // failure that says what is left; the environment is free for the next change.
+    await finish(client, environment, change, { errorMessage: result.message }, 'apply');
   } else {
     await client.query(`UPDATE structural_changes SET status = 'failed', completed_at = clock_timestamp(),
       error_message = 'Saved OpenTofu plan was abandoned. Create a new plan.'

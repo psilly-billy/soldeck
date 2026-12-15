@@ -50,7 +50,7 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
   }
 
   async function addEnvironment(applicationId: string, name: string, cloudTargetId: string, protectionTier = 'standard') {
-    return (await getApps()).createEnvironment(applicationId, { name, cloudTargetId, protectionTier });
+    return (await getApps()).createEnvironment(applicationId, { reviewChanges: false, name, cloudTargetId, protectionTier }, new Set(['review_changes_off']));
   }
 
   /** A resource Soldeck created and applied (what a finished structural change leaves behind). */
@@ -282,7 +282,7 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
     expect(projects).toEqual([{ project_id: 'delete-app-one', disconnected_at: null }, { project_id: 'delete-app-two', disconnected_at: null }]);
     // A connected project with no environment left: its page offers to create the default environment.
     await expect((await getApps()).findDefaultProjectEnvironment(projectTwo.id)).resolves.toBeNull();
-    await expect((await getApps()).createProjectEnvironment(projectTwo.id, { name: 'default' })).resolves.toMatchObject({ name: 'default', cloudTargetId: projectTwo.id });
+    await expect((await getApps()).createProjectEnvironment(projectTwo.id, { reviewChanges: false, name: 'default' }, new Set(['review_changes_off']))).resolves.toMatchObject({ name: 'default', cloudTargetId: projectTwo.id });
 
     // Audit Log: the request, each environment's outcome with its resources, the final outcome.
     const audit = (await auditActions(app.id)).filter(entry => entry.action.startsWith('application_deletion'));

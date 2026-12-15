@@ -95,18 +95,15 @@ async function fixture(script: ('busy' | 'partial' | 'ok' | 'busy-but-applied' |
   const attempts = [...script];
   const applied: string[] = [];
   const execute = vi.fn(async (args: readonly string[], { cwd }: { cwd: string }) => {
-    if (args[0] === 'plan' && args.includes('-detailed-exitcode')) {
-      if (remaining.length) throw new Error('OpenTofu plan failed: changes remain');
-      return noChanges;
-    }
     if (args[0] === 'plan') {
       await writeFile(join(cwd, args.find(arg => arg.startsWith('-out='))!.slice(5)), 'binary plan');
       return noChanges;
     }
     if (args[0] === 'show') {
       if (!args[2]) return JSON.stringify({ format_version: '1.2', values: plannedValues });
+      // The verification plan wants what is not in effect yet.
       if (args[2] === 'verify.tfplan') {
-        return JSON.stringify({ format_version: '1.2', planned_values: plannedValues, resource_changes: [],
+        return JSON.stringify({ format_version: '1.2', planned_values: plannedValues, resource_changes: remaining,
           prior_state: { format_version: '1.2', values: plannedValues } });
       }
       return planView(args[2] === 'approved.tfplan' ? [deleteAccount, deleteScheduler] : remaining);

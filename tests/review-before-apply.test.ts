@@ -75,7 +75,8 @@ describe('Review changes to resources before they are applied', () => {
     const target = await harness.targets.register({ projectId: `review-${name}`, displayName: name, defaultRegion: 'us-central1' });
     const created = await applications(harness.pool, DEFAULT_ORGANIZATION_ID).createProjectEnvironment(target.id, {
       name, protectionTier: options.protectionTier ?? 'standard', ...(options.reviewChanges === undefined ? {} : { reviewChanges: options.reviewChanges }),
-    });
+    // Reviewing off for a new environment is asked, as in Settings.
+    }, new Set(options.reviewChanges === false ? ['review_changes_off'] : []));
     return { ...created, projectId: target.projectId, targetId: target.id };
   }
 
@@ -117,7 +118,7 @@ describe('Review changes to resources before they are applied', () => {
   });
 
   it('applies right after the preview when the environment does not review changes', async () => {
-    const env = await environment('unreviewed');
+    const env = await environment('unreviewed', { reviewChanges: false });
     expect(env.reviewChanges).toBe(false);
     const { change } = await service().upsertService(env.id, serviceSpec);
     expect((await settled(change.id)).status).toBe('succeeded');

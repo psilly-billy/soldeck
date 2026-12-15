@@ -22,7 +22,7 @@ test('one structural plan includes every member and completes success, failures 
     const app = await apps.createApplication({ name: 'Test app' });
     const service = managedResources(pool, boss, { actor: 'Admin', organizationId });
     const launch = async (stackPrefix: string, protectionTier = 'standard') => {
-      const env = await apps.createEnvironment(app.id, { name: stackPrefix, cloudTargetId: target.id, protectionTier });
+      const env = await apps.createEnvironment(app.id, { reviewChanges: false, name: stackPrefix, cloudTargetId: target.id, protectionTier }, new Set(['review_changes_off']));
       return service.launchBlueprint(env.id, {
         blueprintId: 'scheduled-etl', params: { stackPrefix }, requestId: randomUUID(),
       });

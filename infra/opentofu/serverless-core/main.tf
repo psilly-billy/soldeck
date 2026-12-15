@@ -674,7 +674,12 @@ resource "google_storage_bucket" "buckets" {
   labels                      = merge(each.value.labels, local.labels)
   uniform_bucket_level_access = true
   public_access_prevention    = each.value.public_access_prevention
-  force_destroy               = true
+  # A bucket is deleted together with its files, so that a confirmed delete or teardown can finish.
+  # The confirmation is Soldeck's, not OpenTofu's: before it queues the deletion, the server counts
+  # the files in Google Cloud and asks the user to confirm that number (`not_empty`). OpenTofu reads
+  # this setting from state when it destroys, so turning it on only at delete time would need an
+  # extra apply first; with it off, a confirmed deletion of a bucket with files would fail halfway.
+  force_destroy = true
 
   dynamic "versioning" {
     for_each = each.value.versioning == null ? [] : [each.value.versioning]

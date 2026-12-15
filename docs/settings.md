@@ -112,7 +112,7 @@ Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm sta
 
 ## Settings in the app
 
-**Settings** in the sidebar has three sections. Settings for a single project live on that project's own **Settings** tab.
+**Settings** in the sidebar has four sections. Settings for a single project live on that project's own **Settings** tab.
 
 - **Google account.** Shows the account Soldeck is signed in as, since when, and where the sign-in is kept. You can click **Sign out**, **Switch account** or **Sign out and revoke Google access on this computer…**. See [Signing in](signing-in.md).
 - **Privacy on screen.** Has two switches:
@@ -120,6 +120,7 @@ Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm sta
   - **Also hide project IDs** is off by default. It blurs GCP project IDs and removes them from page titles in the browser tab.
 
   These choices save in your browser only. They are for screenshots and people looking at your screen, not for security. The page still loads the values, and anyone using the browser can show them.
+- **Expensive changes.** The amount, in US dollars a month, above which Soldeck asks "Are you sure?" before a change that adds to the estimated fixed charges. The default is $100; 0 asks about every change that adds a fixed charge. Choose **Save amount**. It is saved in Soldeck's database for this whole install and recorded in **Activity**. See [Billing and cost](billing-and-cost.md#asking-before-an-expensive-change).
 - **Install.** Shows this install's id with **Copy**, and what to do after restoring or copying a database. See [Multiple installs](multiple-installs.md).
 
 **System health** at the bottom of the sidebar shows whether Soldeck is ready: the database, schema version, worker, local-only configuration and Google sign-in.

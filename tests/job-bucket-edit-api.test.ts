@@ -77,7 +77,7 @@ describe('Editing Managed Jobs and Buckets in place', () => {
     })).id;
     const app = applications(harness.pool, organizationId);
     const application = await app.createApplication({ name: 'App ' + name });
-    return app.createEnvironment(application.id, { name, protectionTier, cloudTargetId });
+    return app.createEnvironment(application.id, { reviewChanges: false, name, protectionTier, cloudTargetId }, new Set(['review_changes_off']));
   }
 
   async function waitForChange(id: string, status: StructuralChange['status']) {

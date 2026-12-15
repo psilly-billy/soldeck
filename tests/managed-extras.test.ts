@@ -74,7 +74,7 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
   async function environment(name: string, protectionTier = 'standard') {
     const app = applications(harness.pool, organizationId);
     const application = await app.createApplication({ name: 'App ' + name });
-    return app.createEnvironment(application.id, { name, protectionTier, cloudTargetId });
+    return app.createEnvironment(application.id, { name, protectionTier, cloudTargetId, reviewChanges: false }, new Set(['review_changes_off']));
   }
 
   async function waitForChange(id: string, status: StructuralChange['status']) {

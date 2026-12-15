@@ -123,7 +123,7 @@ test('a launched "API with async worker" lets only the API call the worker, and 
     const apps = applications(pool, organizationId);
     const app = await apps.createApplication({ name: 'Test app' });
     const env = await apps.createEnvironment(app.id, { name: 'Protected', cloudTargetId: target.id, protectionTier: 'protected' });
-    const other = await apps.createEnvironment(app.id, { name: 'Other', cloudTargetId: target.id, protectionTier: 'standard' });
+    const other = await apps.createEnvironment(app.id, { reviewChanges: false, name: 'Other', cloudTargetId: target.id, protectionTier: 'standard' }, new Set(['review_changes_off']));
     const service = managedResources(pool, boss, { actor: 'Admin', organizationId });
 
     const preview = await service.previewBlueprint(env.id, { blueprintId: 'api-async-worker', params: { stackPrefix: 'shop' } });
@@ -168,7 +168,7 @@ test('a caller must be a service Soldeck manages here now, and a deleted caller\
     const organizationId = DEFAULT_ORGANIZATION_ID;
     const apps = applications(pool, organizationId);
     const app = await apps.createApplication({ name: 'Callers app' });
-    const env = await apps.createEnvironment(app.id, { name: 'Callers', cloudTargetId: target.id, protectionTier: 'standard' });
+    const env = await apps.createEnvironment(app.id, { reviewChanges: false, name: 'Callers', cloudTargetId: target.id, protectionTier: 'standard' }, new Set(['review_changes_off']));
     const service = managedResources(pool, boss, { actor: 'Admin', organizationId });
     await runStructuralWorker(pool, boss, new FakeOpenTofuExecutionAdapter());
     const settled = async (changeId: string) => {
@@ -198,7 +198,7 @@ test('a caller must be a service Soldeck manages here now, and a deleted caller\
     expect(recreated.planOutput).not.toContain('Permission to call');
 
     // A service Soldeck adopted, or one it released, has no service account Soldeck made: refused as a caller.
-    const adoptedEnv = await apps.createEnvironment(app.id, { name: 'Adopted', cloudTargetId: target.id, protectionTier: 'standard' });
+    const adoptedEnv = await apps.createEnvironment(app.id, { reviewChanges: false, name: 'Adopted', cloudTargetId: target.id, protectionTier: 'standard' }, new Set(['review_changes_off']));
     const adopted = await service.upsertService(adoptedEnv.id, { ...authenticated, name: 'adopted' });
     await settled(adopted.change.id);
     await pool.query(`UPDATE managed_resources SET adoption = $2 WHERE environment_id = $1 AND name = 'adopted'`,

@@ -15,6 +15,8 @@ import { InvalidManagedResource, ManagedResourceNotFound, type ManagedResource }
 import { managedResources } from './managed-resources';
 import { secretValueWrites } from './managed-extras-secret-value';
 import { findBucket } from './buckets';
+import { bucketDeleteWarning, countBuckets, type CountedBucket } from './bucket-deletion-contents';
+import type { OverridableWarning } from '../../core/src/overrides';
 import { hiddenTargetsOf, isHiddenFrom } from './project-reach';
 
 /**
@@ -41,7 +43,7 @@ function keptGrowthLimit(spec: DatabaseSpec, limitGiven: boolean, stored: unknow
 export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorContext, secretPort?: SecretValuePort,
   bucketsPort?: BucketsPort) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
-  const resources = managedResources(pool, boss, scope);
+  const resources = managedResources(pool, boss, scope, { bucketsPort });
   const secretValues = secretValueWrites(pool, scope, secretPort);
 
   /**
@@ -82,24 +84,31 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
    * it plans the deletion (`assertNoLockedBucketDeletion`). The typed name is checked first, so a
    * wrong name never reaches Google. A bucket Google no longer has holds nothing to protect; any
    * other failed read refuses, because a deletion that cannot be checked is not started.
+   *
+   * OpenTofu deletes a managed bucket with every file in it, so the files are counted in Google
+   * Cloud here too: a bucket that holds any (or whose files could not be listed) returns the
+   * `not_empty` warning naming the number, which the removal asks before anything is queued.
    */
-  async function assertBucketRetentionAllowsDelete(environmentId: string, resourceId: string, confirmation: unknown) {
+  async function bucketDeleteChecks(environmentId: string, resourceId: string, confirmation: unknown)
+    : Promise<{ warning: OverridableWarning | null; counted?: CountedBucket } | null> {
     let bucket;
     try {
       bucket = await findBucket(pool, organizationId, 'managed', resourceId, hiddenTargetsOf(scope));
     } catch (error) {
       // Not a bucket of this account: the removal below answers it as it answers any other id.
-      if (error instanceof BucketError && error.code === 'not_found') return;
+      if (error instanceof BucketError && error.code === 'not_found') return null;
       throw error;
     }
-    if (bucket.environmentId !== environmentId || !bucket.provisioned || bucket.disconnected) return;
+    // Also a bucket never recorded as applied: a change that failed (or lost it) may have made it in Google Cloud.
+    // `findBucket` finds every bucket that may be there (the teardown's rule); one Google does not have asks nothing.
+    if (bucket.environmentId !== environmentId || bucket.disconnected) return null;
     parseManagedBucketDeleteRequest(confirmation, bucket.bucketName);
     if (!bucketsPort) throw new Error('Removing a bucket needs the Cloud Storage port to check its retention policy.');
     let metadata;
     try {
       metadata = await bucketsPort.readBucket({ projectId: bucket.projectId, bucketName: bucket.bucketName });
     } catch (error) {
-      if (error instanceof BucketError && error.code === 'bucket_missing') return;
+      if (error instanceof BucketError && error.code === 'bucket_missing') return null;
       if (error instanceof BucketError) {
         throw new BucketError(error.code, `Soldeck could not check the bucket's retention policy in Google Cloud, so nothing was deleted. ${error.message} Try again.`,
           error.status);
@@ -107,6 +116,8 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
       throw error;
     }
     if (metadata.retentionPolicy?.isLocked) throw new BucketError('retention_locked', RETENTION_LOCKED_DELETE_MESSAGE);
+    const [counted] = await countBuckets(bucketsPort, bucket.projectId, [bucket.bucketName]);
+    return { warning: bucketDeleteWarning(counted!), counted };
   }
 
   /** A plain variable must not take the name a bound Secret is injected under. */
@@ -270,21 +281,24 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
     },
 
     /**
-     * Stages a removal. A Bucket needs its typed name; a Database needs its typed instance name and
+     * Stages a removal. A Bucket needs its typed name, and `not_empty` confirmed when it holds files
+     * (counted in Google Cloud now, see `bucketDeleteChecks`); a Database needs its typed instance name and
      * an explicit backup choice (see `parseDatabaseDeleteRequest`), which travels with the removal.
      */
     async removeManagedResource(environmentId: string, resourceId: string, resourceType?: ManagedExtraType, confirmation?: unknown,
       confirmOverrides?: ReadonlySet<string>) {
       if (!isUuid(resourceId)) throw new ManagedResourceNotFound('Managed Resource not found.');
       await assertReachable(environmentId);
-      if (!resourceType || resourceType === 'bucket') await assertBucketRetentionAllowsDelete(environmentId, resourceId, confirmation);
+      const bucketChecked = !resourceType || resourceType === 'bucket'
+        ? await bucketDeleteChecks(environmentId, resourceId, confirmation) : null;
       return resources.removeResource(environmentId, resourceId,
         resource => {
           if (resource.resourceType === 'service' || (resourceType && resource.resourceType !== resourceType)) return false;
           if (resource.resourceType === 'bucket') parseManagedBucketDeleteRequest(confirmation, resource.name);
           return true;
         },
-        resource => parseDatabaseDeleteRequest(confirmation, resource.name).backup, confirmOverrides);
+        resource => parseDatabaseDeleteRequest(confirmation, resource.name).backup, confirmOverrides,
+        [bucketChecked?.warning ?? null], bucketChecked?.counted);
     },
   };
 }

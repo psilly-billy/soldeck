@@ -31,9 +31,11 @@ import {
 import {
   inspectExternalDatabase,
   checkRequiredGcpApis,
+  readCreationTime,
   readDatabaseDiskSize,
   readMissingGcpApis,
 } from './opentofu-google-apis';
+import { countTeardownBucketFiles } from './teardown-preview';
 import {
   type ApplyCheckpoint,
   type TofuPlanView,
@@ -114,6 +116,18 @@ export interface OpenTofuRunnerOptions {
   listMissingApis?: (projectId: string, requiredApis: readonly string[], accessToken: string) => Promise<readonly string[]>;
   readDatabaseDiskSize?: (projectId: string, instanceName: string, accessToken: string) => Promise<number | null>;
   /**
+   * Google's creation time of a Cloud SQL instance or a network, which OpenTofu does not show (see
+   * opentofu-lost-creates.ts). Default: the Google API as the signed-in account; without one (an
+   * injected executor and no reader), such a resource is never taken into the records.
+   */
+  readCreationTime?: (kind: 'sql_instance' | 'network', projectId: string, name: string, accessToken: string) => Promise<string | null>;
+  /**
+   * Counts the files (versions included) of buckets a change deletes, for its preview; a bucket that
+   * could not be listed is left out. Default: Cloud Storage as the signed-in account (none with an
+   * injected executor).
+   */
+  countBucketFiles?: (projectId: string, accessToken: string, bucketNames: readonly string[]) => Promise<ReadonlyMap<string, { count: number; more: boolean }>>;
+  /**
    * Reads a live service's variables before planning, so variables set outside Soldeck are kept
    * (see service-env.ts). Default: Cloud Run as the signed-in account; tests inject one.
    */
@@ -146,6 +160,8 @@ export abstract class OpenTofuRunnerBase {
   protected readonly checkApis?: NonNullable<OpenTofuRunnerOptions['checkApis']>;
   protected readonly listMissingApis?: NonNullable<OpenTofuRunnerOptions['listMissingApis']>;
   protected readonly readDiskSize?: NonNullable<OpenTofuRunnerOptions['readDatabaseDiskSize']>;
+  protected readonly readCreationTime?: NonNullable<OpenTofuRunnerOptions['readCreationTime']>;
+  protected readonly countBucketFiles?: NonNullable<OpenTofuRunnerOptions['countBucketFiles']>;
   protected readonly readServiceEnv?: ReadServiceEnv;
   protected readonly readBucketLifecycle?: ReadBucketLifecycle;
   protected readonly serviceRollout?: ServiceRolloutPort;
@@ -174,6 +190,9 @@ export abstract class OpenTofuRunnerBase {
     this.checkApis = options.checkApis ?? (options.execute ? undefined : checkRequiredGcpApis);
     this.listMissingApis = options.listMissingApis ?? (options.execute ? undefined : readMissingGcpApis);
     this.readDiskSize = options.readDatabaseDiskSize ?? (options.execute ? undefined : readDatabaseDiskSize);
+    this.readCreationTime = options.readCreationTime ?? (options.execute ? undefined : readCreationTime);
+    this.countBucketFiles = options.countBucketFiles ?? (options.execute ? undefined
+      : (projectId, token, names) => countTeardownBucketFiles(projectId, token, names));
     this.readServiceEnv = options.readServiceEnv ?? (options.execute ? undefined : readLiveServiceEnv);
     this.readBucketLifecycle = options.readBucketLifecycle ?? (options.execute ? undefined : readLiveBucketLifecycle);
     this.serviceRollout = options.serviceRollout ?? (options.execute ? undefined : cloudRunRolloutPort());

@@ -41,7 +41,7 @@ const service = (name: string) => ({
 async function environmentIn(harness: Harness, cloudTargetId: string, name: string) {
   const store = applications(harness.pool, org);
   const app = await store.createApplication({ name: `App ${name} ${randomUUID().slice(0, 6)}` });
-  return store.createEnvironment(app.id, { name: 'dev', cloudTargetId, protectionTier: 'standard' });
+  return store.createEnvironment(app.id, { reviewChanges: false, name: 'dev', cloudTargetId, protectionTier: 'standard' }, new Set(['review_changes_off']));
 }
 
 async function newTarget(harness: Harness, suffix: string) {

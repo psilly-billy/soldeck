@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest';
  * mean nothing to a reader of the repository, so none may appear anywhere in it.
  *
  * The rule: no "round" followed by a number (any case, with a space or a hyphen between them), no
- * "eval-" followed by a number, and no review finding code (a letter F, H, M, N or P and one or two
+ * "eval-" followed by a number, no gap code in capitals ("GAP-4"; Tailwind's lower-case `gap-4` is
+ * a spacing class), and no review finding code (a letter F, H, M, N, P, S or X and one or two
  * digits) used as a label: followed by a colon at the start of a comment or a test name ("// M7: ..."),
  * or two or more of them listed in brackets ("(N16, N17)"). Ordinary text that looks like a code is
  * left alone: a latency percentile "(P95)", a chip "(M1)", "N2 machines" or "P1 of the plan".
@@ -27,10 +28,11 @@ const SKIPPED_DIRECTORIES = new Set([
 const SKIPPED_FILES = new Set(['CHANGELOG.md', 'pnpm-lock.yaml']);
 const TEXT_FILE = /\.(?:[cm]?[jt]sx?|json|ya?ml|md|sql|hcl|tf|tftest\.hcl|ps1|sh|css|html|txt)$/i;
 
-const CODE = '[FHMNP]\\d{1,2}';
+const CODE = '[FHMNPSX]\\d{1,2}';
 const RULES: Array<{ name: string; pattern: RegExp }> = [
   { name: 'a round number', pattern: /\bround[ \t-]+\d+/i },
   { name: 'an evaluation number', pattern: /\beval-\d+/i },
+  { name: 'a gap code', pattern: /\bGAP-\d+/ },
   { name: 'a finding code at the start of a comment or test name', pattern: new RegExp(`(?://|/?\\*|#|\\b(?:test|it|describe)\\(\\s*['"\`])\\s*(?:\\d+\\.\\s*)?${CODE}(?:/${CODE})*:`) },
   { name: 'finding codes listed in brackets', pattern: new RegExp(`\\(${CODE}(?:, ?${CODE})+\\)`) },
 ];
@@ -86,6 +88,10 @@ describe('no internal round names or review finding numbers in the repository', 
     expect(internalNamesIn('  // 5. M7: requires the confirmation')).toHaveLength(1);
     expect(internalNamesIn("it('keeps the name (N14, N15)', () => {})")).toHaveLength(1);
     expect(internalNamesIn('// H2/H3: both checked')).toHaveLength(1);
+    expect(internalNamesIn("describe('GAP-4: empty grouping', () => {})")).toHaveLength(1);
+    expect(internalNamesIn(' * - GAP-12: conflict responses')).toHaveLength(1);
+    expect(internalNamesIn("test('S3: names the program', () => {})")).toHaveLength(1);
+    expect(internalNamesIn('// X1: passes the install')).toHaveLength(1);
     expect(internalNamesIn([
       'const value = round2(total);',
       '// Prices rounded to 2 decimals; a round trip to Google.',
@@ -96,6 +102,7 @@ describe('no internal round names or review finding numbers in the repository', 
       '// N2 machines are the default for Cloud SQL.',
       '# P1 of the plan: the network.',
       "test('F1 key opens help', () => {})",
+      '<div className="flex gap-4">',
     ].join('\n'))).toEqual([]);
   });
 

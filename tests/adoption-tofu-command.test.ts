@@ -554,6 +554,22 @@ describe('stopping a command', () => {
     expect(objects.has(lockKey)).toBe(false);
   });
 
+  it('names this install in its lock, so a lock a stopped worker of this install left is recognised as its own', async () => {
+    const store = new InMemoryStructuralArtifactStore();
+    const prefix = adoptedServiceStatePrefix(adoptChange.organizationId, adoptChange.environmentId!, adoptChange.managedResourceId);
+    const lockKey = `${prefix}/default.tflock`;
+    await store.putImmutable(`${prefix}/default.tfstate`, Buffer.from(JSON.stringify({ version: 4, lineage: 'example', serial: 1, resources: [] })));
+    const objects = (store as unknown as { objects: Map<string, { bytes: Buffer }> }).objects;
+    let lockInfo = '';
+    tofuStandIn(call => {
+      if (call.args[0] === 'plan') lockInfo = JSON.parse(objects.get(lockKey)!.bytes.toString()).Info;
+      return undefined;
+    });
+    const install = '6f1c2b8e-4d3a-4c55-9a1e-0b7d2c3e4f50';
+    await new GcpResourceAdoptionAdapter('soldeck-state', store, async () => install).plan(adoptChange);
+    expect(lockInfo).toContain(`install ${install}`);
+  });
+
   it('saves no plan for a preview that was cancelled after OpenTofu finished', async () => {
     const stop = new AbortController();
     const store = new InMemoryStructuralArtifactStore();

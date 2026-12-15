@@ -234,22 +234,28 @@ export async function verifySavedPlanBundle(
   planRef: string,
 ): Promise<void> {
   const { bundle, prefix } = await loadRecoveryPlanBundle(store, stateBucket, environment, planRef);
-  await assertSavedPlanStateCurrent(store, statePrefix(environment), bundle.metadata.plannedState);
+  await assertSavedPlanStateCurrent(store, statePrefix(environment), bundle.metadata.plannedState,
+    environment.installId ? { installId: environment.installId } : {});
   const { checkpoint } = await openApplyJournal(store, prefix, planRef, environment.changeId);
   assertPlanCheckpoint(checkpoint, bundle.digest);
 }
 
+/**
+ * The records are unlocked and as they were when the plan was saved. With `installId`, a lock a
+ * stopped worker of this install left on this computer is removed first (`assertBackendUnlocked`).
+ */
 export async function assertSavedPlanStateCurrent(
   store: StructuralArtifactStore, backend: string, plannedState: PlanMetadata['plannedState'],
+  options: Parameters<typeof assertBackendUnlocked>[2] = {},
 ) {
   if (plannedState === undefined) {
     throw new Error('Saved OpenTofu plan does not record its backend state. Re-plan this Environment change before applying.');
   }
-  await assertBackendUnlocked(store, backend);
+  await assertBackendUnlocked(store, backend, options);
   const live = await readBackendStateVersion(store, backend);
   if (!sameStateVersion(live, plannedState)) {
     throw new Error('OpenTofu backend state changed since planning. Re-plan this Environment change before applying.');
   }
-  await assertBackendUnlocked(store, backend);
+  await assertBackendUnlocked(store, backend, options);
   return live;
 }

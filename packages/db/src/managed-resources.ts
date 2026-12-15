@@ -10,7 +10,11 @@ import {
 import { checkBlueprintResources, isBlueprintMember, lockBlueprintResources } from './blueprints';
 import { classifySystemResource, systemResourceWarning } from '../../core/src/system-resources';
 import { requireOverrides, splitConfirmOverrides, type OverridableWarning } from '../../core/src/overrides';
-import { bucketLockKey, hasActiveBucketOperation } from './buckets';
+import { costConfirmationWarning } from '../../core/src/cost-confirmation';
+import { readInstallSettings } from './install-settings';
+import { bucketLockKey, findBucket, hasActiveBucketOperation } from './buckets';
+import { bucketCountsForAudit, bucketDeleteWarning, countBuckets, moreFilesThanAsked, type AuditedBucketFiles, type CountedBucket } from './bucket-deletion-contents';
+import { BucketError, type BucketsPort } from '../../core/src/buckets';
 import { findEveryJob } from './job-queue-store';
 import { hiddenTargetsOf } from './project-reach';
 import { systemResourceConfig } from './state-location';
@@ -93,7 +97,15 @@ export interface UpsertResourceOptions {
   writeAfterChecks?: (environment: TargetEnvironment, spec: object) => Promise<object>;
 }
 
-export function managedResources(pool: Pool, boss: PgBoss, scope: string | ActorContext) {
+/**
+ * `bucketsPort` counts a bucket's files again when the deletion of a bucket is approved
+ * (`confirmChange`): a bucket that holds more files than when its deletion was asked asks again.
+ */
+export interface ManagedResourcesOptions {
+  bucketsPort?: Pick<BucketsPort, 'listObjectVersions'>;
+}
+
+export function managedResources(pool: Pool, boss: PgBoss, scope: string | ActorContext, options: ManagedResourcesOptions = {}) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
   /** Requests (a signed-in actor) answer `waiting_for_change`; internal callers (the workers) wait as before. */
@@ -168,6 +180,34 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         ...(preApprovedBy ? { preApprovedBy } : {}),
       });
     return { resource, change };
+  }
+
+  /**
+   * For the approval of a bucket's deletion: its files counted in Google Cloud now, and the
+   * `not_empty` warning to ask again when it holds more than the request counted (recorded in the
+   * request's audit entry, `bucketFiles`). Null when nothing needs asking, for any other change, and
+   * where no Cloud Storage port is given (a worker).
+   */
+  async function bucketFilesSinceAsked(change: StructuralChange) {
+    if (!options.bucketsPort || change.action !== 'destroy' || change.awaitingSetup) return null;
+    let bucket;
+    try {
+      bucket = await findBucket(pool, organizationId, 'managed', change.resourceId,
+        typeof scope === 'string' ? [] : hiddenTargetsOf(scope));
+    } catch (error) {
+      if (error instanceof BucketError && error.code === 'not_found') return null;
+      throw error;
+    }
+    const { rows: [asked] } = await pool.query<{ bucketFiles: AuditedBucketFiles | null }>(`SELECT details->'bucketFiles' AS "bucketFiles"
+      FROM audit_log WHERE organization_id = $1 AND action = 'structural_plan_requested' AND details->>'changeId' = $2
+      ORDER BY id DESC LIMIT 1`, [organizationId, change.id]);
+    const [counted] = await countBuckets(options.bucketsPort, bucket.projectId, [bucket.bucketName]);
+    const warning = bucketDeleteWarning(counted!);
+    if (!warning || !moreFilesThanAsked(asked?.bucketFiles ?? null, counted!)) return null;
+    return {
+      warning: { ...warning, message: `${warning.message} That is more than when you asked to delete it.` },
+      counted: bucketCountsForAudit([counted!])[0]!,
+    };
   }
 
   function assertConnected(environment: TargetEnvironment) {
@@ -268,6 +308,15 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         if (reservation.rowCount) throw new EnvironmentLockedError('This Service is adopted or has an active ownership change.');
       }
       const spec = await prepareSpec(environment, existing, confirm);
+      // A request (not the worker's own follow-up of an approved change) that costs a lot is asked,
+      // in every environment and also when its changes do not wait for review.
+      if (typeof scope !== 'string') {
+        const { costConfirmationUsd } = await readInstallSettings(client);
+        confirm([costConfirmationWarning([{
+          before: existing?.appliedSpec ? { resourceType, spec: existing.appliedSpec } : null,
+          after: { resourceType, spec },
+        }], environment.region, costConfirmationUsd)]);
+      }
       const { boundWorkloads } = spec as { boundWorkloads?: string[] };
       if (boundWorkloads?.length) {
         const adopted = await client.query(`SELECT 1 FROM managed_resources
@@ -476,7 +525,10 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         await lockBlueprintResources(client, environment, expanded);
         const { blockers: [blocker], warnings } = await checkBlueprintResources(client, environment, expanded);
         if (blocker) throw blocker;
-        const acceptedOverrides = requireOverrides(confirmed, warnings).map(warning => warning.code);
+        const { costConfirmationUsd } = await readInstallSettings(client);
+        const acceptedOverrides = requireOverrides(confirmed, [...warnings, costConfirmationWarning(
+          expanded.map(({ resourceType, spec }) => ({ before: null, after: { resourceType, spec } })), environment.region, costConfirmationUsd,
+        )]).map(warning => warning.code);
 
         const resources: ManagedResource[] = [];
         for (const { resourceType, spec } of expanded) {
@@ -695,10 +747,13 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
      * Stages the removal of one Managed Resource. A database is only removed with a confirmed backup
      * choice (`databaseBackup`), which is stored on its row for the worker and recorded in the audit
      * entry; the worker refuses to delete a Cloud SQL instance whose row carries no choice.
+     * `bucketWarnings` are asked for a bucket (its files, counted by the caller in Google Cloud) and
+     * recorded in the audit entry once accepted.
      */
     removeResource(environmentId: string, resourceId: string, accepts: (resource: ManagedResource) => boolean,
-      databaseBackupFor?: (resource: ManagedResource) => DatabaseDeletionBackup, confirmOverrides?: ReadonlySet<string>) {
-      const auditDetails: { databaseBackup?: DatabaseDeletionBackup; acceptedOverrides?: string[] } = {};
+      databaseBackupFor?: (resource: ManagedResource) => DatabaseDeletionBackup, confirmOverrides?: ReadonlySet<string>,
+      bucketWarnings: readonly (OverridableWarning | null)[] = [], bucketCounted?: CountedBucket) {
+      const auditDetails: { databaseBackup?: DatabaseDeletionBackup; acceptedOverrides?: string[]; bucketFiles?: AuditedBucketFiles } = {};
       return requestChange(environmentId, 'destroy', async client => {
         const { appliedSpec, ...resource } = await findRemovableResource(client, environmentId, resourceId, accepts);
         if (resource.resourceType === 'database' && appliedSpec?.deletionProtection === true) {
@@ -721,7 +776,12 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
             WHERE organization_id = $1 AND environment_id = $2 AND id = $3`,
           [organizationId, environmentId, resource.id, choice]);
           auditDetails.databaseBackup = backup;
-        } else if (resource.resourceType !== 'bucket') {
+        } else if (resource.resourceType === 'bucket') {
+          const accepted = requireOverrides(confirmOverrides, bucketWarnings).map(warning => warning.code);
+          if (accepted.length) auditDetails.acceptedOverrides = accepted;
+          // What was counted when the deletion was asked: its approval counts again (`confirmChange`).
+          if (bucketCounted) auditDetails.bucketFiles = bucketCountsForAudit([bucketCounted])[0];
+        } else {
           // A bucket and a database are confirmed by their typed name. Everything else needs the explicit flag.
           auditDetails.acceptedOverrides = requireOverrides(confirmOverrides, [permanentDeleteWarning(resource)])
             .map(warning => warning.code);
@@ -806,6 +866,8 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
     async confirmChange(changeId: string, approval: ChangeApproval, confirmOverrides: ReadonlySet<string> = new Set()) {
       const pending = await findChange(pool, scope, changeId);
       if (pending.status !== 'awaiting_confirmation') throw notWaiting(pending);
+      // Counted in Google Cloud before the transaction: listing files may take a while.
+      const moreFiles = await bucketFilesSinceAsked(pending);
       return transaction(pool, async client => {
         const environment = await findEnvironment(client, scope, pending.environmentId, 'FOR UPDATE OF e');
         const waiting = await lockWaitingChange(client, organizationId, changeId, approval);
@@ -822,6 +884,10 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         if (environment.protectionTier === 'protected' && approval.confirmationText !== environment.name) {
           throw new InvalidConfirmationError('Enter the exact Environment name to confirm this change.');
         }
+        // A bucket that holds more files than when its deletion was asked asks again, with the new count.
+        // Only this approval's answer counts: the one given when the deletion was asked named fewer files.
+        const recountAccepted = !waiting.awaitingSetup && moreFiles
+          ? requireOverrides(confirmOverrides, [moreFiles.warning]).map(warning => warning.code) : [];
         if (waiting.awaitingSetup) {
           const { rows: [setup] } = await client.query<StructuralChange>(`UPDATE structural_changes
             SET status = 'planning', setup_approved_at = clock_timestamp(), confirmation_token = NULL,
@@ -842,6 +908,8 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         await enqueue(client, boss, change, 'apply');
         await appendAudit(client, environment, change, actorName, 'structural_change_confirmed', 'queued', {
           diffSummary: change.diffSummary, planOutput: change.planOutput,
+          ...(moreFiles ? { bucketFiles: moreFiles.counted } : {}),
+          ...(recountAccepted.length ? { acceptedOverrides: recountAccepted } : {}),
         });
         return change;
       }, requestQueue(pending.environmentId));

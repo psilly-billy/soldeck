@@ -17,9 +17,6 @@ import { createTestDatabase, type TestDatabase } from './test-database';
 import { linkedRequest } from './access-cookie';
 import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
-// Each test walks every grouping route against a real database; a slow machine needs more than the default 5 s.
-vi.setConfig({ testTimeout: 30_000 });
-
 const BASE = 'http://127.0.0.1:3999';
 const VISIBLE_PROJECT = 'example-vis-apps-0001';
 const HIDDEN_PROJECT = 'example-hid-apps-0001';
@@ -182,7 +179,7 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 }, 60_000);
 
-describe('GAP-4: empty grouping named after a hidden project', () => {
+describe('empty grouping named after a hidden project', () => {
   test('is answered 404 on every grouping route for a restricted account, and remains visible to a full-access account', async () => {
     const { applications } = await import('../packages/db/src/index');
     const { cloudTargetsOfEntities, hiddenEntityIds } = await import('../packages/db/src/project-reach');
@@ -255,7 +252,7 @@ describe('GAP-4: empty grouping named after a hidden project', () => {
   });
 });
 
-describe('GAP-2: grouping deletion runs whose plan names a hidden project', () => {
+describe('grouping deletion runs whose plan names a hidden project', () => {
   function planEntry(targetId: string, projectId: string, envName: string, serviceName: string) {
     return {
       id: randomUUID(),
@@ -492,7 +489,7 @@ describe('GAP-2: grouping deletion runs whose plan names a hidden project', () =
   });
 });
 
-describe('GAP-3: mixed-visibility grouping deletion and change queue', () => {
+describe('mixed-visibility grouping deletion and change queue', () => {
   test('preview and findRunningChange ignore hidden environments, warnings, blockers and running changes', async () => {
     const { applications } = await import('../packages/db/src/index');
     const { findRunningChange } = await import('../packages/db/src/change-queue');
@@ -968,7 +965,7 @@ describe('an Environment name that is already taken', () => {
   });
 });
 
-describe('GAP-11: Activity and Audit Log filter options and application-only entries', () => {
+describe('Activity and Audit Log filter options and application-only entries', () => {
   test('listFilterOptions, audit-log list, single entry and Activity hide hidden-only apps and actions, and never over-hide visible or mixed entries', async () => {
     const auditRoute = await import('../apps/web/src/app/api/audit-log/route');
     const auditByIdRoute = await import('../apps/web/src/app/api/audit-log/[id]/route');
@@ -1049,7 +1046,7 @@ describe('GAP-11: Activity and Audit Log filter options and application-only ent
       details: { name: 'DeletedHidViaPlanApp' },
     });
 
-    // 4. Empty application named after EMPTY_HIDDEN_PROJECT (GAP-4 tie), with an application-only audit row
+    // 4. Empty application named after EMPTY_HIDDEN_PROJECT (the empty grouping case above), with an application-only audit row
     //    whose details do NOT repeat the project id.
     const emptyHidNamedApp = await applications(pool, organizationId).createApplication({ name: EMPTY_HIDDEN_PROJECT });
     const emptyHidNamedEntryId = await insertAudit({

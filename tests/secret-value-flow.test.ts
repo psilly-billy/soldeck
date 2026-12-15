@@ -95,7 +95,8 @@ describe('setting a Managed Secret value', () => {
     const target = await harness.targets.register({ projectId: `secret-${name}`, displayName: name, defaultRegion: 'us-central1' });
     const created = await applications(harness.pool, ORG).createProjectEnvironment(target.id, {
       name, protectionTier: options.protectionTier ?? 'standard', ...(options.reviewChanges === undefined ? {} : { reviewChanges: options.reviewChanges }),
-    });
+    // Reviewing off for a new environment is asked, as in Settings.
+    }, new Set(options.reviewChanges === false ? ['review_changes_off'] : []));
     return { ...created, projectId: target.projectId };
   }
   async function settled(changeId: string) {

@@ -200,7 +200,8 @@ try {
     } else {
       // "This is mine" claims: the live-install check reads the project's state bucket and, when this
       // install has one, its legacy shared bucket.
-      await runResourceAdoptionWorker(pool, boss, new GcpResourceAdoptionAdapter(stateLocation),
+      await runResourceAdoptionWorker(pool, boss, new GcpResourceAdoptionAdapter(stateLocation, undefined,
+        async () => (await getInstallIdentity(pool)).installId),
         new StateBucketClaimCheck(pool, stateLocation, legacyStateBucket ? {
           bucket: legacyStateBucket,
           store: new GcsStructuralArtifactStore(legacyStateBucket, refresh => getUserAccessToken({ forceRefresh: refresh })),

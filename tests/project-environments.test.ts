@@ -94,7 +94,7 @@ describe('Project environments', () => {
     expect(first).toMatchObject({ name: 'preview', cloudTargetId: target.id, protectionTier: 'standard' });
     const { rows: [grouping] } = await harness.pool.query('SELECT name FROM applications WHERE id = $1', [first.applicationId]);
     expect(grouping.name).toBe('create-project');
-    expect(await audit(first.id)).toEqual([{ action: 'environment_created', details: { name: 'preview', protectionTier: 'standard', reviewChanges: false } }]);
+    expect(await audit(first.id)).toEqual([{ action: 'environment_created', details: { name: 'preview', protectionTier: 'standard', reviewChanges: true } }]);
 
     // A name already used in another grouping of the same project is rejected too.
     const other = await (await get()).createApplication({ name: 'create-other' });
@@ -105,6 +105,15 @@ describe('Project environments', () => {
     expect((await createProjectEnvironment(target.id, json({ name: '', protectionTier: 'standard' }), get)).status).toBe(400);
     expect((await createProjectEnvironment(target.id, json({ name: 'x', protectionTier: 'bogus' }), get)).status).toBe(400);
     expect((await createProjectEnvironment(randomUUID(), json({ name: 'x' }), get)).status).toBe(404);
+
+    // Reviewing off for a new environment asks first, as in Settings; nothing is saved until it is accepted.
+    const unasked = await createProjectEnvironment(target.id, json({ name: 'fast', reviewChanges: false }), get);
+    expect(unasked.status).toBe(409);
+    expect((await unasked.json() as { warnings: { code: string }[] }).warnings.map(warning => warning.code)).toEqual(['review_changes_off']);
+    expect((await harness.pool.query('SELECT 1 FROM environments WHERE cloud_target_id = $1 AND name = $2', [target.id, 'fast'])).rowCount).toBe(0);
+    const fast = await createProjectEnvironment(target.id, json({ name: 'fast', reviewChanges: false, confirmOverrides: ['review_changes_off'] }), get);
+    expect(fast.status).toBe(201);
+    expect(await fast.json()).toMatchObject({ name: 'fast', reviewChanges: false });
 
     // Any signed-in account may create a protected Environment: Soldeck has no roles of its own.
     expect((await createProjectEnvironment(target.id, json({ name: 'locked', protectionTier: 'protected' }), as('operator'))).status).toBe(201);

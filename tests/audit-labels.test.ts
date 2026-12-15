@@ -86,7 +86,7 @@ describe('activity categories', () => {
     expect(auditActionCategory('something_new')).toBe('infrastructure');
     expect(actionsForCategory('billing')).toEqual([
       'billing_export_config_cleared', 'billing_export_config_saved', 'billing_refresh',
-      'cloud_audit_completed', 'cloud_audit_requested',
+      'cloud_audit_completed', 'cloud_audit_requested', 'install_cost_confirmation_changed',
     ]);
   });
 });

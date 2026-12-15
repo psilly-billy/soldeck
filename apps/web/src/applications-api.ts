@@ -152,7 +152,7 @@ export function listEnvironments(id: string, get: GetApplications = getApplicati
 }
 
 export function createEnvironment(id: string, request: Request, get: GetApplications = getApplications) {
-  return respondWrite(request, async (actor, input) => (await get(actor)).createEnvironment(id, input), 201);
+  return respondWrite(request, async (actor, input, confirmed) => (await get(actor)).createEnvironment(id, input, confirmed), 201);
 }
 
 export function viewEnvironment(id: string, get: GetApplications = getApplications, request?: Request) {
@@ -205,5 +205,5 @@ export function listProjectEnvironments(cloudTargetId: string, get: GetApplicati
 
 /** `POST /api/cloud-targets/{id}/environments` with `{ name, protectionTier }`. */
 export function createProjectEnvironment(cloudTargetId: string, request: Request, get: GetApplications = getApplications) {
-  return respondWrite(request, async (actor, input) => (await get(actor)).createProjectEnvironment(cloudTargetId, input), 201);
+  return respondWrite(request, async (actor, input, confirmed) => (await get(actor)).createProjectEnvironment(cloudTargetId, input, confirmed), 201);
 }

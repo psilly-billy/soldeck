@@ -25,6 +25,7 @@ import {
   acquireStateLock, releaseStateLock, stateLockKey, StateLockHeldError, stateRecordsKey, takesStateLock, TofuLockArgumentError, withoutTofuLock,
   type TofuStateLockStore,
 } from '@soldeck/gcp/tofu-state-lock';
+import { noteLockHolder, removeLockHolder } from '@soldeck/gcp/tofu-lock-holder';
 import { defaultProviderCacheDir, repairProviderCache, withProviderCache } from './tofu-provider-cache';
 
 export { resolveTofuBinary };
@@ -60,6 +61,11 @@ export interface TofuCommandOptions {
   signal?: AbortSignal;
   /** Milliseconds. Default `TOFU_COMMAND_TIMEOUT_MS`: every command has a limit. */
   timeout?: number;
+  /**
+   * Called synchronously once the program was started, with its process number: the lock Soldeck
+   * holds for the command records it on this computer (`tofu-lock-holder.ts`).
+   */
+  onSpawn?: (pid: number) => void;
 }
 
 export type TofuExecutor = (args: readonly string[], options: TofuCommandOptions) => Promise<string>;
@@ -597,6 +603,7 @@ export function executeTofu(args: readonly string[], options: TofuCommandOptions
       reject(new TofuCommandFailure(tofuStartFailureMessage(binary, tofuStartFailureCode(error, true)!)));
       return;
     }
+    if (child?.pid !== undefined) options.onSpawn?.(child.pid);
     timer = setTimeout(() => stop('timeout'), timeoutMs);
     options.signal?.addEventListener('abort', onAbort, { once: true });
   });
@@ -631,6 +638,8 @@ export interface TofuSessionOptions {
    * OpenTofu takes its own lock, which a hard stop can leave behind.
    */
   stateLock?: TofuStateLockStore | null;
+  /** This install: written into the lock, so a later worker of this install can prove a stopped worker's lock free. */
+  installId?: string;
 }
 
 /**
@@ -682,11 +691,12 @@ export async function initTofuSession(options: TofuSessionOptions): Promise<Tofu
   /** Runs one command; one that takes OpenTofu's state lock runs under Soldeck's lock instead. */
   const runCommand = async (args: readonly string[], withToken: boolean, signal: AbortSignal | undefined, own: Record<string, string> = {}) => {
     const env = await commandEnv(withToken, args, signal, own);
-    const run = (commandArgs: readonly string[]) => runExec(commandArgs, {
+    const run = (commandArgs: readonly string[], onSpawn?: (pid: number) => void) => runExec(commandArgs, {
       cwd: options.cwd,
       env,
       ...(signal ? { signal } : {}),
       ...(options.timeout !== undefined ? { timeout: options.timeout } : {}),
+      ...(onSpawn ? { onSpawn } : {}),
     });
     if (!lockStore) return run(args);
     let locking: boolean;
@@ -704,7 +714,8 @@ export async function initTofuSession(options: TofuSessionOptions): Promise<Tofu
     const key = stateLockKey(options.prefix);
     let held;
     try {
-      held = await acquireStateLock(lockStore, { bucket: options.bucket, key, args, signal });
+      held = await acquireStateLock(lockStore, { bucket: options.bucket, key, args, signal,
+        ...(options.installId ? { installId: options.installId } : {}) });
     } catch (error) {
       stoppedBefore(signal, args);
       if (error instanceof StateLockHeldError) throw new TofuCommandFailure(error.message, { cause: error });
@@ -712,8 +723,19 @@ export async function initTofuSession(options: TofuSessionOptions): Promise<Tofu
       throw new TofuCommandFailure(`Soldeck could not take OpenTofu's lock on the records (gs://${options.bucket}/${key}), so OpenTofu ${tofuCommandStep(args)} did not start.${detail}`,
         { cause: error });
     }
+    // Recorded on this computer before and right after OpenTofu starts: a worker stopped hard leaves
+    // the number of the OpenTofu process, which a later worker checks before it removes the lock.
+    const holder = { key: held.key, generation: held.generation, workerPid: process.pid };
+    // A record that says "OpenTofu not started yet" must never stay while OpenTofu runs: when this
+    // write fails, the earlier record is removed (the lock is then never removed by itself), and when
+    // that fails too, OpenTofu does not start.
+    if (!noteLockHolder({ ...holder, stage: 'starting', tofuPids: [] }) && !removeLockHolder(held.key)) {
+      await releaseStateLock(lockStore, options.bucket, held);
+      throw new TofuCommandFailure(`Soldeck could not write its note of OpenTofu's lock on this computer (in the .local folder of Soldeck), `
+        + `so OpenTofu ${tofuCommandStep(args)} did not start. Check that the disk is not full and that no other program holds files in that folder, then try again.`);
+    }
     try {
-      return await run(withoutTofuLock(args));
+      return await run(withoutTofuLock(args), pid => noteLockHolder({ ...holder, stage: 'running', tofuPids: [pid] }));
     } finally {
       // The promise of the command settles only once the OpenTofu process has ended, however it
       // ended (`executeTofu`), so nothing of this command can write the records any more.
@@ -834,6 +856,11 @@ export async function writePrivateFile(path: string, data: string | Uint8Array, 
 export async function copyPrivateFile(source: string, target: string, fs: PrivateFileSystem = nodeFileSystem): Promise<void> {
   await fs.copyFile(source, target);
   await fs.chmod(target, PRIVATE_FILE_MODE);
+}
+
+/** Removes one file of a working folder; a file that is not there is not an error. */
+export async function removePrivateFile(path: string): Promise<void> {
+  await rm(path, { force: true });
 }
 
 /**

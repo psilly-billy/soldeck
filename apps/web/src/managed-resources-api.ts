@@ -8,13 +8,13 @@ import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { requestJson } from './json-body';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
-import { getRuntime } from './runtime';
+import { getBucketsPort, getRuntime } from './runtime';
 
 type GetResources = (actor: ActorContext) => Promise<ReturnType<typeof managedResources>>;
 
 export async function getManagedResources(actor: ActorContext) {
   const { pool, boss } = await getRuntime();
-  return managedResources(pool, boss, actor);
+  return managedResources(pool, boss, actor, { bucketsPort: getBucketsPort() });
 }
 
 const answer = (run: () => Promise<unknown>, status = 200) => respond(run, {

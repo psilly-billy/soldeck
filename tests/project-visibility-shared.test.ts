@@ -1,10 +1,10 @@
 /**
  * Account-scoping regression tests for shared lookups (ADR 0006):
- * - GAP-6: systemResourceConfig() and bucket responses / creation warnings
- * - GAP-9: billing resolveEnableTargets() guidance
- * - GAP-12: cross-project requestId conflict responses (IAM & state-location)
- * - GAP-5: countWaitingBackgroundWork() excluding jobs held back for hidden projects
- * - GAP-13: in-memory account-discovery and project-creation caches after access revocation
+ * - systemResourceConfig() and bucket responses / creation warnings
+ * - billing resolveEnableTargets() guidance
+ * - cross-project requestId conflict responses (IAM & state-location)
+ * - countWaitingBackgroundWork() excluding jobs held back for hidden projects
+ * - in-memory account-discovery and project-creation caches after access revocation
  */
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
@@ -132,7 +132,7 @@ afterAll(async () => {
 }, 60_000);
 
 describe('Account-scoping in shared lookups', () => {
-  test('GAP-6: systemResourceConfig hides hidden state buckets while protecting shared former buckets generically', async () => {
+  test('systemResourceConfig hides hidden state buckets while protecting shared former buckets generically', async () => {
     const extListRoute = await import('../apps/web/src/app/api/external-resources/route');
     const extGetRoute = await import('../apps/web/src/app/api/external-resources/[id]/route');
     const extDelRoute = await import('../apps/web/src/app/api/external-resources/[id]/delete/route');
@@ -338,7 +338,7 @@ describe('Account-scoping in shared lookups', () => {
     }
   });
 
-  test('GAP-9: billing guidance omits cloudTargetId for a hidden billing project and includes it when reachable', async () => {
+  test('billing guidance omits cloudTargetId for a hidden billing project and includes it when reachable', async () => {
     const billingRoute = await import('../apps/web/src/app/api/cloud-targets/[id]/billing/route');
     const rev = randomUUID();
     await pool.query(
@@ -405,7 +405,7 @@ describe('Account-scoping in shared lookups', () => {
     }
   });
 
-  test('GAP-12: cross-project requestId returns 409 without earlier request fields; same-project keeps correlationId', async () => {
+  test('cross-project requestId returns 409 without earlier request fields; same-project keeps correlationId', async () => {
     const iamBindingsRoute = await import('../apps/web/src/app/api/cloud-targets/[id]/iam/bindings/route');
     const stateMoveRoute = await import('../apps/web/src/app/api/cloud-targets/[id]/state-location/move/route');
 
@@ -517,7 +517,7 @@ describe('Account-scoping in shared lookups', () => {
     }
   });
 
-  test('GAP-5: countWaitingBackgroundWork leaves out hidden project jobs and keeps full count when reachable', async () => {
+  test('countWaitingBackgroundWork leaves out hidden project jobs and keeps full count when reachable', async () => {
     const { getRuntime } = await import('../apps/web/src/runtime');
     const { countWaitingBackgroundWork } = await import('../packages/db/src/background-work');
     const { boss } = await getRuntime();
@@ -600,7 +600,7 @@ describe('Account-scoping in shared lookups', () => {
     }
   });
 
-  test('GAP-13: in-memory recentlyCreated, hierarchy cache, and finished project-creation runs leave out hidden projects', async () => {
+  test('in-memory recentlyCreated, hierarchy cache, and finished project-creation runs leave out hidden projects', async () => {
     const {
       accountDiscoveryRoutes, noteCreatedProject, resetAccountDiscovery, setAccountDiscoveryDependencies,
     } = await import('../apps/web/src/account-discovery-api');

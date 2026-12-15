@@ -154,6 +154,8 @@ const INSERTED = 'A value written into the new deployment row. insertDeployment 
 const NOT_AN_ID_IN: Record<string, string> = {
   'findEnvironment lock': LOCK, 'findChange lock': LOCK, 'resolveResource lock': LOCK, 'resolveTargetEnvironment lock': LOCK,
   'findDeployment includeLogs': A_NAME,
+  'managedResources.removeResource bucketWarnings': 'The warnings about a bucket\'s files that its caller counted in Google Cloud; no id.',
+  'managedResources.removeResource bucketCounted': 'The bucket name and file count its caller counted in Google Cloud, written into the audit entry; the bucket is found by resourceId.',
   'resolveResource expectedType': A_NAME, 'resolveResource allowForeignInstall': A_NAME,
   'lockTrafficService allowDisconnected': A_NAME,
   'readCloneTargets sourceOwnership': AN_ORIGIN, 'readCloneTargets targetInstanceName': A_NAME,
@@ -308,6 +310,7 @@ const TAKE_NO_ID: Record<string, string> = {
   takeOverInstall: INSTALL_ANSWER,
   closeTakeOverNotice: INSTALL_ANSWER,
   answerInstallCopy: INSTALL_ANSWER,
+  updateInstallSettings: 'Takes no id of a row: it changes the one settings row of this install (the amount above which a change asks first). tests/cost-confirmation.test.ts checks it.',
   requestProjectCreation: CREATION,
   readProjectCreation: CREATION,
   recentCreations: CREATION,

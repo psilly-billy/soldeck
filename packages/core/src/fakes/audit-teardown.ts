@@ -198,8 +198,7 @@ export class FakeEnvironmentDestroyAdapter implements EnvironmentDestroyPort {
     return {
       planRef,
       planDigest,
-      preview: buildDestroyPreview(context.environmentName,
-        context.managedResources.map(resource => ({ ...resource, status: 'planned for deletion' }))),
+      preview: buildDestroyPreview(context.environmentName, context.managedResources),
     };
   }
 
@@ -217,6 +216,14 @@ export class FakeEnvironmentDestroyAdapter implements EnvironmentDestroyPort {
     if (this.savedPlan(context, plan).phase !== 'planned') {
       throw new Error('Destruction already started with this saved plan. Recovery is required.');
     }
+  }
+
+  /** Lock IDs the user released through teardown recovery, in order. */
+  readonly releasedLocks: string[] = [];
+
+  async releaseRecordsLock(context: Readonly<EnvironmentDestroyContext>, lockId: string) {
+    context.signal?.throwIfAborted();
+    this.releasedLocks.push(lockId);
   }
 
   async reconcileEnvironmentDestroy(context: Readonly<EnvironmentDestroyContext>, plan: TeardownPlanIdentity) {

@@ -6,7 +6,9 @@ import {
   type StructuralStateVersion,
 } from '@soldeck/core';
 import { artifactJson, readArtifact, writtenGeneration, type StructuralArtifactStore } from './structural-artifact-store';
-import { describeStateLock, removeRememberedStateLock, StateLockHeldError } from './tofu-state-lock';
+import {
+  describeStateLock, removeAbandonedStateLock, removeRememberedStateLock, StateLockHeldError, type ThisComputer,
+} from './tofu-state-lock';
 
 const phases = ['apply_started', 'applied', 'sql_users_reconciled', 'complete', 'apply_outcome_unknown', 'abandoned'] as const;
 type ApplyPhase = typeof phases[number];
@@ -19,6 +21,12 @@ export interface ApplyCheckpoint {
   executorStatus?: 'pending' | 'running' | 'finished';
   executorLeaseExpiresAt?: string;
   executorHeartbeatAt?: string;
+  /**
+   * When this apply started, by this computer's clock (absent in checkpoints of older versions). A
+   * resource OpenTofu's records lost is taken into them only when Google made it after this time
+   * (opentofu-lost-creates.ts).
+   */
+  applyStartedAt?: string;
   recoveryReason?: string;
   abandonment?: { actor: string; evidenceRef: string; state: StructuralStateVersion | null };
 }
@@ -67,6 +75,7 @@ export async function openApplyJournal(store: StructuralArtifactStore, prefix: s
         (checkpoint.executorStatus !== undefined && !['pending', 'running', 'finished'].includes(checkpoint.executorStatus)) ||
         (checkpoint.executorLeaseExpiresAt !== undefined && !validTimestamp(checkpoint.executorLeaseExpiresAt)) ||
         (checkpoint.executorHeartbeatAt !== undefined && !validTimestamp(checkpoint.executorHeartbeatAt)) ||
+        (checkpoint.applyStartedAt !== undefined && !validTimestamp(checkpoint.applyStartedAt)) ||
         (checkpoint.phase === 'apply_outcome_unknown' && typeof checkpoint.recoveryReason !== 'string') ||
         (checkpoint.phase === 'abandoned' && (!checkpoint.abandonment ||
           typeof checkpoint.abandonment.actor !== 'string' || !checkpoint.abandonment.actor ||
@@ -133,25 +142,34 @@ export async function readBackendState(store: StructuralArtifactStore, backendPr
 
 /**
  * Throws when OpenTofu's lock on the records of `backendPrefix` is there. The message
- * (`describeStateLock`) says who took it, when, its ID, and how to release it by hand: Soldeck
- * removes only a lock its own command took, right after that command (see `tofu-state-lock.ts`), so
- * a lock found here may belong to a program that is still working.
+ * (`describeStateLock`) says who took it, when, its ID, and how to release it. Soldeck removes a
+ * lock its own command took right after that command (see `tofu-state-lock.ts`), so a lock found
+ * here may belong to a program that is still working.
  *
- * One exception: a lock this worker took and could not remove after its command ended (or whose
- * creation's answer was lost) is removed here, by its generation (`removeRememberedStateLock`).
+ * Two exceptions, both removed by their generation:
+ * - a lock this worker took and could not remove after its command ended (or whose creation's answer
+ *   was lost) (`removeRememberedStateLock`);
+ * - with `installId`, the lock a stopped worker of this install on this computer left, once this
+ *   computer proves nothing of its command still runs (`removeAbandonedStateLock`).
  */
-export async function assertBackendUnlocked(store: StructuralArtifactStore, backendPrefix: string) {
+export async function assertBackendUnlocked(
+  store: StructuralArtifactStore, backendPrefix: string, options: { installId?: string; computer?: Partial<ThisComputer> } = {},
+) {
   const key = environmentBackendLockKey(backendPrefix);
-  const lock = await store.exists(key);
-  if (lock.kind === 'storage_error') throw new Error('The OpenTofu backend lock could not be inspected.');
-  if (!lock.value) return;
-  const held = await store.get(key).catch(() => null);
-  if (held?.kind === 'not_found') return;
-  // A failed removal stays remembered, and the lock is described as held.
-  if (held?.kind === 'ok' && await removeRememberedStateLock(store, key, held.value).catch(() => false)) return;
-  // The message names the object by its full gs:// address, so the bucket is the store's own.
-  const bucket = store.location?.startsWith('gs://') ? store.location.slice('gs://'.length) : null;
-  throw new StateLockHeldError(describeStateLock(bucket || null, key, held?.kind === 'ok' ? held.value : null));
+  // A lock removed here is looked at once more: somebody may have taken a new one meanwhile.
+  for (let attempt = 0; ; attempt++) {
+    const lock = await store.exists(key);
+    if (lock.kind === 'storage_error') throw new Error('The OpenTofu backend lock could not be inspected.');
+    if (!lock.value) return;
+    const held = await store.get(key).catch(() => null);
+    if (held?.kind === 'not_found') return;
+    // A failed removal stays remembered, and the lock is described as held.
+    if (attempt < 2 && held?.kind === 'ok' && (await removeRememberedStateLock(store, key, held.value).catch(() => false) ||
+        await removeAbandonedStateLock(store, key, held.value, options.installId, options.computer).catch(() => false))) continue;
+    // The message names the object by its full gs:// address, so the bucket is the store's own.
+    const bucket = store.location?.startsWith('gs://') ? store.location.slice('gs://'.length) : null;
+    throw new StateLockHeldError(describeStateLock(bucket || null, key, held?.kind === 'ok' ? held.value : null, undefined, options));
+  }
 }
 
 interface TofuResource {
@@ -234,17 +252,38 @@ export function stateHasAdvanced(state: StructuralStateVersion | null, before: S
   return !!state && (!before || state.lineage === before.lineage && state.serial > before.serial);
 }
 
+/**
+ * The executor of `checkpoint` provably runs no OpenTofu any more, so an absent lock and unmoved
+ * records mean what they say: it never got to change the records (it stopped before OpenTofu started,
+ * or OpenTofu was stopped before it wrote them). True when its lease ran out (it renews the lease
+ * while OpenTofu runs, and starts OpenTofu only within it), when it never launched (`pending`), or
+ * when it recorded that it finished. An executor without a lease (an older Soldeck) proves nothing.
+ */
+export function executorProvablyStopped(checkpoint: ApplyCheckpoint) {
+  if (checkpoint.executorStatus === 'finished' || checkpoint.executorStatus === 'pending') return true;
+  return checkpoint.executorStatus === 'running' && checkpoint.executorLeaseExpiresAt !== undefined && !hasLiveExecutorLease(checkpoint);
+}
+
+/** OpenTofu's verification plan still wants changes: what they are, as people read them. */
+export class RemainingChangesError extends Error {
+  constructor(readonly remaining: NonNullable<TofuPlanView['resource_changes']>, message = 'OpenTofu verification found remaining changes.') {
+    super(message);
+    this.name = 'RemainingChangesError';
+  }
+}
+
 export async function verifyInterruptedApply(
   store: StructuralArtifactStore,
   backendPrefix: string,
   started: ApplyCheckpoint,
   approved: TofuPlanView,
-  verify: () => Promise<{ persistedState: StateView; refreshedState: StateView }>,
+  verify: () => Promise<{ persistedState: StateView; refreshedState: StateView; stateAfterImport?: StructuralStateVersion | null }>,
   requireAdvancement = true,
   allowAbsentState = false,
+  installId?: string,
 ): Promise<string | null> {
   try {
-    await assertBackendUnlocked(store, backendPrefix);
+    await assertBackendUnlocked(store, backendPrefix, { installId });
     const state = await readBackendStateVersion(store, backendPrefix);
     const before = started.preApplyState;
     const stateMatchesBaseline = state
@@ -257,12 +296,13 @@ export async function verifyInterruptedApply(
     if (requireAdvancement && (!state || !stateHasAdvanced(state, before))) {
       return 'Backend state has not advanced on the recorded lineage. The previous executor may still be starting.';
     }
-    const { persistedState, refreshedState } = await verify();
+    const { persistedState, refreshedState, stateAfterImport } = await verify();
     if (!matchesApprovedResources(approved, persistedState) || !matchesApprovedResources(approved, refreshedState)) {
       return 'Persisted or refreshed resource identities differ from the approved plan.';
     }
-    await assertBackendUnlocked(store, backendPrefix);
-    if (!sameStateVersion(await readBackendStateVersion(store, backendPrefix), state)) {
+    await assertBackendUnlocked(store, backendPrefix, { installId });
+    // Soldeck's own import of a resource Google made moved the records on: they must be as it left them.
+    if (!sameStateVersion(await readBackendStateVersion(store, backendPrefix), stateAfterImport === undefined ? state : stateAfterImport)) {
       return 'Backend state changed during verification.';
     }
     return null;
@@ -271,6 +311,8 @@ export async function verifyInterruptedApply(
     const held = error instanceof StateLockHeldError ? error
       : error instanceof Error && error.cause instanceof StateLockHeldError ? error.cause : null;
     if (held) return held.message;
+    // What is left is said as it is (the runner names each part).
+    if (error instanceof RemainingChangesError) return error.message;
     return 'Soldeck could not confirm afterwards which parts of the change were made.';
   }
 }

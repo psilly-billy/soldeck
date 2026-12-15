@@ -18,14 +18,15 @@ import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { requestJson } from './json-body';
-import { getRuntime } from './runtime';
+import { getBucketsPort, getRuntime } from './runtime';
 
 export type AuditTeardownService = ReturnType<typeof cloudAuditsAndTeardown>;
 export type GetAuditTeardown = (actor: ActorContext) => Promise<AuditTeardownService>;
 
 export async function getAuditTeardown(actor: ActorContext): Promise<AuditTeardownService> {
   const { pool, boss } = await getRuntime();
-  return cloudAuditsAndTeardown(pool, boss, actor);
+  // Counts the files of the buckets a teardown deletes, as the signed-in account (see requestTeardown).
+  return cloudAuditsAndTeardown(pool, boss, actor, { bucketsPort: getBucketsPort() });
 }
 
 const answer = (run: () => Promise<unknown>, status = 200): Promise<Response> => respond(run, {

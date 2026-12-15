@@ -61,6 +61,23 @@ export async function readDatabaseDiskSize(projectId: string, instanceName: stri
   return size;
 }
 
+/**
+ * Google's creation time of a Cloud SQL instance (`createTime`) or a VPC network
+ * (`creationTimestamp`), which OpenTofu does not show; null when Google has no such resource. Used
+ * only to prove that an apply made a resource OpenTofu's records lost (opentofu-lost-creates.ts).
+ */
+export async function readCreationTime(kind: 'sql_instance' | 'network', projectId: string, name: string, accessToken: string): Promise<string | null> {
+  const url = kind === 'sql_instance'
+    ? `https://sqladmin.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/instances/${encodeURIComponent(name)}?fields=createTime`
+    : `https://compute.googleapis.com/compute/v1/projects/${encodeURIComponent(projectId)}/global/networks/${encodeURIComponent(name)}?fields=creationTimestamp`;
+  const response = await fetchGoogleApi(url, accessToken, { timeoutMs: 15_000 });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Could not read when Google Cloud made "${name}" (HTTP ${response.status}).`);
+  const body = await readGoogleJson<{ createTime?: unknown; creationTimestamp?: unknown }>(response);
+  const time = kind === 'sql_instance' ? body.createTime : body.creationTimestamp;
+  return typeof time === 'string' && time ? time : null;
+}
+
 export function requiredApisForResources(resources: readonly PlannedResource[]): string[] {
   const apis = new Set<string>();
   for (const resource of resources) {

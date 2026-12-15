@@ -90,7 +90,8 @@ describe('a change that waits for approval', () => {
     const target = await harness.targets.register({ projectId: `wait-${name}`, displayName: name, defaultRegion: 'us-central1' });
     const created = await applications(harness.pool, ORG).createProjectEnvironment(target.id, {
       name, protectionTier: options.protectionTier ?? 'standard', ...(options.reviewChanges === undefined ? {} : { reviewChanges: options.reviewChanges }),
-    });
+    // Reviewing off for a new environment is asked, as in Settings.
+    }, new Set(options.reviewChanges === false ? ['review_changes_off'] : []));
     return { ...created, projectId: target.projectId, targetId: target.id };
   }
   async function settled(changeId: string) {
@@ -386,6 +387,8 @@ describe('a change that waits for approval', () => {
 
     it('keeps reviewing on when a Protected environment that never stored it is lowered, and says so', async () => {
       const env = await environment('old-protected', { protectionTier: 'protected' });
+      // A row from before Protected environments stored it.
+      await harness.pool.query('UPDATE environments SET review_changes = false WHERE id = $1', [env.id]);
       expect((await stored(env.id)).review).toBe(false);
       const asked = await setProtectionTier(env.id, request({ protectionTier: 'standard' }), get);
       const [warning] = (await asked.json()).warnings;

@@ -73,7 +73,7 @@ describe('the records lock message from the worker', () => {
     const shown = plainMessage(`OpenTofu apply outcome is unknown. ${worker}`);
     expect(shown).not.toContain('Another run was still working');
     expect(shown).toContain("The lock on this environment's records is still held. OpenTofu on another computer took it for a plan at 2026-12-09 14:01 UTC; its lock ID is 1765276860123456.");
-    expect(shown).toContain('"tofu force-unlock -force 1765276860123456"');
+    expect(shown).toContain('"Release the lock and check again"');
     expect(shown).toContain('gs://records-bucket/soldeck/org-1/env-1/default.tflock if its generation is still 1765276860123456');
     expect(plainMessage(shown)).toBe(shown);
   });

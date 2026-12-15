@@ -24,7 +24,7 @@ test('the runtime schema version tracks the newest numbered migration', () => {
   const versions = readdirSync(new URL('../packages/db/src/migrations/', import.meta.url))
     .map(name => Number(/^(\d+)-.*\.ts$/.exec(name)?.[1] ?? 0));
   expect(DATABASE_SCHEMA_VERSION).toBe(Math.max(...versions));
-  expect(DATABASE_SCHEMA_VERSION).toBe(62);
+  expect(DATABASE_SCHEMA_VERSION).toBe(63);
 });
 
 test('upgrades an earlier version-29 installation with missing polling metadata', async () => {

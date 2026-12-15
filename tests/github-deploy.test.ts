@@ -65,7 +65,7 @@ describe('Deploy from GitHub', () => {
     const target = await harness.targets.register({ projectId: 'github-deploy-' + name, displayName: name, defaultRegion: 'us-central1' });
     const workspace = applications(harness.pool, admin);
     const app = await workspace.createApplication({ name });
-    return workspace.createEnvironment(app.id, { name, protectionTier, cloudTargetId: target.id });
+    return workspace.createEnvironment(app.id, { reviewChanges: false, name, protectionTier, cloudTargetId: target.id }, new Set(['review_changes_off']));
   }
 
   function input(name: string) {

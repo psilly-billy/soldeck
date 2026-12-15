@@ -7,6 +7,8 @@ import type { PgBoss } from 'pg-boss';
 import { CloudTargetNotFound } from '../../core/src/index';
 import { isUuid } from '../../core/src/applications';
 import type { ManageableResourceType } from '../../core/src/external-resources';
+import type { BucketsPort } from '../../core/src/buckets';
+import { bucketCountsForAudit, countBuckets, teardownBucketsWarning, type CountedBucket } from './bucket-deletion-contents';
 import {
   DatabaseDeleteRequestError, parseDatabaseDeletionBackup, type DatabaseDeletionBackup, type DatabaseDeletionChoice,
 } from '../../core/src/database-deletion';
@@ -24,7 +26,13 @@ import {
   ensureAuditTeardownQueues, enqueueTeardown,
 } from './internal/audit-teardown-records';
 
-export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string | ActorContext) {
+/**
+ * `bucketsPort` counts the files of the Environment's buckets in Google Cloud when a teardown is
+ * asked for and when it is confirmed (see `bucketsWarning`). Without it every bucket counts as
+ * "could not be listed", so a teardown that deletes buckets is still asked about them.
+ */
+export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string | ActorContext,
+  ports: { bucketsPort?: Pick<BucketsPort, 'listObjectVersions'> } = {}) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
   /** Requests (a signed-in actor) answer `waiting_for_change`; internal callers wait as before. */
@@ -39,6 +47,41 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
   const environmentMissing = () => new ManagedResourceNotFound('Environment not found.');
   const auditMissing = () => new CloudAuditNotFound('Project cost scan report not found.');
   const teardownMissing = () => new TeardownNotFound('Environment teardown Operation not found.');
+
+  /** The buckets a teardown of this Environment deletes: those Soldeck created and may have made in Google Cloud. */
+  async function teardownBucketNames(db: Pool | PoolClient, environmentId: string): Promise<string[]> {
+    const { rows } = await db.query<{ name: string }>(
+      `SELECT name FROM managed_resources
+       WHERE organization_id = $1 AND environment_id = $2 AND resource_type = 'bucket' AND adoption IS NULL
+         AND NOT (status = 'healthy' AND applied_spec IS NULL)
+       ORDER BY name`, [organizationId, environmentId]);
+    return rows.map(row => row.name);
+  }
+
+  /**
+   * Counts the files in each bucket now, in Google Cloud, outside any transaction (a listing may take
+   * seconds). OpenTofu deletes the buckets with everything in them, so the count goes into the
+   * `not_empty` warning the teardown asks first.
+   */
+  async function countTeardownBuckets(projectId: string, bucketNames: readonly string[]): Promise<CountedBucket[]> {
+    if (!bucketNames.length) return [];
+    if (!ports.bucketsPort) {
+      return bucketNames.map(bucketName => ({ bucketName, objects: { status: 'unavailable', reason: 'Soldeck cannot reach Cloud Storage here' } }));
+    }
+    return countBuckets(ports.bucketsPort, projectId, bucketNames);
+  }
+
+  /**
+   * The warning for the buckets of `bucketNames`, from `counted`. A bucket that appeared after the
+   * count (it was not counted) is named as one whose files could not be listed.
+   */
+  /** `counted` null: nothing was counted (the project was disconnected, or the teardown changed while Soldeck looked). */
+  function bucketsWarning(environmentName: string, bucketNames: readonly string[], counted: readonly CountedBucket[] | null) {
+    const reason = counted ? 'it was added after Soldeck counted the files' : 'Soldeck could not reach the project to count the files just now';
+    return teardownBucketsWarning(environmentName, bucketNames.map(bucketName => counted?.find(bucket => bucket.bucketName === bucketName)
+      ?? { bucketName, objects: { status: 'unavailable', reason } }));
+  }
+
   return {
     async requestCloudAudit(cloudTargetId: string): Promise<CloudAuditReport> {
       await refuseHidden(pool, cloudTargetId, projectMissing);
@@ -112,7 +155,10 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
       within?: { client?: PoolClient; recordOverrides?: readonly string[] }): Promise<EnvironmentTeardownRun> {
       await refuseHidden(within?.client ?? pool, environmentId, environmentMissing);
       await ensureAuditTeardownQueues(boss);
-      await findEnvironment(within?.client ?? pool, organizationId, environmentId);
+      const found = await findEnvironment(within?.client ?? pool, organizationId, environmentId);
+      // An Application deletion asked about every bucket's files itself, before it starts its teardowns.
+      const counted = within || found.disconnected ? null
+        : await countTeardownBuckets(found.projectId, await teardownBucketNames(pool, environmentId));
       const start = async (client: PoolClient) => {
         const environment = await findEnvironment(client, organizationId, environmentId, 'FOR UPDATE OF e');
         if (environment.disconnected) {
@@ -147,9 +193,12 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
           message: `Tearing down deletes everything Soldeck created in ${environment.name} from Google Cloud`
             + `${resources.length ? ` (${resources.length} ${resources.length === 1 ? 'resource' : 'resources'})` : ''}. It cannot be undone.`,
         };
+        const bucketNames = resources.filter(resource => resource.resourceType === 'bucket').map(resource => resource.name);
+        const bucketFiles = counted ? bucketsWarning(environment.name, bucketNames, counted) : null;
         let acceptedOverrides: string[] = acceptedWarnings;
         if (!databases.length) {
-          acceptedOverrides = [...acceptedWarnings, ...requireOverrides(confirmOverrides, [permanentDelete]).map(warning => warning.code)];
+          acceptedOverrides = [...acceptedWarnings, ...requireOverrides(confirmOverrides, [permanentDelete, bucketFiles])
+            .map(warning => warning.code)];
         }
         if (databases.length) {
           try {
@@ -162,7 +211,7 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
               : error.message);
           }
           // Deleting without a final backup is the user's choice, asked once more as a warning.
-          acceptedOverrides = [...acceptedWarnings, ...requireOverrides(confirmOverrides, [permanentDelete, databaseBackup.mode === 'none' && {
+          acceptedOverrides = [...acceptedWarnings, ...requireOverrides(confirmOverrides, [permanentDelete, bucketFiles, databaseBackup.mode === 'none' && {
             code: 'skip_safety_step',
             message: `Tearing down deletes ${databases.map(database => database.name).join(', ')} without a final backup. `
               + 'Their data and all of their backups are gone for good.',
@@ -192,6 +241,7 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
             protectionTier: environment.protectionTier,
             managedResourceCount: resources.length,
             ...(databaseBackup ? { databaseBackup, databases: databases.map(database => database.name) } : {}),
+            ...(counted?.length ? { buckets: bucketCountsForAudit(counted) } : {}),
             ...(acceptedOverrides.length ? { acceptedOverrides } : {}),
           },
         );
@@ -207,6 +257,14 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
       await refuseHidden(pool, teardownId, teardownMissing);
       await ensureAuditTeardownQueues(boss);
       const queue = requestQueue({});
+      // The files are counted again now, just before the deletion starts (the request may be hours old).
+      const { rows: [unlocked] } = await pool.query<{ environmentId: string }>(
+        `SELECT environment_id AS "environmentId" FROM environment_teardowns
+         WHERE organization_id = $1 AND id = $2 AND status = 'awaiting_confirmation'`,
+        [organizationId, teardownId]);
+      const target = unlocked ? await findEnvironment(pool, organizationId, unlocked.environmentId) : null;
+      const counted = target && !target.disconnected
+        ? await countTeardownBuckets(target.projectId, await teardownBucketNames(pool, target.id)) : null;
       return transaction(pool, async client => {
         const { rows: [pending] } = await client.query<TeardownRow>(
           `SELECT ${teardownColumns}, confirmation_token AS "confirmationToken"
@@ -237,6 +295,11 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
         if (!pending.planRef || !pending.planDigest || expectedPlanDigest !== pending.planDigest) {
           throw new TeardownInvalidPlanConfirmationError('Confirm the current saved Environment teardown plan digest.');
         }
+        // Asked on every confirmation with the count just made: an answer given with the request named an older count.
+        const bucketFiles = bucketsWarning(environment.name, await teardownBucketNames(client, environment.id),
+          counted && unlocked?.environmentId === environment.id ? counted : null);
+        await recordTeardownOverrides(client, organizationId, pending.id,
+          requireOverrides(confirmOverrides, [bucketFiles]).map(warning => warning.code));
 
         const { rows: [confirmed] } = await client.query<EnvironmentTeardownRun>(
           `UPDATE environment_teardowns
@@ -322,6 +385,10 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
       if (input?.action !== 'replan' && input?.action !== 'reverify_and_resume') {
         throw new TeardownInvalidStateError('Select a valid teardown recovery action.');
       }
+      if (input.releaseLockId !== undefined && (typeof input.releaseLockId !== 'string' || !/^\d{1,30}$/.test(input.releaseLockId))) {
+        throw new TeardownInvalidStateError('Send the lock ID shown in the message, digits only.');
+      }
+      const release = input.releaseLockId ? { releaseLockId: input.releaseLockId } : {};
       await refuseHidden(pool, teardownId, teardownMissing);
       await ensureAuditTeardownQueues(boss);
       const queue = requestQueue({});
@@ -358,15 +425,16 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
             [organizationId, teardownId],
           );
           result = rows[0];
-          await enqueueTeardown(client, boss, { organizationId, teardownId });
+          await enqueueTeardown(client, boss, { organizationId, teardownId, ...release });
         } else {
           if (!teardown.planRef || !teardown.planDigest || teardown.confirmedPlanDigest !== teardown.planDigest) {
             throw new TeardownInvalidStateError('This teardown has no confirmed saved plan. Create a fresh plan.');
           }
-          await enqueueTeardown(client, boss, { organizationId, teardownId, reconcilePlanRef: teardown.planRef });
+          await enqueueTeardown(client, boss, { organizationId, teardownId, reconcilePlanRef: teardown.planRef, ...release });
         }
         await appendTeardownAuditLog(client, environment, actorName, 'environment_teardown_recovery_requested',
-          'queued', { teardownId, action: input.action, planDigest: teardown.planDigest });
+          'queued', { teardownId, action: input.action, planDigest: teardown.planDigest,
+            ...(input.releaseLockId ? { releasedLockId: input.releaseLockId } : {}) });
         return result;
       }, queue);
     },

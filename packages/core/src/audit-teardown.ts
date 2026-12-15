@@ -1,3 +1,4 @@
+import { teardownPreviewText } from './teardown-preview';
 import type { ProtectionTier } from './applications';
 import type { CloudSqlInstanceDeletion } from './database-deletion';
 import { InvalidConfirmationError } from './managed-resources';
@@ -324,6 +325,11 @@ export interface TeardownSavedPlan {
 export interface TeardownRecoveryRequest {
   action: 'reverify_and_resume' | 'replan';
   confirmationText?: string;
+  /**
+   * The lock ID of OpenTofu's lock on the records that the user confirmed nothing else works under:
+   * released first, by exactly that ID (`releaseStateLockByHand`), then the chosen action runs.
+   */
+  releaseLockId?: string;
   /** Accepted "Are you sure?" warnings (packages/core/src/overrides.ts). */
   confirmOverrides?: ReadonlySet<string>;
 }
@@ -334,6 +340,8 @@ export interface EnvironmentDestroyPort {
   planEnvironmentDestroy(context: Readonly<EnvironmentDestroyContext>): Promise<TeardownSavedPlan>;
   verifyEnvironmentDestroyPlan(context: Readonly<EnvironmentDestroyContext>, plan: TeardownPlanIdentity): Promise<void>;
   destroyEnvironment(context: Readonly<EnvironmentDestroyContext>, plan?: TeardownPlanIdentity): Promise<EnvironmentDestroyResult>;
+  /** Releases OpenTofu's lock on this environment's records, only while its lock ID is still `lockId`. */
+  releaseRecordsLock?(context: Readonly<EnvironmentDestroyContext>, lockId: string): Promise<void>;
   reconcileEnvironmentDestroy?(context: Readonly<EnvironmentDestroyContext>, plan: TeardownPlanIdentity):
     Promise<{ outcome: 'applied' } | { outcome: 'recovery_required'; reason: string }>;
 }
@@ -353,16 +361,23 @@ export class TeardownNetworkDelayError extends Error {
   }
 }
 
+const PREVIEW_LABELS: Record<ManageableResourceType, string> = {
+  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket',
+};
+
+/**
+ * The fake cloud mode's teardown preview: the same wording as the real one (teardown-preview.ts),
+ * with no counts it could only have made up.
+ */
 export function buildDestroyPreview(
   environmentName: string,
-  resources: readonly { resourceType: ManageableResourceType; name: string; status: string }[],
+  resources: readonly { resourceType: ManageableResourceType; name: string }[],
 ): string {
-  const header = `Environment teardown inventory summary for "${environmentName}"`;
-  const lines = resources.map(
-    resource => `- ${resource.resourceType} ${resource.name} (status: ${resource.status})`,
-  );
-  const summary = `Managed Resources listed: ${resources.length}. Teardown also destroys supporting infrastructure, including networking and service accounts. It empties and deletes Managed Cloud Storage buckets (force_destroy = true). Existing GCP resources in this project will not be touched.`;
-  return [header, ...(lines.length > 0 ? lines : ['(No Managed Resources currently provisioned in this Environment.)']), summary].join('\n');
+  return teardownPreviewText({
+    environmentName,
+    items: resources.map(resource => ({ label: PREVIEW_LABELS[resource.resourceType], name: resource.name })),
+    supporting: null,
+  });
 }
 
 export class UnconfiguredCloudAuditAdapter implements CloudAuditPort {

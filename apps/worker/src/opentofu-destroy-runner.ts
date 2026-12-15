@@ -1,6 +1,7 @@
 // Tearing an environment down with OpenTofu: the destroy plan, its checks and its apply, and the
 // runtime roles and Cloud SQL deletions that go with it.
 import { OpenTofuRunnerBase, type TeardownPlan } from './opentofu-runner-base';
+import { releaseStateLockByHand } from '@soldeck/gcp/tofu-state-lock';
 import {
   type ApplyCheckpoint,
   assertBackendUnlocked,
@@ -8,9 +9,11 @@ import {
   managedTofuResources,
   parseTofuPlanView,
   readBackendStateVersion,
+  RemainingChangesError,
   verifyInterruptedApply,
 } from '@soldeck/gcp/structural-apply-recovery';
 import {
+  environmentBackendLockKey,
   type EnvironmentDestroyContext,
   type OpenTofuEnvironment,
   PreviewOutdatedError,
@@ -32,6 +35,7 @@ import {
   assertInstallMarkerAllows,
 } from './install-marker';
 import { assertNoLockedBucketDeletion, assertSqlDeletionAllowed, liftedProtectionLine } from './opentofu-plan-checks';
+import { countTeardownBucketFiles, describeTeardown, plannedBucketDeletions } from './teardown-preview';
 
 /** Databases of the teardown Soldeck never recorded as applied (see `assertSqlDeletionAllowed`). */
 function neverAppliedDatabases(context: Readonly<EnvironmentDestroyContext>): Set<string> {
@@ -91,8 +95,8 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
     });
     const backend = statePrefix(context);
     await assertInstallMarkerAllows(store, context, context.confirmedOverrides);
-    return this.run(environment, this.moduleDirectory, [], async (cwd, run) => {
-      await assertBackendUnlocked(store, backend);
+    return this.run(environment, this.moduleDirectory, [], async (cwd, run, token) => {
+      await assertBackendUnlocked(store, backend, { installId: context.installId });
       const plannedState = await readBackendStateVersion(store, backend);
       await run(['plan', '-destroy', '-input=false', '-lock-timeout=60s', '-out=' + planFile]);
       const view = await run(['show', '-json', planFile]);
@@ -108,20 +112,19 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
       const sqlPreview = this.sqlDeletionPreview(plannedSqlDeletions(approved), context.databaseDeletions);
       const iamMembers = await this.destroyIamMembers(context);
       const runtimeBindings = await this.destroyRuntimeBindings(context);
-      const preview = [
-        `Saved destroy plan for Environment "${context.environmentName}"`,
-        'Supporting infrastructure is included. Managed Cloud Storage buckets can be emptied and deleted (force_destroy = true).',
-        ...deletions.map(resource => `- Delete ${resource.address}${resource.type === 'google_storage_bucket'
-          ? ` (force_destroy = ${String(resource.change.before?.force_destroy ?? 'unknown')})` : ''}`),
-        'IAM cleanup revokes Environment-owned runtime Cloud SQL bindings, including deleted principals.',
-        ...runtimeBindings.map(binding => `- Revoke ${binding}`),
-        ...(this.reconcileIamUser ? iamMembers.map(member => `- Check Cloud SQL instance-user binding for ${member}`) : []),
-        ...lifted.map(liftedProtectionLine),
-      ].join('\n') + sqlPreview;
+      // Each bucket with the number of files in it now, read as the signed-in account (not with an injected executor).
+      const buckets = plannedBucketDeletions(deletions);
+      const bucketFiles = this.options.execute || !buckets.length ? undefined
+        : await countTeardownBucketFiles(context.projectId, token, buckets, { signal: context.signal });
+      const preview = describeTeardown({
+        environmentName: context.environmentName, deletions, view: approved, managedResources: context.managedResources,
+        bucketFiles, runtimeBindingCount: runtimeBindings.length, removesSqlSignIn: Boolean(this.reconcileIamUser) && iamMembers.length > 0,
+        notes: lifted.map(liftedProtectionLine),
+      }) + sqlPreview;
       const planRef = randomUUID();
       const prefix = structuralPlanKey(environment, planRef);
       const variables = await readFile(join(cwd, varsFile));
-      await assertSavedPlanStateCurrent(store, backend, plannedState);
+      await assertSavedPlanStateCurrent(store, backend, plannedState, { installId: context.installId });
       const planDigest = await publishBundle(store, prefix, environment, bucket, cwd, variables, view, {
         plannedState, nativeName: context.environmentName, externalDatabaseBindings: [],
         desiredRuntimeSqlBindings: [], desiredRuntimeSqlUsers: [], desiredCloudSqlIamMembers: [],
@@ -149,7 +152,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
   async verifyEnvironmentDestroyPlan(context: Readonly<EnvironmentDestroyContext>, plan: TeardownPlan) {
     const saved = await this.loadDestroyPlan(context, plan);
     if (saved.checkpoint) throw new Error('Destruction already started with this saved plan. Recovery is required.');
-    await assertSavedPlanStateCurrent(await this.store(context), statePrefix(context), saved.bundle.metadata.plannedState);
+    await assertSavedPlanStateCurrent(await this.store(context), statePrefix(context), saved.bundle.metadata.plannedState, { installId: context.installId });
     // A destroy preview that waited is checked against Google Cloud first, as a change is (see assertPreviewCurrent).
     const reason = await this.outdatedReason(saved.bundle.metadata.plannedAt, async () =>
       this.run(saved.environment, saved.bundle.files, null, async (_cwd, run) => {
@@ -169,10 +172,10 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
     const sqlDeletions = plannedSqlDeletions(saved.bundle.approved);
     const sqlChoices = sqlDeletions.primaries.length
       ? requireDeletionChoices(sqlDeletions.primaries, context.databaseDeletions) : null;
-    await assertSavedPlanStateCurrent(store, backend, saved.bundle.metadata.plannedState);
+    await assertSavedPlanStateCurrent(store, backend, saved.bundle.metadata.plannedState, { installId: context.installId });
     await this.run(saved.environment, saved.bundle.files, null, async (_cwd, run, token) => {
       await this.assertDestroyIamScope(context, saved.scope);
-      const preApplyState = await assertSavedPlanStateCurrent(store, backend, saved.bundle.metadata.plannedState);
+      const preApplyState = await assertSavedPlanStateCurrent(store, backend, saved.bundle.metadata.plannedState, { installId: context.installId });
       context.signal?.throwIfAborted();
       const started: ApplyCheckpoint = {
         phase: 'apply_started', planDigest: plan.planDigest, changeId: context.teardownId, runId: randomUUID(),
@@ -183,7 +186,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
       const signal = context.signal ? AbortSignal.any([context.signal, heartbeat.signal]) : heartbeat.signal;
       const finished: ApplyCheckpoint = { ...started, executorStatus: 'finished' };
       try {
-        await assertSavedPlanStateCurrent(store, backend, preApplyState);
+        await assertSavedPlanStateCurrent(store, backend, preApplyState, { installId: context.installId });
         signal.throwIfAborted();
         await this.reconcileRoles(context, [], true);
         signal.throwIfAborted();
@@ -192,7 +195,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
           signal.throwIfAborted();
           await this.reconcileIamUser(context, [], saved.scope.iamMembers, { revokeOnly: true });
         }
-        await assertSavedPlanStateCurrent(store, backend, preApplyState);
+        await assertSavedPlanStateCurrent(store, backend, preApplyState, { installId: context.installId });
         const launch = await heartbeat.renew();
         signal.throwIfAborted();
         if (!hasLiveExecutorLease(launch)) throw new Error('The executor lease expired before OpenTofu could start.');
@@ -218,6 +221,12 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
     return this.destroyResult(context);
   }
 
+  /** Releases the lock on this environment's records the user confirmed in the app, by exactly its lock ID. */
+  async releaseRecordsLock(context: Readonly<EnvironmentDestroyContext>, lockId: string) {
+    const store = await this.store(context);
+    await releaseStateLockByHand(store, environmentBackendLockKey(statePrefix(context)), lockId);
+  }
+
   async reconcileEnvironmentDestroy(context: Readonly<EnvironmentDestroyContext>, plan: TeardownPlan) {
     const recovery = (reason: string) => ({ outcome: 'recovery_required' as const, reason });
     const saved = await this.loadDestroyPlan(context, plan).catch(error => {
@@ -235,13 +244,17 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
         const persistedState = JSON.parse(await run(['show', '-json']));
         if (!/^1\.[0-9]+$/.test(persistedState?.format_version)) throw new Error('Invalid backend state view.');
         const verification = 'verify-destroy.tfplan';
-        await run(['plan', '-destroy', '-input=false', '-lock-timeout=0s', '-detailed-exitcode', '-out=' + verification]);
+        // No -detailed-exitcode: with it OpenTofu exits with 2 when resources remain, which reads as a
+        // failed command; what remains is read from the saved plan instead.
+        await run(['plan', '-destroy', '-input=false', '-lock-timeout=0s', '-out=' + verification]);
         const verified = parseTofuPlanView(await run(['show', '-json', verification]));
-        if (verified.resource_changes?.some(resource => resource.mode === 'managed' && resource.change.actions.join(',') !== 'no-op')) {
-          throw new Error('OpenTofu verification found resources remaining.');
+        const remaining = verified.resource_changes?.filter(resource => resource.mode === 'managed' && resource.change.actions.join(',') !== 'no-op') ?? [];
+        if (remaining.length) {
+          throw new RemainingChangesError(remaining, `OpenTofu verification found resources remaining: the teardown has not deleted ${remaining.length === 1 ? 'one resource' : `${remaining.length} resources`} yet. `
+            + 'Choose "Prepare teardown again" to make a new teardown preview of what is left.');
         }
         return { persistedState, refreshedState: verified.prior_state ?? {} };
-      }, context.signal), !hasReceipt, hasReceipt);
+      }, context.signal), !hasReceipt, hasReceipt, context.installId);
     context.signal?.throwIfAborted();
     if (reason) return recovery(reason);
     if (checkpoint.phase !== 'complete') {

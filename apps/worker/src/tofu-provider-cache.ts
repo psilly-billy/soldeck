@@ -26,9 +26,12 @@ import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 
-/** The cache folder of this checkout. `.local/` is ignored by git. */
+/**
+ * The cache folder of this checkout. `.local/` is ignored by git. `SOLDECK_PROVIDER_CACHE_DIR`
+ * replaces it (the tests give each test file its own, tests/local-folders.ts).
+ */
 export function defaultProviderCacheDir(): string {
-  return fileURLToPath(new URL('../../../.local/opentofu-providers', import.meta.url));
+  return process.env.SOLDECK_PROVIDER_CACHE_DIR || fileURLToPath(new URL('../../../.local/opentofu-providers', import.meta.url));
 }
 
 /** The lock folder inside the cache. OpenTofu ignores a folder it does not know there. */

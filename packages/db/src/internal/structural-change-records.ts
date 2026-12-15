@@ -293,7 +293,7 @@ export async function reconcileStuckChangesEverywhere(pool: Pool, hiddenCloudTar
 export function recoveryAuditDetails({ request }: StructuralRecoveryCommand) {
   return request.action === 'abandon_for_replan'
     ? { recoveryAction: request.action, evidenceRef: request.evidenceRef, explanation: request.explanation }
-    : { recoveryAction: request.action };
+    : { recoveryAction: request.action, ...(request.releaseLockId ? { releasedLockId: request.releaseLockId } : {}) };
 }
 
 /**

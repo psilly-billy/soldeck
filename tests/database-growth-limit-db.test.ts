@@ -37,7 +37,7 @@ describe('storage growth limit of stored databases', () => {
   async function environment(name: string) {
     const app = applications(harness.pool, organizationId);
     const application = await app.createApplication({ name: 'App ' + name });
-    return app.createEnvironment(application.id, { name, protectionTier: 'standard', cloudTargetId });
+    return app.createEnvironment(application.id, { reviewChanges: false, name, protectionTier: 'standard', cloudTargetId }, new Set(['review_changes_off']));
   }
 
   async function settled(id: string) {
@@ -138,8 +138,14 @@ describe('storage growth limit of stored databases', () => {
     expect(opsPort.databaseClones).toHaveLength(2);
     expect(opsPort.databaseClones[1]).toMatchObject({ storageGrowthLimitGb: 250 });
 
-    // Entering 0 keeps no limit: the preview says so, and 0 reaches the worker (which sets 0 on the clone).
-    const unlimited = await ops().requestDatabaseClone('managed', source.id, env.id, 'unlimited-copy-3', undefined, 0);
+    // Entering 0 keeps no limit: it is asked first (storage that can only grow), then the preview says so,
+    // and 0 reaches the worker (which sets 0 on the clone).
+    await expect(ops().requestDatabaseClone('managed', source.id, env.id, 'unlimited-copy-3', undefined, 0)).rejects.toMatchObject({
+      code: 'confirmation_required',
+      warnings: [expect.objectContaining({ code: 'high_cost', message: expect.stringContaining('The storage of unlimited-copy-3 increases on its own with no limit') })],
+    });
+    const unlimited = await day2Operations(harness.pool, harness.boss, { actor: 'test-operator', organizationId }, opsPort, new Set(['high_cost']))
+      .requestDatabaseClone('managed', source.id, env.id, 'unlimited-copy-3', undefined, 0);
     expect(unlimited.previewSummary).toContain('Storage growth limit of the clone: no limit.');
     expect(unlimited.previewSummary).toContain('Its disk can grow with no limit.');
     await finished(unlimited.id);

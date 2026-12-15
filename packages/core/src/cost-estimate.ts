@@ -106,6 +106,14 @@ function storageRate(prices: RegionPrices, regional: boolean) {
   return regional ? prices.sqlSsdGibHa : prices.sqlSsdGib;
 }
 
+/**
+ * A database's storage growth limit in GB: null when its storage grows with no limit, undefined
+ * when it does not grow on its own. Read from the spec alone, so it is known without a price.
+ */
+export function databaseStorageGrowthLimit(spec: unknown): number | null | undefined {
+  return storageGrowthLimit(record(spec));
+}
+
 function storageGrowthLimit(spec: Record<string, unknown>): number | null | undefined {
   if (spec.diskAutoresize === false) return undefined;
   const limit = wholeNumber(spec.diskAutoresizeLimitGb, 0);

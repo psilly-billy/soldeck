@@ -7,7 +7,8 @@
  * The last part runs the real `tofu` against a local stand-in for Cloud Storage, with a hard stop
  * of a running `apply`, and the documented `tofu force-unlock` step. Nothing talks to Google.
  */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -17,7 +18,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GcsStructuralArtifactStore, type StructuralArtifactStore } from '../packages/gcp/src/structural-artifact-store';
 import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 import { assertBackendUnlocked, verifyInterruptedApply } from '../packages/gcp/src/structural-apply-recovery';
-import { initTofuSession, resolveTofuBinary, type TofuExecutor } from '../apps/worker/src/tofu-command';
+import { initTofuSession, resolveTofuBinary, stopProcessTree, type TofuExecutor } from '../apps/worker/src/tofu-command';
+import { processRuns, readLockHolder } from '../packages/gcp/src/tofu-lock-holder';
 import {
   acquireStateLock, describeStateLock, forgetUnreleasedStateLocks, lockTimeoutMs, releaseStateLock, StateLockHeldError,
   stateLockKey, stateRecordsKey, takesStateLock, TofuLockArgumentError, withoutTofuLock, type TofuStateLockStore,
@@ -67,6 +69,7 @@ describe('taking and removing the lock', () => {
     const info = JSON.parse(object.kind === 'ok' ? object.value.bytes.toString() : '{}');
     expect(info).toMatchObject({ Operation: 'OperationTypeApply', Path: `gs://example-records/${KEY}`, Version: 'soldeck' });
     expect(info.Info).toMatch(/^Soldeck \(worker \d+\): OpenTofu apply$/);
+    expect(info.Who).toBe(`soldeck@${hostname()}`);
     expect(Date.parse(info.Created)).not.toBeNaN();
     expect(await releaseStateLock(store, 'example-records', held)).toBe(true);
     expect((await store.exists(KEY))).toEqual({ kind: 'ok', value: false });
@@ -96,10 +99,12 @@ describe('taking and removing the lock', () => {
     expect(waits).toEqual([2_000, 2_000, 1_000]);
     const generation = (await store.get(KEY) as { value: { generation: string } }).value.generation;
     expect(error!.message).toBe('The OpenTofu backend lock is held. OpenTofu on another computer took it for an apply at 2026-12-09 14:01 UTC; '
-      + `its lock ID is ${generation}. Soldeck removes only a lock its own command took, once that command has ended, so another program may `
-      + 'still be working on these records. If none is (no Soldeck worker and no OpenTofu run by hand is working on this Environment), '
-      + `release it: run "tofu force-unlock -force ${generation}" in a folder set up for these records, or delete the object `
+      + `its lock ID is ${generation}. Soldeck removes a lock by itself only when it can prove that the program that took it has stopped, so another program may `
+      + 'still be working on these records. If none is (no Soldeck worker and no OpenTofu run by hand is working on this Environment): '
+      + 'where a change or a teardown waits for you to recover it, use "Release the lock and check again" there; otherwise delete the object '
       + `gs://example-records/${KEY} if its generation is still ${generation}. See "OpenTofu's lock on the records is held" in the troubleshooting guide.`);
+    // No command line to type.
+    expect(error!.message).not.toContain('tofu force-unlock');
     // The name of the computer's user is not repeated.
     expect(error!.message).not.toContain('someone');
     // The lock is untouched.
@@ -234,7 +239,7 @@ describe('recovery that finds a lock', () => {
     await store.put(KEY, foreignLock(), '0');
     const error = await assertBackendUnlocked(store, 'example/prefix').then(() => null, failure => failure as Error);
     expect(error?.message).toMatch(/^The OpenTofu backend lock is held\. OpenTofu on another computer took it for an apply at 2026-12-09 14:01 UTC; its lock ID is 1\. /);
-    expect(error?.message).toContain('tofu force-unlock -force 1');
+    expect(error?.message).toContain('"Release the lock and check again"');
     // And the reason of an interrupted apply carries the same sentence.
     const reason = await verifyInterruptedApply(store, 'example/prefix',
       { phase: 'apply_started', planDigest: 'a'.repeat(64), changeId: 'c', runId: 'r', preApplyState: null },
@@ -443,7 +448,7 @@ describe.skipIf(!tofuInstalled)('a hard stop of a real OpenTofu apply (local sta
     const { run } = await session();
     const held = await run(['plan', '-input=false', '-no-color', '-lock-timeout=0s', '-out=p.tfplan']).then(() => null, failure => failure as Error);
     expect(held?.message).toMatch(new RegExp(`^The OpenTofu backend lock is held\\. OpenTofu on this computer took it for an apply at .+; its lock ID is ${left!.generation}\\.`));
-    expect(held?.message).toContain(`tofu force-unlock -force ${left!.generation}`);
+    expect(held?.message).toContain(`if its generation is still ${left!.generation}`);
     expect(lockObject()).toBe(left);
 
     // The documented step, with the ID from the message, releases exactly that lock.
@@ -452,6 +457,88 @@ describe.skipIf(!tofuInstalled)('a hard stop of a real OpenTofu apply (local sta
     expect(lockObject()).toBeUndefined();
     await expect(run(['plan', '-input=false', '-no-color', '-lock-timeout=0s', '-out=p.tfplan'])).resolves.toBeDefined();
   }, 180_000);
+});
+
+describe.skipIf(!tofuInstalled)('a worker stopped hard in the middle of a real OpenTofu apply (local stand-in for Cloud Storage)', () => {
+  const INSTALL = '6f1c2b8e-4d3a-4c55-9a1e-0b7d2c3e4f50';
+  const repository = join(import.meta.dirname, '..');
+  const url = (path: string) => pathToFileURL(join(repository, path)).href;
+  /** The worker: takes Soldeck's lock and runs plan and apply of the slow module, as the runner does. */
+  const WORKER = `import { initTofuSession } from ${JSON.stringify(url('apps/worker/src/tofu-command.ts'))};
+import { GcsStructuralArtifactStore } from ${JSON.stringify(url('packages/gcp/src/structural-artifact-store.ts'))};
+const [origin, cwd, installId] = process.argv.slice(2);
+const store = new GcsStructuralArtifactStore('example-records', async () => 'made-up-token', fetch, { origin, retryDelaysMs: [] });
+const run = await initTofuSession({
+  cwd, bucket: 'example-records', prefix: 'example/prefix', timeout: 600000, stateLock: store, installId,
+  extraEnv: { GOOGLE_BACKEND_STORAGE_CUSTOM_ENDPOINT: origin + '/storage/v1/' },
+  describeCredentials: async () => ({ path: null }), accessToken: async () => 'made-up-token',
+});
+await run(['plan', '-input=false', '-no-color', '-lock-timeout=60s', '-out=saved.tfplan']);
+await run(['apply', '-input=false', '-no-color', '-lock-timeout=60s', 'saved.tfplan']);
+`;
+
+  it('keeps the lock while the OpenTofu it started still runs, and removes it once that has ended; the next plan then runs', async () => {
+    const storage = await startFakeStorage();
+    const root = await mkdtemp(join(tmpdir(), 'soldeck-stopped-worker-'));
+    const holders = join(root, 'holders');
+    const cwd = join(root, 'work');
+    let tofuPid: number | undefined;
+    try {
+      await mkdir(cwd, { recursive: true });
+      // The provisioner runs outside the working folder and ends by itself: on Windows it outlives OpenTofu and would keep the folder busy.
+      const elsewhere = JSON.stringify(tmpdir().replaceAll('\\', '/'));
+      await writeFile(join(cwd, 'main.tf'), SLOW_MODULE
+        .replace('provisioner "local-exec" {', `provisioner "local-exec" {\n    working_dir = ${elsewhere}`)
+        .replace('-n 600', '-n 120').replace('sleep 600', 'sleep 120'));
+      await writeFile(join(root, 'worker.mts'), WORKER);
+      const worker = spawn(process.execPath, ['--import', 'tsx', join(root, 'worker.mts'), storage.origin, cwd, INSTALL], {
+        cwd: repository, env: { ...process.env, SOLDECK_LOCK_HOLDER_DIR: holders }, stdio: 'ignore', windowsHide: true,
+      });
+      const exited = new Promise(resolve => worker.once('exit', resolve));
+      const lockObject = () => storage.objects.get(`example-records/${KEY}`);
+      // The apply is under way: Soldeck's lock is there, and the OpenTofu process is recorded on this computer.
+      await vi.waitFor(() => {
+        const lock = lockObject();
+        expect(lock && JSON.parse(lock.bytes.toString()).Operation).toBe('OperationTypeApply');
+        expect(readLockHolder(KEY, String(lock!.generation), holders)?.stage).toBe('running');
+      }, { timeout: 90_000, interval: 250 });
+      await new Promise(resolve => setTimeout(resolve, 3_000));
+      // A hard stop of the worker alone (Task Manager, kill -9): OpenTofu, which it started, is not stopped with it.
+      worker.kill('SIGKILL');
+      await exited;
+      const lock = lockObject()!;
+      expect(lock, 'the stopped worker could not remove its lock').toBeDefined();
+      expect(JSON.parse(lock.bytes.toString()).Info).toBe(`Soldeck (worker ${worker.pid}, install ${INSTALL}): OpenTofu apply`);
+      tofuPid = readLockHolder(KEY, String(lock.generation), holders)!.tofuPids[0]!;
+      const store = new GcsStructuralArtifactStore('example-records', async () => 'made-up-token', fetch, { origin: storage.origin, retryDelaysMs: [] });
+      const check = () => assertBackendUnlocked(store, 'example/prefix', { installId: INSTALL, computer: { holderDirectory: holders } });
+      if (processRuns(tofuPid)) {
+        // OpenTofu still runs (and could still write the records): the lock stays.
+        await expect(check()).rejects.toThrow(/^The OpenTofu backend lock is held\. A Soldeck worker on this computer took it for an apply/);
+        expect(lockObject()).toBe(lock);
+        if (process.platform === 'win32') stopProcessTree({ pid: tofuPid, kill: () => true });
+        else process.kill(tofuPid, 'SIGKILL');
+        await vi.waitFor(() => expect(processRuns(tofuPid!)).toBe(false), { timeout: 30_000, interval: 200 });
+      }
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await expect(check()).resolves.toBeUndefined();
+      expect(lockObject()).toBeUndefined();
+      // The next command works without anybody touching the bucket.
+      const run = await initTofuSession({
+        cwd, bucket: 'example-records', prefix: 'example/prefix', timeout: 120_000, stateLock: store, installId: INSTALL,
+        extraEnv: { GOOGLE_BACKEND_STORAGE_CUSTOM_ENDPOINT: `${storage.origin}/storage/v1/` },
+        describeCredentials: async () => ({ path: null }), accessToken: async () => 'made-up-token',
+      });
+      await expect(run(['plan', '-input=false', '-no-color', '-lock-timeout=0s', '-out=again.tfplan'])).resolves.toBeDefined();
+    } finally {
+      if (tofuPid && processRuns(tofuPid)) {
+        if (process.platform === 'win32') stopProcessTree({ pid: tofuPid, kill: () => true });
+        else process.kill(tofuPid, 'SIGKILL');
+      }
+      await storage.close();
+      await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+    }
+  }, 240_000);
 });
 
 describe('arguments read the way OpenTofu reads them', () => {

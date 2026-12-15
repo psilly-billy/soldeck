@@ -1,0 +1,54 @@
+/** How an unfinished change is told to people: what is done, what is not yet, and which databases it left. */
+import type { PlannedResource } from '@soldeck/core';
+import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
+import { planResourceLabel, planResourceName, resourceLabels } from './plan-names';
+import { pendingChanges } from './structural-transient-retry';
+
+export type PlannedChange = NonNullable<TofuPlanView['resource_changes']>[number];
+
+/**
+ * A resource change as people read it, e.g. "create Scheduler job nightly". A resource whose name
+ * is known only after it is made (a service account) is named as the preview names it, from `names`.
+ */
+export function describeResourceChange(change: PlannedChange, names: ReadonlyMap<string, string> = new Map()) {
+  const values = (change.change.before ?? change.change.after ?? {}) as { name?: unknown };
+  const action = change.change.actions.includes('delete') && change.change.actions.includes('create') ? 'replace'
+    : change.change.actions.includes('delete') ? 'delete'
+    : change.change.actions.includes('create') ? 'create' : 'update';
+  if (typeof values.name !== 'string' || !values.name) {
+    const { index, name: resourceName } = change as PlannedChange & { index?: unknown; name?: string };
+    const shown = planResourceName(names, index, resourceName ?? '');
+    return `${action} ${planResourceLabel(change.type, resourceName)}${shown ? ` ${shown}` : ''}`;
+  }
+  return `${action} ${resourceLabels.get(change.type) ?? change.type} ${values.name.split('/').pop()}`;
+}
+
+/**
+ * What a fresh plan after an apply that did not finish says: which parts of the approved change are
+ * in place, and which are not yet, by name.
+ */
+export function describeRemainingParts(
+  approved: TofuPlanView, remaining: readonly PlannedChange[], names: ReadonlyMap<string, string>, notes: readonly string[],
+) {
+  const left = new Set(remaining.map(change => change.address));
+  const done = pendingChanges(approved).filter(change => !left.has(change.address));
+  return [
+    'The change is not complete in Google Cloud.',
+    ...done.length ? [`Done: ${done.map(change => describeResourceChange(change, names)).join('; ')}.`] : [],
+    `Not done yet: ${remaining.map(change => describeResourceChange(change, names)).join('; ')}.`,
+    ...notes,
+  ].join(' ');
+}
+
+/**
+ * Databases an apply that did not finish asked for with deletion protection on, and that Soldeck
+ * never recorded as applied: whatever of them is in OpenTofu's state was created by that apply,
+ * with the protection Soldeck itself set (see `assertSqlDeletionAllowed`).
+ */
+export function leftoverDatabases(applied: readonly PlannedResource[], attempted: readonly PlannedResource[]): Set<string> {
+  const names = (list: readonly PlannedResource[], protectedOnly: boolean) => list.flatMap(resource =>
+    resource.resourceType === 'database' && (!protectedOnly || resource.spec.deletionProtection === true)
+      ? [String(resource.spec.name)] : []);
+  const recorded = new Set(names(applied, false));
+  return new Set(names(attempted, true).filter(name => !recorded.has(name)));
+}

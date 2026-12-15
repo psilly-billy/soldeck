@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { EyeOff, Fingerprint, UserCheck } from 'lucide-react';
+import { CircleDollarSign, EyeOff, Fingerprint, UserCheck } from 'lucide-react';
 import { AuthGate } from '@/components/auth-gate';
 import { PageHeading } from '@/components/page-heading';
 import { UnreachableProjects } from '@/components/unreachable-projects';
@@ -8,8 +8,10 @@ import { SectionHeader } from '@/components/workspace/primitives';
 import { describeCredentials, type CredentialsDescription } from '@soldeck/gcp/gcp-user-credentials';
 import { readGoogleSessionState } from '../../google-session';
 import { getCloudTargets } from '../../runtime';
+import { readSettingsOfInstall } from '../../install-settings-api';
 import { resolvePageAuth } from '../../server-auth';
 import { AccountSettings } from './account-settings';
+import { CostConfirmationSettings } from './cost-confirmation-settings';
 import { PrivacySettings } from './privacy-settings';
 
 export const dynamic = 'force-dynamic';
@@ -32,10 +34,12 @@ export default async function SettingsPage() {
   if (auth.status !== 'authenticated') {
     return <AuthGate status={auth.status} message={auth.message} />;
   }
-  const [session, credentials, unreachable] = await Promise.all([
+  const [session, credentials, unreachable, installSettings] = await Promise.all([
     readGoogleSessionState(), credentialsLocation(),
     // Read-only: the stored projects this account can no longer reach (IDs only of those it reached before).
     getCloudTargets(auth.actor).then(targets => targets.unreachable()),
+    // Read-only: the install's settings, with the defaults for what was never saved.
+    readSettingsOfInstall(),
   ]);
   return (
     <main id="main-content" className="page-content">
@@ -62,6 +66,14 @@ export default async function SettingsPage() {
             description="Blur personal and account details for screenshots and people looking at your screen. This is not a security feature."
           />
           <PrivacySettings />
+        </section>
+        <section id="cost" className="grid gap-3 scroll-mt-6" aria-label="Expensive changes">
+          <SectionHeader
+            title="Expensive changes"
+            icon={<CircleDollarSign size={15} className="text-muted-foreground" aria-hidden="true" />}
+            description="When Soldeck asks before a change that adds to your Google Cloud bill. One setting for this whole install."
+          />
+          <CostConfirmationSettings initialUsd={installSettings.costConfirmationUsd} />
         </section>
         <section id="install" className="grid gap-3 scroll-mt-6" aria-label="Install">
           <SectionHeader

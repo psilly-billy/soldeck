@@ -51,7 +51,7 @@ describe('a settings change that rolls out, in the structural worker', () => {
 
   async function environment(name: string) {
     const target = await harness.targets.register({ projectId: `rollout-${name}`, displayName: name, defaultRegion: 'us-central1' });
-    const created = await applications(harness.pool, DEFAULT_ORGANIZATION_ID).createProjectEnvironment(target.id, { name, protectionTier: 'standard' });
+    const created = await applications(harness.pool, DEFAULT_ORGANIZATION_ID).createProjectEnvironment(target.id, { reviewChanges: false, name, protectionTier: 'standard' }, new Set(['review_changes_off']));
     return { ...created, projectId: target.projectId };
   }
 
@@ -233,7 +233,7 @@ describe('the real rollout code in the structural worker, with only the cloud fa
 
   it('applies a settings change, moves the traffic to the new revision, and records it in Activity', async () => {
     const target = await harness.targets.register({ projectId: 'example-project', displayName: 'real', defaultRegion: 'us-central1' });
-    const env = await applications(harness.pool, DEFAULT_ORGANIZATION_ID).createProjectEnvironment(target.id, { name: 'real', protectionTier: 'standard' });
+    const env = await applications(harness.pool, DEFAULT_ORGANIZATION_ID).createProjectEnvironment(target.id, { reviewChanges: false, name: 'real', protectionTier: 'standard' }, new Set(['review_changes_off']));
     const { change } = await service().upsertService(env.id, serviceSpec);
     await expect.poll(async () => (await service().getChange(change.id)).status, { timeout: 20000, interval: 100 }).toBe('succeeded');
     expect(cloud.changes).toEqual([[{ type: 'revision', revision: 'checkout-00002', percent: 100 }]]);

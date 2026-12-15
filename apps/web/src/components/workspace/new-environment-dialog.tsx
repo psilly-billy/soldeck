@@ -10,7 +10,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { errorMessage, sendJson } from '@/lib/api';
+import { errorMessage, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
 
 export const TIERS: { value: ProtectionTier; title: string; description: string; icon: typeof Shield }[] = [
   {
@@ -72,13 +72,14 @@ export function NewEnvironmentDialog({ open, onOpenChange, targetId, projectId, 
     setPending(true);
     setError('');
     try {
-      const environment = await sendJson<Environment>(
+      // Reviewing off asks "Are you sure?" (review_changes_off), as it does in the environment's settings.
+      const environment = await sendWithOverrides<Environment>(
         `/api/cloud-targets/${encodeURIComponent(targetId)}/environments`,
         { name: name.trim(), protectionTier: tier, reviewChanges: tier === 'protected' || reviewChanges },
       );
       onCreated(environment);
     } catch (err) {
-      setError(errorMessage(err, 'Could not create the environment. Try again.'));
+      if (!isOverrideCancelled(err)) setError(errorMessage(err, 'Could not create the environment. Try again.'));
       setPending(false);
     }
   }

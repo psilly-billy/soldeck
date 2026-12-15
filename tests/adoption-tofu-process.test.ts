@@ -54,10 +54,17 @@ describe('where the worker starts a program', () => {
       [file.replaceAll('\\', '/'), await readFile(join(root, file), 'utf8')] as const)));
     expect(sources.size, 'a file name in both folders').toBe(files.length);
 
-    // Only three files can start a program at all. The sign-in file starts gcloud, and process-tree.ts
-    // taskkill or PowerShell to stop a program; neither starts OpenTofu.
+    // Only four files can start a program at all. The sign-in file starts gcloud, process-tree.ts
+    // taskkill or PowerShell to stop a program, and tofu-lock-holder.ts reads the boot ID (`sysctl` on
+    // macOS, `reg query` on Windows); none of them starts OpenTofu.
     const starters = [...sources].filter(([, source]) => /child_process/.test(source)).map(([file]) => file).sort();
-    expect(starters).toEqual(['gcloud-sign-in.ts', 'process-tree.ts', 'tofu-command.ts']);
+    expect(starters).toEqual(['gcloud-sign-in.ts', 'process-tree.ts', 'tofu-command.ts', 'tofu-lock-holder.ts']);
+    const bootId = sources.get('tofu-lock-holder.ts')!;
+    expect([...bootId.matchAll(/(?<![\w.])execFileSync\('(\w+)'/g)].map(match => match[1])).toEqual(['sysctl', 'reg']);
+    for (const other of ['spawn', 'spawnSync', 'exec', 'execFile', 'execSync', 'fork']) {
+      expect([...bootId.matchAll(new RegExp(`(?<![\\w.])${other}\\(`, 'g'))], other).toHaveLength(0);
+    }
+    expect([...bootId.matchAll(/(?<![\w.])execFileSync\(/g)]).toHaveLength(2);
     expect(sources.get('gcloud-sign-in.ts')).not.toMatch(/tofu/i);
     expect(sources.get('process-tree.ts')).not.toMatch(/tofu/i);
     const stopper = sources.get('process-tree.ts')!;

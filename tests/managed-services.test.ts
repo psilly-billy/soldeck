@@ -82,7 +82,7 @@ describe('Managed Service provisioning', () => {
     const targetId = name === 'dev' || name.endsWith('-cutover') ? cloudTargetId : (await harness.targets.register({
       projectId: `test-${name}`, displayName: name, defaultRegion: 'us-central1',
     })).id;
-    return app.createEnvironment(application.id, { name, protectionTier, cloudTargetId: targetId });
+    return app.createEnvironment(application.id, { reviewChanges: false, name, protectionTier, cloudTargetId: targetId }, new Set(['review_changes_off']));
   }
 
   async function submit(environmentId: string, body = serviceSpec) {
@@ -244,6 +244,23 @@ describe('Managed Service provisioning', () => {
       details: expect.objectContaining({ recoveryAction: resume.action, errorMessage: 'Backend state changed.' }),
     }));
     await expect(recoveryService().upsertService(env.id, serviceSpec)).rejects.toThrow('active structural change');
+  }, 25000);
+
+  it('ends a change whose fresh plan proved part of it is not done, saying what is left, and frees the environment', async () => {
+    const { env, change, planRef } = await interruptedService('recovery-unfinished');
+    const message = 'The change is not complete in Google Cloud. Not done yet: update Service checkout.';
+    tofu.setRecoveryOutcome(planRef, { outcome: 'unfinished', message, state });
+    // The lock ID the user saw is passed on; one that is not digits is refused.
+    await expect(recoveryService().reconcileChange(change.id, { ...resume, releaseLockId: 'gs://x' })).rejects.toThrow('lock ID');
+    await recoveryService().reconcileChange(change.id, { ...resume, releaseLockId: '1797311077271413' });
+    await waitForChange(env.id, change.id, 'failed');
+    await expect(recoveryService().getChange(change.id)).resolves.toMatchObject({ status: 'failed', errorMessage: message });
+    expect(tofu.recoveries.at(-1)?.command.request).toEqual({ ...resume, releaseLockId: '1797311077271413' });
+    expect(await recoveryAudit(change.id)).toContainEqual(expect.objectContaining({
+      outcome: 'unfinished', details: expect.objectContaining({ recoveryAction: resume.action, releasedLockId: '1797311077271413' }),
+    }));
+    // Nothing waits any more: the next change of the environment can start.
+    await expect(recoveryService().upsertService(env.id, { ...serviceSpec, maxInstances: 4 })).resolves.toBeDefined();
   }, 25000);
 
   it.each(['missing plan', 'missing recovery adapter'])('fails closed with a %s', async missing => {
@@ -638,6 +655,13 @@ describe('Managed Service provisioning', () => {
     await waitForChange(env.id, removed.change.id, 'succeeded');
     expect(lastPlanned?.attemptedSpecs?.map(resource => (resource.spec as { env?: { name: string }[] }).env?.map(variable => variable.name)))
       .toEqual([['NODE_ENV', 'DEBUG'], ['NODE_ENV', 'TRACE']]);
+    // With when each of those applies ran (and how it ended): only something Google made then can be one they made.
+    const times = (await harness.pool.query<{ id: string; started: Date; ended: Date }>(`SELECT id, drift_apply_started_at AS started,
+      completed_at AS ended FROM structural_changes WHERE id = ANY($1) ORDER BY drift_apply_started_at`, [[failed.change.id, interrupted.change.id]])).rows;
+    expect(lastPlanned?.attemptWindows).toEqual(times.map(row => ({
+      resourceId: expect.any(String), startedAt: row.started.toISOString(), endedAt: row.ended.toISOString(), errorMessage: expect.any(String),
+    })));
+    expect(lastPlanned?.attemptWindows?.map(window => window.startedAt)).not.toContain(null);
     expect(await attempted()).toEqual([]);
   }, 40000);
 

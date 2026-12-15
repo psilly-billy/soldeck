@@ -105,22 +105,38 @@ While nobody is signed in, the app shows "Background work is paused until you si
 
 Before OpenTofu changes or plans an Environment, Soldeck puts a lock object next to that Environment's records in the records bucket: `default.tflock`. While it is there, no other Soldeck run and no OpenTofu run by hand can change those records.
 
-Soldeck removes its own lock as soon as its OpenTofu command has ended, also when Soldeck had to stop the command (a cancel, the 90-minute limit, or any stop on Windows). It removes only a lock that this command took, and only if nobody has replaced it since. A lock stays in three cases:
+Soldeck removes its own lock as soon as its OpenTofu command has ended, also when Soldeck had to stop the command (a cancel, the 90-minute limit, or any stop on Windows). It removes only a lock that this command took, and only if nobody has replaced it since.
+
+When the worker itself was stopped (a crash, a power cut, Task Manager), the next worker of the same install on the same computer removes the lock it left by itself, once it can prove that nothing of that command still runs. Soldeck keeps a small note of each lock it holds on this computer, with the process numbers of the worker and of the OpenTofu it started, in `.local/tofu-lock-holders` in the Soldeck folder. The proof is one of two: the operating system says the computer was started again since the note was written (Soldeck compares the system's boot ID, never the clock), and no process with a number from the note runs now; or neither the stopped worker nor the OpenTofu program it started runs any more. When Soldeck cannot write that note before it starts OpenTofu, it does not start OpenTofu at all. The worker log then says "Soldeck removed the lock (lock ID …) a stopped Soldeck worker of this install left on its records". A lock stays in these cases:
 
 - Another program holds it: another Soldeck worker that works on the same Environment, or OpenTofu run by hand against the same records. Wait until that program has finished, then try again.
-- Soldeck itself could not remove it: the worker was stopped while the command ran, or the computer lost its connection at that moment. If the worker is still running, its next preview, apply or check of these records removes the lock (only that exact lock, by its lock ID). After a restart it does not know the lock any more, and you release it by hand.
+- Soldeck cannot prove its program has stopped: the lock was taken by another install of Soldeck or on another computer, by a Soldeck version before this one, or the worker was stopped in the very moment it started OpenTofu. The OpenTofu program a stopped worker started also keeps the lock for as long as it runs: the message then says "Soldeck's own record on this computer says that OpenTofu (process N) … is still running". Wait until it has ended (OpenTofu stops by itself within 90 minutes), or restart the computer.
+- The process number Soldeck noted is the program that `tofu` names on this computer. When `tofu` is a launcher that starts the real OpenTofu as a child (a Scoop or Chocolatey shim on Windows, for example), Soldeck notes the launcher's number; ending the launcher may leave OpenTofu running. The installers use winget and Homebrew, which start OpenTofu directly.
+- The computer lost its connection when Soldeck removed its lock. If the worker is still running, its next preview, apply or check of these records removes the lock (only that exact lock, by its lock ID).
 - OpenTofu's own lock while there are no records yet: OpenTofu takes the lock itself for the moment it writes the first, empty records of a new Environment (in `tofu init`, or in a later command if the records object was removed meanwhile), and Soldeck leaves the lock to OpenTofu then. If Soldeck stopped OpenTofu in exactly that moment, that lock stays.
 
 When an Environment's records are removed (after its teardown, or when its Application is deleted), the lock object is removed with them, whoever took it. Do not run OpenTofu by hand against an Environment you are removing.
 
-The message says who took the lock (a Soldeck worker or an OpenTofu command, on this computer or another), when, its lock ID, and the full address of the lock object (`gs://<bucket>/<folder>/default.tflock`). To release it by hand:
+The message says who took the lock (a Soldeck worker or an OpenTofu command, on this computer or another), when, its lock ID, and the full address of the lock object (`gs://<bucket>/<folder>/default.tflock`). To release it:
 
 1. Make sure nothing is working on this Environment: no other Soldeck worker running a change on it (check **System health** and the Environment's changes) and no OpenTofu that you or a script started. Releasing a lock that a running program holds can damage the records.
-2. Release exactly the lock the message names. Either:
+2. On the change or the teardown that waits for you to recover it, tick the box and choose **Release the lock and check again**. The box says "Nothing else is working on this environment right now."; when Soldeck's own note says the OpenTofu of a stopped worker may still run, it says so first and asks you to confirm that you ended that program. Soldeck releases exactly the lock the message names, and only if nobody has taken a new one meanwhile (then it says so and releases nothing), and then checks the change again (a teardown is checked again, or prepared again when it had no confirmed plan).
+3. Without a change or teardown that waits (for example when a preview or a "This is mine" claim stopped on the lock), release it by hand, then start again. Either:
    - In the Google Cloud console, open the records bucket of the project (**Cloud Storage → Buckets**), go to the folder the message names, open `default.tflock`, and check that its generation is the lock ID from the message. Then delete that object. If the generation is different, somebody took a new lock meanwhile: start again at step 1.
    - Or with the Cloud Storage command line, which checks the generation for you: `gcloud storage rm gs://<bucket>/<folder>/default.tflock --if-generation-match=<lock ID>`.
    - Or, if you use OpenTofu with these records yourself, `tofu force-unlock -force <lock ID>` in a folder set up for that bucket and prefix. OpenTofu deletes the object only if its generation is still that lock ID.
-3. In Soldeck, choose **Check again and continue** on the change that waits, or start the change again.
+
+### A change that stopped in the middle
+
+When the worker stopped while it applied a change, the change waits for your decision. Choose **Check again and continue**. Soldeck makes a fresh plan against Google Cloud:
+
+- If Google Cloud already has everything the change needed, the change is finished.
+- If part of it is not done, and nothing is working on the environment any more, the change ends with "The change is not complete in Google Cloud. Done: … Not done yet: …". Make the change again; the new preview shows exactly what is left.
+- "Google Cloud had already made … during the change that did not finish, though OpenTofu had not recorded it; Soldeck took it into the records." is information only: Google made the resource after OpenTofu stopped waiting for it (a Cloud SQL instance can take longer than the provider waits). Soldeck takes a resource in only with two proofs: it carries this environment's and this install's labels, and Google says it was created while that change ran (and Google did not refuse the change with "already exists").
+- "Google Cloud has … with this environment's labels, but Soldeck cannot prove that the change made it" means the labels match but the creation time does not (or Google does not give one, as for service accounts). It may be a copy, for example a database cloned from this one, which takes its labels along. Soldeck leaves it alone and never deletes it. Delete it, rename it or import it in Google Cloud yourself, then make the change again. In a teardown, such a resource stays in Google Cloud after the teardown.
+- "Google Cloud already has … under that name, and it was not made by this environment" means a resource of that name exists in the project without this environment's ownership labels. Soldeck does not take it over. Choose another name, or delete or import that resource first.
+
+"Discard this change and start over" is still there for a change you no longer want.
 
 ## The database
 

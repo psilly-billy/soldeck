@@ -79,7 +79,7 @@ async function stopWorkers() {
 async function environment() {
   const app = applications(harness.pool, ORG);
   const application = await app.createApplication({ name: `Queue ${randomUUID().slice(0, 6)}` });
-  return app.createEnvironment(application.id, { name: 'dev', protectionTier: 'standard', cloudTargetId });
+  return app.createEnvironment(application.id, { reviewChanges: false, name: 'dev', protectionTier: 'standard', cloudTargetId }, new Set(['review_changes_off']));
 }
 
 /** A teardown row as a restored database has it: in progress, with no job in the queue. */

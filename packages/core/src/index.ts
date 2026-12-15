@@ -98,6 +98,7 @@ export * from './drift-review';
 export * from './managed-resources';
 export * from './managed-extras';
 export * from './cost-estimate';
+export * from './cost-confirmation';
 export { GLOBAL_PRICES, PRICED_REGIONS, regionPrices, type RegionPrices } from './gcp-prices';
 export * from './database-deletion';
 export * from './managed-edits';

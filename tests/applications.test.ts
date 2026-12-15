@@ -49,8 +49,8 @@ describe('Applications and Environments', () => {
     return await response.json() as Application;
   }
 
-  async function addEnvironment(applicationId: string, name: string, cloudTargetId: string, protectionTier = 'standard') {
-    const response = await createEnvironment(applicationId, json({ name, cloudTargetId, protectionTier }), get);
+  async function addEnvironment(applicationId: string, name: string, cloudTargetId: string, protectionTier = 'standard', extra: object = {}) {
+    const response = await createEnvironment(applicationId, json({ name, cloudTargetId, protectionTier, ...extra }), get);
     expect(response.status).toBe(201);
     return await response.json() as Environment;
   }
@@ -218,10 +218,35 @@ describe('Applications and Environments', () => {
     }
   });
 
+  it('reviews the changes of a new environment unless the request turns it off, which asks first', async () => {
+    const app = await addApplication('Review default');
+    const target = await registerTarget('review-default-target');
+    // A missing field means on: a change then waits at its preview.
+    expect(await addEnvironment(app.id, 'unsaid', target.id)).toMatchObject({ protectionTier: 'standard', reviewChanges: true });
+
+    // Off at creation asks the same question as turning it off in Settings, before anything is saved.
+    const asked = await createEnvironment(app.id, json({ name: 'unreviewed', cloudTargetId: target.id, protectionTier: 'standard', reviewChanges: false }), get);
+    expect(asked.status).toBe(409);
+    const body = await asked.json();
+    expect(body).toMatchObject(needs('review_changes_off'));
+    expect(body.warnings[0].message).toBe('Changes in unreviewed will apply as soon as their preview is ready, without waiting for you.');
+    expect((await harness.pool.query('SELECT 1 FROM environments WHERE application_id = $1 AND name = $2', [app.id, 'unreviewed'])).rowCount).toBe(0);
+
+    const off = await addEnvironment(app.id, 'unreviewed', target.id, 'standard', { reviewChanges: false, confirmOverrides: ['review_changes_off'] });
+    expect(off.reviewChanges).toBe(false);
+    const { rows: [created] } = await harness.pool.query(
+      `SELECT details FROM audit_log WHERE environment_id = $1 AND action = 'environment_created'`, [off.id]);
+    expect(created.details).toEqual({ name: 'unreviewed', protectionTier: 'standard', reviewChanges: false, acceptedOverrides: ['review_changes_off'] });
+
+    // A Protected environment always reviews, whatever the request says, and asks nothing.
+    expect(await addEnvironment(app.id, 'guarded', target.id, 'protected', { reviewChanges: false })).toMatchObject({ reviewChanges: true });
+  });
+
   it('shows Environment overview data and audits both protection transitions', async () => {
     const app = await addApplication('Accounts');
     const target = await registerTarget('accounts-target');
-    const environment = await addEnvironment(app.id, 'production', target.id);
+    const environment = await addEnvironment(app.id, 'production', target.id, 'standard',
+      { reviewChanges: false, confirmOverrides: ['review_changes_off'] });
     expect((await setProtectionTier(environment.id, json({ protectionTier: 'invalid' }), get)).status).toBe(400);
 
     // Turning protection off is an "Are you sure?" warning: nothing changes until it is accepted.

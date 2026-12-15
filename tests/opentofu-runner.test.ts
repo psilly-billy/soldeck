@@ -12,8 +12,10 @@ const context: EnvironmentDestroyContext = {
   cloudTargetId: 'target-1', projectId: 'project-1', region: 'us-central1', managedResources: [],
 };
 const backendState = 'soldeck/org-1/env-1/default.tfstate';
-const bucket = { address: 'google_storage_bucket.buckets["assets"]', type: 'google_storage_bucket', mode: 'managed' };
-const subnet = { address: 'google_compute_subnetwork.serverless', type: 'google_compute_subnetwork', mode: 'managed' };
+// As `tofu show -json` lists them: a bucket is keyed by its Managed Resource id, its own name is in `before`.
+const bucketId = 'd122e729-51a8-44ed-ab93-725928694114';
+const bucket = { address: `google_storage_bucket.buckets["${bucketId}"]`, type: 'google_storage_bucket', mode: 'managed', name: 'buckets', index: bucketId };
+const subnet = { address: 'google_compute_subnetwork.private', type: 'google_compute_subnetwork', mode: 'managed', name: 'private' };
 
 async function withDestroyPlan(
   run: (fixture: Awaited<ReturnType<typeof fixtureFor>>) => Promise<void>,
@@ -41,7 +43,7 @@ async function fixtureFor(workDirectory: string, hasInitialState: boolean) {
   const planView = () => JSON.stringify({
     format_version: '1.2', planned_values: {}, prior_state: stateView(),
     resource_changes: remaining.map(resource => ({
-      ...resource, change: { actions: ['delete'], before: { force_destroy: resource === bucket } },
+      ...resource, change: { actions: ['delete'], before: resource === bucket ? { name: 'assets', force_destroy: true } : { name: 'soldeck-private' } },
     })),
   });
   const execute = vi.fn(async (args: readonly string[], { cwd, signal }: { cwd: string; signal?: AbortSignal }) => {
@@ -52,6 +54,8 @@ async function fixtureFor(workDirectory: string, hasInitialState: boolean) {
       case 'plan':
         expect(args).toContain('-destroy');
         if (args.includes('-out=approved.tfplan')) await writeFile(join(cwd, 'approved.tfplan'), 'original binary plan');
+        // As real OpenTofu: with -detailed-exitcode a plan that still has changes exits with 2, which the executor reports as a failed command.
+        if (args.includes('-detailed-exitcode') && remaining.length) throw new Error('OpenTofu plan failed (exit status 2).');
         return '';
       case 'show':
         return args[2] ? planView() : JSON.stringify(stateView());
@@ -83,10 +87,10 @@ async function fixtureFor(workDirectory: string, hasInitialState: boolean) {
 
 test('teardown applies the saved binary plan after durable journaling and previews supporting infrastructure and bucket deletions', async () => {
   await withDestroyPlan(async ({ runner, plan, prefix, store, execute, reconcileRuntimeIam }) => {
-    expect(plan.preview).toContain('Supporting infrastructure');
-    expect(plan.preview).toContain(subnet.address);
-    expect(plan.preview).toContain(`${bucket.address} (force_destroy = true)`);
-    expect(plan.preview).toContain('IAM cleanup');
+    // Names the user knows and plain words: no OpenTofu address, internal id or engine setting.
+    expect(plan.preview).toContain('- Delete Bucket assets and every file in it, older versions included');
+    expect(plan.preview).toContain('- And 1 supporting piece Soldeck made for them: 1 private subnet');
+    expect(plan.preview).not.toMatch(/google_|force_destroy|d122e729/);
     expect(await readArtifact(store, prefix + '/.terraform.lock.hcl')).toBeTruthy();
     await runner.verifyEnvironmentDestroyPlan(context, plan);
     await runner.destroyEnvironment(context, plan);
@@ -129,6 +133,11 @@ test.each([
     await expect(runner.destroyEnvironment(context, plan)).rejects.toThrow(/already started/);
     await expect(runner.reconcileEnvironmentDestroy(context, plan)).resolves.toMatchObject({ outcome });
     expect(execute.mock.calls.filter(([args]) => args[0] === 'apply')).toHaveLength(1);
+    if (failure === 'partial') {
+      // What is left is read from the saved check plan, so the user is told what it found.
+      await expect(runner.reconcileEnvironmentDestroy(context, plan)).resolves.toEqual({ outcome: 'recovery_required',
+        reason: expect.stringContaining('OpenTofu verification found resources remaining: the teardown has not deleted one resource yet.') });
+    }
   });
 });
 

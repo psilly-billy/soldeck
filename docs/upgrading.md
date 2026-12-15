@@ -131,7 +131,7 @@ A teardown that was left halfway with no background job (it showed **Destroying*
 
 Node.js 24 is supported from this version on, as well as Node.js 22.13 and later. To move to Node.js 24, install it, then run `pnpm install --frozen-lockfile` again; the next `pnpm start` builds once more.
 
-When the new version will upgrade the database schema, `pnpm start` first prints, for example, `Backing up the database before upgrading its schema from version 61 to 62...` (with your own version numbers), backs the database up and prints, for example, `Backed up the database before upgrading its schema from version 61 to 62: backups/soldeck-soldeck-20261214-090905-before-upgrade-v61-install-1a2b3c4d.dump (2.3 MB, 1.4 s).` If that backup fails, Soldeck does not start and does not change the database. It prints the reason, what to do, and how to start once without the backup (`SOLDECK_SKIP_BACKUP=1`). See [Backup and restore](backup-and-restore.md#before-a-schema-upgrade). The first start of a version with automatic backups takes this backup only when the schema changes; the worker takes the first daily backup a few minutes after it starts.
+When the new version will upgrade the database schema, `pnpm start` first prints, for example, `Backing up the database before upgrading its schema from version 62 to 63...` (with your own version numbers), backs the database up and prints, for example, `Backed up the database before upgrading its schema from version 62 to 63: backups/soldeck-soldeck-20261214-090905-before-upgrade-v62-install-1a2b3c4d.dump (2.3 MB, 1.4 s).` If that backup fails, Soldeck does not start and does not change the database. It prints the reason, what to do, and how to start once without the backup (`SOLDECK_SKIP_BACKUP=1`). See [Backup and restore](backup-and-restore.md#before-a-schema-upgrade). The first start of a version with automatic backups takes this backup only when the schema changes; the worker takes the first daily backup a few minutes after it starts.
 
 `pnpm start` now needs to read the database before it starts anything, to decide whether that backup is needed. If the database is not running or cannot be read, it stops at once with a message, for example `Soldeck did not start: the database could not be read (connection refused).`, and tells you to run `pnpm doctor`. Earlier versions started the web app and the worker anyway, which then failed. Start the database (`pnpm setup:local` for the bundled one) and run `pnpm start` again.
 
@@ -142,7 +142,7 @@ Each step runs in order, inside its own transaction, and is recorded in the data
 Check the schema version with `pnpm doctor`:
 
 ```text
-[ ok ] Database: 127.0.0.1:5439/soldeck, schema version 61 (current)
+[ ok ] Database: 127.0.0.1:5439/soldeck, schema version 63 (current)
 ```
 
 You can also check the web app's health endpoint at `http://127.0.0.1:3000/api/health`, in a browser that is linked to your Soldeck, or from a terminal with the access key:
@@ -152,7 +152,7 @@ curl -H "Cookie: $(pnpm --silent access-link --cookie)" http://127.0.0.1:3000/ap
 ```
 
 ```json
-{ "status": "ready", "schema": { "status": "current", "expectedVersion": 60, "actualVersion": 60 }, ... }
+{ "status": "ready", "schema": { "status": "current", "expectedVersion": 63, "actualVersion": 63 }, ... }
 ```
 
 Older databases upgrade the same way because every migration since the first is still in the code. Upgrades were tested from schema versions 29, 43, 44, 46 and 47.
@@ -249,6 +249,14 @@ made by another Soldeck install") until you answer one question. Your answer dep
 - **Running a restored copy next to the original** (to inspect old data, or to test). Answer **No, this is a copy**. Soldeck keeps warning before any change to those environments. Do not confirm those warnings in the copy, and never take over in a copy while the original is still running. Two installs managing the same cloud resources undo each other's work, and a teardown in one destroys what the other runs. Give the copy its own `COMPOSE_PROJECT_NAME`, `SOLDECK_DB_PORT` and `SOLDECK_WEB_PORT`. For anything more than a quick look, start a fresh install with an empty database instead.
 
 An ordinary upgrade (`git pull`, `pnpm install`, `pnpm start` on the same database) is not a restore and never asks this question.
+
+## Expensive changes ask first (schema version 63)
+
+This version adds one small table to Soldeck's database (schema version 63) for settings of the whole install. The first one is the amount above which a change asks "Are you sure?" before it is recorded: $100 a month unless you change it in **Settings → Expensive changes**. See [Billing and cost](billing-and-cost.md#asking-before-an-expensive-change). Nothing else in the database is rewritten.
+
+- Stop every Soldeck process before the upgrade, as always. An older worker would not ask about expensive changes.
+- An older Soldeck cannot run on the upgraded database. To go back, restore the backup taken before the upgrade (see [roll back](#if-something-goes-wrong-roll-back)).
+- A bucket deletion that waits for your approval and was asked for before the upgrade has no recorded file count. When you approve it, Soldeck counts the files and, if the bucket holds any, asks you once more to confirm the number.
 
 ## Deleting a database asks for a backup choice
 

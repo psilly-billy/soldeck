@@ -149,7 +149,10 @@ describe('init and the provider cache', () => {
   });
 
   it('uses the checkout\'s own cache folder by default with the real program', () => {
+    vi.stubEnv('SOLDECK_PROVIDER_CACHE_DIR', '');
     expect(defaultProviderCacheDir()).toBe(join(root, '.local', 'opentofu-providers'));
+    vi.stubEnv('SOLDECK_PROVIDER_CACHE_DIR', join(scratch, 'elsewhere'));
+    expect(defaultProviderCacheDir()).toBe(join(scratch, 'elsewhere'));
   });
 
   it('runs one init at a time per cache folder (OpenTofu\'s cache is not safe for parallel writes)', async () => {

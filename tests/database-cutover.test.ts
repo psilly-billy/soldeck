@@ -46,10 +46,11 @@ async function setupCutoverEnv(
   const apps = applications(harness.pool, org);
   const app = await apps.createApplication({ name: suffix });
   const env = await apps.createEnvironment(app.id, {
+    reviewChanges: false,
     name: 'prod',
     cloudTargetId: target.id,
     protectionTier: options.protectionTier ?? 'protected',
-  });
+  }, new Set(['review_changes_off']));
   const dbId = randomUUID();
   const secretResourceId = randomUUID();
   const serviceResourceId = randomUUID();
@@ -1526,10 +1527,11 @@ test('cross-org physical project scan, cross-env/org secret cleanup exclusion, a
 
   // Second environment in the same project (and even another org!) cannot introduce a reference to 'db-password' while cleanup is pending.
   const otherEnv2 = await applications(harness.pool, org).createEnvironment(fExcl.env.applicationId, {
+    reviewChanges: false,
     cloudTargetId: fExcl.env.cloudTargetId,
     name: 'secondary-env',
     protectionTier: 'standard',
-  });
+  }, new Set(['review_changes_off']));
   await expect(
     managedResources(harness.pool, harness.boss, admin).upsertResource(
       otherEnv2.id,
@@ -1636,10 +1638,11 @@ test('cross-org physical project scan, cross-env/org secret cleanup exclusion, a
   //    (b) pending candidate cleanup blocks BOTH new mutation creation AND adopt_destination_version on another instance/env.
   const fSharedA = await setupCutoverEnv('h1-shared-unreg', { protectionTier: 'protected' });
   const envB = await applications(harness.pool, org).createEnvironment(fSharedA.env.applicationId, {
+    reviewChanges: false,
     cloudTargetId: fSharedA.env.cloudTargetId,
     name: 'secondary-db-env',
     protectionTier: 'standard',
-  });
+  }, new Set(['review_changes_off']));
   const dbBId = randomUUID();
   await harness.pool.query(
     `INSERT INTO managed_resources (organization_id, environment_id, id, resource_type, name, spec, applied_spec, status)
