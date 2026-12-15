@@ -160,7 +160,9 @@ export function assertNoStoppedDatabaseUpdate(view: TofuPlanView, requestedName?
   }
 }
 
-type SqlDeletionValues = { name?: string; deletion_protection?: boolean; settings?: { deletion_protection_enabled?: boolean }[] };
+type SqlDeletionValues = {
+  name?: string; master_instance_name?: string; deletion_protection?: boolean; settings?: { deletion_protection_enabled?: boolean }[];
+};
 type BucketDeletionValues = { name?: string; retention_policy?: { is_locked?: boolean }[] | null };
 
 /**
@@ -188,10 +190,22 @@ export function assertNoLockedBucketDeletion(show: {
     }
   }
 }
+/**
+ * Refuses a plan (or, for a teardown without a saved plan, a state) that deletes a Cloud SQL
+ * instance with deletion protection on, and answers the protected instances it lets go.
+ *
+ * One exception: a primary instance named in `neverApplied`, a database Soldeck never recorded as
+ * applied. Such an instance was created, with the protection Soldeck itself asked for, by an apply
+ * that did not finish. Saving its settings again cannot always reach it (a retry may plan to replace
+ * it, which is refused), so refusing would leave the user with no way forward but the Google Cloud
+ * console. Soldeck deletes primaries itself, with the user's confirmed backup choice
+ * (cloud-sql-instance-deletion.ts), and turns the protection off just before for the instances
+ * answered here. A database that was applied keeps the rule: turn the protection off first.
+ */
 export function assertSqlDeletionAllowed(show: {
   resource_changes?: { type: string; change: { actions: string[]; before?: SqlDeletionValues } }[];
   values?: { root_module?: { resources?: { type: string; values?: SqlDeletionValues }[] } };
-}, savedPlan: boolean, requireExistingNetwork = false) {
+}, savedPlan: boolean, requireExistingNetwork = false, neverApplied: ReadonlySet<string> = new Set()): string[] {
   const changes = show.resource_changes ?? [];
   if (requireExistingNetwork && changes.some(resource =>
     ['google_compute_network', 'google_compute_subnetwork'].includes(resource.type) &&
@@ -202,11 +216,35 @@ export function assertSqlDeletionAllowed(show: {
     ? changes.filter(resource => resource.change.actions.includes('delete'))
       .map(resource => ({ type: resource.type, values: resource.change.before }))
     : show.values?.root_module?.resources ?? [];
+  const lifted: string[] = [];
   for (const resource of candidates) {
     if (resource.type !== 'google_sql_database_instance') continue;
     const before = resource.values;
     if (before?.deletion_protection === true || before?.settings?.[0]?.deletion_protection_enabled === true) {
+      if (before.name && !before.master_instance_name && neverApplied.has(before.name)) {
+        lifted.push(before.name);
+        continue;
+      }
       throw new Error(`Apply database settings with deletion protection disabled before deleting Cloud SQL instance ${before.name}.`);
     }
   }
+  return lifted;
+}
+
+/** The preview line for an instance whose protection Soldeck turns off before it deletes it. */
+export function liftedProtectionLine(name: string): string {
+  return `${name} was created by a change that did not finish, with deletion protection on. `
+    + 'Soldeck never recorded it as applied, so it turns that protection off just before it deletes it.';
+}
+
+/** Primary instances an approved plan deletes with deletion protection on (allowed by the check above when planned). */
+export function protectedSqlDeletions(show: {
+  resource_changes?: { type: string; change: { actions: string[]; before?: SqlDeletionValues } }[];
+}): Set<string> {
+  return new Set((show.resource_changes ?? []).flatMap(resource => {
+    const before = resource.change.before;
+    return resource.type === 'google_sql_database_instance' && resource.change.actions.includes('delete') && before?.name
+      && !before.master_instance_name
+      && (before.deletion_protection === true || before.settings?.[0]?.deletion_protection_enabled === true) ? [before.name] : [];
+  }));
 }

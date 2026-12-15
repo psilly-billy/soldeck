@@ -161,7 +161,8 @@ export function initialValues(resource?: WorkspaceResource): FormValues {
     backupEnabled: typeof spec.backupEnabled === 'boolean' ? spec.backupEnabled : databaseDefaults.backupEnabled,
     backupStartTime: specText(spec.backupStartTime) ?? databaseDefaults.backupStartTime,
     backupRetention: String(specNumber(spec.backupRetentionCount) ?? specNumber(spec.backupRetention) ?? databaseDefaults.backupRetentionCount),
-    pointInTimeRecovery: spec.pointInTimeRecovery === true,
+    // A new database starts with the safer defaults; an existing one shows what it has.
+    pointInTimeRecovery: resource ? spec.pointInTimeRecovery === true : databaseDefaults.pointInTimeRecovery,
     diskAutoresize: typeof spec.diskAutoresize === 'boolean' ? spec.diskAutoresize : databaseDefaults.diskAutoresize,
     // A new database starts at the default limit (''), which follows the chosen size. An existing one
     // shows what it has: a database stored without a limit has none (0), and keeps none until changed.
@@ -178,7 +179,7 @@ export function initialValues(resource?: WorkspaceResource): FormValues {
     flagMaintenanceWorkMem: spec.databaseFlags && typeof spec.databaseFlags === 'object' && !Array.isArray(spec.databaseFlags)
       ? specText((spec.databaseFlags as Record<string, unknown>).maintenance_work_mem) ?? ''
       : '',
-    deletionProtection: spec.deletionProtection === true,
+    deletionProtection: resource ? spec.deletionProtection === true : databaseDefaults.deletionProtection,
     readReplicas: parseInitialReplicas(spec.readReplicas, appliedSpec.readReplicas, primaryStorage),
     storageClass: pick(spec.storageClass, bucketStorageClasses, 'STANDARD'),
     boundWorkloads: [...new Set(specList(spec.boundWorkloads))],

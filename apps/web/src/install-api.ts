@@ -18,9 +18,9 @@
  */
 import type { ActorContext } from '../../../packages/core/src/actor';
 import {
-  answerInstallCopy, answerOtherCopyStopped, closeTakeOverNotice, installIdentitySummary, InstallTakeOverError,
-  replaceRecordsCopyWithDatabase, takeOverInstall,
+  answerInstallCopy, closeTakeOverNotice, installIdentitySummary, InstallTakeOverError, takeOverInstall,
 } from '../../../packages/db/src/install-identity';
+import { answerOtherCopyStopped, replaceRecordsCopyWithDatabase } from '../../../packages/db/src/records-copy-answers';
 import { respond } from './api-route';
 import { requestJson } from './json-body';
 import { authorizeRequest, jsonNoStore } from './auth';

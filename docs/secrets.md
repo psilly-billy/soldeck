@@ -24,17 +24,19 @@ A new secret is created empty. Once it is created, set its first value before bo
 
 Open the secret from the **Resources** tab (or use the row action). Click **Set value** if the secret has no value yet, or **Rotate** once it already has one. Your signed-in Google account needs `secretmanager.versions.add`.
 
-1. Enter the **New value** (from 1 byte up to 64 KiB). Use **Show value** or **Hide value** to check what you typed. The value is stored verbatim, including any leading or trailing spaces.
+1. Enter the **New value** (from 1 byte up to 64 KiB, the most Secret Manager stores in one version). Use **Show value** or **Hide value** to check what you typed. The value is stored verbatim, including any leading or trailing spaces.
 2. Click **Set value** (for the first value) or **Rotate** (when rotating). Earlier versions remain in Secret Manager.
 
 Soldeck sends the plaintext straight to Secret Manager and never writes it to its own database or **Activity** (see [Security](../SECURITY.md)). Soldeck never displays stored secret values back to you.
 
 What happens next depends on who created the secret:
 
-- **Managed Secret**: Soldeck writes the new version to Secret Manager and prepares a change in the environment to record that version number on bound workloads.
-  - The new value is written right away, before the change that follows it is reviewed: Secret Manager has no draft versions. So when the environment is Protected, or reviews changes to resources, Soldeck asks you to confirm first and says so. A service or job that reads the latest version gets the new value at its next start.
+- **Managed Secret**: Soldeck writes the new version to Secret Manager right away. What follows depends on whether a service or job uses the secret:
+  - **A managed service or job uses it**: Soldeck also prepares a change in the environment that gives the bound workloads the new version number. Until that change is applied, the secret page shows **Pending apply** when bound workloads are still using an older version (or none yet). If you discard that change, the secret keeps its new version (Google already holds it), and the bound workloads keep the version they run with until the secret's next change, such as setting a new value.
+  - **Nothing uses it yet** (no bound workloads, or only names of services and jobs that are not set up yet): the value is the only thing that changes in Google Cloud, so no change follows it and nothing waits for approval. The secret page shows the new version at once. A service or job you bind or create later gets this version when its change is applied. **Activity** records the new version number, never the value.
+  - The new value is written before any change is reviewed: Secret Manager has no draft versions. So when the environment is Protected, or reviews changes to resources, Soldeck asks you to confirm first and says so. A service or job that reads the latest version gets the new value at its next start.
   - While the environment is locked by another change, setting or rotating a managed secret waits until that change finishes.
-  - Until the change is applied, the secret page shows **Pending apply** when bound workloads are still using an older version (or none yet).
+  - When Google refuses the new version, Soldeck shows Google's reason and changes nothing: for example that your account lacks `secretmanager.versions.add`, that the Secret Manager API is turned off in the project (turn it on in the project's **APIs** tab, then try again), or that the project's Secret Manager write quota is used up (wait a minute and try again). Every check that can refuse the request runs before the value is sent to Google, so a refused request leaves no new version behind. If Google does not answer at all, Soldeck says it cannot tell whether the value was written: setting the value again is safe.
 - **External Secret**: Soldeck runs an operation to add a new version in Secret Manager. Earlier versions stay in place, and Soldeck does not change any workload configuration.
 
 ## How Secrets reach Services and Jobs

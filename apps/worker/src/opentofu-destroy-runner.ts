@@ -31,7 +31,13 @@ import {
 import {
   assertInstallMarkerAllows,
 } from './install-marker';
-import { assertNoLockedBucketDeletion, assertSqlDeletionAllowed } from './opentofu-plan-checks';
+import { assertNoLockedBucketDeletion, assertSqlDeletionAllowed, liftedProtectionLine } from './opentofu-plan-checks';
+
+/** Databases of the teardown Soldeck never recorded as applied (see `assertSqlDeletionAllowed`). */
+function neverAppliedDatabases(context: Readonly<EnvironmentDestroyContext>): Set<string> {
+  return new Set(context.managedResources.flatMap(resource =>
+    resource.resourceType === 'database' && resource.applied === false ? [resource.name] : []));
+}
 import {
   changedSincePreview,
 } from './outside-changes';
@@ -91,7 +97,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
       await run(['plan', '-destroy', '-input=false', '-lock-timeout=60s', '-out=' + planFile]);
       const view = await run(['show', '-json', planFile]);
       const approved = parseTofuPlanView(view);
-      assertSqlDeletionAllowed(approved, true);
+      const lifted = assertSqlDeletionAllowed(approved, true, false, neverAppliedDatabases(context));
       assertNoLockedBucketDeletion(approved, true);
       const changes = (approved.resource_changes ?? []).filter(resource => resource.mode === 'managed');
       if (managedTofuResources(approved.planned_values?.root_module).length ||
@@ -110,6 +116,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
         'IAM cleanup revokes Environment-owned runtime Cloud SQL bindings, including deleted principals.',
         ...runtimeBindings.map(binding => `- Revoke ${binding}`),
         ...(this.reconcileIamUser ? iamMembers.map(member => `- Check Cloud SQL instance-user binding for ${member}`) : []),
+        ...lifted.map(liftedProtectionLine),
       ].join('\n') + sqlPreview;
       const planRef = randomUUID();
       const prefix = structuralPlanKey(environment, planRef);
@@ -299,8 +306,9 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
     // Retain owned members durably and revoke active/deleted bindings BEFORE destroying SAs.
     await this.run(context, this.moduleDirectory, [], async (_cwd, run, token) => {
       const state = await run(['show', '-json']);
+      let lifted: string[] = [];
       if (state.trim() || !this.options.execute) {
-        assertSqlDeletionAllowed(JSON.parse(state), false);
+        lifted = assertSqlDeletionAllowed(JSON.parse(state), false, false, neverAppliedDatabases(context));
         assertNoLockedBucketDeletion(JSON.parse(state), false);
       }
       const sqlInstances = state.trim() ? stateSqlInstances(JSON.parse(state)) : { primaries: [], replicas: [] };
@@ -317,6 +325,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
         await deleteCloudSqlInstances({
           projectId: context.projectId, deletions: sqlInstances, choices: sqlChoices, http: this.cloudSqlClient(token),
           signal: context.signal, sleep: this.options.sleep, pollIntervalMs: this.options.cloudSqlPollIntervalMs,
+          unprotect: new Set(lifted),
         });
       }
       // Google refuses to delete a private service connection for a while after its database is gone.

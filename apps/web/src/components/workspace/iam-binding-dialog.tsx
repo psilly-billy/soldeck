@@ -8,7 +8,7 @@ import { SensitivePrincipal } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import { iamMemberKind } from '../../../../../packages/core/src/iam';
+import { accessEscalationNote, iamMemberKind } from '../../../../../packages/core/src/iam';
 import { principalNote } from './access-members-model';
 import { InlineAlert } from './primitives';
 import { iamErrorDetails, isBroadProjectRole, memberCaution, newIamRequestId, type SystemServiceAccounts } from './iam-model';
@@ -71,6 +71,7 @@ export function IamBindingDialog({
   }, [open, action, initialMember, initialRole]);
 
   const caution = action === 'revoke' ? memberCaution(member, systemAccounts) : null;
+  const escalationNote = accessEscalationNote(role.trim());
   const publicNote = action === 'grant' && iamMemberKind(member.trim()) !== 'deleted' ? principalNote(member.trim()) : null;
   const canSubmit =
     !submitting &&
@@ -186,6 +187,12 @@ export function IamBindingDialog({
                 {role.trim() === 'roles/owner'
                   ? 'Owner can do everything in this project, including deleting it and changing who has access.'
                   : 'Editor can change almost everything in this project, but not who has access.'}
+              </p>
+            )}
+
+            {action === 'grant' && escalationNote && (
+              <p className="text-muted-foreground" data-testid="escalation-role-note">
+                {escalationNote} Soldeck asks you to confirm before it grants this.
               </p>
             )}
 

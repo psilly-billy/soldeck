@@ -44,7 +44,7 @@ import {
 } from '../../core/src/managed-resources';
 import {
   assertUnlocked, parseRecoveryRequest, notWaiting, lockWaitingChange, assertNoBoundSecretEnvClash,
-  assertInvokersAreServices,
+  assertInvokersAreServices, assertNoSecretCleanup,
 } from './internal/structural-change-checks';
 import {
   STRUCTURAL_CHANGE_QUEUE, type TargetEnvironment, firstImageColumn, changeColumns, transaction, findEnvironment,
@@ -85,6 +85,12 @@ export interface UpsertResourceOptions {
   confirmOverrides?: ReadonlySet<string>;
   /** The first image of a new service, read after the spec was checked (`upsertService`). */
   firstImage?: () => FirstImageDeployIntent | undefined;
+  /**
+   * Runs once every check that can refuse the request has passed, just before the resource is
+   * recorded, and answers the spec to record. The only place a request may write to Google Cloud
+   * (a Secret's new value): a refused request then leaves nothing in Google that Soldeck does not know.
+   */
+  writeAfterChecks?: (environment: TargetEnvironment, spec: object) => Promise<object>;
 }
 
 export function managedResources(pool: Pool, boss: PgBoss, scope: string | ActorContext) {
@@ -310,32 +316,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
             }
           }
         }
-        const sortedSecrets = [...referencedSecrets].sort();
-        for (const secretId of sortedSecrets) {
-          await client.query(
-            'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
-            [`secret-cleanup/${environment.projectId}/${secretId}`],
-          );
-        }
-        if (sortedSecrets.length > 0) {
-          const conflictingCleanup = await client.query(
-            `SELECT 1 FROM database_admin_mutations
-             WHERE project_id = $1
-               AND destination_secret_id = ANY($2::text[])
-               AND status = 'failed'
-               AND cleanup_state IN ('pending', 'failed')
-               AND reservation_released_at IS NULL
-               AND (recovery_evidence->'destinationCandidateCleanup'->>'eligible') = 'true'
-               AND ($3::uuid IS NULL OR id <> $3::uuid)
-             LIMIT 1`,
-            [environment.projectId, sortedSecrets, options?.bypassAdminMutationId ?? null],
-          );
-          if (conflictingCleanup.rowCount) {
-            throw new EnvironmentLockedError(
-              'A database password candidate cleanup for this Secret is in progress; retry once cleanup completes.',
-            );
-          }
-        }
+        await assertNoSecretCleanup(client, environment.projectId, referencedSecrets, options?.bypassAdminMutationId);
       }
       if (resourceType === 'service' || resourceType === 'job') {
         await resolveExternalDatabaseIdentities(client, organizationId, environmentId,
@@ -388,12 +369,13 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
           throw new InvalidManagedResource(`The name "${name}" is already in use for a ${resourceType}.`);
         }
       }
+      const recorded = options?.writeAfterChecks ? await options.writeAfterChecks(environment, spec) : spec;
       const { rows: [resource] } = await client.query<ManagedResource>(`INSERT INTO managed_resources
         (organization_id, environment_id, resource_type, name, compute_driver, spec, status)
         VALUES ($1, $2, $3, $4, $5, $6, 'pending')
         ON CONFLICT (organization_id, environment_id, resource_type, name)
         DO UPDATE SET spec = EXCLUDED.spec, status = 'pending', deletion_choice = NULL, updated_at = clock_timestamp()
-        RETURNING ${resourceColumns}`, [...keys, computeDriver, spec]);
+        RETURNING ${resourceColumns}`, [...keys, computeDriver, recorded]);
       return resource;
     }, onQueued, { ...options, auditDetails });
   }
@@ -903,7 +885,13 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
             continue;
           }
           // Back to what Soldeck last applied; a resource never applied keeps its spec and its earlier failure.
-          await client.query(`UPDATE managed_resources SET spec = COALESCE(applied_spec, spec),
+          // A secret's value is the exception: Google already holds the version that was written, whatever
+          // happens to the change, so its value fields stay. Workloads keep the applied version until the
+          // secret's next change.
+          await client.query(`UPDATE managed_resources SET spec = CASE
+                WHEN resource_type = 'secret' AND applied_spec IS NOT NULL AND spec->'hasValue' = 'true'::jsonb
+                  THEN applied_spec || jsonb_strip_nulls(jsonb_build_object('hasValue', spec->'hasValue', 'version', spec->'version'))
+                ELSE COALESCE(applied_spec, spec) END,
               status = CASE WHEN applied_spec IS NULL OR $4::boolean THEN 'failed' ELSE 'healthy' END,
               deletion_choice = NULL, updated_at = clock_timestamp()
             WHERE organization_id = $1 AND environment_id = $2 AND id = $3`, [...keys, resource.id, failedBefore]);

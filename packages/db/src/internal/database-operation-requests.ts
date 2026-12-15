@@ -3,6 +3,7 @@ import { defaultDiskGrowthLimitGb } from '../../../core/src/managed-extras';
 import { parseDatabasePointInTime } from '../../../core/src/database-recovery';
 import type { Pool, PoolClient } from 'pg';
 import { isUuid } from '../../../core/src/applications';
+import { isGoogleRefusal } from '../../../core/src/gcp-permissions';
 import {
   buildDatabaseClonePreview, buildDatabaseRestorePreview, parseCloneStorageGrowthLimit, InvalidOperationError,
   parseDatabaseInstanceName, parseDatabaseTransferParameters, requiresDatabaseConfirmation, OperationNotFound,
@@ -53,7 +54,9 @@ export function databaseOperationRequests(context: OperationRequestContext) {
     let live: CloudSqlBackupSummary[];
     try {
       live = await readPort.listDatabaseBackups(backup.sourceProjectId ?? '', backup.databaseName);
-    } catch {
+    } catch (error) {
+      // A permission, an API that is off, a quota or the sign-in: Google's own reason says what to do.
+      if (isGoogleRefusal(error)) throw error;
       throw new InvalidOperationError(
         `Cloud SQL backups on ${source} could not be read to confirm backup ${backup.externalBackupId} still exists. Try again once Cloud SQL can be reached.`,
       );

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   GcpCredentialsError, isSignInRequiredError, quotaProjectFor, rememberQuotaProjectRefused, resetQuotaProjectMemory,
+  QUOTA_REFUSAL_MEMORY_MS,
   SignInRequiredError, UserCredentials,
 } from '../packages/gcp/src/gcp-user-credentials';
 
@@ -256,5 +257,18 @@ describe('quota project policy', () => {
     rememberQuotaProjectRefused('target-project');
     expect(quotaProjectFor('target-project')).toBeNull();
     expect(quotaProjectFor('other-project')).toBe('other-project');
+  });
+
+  it('forgets a refusal after a few minutes, so a role granted since is used without a restart', () => {
+    const now = Date.UTC(2026, 11, 15, 10, 0, 0);
+    rememberQuotaProjectRefused('target-project', now);
+    expect(quotaProjectFor('target-project', now + QUOTA_REFUSAL_MEMORY_MS - 1)).toBeNull();
+    expect(quotaProjectFor('target-project', now + QUOTA_REFUSAL_MEMORY_MS)).toBe('target-project');
+  });
+
+  it('forgets every refusal when the sign-in changes', () => {
+    rememberQuotaProjectRefused('target-project');
+    new UserCredentials().invalidate();
+    expect(quotaProjectFor('target-project')).toBe('target-project');
   });
 });

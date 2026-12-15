@@ -134,13 +134,18 @@ function SecretOverview({ resource, environment, observation, live }: {
   const bound = specList(resource.managed?.spec?.boundWorkloads);
   const latest = observation.data?.revisionsOrExecutions[0];
   const envName = secretEnvVarName(resource.name);
+  // With a change in progress the newest value arrives with it; otherwise (that change was discarded)
+  // it arrives with the secret's next change.
+  const reachesWorkloads = resource.busy
+    ? 'The newest value reaches the workloads once the pending change is applied.'
+    : 'The newest value reaches the workloads with the next change of this Secret, such as setting a new value.';
   return (
     <section aria-label="Secret overview" className="grid gap-3 rounded-lg border border-border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold tracking-tight text-foreground">Secret</h2>
         {/* A fact about the value, not a second resource status: the header badge stays the one status. */}
         {state?.pendingApply && bound.length > 0 && (
-          <span className="text-xs font-medium text-warning" title="The newest value reaches the bound workloads once the pending change is applied.">
+          <span className="text-xs font-medium text-warning" title={reachesWorkloads}>
             Pending apply
           </span>
         )}
@@ -185,7 +190,7 @@ function SecretOverview({ resource, environment, observation, live }: {
         {bound.length > 0 && state && (
           <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
             Injected as <code className="font-mono text-foreground/80">{envName}</code>
-            {!state.hasValue ? '. Set a value to mount it.' : state.pendingApply ? '. The newest value reaches the workloads once the pending change is applied.' : '.'}
+            {!state.hasValue ? '. Set a value to mount it.' : state.pendingApply ? `. ${reachesWorkloads}` : '.'}
           </p>
         )}
       </div>

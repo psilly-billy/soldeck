@@ -47,7 +47,7 @@ You choose these settings when creating or editing a managed service. In the Dep
 | **Who can reach it** | **Internal**, **Authenticated**, or **Public** (see below). | **Authenticated** |
 | **External databases** | Optional, up to 16 synced external Cloud SQL databases in the project. | None |
 | **Services that may call it** | Optional, up to 20 other services Soldeck created in the same environment. Not offered for an Internal service. See [below](#services-that-may-call-it). | None |
-| **Environment variables** | Up to 100 name and value pairs. A name has letters, numbers and underscores and does not start with a number. `PORT` and names starting with `K_`, `CLOUD_RUN_`, `SOLDECK_` or `X_GOOGLE_` are reserved. A value is up to 32 KiB. | None |
+| **Environment variables** | Up to 100 name and value pairs. A name has letters, numbers and underscores and does not start with a number. `PORT` and names starting with `K_`, `CLOUD_RUN_`, `SOLDECK_` or `X_GOOGLE_` are reserved. A value is up to 32 KiB. All variables together are at most 512 KiB (a quote, backslash or line break counts as two bytes, another control character as six), so the request stays under the 1 MiB Soldeck takes. Keep a large value in a Secret. | None |
 
 ### Access options (**Who can reach it**)
 

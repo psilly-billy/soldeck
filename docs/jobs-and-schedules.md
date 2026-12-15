@@ -34,7 +34,7 @@ New executions run the updated image. Executions that are already running keep t
 | **Memory** | `512Mi`, `1Gi`, `2Gi`, `4Gi`. `4Gi` requires `2 vCPU`. | `512Mi` |
 | **Maximum retries** | Optional integer `0` to `10` retries per failed task. | Blank (not set by Soldeck; see [Cloud Run task retries](https://docs.cloud.google.com/run/docs/configuring/max-retries)) |
 | **Task timeout** | Optional integer `1` to `86400` seconds (24 hours). | Blank (not set by Soldeck; see [Cloud Run task timeout](https://docs.cloud.google.com/run/docs/configuring/task-timeout)) |
-| **Environment variables** | Optional, up to 100 plain key/value pairs (names up to 255 characters starting with a letter or underscore; values up to 32 KiB). Reserved names (`PORT`, `K_*`, `CLOUD_RUN_*`, `SOLDECK_*`, `X_GOOGLE_*`) are not allowed. | None |
+| **Environment variables** | Optional, up to 100 plain key/value pairs (names up to 255 characters starting with a letter or underscore; values up to 32 KiB). Reserved names (`PORT`, `K_*`, `CLOUD_RUN_*`, `SOLDECK_*`, `X_GOOGLE_*`) are not allowed. All variables together are at most 512 KiB (a quote, backslash or line break counts as two bytes, another control character as six), so the request stays under the 1 MiB Soldeck takes. Keep a large value in a Secret. | None |
 | **External databases** | Optional, up to 16 synced external Cloud SQL databases. | None |
 
 Like services, managed jobs support plain **Environment variables** (choose **Add variable**). Plain values are visible to anyone who can read the job's configuration, and they are stored in Soldeck's records bucket. For passwords and keys, bind a secret instead (see [Secrets](secrets.md)). To bind managed databases, secrets and buckets to a job, open those resources' forms.

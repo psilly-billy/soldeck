@@ -14,7 +14,8 @@ import {
   type ProjectBillingInfo,
 } from '../../core/src/billing';
 import { GCP_SERVICE_NAME_PATTERN } from '../../core/src/apis';
-import { GcpCredentialsError } from './gcp-user-credentials';
+import { GcpCredentialsError, rememberQuotaProjectRefused } from './gcp-user-credentials';
+import { isUserProjectDenied } from './gcp-denied';
 import { GcpUserTokenProvider } from './gcp-token-provider';
 import { GoogleInvalidAnswerError, readGoogleError, readGoogleJson } from './google-json';
 import { googleFetch, isGoogleRead, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
@@ -82,7 +83,10 @@ function providerError(api: string, status: number, error: GoogleError = {}, con
       targetProjectId = consumerProjectId;
     }
     return new BillingError('api_disabled', `The ${service} API is turned off${targetProjectId ? ` in ${targetProjectId}` : ''}.`, 503,
-      { api: service, message: `Enable ${service} in Google Cloud.`,
+      { api: service,
+        message: service === budgetsApi && targetProjectId
+          ? `Soldeck counts budget reads against ${targetProjectId}, so the Billing Budgets API must be on there. Turn it on in the APIs tab.`
+          : `Enable ${service} in Google Cloud.`,
         ...(targetProjectId && typeof service === 'string' && GCP_SERVICE_NAME_PATTERN.test(service) && service.trim() === service && {
           enableApi: { serviceName: service, projectId: targetProjectId },
         }),
@@ -109,6 +113,48 @@ function providerError(api: string, status: number, error: GoogleError = {}, con
     return new BillingError('provider_unavailable', 'Google Cloud billing is temporarily unavailable.', 503);
   }
   return new BillingError('provider_error', 'Google Cloud returned an unexpected billing response.', 502);
+}
+
+/** The project a request is counted against (`x-goog-user-project`), with its number when known. */
+interface QuotaTarget { projectId: string; projectNumber?: string }
+
+/** True when Google says the API is off in the quota project Soldeck named (by ID or number). */
+function countedAgainst(error: GoogleError | undefined, quota: QuotaTarget): boolean {
+  const consumer = extractErrorConsumer(error);
+  return Boolean(consumer && (consumer === `projects/${quota.projectId}`
+    || (quota.projectNumber !== undefined && consumer === `projects/${quota.projectNumber}`)));
+}
+
+/** The error with its SERVICE_DISABLED consumer replaced by a project ID Soldeck has confirmed. */
+function withConsumer(error: GoogleError, projectId: string): GoogleError {
+  return {
+    ...error,
+    details: (error.details ?? []).map(detail => detail.reason?.toLowerCase() === 'service_disabled'
+      ? { ...detail, metadata: { ...detail.metadata, consumer: `projects/${projectId}` } }
+      : detail),
+  };
+}
+
+/**
+ * Google counted the request against a project the account cannot see, and the API is off there.
+ * Turning the API on in the user's own project would not change that, so this never says to.
+ * `refusedQuotaProject` is the project Soldeck named and Google would not count it against.
+ */
+function foreignConsumerError(api: string, error: GoogleError, consumer: string, refusedQuotaProject?: string): BillingError {
+  const disabled = [...(error.details ?? []), ...(error.errors ?? [])].find(detail => detail.reason?.toLowerCase() === 'service_disabled');
+  const service = typeof disabled?.metadata?.service === 'string' && GCP_SERVICE_NAME_PATTERN.test(disabled.metadata.service)
+    ? disabled.metadata.service : api;
+  if (refusedQuotaProject) {
+    return new BillingError('permission_denied',
+      `Google would not count this request against ${refusedQuotaProject}: your Google account may not use that project for API quota.`, 403,
+      { api: service, roles: ['roles/serviceusage.serviceUsageConsumer'],
+        message: `The ${service} API counts every request against a project. Your account needs serviceusage.services.use on ${refusedQuotaProject} `
+          + `(the Service Usage Consumer role has it). Ask for that role on ${refusedQuotaProject}, then refresh.` });
+  }
+  return new BillingError('provider_error',
+    `Google counted this request against ${consumer}, a project your account cannot see, and the ${service} API is off there. `
+    + 'That is not your project, so turning the API on in your own project does not change this.', 502,
+    { api: service, message: 'Refresh once. If it stays, report it as a Soldeck problem.' });
 }
 
 interface GoogleDate { year?: number; month?: number; day?: number }
@@ -252,18 +298,56 @@ export class GcpBillingAdapter implements BillingPort {
    * One billing call within `signal` (the deadline of the whole read). Reads, and BigQuery queries
    * (Google deduplicates them by their `requestId`), are tried again after 429 or 5xx while the
    * deadline allows (transient-read.ts); cancelling a query is sent once.
+   *
+   * `quota` names the project Google should count the request against (`x-goog-user-project`).
+   * Only the budgets calls pass it: measured with a gcloud sign-in, the Billing Budgets API refuses a
+   * request that names no quota project (it is counted against Google's own sign-in project, where
+   * that API is off), while Cloud Billing, Cloud Resource Manager and BigQuery answer without one.
+   * When the account may not use that project for quota, the call is sent once more without it.
+   *
+   * The header is always tried first here, even for a project refused a moment ago: these calls
+   * never work without it for a gcloud sign-in, so "ask for the role, then refresh" must reach
+   * Google again. And when the API is off in the named project, the call is sent once more without
+   * the header: a service-account key or a VM's own identity is counted against its own project,
+   * where the API may be on. If that fails too, the first answer ("turned off in <project>") stands.
    */
-  private async request<T>(projectId: string, api: string, path: string, signal: AbortSignal, init: RequestInit = {}, consumerProjectId = projectId): Promise<T> {
+  private async request<T>(projectId: string, api: string, path: string, signal: AbortSignal, init: RequestInit = {},
+    consumerProjectId = projectId, quota?: QuotaTarget): Promise<T> {
     const url = `https://${api}${path}`;
     const idempotent = api === bigQueryApi && /\/queries$/.test(path) && init.method === 'POST';
     const read = idempotent || isGoogleRead(init.method, url);
+    let quotaProject = quota?.projectId ?? null;
+    let quotaRefused = false;
     try {
       const token = await this.tokens.getAccessToken(projectId, signal);
-      const response = await googleFetch(this.fetcher, url, {
-        ...init, signal, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      const send = () => googleFetch(this.fetcher, url, {
+        ...init, signal, headers: {
+          Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
+          ...(quotaProject ? { 'x-goog-user-project': quotaProject } : {}),
+        },
       }, { ...this.readRetry, idempotent });
+      let response = await send();
+      let body = response.ok ? undefined : await readGoogleError(response);
+      if (!response.ok && quotaProject && response.status === 403 && isUserProjectDenied(body)) {
+        // The account may not count API quota against this project: ask once more without naming it.
+        rememberQuotaProjectRefused(quotaProject);
+        quotaProject = null;
+        quotaRefused = true;
+        response = await send();
+        body = response.ok ? undefined : await readGoogleError(response);
+      } else if (!response.ok && quota && quotaProject && countedAgainst(body?.error, quota)) {
+        // The API is off in the named project: the sign-in's own project may have it on.
+        quotaProject = null;
+        const retried = await send();
+        if (retried.ok) {
+          response = retried;
+          body = undefined;
+        } else {
+          // Keep the first answer, which names the project the user is looking at.
+          await readGoogleError(retried);
+        }
+      }
       if (!response.ok) {
-        const body = await readGoogleError(response);
         if (read && isTransientAnswer(response.status, body)) {
           // Still failing after its retries: name what could not be read and what to do.
           throw new BillingError(response.status === 408 || response.status === 504 ? 'provider_timeout' : 'provider_unavailable',
@@ -271,6 +355,10 @@ export class GcpBillingAdapter implements BillingPort {
         }
         const rawError: GoogleError = body?.error ?? {};
         const rawConsumer = extractErrorConsumer(rawError);
+        if (quota && countedAgainst(rawError, quota)) {
+          // Counted against the project being viewed, and the API is off there: say so, with the switch.
+          throw providerError(api, response.status, withConsumer(rawError, quota.projectId), undefined);
+        }
         const numberMatch = rawConsumer ? CONSUMER_PROJECT_NUMBER_PATTERN.exec(rawConsumer) : null;
         if (numberMatch) {
           let resolvedId: string | undefined;
@@ -288,17 +376,10 @@ export class GcpBillingAdapter implements BillingPort {
           } catch {
             resolvedId = undefined;
           }
-          const patchedError: GoogleError = resolvedId
-            ? {
-                ...rawError,
-                details: (rawError.details ?? []).map(detail =>
-                  detail.reason?.toLowerCase() === 'service_disabled'
-                    ? { ...detail, metadata: { ...detail.metadata, consumer: `projects/${resolvedId}` } }
-                    : detail,
-                ),
-              }
-            : rawError;
-          throw providerError(api, response.status, patchedError, undefined);
+          // A project the account cannot look up is not one of the user's (Google's own sign-in project,
+          // for example): "turn the API on" would be wrong advice there.
+          if (!resolvedId) throw foreignConsumerError(api, rawError, rawConsumer!, quotaRefused ? quota?.projectId : undefined);
+          throw providerError(api, response.status, withConsumer(rawError, resolvedId), undefined);
         }
         throw providerError(api, response.status, rawError, consumerProjectId);
       }
@@ -334,6 +415,8 @@ export class GcpBillingAdapter implements BillingPort {
     );
     if (!project.projectNumber || !/^\d+$/.test(project.projectNumber)) throw providerError(projectsApi, 400);
     const references = [`projects/${project.projectNumber}`, `projects/${projectId}`];
+    // Budgets are read with the viewed project as quota project (see `request`).
+    const quota: QuotaTarget = { projectId, projectNumber: project.projectNumber };
     const budgets: BillingBudget[] = [];
     const seen = new Set<string>();
     let token: string | undefined;
@@ -341,7 +424,7 @@ export class GcpBillingAdapter implements BillingPort {
       const search = new URLSearchParams({ pageSize: '100' });
       if (token) search.set('pageToken', token);
       const page: { budgets?: GoogleBudget[]; nextPageToken?: string } = await this.request(
-        projectId, budgetsApi, `/v1/${account}/budgets?${search}`, signal,
+        projectId, budgetsApi, `/v1/${account}/budgets?${search}`, signal, {}, projectId, quota,
       );
       for (const budget of page.budgets ?? []) {
         const item = budgetForProject(budget, references, account);

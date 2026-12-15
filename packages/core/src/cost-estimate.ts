@@ -4,10 +4,12 @@
  * kept warm, a Cloud Scheduler job, a stored secret version. Everything else is "charged by use".
  * It is an estimate for deciding, not a bill: see docs/adr/0011.
  */
-import { GCP_PRICES_AS_OF, GLOBAL_PRICES, HOURS_PER_MONTH, regionPrices, type RegionPrices } from './gcp-prices';
+import {
+  GCP_PRICES_AS_OF, GLOBAL_PRICES, HOURS_PER_MONTH, POINT_IN_TIME_RECOVERY_COST, regionPrices, type RegionPrices,
+} from './gcp-prices';
 import type { databaseTiers } from './managed-extras';
 
-export { GCP_PRICES_AS_OF } from './gcp-prices';
+export { GCP_PRICES_AS_OF, POINT_IN_TIME_RECOVERY_COST } from './gcp-prices';
 
 export const PRICING_CALCULATOR_URL = 'https://cloud.google.com/products/calculator';
 
@@ -145,7 +147,9 @@ function estimateDatabase(spec: Record<string, unknown>, region: string): Resour
     // Cloud SQL charges backups by the GB they store, and every backup after the first full one stores only
     // what changed, so neither the retained count nor the disk size gives their cost: they are charged by use.
     byUse: `Backups (about $${prices.sqlBackupGib.toFixed(2)} per GB they store a month; after the first, each stores only what changed), `
-      + 'network traffic and storage added by automatic increases are charged by use.',
+      + 'network traffic and storage added by automatic increases are charged by use.'
+      // Named at its price, so the choice is made knowing it (gcp-prices.ts): no fixed charge.
+      + (spec.pointInTimeRecovery === true ? ` Point-in-time recovery: ${POINT_IN_TIME_RECOVERY_COST.note}` : ''),
     ...(limit === undefined ? {} : { storageGrowth: { limitGb: limit, maxStorageMonthlyUsd: maxStorage === null ? null : round2(maxStorage) } }),
   };
 }

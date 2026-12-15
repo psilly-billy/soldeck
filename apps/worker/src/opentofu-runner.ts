@@ -114,6 +114,7 @@ import {
   assertNoStoppedDatabaseUpdate,
   assertNoWorkloadOrBucketReplacement,
   assertSqlDeletionAllowed,
+  liftedProtectionLine,
   collapseInstallLabelOnlyUpdates,
   parseOpenTofuPlan,
 } from './opentofu-plan-checks';
@@ -137,6 +138,19 @@ function describeResourceChange(change: PlannedChange, names: ReadonlyMap<string
     return `${action} ${planResourceLabel(change.type, resourceName)}${shown ? ` ${shown}` : ''}`;
   }
   return `${action} ${resourceLabels.get(change.type) ?? change.type} ${values.name.split('/').pop()}`;
+}
+
+/**
+ * Databases an apply that did not finish asked for with deletion protection on, and that Soldeck
+ * never recorded as applied: whatever of them is in OpenTofu's state was created by that apply,
+ * with the protection Soldeck itself set (see `assertSqlDeletionAllowed`).
+ */
+export function leftoverDatabases(applied: readonly PlannedResource[], attempted: readonly PlannedResource[]): Set<string> {
+  const names = (list: readonly PlannedResource[], protectedOnly: boolean) => list.flatMap(resource =>
+    resource.resourceType === 'database' && (!protectedOnly || resource.spec.deletionProtection === true)
+      ? [String(resource.spec.name)] : []);
+  const recorded = new Set(names(applied, false));
+  return new Set(names(attempted, true).filter(name => !recorded.has(name)));
 }
 
 export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implements OpenTofuExecutionPort, EnvironmentDestroyPort {
@@ -356,7 +370,9 @@ ${line}`).join('');
 ${describeServiceRollout(rollout)}`).join('');
       if (diff.diffSummary.toDestroy > 0 || requiresExistingNetwork ||
           planLines.some(line => /^(- Delete|-\/\+ Replace) Database( |$)/.test(line))) {
-        assertSqlDeletionAllowed(approved, true, requiresExistingNetwork);
+        const lifted = assertSqlDeletionAllowed(approved, true, requiresExistingNetwork,
+          leftoverDatabases(environment.appliedDatabaseWorkloads ?? [], environment.attemptedSpecs ?? []));
+        diff.planOutput += lifted.map(name => `\n${liftedProtectionLine(name)}`).join('');
         assertNoLockedBucketDeletion(approved, true);
       }
       const iamPlan = computeDesiredCloudSqlIamMembers(environment, resources);

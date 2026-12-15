@@ -11,6 +11,7 @@ import {
 } from './database-manage-model';
 import type { WorkspaceResource } from './model';
 import { InlineAlert } from './primitives';
+import { WorkerWaitNoteWhenStopped } from '../worker-status';
 import { useWorkspace } from './workspace-context';
 import {
   type InstanceDetails, type QueueOperation, useDatabaseRead, type ReportAdminResult, ReadState,
@@ -183,6 +184,7 @@ export function useDatabaseManage(resource: WorkspaceResource, tab: string): Dat
 
   const notices = (active || error || mutationList.length > 0) ? <>
     {active && <p role="status" className="text-xs text-muted-foreground">A change to this database is in progress. Other changes are paused until it finishes.</p>}
+    <WorkerWaitNoteWhenStopped inProgress={active} />
     <AdminMutationBanner
       mutations={mutationList}
       reconcilingId={reconcilingId}

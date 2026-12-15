@@ -24,6 +24,7 @@ import { ConfirmDialog } from './confirm-dialog';
 import { InstallPrompt } from './install/install-prompt';
 import { EnsureSensitiveProvider, Sensitive, useSensitivePreferences } from './sensitive';
 import { ViewerContext } from './started-by';
+import { HealthProvider, WorkerStoppedNotice } from './worker-status';
 
 export const navigation = [
   { href: '/', label: 'Projects', icon: Cloud },
@@ -265,7 +266,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
   }
 
-  return <EnsureSensitiveProvider><div className="app-frame">
+  return <EnsureSensitiveProvider><HealthProvider><div className="app-frame">
     <a href="#main-content" className="skip-link">Skip to content</a>
     <aside className="sidebar" aria-label="Main navigation">
       <Link href="/" className="brand" aria-label="Soldeck home">
@@ -314,8 +315,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           )}
         </div>
       </header>
+      <WorkerStoppedNotice />
       <InstallPrompt pathname={pathname} account={session?.actor ?? null} />
       <ViewerContext.Provider value={session?.actor ?? null}>{children}</ViewerContext.Provider>
     </div>
-  </div></EnsureSensitiveProvider>;
+  </div></HealthProvider></EnsureSensitiveProvider>;
 }

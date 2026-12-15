@@ -34,7 +34,7 @@ import { errorMessage, fetchJson, isOverrideCancelled, sendWithOverrides } from 
 import { resourceDetailHref } from '@/lib/workspace-urls';
 import { useInspector } from '@/components/activity/use-inspector';
 import { DEPLOY_PERMISSION, DeployButton } from './deploy-button';
-import { ProgressSteps } from './live-activity';
+import { ProgressSteps } from './progress-steps';
 import { RESOURCE_KINDS, type LiveItem } from './model';
 import {
   EmptyState, Field, InlineAlert, KindIcon, Panel, SectionHeader, StatusBadge, StatusDot,

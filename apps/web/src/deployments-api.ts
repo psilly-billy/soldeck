@@ -15,6 +15,7 @@ import { deployments } from '../../../packages/db/src/deployments';
 import { GitHubAppError, githubAppClientFromEnv } from '@soldeck/core/github-app';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
+import { googleErrorResponse } from './gcp-refusal-response';
 import { getOperationsService, type GetOperationsService } from './operations-api';
 import { getRuntime } from './runtime';
 import { githubAppSetupAvailable } from './github-app-api';
@@ -40,7 +41,8 @@ function baseDeploymentError(error: unknown): Response | null {
   if (error instanceof InvalidDeploymentConfig) return jsonNoStore({ error: error.message }, { status: 400 });
   if (error instanceof DeploymentNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
   if (error instanceof DeploymentConflict) return jsonNoStore({ error: error.message }, { status: 409 });
-  return null;
+  // Google refused a read the request made (checking a migration operation): its reason.
+  return googleErrorResponse(error);
 }
 
 const answer = (

@@ -153,6 +153,11 @@ export class GcpUserTokenProvider {
       return Object.keys(current).length ? current : null;
     };
     const retry = { ...this.readRetry, signal: init.signal, deadlineAt };
+    // No answer (a timeout or a lost connection): a read was simply not done, but a change may have
+    // reached Google before the answer was lost, so it is not said to be "not sent".
+    const unanswered = () => new GcpApiError(read ? 'GCP API request could not be sent.'
+      : 'Google Cloud did not answer this request, so Soldeck cannot tell whether it was carried out. '
+        + 'Check in Google Cloud before you try again.', 502, safeEndpoint());
     const send = () => read ? readWithRetry(sendOnce, retry)
       : guarded ? sendEtagGuardedWrite(sendOnce, readBack, init.method, url, init.body, retry) : sendOnce();
 
@@ -171,7 +176,7 @@ export class GcpUserTokenProvider {
     } catch (error) {
       init.signal?.throwIfAborted();
       if (error instanceof GcpCredentialsError) throw error;
-      throw new GcpApiError('GCP API request could not be sent.', 502, safeEndpoint());
+      throw unanswered();
     }
 
     if (!response.ok) {
@@ -184,7 +189,7 @@ export class GcpUserTokenProvider {
           response = await send();
         } catch {
           init.signal?.throwIfAborted();
-          throw new GcpApiError('GCP API request could not be sent.', 502, safeEndpoint());
+          throw unanswered();
         }
         payload = response.ok ? undefined : await readGoogleError(response);
       }

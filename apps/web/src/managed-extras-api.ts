@@ -11,6 +11,7 @@ import { managedExtras } from '../../../packages/db/src/managed-extras';
 import { GcpDay2OperationsAdapter } from '@soldeck/gcp/gcp-day2-operations-adapter';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
+import { googleErrorResponse } from './gcp-refusal-response';
 import { requestJson } from './json-body';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
 import { getBucketsPort, getRuntime } from './runtime';
@@ -39,7 +40,8 @@ function managedExtrasErrors(error: unknown): Response | null {
   }
   if (error instanceof ManagedResourceNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
   if (error instanceof EnvironmentLockedError) return jsonNoStore({ error: error.message }, { status: 409 });
-  return null;
+  // Google refused writing a Secret value: its reason, as Google gave it.
+  return googleErrorResponse(error);
 }
 
 const answer = (run: () => Promise<unknown>, status = 200) => respond(run, {

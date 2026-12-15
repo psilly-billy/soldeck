@@ -13,7 +13,7 @@ import type {
 import { ApiError } from '@/lib/api';
 import { fetchWhenFree } from '@/lib/change-queue';
 import type { DeploymentSourceConfig } from '@soldeck/core';
-import { KNOWN_SECTIONS_HEADER, WIRE_SECTIONS, joinInFlight, type WireSection } from '@/lib/workspace-wire';
+import { KNOWN_SECTIONS_HEADER, WIRE_SECTIONS, joinInFlight, type WireSection, type WireWorker } from '@/lib/workspace-wire';
 
 
 export interface WorkspaceDeploymentHistory {
@@ -31,7 +31,11 @@ export interface WorkspaceSnapshot {
   teardowns: EnvironmentTeardownRun[];
   /** Null when the Operations could not be read: keep what is on screen. */
   operations: OperationRecord[] | null;
+  /** Whether the background worker reports in; `unknown` when the server did not say. */
+  worker: WireWorker['status'];
 }
+
+const WORKER_STATUSES: readonly string[] = ['fresh', 'stale', 'missing', 'unknown'];
 
 async function errorFrom(response: Response): Promise<ApiError> {
   const data: unknown = await response.json().catch(() => null);
@@ -85,6 +89,9 @@ export function snapshotFromWire(wire: Wire): WorkspaceSnapshot | null {
     deployments: { ...deploymentSection, deployments },
     teardowns: wire.teardowns as EnvironmentTeardownRun[],
     operations,
+    // Not required: a server from before this section, or a malformed one, means "not known".
+    worker: WORKER_STATUSES.includes((wire.worker as Partial<WireWorker> | undefined)?.status ?? '')
+      ? (wire.worker as WireWorker).status : 'unknown',
   };
 }
 

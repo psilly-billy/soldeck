@@ -2,6 +2,7 @@ import { JsonBodyTooLarge, readJsonBody } from './json-body';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
 import type { ActorContext } from '../../../packages/core/src/actor';
 import { isUuid } from '../../../packages/core/src/applications';
+import { isGoogleRefusal } from '../../../packages/core/src/gcp-permissions';
 import { JobError } from '../../../packages/core/src/jobs';
 import {
   InvalidOperationError,
@@ -25,6 +26,7 @@ import { day2Operations } from '../../../packages/db/src/operations';
 import { GcpDay2OperationsAdapter } from '@soldeck/gcp/gcp-day2-operations-adapter';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
+import { googleErrorResponse } from './gcp-refusal-response';
 import { getRuntime } from './runtime';
 
 export type OperationsService = ReturnType<typeof day2Operations>;
@@ -127,7 +129,8 @@ const answer = (run: () => Promise<Response>) => respond(run, {
     if (error instanceof OperationNotFound) {
       return jsonNoStore({ error: error.message }, { status: 404 });
     }
-    return null;
+    // Google refused a read the request made (confirming a backup before a restore): its reason.
+    return googleErrorResponse(error);
   },
 });
 
@@ -374,8 +377,11 @@ export function listDatabaseBackupsHandler(
       if (error instanceof OperationNotFound) {
         throw error;
       }
+      // Google's reason when Google refused (a permission, an API that is off, a quota, the sign-in); other
+      // errors may carry anything, so they are not quoted.
+      const reason = isGoogleRefusal(error) ? ` Google said: ${(error as Error).message}` : '';
       liveBackupsError =
-        'Live Cloud SQL backups could not be loaded right now, so this list may be out of date. Recorded Soldeck backup history is shown without restore until Cloud SQL can be read.';
+        `Live Cloud SQL backups could not be loaded right now, so this list may be out of date.${reason} Recorded Soldeck backup history is shown without restore until Cloud SQL can be read.`;
     }
     return jsonNoStore(
       { backups, liveBackups, ...(liveBackupsError ? { liveBackupsError } : {}) },

@@ -17,6 +17,25 @@ import { GcpCloudSqlOperations } from '../packages/gcp/src/gcp-cloud-sql-operati
 
 const ROOT = path.join(import.meta.dirname, '..');
 
+/**
+ * Source files over 1,000 lines that are known and waiting for a split of their own, each with
+ * the size it had when it was listed (it may shrink, never grow) and why it is not split yet.
+ */
+const LONG_FILES_TO_SPLIT: Record<string, { lines: number; reason: string }> = {
+  'packages/db/src/database-admin-worker.ts': {
+    lines: 1492,
+    reason: 'processAdminMutation is one step machine of about 800 lines whose steps share the row, the lease and the '
+      + 'transaction. Splitting it means cutting that function into per-step functions, a change of structure that '
+      + 'needs a round of its own with the full test suite, not a move of whole functions.',
+  },
+  'packages/db/src/application-deletion.ts': {
+    lines: 1257,
+    reason: 'The request side (applicationDeletions) and the worker side (advanceApplicationDeletion) share about '
+      + 'twenty private helpers (scope, blockers, audit, queue). The split moves those into internal/ first, like '
+      + 'the other split stores, and needs a round of its own.',
+  },
+};
+
 function sourceFiles(dir: string): string[] {
   return fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap(entry => {
     const relative = `${dir}/${entry.name}`;
@@ -209,12 +228,26 @@ describe('the layout', () => {
     expect(left).toEqual([]);
   });
 
-  test('no file of the Google Cloud package or the worker is longer than 1,000 lines', () => {
-    const long = [...sourceFiles('packages/gcp/src'), ...sourceFiles('apps/worker/src')]
-      .map(file => [file, fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n').length] as const)
-      .filter(([, lines]) => lines > 1000)
-      .map(([file, lines]) => `${file}: ${lines} lines. Split it by concern (CONTRIBUTING.md, "Where code goes").`);
-    expect(long).toEqual([]);
+  test('no source file of the apps or the packages is longer than 1,000 lines, apart from the listed ones, which may not grow', () => {
+    const counted = [...sourceFiles('apps'), ...sourceFiles('packages')]
+      .map(file => [file, fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n').length] as const);
+    expect(counted.length).toBeGreaterThan(500);
+    const problems = counted.flatMap(([file, lines]) => {
+      const listed = LONG_FILES_TO_SPLIT[file];
+      if (listed) {
+        if (lines <= 1000) return [`${file}: ${lines} lines now. Take it off LONG_FILES_TO_SPLIT.`];
+        return lines > listed.lines ? [`${file}: ${lines} lines, more than the ${listed.lines} it had when it was listed. Split it instead.`] : [];
+      }
+      return lines > 1000 ? [`${file}: ${lines} lines. Split it by concern (CONTRIBUTING.md, "Where code goes").`] : [];
+    });
+    const missing = Object.keys(LONG_FILES_TO_SPLIT).filter(file => !counted.some(([name]) => name === file));
+    expect([...problems, ...missing.map(file => `${file} is listed but does not exist.`)]).toEqual([]);
+  });
+
+  test('the file-size check refuses a long file it was not told about, wherever it is', () => {
+    expect(sourceFiles('apps').some(file => file.startsWith('apps/web/src/components/'))).toBe(true);
+    expect(sourceFiles('packages').some(file => file.startsWith('packages/core/src/'))).toBe(true);
+    expect(sourceFiles('apps').some(file => file.includes('/node_modules/') || file.includes('/.next/'))).toBe(false);
   });
 
   test('the Cloud SQL half of the Day-2 operations adapter cannot be made on its own', () => {

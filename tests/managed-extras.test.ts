@@ -25,7 +25,9 @@ const cases = [
   { type: 'job', input: { name: 'migrate', command: ['node'], args: ['migrate.js', '--all'],
     schedule: '0 2 * * *', cpuPreset: '1', memoryPreset: '512Mi' }, consolePath: '/run/jobs/details/us-central1/migrate/executions' },
   { type: 'database', input: { name: 'primary', postgresVersion: 'POSTGRES_16', tierPreset: 'micro',
-    storageGb: 10, privateNetworking: true, boundWorkloads: ['checkout', 'migrate'] }, consolePath: '/sql/instances/primary/overview' },
+    storageGb: 10, privateNetworking: true, boundWorkloads: ['checkout', 'migrate'],
+    // These tests are about the Protected gate and removal, so the database is made without deletion protection.
+    deletionProtection: false }, consolePath: '/sql/instances/primary/overview' },
   { type: 'secret', input: { name: 'api-token', boundWorkloads: ['checkout', 'migrate'] },
     consolePath: '/security/secret-manager/secret/api-token/versions' },
   { type: 'bucket', input: { name: 'build-artifacts', storageClass: 'NEARLINE', boundWorkloads: ['checkout', 'migrate'] },
@@ -179,20 +181,19 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
       expect(asked.status).toBe(409);
       expect(await asked.json()).toMatchObject({
         code: 'confirmation_required',
-        warnings: [{ code: 'protected_environment', message: `${env.name} is a protected environment. This writes a new value for the secret ${input.name} right away, before you review the change that follows it.` }],
+        // No service or job of this environment uses the secret, so no change follows the value.
+        warnings: [{ code: 'protected_environment', message: `${env.name} is a protected environment. This writes a new value for the secret ${input.name} to Google Cloud right away. No service or job uses the secret yet, so no change follows it.` }],
       });
       expect(valuePort.versions).toHaveLength(versions);
       const written = await route.POST(json({ ...input, value: secret, confirmOverrides: ['protected_environment'] }), context(env.id));
       expect(written.status).toBe(202);
       expect(valuePort.versions).toHaveLength(versions + 1);
-      const { change: valueChange } = await written.json() as { change: StructuralChange };
+      const { change: valueChange } = await written.json() as { change: StructuralChange | null };
+      expect(valueChange).toBeNull();
       const { rows: [requested] } = await harness.pool.query<{ details: Record<string, unknown> }>(
-        `SELECT details FROM audit_log WHERE environment_id = $1 AND action = 'structural_plan_requested' ORDER BY id DESC LIMIT 1`, [env.id]);
+        `SELECT details FROM audit_log WHERE environment_id = $1 AND action = 'secret_value_set' ORDER BY id DESC LIMIT 1`, [env.id]);
       expect(requested.details).toMatchObject({ acceptedOverrides: ['protected_environment'] });
       expect(JSON.stringify(requested.details)).not.toContain(secret);
-      await waitForChange(valueChange.id, 'awaiting_confirmation');
-      expect((await confirmStructuralChange(valueChange.id, json(await approvalBody(harness.pool, valueChange.id, env.name)), structural)).status).toBe(202);
-      await waitForChange(valueChange.id, 'succeeded');
     }
 
     if (entry.type === 'bucket') {

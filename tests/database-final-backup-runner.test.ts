@@ -47,7 +47,7 @@ const finalBackup = (days: number, keepExistingBackups = false): CloudSqlInstanc
 
 type Call = { method: string; url: URL; body?: unknown };
 /** Fake Cloud SQL Admin API. Every mutation finishes at once (operation status DONE). */
-function fakeSql(instance: { state: string; activationPolicy?: string } | null, refuseDelete?: string) {
+function fakeSql(instance: { state: string; activationPolicy?: string; deletionProtectionEnabled?: boolean } | null, refuseDelete?: string) {
   const calls: Call[] = [];
   const http: CloudSqlHttp = {
     async json<T>(url: string, init: { method?: string; body?: unknown } = {}) {
@@ -55,7 +55,16 @@ function fakeSql(instance: { state: string; activationPolicy?: string } | null, 
       calls.push({ method, url: new URL(url), ...(init.body === undefined ? {} : { body: init.body }) });
       if (method === 'GET' && url.includes('/instances/')) {
         if (!instance) throw new CloudSqlHttpError(404, 'not found');
-        return { name: 'orders-db', state: instance.state, settings: { activationPolicy: instance.activationPolicy ?? 'ALWAYS' } } as T;
+        return { name: 'orders-db', state: instance.state, settings: {
+          activationPolicy: instance.activationPolicy ?? 'ALWAYS', deletionProtectionEnabled: instance.deletionProtectionEnabled === true,
+        } } as T;
+      }
+      if (method === 'PATCH' && instance && (init.body as { settings?: { deletionProtectionEnabled?: boolean } }).settings?.deletionProtectionEnabled === false) {
+        instance.deletionProtectionEnabled = false;
+      }
+      // What Cloud SQL answers instances.delete on a protected instance.
+      if (method === 'DELETE' && instance?.deletionProtectionEnabled) {
+        throw new CloudSqlHttpError(400, 'The instance is protected. Please disable the deletion protection and try again.');
       }
       if (method === 'DELETE' && refuseDelete) throw new CloudSqlHttpError(400, refuseDelete);
       return { name: 'op-' + calls.length, status: 'DONE' } as T;
@@ -79,7 +88,10 @@ async function fixture(approvedChanges: unknown[], remainingAfterDelete: unknown
     if (args[0] === 'plan') {
       plans.push([...args]);
       await writeFile(join(cwd, args.find(arg => arg.startsWith('-out='))!.slice(5)), 'binary plan');
-      return noChanges;
+      // OpenTofu's change summary counts what the plan deletes, as `tofu plan -json` reports it.
+      const removed = args.includes('-out=after-sql-delete.tfplan') ? 0
+        : approvedChanges.filter(change => (change as typeof deletePrimary).change.actions.includes('delete')).length;
+      return removed ? JSON.stringify({ type: 'change_summary', changes: { add: 0, change: 0, remove: removed } }) : noChanges;
     }
     if (args[0] === 'show') {
       if (!args[2]) return JSON.stringify({ format_version: '1.2', values: plannedValues });
@@ -266,6 +278,75 @@ describe('structural apply of a database removal', () => {
       const plan = await adapter.planEnvironment(confirmed, []);
       await expect(adapter.applyEnvironment(confirmed, plan.planRef)).rejects.toThrow();
       expect(applied).toEqual([]);
+    }));
+});
+
+/**
+ * A database whose first apply failed after Google created the instance: OpenTofu keeps the instance
+ * in its state with the deletion protection Soldeck asked for (the `before` values are those of
+ * `tofu show -json` for a google_sql_database_instance), while Soldeck never recorded it as applied.
+ */
+const deleteProtectedPrimary = {
+  ...deletePrimary,
+  change: { actions: ['delete'], before: { name: 'orders-db', deletion_protection: true,
+    settings: [{ activation_policy: 'ALWAYS', deletion_protection_enabled: true }] } },
+};
+const attemptedDatabase = { id: 'db', resourceType: 'database' as const, spec: { name: 'orders-db', deletionProtection: true } };
+
+describe('a protected database left by a change that did not finish', () => {
+  it('can be deleted: the preview says so, and Soldeck turns the protection off just before it deletes it', () =>
+    withFixture([deleteProtectedPrimary], [], async ({ adapter, fake, applied }) => {
+      fake.current = fakeSql({ state: 'RUNNABLE', deletionProtectionEnabled: true });
+      const confirmed = { ...environment, databaseDeletions: [finalBackup(7)], appliedDatabaseWorkloads: [],
+        attemptedSpecs: [attemptedDatabase] } as unknown as OpenTofuEnvironment;
+      const plan = await adapter.planEnvironment(confirmed, []);
+      expect(plan.planOutput).toContain('orders-db was created by a change that did not finish, with deletion protection on.');
+      await adapter.applyEnvironment(confirmed, plan.planRef);
+      expect(fake.current.calls.filter(call => call.method !== 'GET').map(call => [call.method, call.body ?? null])).toEqual([
+        ['PATCH', { settings: { deletionProtectionEnabled: false } }], ['DELETE', null],
+      ]);
+      expect(applied).toEqual([]);
+    }));
+
+  it('keeps the rule for a database Soldeck applied: turn the protection off first', () =>
+    withFixture([deleteProtectedPrimary], [], async ({ adapter }) => {
+      const confirmed = { ...environment, databaseDeletions: [finalBackup(7)], attemptedSpecs: [attemptedDatabase],
+        appliedDatabaseWorkloads: [attemptedDatabase] } as unknown as OpenTofuEnvironment;
+      await expect(adapter.planEnvironment(confirmed, [])).rejects.toThrow(
+        'Apply database settings with deletion protection disabled before deleting Cloud SQL instance orders-db.');
+    }));
+
+  it('keeps the rule when nothing on record says Soldeck set that protection', () =>
+    withFixture([deleteProtectedPrimary], [], async ({ adapter }) => {
+      await expect(adapter.planEnvironment({ ...environment, databaseDeletions: [finalBackup(7)] }, []))
+        .rejects.toThrow(/deletion protection disabled before deleting Cloud SQL instance orders-db/);
+    }));
+
+  it('says a stopped one must be started first, and deletes nothing', async () => {
+    const sql = fakeSql({ state: 'STOPPED', activationPolicy: 'NEVER', deletionProtectionEnabled: true });
+    await expect(deleteCloudSqlInstances({
+      projectId: 'example-project', deletions: { primaries: [{ address: 'a', name: 'orders-db' }], replicas: [] },
+      choices: new Map([['orders-db', finalBackup(7).backup]]), http: sql.http, sleep: async () => {}, unprotect: new Set(['orders-db']),
+    })).rejects.toThrow(/is stopped.*Nothing was deleted/);
+    expect(sql.calls.every(call => call.method === 'GET')).toBe(true);
+  });
+
+  it('is deleted by an environment teardown too', () =>
+    withFixture([deleteProtectedPrimary], [], async ({ adapter, fake }) => {
+      fake.current = fakeSql({ state: 'RUNNABLE', deletionProtectionEnabled: true });
+      const context: EnvironmentDestroyContext = {
+        teardownId: '00000000-0000-4000-8000-000000000001', organizationId: 'org-1', environmentId: 'env-1',
+        environmentName: 'dev', cloudTargetId: 'target-1', projectId: 'example-project', region: 'us-central1',
+        managedResources: [{ id: 'db', resourceType: 'database', name: 'orders-db', spec: { name: 'orders-db' }, applied: false }],
+        databaseDeletions: [finalBackup(7)],
+      };
+      const plan = await adapter.planEnvironmentDestroy(context);
+      expect(plan.preview).toContain('orders-db was created by a change that did not finish');
+      await adapter.destroyEnvironment(context, plan);
+      expect(fake.current.calls.filter(call => call.method !== 'GET').map(call => call.method)).toEqual(['PATCH', 'DELETE']);
+      // An applied database in a teardown keeps the rule.
+      await expect(adapter.planEnvironmentDestroy({ ...context, managedResources: [{ ...context.managedResources[0], applied: true }] }))
+        .rejects.toThrow(/deletion protection disabled before deleting Cloud SQL instance orders-db/);
     }));
 });
 

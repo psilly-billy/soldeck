@@ -153,7 +153,7 @@ A request that "should be refused" or "should ask for confirmation" is still des
 - **A store split by concern keeps its parts in `packages/db/src/internal/`.** The store's own file re-exports what other code uses; nothing outside `packages/db` imports a part directly, because the parts share helpers that take ids without checking the account's projects (the store does). The store walk covers `internal/` too.
 - **Code only the worker runs stays in `apps/worker/src`:** the OpenTofu runner, resource adoption and the background workers.
 - **Fakes go in a `fakes/` folder,** next to the real adapter (`packages/gcp/src/fakes/<same file name>.ts`, `packages/core/src/fakes/<same file name>.ts`, `apps/web/src/fakes/`), modelled on what Google really answers. No other file defines one, and `@soldeck/core` does not re-export them. Only the files that choose between the fake cloud (`SOLDECK_USE_FAKE_CLOUD=true`) and Google may import them; they are listed in `FAKE_OR_REAL_CHOOSERS` in `eslint.config.mjs`. Tests may import anything.
-- **One concern per file, under 1,000 lines** in `packages/gcp/src` and `apps/worker/src` (`tests/package-boundaries.test.ts`). When a file grows past that, split it by meaning, with a name that says what it holds, and move the code without rewriting it.
+- **One concern per file, under 1,000 lines** in every source file of `apps/` and `packages/` (`tests/package-boundaries.test.ts`). The few longer files waiting for a split of their own are listed in that test with the reason, and may not grow. When a file grows past that, split it by meaning, with a name that says what it holds, and move the code without rewriting it.
 
 ## Conventions
 

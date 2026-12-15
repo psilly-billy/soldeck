@@ -74,7 +74,10 @@ const clients: Client[] = [
   },
   {
     name: 'gcp-billing', errorClass: BillingError, service: ['cloudbilling.googleapis.com', 'Cloud Billing API'],
-    read: answer => new GcpBillingAdapter({ getAccessToken: async () => 'token' }, vi.fn<typeof fetch>(async () => answer()), noWait)
+    // Google names the project an API is off in by its number; Soldeck looks the number up (here: the viewed project).
+    read: answer => new GcpBillingAdapter({ getAccessToken: async () => 'token' }, vi.fn<typeof fetch>(async (input) => (
+      String(input).startsWith('https://cloudresourcemanager.googleapis.com/v3/projects/123456789')
+        ? Response.json({ projectId: project }) : answer())), noWait)
       .readBillingInfo({ projectId: project }),
   },
   {

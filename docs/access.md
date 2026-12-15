@@ -57,6 +57,8 @@ Each row shows the kind of member (Person, Group, Service account, Domain, Every
 
 No preset contains Owner or Editor. Those are offered separately as **Basic role: Owner** and **Basic role: Editor**. Granting or revoking either one always asks for confirmation.
 
+The Admin preset includes `roles/iam.serviceAccountUser`. With it, a member can run code as any service account in the project and use that account's access. So adding someone as Admin asks for confirmation too (see the warnings below).
+
 ### Add, change and remove
 
 - **Add member**: adds a person, a group, a service account, a domain, everyone or a workload identity, with either a preset or a basic role.
@@ -73,6 +75,7 @@ A deleted account can only be removed. It cannot be granted anything.
 - **Grant role**: adds one role for one member. The role must be a predefined role or a custom role of this project.
 - **Revoke**: removes one binding.
 - **Broad role**: marks Owner and Editor.
+- **Can raise its own access**: marks a role that lets its member give themselves more access (see the list below). Hover over it to read why.
 - **Conditional (read-only)**: marks a binding that has a condition. Soldeck shows these and never changes them.
 
 **Service accounts in this project** lists the project's service accounts:
@@ -88,6 +91,7 @@ Google allows all of the following, so Soldeck asks you to confirm and then does
 | You are about to | Why Soldeck asks |
 |---|---|
 | Grant or revoke Owner or Editor | These roles reach almost everything in the project |
+| Grant a role that lets the member raise their own access (listed below) | The member can make themselves Owner, or act as a service account and use its access |
 | Give access to everyone, to all signed-in Google accounts, or to a domain | The project becomes reachable by people you did not name |
 | Grant a role to a workload or workforce identity, or a Kubernetes service account | The identity comes from outside Google |
 | Remove a role from your own account | You may lock yourself out |
@@ -95,6 +99,29 @@ Google allows all of the following, so Soldeck asks you to confirm and then does
 | Remove access from a Google-managed service agent | A Google service in the project may stop working |
 | Remove access from, or disable, one of Soldeck's own service accounts (for example the webhook receiver's) | That part of Soldeck may stop working |
 | Change access in a project that runs a Protected environment | The change can affect that environment |
+
+### Roles that let a member raise their own access
+
+Granting one of these roles asks for confirmation, like Owner. The dialog shows the reason. Taking the role away is not asked.
+
+| Role | Why |
+|---|---|
+| Project IAM Admin (`roles/resourcemanager.projectIamAdmin`) | It can change who has access to the project, so it can give itself any role, including Owner. |
+| Security Admin (`roles/iam.securityAdmin`) | It can change who has access to the project and its resources, so it can give itself any role, including Owner. |
+| Role Administrator (`roles/iam.roleAdmin`) | It can add any permission to the project's custom roles, including roles it already holds. |
+| Service Account Admin (`roles/iam.serviceAccountAdmin`) | It can change who may use each service account, so it can let itself act as any of them. |
+| Service Account Token Creator (`roles/iam.serviceAccountTokenCreator`) | It can act as any service account in the project and use all of its access. |
+| Service Account Key Admin (`roles/iam.serviceAccountKeyAdmin`) | It can create a key for any service account, then sign in as it. |
+| Service Account User (`roles/iam.serviceAccountUser`) | It can run code as any service account, and so use that account's access. |
+| Service Account OpenID Connect Identity Token Creator (`roles/iam.serviceAccountOpenIdTokenCreator`) | It can prove it is any service account to services that accept identity tokens, such as private Cloud Run services. |
+| Workload Identity User (`roles/iam.workloadIdentityUser`) | It can act as any service account from a workload. |
+| Cloud Build Editor (`roles/cloudbuild.builds.editor`) | It can run builds, and a build runs with the access of the build service account, which may be more than this role gives. |
+| Deployment Manager Editor (`roles/deploymentmanager.editor`) | It can create deployments, which Google's own service agent carries out with Editor access to the project. |
+| Environment and Storage Object Administrator (`roles/composer.environmentAndStorageObjectAdmin`) | It can put code in a Cloud Composer environment's bucket, and that code runs with all the access of the environment's service account. |
+
+A role is on this list when it lets the member, on its own, give itself more access, or run code with the access of a service account or of one of Google's service agents. Roles that also need Service Account User to run code as a service account (for example Cloud Run Developer, Cloud Functions Developer, Compute Instance Admin or Dataflow Developer) are not listed separately: Service Account User is on the list, so granting it is asked.
+
+Soldeck does not read which permissions a custom role holds, so granting a custom role is not asked.
 
 ## How a change is applied
 

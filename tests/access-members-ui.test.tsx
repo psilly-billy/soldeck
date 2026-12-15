@@ -474,4 +474,32 @@ describe('Access page members list', () => {
     expect(await screen.findByText(/Access changed in Google Cloud since this page loaded. The list was reloaded/)).toBeTruthy();
     expect(posts.map(post => post.url)).toEqual(['/api/cloud-targets/target-1/iam/members', '/api/cloud-targets/target-1/iam/check']);
   });
+
+  it('says why a role can lead to Owner before granting it, and marks such roles in the list', async () => {
+    const withAdmin: CloudTargetIam = { ...baseIam, policy: { ...baseIam.policy, data: { ...baseIam.policy.data!,
+      bindings: [...baseIam.policy.data!.bindings, { role: 'roles/resourcemanager.projectIamAdmin', members: ['user:ana@example.com'] }] } } };
+    renderTab({}, withAdmin);
+    await screen.findByRole('region', { name: 'Members' });
+    fireEvent.click(screen.getByRole('button', { name: /Advanced: IAM bindings/ }));
+    const pill = await screen.findByText('Can raise its own access');
+    expect(pill.getAttribute('title')).toContain('give itself any role, including Owner');
+    fireEvent.click(screen.getByRole('button', { name: 'Grant role' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('IAM role'), { target: { value: 'roles/iam.serviceAccountKeyAdmin' } });
+    expect(within(dialog).getByTestId('escalation-role-note').textContent)
+      .toContain('can create keys for any service account in this project');
+    fireEvent.change(within(dialog).getByLabelText('IAM role'), { target: { value: 'roles/run.admin' } });
+    expect(within(dialog).queryByTestId('escalation-role-note')).toBeNull();
+  });
+
+  it('names the preset roles that let a member raise their own access before adding them', async () => {
+    renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add member' }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Member email'), { target: { value: 'carol@example.com' } });
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^GCP access: Admin/ }));
+    expect(within(dialog).getByTestId('escalation-role-notes').textContent).toContain('roles/iam.serviceAccountUser');
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^GCP access: Developer/ }));
+    expect(within(dialog).queryByTestId('escalation-role-notes')).toBeNull();
+  });
 });

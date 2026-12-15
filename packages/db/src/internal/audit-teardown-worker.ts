@@ -357,6 +357,7 @@ export async function runAuditTeardownWorker(
           : await client.query<EnvironmentDestroyResourceInput & { deletionChoice?: unknown }>(
             `SELECT id, resource_type AS "resourceType", name, CASE WHEN resource_type = 'database'
              THEN coalesce(applied_spec, spec - 'deletionProtection') ELSE spec END AS spec,
+             applied_spec IS NOT NULL AS applied,
              deletion_choice AS "deletionChoice"
            FROM managed_resources
            WHERE organization_id = $1 AND environment_id = $2 AND adoption IS NULL

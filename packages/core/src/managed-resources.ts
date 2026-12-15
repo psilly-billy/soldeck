@@ -89,7 +89,24 @@ export const WORKLOAD_ENV_LIMITS = {
   maxEnvVars: 100,
   /** Bytes of one environment variable value. */
   maxEnvValueBytes: 32768,
+  /**
+   * Bytes of all names and values together, counted as the request writes them (`workloadEnvBytes`).
+   * Half of the 1 MiB a Service or Job request may be, so the largest valid set always fits with the
+   * rest of the settings: what the form and the server accept, the route accepts too.
+   */
+  maxEnvTotalBytes: 512 * 1024,
 } as const;
+
+/**
+ * The size of plain environment variables as a request carries them: the bytes of each name and
+ * value once written as JSON text. Ordinary text counts one byte per byte; a quote, backslash or line
+ * break counts two and another control character six, because that is how JSON writes them.
+ */
+export function workloadEnvBytes(env: readonly { name: string; value: string }[]): number {
+  const encoder = new TextEncoder();
+  const written = (text: string) => encoder.encode(JSON.stringify(text)).length - 2;
+  return env.reduce((total, variable) => total + written(variable.name) + written(variable.value), 0);
+}
 
 /**
  * Why a plain environment variable name cannot be used, or null. Cloud Run's rule (letters,
@@ -133,6 +150,10 @@ export function parseWorkloadEnv(input: unknown): WorkloadEnvVar[] | undefined {
     }
     return { name, value };
   });
+  if (workloadEnvBytes(env) > WORKLOAD_ENV_LIMITS.maxEnvTotalBytes) {
+    throw new InvalidManagedResource(`All environment variables together can be at most ${WORKLOAD_ENV_LIMITS.maxEnvTotalBytes / 1024} KiB. `
+      + 'Make some values shorter, or keep a large value in a Secret.');
+  }
   return env.length ? env : undefined;
 }
 

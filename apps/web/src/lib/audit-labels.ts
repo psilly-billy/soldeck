@@ -134,6 +134,7 @@ const ACTION_LABELS: Record<string, string> = {
   secret_staged: 'Stage secret version',
   secret_published: 'Publish secret version',
   secret_updated: 'Update secret',
+  secret_value_set: 'Set secret value',
   database_created: 'Create database',
   database_user_created: 'Create database user',
   database_password_rotated: 'Rotate database password',
@@ -369,6 +370,7 @@ const ACTION_CATEGORIES: Record<string, ActivityEventCategory> = {
   secret_staged: 'operations',
   secret_published: 'operations',
   secret_updated: 'operations',
+  secret_value_set: 'operations',
   retained_backup_delete_requested: 'operations',
   retained_backup_delete: 'operations',
 

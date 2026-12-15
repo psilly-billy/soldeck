@@ -290,11 +290,15 @@ describe('ResourceFormSheet rendered database configuration & replica interactio
     workspaceState.current = makeWorkspace({ protectedEnvironment: false, saveResource });
     render(<ResourceFormSheet />);
     fireEvent.change(screen.getByLabelText(/^Name/i), { target: { value: 'custom-flags-db' } });
+    // A new database starts with deletion protection and point-in-time recovery on; turning protection off is allowed.
     const stdToggle = screen.getByLabelText(/Deletion protection/i) as HTMLInputElement;
-    expect(stdToggle.checked).toBe(false);
-    expect(stdToggle.disabled).toBe(false);
-    fireEvent.click(stdToggle);
     expect(stdToggle.checked).toBe(true);
+    expect(stdToggle.disabled).toBe(false);
+    expect((screen.getByLabelText(/Point-in-time recovery/i) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText(/No extra monthly charge: Google keeps the recovery logs at no extra charge/)).toBeTruthy();
+    expect(screen.getByText(/turning it on or off restarts the database/)).toBeTruthy();
+    fireEvent.click(stdToggle);
+    expect(stdToggle.checked).toBe(false);
 
     fireEvent.change(screen.getByLabelText(/Work memory \(work_mem/i), { target: { value: '8192' } });
     fireEvent.change(screen.getByLabelText(/Maintenance work memory \(maintenance_work_mem/i), { target: { value: '65536' } });
@@ -307,7 +311,8 @@ describe('ResourceFormSheet rendered database configuration & replica interactio
       'database',
       expect.objectContaining({
         name: 'custom-flags-db',
-        deletionProtection: true,
+        deletionProtection: false,
+        pointInTimeRecovery: true,
         databaseFlags: {
           work_mem: '8192',
           maintenance_work_mem: '65536',

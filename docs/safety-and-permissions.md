@@ -69,6 +69,7 @@ Soldeck adds no restrictions on top of Google Cloud. When an action is allowed b
 | Soldeck's own resources | You delete or change a bucket holding Soldeck's records or GitHub build sources, the `soldeck` image repository, the webhook receiver or its service account, a resource labelled as part of Soldeck, or the built-in database or user of a Cloud SQL instance. This does not cover the service accounts of your own services and jobs. |
 | API in use | You turn off an API that something in the project uses, or that Soldeck needs. |
 | Basic role | You grant or revoke Owner or Editor. |
+| Raises own access | You grant a role that lets the member make themselves Owner or act as a service account, such as Project IAM Admin, Security Admin or Service Account Token Creator. The full list is in [Access](access.md). |
 | Public access | You give access to everyone, to every signed-in Google account, or to a whole domain. |
 | Identity from outside Google | You grant a role to a workload or workforce identity, or to a Kubernetes service account. |
 | Your own access | You remove a role from your own account, or remove the last Owner. |

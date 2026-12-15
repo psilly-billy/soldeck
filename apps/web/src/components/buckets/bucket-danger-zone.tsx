@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { LoaderCircle, ShieldCheck, Trash2 } from 'lucide-react';
+import { useWaitingForWorker, waitingLabel, WorkerWaitNote } from '@/components/worker-status';
 import {
   softDeleteRetentionSeconds,
   type BucketDeleteProgress, type BucketDetail, type BucketObservation, type ExternalResourceDeleteAccepted,
@@ -82,6 +83,9 @@ export function BucketDangerZone({
   const [activeOperation, setActiveOperation] = useState<OperationRecord | null>(null);
   const [correlationId, setCorrelationId] = useState<string | null>(null);
   const [pollError, setPollError] = useState('');
+  // A step the worker carries out (planning, deleting) waits while the worker is not running.
+  const changeWaiting = useWaitingForWorker(activeChange?.status === 'planning' || activeChange?.status === 'applying');
+  const operationWaiting = useWaitingForWorker(activeOperation?.status === 'queued' || activeOperation?.status === 'running');
 
   const retentionLocked = observation?.retentionPolicy?.isLocked === true;
   // What is true after the deletion: restorable for the soft-delete retention, or gone for good.
@@ -285,13 +289,14 @@ export function BucketDangerZone({
                   activeChange.status === 'succeeded' ? 'success'
                     : activeChange.status === 'discarded' ? 'neutral'
                     : activeChange.status === 'failed' || activeChange.status === 'recovery_required' ? 'danger'
-                      : activeChange.status === 'awaiting_confirmation' ? 'warning'
+                      : activeChange.status === 'awaiting_confirmation' || changeWaiting ? 'warning'
                         : 'progress'
                 }
               >
-                {CHANGE_STATUS_LABELS[activeChange.status] ?? activeChange.status}
+                {waitingLabel(CHANGE_STATUS_LABELS[activeChange.status] ?? activeChange.status, changeWaiting)}
               </StatusPill>
             </div>
+            {changeWaiting && <WorkerWaitNote />}
             {activeChange.errorMessage && (
               <InlineAlert tone="danger" title="Deletion failed">{plainMessage(activeChange.errorMessage)}</InlineAlert>
             )}
@@ -400,14 +405,15 @@ export function BucketDangerZone({
               tone={
                 activeOperation.status === 'succeeded' ? 'success'
                   : activeOperation.status === 'failed' ? 'danger'
-                    : 'progress'
+                    : operationWaiting ? 'warning' : 'progress'
               }
             >
               {activeOperation.status === 'queued' || activeOperation.status === 'running'
-                ? 'In progress'
+                ? waitingLabel('In progress', operationWaiting)
                 : activeOperation.status}
             </StatusPill>
           </div>
+          {operationWaiting && <WorkerWaitNote />}
 
           {opActive && (
             <p className="text-muted-foreground">

@@ -14,6 +14,7 @@ import {
 } from '../../core/src/access-presets';
 import { requireOverrides, splitConfirmOverrides, type OverridableWarning } from '../../core/src/overrides';
 import { externalIdentityWarning } from '../../core/src/external-identity';
+import { accessEscalationNote } from '../../core/src/iam-escalation-roles';
 import { bucketProjectEnvironments, lockBucketProject, protectedAliasesWarning } from './buckets';
 import { isLockNotAvailable, queuedBehindChanges, waitBrieflyForLocks } from './change-queue';
 import { hiddenTargetsOf, refuseHidden } from './project-reach';
@@ -613,6 +614,16 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
     };
   }
 
+  /**
+   * `privilege_escalation` for granting roles that let their member raise their own access (change who
+   * has access, or act as a service account), asked like Owner. One warning with a sentence per role:
+   * the confirmation dialog lists one entry per code.
+   */
+  function escalationWarning(roles: readonly string[]): OverridableWarning | null {
+    const notes = roles.flatMap(role => accessEscalationNote(role) ?? []);
+    return notes.length ? { code: 'privilege_escalation', message: notes.join(' ') } : null;
+  }
+
   /** `public_access` for giving `role` to everyone on the internet, every Google account, or a whole domain. */
   function publicAccessWarning(member: string, roles: readonly string[]): OverridableWarning | null {
     if (!roles.length) return null;
@@ -644,6 +655,7 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
     const { action, member, role, expectedEtag } = input;
     return mutate(id, action === 'grant' ? 'iam_binding_grant' : 'iam_binding_revoke', input, confirmed, async (project, signal) => [
       basicRoleWarning(role, action, member),
+      action === 'grant' && escalationWarning([role]),
       action === 'grant' && publicAccessWarning(member, [role]),
       // `external_identity`: a workload identity, a workforce identity or a Kubernetes service account. Taking access away is not asked.
       action === 'grant' && externalIdentityWarning(member, [role]),
@@ -686,6 +698,7 @@ export function iam(pool: Pool, actor: ActorContext, port: IamPort,
     return mutate(id, 'iam_member_access', input, confirmed, async (project, signal) => [
       ...[...confirmation.grant].map(role => basicRoleWarning(role, 'grant', member)),
       ...[...confirmation.revoke].map(role => basicRoleWarning(role, 'revoke', member)),
+      escalationWarning(confirmation.grant),
       publicAccessWarning(member, confirmation.grant),
       externalIdentityWarning(member, confirmation.grant),
       removing && systemAccountWarning(member, 'remove access from this service account'),

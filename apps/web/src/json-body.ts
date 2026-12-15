@@ -29,6 +29,24 @@ export const DEFAULT_BODY_LIMIT_BYTES = 64 * 1024;
 /** No route may ask for more than this. */
 export const MAX_BODY_LIMIT_BYTES = 1024 * 1024;
 
+/**
+ * The body limit of the Secrets route. Secret Manager takes a value of up to 64 KiB, and JSON can
+ * write one byte as six (`\u0001`), so the largest value is up to 384 KiB as sent, plus the name
+ * and bindings. Over the limit the answer names the value limit, which is the one the user meets.
+ */
+export const SECRET_BODY_LIMIT_BYTES = 512 * 1024;
+export const SECRET_BODY_TOO_LARGE = 'A Secret value can be at most 64 KiB.';
+
+/**
+ * The body limit of the routes that carry a Service's or Job's environment variables (Services, Jobs
+ * and GitHub deploy). Soldeck takes up to 100 variables of up to 32 KiB each and 512 KiB together
+ * (`WORKLOAD_ENV_LIMITS`), counted as JSON writes them, so the largest valid set fits with room for
+ * the other settings. The most any route may take.
+ */
+export const WORKLOAD_BODY_LIMIT_BYTES = MAX_BODY_LIMIT_BYTES;
+export const WORKLOAD_BODY_TOO_LARGE = 'These settings are larger than 1 MiB, the most Soldeck takes in one request. '
+  + 'Make the environment variables shorter, or keep a large value in a Secret.';
+
 function sizeText(bytes: number): string {
   return bytes >= 1024 * 1024 && bytes % (1024 * 1024) === 0 ? `${bytes / (1024 * 1024)} MiB` : `${bytes / 1024} KiB`;
 }

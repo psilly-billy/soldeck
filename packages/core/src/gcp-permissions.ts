@@ -295,6 +295,20 @@ export interface AccountAccessPort {
  */
 export const GCP_PERMISSION_DENIED_CODE = 'gcp_permission_denied';
 
+/**
+ * True when Google refused a call for a reason the user can act on: a missing permission or an API
+ * that is off (403), a used-up quota (429), or a sign-in that has expired. Code that wraps a Google
+ * call in its own message passes these on instead, so the API answers them as every route does
+ * (`googleErrorResponse` in apps/web/src/gcp-refusal-response.ts) and the user reads Google's reason.
+ * Matched on the error's name and fields, not its class, so it works across package copies.
+ */
+export function isGoogleRefusal(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === 'GcpCredentialsError' || (error as { code?: unknown }).code === 'sign_in_required') return true;
+  const status = (error as { status?: unknown }).status;
+  return error.name === 'GcpApiError' && (status === 401 || status === 403 || status === 429);
+}
+
 export interface GcpPermissionDeniedBody {
   error: string;
   code: typeof GCP_PERMISSION_DENIED_CODE;

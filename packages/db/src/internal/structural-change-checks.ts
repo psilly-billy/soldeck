@@ -66,6 +66,35 @@ export async function assertUnlocked(
   }
 }
 
+/**
+ * Takes the per-project lock of each named Secret (in a fixed order, so two requests never wait on each
+ * other) and refuses while a failed database password change still has to clean up a candidate value in
+ * one of them. Every write to a Secret's value or bindings goes through here, before the value reaches Google.
+ */
+export async function assertNoSecretCleanup(client: PoolClient, projectId: string, secretIds: Iterable<string>,
+  bypassAdminMutationId?: string) {
+  const sorted = [...new Set(secretIds)].sort();
+  for (const secretId of sorted) {
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`secret-cleanup/${projectId}/${secretId}`]);
+  }
+  if (sorted.length === 0) return;
+  const conflictingCleanup = await client.query(
+    `SELECT 1 FROM database_admin_mutations
+     WHERE project_id = $1
+       AND destination_secret_id = ANY($2::text[])
+       AND status = 'failed'
+       AND cleanup_state IN ('pending', 'failed')
+       AND reservation_released_at IS NULL
+       AND (recovery_evidence->'destinationCandidateCleanup'->>'eligible') = 'true'
+       AND ($3::uuid IS NULL OR id <> $3::uuid)
+     LIMIT 1`,
+    [projectId, sorted, bypassAdminMutationId ?? null],
+  );
+  if (conflictingCleanup.rowCount) {
+    throw new EnvironmentLockedError('A database password candidate cleanup for this Secret is in progress; retry once cleanup completes.');
+  }
+}
+
 export function parseRecoveryRequest(input: unknown): StructuralRecoveryRequest {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new InvalidManagedResource('Send a JSON object for structural recovery.');

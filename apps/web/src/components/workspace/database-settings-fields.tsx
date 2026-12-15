@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { databaseAvailabilityTypes } from '../../../../../packages/core/src/managed-extras';
+import { POINT_IN_TIME_RECOVERY_COST } from '../../../../../packages/core/src/gcp-prices';
 import { generateNextReplicaName } from './database-manage-model';
 import { Field } from './primitives';
 import { type PresetOption, PresetSelectField, ToggleRow, MONO_INPUT } from './resource-form-controls';
@@ -125,7 +126,7 @@ export function DatabaseSettingsFields({ values, set, region, protectedEnvironme
           />
           <ToggleRow
             label="Point-in-time recovery"
-            description="Enables Cloud SQL point-in-time recovery within the available transaction-log window. Required for read replicas and for cloning to a point in time."
+            description={`Lets you restore or clone the database as it was at any moment in the last few days, not only at a daily backup. No extra monthly charge: ${POINT_IN_TIME_RECOVERY_COST.note} Required for read replicas and for cloning to a point in time. On a database that already runs, turning it on or off restarts the database.`}
             checked={values.pointInTimeRecovery}
             disabled={!values.backupEnabled || values.availabilityType === 'REGIONAL' || values.readReplicas.length > 0}
             onChange={checked => set('pointInTimeRecovery', checked)}
@@ -190,7 +191,7 @@ export function DatabaseSettingsFields({ values, set, region, protectedEnvironme
             label="Deletion protection"
             description={protectedEnvironment
               ? 'Always enabled while this Environment is Protected. Switch the Environment to Standard to manage deletion protection per database.'
-              : 'Prevents accidental deletion of this Cloud SQL instance and its read replicas. Disable and apply before removing the database.'}
+              : 'Google Cloud refuses to delete this database and its read replicas, from Soldeck, the Cloud Console or gcloud, until this is turned off. It guards against deleting it by mistake. To delete the database, turn this off and apply that change first.'}
             checked={protectedEnvironment || values.deletionProtection}
             disabled={protectedEnvironment}
             onChange={checked => {

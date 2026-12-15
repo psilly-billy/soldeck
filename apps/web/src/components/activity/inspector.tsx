@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, ChevronRight, LoaderCircle, SearchX, ShieldAlert } from 'lucide-react';
+import { useWaitingForWorker, waitingStatus, WorkerWaitNote } from '@/components/worker-status';
 import { cn } from 'cn';
 import type { AuditLogEntry, Deployment, OperationRecord } from '@soldeck/core';
 import { RelativeTime } from '@/components/relative-time';
@@ -37,7 +38,8 @@ import {
   type DeploymentViewContext, type InspectorLink, type InspectorView,
 } from '@/lib/inspector-model';
 import { DeploymentDiagnosticsPanel } from '@/components/workspace/deployment-diagnostics';
-import { ErrorText, LiveItemDetail, ProgressSteps } from '@/components/workspace/live-activity';
+import { ErrorText, LiveItemDetail } from '@/components/workspace/live-activity';
+import { ProgressSteps } from '@/components/workspace/progress-steps';
 import type { LiveItem } from '@/components/workspace/model';
 import { CodeBlock, DiffChips, InlineAlert, StatusBadge } from '@/components/workspace/primitives';
 import type { ActivityTimelineEvent } from './activity-timeline';
@@ -198,12 +200,15 @@ export function InspectorBody({ view, notice, actions, technical, stages }: {
   technical?: ReactNode;
   stages?: LiveItem['steps'] | null;
 }) {
+  // In progress means the worker carries it out: while the worker is not running, it says it waits.
+  const waiting = useWaitingForWorker(view.status.tone === 'progress');
   return (
     <div className="grid gap-5 p-5 text-sm">
       <div className="grid gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge status={view.status} className="[&_.animate-ping]:hidden" />
+          <StatusBadge status={waitingStatus(view.status, waiting)} className="[&_.animate-ping]:hidden" />
         </div>
+        {waiting && <WorkerWaitNote />}
         {view.summary && <p className="text-[13px] leading-relaxed text-foreground">{view.summary}</p>}
         {view.nextAction && <ActionLink link={view.nextAction} className="text-[13px] font-medium" />}
       </div>

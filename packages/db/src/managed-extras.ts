@@ -3,9 +3,9 @@ import type { Pool } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import { BucketError, parseManagedBucketDeleteRequest, RETENTION_LOCKED_DELETE_MESSAGE, type BucketsPort } from '../../core/src/buckets';
 import { parseDatabaseDeleteRequest } from '../../core/src/database-deletion';
-import { changesWaitForReview, isUuid } from '../../core/src/applications';
+import { isUuid } from '../../core/src/applications';
 import {
-  parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretInput, postgresMajorVersion, secretEnvClash, secretEnvVarName, secretNameProblem,
+  keptSafetySettings, parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretInput, postgresMajorVersion, secretEnvClash, secretEnvVarName, secretNameProblem,
   type BucketSpec, type DatabaseSpec, type JobSpec, type ManagedExtraType, type SecretMetadata, type SecretValuePort,
 } from '../../core/src/managed-extras';
 import {
@@ -13,6 +13,7 @@ import {
 } from '../../core/src/managed-edits';
 import { InvalidManagedResource, ManagedResourceNotFound, type ManagedResource } from '../../core/src/managed-resources';
 import { managedResources } from './managed-resources';
+import { secretValueWrites } from './managed-extras-secret-value';
 import { findBucket } from './buckets';
 import { hiddenTargetsOf, isHiddenFrom } from './project-reach';
 
@@ -41,6 +42,7 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
   bucketsPort?: BucketsPort) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const resources = managedResources(pool, boss, scope);
+  const secretValues = secretValueWrites(pool, scope, secretPort);
 
   /**
    * An Environment of a project the account cannot reach is not found, like an id that names
@@ -164,7 +166,9 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
       const limitGiven = typeof input === 'object' && input !== null && (input as { diskAutoresizeLimitGb?: unknown }).diskAutoresizeLimitGb !== undefined;
       await assertReachable(environmentId);
       return resources.upsertResource(environmentId, 'database', parsed.name, null, (environment, existing) => {
-        const spec = { ...parsed, diskAutoresizeLimitGb: keptGrowthLimit(parsed, limitGiven, existing?.spec ?? existing?.appliedSpec) };
+        const stored = existing?.spec ?? existing?.appliedSpec;
+        // New-database defaults (growth limit, point-in-time recovery, deletion protection) never change a stored database.
+        const spec = keptSafetySettings({ ...parsed, diskAutoresizeLimitGb: keptGrowthLimit(parsed, limitGiven, stored) }, input, stored);
         if (spec.preferredZone && !spec.preferredZone.startsWith(environment.region + '-')) {
           throw new InvalidManagedResource(`Choose a zone in ${environment.region}.`);
         }
@@ -202,6 +206,10 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
         ? input
         : { ...(input as object), value: (input as { value?: unknown }).value ?? initialValue });
       await assertReachable(environmentId);
+      // Nothing uses the Secret yet: the value is all that changes, so no change follows it.
+      if (value !== undefined && await secretValues.needsNoChange(environmentId, spec)) {
+        return secretValues.writeWithoutChange(environmentId, spec, value, confirmOverrides);
+      }
       return resources.upsertResource(environmentId, 'secret', spec.name, null, async (environment, existing, confirm) => {
         const previous = existing?.spec as Partial<SecretMetadata> | undefined;
         // A new Secret only: one that exists keeps its name and the variable it is injected as.
@@ -216,32 +224,15 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
         }
         // A value is written to Secret Manager when it is sent, before the change that waits for review
         // is applied (a workload reading the latest version gets it at its next start), so it is asked first.
-        if (environment.protectionTier === 'protected') {
-          confirm([{
-            code: 'protected_environment',
-            message: `${environment.name} is a protected environment. This writes a new value for the secret ${spec.name} right away, `
-              + 'before you review the change that follows it.',
-          }]);
-        } else if (changesWaitForReview(environment)) {
-          confirm([{
-            code: 'runs_before_review',
-            message: `${environment.name} reviews its changes, but a new secret value is not held for review: this writes a new value `
-              + `for the secret ${spec.name} to Google Cloud right away. A service or job that reads the latest version gets it at its next start.`,
-          }]);
-        }
-        if (!secretPort) throw new InvalidManagedResource('Configure a Secret value adapter before writing a value.');
-        try {
-          const { version } = await secretPort.writeVersion({
-            organizationId, environmentId, projectId: environment.projectId, name: spec.name,
-          }, value);
-          if (!/^[1-9][0-9]{0,19}$/.test(version)) {
-            throw new Error();
-          }
-          return { ...spec, hasValue: true, version };
-        } catch {
-          throw new InvalidManagedResource('The Secret version could not be written.');
-        }
-      }, undefined, { confirmOverrides });
+        confirm(secretValues.warnings(environment, spec.name, true));
+        return { ...spec, hasValue: true };
+      }, undefined, {
+        confirmOverrides,
+        // Written only once every check that can still refuse the request (adopted workloads, a
+        // database password cleanup of this Secret, a name in use) has passed.
+        writeAfterChecks: value === undefined ? undefined
+          : async (environment, prepared) => ({ ...prepared, version: await secretValues.writeVersion(environment, spec.name, value) }),
+      });
     },
 
     /**

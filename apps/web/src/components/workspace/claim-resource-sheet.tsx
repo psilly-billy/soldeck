@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
 import { CheckCircle2, LoaderCircle, ShieldAlert } from 'lucide-react';
+import { WorkerProgress, WorkerWaitNoteWhenStopped } from '@/components/worker-status';
 import {
   CLAIM_LABEL, CLAIM_RISK_EXPLANATION, CLAIM_UNSUPPORTED_TYPE_REFUSAL, shortInstallId,
   type ForeignInstallMarker, type InstallConflict, type OwnershipChange,
@@ -295,11 +296,13 @@ export function ClaimResourceSheet({ open, onOpenChange, resource, options }: {
         )}
 
         {change && (change.status === 'planning' || change.status === 'executing') && (
-          <div className="flex items-center gap-2.5 rounded-xl border border-border bg-card p-4 text-sm font-medium text-foreground" aria-busy="true">
-            <LoaderCircle className="size-4 animate-spin text-primary" aria-hidden="true" />
-            {change.status === 'planning'
-              ? 'Checking for a live install and preparing the import preview…'
-              : 'Checking again for a live install and importing…'}
+          <div className="grid gap-2 rounded-xl border border-border bg-card p-4" aria-busy="true">
+            <div className="flex items-center gap-2.5 text-sm font-medium text-foreground">
+              <WorkerProgress label={change.status === 'planning'
+                ? 'Checking for a live install and preparing the import preview…'
+                : 'Checking again for a live install and importing…'} />
+            </div>
+            <WorkerWaitNoteWhenStopped />
           </div>
         )}
 

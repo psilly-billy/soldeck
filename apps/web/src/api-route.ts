@@ -20,7 +20,8 @@
  *    answered 400, the same for every account and before any account is looked at. So the
  *    account-scope guard (project-scope.ts) never has to read a path it cannot decode.
  * 6. The body is read once, up to a limit: 64 KiB, or `options.maxBodyBytes` (at most 1 MiB).
- *    Over the limit: 413, by `Content-Length` when present and by counting the bytes when not.
+ *    Over the limit: 413, by `Content-Length` when present and by counting the bytes when not,
+ *    with `options.tooLargeMessage` when the route gives one.
  *    The handler gets a new `Request` holding the buffered body, so `request.json()`,
  *    `request.text()`, `request.formData()` and `readJsonBody()` all work and none can read more
  *    than the limit. The bytes are kept for the account-scope guard (project-scope.ts), which
@@ -114,6 +115,11 @@ export type ApiRoute<Context> = (
 export interface ApiRouteOptions {
   /** The most this route's request body may be, in bytes. Default 64 KiB, at most 1 MiB. */
   maxBodyBytes?: number;
+  /**
+   * The sentence of the 413 answer, for a route whose real limit is one the user knows by another
+   * name (a Secret value of 64 KiB). Default: the body size and that it is the most the address takes.
+   */
+  tooLargeMessage?: string;
 }
 
 export { newRequestId, REQUEST_ID_HEADER } from './json-body';
@@ -196,12 +202,13 @@ export async function respond(run: () => unknown, options: RespondOptions): Prom
 class UnreadableBody extends Error {}
 
 /** Reads the body once, up to `limit`. Answers the request to hand to the handler, and the bytes. */
-async function bufferBody(request: Request, limit: number): Promise<{ request: Request; bytes: Uint8Array<ArrayBuffer> }> {
-  if (Number(request.headers.get('content-length')) > limit) throw new RequestBodyTooLarge(limit);
+async function bufferBody(request: Request, limit: number, tooLargeMessage?: string): Promise<{ request: Request; bytes: Uint8Array<ArrayBuffer> }> {
+  const tooLarge = () => new RequestBodyTooLarge(limit, tooLargeMessage);
+  if (Number(request.headers.get('content-length')) > limit) throw tooLarge();
   if (!request.body) return { request, bytes: new Uint8Array() };
   let bytes: Uint8Array<ArrayBuffer>;
   try {
-    bytes = await readStreamWithLimit(request.body, limit);
+    bytes = await readStreamWithLimit(request.body, limit, tooLarge);
   } catch (error) {
     if (error instanceof RequestBodyTooLarge) throw error;
     throw new UnreadableBody();
@@ -243,7 +250,7 @@ export function apiRoute<Context = unknown>(
     const refusal = checkThisComputerAndUser(request);
     if (refusal) return localRefusalResponse(request, refusal);
     if (!hasReadableAddress(request.url)) return unreadableAddressResponse()!;
-    const body = await bufferBody(request, limit);
+    const body = await bufferBody(request, limit, options.tooLargeMessage);
     state.body = body.bytes;
     const response = await handler(body.request, context);
     if (!(response instanceof Response)) throw new Error('The route handler did not return a Response.');

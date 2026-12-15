@@ -402,9 +402,9 @@ describe('a change that waits for approval', () => {
   it('asks before writing a secret value in a Standard environment that reviews its changes', async () => {
     const env = await environment('secret-review', { reviewChanges: true });
     const created = await extras().upsertSecret(env.id, { name: 'api-token', boundWorkloads: [] });
-    await settled(created.change.id);
-    await service().confirmChange(created.change.id, await approvalOf(service(), created.change.id));
-    expect((await settled(created.change.id)).status).toBe('succeeded');
+    await settled(created.change!.id);
+    await service().confirmChange(created.change!.id, await approvalOf(service(), created.change!.id));
+    expect((await settled(created.change!.id)).status).toBe('succeeded');
     const before = secrets.versions.length;
     await expect(extras().upsertSecret(env.id, { name: 'api-token', boundWorkloads: [], value: 's3cret' }))
       .rejects.toMatchObject({ warnings: [expect.objectContaining({ code: 'runs_before_review',
@@ -413,7 +413,8 @@ describe('a change that waits for approval', () => {
     const rotated = await extras().upsertSecret(env.id, { name: 'api-token', boundWorkloads: [], value: 's3cret' },
       new Set(['runs_before_review']));
     expect(secrets.versions.length).toBe(before + 1);
-    expect((await settled(rotated.change.id)).status).toBe('awaiting_confirmation');
+    // Nothing uses the secret yet, so no change follows the value and none waits for approval.
+    expect(rotated.change).toBeNull();
   });
 
   it('deletes an application with a Standard environment that reviews changes in one go, and says so first', async () => {

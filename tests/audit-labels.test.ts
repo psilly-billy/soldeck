@@ -21,6 +21,9 @@ describe('audit-labels', () => {
     expect(auditActionCategory('structural_change_discarded')).toBe('infrastructure');
     expect(auditActionLabel('environment_teardown_discarded')).toBe('Discard environment teardown');
     expect(auditActionLabel('environment_teardown_preview_outdated')).toBe('Preview environment teardown again');
+    // A Managed Secret value written with no change after it sits with the other secret version writes.
+    expect(auditActionLabel('secret_value_set')).toBe('Set secret value');
+    expect(auditActionCategory('secret_value_set')).toBe(auditActionCategory('secret_staged'));
   });
 
   it('maps known audit outcomes to plain human labels', () => {
@@ -105,7 +108,7 @@ describe('actions written by the rebuild from a records copy', () => {
 
 describe('actions written by the answers to a records-copy hold', () => {
   it('have their own labels', async () => {
-    const { RECORDS_COPY_REPLACED_ACTION, OTHER_COPY_STOPPED_ACTION } = await import('../packages/db/src/install-identity');
+    const { RECORDS_COPY_REPLACED_ACTION, OTHER_COPY_STOPPED_ACTION } = await import('../packages/db/src/records-copy-answers');
     expect(auditActionLabel(RECORDS_COPY_REPLACED_ACTION)).toBe('Replace the records copy in the bucket with this database');
     expect(auditActionCategory(RECORDS_COPY_REPLACED_ACTION)).toBe('infrastructure');
     expect(auditActionLabel(OTHER_COPY_STOPPED_ACTION)).toBe('The other running copy of this install is stopped');

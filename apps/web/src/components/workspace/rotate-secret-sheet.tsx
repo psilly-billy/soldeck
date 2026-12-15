@@ -3,8 +3,8 @@
 /**
  * Adds a new version to a Secret ("Set value" for the first one, "Rotate" after that).
  * External Secrets go through a day-2 Operation; Managed Secrets go through the Secret's own
- * route, which writes the version and records it in a structural plan. Either way the
- * plaintext only ever travels to Secret Manager.
+ * route, which writes the version and records it (with a structural change only when a Service or
+ * Job uses the Secret). Either way the plaintext only ever travels to Secret Manager.
  */
 import { useId, useState, type FormEvent } from 'react';
 import { Eye, EyeOff, KeyRound, LoaderCircle } from 'lucide-react';
@@ -133,7 +133,7 @@ function RotateForm({ resource, submitting, setSubmitting }: {
 
           <InlineAlert tone="info" title="Plaintext goes straight to Secret Manager">
             Soldeck writes the value directly to Secret Manager and never stores it in its database or Activity.
-            {isManaged && ' Because Soldeck created this Secret, it also prepares a preview of changes to record the new version. Follow it on the Activity tab.'}
+            {isManaged && ' When a Service or Job uses this Secret, Soldeck also prepares a change that gives it the new version. Follow it on the Activity tab.'}
           </InlineAlert>
         </div>
       </div>

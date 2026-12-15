@@ -6,15 +6,53 @@ import { cronScheduleProblem } from './cron-schedule';
 
 export const databaseTiers = ['micro', 'small', 'medium'] as const;
 export const databaseAvailabilityTypes = ['ZONAL', 'REGIONAL'] as const;
+/**
+ * What a new database gets for each setting the request leaves out. Point-in-time recovery and
+ * deletion protection are on: Google keeps the recovery logs at no extra charge (see
+ * `POINT_IN_TIME_RECOVERY_COST` in gcp-prices.ts), and deletion protection stops an accidental delete
+ * in the Cloud Console, gcloud or Soldeck until someone turns it off. Point-in-time recovery needs
+ * automated backups: without backups it stays off. An edit that leaves either out keeps what the
+ * database has (`keptSafetySettings`), so a database created before these defaults is never changed.
+ */
 export const databaseDefaults = {
   availabilityType: 'ZONAL',
   backupEnabled: true,
   backupStartTime: '03:00',
   backupRetentionCount: 7,
-  pointInTimeRecovery: false,
+  pointInTimeRecovery: true,
   diskAutoresize: true,
   iamAuthEnabled: false,
+  deletionProtection: true,
 } as const;
+
+/**
+ * The point-in-time recovery and deletion protection an edit stores. A request that names one of them
+ * sets it; a request that leaves it out keeps what the stored database has (a database stored before
+ * the safer defaults has no `deletionProtection` field and keeps it off; it has `pointInTimeRecovery`
+ * as it was saved). A new database (`stored` undefined) keeps the defaults `parseDatabaseSpec` chose.
+ * Turning backups off also turns point-in-time recovery off, as the parser requires.
+ */
+export function keptSafetySettings(spec: DatabaseSpec, input: unknown, stored: unknown): DatabaseSpec {
+  const given = input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {};
+  const previous = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored as Partial<DatabaseSpec> : undefined;
+  if (!previous) return spec;
+  const kept = { ...spec };
+  if (given.deletionProtection === undefined) {
+    if (previous.deletionProtection === undefined) delete kept.deletionProtection;
+    else kept.deletionProtection = previous.deletionProtection === true;
+  }
+  if (given.pointInTimeRecovery === undefined) {
+    kept.pointInTimeRecovery = previous.pointInTimeRecovery === true && kept.backupEnabled !== false;
+    // The same rules the parser checks against the setting the request named.
+    if (!kept.pointInTimeRecovery && kept.availabilityType === 'REGIONAL') {
+      throw new InvalidManagedResource('Regional availability requires a dedicated tier and point-in-time recovery.');
+    }
+    if (!kept.pointInTimeRecovery && kept.readReplicas?.length) {
+      throw new InvalidManagedResource('Read replicas require automated backups and point-in-time recovery.');
+    }
+  }
+  return kept;
+}
 
 /** The smallest default storage growth limit, in GB. */
 export const DEFAULT_DISK_GROWTH_LIMIT_FLOOR_GB = 100;
@@ -275,9 +313,11 @@ export function parseDatabaseSpec(input: unknown): DatabaseSpec {
     availabilityType = databaseDefaults.availabilityType, backupEnabled = databaseDefaults.backupEnabled,
     backupStartTime = databaseDefaults.backupStartTime, backupRetention,
     backupRetentionCount = backupRetention === undefined ? databaseDefaults.backupRetentionCount : backupRetention,
-    pointInTimeRecovery = databaseDefaults.pointInTimeRecovery, diskAutoresize = databaseDefaults.diskAutoresize,
+    pointInTimeRecovery = backupEnabled === false ? false : databaseDefaults.pointInTimeRecovery,
+    diskAutoresize = databaseDefaults.diskAutoresize,
     diskAutoresizeLimitGb, iamAuthEnabled = databaseDefaults.iamAuthEnabled,
-    maxConnections, logMinDurationMs, pgStatStatements, readReplicas = [], databaseFlags, deletionProtection,
+    maxConnections, logMinDurationMs, pgStatStatements, readReplicas = [], databaseFlags,
+    deletionProtection = databaseDefaults.deletionProtection,
   } = inputFields;
   if (postgresMajorVersion(postgresVersion) === null) {
     throw new InvalidManagedResource('Choose a PostgreSQL version from 13 through 18.');
@@ -339,7 +379,7 @@ export function parseDatabaseSpec(input: unknown): DatabaseSpec {
   });
   return {
     ...(databaseFlags === undefined ? {} : { databaseFlags: parseDatabaseFlags(databaseFlags) }),
-    ...(deletionProtection === undefined ? {} : { deletionProtection: databaseBoolean(deletionProtection, 'Deletion protection') }),
+    deletionProtection: databaseBoolean(deletionProtection, 'Deletion protection'),
     readReplicas: replicas,
     name: primaryName, postgresVersion: pgVersion, tierPreset: tier, storageGb, privateNetworking, boundWorkloads: bindings(boundWorkloads),
     availabilityType: availability, ...(preferredZone === undefined ? {} : { preferredZone }),

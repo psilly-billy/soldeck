@@ -15,7 +15,7 @@ This page covers the approximate cost Soldeck shows before you create or change 
 
 The forms for a database, a service and a deploy from an image, the blueprint launch form, and the preview of every change show about what a month costs, in US dollars, for the project's region:
 
-- **Cloud SQL database**: the machine size, the storage, Regional HA (about twice the price of zonal), and each read replica in its own region. With automatic storage increases, also the growth limit and what the disk costs at that size, or that it has no limit.
+- **Cloud SQL database**: the machine size, the storage, Regional HA (about twice the price of zonal), and each read replica in its own region. With automatic storage increases, also the growth limit and what the disk costs at that size, or that it has no limit. Point-in-time recovery adds no fixed charge: Google keeps its logs at no extra cost, and the estimate says so when it is on.
 - **Cloud Run service**: each minimum instance above 0, kept warm all month at Google's idle price. A service with 0 minimum instances says "charged by use".
 - **Job with a schedule**: the Cloud Scheduler job, $0.10 a month (the first 3 in a billing account are free). **Secret** with a stored value: about $0.06 a month per version (the first 6 are free). **Bucket** and a job without a schedule: "charged by use".
 
@@ -106,8 +106,10 @@ Things to keep in mind:
 | To see | APIs that must be on | Access your account needs |
 |---|---|---|
 | The billing link | Cloud Billing | Browser on the project |
-| Budgets | Billing Budgets, Cloud Resource Manager | Billing Account Viewer on the billing account, and Browser on the project |
+| Budgets | Billing Budgets (in the project you look at), Cloud Resource Manager | Billing Account Viewer on the billing account, Browser on the project, and `serviceusage.services.use` on the project (Owner, Editor and Service Usage Consumer have it) |
 | Actual spend | BigQuery | BigQuery Job User on the export project, and BigQuery Data Viewer on the dataset |
+
+Budgets belong to the billing account, but Google counts every budgets request against a project of your choosing. Soldeck names the project you are looking at, so the Billing Budgets API must be on in that project. If it is off, the page says "The billingbudgets.googleapis.com API is turned off in `<project>`" and offers to turn it on. If your account may not use that project for this, the page says so and names the role to ask for. It never tells you to turn on an API in a project that is not yours.
 
 The **Billing** capability on the **Access & setup** tab (see [Access](access.md)) shows **Full** when your account holds `billing.resourceCosts.get`, and **None** when it does not. Turn APIs on in the [APIs](apis.md) tab.
 

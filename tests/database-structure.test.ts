@@ -18,8 +18,8 @@ describe('Cloud SQL structural settings', () => {
   it('applies defaults to database specs created by existing callers', () => {
     expect(parseDatabaseSpec(database)).toMatchObject({
       availabilityType: 'ZONAL', backupEnabled: true, backupStartTime: '03:00', backupRetentionCount: 7,
-      pointInTimeRecovery: false, diskAutoresize: true, diskAutoresizeLimitGb: 100,
-      privateNetworking: true, iamAuthEnabled: false, boundWorkloads: [],
+      pointInTimeRecovery: true, diskAutoresize: true, diskAutoresizeLimitGb: 100,
+      privateNetworking: true, iamAuthEnabled: false, boundWorkloads: [], deletionProtection: true,
     });
     expect(parseDatabaseSpec({ ...database, backupRetention: 37 }).backupRetentionCount).toBe(37);
     expect(parseDatabaseSpec({ ...database, backupRetention: 14, backupRetentionCount: 14 }).backupRetentionCount).toBe(14);
@@ -53,7 +53,7 @@ describe('Cloud SQL structural settings', () => {
     { storageGb: 65537 },
     { storageGb: 20.5 },
     { privateNetworking: false },
-    { availabilityType: 'REGIONAL' },
+    { availabilityType: 'REGIONAL', pointInTimeRecovery: false },
     { availabilityType: 'REGIONAL', tierPreset: 'micro', pointInTimeRecovery: true },
     { availabilityType: 'REGIONAL', tierPreset: 'small', backupEnabled: false, pointInTimeRecovery: true },
     { availabilityType: 'MULTI_REGION' },

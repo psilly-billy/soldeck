@@ -271,6 +271,8 @@ export interface EnvironmentDestroyResourceInput {
   resourceType: ManageableResourceType;
   name: string;
   spec: Record<string, unknown>;
+  /** False for a database Soldeck never recorded as applied (an apply that created it did not finish). */
+  applied?: boolean;
 }
 
 export interface EnvironmentDestroyContext {

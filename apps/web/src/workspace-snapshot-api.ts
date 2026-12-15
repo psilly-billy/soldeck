@@ -16,7 +16,13 @@
  * every section with the answer of its own route.
  *
  * Two sections may fail without failing the page, as before: ownership changes (read as an empty
- * list) and Operations (`null`: the page keeps what it showed). Operations are those of the
+ * list) and Operations (`null`: the page keeps what it showed).
+ *
+ * The `worker` section says whether the background worker reports in (the same check as
+ * `GET /api/health`), so an open workspace learns that the worker stopped within one poll and the
+ * app shell needs no health read of its own meanwhile (components/worker-status.tsx). Only the
+ * status travels, so the section's digest changes only when the status does. A failed read is
+ * `unknown`, which shows nothing. Operations are those of the
  * Environment's project, newest 40, read with that filter in the database instead of reading the
  * newest 100 of every project and filtering in the browser.
  *
@@ -47,9 +53,11 @@ import { getDeployments } from './deployments-api';
 import { getManagedExtras } from './managed-extras-api';
 import { getManagedResources } from './managed-resources-api';
 import { getOperationsService, type GetOperationsService } from './operations-api';
-import { getOwnershipRuntime } from './runtime';
+import { DEFAULT_ORGANIZATION_ID, workerHeartbeatDetails } from '@soldeck/db';
+import { getOwnershipRuntime, getRuntime } from './runtime';
 import {
   KNOWN_SECTIONS_HEADER, SETTLED_CHANGE, SETTLED_DEPLOYMENT, SETTLED_OPERATION, WIRE_SECTIONS, splitInFlight, type WireSection,
+  type WireWorker,
 } from './lib/workspace-wire';
 
 /** Operations the workspace shows: the newest of the Environment's project. */
@@ -68,6 +76,13 @@ export interface WorkspaceSnapshotDependencies {
   }>;
   teardowns: GetAuditTeardown;
   operations: GetOperationsService;
+  /** The background worker's status, as `GET /api/health` reads it. */
+  worker: () => Promise<WireWorker['status']>;
+}
+
+/** The worker heartbeat check of `GET /api/health` (apps/web/src/health-api.ts), for the same organization. */
+async function workerStatus(): Promise<WireWorker['status']> {
+  return (await workerHeartbeatDetails((await getRuntime()).pool, DEFAULT_ORGANIZATION_ID)).status;
 }
 
 const defaults: WorkspaceSnapshotDependencies = {
@@ -77,6 +92,7 @@ const defaults: WorkspaceSnapshotDependencies = {
   deployments: getDeployments,
   teardowns: getAuditTeardown,
   operations: getOperationsService,
+  worker: workerStatus,
 };
 
 /** The ETag for a set of digests: weak, because the same data may be sent as a different body. */
@@ -112,7 +128,7 @@ export async function readWorkspaceSnapshot(
   // exactly as the five lists of one kind did, before anything else is read.
   const managed = await extras.listAllForEnvironment(environmentId);
   if (!isUuid(environmentId)) throw new DeploymentNotFound('Environment not found.');
-  const [changes, ownershipChanges, history, sources, protectionNames, teardowns, operations] = await Promise.all([
+  const [changes, ownershipChanges, history, sources, protectionNames, teardowns, operations, worker] = await Promise.all([
     changeStore.listChangesForEnvironment(environmentId),
     ownership.list(environmentId).catch(error => { logSectionFailure('ownership changes', error); return []; }),
     deploymentStore.listDeployments(environmentId),
@@ -121,13 +137,14 @@ export async function readWorkspaceSnapshot(
     teardownStore.listTeardowns(environmentId),
     operationStore.listOperations({ limit: WORKSPACE_OPERATIONS_LIMIT }, { projectOfEnvironment: environmentId })
       .catch(error => { logSectionFailure('operations', error); return null; }),
+    deps.worker().catch(error => { logSectionFailure('worker', error); return 'unknown' as const; }),
   ]);
   // The same shape `GET /api/environments/{id}/deployments` answers without a filter or a cursor.
   const deployments = {
     deployments: history, sources, protectionNames,
     nextCursor: history.length === 100 ? history.at(-1)?.id : undefined,
   };
-  return { managed, changes, ownershipChanges, deployments, teardowns, operations };
+  return { managed, changes, ownershipChanges, deployments, teardowns, operations, worker: { status: worker } satisfies WireWorker };
 }
 
 type Snapshot = Awaited<ReturnType<typeof readWorkspaceSnapshot>>;
@@ -142,7 +159,7 @@ export function toWireSections(snapshot: Snapshot): Record<WireSection, unknown>
   return {
     managed: snapshot.managed, changes, changesInFlight, ownershipChanges: snapshot.ownershipChanges,
     deployments: { ...snapshot.deployments, deployments: history }, deploymentsInFlight,
-    teardowns: snapshot.teardowns, operations, operationsInFlight,
+    teardowns: snapshot.teardowns, operations, operationsInFlight, worker: snapshot.worker,
   };
 }
 

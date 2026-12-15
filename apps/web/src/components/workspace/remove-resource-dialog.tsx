@@ -111,8 +111,8 @@ function RemoveForm({ resource, pending, setPending }: {
       )}
       {resource.kind === 'database' && resource.provisioned && (
         <p className="text-xs leading-relaxed text-muted-foreground">
-          If deletion protection is enabled, change the Environment to Standard and save the database settings.
-          Wait for that update to apply before removing the instance.
+          If deletion protection is on, turn it off first: edit the database, untick Deletion protection and apply.
+          In a Protected environment, switch the environment to Standard first. Wait for that change to apply before removing the instance.
         </p>
       )}
 

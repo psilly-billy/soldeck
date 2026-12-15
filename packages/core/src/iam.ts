@@ -297,3 +297,6 @@ export function parseIamServiceAccountStateRequest(input: unknown, expectedEmail
   if (!isIamEmail(email) || (expectedEmail !== undefined && email !== expectedEmail)) invalid('confirmation');
   return { ...guard(value), action, expectedUniqueId: identifier(value.expectedUniqueId, 'expectedUniqueId'), confirmation: { email } };
 }
+
+/** Roles that let a member raise their own access (asked first when granted). */
+export { ACCESS_ESCALATION_ROLES, accessEscalationNote } from './iam-escalation-roles';

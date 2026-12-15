@@ -11,6 +11,7 @@ import type { ActorContext } from '../../core/src/actor';
 import { requireOverrides } from '../../core/src/overrides';
 import type { StartedBy } from '../../core/src/started-by';
 import { isUuid } from '../../core/src/applications';
+import { isGoogleRefusal } from '../../core/src/gcp-permissions';
 import { GitHubAppError } from '../../core/src/github-app';
 import {
   githubConnectionAccount, githubConnectionExistsSql, hasGitHubConnection, requireGitHubConnection,
@@ -591,7 +592,9 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
         try {
           verified = await recoveryPort.verifyMigrationOperation(executionFor(deployment, environment, resource),
             job.name, input.operationName, deployment.migrationCorrelationId, deployment.migrationSubmittedAt);
-        } catch {
+        } catch (error) {
+          // A permission, an API that is off, a quota or the sign-in: Google's own reason says what to do.
+          if (isGoogleRefusal(error)) throw error;
           throw new DeploymentConflict('Could not verify the Cloud Run operation and execution. Check the name and access in Google Cloud.');
         }
         if (!verified) throw new DeploymentConflict('The Cloud Run operation is not correlated to this deployment and migration Job.');

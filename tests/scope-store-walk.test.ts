@@ -72,6 +72,8 @@ const NOT_DECIDED_BY_THE_WALK: Record<string, string> = {
   'managedExtras.upsertDatabase environmentId': REFUSES_THE_SPEC_FIRST,
   'managedExtras.upsertBucket environmentId': REFUSES_THE_SPEC_FIRST,
   'managedExtras.upsertJob environmentId': REFUSES_THE_SPEC_FIRST,
+  'secretValueWrites.needsNoChange environmentId':
+    'Only says whether a new value of a Secret needs a change, and answers false for a Secret it cannot find, hidden or not. upsertSecret, which the walk decides, asks it after `assertReachable`; the write itself (writeWithoutChange) finds its Environment with findEnvironment, which refuses a hidden project.',
   'jobs.schedule id': 'Refuses the input of the walk first (it names no scheduler). It finds its job through `findJob`, like run and cancel, which the walk decides.',
   'resourceAdoption.adopt requestId': NO_ROW_ID,
   'resourceAdoption.claim requestId': NO_ROW_ID,
@@ -160,6 +162,7 @@ const NOT_AN_ID_IN: Record<string, string> = {
   'insertDeployment mode': INSERTED, 'insertDeployment promotionGeneration': INSERTED, 'insertDeployment protectedGitAuthorized': INSERTED,
   'insertDeployment startedBy': 'Who started the work, written into the new deployment row.',
   'insertDeployment acceptedOverrides': 'The codes of the warnings the user accepted, written into the new deployment row.',
+  'secretValueWrites.needsNoChange spec': SPEC, 'secretValueWrites.writeWithoutChange spec': SPEC,
 };
 
 /**

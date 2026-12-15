@@ -243,7 +243,39 @@ step 2' WHERE id = $1`, [change!.id]);
   test('a malformed known-sections header is ignored: everything is sent', async () => {
     const answer = await workspace(visible.environmentId, { 'x-soldeck-known': 'managed=<script>,changes' });
     expect(Object.keys(answer.json as object).sort()).toEqual(['changes', 'changesInFlight', 'deployments', 'deploymentsInFlight',
-      'digests', 'managed', 'operations', 'operationsInFlight', 'ownershipChanges', 'teardowns']);
+      'digests', 'managed', 'operations', 'operationsInFlight', 'ownershipChanges', 'teardowns', 'worker']);
+  });
+});
+
+describe("the worker's status travels with the poll", () => {
+  test('the section says what GET /api/health says, and changes only when the status does', async () => {
+    const db = await import('../packages/db/src/index');
+    const { checkHealth } = await import('../apps/web/src/health-api');
+    const healthWorker = async () => ((await (await checkHealth(pool, process.env, async () => true)).json()) as { worker: { status: string } }).worker.status;
+    await pool.query('DELETE FROM worker_heartbeats WHERE organization_id = $1', [organizationId]);
+    const missing = await workspace(visible.environmentId);
+    expect((missing.json as { worker: unknown }).worker).toEqual({ status: 'missing' });
+    expect(await healthWorker()).toBe('missing');
+
+    const workerId = randomUUID();
+    await db.startWorkerHeartbeat(pool, organizationId, workerId);
+    try {
+      const fresh = await workspace(visible.environmentId);
+      expect((fresh.json as { worker: unknown }).worker).toEqual({ status: 'fresh' });
+      expect(await healthWorker()).toBe('fresh');
+      // A heartbeat that renews changes nothing the page holds: the next poll is 304.
+      await db.renewWorkerHeartbeat(pool, organizationId, workerId);
+      expect((await workspace(visible.environmentId, { 'if-none-match': fresh.etag! })).status).toBe(304);
+      // The worker stops: the next poll says so, and sends only that section.
+      const digests = (fresh.json as { digests: Record<string, string> }).digests;
+      const known = Object.entries(digests).map(([section, digest]) => `${section}=${digest}`).join(',');
+      await pool.query(`UPDATE worker_heartbeats SET last_seen_at = clock_timestamp() - interval '5 minutes' WHERE worker_id = $1`, [workerId]);
+      const stale = await workspace(visible.environmentId, { 'if-none-match': fresh.etag!, 'x-soldeck-known': known });
+      expect(stale.json).toEqual({ digests: expect.any(Object), worker: { status: 'stale' } });
+      expect(await healthWorker()).toBe('stale');
+    } finally {
+      await db.stopWorkerHeartbeat(pool, organizationId, workerId);
+    }
   });
 });
 

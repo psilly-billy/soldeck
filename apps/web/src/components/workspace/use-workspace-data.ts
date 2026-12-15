@@ -32,6 +32,7 @@ import {
   FAST_POLL_MS,
 } from './workspace-context-model';
 import { ACTIVE_DEPLOYMENT_STATES, ACTIVE_OPERATION_STATES } from '@/lib/active-states';
+import { useReportWorkerStatus, type WorkerStatus } from '../worker-status';
 
 /**
  * Everything the workspace reads, kept fresh by one poll loop: the snapshot of Managed Resources and
@@ -70,6 +71,10 @@ export function useWorkspaceData({ target, base, targetPath, initialExternalReso
   const [auditsReady, setAuditsReady] = useState(false);
   const [auditsError, setAuditsError] = useState('');
   const [auditEntries, setAuditEntries] = useState<AuditLogEntry[]>(initialAuditEntries);
+  const [workerStatus, setWorkerStatus] = useState<WorkerStatus>();
+  // The poll carries the worker's status: the app shell then needs no health read of its own.
+  // `unknown` leaves the shell's own read in charge.
+  useReportWorkerStatus(workerStatus === 'unknown' ? undefined : workerStatus);
 
   /* ---------------------------------------------------------------- */
   /* Loading                                                           */
@@ -199,6 +204,7 @@ export function useWorkspaceData({ target, base, targetPath, initialExternalReso
       keepIfEqual(setDeploymentProtectionNames, history.protectionNames ?? {});
       keepIfEqual(setDeploymentSources, history.sources);
       keepIfEqual(setTeardowns, nextTeardowns);
+      setWorkerStatus(snapshot.worker);
       // The server sends this project's newest Operations; null when they could not be read (keep what is shown).
       const targetOperations = snapshot.operations
         ?.filter(operation => operation.cloudTargetId === target.id).slice(0, 40);
@@ -218,6 +224,8 @@ export function useWorkspaceData({ target, base, targetPath, initialExternalReso
     } catch (error) {
       if (signal.aborted || isAbortError(error)) return;
       setLoadError(errorMessage(error, 'Could not load this workspace. Retrying…'));
+      // A failed poll brings no worker status: the app shell reads it itself until a poll works again.
+      setWorkerStatus(undefined);
       setReady(true);
     }
     if (auditsActiveRef.current) await loadAudits(signal).catch(() => undefined);

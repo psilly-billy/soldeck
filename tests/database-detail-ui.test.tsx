@@ -26,9 +26,8 @@ vi.mock('../apps/web/node_modules/next/navigation.js', () => ({
 import { DatabaseDetailView, resolveDatabaseTab } from '../apps/web/src/components/databases/database-detail';
 import { resetProjectAccessCache } from '../apps/web/src/components/project-access';
 import { ALL_CHECKED_PERMISSIONS, summarizeProjectAccess } from '../packages/core/src/gcp-permissions';
-import {
-  DATABASE_METRIC_THRESHOLDS, DATABASE_TABS, databaseMetricLevel,
-} from '../apps/web/src/components/workspace/database-manage-model';
+import { DATABASE_TABS } from '../apps/web/src/components/workspace/database-manage-model';
+import { DATABASE_METRIC_THRESHOLDS, databaseMetricLevel } from '../apps/web/src/components/workspace/database-metrics-model';
 import { DatabaseMetricsPanel } from '../apps/web/src/components/workspace/database-metrics-panel';
 import type { WorkspaceResource } from '../apps/web/src/components/workspace/model';
 

@@ -3,8 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import type { ActorContext } from '../../core/src/actor';
 import {
   INSTALL_CONFLICT_CODE, INSTALL_COPY_ANSWER_LABEL, INSTALL_TAKE_OVER_LABEL, InstallConflictError, installConflict,
-  installConflictFromDatabaseError, installConflictWarning, isInstallId, LIVE_INSTALL_WINDOW_HOURS, OTHER_COPY_STOPPED_LABEL,
-  RECORDS_COPY_REPLACE_LABEL, recordsCopyHoldText, shortInstallId,
+  installConflictFromDatabaseError, installConflictWarning, isInstallId, LIVE_INSTALL_WINDOW_HOURS, recordsCopyHoldText, shortInstallId,
   type InstallConflict, type InstallConflictKind, type InstallIdentitySummary, type InstallTakeOverCandidate,
   type OwnershipContext, type RecordsCopyHold,
 } from '../../core/src/install-identity';
@@ -13,6 +12,11 @@ import {
 } from '../../core/src/overrides';
 import { INSTALL_CONFLICT_OVERRIDE_SETTING } from './migrations/050-install-conflict-override';
 import { hiddenTargetsOf } from './project-reach';
+import { parseTakeOverRequest, takeOverWarning, type InstallTakeOverRequest } from './install-take-over-request';
+
+export {
+  HIDDEN_ENVIRONMENTS_TAKE_OVER_WARNING, LIVE_INSTALL_ELSEWHERE_WARNING, liveInstallWarning, type InstallTakeOverRequest,
+} from './install-take-over-request';
 
 type Queryable = Pool | PoolClient;
 
@@ -683,79 +687,6 @@ export class InstallTakeOverError extends Error {
   }
 }
 
-/** The `copied_database` warning for a one-click take-over while another install was seen recently. */
-export function liveInstallWarning(live: NonNullable<InstallIdentitySummary['liveInstall']>): string {
-  const environments = live.environmentCount === 1 ? 'one of these environments' : `${live.environmentCount} of these environments`;
-  return `Another Soldeck install was seen running on ${environments} at ${live.lastSeenAt} (within the last ${live.windowHours} hours), so it may still be running. ` +
-    'If it is, both installs may change the same resources. Continue only if it has stopped for good.';
-}
-
-/** The same warning when the other install was seen only on Environments the account cannot be told about. */
-export const LIVE_INSTALL_ELSEWHERE_WARNING =
-  `Another Soldeck install was seen running with this previous install id in the last ${LIVE_INSTALL_WINDOW_HOURS} hours, ` +
-  "so it may still be running, and taking it over also covers environments in projects this account cannot reach " +
-  "(ending any 'No, this is a copy' answer recorded for them). " +
-  'If the original install is still running, both installs may change the same resources. Continue only if it has stopped for good.';
-
-/** Warning when a take-over covers Environments in projects the acting account cannot reach. */
-export const HIDDEN_ENVIRONMENTS_TAKE_OVER_WARNING =
-  'Taking over this previous install id also covers environments in projects this account cannot reach, ' +
-  "and ends any 'No, this is a copy' answer recorded for them. " +
-  'Continue only if the original install has stopped for good.';
-
-const HIDDEN_ENVIRONMENTS_TAKE_OVER_NOTE =
-  "This also covers environments in projects this account cannot reach, and ends any 'No, this is a copy' answer recorded for them.";
-
-/**
- * How to take over:
- * - `{ all: true, expectedInstallIds? }`: the one-click answer "Yes, this install replaces the
- *   original". Takes over every previous install id at once. While another install was seen
- *   recently on one of those environments it asks first (warning `copied_database`, HTTP 409
- *   `confirmation_required`; `confirmOverrides: ["copied_database"]` proceeds). `expectedInstallIds`,
- *   when given, must be exactly the candidates the user was shown.
- * - a string, or `{ previousInstallId }`: the typed confirmation, for one previous install id, in
- *   full or by the 8-character short form shown on screen. Allowed even when another install was
- *   seen recently: typing the id is the explicit confirmation.
- */
-export type InstallTakeOverRequest =
-  | string
-  | { all: true; expectedInstallIds?: readonly string[] }
-  | { previousInstallId: string };
-
-function parseTakeOverRequest(input: unknown):
-  { mode: 'all'; expected: string[] | null } | { mode: 'typed'; typed: string } {
-  if (typeof input === 'string') return { mode: 'typed', typed: input.trim().toLowerCase() };
-  const body = (input && typeof input === 'object' ? input : {}) as { all?: unknown; expectedInstallIds?: unknown; previousInstallId?: unknown };
-  if (body.all === true) {
-    const expected = Array.isArray(body.expectedInstallIds)
-      ? body.expectedInstallIds.filter((id): id is string => typeof id === 'string').map(id => id.trim().toLowerCase())
-      : null;
-    return { mode: 'all', expected };
-  }
-  return { mode: 'typed', typed: typeof body.previousInstallId === 'string' ? body.previousInstallId.trim().toLowerCase() : '' };
-}
-
-function takeOverWarning(
-  mode: 'all' | 'typed',
-  liveVisible: InstallIdentitySummary['liveInstall'],
-  hasHiddenLive: boolean,
-  hasHiddenEnvs: boolean,
-): string | null {
-  if (mode === 'all') {
-    if (liveVisible) {
-      return hasHiddenEnvs ? `${liveInstallWarning(liveVisible)} ${HIDDEN_ENVIRONMENTS_TAKE_OVER_NOTE}` : liveInstallWarning(liveVisible);
-    }
-    if (hasHiddenLive) return LIVE_INSTALL_ELSEWHERE_WARNING;
-    if (hasHiddenEnvs) return HIDDEN_ENVIRONMENTS_TAKE_OVER_WARNING;
-    return null;
-  }
-  // Typed mode: typing the id confirms visible live evidence shown on screen, but does not confirm
-  // live evidence or environments out of reach that the caller was never shown.
-  if (!liveVisible && hasHiddenLive) return LIVE_INSTALL_ELSEWHERE_WARNING;
-  if (hasHiddenEnvs) return HIDDEN_ENVIRONMENTS_TAKE_OVER_WARNING;
-  return null;
-}
-
 /**
  * "This install replaces the original" (database only, no GCP calls). For a restored
  * backup that really replaces a stopped original: this install takes back the original's install
@@ -1005,112 +936,12 @@ export async function answerInstallCopy(pool: Pool, actor: ActorContext, input: 
   return installIdentitySummary(pool, actor.organizationId, hidden, actor.actor);
 }
 
-/** Activity actions of the two answers to a records-copy hold (see `recordsCopyHolds`). */
-export const RECORDS_COPY_REPLACED_ACTION = 'records_copy_replaced';
-export const OTHER_COPY_STOPPED_ACTION = 'records_copy_other_stopped';
-
-/**
- * The answer to "the records copy in the bucket is newer than this database" for one environment:
- * this database's records replace that copy (exactly the generation the page showed). The user types
- * the environment's name, because what was made since this database's backup is then in no record,
- * and the next change could delete it: that change waits for review whatever the environment's
- * settings say, and its review names every delete (see `firstChangeAfterRecordsReplaced`).
- * An environment the account cannot reach is answered like one that does not exist.
- */
-export async function replaceRecordsCopyWithDatabase(pool: Pool, actor: ActorContext, environmentId: string, input: unknown) {
-  const body = (input && typeof input === 'object' ? input : {}) as { bucketGeneration?: unknown; confirmation?: unknown };
-  const hidden = hiddenTargetsOf(actor);
-  const missing = () => new InstallTakeOverError('Environment not found.', 404);
-  if (!isUuidLike(environmentId)) throw missing();
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const { rows: [environment] } = await client.query<{ name: string; cloudTargetId: string }>(`SELECT e.name,
-        e.cloud_target_id::text AS "cloudTargetId" FROM environments e
-      WHERE e.organization_id = $1 AND e.id = $2 AND NOT (e.cloud_target_id = ANY ($3::uuid[])) FOR UPDATE`,
-    [actor.organizationId, environmentId, hidden]);
-    if (!environment) throw missing();
-    const [hold] = await recordsCopyHolds(client, actor.organizationId, { environmentIds: [environmentId] });
-    if (!hold || hold.kind !== 'records_copy_newer') {
-      throw new InstallTakeOverError("This environment's records copy needs no decision now. Reload the page.", 409);
-    }
-    const generation = typeof body.bucketGeneration === 'string' ? body.bucketGeneration : '';
-    if (!hold.bucketGeneration || generation !== hold.bucketGeneration) {
-      throw new InstallTakeOverError('The records copy in the bucket changed since this page loaded. Reload the page and check again.', 409);
-    }
-    if (typeof body.confirmation !== 'string' || body.confirmation.trim() !== environment.name) {
-      throw new InstallTakeOverError("Type the environment's name exactly to confirm.");
-    }
-    const { acceptBucketCopyAsReplaced } = await import('./environment-records');
-    if (!await acceptBucketCopyAsReplaced(client, { organizationId: actor.organizationId, environmentId }, generation)) {
-      throw new InstallTakeOverError('The records copy in the bucket changed since this page loaded. Reload the page and check again.', 409);
-    }
-    await client.query(`INSERT INTO audit_log (organization_id, cloud_target_id, environment_id, actor, action, outcome, details)
-      VALUES ($1, $2, $3, $4, $5, 'succeeded', $6::jsonb)`,
-    [actor.organizationId, environment.cloudTargetId, environmentId, actor.actor, RECORDS_COPY_REPLACED_ACTION, JSON.stringify({
-      label: RECORDS_COPY_REPLACE_LABEL, bucketGeneration: generation, bucketWrittenAt: hold.bucketWrittenAt ?? null,
-      environmentName: environment.name,
-    })]);
-    await client.query('COMMIT');
-  } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw error;
-  } finally {
-    client.release();
-  }
-  return installIdentitySummary(pool, actor.organizationId, hidden, actor.actor);
-}
-
-/**
- * The answer to "another running copy of this install": the user says every other database running
- * under this install id is stopped for good. It is a statement about this install, like a take-over,
- * so it ends the hold of every environment; it is allowed only while the account sees one such
- * hold, and Activity gets one entry per project the account reaches that had one.
- */
-export async function answerOtherCopyStopped(pool: Pool, actor: ActorContext) {
-  const hidden = hiddenTargetsOf(actor);
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    await client.query('SELECT pg_advisory_xact_lock(64532147)');
-    const hiddenSet = new Set(hidden);
-    // The answer is about the other database, so it holds for the whole install (markOtherInstancesStopped):
-    // it also releases holds in projects this account cannot reach. Each such project gets its own entry,
-    // as a take-over writes one, so whoever reaches it sees who answered.
-    const every = (await recordsCopyHolds(client, actor.organizationId)).filter(hold => hold.kind === 'another_running_copy');
-    if (!every.some(hold => !hiddenSet.has(hold.cloudTargetId))) {
-      throw new InstallTakeOverError('No other running copy of this install was found, so there is nothing to answer.', 409);
-    }
-    const { markOtherInstancesStopped } = await import('./environment-records');
-    await markOtherInstancesStopped(client);
-    const clickedAt = await clickTime(client);
-    const byProject = new Map<string, RecordsCopyHold[]>();
-    for (const hold of every) byProject.set(hold.cloudTargetId, [...byProject.get(hold.cloudTargetId) ?? [], hold]);
-    for (const [cloudTargetId, projectHolds] of byProject) {
-      await client.query(`INSERT INTO audit_log (organization_id, cloud_target_id, actor, action, outcome, details, occurred_at)
-        VALUES ($1, $2, $3, $4, 'succeeded', $5::jsonb, $6::timestamptz)`,
-      [actor.organizationId, cloudTargetId, actor.actor, OTHER_COPY_STOPPED_ACTION, JSON.stringify({
-        label: OTHER_COPY_STOPPED_LABEL, environmentCount: projectHolds.length,
-        otherInstanceIds: [...new Set(projectHolds.flatMap(hold => hold.otherInstanceId ?? []))].sort(),
-        ...(hiddenSet.has(cloudTargetId) ? { answeredWhileHiddenFromActor: true } : {}),
-      }), clickedAt]);
-    }
-    await client.query('COMMIT');
-  } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw error;
-  } finally {
-    client.release();
-  }
-  return installIdentitySummary(pool, actor.organizationId, hidden, actor.actor);
-}
-
 /** The time of one click, read once and kept as the database wrote it, for every entry the click writes. */
-async function clickTime(client: Queryable): Promise<string> {
+export async function clickTime(client: Queryable): Promise<string> {
   const { rows: [row] } = await client.query<{ at: string }>('SELECT clock_timestamp()::text AS at');
   return row!.at;
 }
 
-function isUuidLike(value: string) {
+export function isUuidLike(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 }

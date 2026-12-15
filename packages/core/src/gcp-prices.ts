@@ -48,6 +48,22 @@ export const GLOBAL_PRICES = {
   schedulerJob: 0.1,
 } as const;
 
+/**
+ * What point-in-time recovery adds to a Cloud SQL database's monthly bill, read from Google's
+ * "Restore an instance" page (https://cloud.google.com/sql/docs/postgres/backup-recovery/restore,
+ * "Log storage for point-in-time recovery") on the date above: since 9 January 2023 a new instance
+ * with point-in-time recovery keeps its write-ahead logs in Cloud Storage, in the instance's region,
+ * for up to 7 days (Enterprise edition), at no additional cost per instance. The instance also keeps a
+ * smaller number of copies of those logs on its own disk, which is charged as the disk already is.
+ * Point-in-time recovery needs automated backups, which are charged by the GB they store.
+ */
+export const POINT_IN_TIME_RECOVERY_COST = {
+  /** Fixed extra charge, US dollars a month. */
+  monthlyUsd: 0,
+  /** One plain sentence for the form and the estimate. */
+  note: 'Google keeps the recovery logs at no extra charge. A few copies also stay on the database disk, which is charged as it already is.',
+} as const;
+
 type Row = [
   number, number, number, number, number, number, number, number, number, number, number,
   number, number, number, number, number, number,

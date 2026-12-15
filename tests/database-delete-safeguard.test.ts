@@ -87,7 +87,8 @@ describe('database delete safeguard', () => {
 
   async function provisionedDatabase(envId: string, name: string) {
     const created = await managedExtras(harness.pool, harness.boss, org).upsertDatabase(envId, {
-      name, postgresVersion: 'POSTGRES_16', tierPreset: 'micro', storageGb: 10, privateNetworking: true,
+      // New databases get deletion protection by default; these tests are about the backup choice.
+      name, postgresVersion: 'POSTGRES_16', tierPreset: 'micro', storageGb: 10, privateNetworking: true, deletionProtection: false,
     });
     await waitFor(created.change.id, 'succeeded');
     return created.resource;

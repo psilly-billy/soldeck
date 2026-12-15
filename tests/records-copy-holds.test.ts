@@ -3,10 +3,10 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { INSTALL_CONFLICT_CODE, recordsCopyHoldText } from '../packages/core/src/install-identity';
 import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src';
+import { environmentInstallConflict, installIdentitySummary } from '../packages/db/src/install-identity';
 import {
-  answerOtherCopyStopped, environmentInstallConflict, installIdentitySummary, OTHER_COPY_STOPPED_ACTION,
-  RECORDS_COPY_REPLACED_ACTION, replaceRecordsCopyWithDatabase,
-} from '../packages/db/src/install-identity';
+  answerOtherCopyStopped, OTHER_COPY_STOPPED_ACTION, RECORDS_COPY_REPLACED_ACTION, replaceRecordsCopyWithDatabase,
+} from '../packages/db/src/records-copy-answers';
 import { ensureStructuralQueue, managedResources, runStructuralWorker, STRUCTURAL_CHANGE_QUEUE } from '../packages/db/src/managed-resources';
 import { firstChangeAfterRecords } from '../packages/db/src/records-rebuild';
 import { createHarness } from './harness';

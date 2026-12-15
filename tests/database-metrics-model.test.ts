@@ -1,11 +1,10 @@
 import { describe, expect, test } from 'vitest';
+import { buildCloneRequestPayload, describeRecoveryWindow } from '../apps/web/src/components/workspace/database-manage-model';
 import {
-  buildCloneRequestPayload,
   buildSparklineGeometry,
   DATABASE_METRIC_CARD_META,
-  describeRecoveryWindow,
   formatMetricValue,
-} from '../apps/web/src/components/workspace/database-manage-model';
+} from '../apps/web/src/components/workspace/database-metrics-model';
 
 describe('Metrics presentation, sparklines, and PITR clone UI helpers', () => {
   test('formats ratios as percentages in presentation and labels num_backends as Connections', () => {

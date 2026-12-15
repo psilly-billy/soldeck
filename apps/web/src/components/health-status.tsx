@@ -1,24 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, Database, Layers, LoaderCircle, RefreshCw, ShieldCheck, Server, UserCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { PageHeading } from '@/components/page-heading';
 import { InlineAlert, Panel, SectionHeader, StatusPill } from '@/components/workspace/primitives';
 import type { Tone } from '@/components/workspace/model';
-import { fetchWhenFree } from '@/lib/change-queue';
+import { HealthProvider, useHealth, workerStoppedText, type HealthReport, type HealthState } from './worker-status';
 
-const POLL_INTERVAL_MS = 30_000;
-
-export interface HealthReport {
-  status: 'ready' | 'not_ready';
-  database: { status: 'up' | 'down' };
-  schema: { status: 'current' | 'mismatch' | 'unknown'; expectedVersion: number; actualVersion: number | null };
-  worker: { status: 'fresh' | 'stale' | 'missing' | 'unknown'; freshnessThresholdSeconds: number };
-  authentication: { status: 'configured' | 'misconfigured' };
-  /** `configured` while a Google account is signed in: Soldeck acts as that account. */
-  provisioning?: { status: 'configured' | 'unconfigured' };
-}
+export type { HealthReport } from './worker-status';
 
 function toneForCheck(value: string): Tone {
   if (value === 'ready' || value === 'up' || value === 'current' || value === 'fresh' || value === 'configured') return 'success';
@@ -30,51 +19,30 @@ function labelForCheck(value: string): string {
   return value.replaceAll('_', ' ').replace(/^./, ch => ch.toUpperCase());
 }
 
+/** What the worker card says: running, or what a stopped worker means and how to start it. */
+function workerAdvice(worker: HealthReport['worker']): string {
+  if (worker.status === 'fresh') return `Running. It reports in every few seconds; it counts as running if it did in the last ${worker.freshnessThresholdSeconds}s.`;
+  if (worker.status === 'stale' || worker.status === 'missing') return workerStoppedText(worker.status).body;
+  return 'Not known until the database and schema checks pass.';
+}
+
+/**
+ * The System health page. It shows the app shell's health read (worker-status.tsx), so it adds no
+ * poll of its own; used outside the shell (tests), it holds its own read.
+ */
 export function HealthStatus() {
-  const [report, setReport] = useState<HealthReport | null>(null);
-  const [httpStatus, setHttpStatus] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [networkError, setNetworkError] = useState('');
-  const activeController = useRef<AbortController | null>(null);
+  const shared = useHealth();
+  if (shared) return <HealthStatusView health={shared} />;
+  return <HealthProvider><SharedHealthStatus /></HealthProvider>;
+}
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
-    setNetworkError('');
-    try {
-      const response = await fetchWhenFree('/api/health', { cache: 'no-store', signal });
-      const body = (await response.json().catch(() => null)) as HealthReport | null;
-      if (signal?.aborted) return;
-      setHttpStatus(response.status);
-      if (body && typeof body.status === 'string' && body.database && body.schema && body.worker && body.authentication) {
-        setReport(body);
-      } else {
-        setReport(null);
-        setNetworkError(`Health endpoint returned HTTP ${response.status} without a valid readiness report.`);
-      }
-    } catch (err) {
-      if (!signal?.aborted && (err as { name?: string })?.name !== 'AbortError') {
-        setReport(null);
-        setHttpStatus(null);
-        setNetworkError('Could not reach /api/health. Check that the Soldeck web service is running.');
-      }
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, []);
+function SharedHealthStatus() {
+  const health = useHealth();
+  return health ? <HealthStatusView health={health} /> : null;
+}
 
-  useEffect(() => {
-    const controller = new AbortController();
-    activeController.current = controller;
-    void load(controller.signal);
-    const interval = setInterval(() => {
-      void load(controller.signal);
-    }, POLL_INTERVAL_MS);
-    return () => {
-      clearInterval(interval);
-      controller.abort();
-    };
-  }, [load]);
-
+function HealthStatusView({ health }: { health: HealthState }) {
+  const { report, httpStatus, loading, error: networkError, refresh } = health;
   return (
     <div className="grid max-w-4xl gap-6">
       <PageHeading
@@ -91,7 +59,7 @@ export function HealthStatus() {
             variant="outline"
             size="sm"
             disabled={loading}
-            onClick={() => void load(activeController.current?.signal)}
+            onClick={refresh}
           >
             <RefreshCw className={loading ? 'size-3.5 animate-spin' : 'size-3.5'} aria-hidden="true" />
             Refresh
@@ -159,9 +127,7 @@ export function HealthStatus() {
                 </span>
                 <StatusPill tone={toneForCheck(report.worker.status)}>{labelForCheck(report.worker.status)}</StatusPill>
               </div>
-              <p className="text-xs text-muted-foreground">
-                Freshness window: {report.worker.freshnessThresholdSeconds}s
-              </p>
+              <p className="text-xs text-muted-foreground">{workerAdvice(report.worker)}</p>
             </Panel>
 
             <Panel className="grid gap-2 p-4">

@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { InlineAlert, StatusPill } from '@/components/workspace/primitives';
+import { WorkerProgress, WorkerWaitNoteWhenStopped } from '@/components/worker-status';
 import { errorMessage, fetchJson, isAbortError, isOverrideCancelled, sendJson, sendWithOverrides } from '@/lib/api';
 import { plainMessage } from '@/lib/plain-messages';
 import { resourceDetailHref } from '@/lib/workspace-urls';
@@ -416,11 +417,11 @@ export function OwnershipChangeSheet({
         {change && isBusy && (
           <div className="grid gap-3 rounded-xl border border-border bg-card p-4" aria-busy="true">
             <div className="flex items-center gap-2.5 text-sm font-medium text-foreground">
-              <LoaderCircle className="size-4 animate-spin text-primary" aria-hidden="true" />
-              {change.status === 'planning'
+              <WorkerProgress label={change.status === 'planning'
                 ? (isRelease ? 'Preparing release preview…' : 'Inspecting live service and preparing import preview…')
-                : (isRelease ? "Removing Soldeck's record of this service…" : 'Importing the approved service…')}
+                : (isRelease ? "Removing Soldeck's record of this service…" : 'Importing the approved service…')} />
             </div>
+            <WorkerWaitNoteWhenStopped />
             <p className="text-xs text-muted-foreground">
               Other changes to <span className="font-mono text-foreground">{change.identity.nativeName}</span> wait until this finishes.
             </p>

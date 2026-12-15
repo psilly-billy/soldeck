@@ -30,6 +30,11 @@ export const OVERRIDE_CODES = [
   'protected_environment',
   /** Granting or removing a basic role (Owner, Editor). */
   'basic_role',
+  /**
+   * Granting a role that lets the member raise their own access: change who has access (and so make
+   * themselves Owner) or act as a service account (packages/core/src/iam-escalation-roles.ts).
+   */
+  'privilege_escalation',
   /** The change affects the signed-in account's own access. */
   'own_access',
   /** Deleting or changing something that still has dependants (bound workloads, attached resources). */

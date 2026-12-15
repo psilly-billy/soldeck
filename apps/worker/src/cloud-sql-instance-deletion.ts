@@ -143,7 +143,10 @@ export function fetchCloudSqlHttp(token: string, fetcher: typeof fetch = (...arg
 }
 
 interface SqlOperation { name?: string; status?: string; error?: { errors?: { code?: string; message?: string }[] } }
-interface SqlInstance { name?: string; state?: string; settings?: { activationPolicy?: string; retainBackupsOnDelete?: boolean } }
+interface SqlInstance {
+  name?: string; state?: string;
+  settings?: { activationPolicy?: string; retainBackupsOnDelete?: boolean; deletionProtectionEnabled?: boolean };
+}
 
 export interface DeleteCloudSqlInstancesInput {
   projectId: string;
@@ -154,6 +157,12 @@ export interface DeleteCloudSqlInstancesInput {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   pollIntervalMs?: number;
   timeoutMs?: number;
+  /**
+   * Primaries whose deletion protection Soldeck turns off first: ones it never recorded as applied,
+   * created with that protection by an apply that did not finish (`assertSqlDeletionAllowed`).
+   * Any other protected instance is left to Cloud SQL, which refuses to delete it.
+   */
+  unprotect?: ReadonlySet<string>;
 }
 
 function operationError(operation: SqlOperation) {
@@ -230,6 +239,28 @@ export async function deleteCloudSqlInstances(input: DeleteCloudSqlInstancesInpu
     if (!backup) throw new DatabaseDeletionChoiceMissingError([primary.name]);
     const instance = await readInstance(input, primary.name);
     if (!instance) { logs.push(`Cloud SQL instance ${primary.name} was already deleted.`); continue; }
+
+    if (instance.settings?.deletionProtectionEnabled === true && input.unprotect?.has(primary.name)) {
+      if (isStopped(instance)) {
+        throw new CloudSqlDeletionRefusedError(`${primary.name} is stopped, and Cloud SQL only turns deletion protection off on a `
+          + `running instance. Nothing was deleted. Start ${primary.name} in the Google Cloud console and delete it again.`);
+      }
+      let patch: SqlOperation;
+      try {
+        patch = await input.http.json<SqlOperation>(base + encodeURIComponent(primary.name), {
+          method: 'PATCH', body: { settings: { deletionProtectionEnabled: false } }, signal: input.signal,
+        });
+      } catch (error) {
+        throw new CloudSqlDeletionRefusedError(`Cloud SQL did not turn deletion protection off on ${primary.name}, so Soldeck did not `
+          + `delete it. Google said: ${error instanceof Error ? error.message : 'unknown error'}.`, { cause: error });
+      }
+      const failed = await waitFor(input, patch, `turning deletion protection off on ${primary.name}`);
+      if (failed) {
+        throw new CloudSqlDeletionRefusedError(`Cloud SQL did not turn deletion protection off on ${primary.name}, so Soldeck did not `
+          + `delete it. Google said: ${failed}.`);
+      }
+      logs.push(`Turned deletion protection off on ${primary.name}, which a change that did not finish had created.`);
+    }
 
     if (backup.mode === 'final_backup' && backup.keepExistingBackups && instance.settings?.retainBackupsOnDelete !== true) {
       if (isStopped(instance)) {

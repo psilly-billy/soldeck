@@ -27,13 +27,24 @@ The form shows an approximate monthly cost while you choose: the instance, its s
 | **Automated daily backups** | Enabled or disabled. Required for Regional HA and read replicas. | Enabled |
 | **Backup window (UTC)** | `HH:MM` UTC when automated backups are enabled. | `03:00` |
 | **Backups retained** | Integer `1` to `365` backup snapshots (count, not days). | `7` |
-| **Point-in-time recovery** | Enabled or disabled (requires automated backups). Transaction logs are kept for `min(retained backups, 7)` days. Required for Regional HA, read replicas, and point-in-time clones. | Disabled |
+| **Point-in-time recovery** | Enabled or disabled (requires automated backups). Transaction logs are kept for `min(retained backups, 7)` days. Required for Regional HA, read replicas, and point-in-time clones. Google keeps the logs at no extra charge. | Enabled (new databases with automated backups) |
 | **Automatic storage increases** | Enabled or disabled. | Enabled |
 | **Storage growth limit** | `0` (No limit) or integer from current storage size up to `65536` GB (when automatic storage increases is enabled). | Twice the storage size, at least `100` GB (new databases) |
 | **IAM database authentication** | Enabled or disabled. Grants bound workloads `roles/cloudsql.instanceUser`. | Disabled |
-| **Deletion protection** | Enabled or disabled on Standard environments; always enabled on Protected environments. | Disabled (Standard) / Enabled (Protected) |
+| **Deletion protection** | Enabled or disabled on Standard environments; always enabled on Protected environments. While it is on, Google Cloud refuses to delete the database from Soldeck, the Cloud Console or gcloud. | Enabled (new databases) |
 | **Database flags** | Optional **Maximum connections** (`14`–`262140`), **Slow query logging** (`-1`–`2147483647` ms), **Work memory (work_mem, KB)** (`64`–`2147483647`), **Maintenance work memory (maintenance_work_mem, KB)** (`1024`–`2147483647`), and **Query statistics (pg_stat_statements)**. | Cloud SQL defaults |
 | **Bound workloads** | Optional managed services and jobs in the same environment. | None |
+
+### Safety defaults for new databases
+
+A new database starts with **Deletion protection** and **Point-in-time recovery** on, in every environment. This applies to the form, to blueprints that create a database, and to API requests that leave these settings out.
+
+- **Deletion protection** guards against deleting the database by mistake. While it is on, Google Cloud refuses to delete the database and its read replicas, whoever asks. To delete the database, turn it off and apply that change first. You can turn it off when you create the database.
+- **Point-in-time recovery** lets you restore or clone the database as it was at any moment in the last few days, not only at the last daily backup. It has no extra monthly charge: since January 2023 Google keeps the recovery logs in Cloud Storage at no added cost. A few copies of the logs also stay on the database disk, which you already pay for. It needs automated backups; a new database without backups gets it off. On a database that already runs, turning it on or off restarts the database, so plan a quiet moment for it. Source: Google's [Restore an instance](https://cloud.google.com/sql/docs/postgres/backup-recovery/restore) page, "Log storage for point-in-time recovery".
+
+If the first change of a new database fails after Google Cloud created the instance (for example a later step of the same change failed), the instance is in Google Cloud with deletion protection on, but Soldeck never recorded it as applied. You can save the database again to finish it, or delete it from Soldeck: Soldeck then turns that protection off just before it deletes the instance, with the backup choice you make, and the preview says so. The same holds when you tear down the environment. A database Soldeck applied keeps the rule above: turn deletion protection off and apply that first. Another change in the environment that would remove such an instance stops and asks you to delete the database from Soldeck first.
+
+A database created before these defaults keeps what it has. Saving it from the form keeps the values the form shows, and an API request that leaves either setting out keeps the stored value. Nothing about it changes until you change it.
 
 ### Storage growth limit
 
@@ -123,7 +134,7 @@ Cloud SQL deletes an instance's automated and on-demand backups along with the i
 - **Keep a final backup (recommended)**: Cloud SQL takes a final backup kept for `1` to `365` days (default `30`), billed as Cloud SQL backup storage (roughly $0.08 per GB per month). You can also tick **Also keep the existing automated and on-demand backups**, which works only while the database is running.
 - **Delete without a final backup**: Soldeck asks you once more to confirm. All data and backups are deleted permanently.
 
-If deletion protection is on, switch the environment to Standard (if it is Protected), turn off **Deletion protection**, and apply that change before deleting.
+If deletion protection is on (new databases have it on), switch the environment to Standard (if it is Protected), turn off **Deletion protection**, and apply that change before deleting. The same applies before tearing down the environment or deleting the application.
 
 Backups kept after deletion appear at project scope under **Resources → Databases → Backups of deleted databases**. Expand **How to restore** for the `gcloud sql backups restore` command. Soldeck does not restore deleted-instance backups directly, and a restored instance appears as **Existing in GCP**. To remove a kept backup, choose **Delete** and type the deleted instance name (requires `cloudsql.backupRuns.delete`).
 

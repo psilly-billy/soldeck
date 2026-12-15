@@ -8,28 +8,30 @@
  * links switch to the Activity tab, which holds the full history. It reads the
  * shared poll loop in `WorkspaceProvider`; nothing here fetches on its own.
  *
- * The stepper, confirmation form, and list row are exported so the Activity and
- * Deployments tabs, the Danger Zone, and the Inspector render progress the same way.
+ * The list row and the small controls are exported so the Activity and Deployments tabs, the
+ * Danger Zone, and the Inspector render progress the same way. The stepper is in
+ * `progress-steps.tsx` and the typed approval in `live-confirmation-form.tsx`.
  */
 import {
-  useEffect, useId, useRef, useState, type ComponentType, type FormEvent, type ReactNode,
+  useEffect, useId, useRef, useState, type ComponentType, type ReactNode,
 } from 'react';
 import {
-  ArrowRight, Check, ChevronDown, Layers, LoaderCircle, RefreshCw, Rocket,
-  ScanSearch, ShieldAlert, SquareTerminal, Timer, Trash2, TriangleAlert, X, type LucideProps,
+  ArrowRight, ChevronDown, Layers, RefreshCw, Rocket,
+  ScanSearch, SquareTerminal, Timer, Trash2, TriangleAlert, X, type LucideProps,
 } from 'lucide-react';
 import Link from 'next/link';
 import { cn } from 'cn';
 import { ElapsedTime, RelativeTime, useNow } from '@/components/relative-time';
+import { useWaitingForWorker, waitingLabel, WorkerWaitNote } from '@/components/worker-status';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { errorMessage, isOverrideCancelled } from '@/lib/api';
 import { plainMessage } from '@/lib/plain-messages';
 import { parseTimestamp } from '@/lib/time';
 import { workspaceHref } from '@/lib/workspace-urls';
-import { isLiveActive, type LiveItem, type LiveSource, type ProgressStep, type StepState } from './model';
+import { isLiveActive, type LiveItem, type LiveSource } from './model';
 import { CodeBlock, DiffChips, InlineAlert, StatusDot, StatusPill, TEXT_TONE } from './primitives';
 import { StructuralRecoveryControls } from './structural-recovery-controls';
+import { ConfirmationForm } from './live-confirmation-form';
+import { ProgressSteps } from './progress-steps';
 import { useWorkspace } from './workspace-context';
 
 /** A failure stays in the bar this long, unless the operator dismisses it first. */
@@ -38,133 +40,6 @@ const COMPACT_ROW_LIMIT = 3;
 const FAILURE_CARD_LIMIT = 2;
 
 const FOCUS_RING = 'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring';
-
-/* ------------------------------------------------------------------ */
-/* Stepper                                                             */
-/* ------------------------------------------------------------------ */
-
-const STEP_STATE_TEXT: Record<StepState, string> = {
-  done: 'done', current: 'in progress', failed: 'failed', upcoming: 'not started',
-};
-
-function StepMarker({ state, attention }: { state: StepState; attention: boolean }) {
-  if (state === 'done') {
-    return (
-      <span className="grid size-4 shrink-0 place-items-center rounded-full bg-success/15 text-success">
-        <Check size={10} strokeWidth={3} aria-hidden="true" />
-      </span>
-    );
-  }
-  if (state === 'failed') {
-    return (
-      <span className="grid size-4 shrink-0 place-items-center rounded-full bg-destructive/15 text-destructive">
-        <X size={10} strokeWidth={3} aria-hidden="true" />
-      </span>
-    );
-  }
-  if (state === 'current') {
-    return attention ? (
-      <span className="relative grid size-4 shrink-0 place-items-center rounded-full bg-warning/15 ring-1 ring-inset ring-warning/50">
-        <span className="size-1.5 rounded-full bg-warning" />
-      </span>
-    ) : (
-      <LoaderCircle size={16} strokeWidth={2.2} className="shrink-0 animate-spin text-primary" aria-hidden="true" />
-    );
-  }
-  return <span className="size-4 shrink-0 rounded-full border border-dashed border-muted-foreground/40" />;
-}
-
-const SEGMENT_TONE: Record<StepState, string> = {
-  done: 'bg-success/70',
-  current: 'bg-primary animate-pulse',
-  failed: 'bg-destructive',
-  upcoming: 'bg-muted-foreground/25',
-};
-
-/**
- * Step progress for a `LiveItem`: done steps are checked, the current step spins
- * (or waits, when `attention` is set), a failed step is crossed, upcoming steps are muted.
- *
- * `variant="full"` shows labels and collapses to markers plus the current label when
- * its container is narrow. `variant="segments"` is a tiny bar for one-line rows.
- */
-export function ProgressSteps({ steps, attention = false, variant = 'full', className }: {
-  steps: readonly ProgressStep[];
-  /** The current step is waiting on the operator rather than running. */
-  attention?: boolean;
-  variant?: 'full' | 'segments';
-  className?: string;
-}) {
-  if (steps.length === 0) return null;
-
-  if (variant === 'segments') {
-    const activeIndex = steps.findIndex(step => step.state === 'current' || step.state === 'failed');
-    const position = activeIndex === -1
-      ? (steps.every(step => step.state === 'done') ? steps.length : 0)
-      : activeIndex + 1;
-    const label = activeIndex === -1 ? steps[steps.length - 1].label : steps[activeIndex].label;
-    return (
-      <span
-        role="img"
-        aria-label={`Step ${position} of ${steps.length}: ${label}`}
-        className={cn('inline-flex shrink-0 items-center gap-0.5', className)}
-      >
-        {steps.map(step => (
-          <span
-            key={step.key}
-            className={cn(
-              'h-1 w-3.5 rounded-full',
-              step.state === 'current' && attention ? 'bg-warning' : SEGMENT_TONE[step.state],
-            )}
-          />
-        ))}
-      </span>
-    );
-  }
-
-  return (
-    <ol
-      aria-label="Progress"
-      // Few steps should not stretch into long empty connectors on wide screens.
-      style={{ maxWidth: `${steps.length * 11}rem` }}
-      className={cn('@container flex w-full min-w-0 items-center', className)}
-    >
-      {steps.map((step, index) => {
-        const reached = step.state !== 'upcoming';
-        const emphasized = step.state === 'current' || step.state === 'failed';
-        return (
-          <li
-            key={step.key}
-            aria-current={step.state === 'current' ? 'step' : undefined}
-            className={cn('flex min-w-0 items-center', index > 0 && 'flex-1')}
-          >
-            {index > 0 && (
-              <span
-                aria-hidden="true"
-                className={cn('mx-2 h-px min-w-2 flex-1 @lg:mx-3', reached ? 'bg-success/45' : 'bg-border')}
-              />
-            )}
-            <StepMarker state={step.state} attention={attention} />
-            <span
-              className={cn(
-                'ml-1.5 whitespace-nowrap text-xs leading-4',
-                step.state === 'done' && 'text-foreground/75',
-                step.state === 'current' && (attention ? 'font-medium text-warning' : 'font-medium text-foreground'),
-                step.state === 'failed' && 'font-medium text-destructive',
-                step.state === 'upcoming' && 'text-muted-foreground',
-                // Narrow containers keep only the label that matters right now.
-                !emphasized && 'sr-only @md:not-sr-only @md:ml-1.5',
-              )}
-            >
-              {step.label}
-            </span>
-            <span className="sr-only">, {STEP_STATE_TEXT[step.state]}</span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
 
 /* ------------------------------------------------------------------ */
 /* Small shared controls                                               */
@@ -308,147 +183,6 @@ export function LiveItemDetail({ item, id, className }: { item: LiveItem; id?: s
 }
 
 /* ------------------------------------------------------------------ */
-/* Protected confirmation                                              */
-/* ------------------------------------------------------------------ */
-
-/**
- * Typed-phrase approval for an item whose `confirmation` is set. The action
- * stays disabled until the phrase matches exactly.
- */
-export function ConfirmationForm({ item, className }: { item: LiveItem; className?: string }) {
-  const { confirmLiveItem, discardLiveItem } = useWorkspace();
-  const [text, setText] = useState('');
-  const [pending, setPending] = useState(false);
-  const [discarding, setDiscarding] = useState(false);
-  const [error, setError] = useState('');
-  const inputId = useId();
-  const promptId = useId();
-  const confirmation = item.confirmation;
-  if (!confirmation) return null;
-
-  // No phrase: one click approves (a Standard environment that reviews its changes).
-  const matches = confirmation.phrase === null || text === confirmation.phrase;
-  const Icon = confirmation.destructive ? TriangleAlert : ShieldAlert;
-
-  // A waiting structural change or teardown can also be discarded: nothing reaches Google Cloud.
-  const isTeardown = item.source === 'teardown';
-  const canDiscard = discardLiveItem !== undefined && (isTeardown
-    ? Boolean(confirmation.planDigest)
-    : item.source === 'change' && Boolean(confirmation.approval?.previewToken));
-
-  async function discard() {
-    if (pending || discarding || !discardLiveItem) return;
-    setDiscarding(true);
-    setError('');
-    try {
-      await discardLiveItem(item);
-    } catch (failure) {
-      if (isOverrideCancelled(failure)) return;
-      setError(errorMessage(failure, isTeardown ? 'Could not discard the teardown. Try again.' : 'Could not discard the change. Try again.'));
-    } finally {
-      setDiscarding(false);
-    }
-  }
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!matches || pending || discarding) return;
-    setPending(true);
-    setError('');
-    try {
-      await confirmLiveItem(item, text);
-    } catch (failure) {
-      if (isOverrideCancelled(failure)) return;
-      setError(errorMessage(failure, 'Could not confirm. Try again.'));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return (
-    <form
-      onSubmit={submit}
-      className={cn(
-        'grid min-w-0 content-start gap-3 rounded-xl border p-3.5',
-        confirmation.destructive
-          ? 'border-destructive/25 bg-destructive/[0.05]'
-          : 'border-warning/30 bg-warning/[0.07]',
-        className,
-      )}
-    >
-      <div className="flex items-start gap-2.5">
-        <Icon
-          size={15}
-          className={cn('mt-0.5 shrink-0', confirmation.destructive ? 'text-destructive' : 'text-warning')}
-          aria-hidden="true"
-        />
-        <p id={promptId} className="min-w-0 text-[13px] leading-relaxed text-foreground">{confirmation.prompt}</p>
-      </div>
-      <div className="grid gap-1.5">
-        {confirmation.phrase !== null && (
-          <label htmlFor={inputId} className="block text-xs font-medium text-muted-foreground">
-            Type{' '}
-            <code className="rounded-md border border-border bg-card px-1 py-0.5 font-mono text-[11.5px] text-foreground">
-              {confirmation.phrase}
-            </code>
-            {' '}to confirm
-          </label>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          {confirmation.phrase !== null && <Input
-            id={inputId}
-            data-confirm-phrase=""
-            name={`confirm-${item.recordId}`}
-            value={text}
-            onChange={event => setText(event.target.value)}
-            disabled={pending}
-            aria-describedby={promptId}
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            data-1p-ignore=""
-            data-lpignore="true"
-            data-form-type="other"
-            className="min-w-0 flex-1 basis-40 border-border bg-card font-mono md:text-[13px]"
-          />}
-          <Button
-            type="submit"
-            variant={confirmation.destructive ? 'destructive' : 'default'}
-            disabled={!matches || pending || discarding}
-            aria-busy={pending || undefined}
-            className={cn(confirmation.destructive && 'border-destructive/30')}
-          >
-            {pending && <LoaderCircle className="animate-spin" aria-hidden="true" />}
-            {pending ? 'Confirming…' : confirmation.actionLabel}
-          </Button>
-          {canDiscard && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void discard()}
-              disabled={pending || discarding}
-              aria-busy={discarding || undefined}
-            >
-              {discarding && <LoaderCircle className="animate-spin" aria-hidden="true" />}
-              {discarding ? 'Discarding…' : isTeardown ? 'Discard this teardown' : 'Discard this change'}
-            </Button>
-          )}
-        </div>
-        {canDiscard && (
-          <p className="text-xs text-muted-foreground">
-            {isTeardown
-              ? 'Discarding drops this destroy preview. Nothing is destroyed, and the environment is free for other changes.'
-              : 'Discarding drops this preview. Nothing changes in Google Cloud, and the environment is free for other changes.'}
-          </p>
-        )}
-      </div>
-      {error && <InlineAlert>{error}</InlineAlert>}
-    </form>
-  );
-}
-
-/* ------------------------------------------------------------------ */
 /* Item identity                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -493,6 +227,7 @@ export function LiveItemCard({ item, open, onToggle, focused = false }: {
   const row = useRef<HTMLLIElement>(null);
   const active = isLiveActive(item);
   const needsAttention = item.phase === 'needs_confirmation' || item.phase === 'recovery_required';
+  const waiting = useWaitingForWorker(item.phase === 'active');
   const recoveryChange = item.source === 'change' && item.phase === 'recovery_required'
     ? changes.find(change => change.id === item.recordId && change.status === 'recovery_required')
     : undefined;
@@ -517,7 +252,7 @@ export function LiveItemCard({ item, open, onToggle, focused = false }: {
         <span className="min-w-0 flex-1">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="min-w-0 break-words text-[13px] font-medium leading-5 text-foreground">{item.title}</span>
-            <StatusPill tone={item.tone}>{item.statusLabel}</StatusPill>
+            <StatusPill tone={waiting ? 'warning' : item.tone}>{waitingLabel(item.statusLabel, waiting)}</StatusPill>
           </span>
           <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
             <span>{SOURCE[item.source].label}</span>
@@ -525,7 +260,7 @@ export function LiveItemCard({ item, open, onToggle, focused = false }: {
             <RelativeTime value={item.startedAt} prefix="Started" />
             <span aria-hidden="true" className="text-muted-foreground/50">·</span>
             <span>
-              {needsAttention ? 'Waiting ' : active ? 'Running ' : 'Took '}
+              {needsAttention || waiting ? 'Waiting ' : active ? 'Running ' : 'Took '}
               <ElapsedTime since={item.startedAt} until={active ? undefined : settledAt(item)} />
             </span>
           </span>
@@ -609,6 +344,7 @@ function PrimaryCard({ item, onViewAll }: { item: LiveItem; onViewAll: () => voi
     ? changes.find(change => change.id === item.recordId && change.status === 'recovery_required')
     : undefined;
   const needsAction = confirmation !== null || recoveryChange !== undefined;
+  const waiting = useWaitingForWorker(item.phase === 'active');
   // Approvals and recovery items show details up front; routine progress keeps them one click away.
   const open = toggled ?? needsAction;
   const showDetail = open && !!item.detail;
@@ -625,7 +361,7 @@ function PrimaryCard({ item, onViewAll }: { item: LiveItem; onViewAll: () => voi
           <h2 className="min-w-0 break-words text-[13px] font-semibold leading-5 tracking-normal text-foreground">
             {item.title}
           </h2>
-          <StatusPill tone={item.tone}>{item.statusLabel}</StatusPill>
+          <StatusPill tone={waiting ? 'warning' : item.tone}>{waitingLabel(item.statusLabel, waiting)}</StatusPill>
           <DiffChips diff={item.diff} />
         </div>
         <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
@@ -641,7 +377,8 @@ function PrimaryCard({ item, onViewAll }: { item: LiveItem; onViewAll: () => voi
 
       {/* Indented to line up with the title on wider screens. */}
       <div className="px-4 pb-3.5 pt-3 sm:pl-[3.75rem] sm:pr-5">
-        <ProgressSteps steps={item.steps} attention={needsAction} />
+        <ProgressSteps steps={item.steps} attention={needsAction || waiting} />
+        {waiting && <WorkerWaitNote className="mt-2 text-xs text-muted-foreground" />}
       </div>
 
       {(showDetail || confirmation || recoveryChange) && (
@@ -669,12 +406,14 @@ function PrimaryCard({ item, onViewAll }: { item: LiveItem; onViewAll: () => voi
 }
 
 function CompactRow({ item, onOpen }: { item: LiveItem; onOpen: () => void }) {
+  const waiting = useWaitingForWorker(item.phase === 'active');
+  const label = waitingLabel(item.statusLabel, waiting);
   return (
     <li>
       <button
         type="button"
         onClick={onOpen}
-        aria-label={`${item.title}, ${item.statusLabel}. Open in Activity.`}
+        aria-label={`${item.title}, ${label}. Open in Activity.`}
         className={cn(
           'flex w-full items-center gap-2.5 px-4 py-2 text-left transition-colors hover:bg-muted/40 sm:px-5',
           'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
@@ -685,10 +424,10 @@ function CompactRow({ item, onOpen }: { item: LiveItem; onOpen: () => void }) {
         <ProgressSteps
           steps={item.steps}
           variant="segments"
-          attention={item.phase === 'needs_confirmation' || item.phase === 'recovery_required'}
+          attention={item.phase === 'needs_confirmation' || item.phase === 'recovery_required' || waiting}
           className="hidden sm:inline-flex"
         />
-        <span className={cn('shrink-0 text-xs font-medium', TEXT_TONE[item.tone])}>{item.statusLabel}</span>
+        <span className={cn('shrink-0 text-xs font-medium', TEXT_TONE[waiting ? 'warning' : item.tone])}>{label}</span>
         <Elapsed item={item} className="ml-auto" />
       </button>
     </li>
@@ -755,6 +494,7 @@ function FailureCard({ item, onDismiss }: { item: LiveItem; onDismiss: () => voi
 function StickyStrip({ item, failure, moreCount, onJump, onViewAll }: {
   item: LiveItem | undefined; failure: LiveItem | undefined; moreCount: number; onJump: () => void; onViewAll: () => void;
 }) {
+  const waiting = useWaitingForWorker(item?.phase === 'active');
   const subject = item ?? failure;
   if (!subject) return null;
   const tone = item ? frameTone(item) : 'destructive';
@@ -771,7 +511,7 @@ function StickyStrip({ item, failure, moreCount, onJump, onViewAll }: {
         <button
           type="button"
           onClick={onJump}
-          aria-label={`${subject.title}, ${item ? subject.statusLabel : 'failed'}. Scroll to live activity.`}
+          aria-label={`${subject.title}, ${item ? waitingLabel(subject.statusLabel, waiting) : 'failed'}. Scroll to live activity.`}
           className={cn('flex h-7 min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left', FOCUS_RING)}
         >
           <StatusDot tone={subject.tone} />
@@ -780,8 +520,8 @@ function StickyStrip({ item, failure, moreCount, onJump, onViewAll }: {
           </span>
           {item ? (
             <>
-              <ProgressSteps steps={item.steps} variant="segments" attention={needsReview} className="hidden sm:inline-flex" />
-              <span className={cn('shrink-0 text-xs font-medium', TEXT_TONE[item.tone])}>{item.statusLabel}</span>
+              <ProgressSteps steps={item.steps} variant="segments" attention={needsReview || waiting} className="hidden sm:inline-flex" />
+              <span className={cn('shrink-0 text-xs font-medium', TEXT_TONE[waiting ? 'warning' : item.tone])}>{waitingLabel(item.statusLabel, waiting)}</span>
               <Elapsed item={item} className="hidden min-[420px]:inline-flex" />
             </>
           ) : (

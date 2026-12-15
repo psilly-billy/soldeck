@@ -488,6 +488,8 @@ export class UserCredentials {
     this.inflight = null;
     this.account = null;
     this.metadataCheckedUntilMs = 0;
+    // A refused quota project was refused to the account signed in before.
+    quotaHeaderRefused.clear();
   }
 }
 
@@ -519,18 +521,31 @@ export function describeCredentials(signal?: AbortSignal): Promise<CredentialsDe
  * project-scoped calls name the target project in `x-goog-user-project`, so API quota is charged to
  * the project being managed and not to Google's shared sign-in client. When Google answers
  * USER_PROJECT_DENIED (the account lacks serviceusage.services.use there) the call is repeated once
- * without the header, and that project is remembered so later calls skip the header. Organisation-
+ * without the header, and that project is remembered for a few minutes (or until the sign-in
+ * changes) so later calls skip the header. Organisation-
  * level calls send no header. The ADC file's own `quota_project_id` is never sent: measured, it
  * breaks calls whose API is turned off in that unrelated project (Cloud Billing).
  */
-const quotaHeaderRefused = new Set<string>();
+const quotaHeaderRefused = new Map<string, number>();
 
-export function quotaProjectFor(projectId: string | null | undefined): string | null {
-  return projectId && !quotaHeaderRefused.has(projectId) ? projectId : null;
+/**
+ * How long a refused quota project is remembered. A refusal is not for ever: the user may be given
+ * the Service Usage Consumer role (the message asks for it, then a refresh), or sign in as another
+ * account (which forgets every refusal at once, see `invalidate`).
+ */
+export const QUOTA_REFUSAL_MEMORY_MS = 5 * 60_000;
+
+export function quotaProjectFor(projectId: string | null | undefined, now = Date.now()): string | null {
+  if (!projectId) return null;
+  const until = quotaHeaderRefused.get(projectId);
+  if (until === undefined) return projectId;
+  if (until > now) return null;
+  quotaHeaderRefused.delete(projectId);
+  return projectId;
 }
 
-export function rememberQuotaProjectRefused(projectId: string): void {
-  quotaHeaderRefused.add(projectId);
+export function rememberQuotaProjectRefused(projectId: string, now = Date.now()): void {
+  quotaHeaderRefused.set(projectId, now + QUOTA_REFUSAL_MEMORY_MS);
 }
 
 /** Test helper: forget what was learned about quota projects. */

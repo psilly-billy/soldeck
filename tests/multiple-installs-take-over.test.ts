@@ -12,9 +12,10 @@ import {
 import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src';
 import { cloudAuditsAndTeardown } from '../packages/db/src/audit-teardown';
 import {
-  answerInstallCopy, answerOtherCopyStopped, ensureInstallIdentity, environmentInstallConflict, getInstallIdentity, installIdentitySummary,
-  recordInstallConflict, replaceRecordsCopyWithDatabase, takeOverInstall,
+  answerInstallCopy, ensureInstallIdentity, environmentInstallConflict, getInstallIdentity, installIdentitySummary,
+  recordInstallConflict, takeOverInstall,
 } from '../packages/db/src/install-identity';
+import { answerOtherCopyStopped, replaceRecordsCopyWithDatabase } from '../packages/db/src/records-copy-answers';
 import { managedResources } from '../packages/db/src/managed-resources';
 import { INSTALL_CONFLICT_SQLSTATE } from '../packages/db/src/migrations/047-install-id';
 import { createHarness } from './harness';

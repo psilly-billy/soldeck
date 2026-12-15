@@ -19,7 +19,7 @@ import {
   DATABASE_METRIC_CARD_META,
   databaseMetricLevel,
   formatMetricValue,
-} from './database-manage-model';
+} from './database-metrics-model';
 import { InlineAlert, StatusPill, TEXT_TONE } from './primitives';
 
 function MetricSparkline({

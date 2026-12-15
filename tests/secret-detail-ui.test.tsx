@@ -154,6 +154,21 @@ describe('Secret detail page skeleton', () => {
     expect(button.closest('[data-gated]')?.getAttribute('title')).toBe(lockReason);
   });
 
+  test('Overview says when the newest value reaches the workloads: with the change in progress, or with the next one', () => {
+    stubObserve();
+    const view = renderPage(makeSecretResource('sec-1', 'api-key', 'managed', { busy: true }, { version: '3' }, { version: '2', hasValue: true }), {
+      workspace: { managed: [WEB_API] },
+    });
+    expect(screen.getByText(/once the pending change is applied/)).toBeTruthy();
+    view.unmount();
+    // Not busy: the change that carried the value was discarded, so no change is pending.
+    renderPage(makeSecretResource('sec-1', 'api-key', 'managed', {}, { version: '3' }, { version: '2', hasValue: true }), {
+      workspace: { managed: [WEB_API] },
+    });
+    expect(screen.queryByText(/once the pending change is applied/)).toBeNull();
+    expect(screen.getByText(/with the next change of this Secret/)).toBeTruthy();
+  });
+
   test('Overview shows metadata and the pending-apply state; the version list lives only on Versions', async () => {
     stubObserve();
     renderPage(makeSecretResource('sec-1', 'api-key', 'managed', {}, { version: '3' }, { version: '2', hasValue: true }), {

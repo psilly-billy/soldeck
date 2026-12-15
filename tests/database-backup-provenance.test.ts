@@ -5,6 +5,7 @@ import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations
 import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { day2Operations } from '../packages/db/src/operations';
 import { migrateDatabaseBackupProvenance } from '../packages/db/src/migrations/010-database-backup-provenance';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
 import { createHarness } from './harness';
 import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
@@ -78,6 +79,14 @@ test('restoring a recorded backup re-checks Cloud SQL and refuses one deleted ou
     const unreadable = service.requestDatabaseRestore(env.id, databaseId, backup.id);
     await expect(unreadable).rejects.toThrow('could not be read to confirm backup 201 still exists');
     await expect(unreadable).rejects.not.toThrow('secret-xyz');
+    // Google refused the read: its reason (the permission, an API that is off, a quota) reaches the user.
+    const refusal = new GcpApiError("Permission 'cloudsql.backupRuns.list' denied on resource 'recorded-restore'.", 403,
+      'https://sqladmin.googleapis.com/v1/projects/recorded-restore/instances/orders-db/backupRuns');
+    listDatabaseBackups.mockRejectedValueOnce(refusal);
+    await expect(service.requestDatabaseRestore(env.id, databaseId, backup.id)).rejects.toBe(refusal);
+    // A missing instance is not a refusal: the explanation stays.
+    listDatabaseBackups.mockRejectedValueOnce(new GcpApiError('The Cloud SQL instance does not exist.', 404, 'https://sqladmin.googleapis.com'));
+    await expect(service.requestDatabaseRestore(env.id, databaseId, backup.id)).rejects.toThrow('could not be read to confirm backup 201');
 
     listDatabaseBackups.mockResolvedValueOnce([{ id: '201', status: 'DELETION_PENDING', type: 'ON_DEMAND' }]);
     await expect(service.requestDatabaseRestore(env.id, databaseId, backup.id)).rejects.toThrow('unavailable or unsuccessful');

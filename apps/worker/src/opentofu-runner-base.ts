@@ -44,6 +44,7 @@ import {
   type DatabaseDeletionBackup,
   describeDeletionBackup,
 } from '../../../packages/core/src/database-deletion';
+import { protectedSqlDeletions } from './opentofu-plan-checks';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
@@ -270,9 +271,11 @@ export abstract class OpenTofuRunnerBase {
   protected async applyAfterSqlDeletion(
     projectId: string, run: RunCommand, token: string, approved: TofuPlanView,
     deletions: PlannedSqlDeletions, choices: ReadonlyMap<string, DatabaseDeletionBackup>, signal: AbortSignal, destroy: boolean,
+    /** Protected primaries the approved plan deletes (allowed only for ones Soldeck never applied, see opentofu-plan-checks.ts). */
+    unprotect: ReadonlySet<string> = protectedSqlDeletions(approved),
   ) {
     const logs = await deleteCloudSqlInstances({
-      projectId, deletions, choices, http: this.cloudSqlClient(token), signal,
+      projectId, deletions, choices, http: this.cloudSqlClient(token), signal, unprotect,
       sleep: this.options.sleep, pollIntervalMs: this.options.cloudSqlPollIntervalMs,
     });
     // Google refuses to delete a private service connection for a while after its database is gone

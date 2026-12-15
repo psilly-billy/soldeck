@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
 import { expect, test, vi } from 'vitest';
 import {
   InvalidOperationError,
@@ -128,6 +129,16 @@ test('listDatabaseBackupsHandler retains recorded history and returns sanitized 
     expect(body.liveBackupsError).toContain('may be out of date');
     expect(body.liveBackupsError).not.toContain('secret-token-leak-xyz');
   }
+
+  // Google refused the read: the notice quotes Google's reason, so the user knows what to fix.
+  const reason = "Permission 'cloudsql.backupRuns.list' denied on resource 'orders-db'.";
+  const refused = await listDatabaseBackupsHandler(dbId, new Request(`http://localhost/api/databases/${dbId}/backups?ownership=managed`),
+    async () => ({
+      listDatabaseBackups: vi.fn().mockResolvedValue(recorded),
+      listLiveDatabaseBackups: vi.fn().mockRejectedValue(new GcpApiError(reason, 403, 'https://sqladmin.googleapis.com')),
+    }) as unknown as OperationsService);
+  expect(refused.status).toBe(200);
+  expect((await refused.json()).liveBackupsError).toContain(`Google said: ${reason}`);
 
   // Genuine invalid ownership or missing database errors from recorded lookup still return 400 / 404.
   const invalidOwnershipService = {

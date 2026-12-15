@@ -19,6 +19,7 @@ import {
 } from './access-members-model';
 import { iamErrorDetails, memberCaution, newIamRequestId, type SystemServiceAccounts } from './iam-model';
 import { InlineAlert } from './primitives';
+import { accessEscalationNote } from '../../../../../packages/core/src/iam-escalation-roles';
 
 export type AccessDialogMode =
   | { mode: 'add' }
@@ -83,6 +84,7 @@ export function AccessMemberDialog({
       : accessChangePlan(bindings, member, change);
   const caution = member ? memberCaution(member, systemAccounts) ?? principalNote(member) : null;
   const input = ACCESS_INPUT_KINDS[kind];
+  const escalationNotes = diff.grant.flatMap(role => accessEscalationNote(role) ?? []);
   const nothingToDo = Boolean(member) && diff.grant.length === 0 && diff.revoke.length === 0;
   const canSubmit = !submitting && Boolean(member) && Boolean(etag) && !nothingToDo;
   const displayName = member ? accessMemberName(member) : '';
@@ -284,6 +286,13 @@ export function AccessMemberDialog({
             <p className="text-xs text-muted-foreground">{input.hint}</p>
           )}
           {caution && <InlineAlert tone="warning" title="Before you change this">{caution}</InlineAlert>}
+          {escalationNotes.length > 0 && (
+            <InlineAlert tone="warning" title="This member can raise their own access">
+              <ul className="grid gap-1" data-testid="escalation-role-notes">
+                {escalationNotes.map(note => <li key={note}>{note}</li>)}
+              </ul>
+            </InlineAlert>
+          )}
 
           {error && (
             <InlineAlert tone={unknownCorrelationId ? 'warning' : 'danger'} title={unknownCorrelationId ? 'Outcome unknown' : 'Access not changed'}>

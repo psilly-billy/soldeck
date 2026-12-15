@@ -913,6 +913,7 @@ export * from './apis';
 export * from './state-location';
 export * from './change-queue';
 export * from './install-identity';
+export * from './records-copy-answers';
 export * from './background-work';
 export * from './project-deletion';
 export * from './project-reach';

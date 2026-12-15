@@ -17,8 +17,11 @@
 /** Sections in the order the digests and the ETag list them. */
 export const WIRE_SECTIONS = [
   'managed', 'changes', 'changesInFlight', 'ownershipChanges', 'deployments', 'deploymentsInFlight',
-  'teardowns', 'operations', 'operationsInFlight',
+  'teardowns', 'operations', 'operationsInFlight', 'worker',
 ] as const;
+
+/** The `worker` section: whether the background worker reports in, as `GET /api/health` says it. */
+export interface WireWorker { status: 'fresh' | 'stale' | 'missing' | 'unknown' }
 export type WireSection = typeof WIRE_SECTIONS[number];
 
 /** Request header with the digests the page already holds: `changes=<digest>,operations=<digest>`. */

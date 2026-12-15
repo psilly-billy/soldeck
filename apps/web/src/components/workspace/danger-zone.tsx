@@ -25,7 +25,8 @@ import { errorMessage, isOverrideCancelled, sendWithOverrides } from '@/lib/api'
 import { plainMessage } from '@/lib/plain-messages';
 import { workspaceHref, type WorkspaceScope } from '@/lib/workspace-urls';
 import { AuditItemRows } from './activity-tab';
-import { ErrorText, ProgressSteps } from './live-activity';
+import { ErrorText } from './live-activity';
+import { ProgressSteps } from './progress-steps';
 import { RESOURCE_KINDS, humanizeStatus, toneForStatus, type ResourceKind } from './model';
 import { CodeBlock, InlineAlert, Panel, SectionHeader, StatusPill } from './primitives';
 import { useWorkspace } from './workspace-context';
@@ -631,8 +632,8 @@ export function DangerZone({
               </p>
               {managed.some(resource => resource.resourceType === 'database' && resource.consoleUrl) && (
                 <p className="text-muted-foreground">
-                  If a database has deletion protection enabled, switch this environment to Standard and save the database settings.
-                  Wait for that update to apply before starting teardown.
+                  If a database has deletion protection on, turn it off first: edit the database, untick Deletion protection and apply.
+                  In a Protected environment, switch it to Standard first. Wait for that change to apply before starting teardown.
                 </p>
               )}
             </div>

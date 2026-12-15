@@ -23,6 +23,7 @@ import {
 import { IamCreateServiceAccountDialog, IamServiceAccountStateDialog } from './iam-service-account-dialog';
 import { InlineAlert, Panel, SectionHeader, StatusPill } from './primitives';
 import { SystemBadge } from './system-resources';
+import { accessEscalationNote } from '../../../../../packages/core/src/iam-escalation-roles';
 
 /** A cached read that is older than a day or was invalidated by a change: plain words, with when on hover. */
 function OutOfDatePill({ observedAt }: { observedAt: string | null }) {
@@ -156,6 +157,9 @@ export function IamTab({
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono font-semibold text-foreground">{binding.role}</span>
                     {isBroadProjectRole(binding.role) && <StatusPill tone="warning">Broad role</StatusPill>}
+                    {accessEscalationNote(binding.role) && (
+                      <StatusPill tone="warning" title={accessEscalationNote(binding.role) ?? undefined}>Can raise its own access</StatusPill>
+                    )}
                     {binding.condition && <StatusPill tone="neutral">Conditional (read-only)</StatusPill>}
                   </div>
                 </div>

@@ -5,6 +5,7 @@ import {
   listDeployments, postDeployment, rollbackDeployment, viewDeployment,
 } from '../apps/web/src/deployments-api';
 import { GcpDeploymentExecutionAdapter } from '../packages/gcp/src/gcp-deployment-adapter';
+import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
 import type { ActorContext } from '../packages/core/src/actor';
 import {
   JobRolloutPending, BuildPending, DeploymentConflict, type BuildHooks, GitHubProviderAdapter, WebhookVerificationError, type Deployment, type DeploymentExecution, type DeploymentLog,
@@ -657,7 +658,15 @@ describe('Git-connected Deployments', () => {
     const marker = randomUUID();
     await harness.pool.query('UPDATE deployments SET migration_correlation_id = $2 WHERE id = $1', [id, marker]);
     const request = { resolution: 'attach', confirmationText: 'schema', operationName: storedOperation, evidence: undefined };
-    const verify = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    // Google refused reading the operation: its reason reaches the user. A missing operation keeps the explanation.
+    const refusal = new GcpApiError("Permission 'run.operations.get' denied on resource.", 403, 'https://run.googleapis.com/v2/x');
+    const verify = vi.fn().mockRejectedValueOnce(refusal)
+      .mockRejectedValueOnce(new GcpApiError('Operation not found.', 404, 'https://run.googleapis.com/v2/x'))
+      .mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await expect(store.recoverMigration(env.resourceId, id, request, env.environmentId, { verifyMigrationOperation: verify }))
+      .rejects.toBe(refusal);
+    await expect(store.recoverMigration(env.resourceId, id, request, env.environmentId, { verifyMigrationOperation: verify }))
+      .rejects.toThrow('Could not verify the Cloud Run operation');
     await expect(store.recoverMigration(env.resourceId, id, request, env.environmentId, { verifyMigrationOperation: verify }))
       .rejects.toThrow('not correlated');
     expect(await store.getDeployment(id)).toMatchObject({ status: 'migrating', migrationOperationKnown: false });
