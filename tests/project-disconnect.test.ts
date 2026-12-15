@@ -10,8 +10,8 @@ import { createHarness } from './harness';
 const BASE = 'http://127.0.0.1:3999';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 30_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 let serial = 0;
 async function newProject() {

@@ -8,6 +8,7 @@ import {
 import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { DAY2_OPERATION_QUEUE, DEFAULT_ORGANIZATION_ID as org, day2Operations, runOperationsWorker } from '../packages/db/src/index';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 const actor = { actor: 'transfer-operator', organizationId: org } as const;
@@ -20,8 +21,8 @@ const grant = (projectId: string): TemporaryBucketGrant => ({
 beforeAll(async () => {
   harness = await createHarness();
   await runOperationsWorker(harness.pool, harness.boss, port);
-}, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+});
+afterAll(async () => { await harness?.close(); });
 
 async function request(suffix: string) {
   const projectId = 'transfer-iam-' + suffix;
@@ -77,7 +78,7 @@ test.each(['succeeded', 'failed', 'rejected', 'preparation'] as const)(
           status: outcome === 'succeeded' ? 'succeeded' : 'failed',
           transferIamCleanup: { status: 'complete', pendingGrantCount: 0, nextAttemptAt: null },
         });
-      }, { timeout: 6_000 });
+      }, { timeout: WAIT_TIME_MS });
       expect(ensure).toHaveBeenCalledOnce();
       expect(remove).toHaveBeenCalledExactlyOnceWith(...ensure.mock.calls[0]);
     } finally {
@@ -98,14 +99,14 @@ test('rejects buckets without uniform access and preserves a pre-existing uncond
     const unsupported = await request('unsupported');
     await vi.waitFor(async () => expect(await service().getOperation(unsupported.id)).toMatchObject({
       status: 'failed', errorMessage: expect.stringContaining('uniform bucket-level access'),
-    }), { timeout: 6_000 });
+    }), { timeout: WAIT_TIME_MS });
 
     inspect.mockResolvedValueOnce({ hasUnconditionalGrant: true, uniformBucketLevelAccess: true });
     stubTransfer();
     const existing = await request('existing');
     await vi.waitFor(async () => expect(await service().getOperation(existing.id)).toMatchObject({
       status: 'succeeded', transferIamCleanup: { status: 'not_required' },
-    }), { timeout: 6_000 });
+    }), { timeout: WAIT_TIME_MS });
     const { rows } = await harness.pool.query('SELECT added_by_soldeck,state FROM operation_transfer_grants WHERE operation_id=$1', [existing.id]);
     expect(rows).toEqual([{ added_by_soldeck: false, state: 'active' }]);
     expect(ensure).not.toHaveBeenCalled();
@@ -115,7 +116,7 @@ test('rejects buckets without uniform access and preserves a pre-existing uncond
     ensure.mockRestore();
     remove.mockRestore();
   }
-}, 16_000);
+});
 
 test('a terminal operation retries failed cleanup on worker startup while unknown submission keeps its grant', async () => {
   const remove = vi.spyOn(port, 'removeOwnedBucketTransferGrant').mockRejectedValueOnce(new Error('IAM denied'));
@@ -124,13 +125,13 @@ test('a terminal operation retries failed cleanup on worker startup while unknow
     const terminal = await request('retry');
     await vi.waitFor(async () => expect(await service().getOperation(terminal.id)).toMatchObject({
       status: 'succeeded', transferIamCleanup: { status: 'failed', pendingGrantCount: 1, nextAttemptAt: expect.any(String) },
-    }), { timeout: 6_000 });
+    }), { timeout: WAIT_TIME_MS });
 
     stubTransfer('unknown');
     const unknown = await request('unknown');
     await vi.waitFor(async () => expect(await service().getOperation(unknown.id)).toMatchObject({
       status: 'running', reconciliation: { state: 'submission_unknown' }, transferIamCleanup: { status: 'pending' },
-    }), { timeout: 6_000 });
+    }), { timeout: WAIT_TIME_MS });
     await harness.pool.query('UPDATE operation_transfer_grants SET next_attempt_at=NULL WHERE operation_id=$1', [terminal.id]);
     const restarted = new FakeDay2OperationsAdapter();
     const retry = vi.spyOn(restarted, 'removeOwnedBucketTransferGrant');
@@ -145,7 +146,7 @@ test('a terminal operation retries failed cleanup on worker startup while unknow
   } finally {
     remove.mockRestore();
   }
-}, 16_000);
+});
 
 test('the Storage adapter removes only the exact owned conditional membership', async () => {
   const unconditional = { role: 'roles/storage.objectCreator', members: ['serviceAccount:sql@example.com'] };

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import {
   buildEnvironmentRecords, ENVIRONMENT_RECORDS_FORMAT, ENVIRONMENT_RECORDS_FORMAT_VERSION, environmentRecordsContentHash,
-  environmentRecordsFieldPaths, environmentRecordsKey, EnvironmentRecordsError, parseEnvironmentRecords, serializeEnvironmentRecords,
+  environmentRecordsFieldPaths, environmentRecordsKey, EnvironmentRecordsError, noRecordsBucketMessage, parseEnvironmentRecords, serializeEnvironmentRecords,
   type EnvironmentRecordsSource,
 } from '../packages/core/src/project-records';
 import { environmentInstallMarkerKey } from '../packages/core/src/install-identity';
@@ -909,10 +909,25 @@ describe('the records writer', () => {
       state: 'problem', location: null, writtenAt: null, failures: 0,
       problem: {
         code: 'no_bucket', at: clock.toISOString(),
-        message: 'This project has no records bucket yet. Soldeck creates it with the first change you apply, and saves the copy then.',
+        message: noRecordsBucketMessage(),
       },
     });
+    // Soldeck never claims the project has no bucket: it says it has not used one yet.
+    expect(noRecordsBucketMessage()).toMatch(/^Soldeck has not used a records bucket in this project yet\./);
+    expect(noRecordsBucketMessage()).not.toMatch(/has no records bucket/);
+    // Fake cloud mode keeps no bucket, and does not promise one.
+    const fake = await readRecordsCopyStatus(harness.pool, org, one.env.id, { fake: true });
+    expect(fake!.problem!.message).toBe('Fake cloud mode keeps no records bucket, so Soldeck saves no records copy here.');
+    // Never, not "not yet": the line reads "None" there.
+    expect(fake!.problem!.code).toBe('fake_cloud');
+    // A sentence stored by an older version is worded from what Soldeck knows now.
+    await harness.pool.query(`UPDATE environment_records_copies SET problem = jsonb_set(problem, '{message}', '"This project has no records bucket yet."')
+      WHERE environment_id = $1`, [one.env.id]);
+    expect((await readRecordsCopyStatus(harness.pool, org, one.env.id))!.problem!.message).toBe(noRecordsBucketMessage());
+    // Once the first change has found or made the bucket, the line no longer says there is none,
+    // even before the writer's next pass.
     await harness.pool.query(`UPDATE cloud_targets SET state_bucket = $2, state_bucket_source = 'project' WHERE id = $1`, [one.target.id, BUCKET]);
+    expect(await readRecordsCopyStatus(harness.pool, org, one.env.id)).toMatchObject({ state: 'not_yet', problem: null, location: expect.stringContaining(BUCKET) });
     expect((await pass([one.env.id])).outcomes.get(one.env.id)).toBe('written');
     expect(await readRecordsCopyStatus(harness.pool, org, one.env.id)).toMatchObject({ state: 'saved', problem: null });
   });

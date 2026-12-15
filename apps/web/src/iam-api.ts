@@ -21,8 +21,8 @@ const answer = async (run: () => Promise<unknown>, status = 200) => withAuthCode
   status,
   errors: error => {
     if (error instanceof IamError) {
-      const { retryAfterSeconds, correlationId } = error.details;
-      return jsonNoStore({ error: error.message, code: error.code, retryAfterSeconds, correlationId } satisfies IamApiError, {
+      const { retryAfterSeconds, correlationId, problems, expected } = error.details;
+      return jsonNoStore({ error: error.message, code: error.code, retryAfterSeconds, correlationId, problems, expected } satisfies IamApiError, {
         status: error.status,
         headers: retryAfterSeconds === undefined ? undefined : { 'Retry-After': String(retryAfterSeconds) },
       });

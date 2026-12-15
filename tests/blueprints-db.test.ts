@@ -99,7 +99,7 @@ test('preview is read-only and concurrent replay creates one complete launch', a
   } finally {
     await close();
   }
-}, 30_000);
+});
 
 
 test('a Blueprint service is Authenticated by default and Public only for an account that confirms', async () => {
@@ -134,7 +134,7 @@ test('a Blueprint service is Authenticated by default and Public only for an acc
   } finally {
     await close();
   }
-}, 30_000);
+});
 
 test('the database refuses a Blueprint member or launch that belongs to another Environment or Organization', async () => {
   const { pool, boss, targets, close } = await createHarness();
@@ -171,7 +171,7 @@ test('the database refuses a Blueprint member or launch that belongs to another 
   } finally {
     await close();
   }
-}, 30_000);
+});
 
 test('migration 041 backfills the Environment of existing Blueprint members and refuses launches that span Environments', async () => {
   const { pool, boss, targets, close } = await createHarness();
@@ -229,7 +229,7 @@ test('migration 041 backfills the Environment of existing Blueprint members and 
   } finally {
     await close();
   }
-}, 30_000);
+});
 
 test('a second launch with the same prefix in another project works, and the preview names what the launch creates', async () => {
   const { pool, boss, targets, close } = await createHarness();
@@ -270,4 +270,4 @@ test('a second launch with the same prefix in another project works, and the pre
   } finally {
     await close();
   }
-}, 30_000);
+});

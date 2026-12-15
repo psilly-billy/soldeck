@@ -18,8 +18,8 @@ import { JOB_HEARTBEAT_SECONDS } from '../packages/db/src/queue-limits';
 import { createHarness } from './harness';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 30_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 const MINUTE = 60;
 const TOFU_COMMAND = TOFU_COMMAND_TIMEOUT_MS / 1000;

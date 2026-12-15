@@ -18,6 +18,7 @@ import { refreshDeletedProjectTimes, type ProjectContentsReader } from '../packa
 import type { GoogleProjectLifecycle } from '../packages/core/src/project-deletion';
 import { createHarness } from './harness';
 import { withoutDefaultEnvironment } from './project-registration-fixtures';
+import { WAIT_TIME_MS } from './wait-time';
 
 const ACCOUNT = 'you@example.com';
 // Requests are built and handed to the route functions directly: no server is involved, on any port.
@@ -25,8 +26,8 @@ const BASE = 'http://127.0.0.1:3999';
 const DAY_MS = 24 * 60 * 60_000;
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 30_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 interface Call { url: URL; method: string; quotaProject: string | null }
 
@@ -282,7 +283,7 @@ describe('a hard refusal while Soldeck still manages something', () => {
       holder.release();
     }
     expect(await row(target.id)).toMatchObject({ google_deleted_at: null });
-  }, 20_000);
+  });
 });
 
 describe('deleting', () => {
@@ -383,14 +384,14 @@ describe('deleting', () => {
     const adapter = new FakeExternalResourceDiscoveryAdapter();
     await runDiscoveryWorker(harness.pool, harness.boss, adapter);
     await expect.poll(async () => (await harness.pool.query(`SELECT inventory->>'status' AS status FROM discovery_runs
-      WHERE discovery_id = $1`, [discoveryId])).rows[0]?.status, { timeout: 10_000 }).toBe('skipped');
+      WHERE discovery_id = $1`, [discoveryId])).rows[0]?.status, { timeout: WAIT_TIME_MS }).toBe('skipped');
     expect(adapter.discoveryCalls).toEqual([]);
 
     await runDiscoverySchedulerTick(harness.pool, harness.boss);
     const { rows } = await harness.pool.query(`SELECT 1 FROM discovery_runs WHERE cloud_target_id = $1 AND discovery_id <> $2`,
       [target.id, discoveryId]);
     expect(rows).toEqual([]);
-  }, 30_000);
+  });
 
   test('Google refuses for a missing permission: 403 with the reason, the project stays as it was, Activity records the refusal', async () => {
     const reason = `Your Google account doesn't have resourcemanager.projects.delete in example.`;
@@ -684,7 +685,7 @@ describe('a project deleted outside Soldeck', () => {
       await fresh.startWorker();
       const google = simulatedGoogle({ states: { 'example-project-outside': { state: 'DELETE_REQUESTED', deleteTime: '2026-12-02T08:00:00.000Z' } } });
       const deletions = projectDeletions(fresh.pool, fresh.boss, DEFAULT_ORGANIZATION_ID, { lifecycle: google.lifecycle });
-      await expect.poll(() => deletions.listDeleted(), { timeout: 8000 }).toEqual([{
+      await expect.poll(() => deletions.listDeleted(), { timeout: WAIT_TIME_MS }).toEqual([{
         id: target.id, projectId: 'example-project-outside', displayName: 'Outside',
         deletedAt: '2026-12-02T08:00:00.000Z', deletedFrom: 'outside', deletedBy: null,
         restorableUntil: '2027-01-01T08:00:00.000Z',
@@ -697,7 +698,7 @@ describe('a project deleted outside Soldeck', () => {
     } finally {
       await fresh.close();
     }
-  }, 30_000);
+  });
 
   test('a sync finds it deleted: the project joins the deleted projects, the sync ends quietly and nothing is listed', async () => {
     const fresh = await createHarness();
@@ -719,16 +720,16 @@ describe('a project deleted outside Soldeck', () => {
         return { state: 'DELETE_REQUESTED', deleteTime: '2026-12-03T08:00:00.000Z' };
       });
       await expect.poll(async () => (await fresh.pool.query(`SELECT google_deleted_from FROM cloud_targets WHERE id = $1`, [target.id]))
-        .rows[0]?.google_deleted_from, { timeout: 10_000 }).toBe('outside');
+        .rows[0]?.google_deleted_from, { timeout: WAIT_TIME_MS }).toBe('outside');
       await expect.poll(async () => (await fresh.pool.query(`SELECT inventory->>'status' AS status FROM discovery_runs
-        WHERE discovery_id = $1`, [discoveryId])).rows[0]?.status, { timeout: 10_000 }).toBe('skipped');
+        WHERE discovery_id = $1`, [discoveryId])).rows[0]?.status, { timeout: WAIT_TIME_MS }).toBe('skipped');
       expect(asked).toEqual(['example-project-synced']);
       expect(adapter.discoveryCalls).toEqual([]);
       expect(await fresh.targets.list()).toEqual([]);
     } finally {
       await fresh.close();
     }
-  }, 30_000);
+  });
 
   test('markDeletedOutside leaves a project alone that is no longer connected', async () => {
     const { target } = await newProject();

@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { externalResources, runDiscoverySchedulerTick } from '../packages/db/src/index';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 test('claims once across ticks, skips active or unhealthy targets, and rolls back an enqueue failure', async () => {
   const harness = await createHarness();
@@ -44,7 +45,7 @@ test('claims once across ticks, skips active or unhealthy targets, and rolls bac
   } finally {
     await harness.close();
   }
-}, 30_000);
+});
 
 test('a paused schedule never runs, says when it was paused, and a check-triggered sync is not called scheduled', async () => {
   const { driftReview } = await import('../packages/db/src/drift-review');
@@ -73,7 +74,7 @@ test('a paused schedule never runs, says when it was paused, and a check-trigger
     await harness.startWorker();
     await harness.targets.verify(target.id);
     await expect.poll(async () => (await harness.pool.query(
-      "SELECT 1 FROM audit_log WHERE action = 'discovery_requested' AND cloud_target_id = $1", [target.id])).rowCount, { timeout: 8000 }).toBe(1);
+      "SELECT 1 FROM audit_log WHERE action = 'discovery_requested' AND cloud_target_id = $1", [target.id])).rowCount, { timeout: WAIT_TIME_MS }).toBe(1);
     const page = await loadActivityPage(auditLogExplorer(harness.pool, target.organizationId), parseActivityQuery(new URLSearchParams('category=sync')));
     const sync = page.events.find(event => event.kind === 'sync');
     expect(sync?.startedBy?.kind).toBe('system');
@@ -81,4 +82,4 @@ test('a paused schedule never runs, says when it was paused, and a check-trigger
   } finally {
     await harness.close();
   }
-}, 30_000);
+});

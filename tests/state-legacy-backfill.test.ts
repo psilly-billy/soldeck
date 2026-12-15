@@ -6,8 +6,8 @@ import { createHarness } from './harness';
 
 /** A fresh install started with SOLDECK_STATE_BUCKET set: nothing to backfill, and later projects get their own bucket. */
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 it('marks the backfill done on the first start even when no project is connected yet', async () => {
   await expect(backfillLegacyStateBuckets(harness.pool, 'shared-bucket')).resolves.toBe(0);

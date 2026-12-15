@@ -13,6 +13,7 @@ import { createMemoryGoogleSessionStore, setGoogleSessionDependencies } from '..
 import * as sessionRoute from '../apps/web/src/app/api/auth/session/route';
 import { createHarness } from './harness';
 import { linkedRequest } from './access-cookie';
+import { WAIT_TIME_MS } from './wait-time';
 
 const A = 'a@example.com';
 const B = 'b@example.com';
@@ -125,7 +126,7 @@ describe('the worker', () => {
       readGcloudAccount: async () => gcloud, gcloudCacheMs: 0, log: line => lines.push(line),
     });
     gateBackgroundWork(harness.boss, harness.pool, gate, { holdSeconds: 1 });
-  }, 60_000);
+  });
   afterAll(async () => { await harness?.close(); });
   beforeEach(async () => {
     gcloud = A;
@@ -142,16 +143,16 @@ describe('the worker', () => {
     await pause(3_000);
     expect(seen).toEqual([]);
     expect(await jobState(queue, id)).toEqual({ state: 'created', retry_count: 0 });
-    await expect.poll(() => countWaitingBackgroundWork(harness.pool), { timeout: 4_000 }).toBeGreaterThanOrEqual(1);
+    await expect.poll(() => countWaitingBackgroundWork(harness.pool), { timeout: WAIT_TIME_MS }).toBeGreaterThanOrEqual(1);
     expect(await backgroundWorkAllowed(harness.boss)).toBe(false);
 
     await saveSoldeckSession(harness.pool, A);
-    await expect.poll(() => seen, { timeout: 8_000 }).toEqual([id]);
-    await expect.poll(() => jobState(queue, id), { timeout: 4_000 }).toEqual({ state: 'completed', retry_count: 0 });
+    await expect.poll(() => seen, { timeout: WAIT_TIME_MS }).toEqual([id]);
+    await expect.poll(() => jobState(queue, id), { timeout: WAIT_TIME_MS }).toEqual({ state: 'completed', retry_count: 0 });
     expect(lines.some(line => /paused: nobody is signed in/.test(line))).toBe(true);
     expect(lines).toContain('Background work resumed.');
     expect(lines.join('\n')).not.toMatch(/@/);
-  }, 30_000);
+  });
 
   test('a job that is already running finishes after sign-out; the next one waits', async () => {
     await saveSoldeckSession(harness.pool, A);
@@ -166,21 +167,21 @@ describe('the worker', () => {
       finished.push(job.data.n);
     });
     const first = (await harness.boss.send(queue, { n: 1 }))!;
-    await expect.poll(() => started, { timeout: 8_000 }).toEqual([1]);
+    await expect.poll(() => started, { timeout: WAIT_TIME_MS }).toEqual([1]);
 
     await clearSoldeckSession(harness.pool);
     const second = (await harness.boss.send(queue, { n: 2 }))!;
     await pause(1_500);
     expect((await jobState(queue, first)).state).toBe('active');
     release();
-    await expect.poll(() => jobState(queue, first), { timeout: 4_000 }).toEqual({ state: 'completed', retry_count: 0 });
+    await expect.poll(() => jobState(queue, first), { timeout: WAIT_TIME_MS }).toEqual({ state: 'completed', retry_count: 0 });
     await pause(2_000);
     expect(started).toEqual([1]);
     expect(await jobState(queue, second)).toEqual({ state: 'created', retry_count: 0 });
 
     await saveSoldeckSession(harness.pool, A);
-    await expect.poll(() => finished, { timeout: 8_000 }).toEqual([1, 2]);
-  }, 30_000);
+    await expect.poll(() => finished, { timeout: WAIT_TIME_MS }).toEqual([1, 2]);
+  });
 
   test('a changed Google account pauses work until the new account is confirmed', async () => {
     await saveSoldeckSession(harness.pool, A);
@@ -196,8 +197,8 @@ describe('the worker', () => {
 
     // "Continue as B" saves B as the session.
     await saveSoldeckSession(harness.pool, B);
-    await expect.poll(() => seen, { timeout: 8_000 }).toEqual([id]);
-  }, 30_000);
+    await expect.poll(() => seen, { timeout: WAIT_TIME_MS }).toEqual([id]);
+  });
 
   test('a job waiting for a retry keeps its attempt count through a pause', async () => {
     await saveSoldeckSession(harness.pool, A);
@@ -211,18 +212,18 @@ describe('the worker', () => {
       }
     });
     const id = (await harness.boss.send(queue, {}, { retryLimit: 1, retryDelay: 1 }))!;
-    await expect.poll(() => attempts, { timeout: 8_000 }).toEqual([0]);
+    await expect.poll(() => attempts, { timeout: WAIT_TIME_MS }).toEqual([0]);
     // The retry comes due while signed out: it is put back as a retry, with its one retry intact.
     await pause(4_000);
     expect(attempts).toEqual([0]);
     // The gate may be holding the job for a moment (taken, then put back), so wait for it to settle.
-    await expect.poll(() => jobState(queue, id), { timeout: 4_000 }).toEqual({ state: 'retry', retry_count: 0 });
+    await expect.poll(() => jobState(queue, id), { timeout: WAIT_TIME_MS }).toEqual({ state: 'retry', retry_count: 0 });
     expect(attempts).toEqual([0]);
 
     await saveSoldeckSession(harness.pool, A);
-    await expect.poll(() => attempts, { timeout: 8_000 }).toEqual([0, 1]);
-    await expect.poll(() => jobState(queue, id), { timeout: 4_000 }).toEqual({ state: 'completed', retry_count: 1 });
-  }, 30_000);
+    await expect.poll(() => attempts, { timeout: WAIT_TIME_MS }).toEqual([0, 1]);
+    await expect.poll(() => jobState(queue, id), { timeout: WAIT_TIME_MS }).toEqual({ state: 'completed', retry_count: 1 });
+  });
 
   test('a real worker (the connection check) waits for sign-in and then checks the project', async () => {
     const target = await harness.targets.register({ projectId: 'example-dev', displayName: 'Development', defaultRegion: 'europe-west1' });
@@ -234,22 +235,22 @@ describe('the worker', () => {
     expect((await harness.targets.list())[0].status).toBe('verifying');
 
     await saveSoldeckSession(harness.pool, A);
-    await expect.poll(async () => (await harness.targets.list())[0].status, { timeout: 8_000 }).toBe('healthy');
+    await expect.poll(async () => (await harness.targets.list())[0].status, { timeout: WAIT_TIME_MS }).toBe('healthy');
     expect(harness.fake.verifications).toHaveLength(1);
-  }, 30_000);
+  });
 
   test('a recurring sweep is skipped while paused, not kept, and runs again after sign-in', async () => {
     const queue = await newQueue();
     const sweep = vi.fn(async () => {});
     await runBackgroundSweep(harness.boss, queue, sweep);
     const tick = (await harness.boss.send(queue, {}))!;
-    await expect.poll(() => jobState(queue, tick), { timeout: 8_000 }).toMatchObject({ state: 'completed' });
+    await expect.poll(() => jobState(queue, tick), { timeout: WAIT_TIME_MS }).toMatchObject({ state: 'completed' });
     expect(sweep).not.toHaveBeenCalled();
 
     await saveSoldeckSession(harness.pool, A);
     await harness.boss.send(queue, {});
-    await expect.poll(() => sweep.mock.calls.length, { timeout: 8_000 }).toBe(1);
-  }, 30_000);
+    await expect.poll(() => sweep.mock.calls.length, { timeout: WAIT_TIME_MS }).toBe(1);
+  });
 
   test('the sync scheduler and the branch poller do nothing while paused', async () => {
     // A database that refuses every query, and a GitHub client that refuses every call.
@@ -263,7 +264,7 @@ describe('the worker', () => {
     await expect(runDiscoverySchedulerTick(untouchable, harness.boss)).rejects.toThrow('the database was used');
     expect(await runDiscoverySchedulerTick(harness.pool, harness.boss)).toBe(0);
     expect(await pollGitHubBranches(harness.pool, harness.boss, git, new AbortController().signal)).toEqual({ queued: [] });
-  }, 30_000);
+  });
 
   test('a queue nobody gated runs as before (the test harness default)', async () => {
     const other = await createHarness();
@@ -275,11 +276,11 @@ describe('the worker', () => {
       const seen: string[] = [];
       await other.boss.work(queue, { pollingIntervalSeconds: 0.5 }, async ([job]) => { seen.push(job.id); });
       const id = await other.boss.send(queue, {});
-      await expect.poll(() => seen, { timeout: 8_000 }).toEqual([id]);
+      await expect.poll(() => seen, { timeout: WAIT_TIME_MS }).toEqual([id]);
     } finally {
       await other.close();
     }
-  }, 60_000);
+  });
 });
 
 describe('the GitHub webhook consumer', () => {

@@ -10,6 +10,7 @@ import {
 } from '../packages/db/src';
 import { createHarness } from './harness';
 import { approvalOf } from './change-approval';
+import { WAIT_TIME_MS } from './wait-time';
 
 test('one structural plan includes every member and completes success, failures and inspected recovery for all', async () => {
   const { pool, boss, targets, close } = await createHarness();
@@ -63,7 +64,7 @@ test('one structural plan includes every member and completes success, failures 
     await runStructuralWorker(pool, boss, tofu);
 
     const wait = (changeId: string, status: string) => expect.poll(
-      async () => (await service.getChange(changeId)).status, { timeout: 10_000, interval: 100 }).toBe(status);
+      async () => (await service.getChange(changeId)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(status);
     await wait(success.change.id, 'awaiting_confirmation');
     await service.confirmChange(success.change.id, await approvalOf(service, success.change.id, 'success'));
     await wait(success.change.id, 'succeeded');
@@ -104,5 +105,5 @@ test('one structural plan includes every member and completes success, failures 
   } finally {
     await close();
   }
-}, 30_000);
+});
 

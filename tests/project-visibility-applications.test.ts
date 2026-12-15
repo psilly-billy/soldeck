@@ -167,7 +167,7 @@ beforeAll(async () => {
   await runApplicationDeletionWorker(pool, boss, auditAdapter, googleDeletes, { pollSeconds: 1, maxUnexpectedFailures: 3 });
 
   await setRestrictedAccount();
-}, 60_000);
+});
 
 afterAll(async () => {
   const { setProjectScopeDependencies } = await import('../apps/web/src/project-scope');
@@ -177,7 +177,7 @@ afterAll(async () => {
   await stop?.();
   await database?.drop();
   vi.unstubAllEnvs();
-}, 60_000);
+});
 
 describe('empty grouping named after a hidden project', () => {
   test('is answered 404 on every grouping route for a restricted account, and remains visible to a full-access account', async () => {

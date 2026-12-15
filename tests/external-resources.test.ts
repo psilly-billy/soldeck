@@ -28,6 +28,7 @@ import {
 } from '../apps/web/src/external-resources-api';
 import { createHarness } from './harness';
 import type { ActorContext } from '../packages/core/src/actor';
+import { WAIT_TIME_MS } from './wait-time';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 let discoveryAdapter: FakeExternalResourceDiscoveryAdapter;
@@ -35,11 +36,11 @@ let discoveryAdapter: FakeExternalResourceDiscoveryAdapter;
 beforeAll(async () => {
   harness = await createHarness();
   discoveryAdapter = new FakeExternalResourceDiscoveryAdapter();
-}, 20_000);
+});
 
 afterAll(async () => {
   await harness?.close();
-}, 20_000);
+});
 
 test('Guardrail Policy Engine permits Managed Resources and blocks External Resources', () => {
   expect(() => assertStructuralMutationAllowed('managed', 'reconfigure')).not.toThrow();
@@ -384,7 +385,7 @@ test('discovers External Resources asynchronously via pg-boss, enforces Organiza
   await expect(
     harness.pool.query('DELETE FROM audit_log WHERE organization_id = $1', [DEFAULT_ORGANIZATION_ID]),
   ).rejects.toThrow('Audit Log is append-only');
-}, 25_000);
+});
 
 test('preserves same-named External Resources across different regions without overwriting', async () => {
   const regionalTarget = await harness.targets.register({
@@ -408,7 +409,7 @@ test('preserves same-named External Resources across different regions without o
     'europe-west1:edge-api:healthy',
     'us-central1:edge-api:degraded',
   ]);
-}, 20_000);
+});
 
 test('serves persisted architecture to its organization after legacy discovery fails and hides disconnected targets', async () => {
   const target = await harness.targets.register({
@@ -419,14 +420,14 @@ test('serves persisted architecture to its organization after legacy discovery f
 
   await expect.poll(async () => (await harness.targets.auditLog()).some(entry =>
     entry.cloudTargetId === target.id && entry.action === 'discovered' && entry.outcome === 'failed'),
-  { timeout: 8_000 }).toBe(true);
+  { timeout: WAIT_TIME_MS }).toBe(true);
   expect((await harness.targets.auditLog()).filter(entry => entry.cloudTargetId === target.id && entry.action === 'discovered'))
     .toEqual([expect.objectContaining({
       outcome: 'failed',
       details: { projectId: target.projectId, discoveryId, errorMessage: 'External Resource discovery failed.' },
     })]);
   await expect.poll(async () => (await defaultService.readDiscoveryRun(target.id, discoveryId)).architecture.status,
-  { timeout: 8_000 }).toBe('succeeded');
+  { timeout: WAIT_TIME_MS }).toBe('succeeded');
   expect(await defaultService.listForCloudTarget(target.id)).toEqual([]);
 
   const url = 'http://localhost/api/external-resources?cloudTargetId=' + target.id;
@@ -451,7 +452,7 @@ test('serves persisted architecture to its organization after legacy discovery f
   await harness.targets.disconnect(target.id);
   expect((await listExternalResources(request(), serviceFactory)).status).toBe(404);
   expect((await readArchitecture(target.id, mapRequest(), serviceFactory)).status).toBe(404);
-}, 20_000);
+});
 
 test('partial inventory discovery preserves configured cloud_targets.default_region', async () => {
   const localHarness = await createHarness();
@@ -482,7 +483,7 @@ test('partial inventory discovery preserves configured cloud_targets.default_reg
     });
 
     const { discoveryId } = await service.requestDiscovery(target.id);
-    await expect.poll(async () => (await service.readDiscoveryRun(target.id, discoveryId)).inventory.status, { timeout: 10_000 })
+    await expect.poll(async () => (await service.readDiscoveryRun(target.id, discoveryId)).inventory.status, { timeout: WAIT_TIME_MS })
       .toBe('partial');
 
     const targets = await localHarness.targets.list();
@@ -491,7 +492,7 @@ test('partial inventory discovery preserves configured cloud_targets.default_reg
   } finally {
     await localHarness.close();
   }
-}, 20_000);
+});
 
 test('the worker sweep reconciles exhausted or cancelled pg-boss discovery jobs into terminal failed phases', async () => {
   const localHarness = await createHarness();
@@ -552,4 +553,4 @@ test('the worker sweep reconciles exhausted or cancelled pg-boss discovery jobs 
   } finally {
     await localHarness.close();
   }
-}, 20_000);
+});

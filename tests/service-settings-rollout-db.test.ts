@@ -11,6 +11,7 @@ import { applications } from '../packages/db/src/applications';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { ensureStructuralQueue, managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const serviceSpec = {
   name: 'checkout', port: 8080, cpuPreset: '1', memoryPreset: '512Mi',
@@ -57,7 +58,7 @@ describe('a settings change that rolls out, in the structural worker', () => {
 
   async function settled(changeId: string) {
     await expect.poll(async () => ['planning', 'applying'].includes((await service().getChange(changeId)).status) ? 'busy' : 'settled',
-      { timeout: 11000, interval: 100 }).toBe('settled');
+      { timeout: WAIT_TIME_MS, interval: 100 }).toBe('settled');
     return service().getChange(changeId);
   }
 
@@ -121,7 +122,7 @@ describe('a settings change that rolls out, in the structural worker', () => {
     expect((await settled(first.change.id)).status).toBe('succeeded');
     tofu.interruptNext = true;
     const { change } = await service().upsertService(env.id, { ...serviceSpec, memoryPreset: '1Gi' });
-    await expect.poll(async () => (await service().getChange(change.id)).status, { timeout: 11000, interval: 100 }).toBe('recovery_required');
+    await expect.poll(async () => (await service().getChange(change.id)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('recovery_required');
     const { rows: [row] } = await harness.pool.query<{ plan_ref: string }>('SELECT plan_ref FROM structural_changes WHERE id = $1', [change.id]);
     return { change, planRef: row.plan_ref };
   }
@@ -133,7 +134,7 @@ describe('a settings change that rolls out, in the structural worker', () => {
     tofu.setRecoveryOutcome(planRef, new ServiceRolloutIncompleteError(`The change was applied in Google Cloud, but its new settings do not serve traffic yet. ${sentence}`,
       [{ service: 'checkout', revision: 'checkout-00002', outcome: 'not_ready', sentence }]));
     await service().reconcileChange(change.id, { action: 'reverify_and_resume' });
-    await expect.poll(async () => (await service().getChange(change.id)).status, { timeout: 11000, interval: 100 }).toBe('failed');
+    await expect.poll(async () => (await service().getChange(change.id)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('failed');
     const failed = await service().getChange(change.id);
     expect(failed.errorMessage).toContain(sentence);
     const { rows: [row] } = await harness.pool.query<{ applied: { memoryPreset: string }; reason: string | null }>(
@@ -142,7 +143,7 @@ describe('a settings change that rolls out, in the structural worker', () => {
     expect(row.applied.memoryPreset).toBe('1Gi');
     expect(row.reason).toBeNull();
     expect(await trafficEntries(change.id)).toEqual([{ outcome: 'not_ready', details: expect.objectContaining({ summary: sentence }) }]);
-  }, 30000);
+  });
 
   it('recovery that finishes an interrupted rollout records where the traffic went', async () => {
     const { change, planRef } = await interrupted('recover-moved');
@@ -150,9 +151,9 @@ describe('a settings change that rolls out, in the structural worker', () => {
     tofu.setRecoveryOutcome(planRef, { outcome: 'resumed', nativeName: 'checkout', state: { lineage: 'l', serial: 2, generation: '1' },
       serviceRollouts: [{ service: 'checkout', revision: 'checkout-00002', outcome: 'moved', percent: 100, from: ['checkout-00001'], sentence }] });
     await service().reconcileChange(change.id, { action: 'reverify_and_resume' });
-    await expect.poll(async () => (await service().getChange(change.id)).status, { timeout: 11000, interval: 100 }).toBe('succeeded');
+    await expect.poll(async () => (await service().getChange(change.id)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('succeeded');
     expect(await trafficEntries(change.id)).toEqual([{ outcome: 'moved', details: expect.objectContaining({ summary: sentence, percent: 100 }) }]);
-  }, 30000);
+  });
 });
 
 describe('the real rollout code in the structural worker, with only the cloud faked', () => {
@@ -235,7 +236,7 @@ describe('the real rollout code in the structural worker, with only the cloud fa
     const target = await harness.targets.register({ projectId: 'example-project', displayName: 'real', defaultRegion: 'us-central1' });
     const env = await applications(harness.pool, DEFAULT_ORGANIZATION_ID).createProjectEnvironment(target.id, { reviewChanges: false, name: 'real', protectionTier: 'standard' }, new Set(['review_changes_off']));
     const { change } = await service().upsertService(env.id, serviceSpec);
-    await expect.poll(async () => (await service().getChange(change.id)).status, { timeout: 20000, interval: 100 }).toBe('succeeded');
+    await expect.poll(async () => (await service().getChange(change.id)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('succeeded');
     expect(cloud.changes).toEqual([[{ type: 'revision', revision: 'checkout-00002', percent: 100 }]]);
     const { rows } = await harness.pool.query<{ outcome: string; details: Record<string, unknown> }>(
       `SELECT outcome, details FROM audit_log WHERE details->>'changeId' = $1 AND action = 'structural_service_traffic'`, [change.id]);
@@ -243,5 +244,5 @@ describe('the real rollout code in the structural worker, with only the cloud fa
       serviceName: 'checkout', revision: 'checkout-00002', percent: 100, from: ['checkout-00001'],
       summary: 'Service checkout: Soldeck sent the new revision checkout-00002 the 100% that checkout-00001 served.',
     }) }]);
-  }, 30000);
+  });
 });

@@ -161,11 +161,11 @@ describe('Logical database charset/collation validation, migration 015 metadata 
          VALUES ($1, $2, $3, 'database', 'meta-db', '{}'::jsonb, '{}'::jsonb, 'healthy')`,
         [DEFAULT_ORGANIZATION_ID, env.id, dbId],
       );
-    }, 30_000);
+    });
 
     afterAll(async () => {
       await harness?.close();
-    }, 20_000);
+    });
 
     test('persists validated charset/collation in database_admin_mutations.metadata and reconstructs them during worker reconciliation', async () => {
       const submitted: DatabaseAdminMutationInput[] = [];

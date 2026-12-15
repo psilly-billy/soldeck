@@ -252,7 +252,7 @@ export function rejectExternalResourceMutation(
     }
     const service = await get(actor);
     await service.attemptStructuralMutation(resourceId, mutationType);
-    return jsonNoStore({ error: 'External Resource structural mutation is forbidden.' }, { status: 403 });
+    return jsonNoStore({ error: 'Soldeck does not change or delete a resource it does not manage.' }, { status: 403 });
   });
 }
 

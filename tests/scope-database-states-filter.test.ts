@@ -37,7 +37,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await world?.stop();
-}, 60_000);
+});
 
 async function states(ids: string[]) {
   const { GET } = await import('../apps/web/src/app/api/cloud-targets/[id]/database-states/route');

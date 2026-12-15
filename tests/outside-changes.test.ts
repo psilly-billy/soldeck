@@ -163,6 +163,20 @@ describe('a change that sets back settings changed outside Soldeck', () => {
     expect(result.planOutput).not.toContain('set-by-gcloud');
   });
 
+  it('lists Soldeck\'s own edit under the Service line, and not again what the sentences name', async () => {
+    const result = await planWithRunner(liveCheckPlan(), [serviceSpec(2)], [serviceSpec(1)], {}, [
+      { type: 'planned_change', change: { action: 'update', resource: { addr: SERVICE, resource_type: 'google_cloud_run_v2_service',
+        resource_key: 'svc', resource_name: 'services' } } },
+      { type: 'change_summary', changes: { add: 0, change: 1, remove: 0 } },
+    ]);
+    const lines = result.planOutput.split('\n');
+    // Soldeck writes the kept outside variable after its own, so the plan also changes their order.
+    expect(lines.slice(0, 4)).toEqual(['~ Update Service api', '  Max instances: 1 → 2', '  Environment variables: order changed',
+      'Plan: 0 to add, 1 to change, 0 to destroy.']);
+    expect(result.outsideChanges).toHaveLength(3);
+    expect(result.planOutput).not.toMatch(/^ {2}(Memory|Runtime service account|CPU allocated)/m);
+  });
+
   it('names what changed outside Soldeck on a Job, with variables by name only', () => {
     const job = (state: { account?: string; memory?: string; timeout?: string; retries?: number; env?: unknown[] }) => ({
       name: 'nightly', location: 'europe-west1', client: null, etag: '"e"', generation: '3', launch_stage: 'GA',
@@ -336,7 +350,7 @@ describe('a change that sets back settings changed outside Soldeck', () => {
     ]);
   });
 
-  it('names an attribute without a friendly name by its path, and never shows a sensitive value', () => {
+  it('counts attributes without a plain name, never shows their internal path or a sensitive value', () => {
     const address = 'google_sql_database_instance.databases["db-1"]';
     const db = (zone: string, collation: string) => ({ name: 'main', settings: [{ tier: 'db-f1-micro', time_zone: zone, collation }] });
     const sentences = describeOutsideChanges(view(
@@ -345,10 +359,10 @@ describe('a change that sets back settings changed outside Soldeck', () => {
       [change(address, 'google_sql_database_instance', 'db-1', 'databases', ['update'], db('', 'plain'), db('Europe/Paris', 'secret-x'))],
     ), new Map([['db-1', 'main']]));
     expect(sentences).toEqual([
-      'Database main: the setting settings.time_zone is Europe/Paris in Google Cloud, changed outside Soldeck. This change sets it to not set.',
-      'Database main: the setting settings.collation was changed outside Soldeck. This change sets it back to what Soldeck has saved.',
+      'Database main: 2 settings Soldeck does not show by name were changed outside Soldeck. This change sets them back to what Soldeck has saved.',
     ]);
     expect(sentences.join('\n')).not.toContain('secret-x');
+    expect(sentences.join('\n')).not.toMatch(/settings\.|time_zone|collation/);
   });
 });
 

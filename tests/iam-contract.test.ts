@@ -78,3 +78,27 @@ test('basic roles parse (the service asks for confirmation instead of refusing)'
   expect(() => parseIamMemberAccessRequest({ requestId: randomUUID(), action: 'set_preset', member, preset: 'viewer', expectedEtag: 'abc',
     confirmation: { member, preset: 'viewer', grant: ['roles/owner'], revoke: [] } })).toThrow();
 });
+
+test('a refused body repeats at most a few field names, each short and printable', () => {
+  const valid = { action: 'grant', member: 'user:alice@example.com', role: 'roles/viewer',
+    confirmation: { member: 'user:alice@example.com', role: 'roles/viewer' }, expectedEtag: 'abc=', requestId: randomUUID() };
+  const extra = Object.fromEntries(Array.from({ length: 30 }, (_, index) => [`${'x'.repeat(200)}${index}\u0007`, 1]));
+  let details: { problems?: string[] } | undefined;
+  try {
+    parseIamBindingRequest({ ...valid, ...extra });
+  } catch (error) {
+    details = (error as { details?: { problems?: string[] } }).details;
+  }
+  const [problem] = details?.problems ?? [];
+  expect(problem).toMatch(/^Not allowed: .* and 20 more\.$/);
+  expect(problem!.length).toBeLessThan(800);
+  expect(problem).not.toContain('\u0007');
+});
+
+test('granting to a deleted account says why it is refused', () => {
+  const member = 'deleted:user:alice@example.com?uid=123456789';
+  const body = { action: 'grant', member, role: 'roles/viewer', confirmation: { member, role: 'roles/viewer' },
+    expectedEtag: 'abc=', requestId: randomUUID() };
+  expect(() => parseIamBindingRequest(body)).toThrow(/deleted account.*can only be removed/);
+  expect(parseIamBindingRequest({ ...body, action: 'revoke' })).toMatchObject({ action: 'revoke', member });
+});

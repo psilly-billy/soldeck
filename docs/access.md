@@ -126,6 +126,7 @@ Soldeck does not read which permissions a custom role holds, so granting a custo
 ## How a change is applied
 
 - Soldeck reads the project's IAM policy, updates it and writes it back with Google's version check. If someone else changed the policy in between, Soldeck does not write. Instead, it loads the new policy and asks you to review and confirm again. An API client gets "Project IAM policy changed. Refresh and retry."
+- An API client that sends a request body Soldeck cannot use gets HTTP `400` with code `invalid_request`. Missing fields and fields that are not allowed are listed together in `problems` (for example "Missing: requestId, expectedEtag." and "Not allowed: role_name."; at most 10 names, each cut to 64 characters, then "and N more"). A field with a wrong value is answered one at a time: `error` names it and what it must be. `expected` describes every field of the expected body.
 - Only bindings without a condition are changed.
 - An access change waits its turn behind a change that is still running in the same project. See [Waiting for a running change](safety-and-permissions.md#waiting-for-a-running-change).
 - Every grant, revoke and service account change is recorded in **Activity** with your account as the actor.

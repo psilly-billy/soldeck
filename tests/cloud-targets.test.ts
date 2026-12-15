@@ -6,6 +6,7 @@ import { listProjectAccess } from '../packages/db/src/account-access';
 import { applications, DEFAULT_ORGANIZATION_ID, migrate } from '../packages/db/src/index';
 import { changeCloudTarget, listCloudTargets, reconnectCloudTarget, registerCloudTarget } from '../apps/web/src/cloud-target-api';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const valid = { projectId: 'example-dev', displayName: 'Development', defaultRegion: 'europe-west1' };
 const url = 'http://localhost/api/cloud-targets';
@@ -18,8 +19,8 @@ test('rejects Service Account JSON key material at the domain boundary', () => {
 });
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 20_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 function json(input: unknown) {
   return new Request(url, {
@@ -89,12 +90,12 @@ test('registers, verifies via pg-boss, and disconnects within the owning Organiz
   expect((await harness.targets.list())[0].status).toBe('verifying');
   expect(harness.fake.verifications).toEqual([]);
   await harness.startWorker();
-  await expect.poll(async () => (await harness.targets.list())[0], { timeout: 8000 })
+  await expect.poll(async () => (await harness.targets.list())[0], { timeout: WAIT_TIME_MS })
     .toMatchObject({ status: 'failed', diagnostics });
 
   harness.fake.setVerification(target, { status: 'healthy', diagnostics: [] });
   expect((await verify()).status).toBe(202);
-  await expect.poll(async () => (await harness.targets.list())[0], { timeout: 8000 })
+  await expect.poll(async () => (await harness.targets.list())[0], { timeout: WAIT_TIME_MS })
     .toMatchObject({ status: 'healthy', diagnostics: [] });
 
   // The other Organization's project was checked once too, when it was added.
@@ -131,7 +132,7 @@ test('registers, verifies via pg-boss, and disconnects within the owning Organiz
   await expect(harness.pool.query('TRUNCATE audit_log')).rejects.toThrow('Audit Log is append-only');
   expect(await harness.targets.auditLog()).toEqual(audit);
   expect((await registerCloudTarget(json(valid), get, shown)).status).toBe(201);
-}, 20_000);
+});
 
 test('the connection check stores what the account can do and records only its outcome', async () => {
   const fresh = await createHarness();
@@ -142,7 +143,7 @@ test('the connection check stores what the account can do and records only its o
     fresh.fake.setVerification(target, { status: 'healthy', diagnostics: ['Databases: view only.'], access });
     expect((await changeCloudTarget(target.id, 'verify', new Request(url, { method: 'POST' }), getFresh)).status).toBe(202);
     await fresh.startWorker();
-    await expect.poll(async () => (await fresh.targets.list())[0], { timeout: 8000 })
+    await expect.poll(async () => (await fresh.targets.list())[0], { timeout: WAIT_TIME_MS })
       .toMatchObject({ status: 'healthy', diagnostics: ['Databases: view only.'] });
 
     // The answer is kept for the page (account_project_access), under the signed-in account.
@@ -160,7 +161,7 @@ test('the connection check stores what the account can do and records only its o
   } finally {
     await fresh.close();
   }
-}, 30_000);
+});
 
 test('a project is usable even when the account can only look there', async () => {
   const fresh = await createHarness();
@@ -171,11 +172,11 @@ test('a project is usable even when the account can only look there', async () =
     fresh.fake.setVerification(target, { status: 'healthy', diagnostics: [], access });
     await fresh.targets.verify(target.id);
     await fresh.startWorker();
-    await expect.poll(async () => (await fresh.targets.list())[0]?.status, { timeout: 8000 }).toBe('healthy');
+    await expect.poll(async () => (await fresh.targets.list())[0]?.status, { timeout: WAIT_TIME_MS }).toBe('healthy');
   } finally {
     await fresh.close();
   }
-}, 30_000);
+});
 
 // The worker's connection check itself is covered in tests/gcp-verification.test.ts.
 
@@ -212,7 +213,7 @@ test('reconciles stuck verification after exhausted pg-boss retries and handles 
     freshHarness.fake.setVerification(t1, { status: 'healthy', diagnostics: [] });
     await freshHarness.targets.verify(t1.id);
     await freshHarness.startWorker();
-    await expect.poll(async () => (await freshHarness.targets.list()).find(t => t.id === t1.id), { timeout: 8000 })
+    await expect.poll(async () => (await freshHarness.targets.list()).find(t => t.id === t1.id), { timeout: WAIT_TIME_MS })
       .toMatchObject({ status: 'healthy', diagnostics: [] });
 
     // 2. Disconnect during queued verification does not produce a stale verified audit entry
@@ -230,7 +231,7 @@ test('reconciles stuck verification after exhausted pg-boss retries and handles 
     await expect.poll(async () => {
       const state = (await freshHarness.boss.getJobById('verify-cloud-target', t2JobId))?.state;
       return !state || ['completed', 'failed', 'cancelled'].includes(state);
-    }, { timeout: 8000, interval: 50 }).toBe(true);
+    }, { timeout: WAIT_TIME_MS, interval: 50 }).toBe(true);
     const t2Audit = (await freshHarness.targets.auditLog()).filter(e => e.cloudTargetId === t2.id);
     expect(t2Audit.map(e => [e.action, e.outcome])).toEqual([
       ['registered', 'succeeded'],
@@ -241,7 +242,7 @@ test('reconciles stuck verification after exhausted pg-boss retries and handles 
   } finally {
     await freshHarness.close();
   }
-}, 25_000);
+});
 
 test('reconnects a disconnected project in place with environments intact, and handles conflicts', async () => {
   const freshHarness = await createHarness();
@@ -324,7 +325,7 @@ test('reconnects a disconnected project in place with environments intact, and h
 
     // Worker picks up the queued verification and transitions the reconnected target to healthy.
     await freshHarness.startWorker();
-    await expect.poll(async () => (await freshHarness.targets.list()).find(t => t.id === original.id), { timeout: 8000 })
+    await expect.poll(async () => (await freshHarness.targets.list()).find(t => t.id === original.id), { timeout: WAIT_TIME_MS })
       .toMatchObject({ id: original.id, status: 'healthy', diagnostics: [] });
 
     const audit = (await freshHarness.targets.auditLog()).filter(e => e.cloudTargetId === original.id);
@@ -362,7 +363,7 @@ test('reconnects a disconnected project in place with environments intact, and h
   } finally {
     await freshHarness.close();
   }
-}, 25_000);
+});
 
 test('scheduled sync resumes after a project is reconnected', async () => {
   const freshHarness = await createHarness();
@@ -419,4 +420,4 @@ test('scheduled sync resumes after a project is reconnected', async () => {
   } finally {
     await freshHarness.close();
   }
-}, 25_000);
+});

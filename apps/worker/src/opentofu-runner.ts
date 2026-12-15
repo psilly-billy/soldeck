@@ -335,7 +335,10 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
       const approved = current.parsed;
       // Named by what the user called them, also a resource this change deletes (last applied, or as OpenTofu has it).
       const named = [...resources, ...environment.appliedDatabaseWorkloads ?? []];
-      const diff = parseOpenTofuPlan(stdout, named, approved);
+      // Variables by name, and the Service settings changed outside Soldeck: the Service sentences say
+      // which variables they name, and the preview lists every other changed variable under the Service.
+      const services = describeServiceChanges(approved, resources, applied, environment.attemptedSpecs ?? []);
+      const diff = parseOpenTofuPlan(stdout, named, approved, services);
       const planLines = diff.planOutput.split('\n');
       if (planLines.some(line => line.startsWith('-/+ Replace Database '))) {
         throw new Error('This change would replace a Cloud SQL instance. Existing database data cannot be preserved by replacement.');
@@ -351,9 +354,8 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
       const requiresExistingNetwork = externalDatabaseBindings.some(binding => binding.connectionMode === 'private_tcp');
       assertNoStoppedDatabaseUpdate(approved, nativeName);
       diff.planOutput = collapseInstallLabelOnlyUpdates(diff.planOutput, approved, named);
-      // Variables by name, and every setting changed outside Soldeck that this plan undoes or removes:
-      // the Service sentences first, then every other attribute of every resource (outside-changes.ts).
-      const services = describeServiceChanges(approved, resources, applied, environment.attemptedSpecs ?? []);
+      // Every setting changed outside Soldeck that this plan undoes or removes: the Service sentences
+      // first, then every other attribute of every resource (outside-changes.ts).
       const otherOutside = describeOutsideChanges(approved, planNameMap(named, approved), services.covered, services.outsideChanges);
       const outsideChanges = [...services.outsideChanges, ...otherOutside, ...unsafe?.sentences ?? []];
       // What an earlier change that did not finish left in Google Cloud and this plan deletes or sets back.
@@ -450,7 +452,7 @@ ${describeServiceRollout(rollout)}`).join('');
       : loadRecoveryPlanBundle(store, bucket, environment, planRef)
     ).catch(error => {
       throw new StructuralRecoveryConflictError(error instanceof Error ? error.message :
-        'The saved plan or apply checkpoint could not be inspected.', { cause: error });
+        'Soldeck could not read the saved change preview or the record of how far it got.', { cause: error });
     });
     const { checkpoint, write, bundle } = recovery;
     if (checkpoint?.phase === 'abandoned') {
@@ -840,7 +842,7 @@ ${describeServiceRollout(rollout)}`).join('');
       // Not retried: the message says where traffic is and how to recover.
       if (error instanceof ServiceRolloutIncompleteError) throw error;
       // OpenTofu already applied the plan: say so, so a failed follow-up step is not read as a failed change.
-      const detail = error instanceof Error && error.message ? error.message : 'Cloud SQL runtime reconciliation failed.';
+      const detail = error instanceof Error && error.message ? error.message : 'Setting up database access for the services did not finish.';
       throw new StructuralApplyReconciliationError(
         `The change was applied in Google Cloud, but a follow-up step did not finish: ${detail} ` +
         'Make the change again to finish; what was already applied is not repeated.', { cause: error });

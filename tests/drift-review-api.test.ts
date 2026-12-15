@@ -4,6 +4,7 @@ import { getDiscoverySchedule, listDriftReviewItems, transitionDriftReviewItem, 
 import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/fakes/external-resources';
 import { driftReview, externalResources, runDiscoveryWorker } from '../packages/db/src/index';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 test('scopes pages, preserves retry notes, and keeps disconnected history readable', async () => {
   const harness = await createHarness();
@@ -29,7 +30,7 @@ test('scopes pages, preserves retry notes, and keeps disconnected history readab
     const store = externalResources(harness.pool, harness.boss, target.organizationId);
     const scan = async () => {
       const { discoveryId } = await store.requestDiscovery(id);
-      await expect.poll(() => store.readDiscoveryRun(id, discoveryId), { timeout: 8000 })
+      await expect.poll(() => store.readDiscoveryRun(id, discoveryId), { timeout: WAIT_TIME_MS })
         .toMatchObject({ inventory: { status: 'succeeded' } });
     };
     await scan();
@@ -108,4 +109,4 @@ test('scopes pages, preserves retry notes, and keeps disconnected history readab
   } finally {
     await harness.close();
   }
-}, 30_000);
+});

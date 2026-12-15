@@ -10,6 +10,7 @@ import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations
 import { day2Operations, runOperationsWorker } from '../packages/db/src/operations';
 import { createOperationHandler } from '../apps/web/src/operations-api';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const organizationId = DEFAULT_ORGANIZATION_ID;
 const base = { postgresVersion: 'POSTGRES_16', tierPreset: 'micro', storageGb: 10, privateNetworking: true, boundWorkloads: [] };
@@ -41,7 +42,7 @@ describe('storage growth limit of stored databases', () => {
   }
 
   async function settled(id: string) {
-    await expect.poll(async () => (await structural().getChange(id)).status, { timeout: 11000, interval: 100 }).toBe('succeeded');
+    await expect.poll(async () => (await structural().getChange(id)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('succeeded');
     return structural().getChange(id);
   }
 
@@ -71,7 +72,7 @@ describe('storage growth limit of stored databases', () => {
     const done = await settled(change.id);
     expect((await stored(env.id, 'fresh')).diskAutoresizeLimitGb).toBe(100);
     expect(done.planOutput).toContain('Database fresh (new): about $9 a month. Storage increases on its own up to 100 GB');
-  }, 30000);
+  });
 
   it('keeps no limit on a database stored before the default, on every edit that names none, and says so', async () => {
     const env = await environment('old-db');
@@ -91,7 +92,7 @@ describe('storage growth limit of stored databases', () => {
     expect((await settled(limited.change.id)).planOutput).toContain('Database legacy: about $11 a month, as before. Storage increases on its own up to 50 GB');
     await settled((await extras().upsertDatabase(env.id, { ...base, name: 'legacy', storageGb: 30 }) as { change: StructuralChange }).change.id);
     expect((await stored(env.id, 'legacy')).diskAutoresizeLimitGb).toBe(50);
-  }, 30000);
+  });
 
   it('refuses an edit that grows the disk past the kept limit instead of changing the limit silently', async () => {
     const env = await environment('limit-db');
@@ -99,7 +100,7 @@ describe('storage growth limit of stored databases', () => {
     await expect(extras().upsertDatabase(env.id, { ...base, name: 'capped', storageGb: 60 }))
       .rejects.toThrow('The storage growth limit of capped is 40 GB, less than the new size of 60 GB. Raise the limit too, or set it to 0 for no limit.');
     expect((await stored(env.id, 'capped')).diskAutoresizeLimitGb).toBe(40);
-  }, 30000);
+  });
 
   it("a clone gets the default limit or the one chosen, not the source's no-limit setting, and the preview names it", async () => {
     const env = await environment('clone-db');
@@ -110,7 +111,7 @@ describe('storage growth limit of stored databases', () => {
     // The fake records a clone when it is submitted; the next clone of the same source waits until the
     // operation has finished, or it meets "already has an active operation".
     const finished = (id: string) => expect.poll(async () => (await ops().getOperation(id)).status,
-      { timeout: 30000, interval: 100 }).toBe('succeeded');
+      { timeout: WAIT_TIME_MS, interval: 100 }).toBe('succeeded');
 
     const byDefault = await ops().requestDatabaseClone('managed', source.id, env.id, 'unlimited-copy');
     expect(byDefault.previewSummary).toContain('Storage growth limit of the clone: twice its disk size, at least 100 GB.');

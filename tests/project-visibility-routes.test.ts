@@ -144,7 +144,7 @@ beforeAll(async () => {
     pool,
     probe: { readProject: async projectId => ({ state: googleStates.get(projectId) ?? 'NOT_VISIBLE', deleteTime: null }) },
   }));
-}, 60_000);
+});
 
 afterAll(async () => {
   const { setProjectScopeDependencies } = await import('../apps/web/src/project-scope');
@@ -153,7 +153,7 @@ afterAll(async () => {
   await stop?.();
   await database?.drop();
   vi.unstubAllEnvs();
-}, 60_000);
+});
 
 /** Everything that must never appear in an answer to the account that cannot reach the hidden project. */
 function hiddenMarkers(): string[] {

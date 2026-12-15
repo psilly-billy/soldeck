@@ -153,7 +153,7 @@ export function RecordsCopiesPanel({ targetId, disconnected }: { targetId: strin
           listing.copies.length === 0 ? (
             <p className="text-xs text-muted-foreground">
               No records copies of environments this install does not have
-              {listing.bucketsChecked.length ? ` in ${listing.bucketsChecked.map(bucket => `gs://${bucket}`).join(', ')}` : ' (this project has no records bucket yet)'}.
+              {listing.bucketsChecked.length ? ` in ${listing.bucketsChecked.map(bucket => `gs://${bucket}`).join(', ')}` : ' (Soldeck found no records bucket in this project)'}.
             </p>
           ) : (
             <ul className="grid gap-2" aria-label={RECORDS_PANEL_TITLE}>

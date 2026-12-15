@@ -27,6 +27,7 @@ import { installInstanceScope } from '../packages/db/src/environment-records';
 import { createHarness } from './harness';
 import { approvalOf } from './change-approval';
 import { withoutDefaultEnvironment } from './project-registration-fixtures';
+import { WAIT_TIME_MS } from './wait-time';
 
 type Harness = Awaited<ReturnType<typeof createHarness>>;
 const org = DEFAULT_ORGANIZATION_ID;
@@ -221,8 +222,8 @@ describe('the missing label is not shown as a change', () => {
 
 describe('install id at startup', () => {
   let harness: Harness;
-  beforeAll(async () => { harness = await createHarness(); }, 30_000);
-  afterAll(async () => { await harness?.close(); }, 20_000);
+  beforeAll(async () => { harness = await createHarness(); });
+  afterAll(async () => { await harness?.close(); });
 
   test('stable across restarts and concurrent starts', async () => {
     const first = await getInstallIdentity(harness.pool);
@@ -311,8 +312,8 @@ describe('refusals for environments in conflict', () => {
     await ensureStructuralQueue(harness.boss);
     await ensureAuditTeardownQueues(harness.boss);
     targetId = (await newTarget(harness, 'gate')).id;
-  }, 30_000);
-  afterAll(async () => { await harness?.close(); }, 20_000);
+  });
+  afterAll(async () => { await harness?.close(); });
 
   const COPIED = new Set(['copied_database']);
   const asked = { status: 409, code: 'confirmation_required', warnings: [expect.objectContaining({ code: 'copied_database' })] };
@@ -400,10 +401,10 @@ describe('refusals for environments in conflict', () => {
     await conflictBy(harness, kind, teardownEnvironment.id);
     await startWorkers();
     await expect.poll(async () => (await harness.pool.query(
-      'SELECT status, error_message FROM structural_changes WHERE id = $1', [change.id])).rows[0], { timeout: 15_000, interval: 200 })
+      'SELECT status, error_message FROM structural_changes WHERE id = $1', [change.id])).rows[0], { timeout: WAIT_TIME_MS, interval: 200 })
       .toEqual({ status: 'failed', error_message: REFUSAL });
     await expect.poll(async () => (await harness.pool.query(
-      'SELECT status, error_message FROM environment_teardowns WHERE id = $1', [teardown.id])).rows[0], { timeout: 15_000, interval: 200 })
+      'SELECT status, error_message FROM environment_teardowns WHERE id = $1', [teardown.id])).rows[0], { timeout: WAIT_TIME_MS, interval: 200 })
       .toEqual({ status: 'recovery_required', error_message: REFUSAL });
     expect(tofu.plans).not.toContain(change.id);
   }, 40_000);
@@ -419,16 +420,16 @@ describe('refusals for environments in conflict', () => {
     const teardown = await cloudAuditsAndTeardown(harness.pool, harness.boss, org)
       .requestTeardown(teardownEnvironment.id, undefined, new Set([...COPIED, 'permanent_delete']));
     await startWorkers();
-    await expect.poll(async () => (await managed.getChange(change.id)).status, { timeout: 15_000, interval: 200 }).toBe('succeeded');
+    await expect.poll(async () => (await managed.getChange(change.id)).status, { timeout: WAIT_TIME_MS, interval: 200 }).toBe('succeeded');
     expect(tofu.environments.get(changeEnvironment.id)?.confirmedOverrides).toEqual(['copied_database']);
     await expect.poll(async () => (await harness.pool.query(
-      'SELECT status FROM environment_teardowns WHERE id = $1', [teardown.id])).rows[0]?.status, { timeout: 15_000, interval: 200 })
+      'SELECT status FROM environment_teardowns WHERE id = $1', [teardown.id])).rows[0]?.status, { timeout: WAIT_TIME_MS, interval: 200 })
       .toBe('destroyed');
     expect(destroy.destroyCalls.find(call => call.environmentId === teardownEnvironment.id)?.confirmedOverrides).toEqual(['copied_database']);
     expect(destroy.planned.get(teardownEnvironment.id)?.confirmedOverrides).toEqual(['copied_database']);
     // The teardown worker hands the runner this database's instance too (another running copy is refused).
     expect(destroy.planned.get(teardownEnvironment.id)?.instance).toEqual(await installInstanceScope(harness.pool));
-  }, 40_000);
+  });
 
   test('the runner\'s marker refusal is recorded, so the web app asks from then on', async () => {
     const environment = await environmentIn(harness, targetId, 'worker-marker');
@@ -437,30 +438,30 @@ describe('refusals for environments in conflict', () => {
     const { change } = await managed.upsertService(environment.id, service('marker'));
     await startWorkers();
     await expect.poll(async () => (await harness.pool.query(
-      'SELECT status, error_message FROM structural_changes WHERE id = $1', [change.id])).rows[0], { timeout: 15_000, interval: 200 })
+      'SELECT status, error_message FROM structural_changes WHERE id = $1', [change.id])).rows[0], { timeout: WAIT_TIME_MS, interval: 200 })
       .toEqual({ status: 'failed', error_message: REFUSAL });
     expect(await environmentInstallConflict(harness.pool, org, environment.id)).toMatchObject({ kind: 'state_marker', otherInstallId: OTHER });
     await expect(managed.upsertService(environment.id, service('again'))).rejects.toMatchObject(asked);
-  }, 30_000);
+  });
 
   test('the worker hands the runner this database\'s instance, so another running copy is refused', async () => {
     const environment = await environmentIn(harness, targetId, 'worker-instance');
     const managed = managedResources(harness.pool, harness.boss, org);
     const { change } = await managed.upsertService(environment.id, service('instance'));
     await startWorkers();
-    await expect.poll(async () => (await managed.getChange(change.id)).status, { timeout: 15_000, interval: 200 }).toBe('succeeded');
+    await expect.poll(async () => (await managed.getChange(change.id)).status, { timeout: WAIT_TIME_MS, interval: 200 }).toBe('succeeded');
     const expected = await installInstanceScope(harness.pool);
     expect(expected.instanceId).toMatch(/^[0-9a-f-]{36}$/);
     expect(tofu.environments.get(environment.id)?.instance).toEqual(expected);
-  }, 30_000);
+  });
 
   test('the normal environment\'s change still completes', async () => {
     const environment = await environmentIn(harness, targetId, 'worker-normal');
     const managed = managedResources(harness.pool, harness.boss, org);
     const { change } = await managed.upsertService(environment.id, service('fine'));
     await startWorkers();
-    await expect.poll(async () => (await managed.getChange(change.id)).status, { timeout: 15_000, interval: 200 }).toBe('succeeded');
-  }, 30_000);
+    await expect.poll(async () => (await managed.getChange(change.id)).status, { timeout: WAIT_TIME_MS, interval: 200 }).toBe('succeeded');
+  });
 
   /** Workers run only between `startWorkers` and `stopWorkers`, so a test admits work before any worker can pick it up. */
   let started = false;
@@ -481,8 +482,8 @@ describe('refusals for environments in conflict', () => {
 
 describe('copied database: an overridable warning', () => {
   let harness: Harness;
-  beforeAll(async () => { harness = await createHarness(); }, 30_000);
-  afterAll(async () => { await harness?.close(); }, 20_000);
+  beforeAll(async () => { harness = await createHarness(); });
+  afterAll(async () => { await harness?.close(); });
 
   const insertOperation = (db: { query: Harness['pool']['query'] }, targetId: string, environmentId: string) => db.query<{ confirmed_overrides: string[] }>(
     `INSERT INTO operations (organization_id, resource_id, resource_name, operation_type, ownership, cloud_target_id, environment_id, status, parameters)

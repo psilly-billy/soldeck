@@ -70,6 +70,20 @@ const KNOWN_SENTENCES: ReadonlyArray<readonly [string, string]> = [
   ['The OpenTofu executor lease expired or the checkpoint changed.', 'Soldeck lost track of this run before it finished.'],
   ['The OpenTofu executor lease expired during renewal.', 'Soldeck lost track of this run before it finished.'],
   ['The executor lease expired before OpenTofu could start.', 'Soldeck lost track of this run before it started.'],
+  ['Teardown worker lease lost.', 'Soldeck lost track of this teardown while it ran. It tries again.'],
+  ['Cloud audit worker lease lost.', 'Soldeck lost track of this cost scan while it ran. It tries again.'],
+  ['Worker lease retry could not be queued.', 'Soldeck could not schedule another try of this work.'],
+  // Checking a change that stopped part-way ("Check again and continue").
+  ['Backend state has not advanced on the recorded lineage. The previous executor may still be starting.',
+    "Soldeck's record of this environment has not moved on since the change started, so the change may not have run yet, or an earlier run may still be starting. Try again in a minute."],
+  ['Backend state is missing or has not advanced on the recorded lineage.',
+    "Soldeck's record of this environment is missing, or is not the one this change started from."],
+  ['Persisted or refreshed resource identities differ from the approved plan.',
+    'The resources in Google Cloud are not the ones in the approved preview.'],
+  ['Backend state changed during verification.', "Soldeck's record of this environment changed while it was being checked. Try again."],
+  ['The apply checkpoint changed during recovery.', 'The saved progress of this change changed while it was being checked. Try again.'],
+  ['Invalid apply checkpoint.', 'The saved progress of this change could not be read.'],
+  ['Saved OpenTofu plan does not record its backend state. Re-plan this Environment change before applying.', `This change preview was made by an older version of Soldeck. ${START_AGAIN}`],
   // Records of the environment.
   ['Invalid OpenTofu backend state version.', "Soldeck's record of this environment could not be read."],
   ['Invalid backend state view.', "Soldeck's record of this environment could not be read."],
@@ -122,6 +136,18 @@ const KNOWN_SENTENCES: ReadonlyArray<readonly [string, string]> = [
   ['Cloud SQL operation does not match this mutation.', 'That Cloud SQL operation does not match this database change.'],
   ['This structural change is held for a prepared database password cutover and must be released via database cutover approval.', 'This change is waiting for a prepared database password switch-over. Approve the switch-over on the database page to continue.'],
   ['Reverification requires an apply checkpoint and persisted backend state.', 'Soldeck has no saved progress for this change, so it cannot check it again.'],
+  ['Prepared cutover change is no longer awaiting release.', 'The prepared password switch-over is no longer waiting for approval.'],
+  ['Prepared cutover change cannot be released for this mutation.', 'The prepared password switch-over does not belong to this database change.'],
+  ['This Job has an active mutation.', 'This Job has a change in progress.'],
+  // Taking over (adopting) or releasing a resource.
+  ['Ownership mutation has already started.', 'Soldeck already started taking over or releasing this resource.'],
+  ['The preview digest does not match.', 'This preview changed after you opened it. Look at the new preview and try again.'],
+  ['The ownership mutation could not be verified.','Soldeck could not confirm whether taking over or releasing this resource finished.'],
+  // Deployments and access the services' accounts need.
+  ['Managed Service rollouts require a durable candidate checkpoint.', 'Soldeck could not save the progress of this deployment, so it did not start it.'],
+  ['Invalid Cloud SQL runtime user checkpoint.', "Soldeck could not read its saved progress for the service's database user."],
+  ['Cannot reconcile runtime Cloud SQL IAM without a project policy etag.', "Soldeck could not read the project's access policy safely, so it did not change database access."],
+  ['Cloud SQL returned an unrecognized operation status; will retry reconciliation.', 'Cloud SQL returned an operation status Soldeck does not know; Soldeck will check again.'],
 ];
 
 /** Templates with a name, a command or an HTTP code in them. */
@@ -135,6 +161,11 @@ const KNOWN_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/Saved destroy plan for Environment "([^"]*)"/g, 'Teardown preview for environment "$1"'],
   [/Refresh discovery and re-plan\./g, 'Refresh the resource list and start the change again.'],
   [/\. Re-plan required\./g, '. Start the change again.'],
+  // Granting or removing a service account's access (for example Cloud SQL Client): the same check does
+  // both, so the words say neither ("update who has"), and the command that follows says which.
+  [/Could not reconcile (\S+) (on|for) project/g, 'Could not update who has $1 $2 project'],
+  [/ to reconcile (\S+) \(HTTP/g, ' to update who has $1 (HTTP'],
+  [/Could not update who has (\S+) on project "([^"]*)" after etag retries\./g, 'Could not update who has $1 on project "$2": its access policy kept changing while Soldeck tried.'],
 ];
 
 /** Unmistakable engine phrases left in other messages. Order matters: longer phrases first. */

@@ -13,9 +13,10 @@ import type {
   AuditLogEntry, CloudTarget, Environment, ExternalResource, ManagedResource, ProjectEnvironment,
 } from '@soldeck/core';
 import { Button } from '@/components/ui/button';
-import { LiveItemCard } from '@/components/workspace/live-activity';
+import { activityFocusItemId, LiveItemCard } from '@/components/workspace/live-activity';
 import { unifyResources, type ResourceOrigin, type WorkspaceResource } from '@/components/workspace/model';
 import { useWorkspace, WorkspaceProvider } from '@/components/workspace/workspace-context';
+import { useReportShownInFull } from '@/components/workspace/shown-in-full';
 
 export interface ResourceWorkspaceProps {
   target: CloudTarget;
@@ -84,15 +85,14 @@ export function useDetailResource(seed: DetailResourceSeed): WorkspaceResource |
  * The live activity item an action on this page asked to show (`openActivity({ itemId })`), for
  * example an Operation waiting for typed confirmation. It renders the same `LiveItemCard` (and so
  * the same `ConfirmationForm`) as the workspace Activity tab. `openActivity()` with no item opens
- * the workspace Activity tab.
+ * the workspace Activity tab. While it shows the item the live bar shows that item as a summary.
  */
 export function ResourceActivityFocus({ activityHref }: { activityHref: string }) {
   const { activityFocus, liveItems } = useWorkspace();
   const router = useRouter();
   const [closed, setClosed] = useState<number | null>(null);
   const [collapsed, setCollapsed] = useState<number | null>(null);
-  const focusId = activityFocus?.itemId
-    ?? (activityFocus?.operationId ? `operation:${activityFocus.operationId}` : null);
+  const focusId = activityFocusItemId(activityFocus);
   const nonce = activityFocus?.nonce ?? null;
 
   useEffect(() => {
@@ -101,8 +101,13 @@ export function ResourceActivityFocus({ activityHref }: { activityHref: string }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nonce]);
 
-  if (nonce === null || !focusId || closed === nonce) return null;
-  const item = liveItems.find(entry => entry.id === focusId);
+  const open = nonce !== null && focusId !== null && closed !== nonce;
+  const item = open ? liveItems.find(entry => entry.id === focusId) : undefined;
+  // While the panel shows the item, the live bar shows it as a summary; once the panel is closed
+  // the bar shows it in full again, so the confirmation form never disappears from the page.
+  useReportShownInFull(item ? [item.id] : []);
+
+  if (!open) return null;
 
   return (
     <section aria-label="Activity for this resource" className="overflow-hidden rounded-2xl border border-border bg-card">

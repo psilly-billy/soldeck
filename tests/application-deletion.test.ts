@@ -98,7 +98,7 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
     // Each project's environments are the ones the tests add.
     await withoutDefaultEnvironment(harness.pool, projectOne.id);
     await withoutDefaultEnvironment(harness.pool, projectTwo.id);
-  }, 60_000);
+  });
 
   afterAll(async () => {
     await harness?.close();
@@ -374,7 +374,7 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
     expect(done.retainedBackups).toEqual([]);
     expect((await auditActions(app.id)).find(entry => entry.action === 'application_deletion_requested')!.details)
       .toMatchObject({ acceptedOverrides: ['permanent_delete', 'skip_safety_step'], databaseBackup: { mode: 'none' } });
-  }, 60_000);
+  });
 
   it('needs the bucket acknowledgement only when a bucket has, or may have, objects', async () => {
     const app = await addApplication('Buckets');
@@ -412,7 +412,7 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
     await waitFor(deletion.id, 'completed');
     expect((await auditActions(app.id)).find(entry => entry.action === 'application_deletion_requested')!.details)
       .toMatchObject({ bucketObjectsDeleted: true });
-  }, 60_000);
+  });
 
   it('refuses while something is running in an environment: one operation at a time', async () => {
     const app = await addApplication('Busy');
@@ -623,7 +623,7 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
     expect((await retryApplicationDeletion(app.id, post({}), getDeletions)).status).toBe(404);
     expect((await auditActions(app.id)).at(-1)).toMatchObject({ action: 'application_deletion_cancelled', outcome: 'cancelled', actor: 'dana@example.com' });
     destroyAdapter.setFailure({ organizationId: ORG, id: env.id }, null);
-  }, 60_000);
+  });
 
   it('stops a run as incomplete when Soldeck itself keeps failing, instead of looking busy forever', async () => {
     const app = await addApplication('Stuck');
@@ -636,7 +636,7 @@ describe('Deleting an Application removes everything it has in Google Cloud, the
       'SELECT status, error_message FROM application_deletions WHERE id = $1', [row.id])).rows[0], { timeout: 40_000, interval: 250 })
       .toEqual({ status: 'incomplete', error_message: APPLICATION_DELETION_STUCK_MESSAGE });
     await harness.pool.query('DELETE FROM application_deletions WHERE id = $1', [row.id]);
-  }, 60_000);
+  });
 
   it('answers 404 for an unknown application or deletion', async () => {
     expect((await previewApplicationDeletion(randomUUID(), getDeletions)).status).toBe(404);

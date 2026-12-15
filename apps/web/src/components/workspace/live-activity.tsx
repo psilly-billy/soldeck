@@ -33,6 +33,7 @@ import { StructuralRecoveryControls } from './structural-recovery-controls';
 import { ConfirmationForm } from './live-confirmation-form';
 import { ProgressSteps } from './progress-steps';
 import { useWorkspace } from './workspace-context';
+import { useShownInFull } from './shown-in-full';
 
 /** A failure stays in the bar this long, unless the operator dismisses it first. */
 const FAILURE_WINDOW_MS = 15 * 60 * 1000;
@@ -335,19 +336,36 @@ function ViewAllButton({ onClick, className }: { onClick: () => void; className?
   );
 }
 
-function PrimaryCard({ item, onViewAll }: { item: LiveItem; onViewAll: () => void }) {
+/** An item that waits for the person: an approval or a stopped change's recovery decision. */
+function waitsForPerson(item: LiveItem): boolean {
+  return item.phase === 'needs_confirmation' || item.phase === 'recovery_required';
+}
+
+/** The live item id an `openActivity` request points at, if any. */
+export function activityFocusItemId(focus: { itemId?: string; operationId?: string } | null | undefined): string | null {
+  return focus?.itemId ?? (focus?.operationId ? `operation:${focus.operationId}` : null);
+}
+
+function PrimaryCard({ item, onViewAll, summaryOnly = false, onReviewBelow }: {
+  item: LiveItem;
+  onViewAll: () => void;
+  /** The page shows this item in full below; show its title and progress only. */
+  summaryOnly?: boolean;
+  onReviewBelow?: () => void;
+}) {
   const { changes, environment, refresh } = useWorkspace();
   const [toggled, setToggled] = useState<boolean | null>(null);
   const detailId = useId();
-  const confirmation = item.confirmation;
-  const recoveryChange = item.source === 'change' && item.phase === 'recovery_required'
+  const confirmation = summaryOnly ? null : item.confirmation;
+  const recoveryChange = !summaryOnly && item.source === 'change' && item.phase === 'recovery_required'
     ? changes.find(change => change.id === item.recordId && change.status === 'recovery_required')
     : undefined;
   const needsAction = confirmation !== null || recoveryChange !== undefined;
+  const waitsForYou = waitsForPerson(item);
   const waiting = useWaitingForWorker(item.phase === 'active');
   // Approvals and recovery items show details up front; routine progress keeps them one click away.
   const open = toggled ?? needsAction;
-  const showDetail = open && !!item.detail;
+  const showDetail = !summaryOnly && open && !!item.detail;
   const Icon = SOURCE[item.source].icon;
   const tone = frameTone(item);
 
@@ -366,7 +384,10 @@ function PrimaryCard({ item, onViewAll }: { item: LiveItem; onViewAll: () => voi
         </div>
         <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
           <Elapsed item={item} className="mr-1.5" />
-          {item.detail && (
+          {summaryOnly && waitsForYou && onReviewBelow && (
+            <Button type="button" size="sm" variant="outline" onClick={onReviewBelow}>Review below</Button>
+          )}
+          {!summaryOnly && item.detail && (
             <DisclosureButton open={open} onToggle={() => setToggled(!open)} controls={detailId}>
               Details
             </DisclosureButton>
@@ -377,7 +398,7 @@ function PrimaryCard({ item, onViewAll }: { item: LiveItem; onViewAll: () => voi
 
       {/* Indented to line up with the title on wider screens. */}
       <div className="px-4 pb-3.5 pt-3 sm:pl-[3.75rem] sm:pr-5">
-        <ProgressSteps steps={item.steps} attention={needsAction || waiting} />
+        <ProgressSteps steps={item.steps} attention={needsAction || (summaryOnly && waitsForYou) || waiting} />
         {waiting && <WorkerWaitNote className="mt-2 text-xs text-muted-foreground" />}
       </div>
 
@@ -626,7 +647,10 @@ export function LiveActivityBar({ resourceId }: {
   /** On a resource's own page: a stopped change to another resource shows as a one-line notice. */
   resourceId?: string;
 } = {}) {
-  const { liveItems, activeItems: allActiveItems, auditing, openActivity, scope, changes, target, environment } = useWorkspace();
+  const {
+    liveItems, activeItems: allActiveItems, auditing, openActivity, scope, changes, target, environment,
+  } = useWorkspace();
+  const shownInFull = useShownInFull();
   const now = useNow(15000);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
   const [node, setNode] = useState<HTMLElement | null>(null);
@@ -644,9 +668,18 @@ export function LiveActivityBar({ resourceId }: {
   const notices = allActiveItems.filter(recoveryElsewhere);
   const activeItems = allActiveItems.filter(item => !notices.includes(item));
 
-  // An item waiting for approval or recovery always wins; otherwise the newest work leads.
-  const primary = activeItems.find(item => item.phase === 'needs_confirmation' || item.phase === 'recovery_required') ?? activeItems[0];
-  const others = activeItems.filter(item => item !== primary);
+  // One rule: an item waiting for the person is shown in full exactly once on the page. The parts
+  // of the page that show an item in full report it (`useReportShownInFull`); the bar shows every
+  // other waiting item in full, and only a summary of the ones shown below.
+  const waitingItems = activeItems.filter(waitsForPerson);
+  const fullCards = waitingItems.filter(item => !shownInFull.has(item.id));
+  // With no waiting item to show in full, one summary card leads: the first waiting item shown
+  // below, or else the newest work.
+  const lead = fullCards.length > 0 ? undefined : (waitingItems[0] ?? activeItems[0]);
+  const cards = lead ? [lead] : fullCards;
+  const primary = cards[0];
+  const others = activeItems.filter(item => !cards.includes(item));
+  const primaryShownBelow = primary !== undefined && shownInFull.has(primary.id);
   const failures = recentLiveFailures(liveItems, now, dismissed, { auditing: Boolean(auditing) });
   const visible = primary !== undefined || failures.length > 0 || notices.length > 0;
 
@@ -679,7 +712,7 @@ export function LiveActivityBar({ resourceId }: {
   const shownFailures = failures.slice(0, FAILURE_CARD_LIMIT);
   const hiddenFailures = failures.length - shownFailures.length;
   const announcement = primary
-    ? `${primary.title}: ${primary.statusLabel}.${others.length > 0 ? ` ${others.length} more in progress.` : ''}`
+    ? `${primary.title}: ${primary.statusLabel}.${activeItems.length > 1 ? ` ${activeItems.length - 1} more in progress.` : ''}`
     : '';
 
   return (
@@ -697,17 +730,22 @@ export function LiveActivityBar({ resourceId }: {
           />
         ))}
 
-        {primary && (
-          <div className={cn('overflow-hidden rounded-2xl border bg-card', FRAME[frameTone(primary)].frame)}>
-            <PrimaryCard key={primary.id} item={primary} onViewAll={() => showInActivity()} />
-            {shownOthers.length > 0 && (
+        {cards.map((item, index) => (
+          <div key={item.id} className={cn('overflow-hidden rounded-2xl border bg-card', FRAME[frameTone(item)].frame)}>
+            <PrimaryCard
+              item={item}
+              onViewAll={() => showInActivity()}
+              summaryOnly={shownInFull.has(item.id)}
+              onReviewBelow={() => showInActivity(item.id)}
+            />
+            {index === cards.length - 1 && shownOthers.length > 0 && (
               <ul className="divide-y divide-border border-t border-border" aria-label="Also in progress">
-                {shownOthers.map(item => (
-                  <CompactRow key={item.id} item={item} onOpen={() => showInActivity(item.id)} />
+                {shownOthers.map(other => (
+                  <CompactRow key={other.id} item={other} onOpen={() => showInActivity(other.id)} />
                 ))}
               </ul>
             )}
-            {others.length > shownOthers.length && (
+            {index === cards.length - 1 && others.length > shownOthers.length && (
               <div className="border-t border-border px-4 py-1.5 sm:px-5">
                 <button
                   type="button"
@@ -719,7 +757,7 @@ export function LiveActivityBar({ resourceId }: {
               </div>
             )}
           </div>
-        )}
+        ))}
 
         {shownFailures.map(item => (
           <FailureCard key={item.id} item={item} onDismiss={() => dismiss(item.id)} />
@@ -739,8 +777,8 @@ export function LiveActivityBar({ resourceId }: {
         <StickyStrip
           item={primary}
           failure={failures[0]}
-          moreCount={primary ? others.length : failures.length - 1}
-          onJump={jumpToBar}
+          moreCount={primary ? activeItems.length - 1 : failures.length - 1}
+          onJump={primary && primaryShownBelow ? () => showInActivity(primary.id) : jumpToBar}
           onViewAll={() => showInActivity()}
         />
       )}

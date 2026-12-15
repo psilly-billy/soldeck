@@ -14,6 +14,7 @@ import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { managedExtras } from '../packages/db/src/managed-extras';
 import { managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const base = { postgresVersion: 'POSTGRES_16', tierPreset: 'micro', storageGb: 10, privateNetworking: true, boundWorkloads: [] };
 const target = { organizationId: 'org', environmentId: 'env', projectId: 'project', region: 'us-central1' };
@@ -89,7 +90,7 @@ describe('safety settings through the API', () => {
     return app.createEnvironment(application.id, { reviewChanges: false, name, protectionTier: 'standard', cloudTargetId }, new Set(['review_changes_off']));
   }
   async function settled(id: string) {
-    await expect.poll(async () => (await structural().getChange(id)).status, { timeout: 11000, interval: 100 }).toBe('succeeded');
+    await expect.poll(async () => (await structural().getChange(id)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('succeeded');
   }
   async function stored(environmentId: string, name: string) {
     const { rows: [row] } = await harness.pool.query<{ spec: Record<string, unknown>; applied: Record<string, unknown> }>(
@@ -120,7 +121,7 @@ describe('safety settings through the API', () => {
     const off = await extras().upsertDatabase(env.id, { ...base, name: 'fresh', deletionProtection: false }) as { change: StructuralChange };
     await settled(off.change.id);
     await expect(remove()).resolves.toBeTruthy();
-  }, 30000);
+  });
 
   it('a database stored before the defaults keeps them off on an edit that names neither, so its preview changes neither', async () => {
     const env = await environment('old-db');
@@ -137,5 +138,5 @@ describe('safety settings through the API', () => {
     expect(row.spec).toMatchObject({ pointInTimeRecovery: false, storageGb: 20 });
     const variables = buildOpenTofuVariables(target, [{ id: 'db', resourceType: 'database', spec: row.spec as unknown as DatabaseSpec }]);
     expect(variables.databases).toMatchObject({ db: { deletion_protection: false, point_in_time_recovery: false } });
-  }, 30000);
+  });
 });

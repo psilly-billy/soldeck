@@ -5,7 +5,7 @@ import { StatusPill } from '@/components/workspace/primitives';
 import type { RecordsCopyStatus } from '@soldeck/db';
 
 /** Problems that are not failures: nothing to fix, or a decision only the user can make. */
-const INFORMATION = new Set(['no_bucket', 'torn_down']);
+const INFORMATION = new Set(['no_bucket', 'fake_cloud', 'torn_down']);
 
 /**
  * The environment page's "Records copy" line (docs/adr/0016-records-copy-in-project.md): when
@@ -19,7 +19,8 @@ export function RecordsCopyLineView({ status }: { status: RecordsCopyStatus }) {
       : INFORMATION.has(problem.code) ? 'neutral'
         : problem.code === 'storage' ? 'danger' : 'warning';
   const label = status.state === 'saved' ? 'Saved' : status.state === 'not_yet' ? 'Not saved yet'
-    : problem?.code === 'storage' ? 'Not saved' : problem && INFORMATION.has(problem.code) ? 'None' : 'Not written here';
+    : problem?.code === 'storage' ? 'Not saved' : problem?.code === 'no_bucket' ? 'Not yet'
+      : problem && INFORMATION.has(problem.code) ? 'None' : 'Not written here';
   return (
     <section aria-label="Records copy" className="mt-4 flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1 px-1 text-[13px] text-muted-foreground"
       data-records-copy-state={status.state}>

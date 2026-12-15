@@ -2,6 +2,7 @@ import { inject, expect, test } from 'vitest';
 import { heartbeatErrorReason, heartbeatFailureLog, startHeartbeat } from '../apps/worker/src/heartbeat';
 import { createDatabase, migrate } from '../packages/db/src/index';
 import { createTestDatabase } from './test-database';
+import { WAIT_TIME_MS } from './wait-time';
 
 const URL_WITH_PASSWORD = 'postgres://soldeck:Sup3r-Secret-Value@127.0.0.1:5439/soldeck';
 
@@ -63,13 +64,13 @@ test('a running heartbeat says why it fails, once, and says when it works again'
   try {
     stop = await startHeartbeat(database.url, false, { intervalMs: 25, log: line => lines.push(line) });
     await admin.query('ALTER TABLE worker_heartbeats RENAME TO worker_heartbeats_away');
-    await expect.poll(() => lines.length, { timeout: 5_000 }).toBeGreaterThan(0);
+    await expect.poll(() => lines.length, { timeout: WAIT_TIME_MS }).toBeGreaterThan(0);
     await new Promise(resolve => setTimeout(resolve, 200));
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^Worker heartbeat could not be updated: .*worker_heartbeats.* does not exist/);
     expect(lines[0]).not.toContain(database.url);
     await admin.query('ALTER TABLE worker_heartbeats_away RENAME TO worker_heartbeats');
-    await expect.poll(() => lines.length, { timeout: 5_000 }).toBe(2);
+    await expect.poll(() => lines.length, { timeout: WAIT_TIME_MS }).toBe(2);
     expect(lines[1]).toMatch(/^Worker heartbeat is updated again \(it failed \d+ times? over \d+ s\)\.$/);
   } finally {
     await stop?.();

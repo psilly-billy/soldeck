@@ -18,6 +18,7 @@ import { createDatabase, DEFAULT_ORGANIZATION_ID, reconcileStuckChangesEverywher
 import { ensureStructuralQueue, managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
 import { approvalBody, approvalOf } from './change-approval';
+import { WAIT_TIME_MS } from './wait-time';
 
 const serviceSpec = {
   name: 'checkout', port: 8080, cpuPreset: '1', memoryPreset: '512Mi',
@@ -98,7 +99,7 @@ describe('Managed Service provisioning', () => {
       const response = await viewStructuralChange(environmentId, changeId, get);
       const change = await response.json();
       return change.status === 'failed' && status !== 'failed' ? change : change.status;
-    }, { timeout: 11000, interval: 100 }).toBe(status);
+    }, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(status);
   }
 
   function recoveryService() {
@@ -214,7 +215,7 @@ describe('Managed Service provisioning', () => {
       expect.objectContaining({ actor: admin.actor, outcome: 'queued', details: expect.objectContaining({ recoveryAction: resume.action }) }),
       expect.objectContaining({ actor: admin.actor, outcome: 'resumed', details: expect.objectContaining({ state }) }),
     ]);
-  }, 25000);
+  });
 
   it('recovers a stale applying change after pg-boss prunes its job', async () => {
     const { env, change, planRef } = await interruptedService('pruned-job');
@@ -230,13 +231,13 @@ describe('Managed Service provisioning', () => {
     tofu.setRecoveryOutcome(planRef, { outcome: 'resumed', nativeName: serviceSpec.name, state });
     await recoveryService().reconcileChange(change.id, resume);
     await waitForChange(env.id, change.id, 'succeeded');
-  }, 25000);
+  });
 
   it('audits unsuccessful reconciliation and preserves the recovery lock', async () => {
     const { env, change, planRef } = await interruptedService('recovery-conflict');
     tofu.setRecoveryOutcome(planRef, new StructuralRecoveryConflictError('Backend state changed.'));
     await recoveryService().reconcileChange(change.id, resume);
-    await expect.poll(() => recoveryService().getChange(change.id), { timeout: 11000, interval: 100 }).toMatchObject({
+    await expect.poll(() => recoveryService().getChange(change.id), { timeout: WAIT_TIME_MS, interval: 100 }).toMatchObject({
       status: 'recovery_required', errorMessage: 'Backend state changed.', completedAt: null,
     });
     expect(await recoveryAudit(change.id)).toContainEqual(expect.objectContaining({
@@ -244,7 +245,7 @@ describe('Managed Service provisioning', () => {
       details: expect.objectContaining({ recoveryAction: resume.action, errorMessage: 'Backend state changed.' }),
     }));
     await expect(recoveryService().upsertService(env.id, serviceSpec)).rejects.toThrow('active structural change');
-  }, 25000);
+  });
 
   it('ends a change whose fresh plan proved part of it is not done, saying what is left, and frees the environment', async () => {
     const { env, change, planRef } = await interruptedService('recovery-unfinished');
@@ -261,7 +262,7 @@ describe('Managed Service provisioning', () => {
     }));
     // Nothing waits any more: the next change of the environment can start.
     await expect(recoveryService().upsertService(env.id, { ...serviceSpec, maxInstances: 4 })).resolves.toBeDefined();
-  }, 25000);
+  });
 
   it.each(['missing plan', 'missing recovery adapter'])('fails closed with a %s', async missing => {
     const { change, planRef } = await interruptedService(missing.replaceAll(' ', '-'));
@@ -274,7 +275,7 @@ describe('Managed Service provisioning', () => {
     try {
       tofu.setRecoveryOutcome(planRef, { outcome: 'resumed', nativeName: serviceSpec.name, state });
       await recoveryService().reconcileChange(change.id, resume);
-      await expect.poll(() => recoveryService().getChange(change.id), { timeout: 11000, interval: 100 }).toMatchObject({
+      await expect.poll(() => recoveryService().getChange(change.id), { timeout: WAIT_TIME_MS, interval: 100 }).toMatchObject({
         status: 'recovery_required', errorMessage: 'Recovery requires a saved plan and an OpenTofu recovery adapter.',
       });
       expect(await recoveryAudit(change.id)).toContainEqual(expect.objectContaining({
@@ -314,7 +315,7 @@ describe('Managed Service provisioning', () => {
     await reconcileDatabaseAdminMutations(harness.pool, port, harness.boss);
     expect(await mutationState(mutationId)).toMatchObject({ status: 'succeeded', stage: 'complete', cleanup_state: 'complete' });
     expect(await port.inspectStagingSecret(database, mutationId)).toEqual({ versions: [] });
-  }, 25000);
+  });
 
   it('abandons a linked cutover, preserves the applied spec and permits retry_rollout without SQL', async () => {
     const { env, rollout, mutationId, databaseId, planRef } = await interruptedCutover('abandon-cutover');
@@ -349,7 +350,7 @@ describe('Managed Service provisioning', () => {
     expect(retry.rolloutChangeId).not.toBe(rollout.change.id);
     await waitForChange(env.id, retry.rolloutChangeId!, 'succeeded');
     expect(sqlSubmission).not.toHaveBeenCalled();
-  }, 25000);
+  });
 
   it('rejects a Service binding to an external database outside its Cloud Target', async () => {
     const env = await environment('external-binding-service');
@@ -379,13 +380,13 @@ describe('Managed Service provisioning', () => {
     await waitForChange(env.id, update.change.id, 'succeeded');
     const changes = await (await listStructuralChanges(env.id, get)).json();
     expect(changes).toMatchObject([
-      { id: update.change.id, diffSummary: { toAdd: 0, toChange: 1, toDestroy: 0 }, planOutput: expect.stringContaining('port: 8080 → 9090') },
-      { id: created.change.id, diffSummary: { toAdd: 1, toChange: 0, toDestroy: 0 }, planOutput: expect.stringContaining('+ Service checkout') },
+      { id: update.change.id, diffSummary: { toAdd: 0, toChange: 1, toDestroy: 0 }, planOutput: expect.stringContaining('  Port: 8080 → 9090') },
+      { id: created.change.id, diffSummary: { toAdd: 1, toChange: 0, toDestroy: 0 }, planOutput: expect.stringContaining('+ Create Service checkout') },
     ]);
     expect(tofu.plans).toEqual(expect.arrayContaining([created.change.id, update.change.id]));
     expect(tofu.applies).toEqual(expect.arrayContaining([created.change.id, update.change.id]));
     expect(await (await listServices(env.id, get)).json()).toMatchObject([{ id: created.resource.id, status: 'healthy', spec: editedSpec }]);
-  }, 25000);
+  });
 
   it('turns Public on only for an account that confirms it, and keeps or removes it without a new confirmation', async () => {
     const env = await environment('public-access');
@@ -424,7 +425,7 @@ describe('Managed Service provisioning', () => {
     expect(after.spec).not.toHaveProperty('allowUnauthenticated');
     // Once it is not Public any more, turning it on again is guarded again.
     expect((await upsertService(env.id, json(publicSpec), as(operator))).status).toBe(400);
-  }, 40000);
+  });
 
   it('keeps the Protected Environment confirmation for a Public service on top of its own', async () => {
     const env = await environment('public-protected', 'protected');
@@ -441,7 +442,7 @@ describe('Managed Service provisioning', () => {
     // Any signed-in account confirms by typing the Environment name.
     expect((await confirmStructuralChange(change.id, json(await approvalBody(harness.pool, change.id, env.name)), asOperator)).status).toBe(202);
     await waitForChange(env.id, change.id, 'succeeded');
-  }, 25000);
+  });
 
   it('asks before deploying a service under the GitHub webhook receiver name, and records the accepted warning', async () => {
     const env = await environment('webhook-name');
@@ -464,7 +465,7 @@ describe('Managed Service provisioning', () => {
     } finally {
       vi.unstubAllEnvs();
     }
-  }, 25000);
+  });
 
   it('queues removal of an applied Service and deletes failed unprovisioned Services locally', async () => {
     const env = await environment('delete-service');
@@ -505,14 +506,14 @@ describe('Managed Service provisioning', () => {
       "SELECT details FROM audit_log WHERE environment_id = $1 AND action = 'managed_service_deleted'", [env.id],
     );
     expect(rows).toEqual([{ details: { resourceId: failed.id, name: 'failed-service' } }]);
-  }, 25000);
+  });
 
   it('requires exact typed confirmation on Protected Environments and audits the reviewed diff and outcome', async () => {
     const env = await environment('production', 'protected');
     const { change } = await submit(env.id);
     await waitForChange(env.id, change.id, 'awaiting_confirmation');
     const preview = await (await viewStructuralChange(env.id, change.id, get)).json();
-    expect(preview.planOutput).toContain('+ Service checkout');
+    expect(preview.planOutput).toContain('+ Create Service checkout');
     expect(preview).not.toHaveProperty('planRef');
     expect(preview).not.toHaveProperty('confirmationToken');
 
@@ -541,7 +542,7 @@ describe('Managed Service provisioning', () => {
     ]);
     await expect(harness.pool.query('UPDATE audit_log SET outcome = $1 WHERE environment_id = $2', ['changed', env.id]))
       .rejects.toThrow('Audit Log is append-only');
-  }, 25000);
+  });
 
   it('rejects overlapping changes in one Environment and scopes reads and writes by Organization', async () => {
     const locked = await environment('locked', 'protected');
@@ -565,7 +566,7 @@ describe('Managed Service provisioning', () => {
     expect((await confirmStructuralChange(change.id, json(await approvalBody(harness.pool, change.id, locked.name)), other)).status).toBe(404);
     expect((await upsertService(locked.id, json(serviceSpec), other)).status).toBe(404);
     expect((await (await get()).getChange(change.id)).status).toBe('awaiting_confirmation');
-  }, 25000);
+  });
 
   it('keeps the Environment locked while applying and releases it after an audited failure', async () => {
     const env = await environment('apply-failure');
@@ -585,7 +586,7 @@ describe('Managed Service provisioning', () => {
         WHERE organization_id = $1 AND environment_id = $2 AND action = 'structural_change_failed'`,
       [DEFAULT_ORGANIZATION_ID, env.id]);
       expect(rows).toMatchObject([{ outcome: 'failed', details: {
-        changeId: change.id, phase: 'apply', planOutput: expect.stringContaining('+ Service checkout'),
+        changeId: change.id, phase: 'apply', planOutput: expect.stringContaining('+ Create Service checkout'),
         errorMessage: 'Simulated OpenTofu apply failure.',
       } }]);
     } finally {
@@ -594,7 +595,7 @@ describe('Managed Service provisioning', () => {
     }
     const retry = await submit(env.id);
     await waitForChange(env.id, retry.change.id, 'succeeded');
-  }, 25000);
+  });
 
   it('stores plain environment variables, refuses one named like a bound Secret, and plans with the applied Secrets', async () => {
     const env = await environment('plain-env');
@@ -622,7 +623,7 @@ describe('Managed Service provisioning', () => {
     await waitForChange(env.id, removed.change.id, 'succeeded');
     expect(lastPlanned?.appliedDatabaseWorkloads?.map(resource => resource.resourceType).sort()).toEqual(['bucket', 'secret', 'service']);
     expect(await (await listServices(env.id, get)).json()).toMatchObject([{ spec: expect.not.objectContaining({ env: expect.anything() }) }]);
-  }, 25000);
+  });
 
   it('remembers what a failed or interrupted apply tried to set, plans with it, and forgets it after the next successful apply', async () => {
     const env = await environment('attempted-apply');
@@ -663,7 +664,7 @@ describe('Managed Service provisioning', () => {
     })));
     expect(lastPlanned?.attemptWindows?.map(window => window.startedAt)).not.toContain(null);
     expect(await attempted()).toEqual([]);
-  }, 40000);
+  });
 
   it('refuses binding a Secret to a Service or Job that has a plain variable of that name, but not keeping a binding', async () => {
     const env = await environment('bind-clash');
@@ -687,7 +688,7 @@ describe('Managed Service provisioning', () => {
     [DEFAULT_ORGANIZATION_ID, env.id, { name: 'report-key', hasValue: false, boundWorkloads: ['nightly'] }]);
     await waitForChange(env.id, (await reverse.json()).change.id, 'succeeded');
     await expect(extras.upsertSecret(env.id, { name: 'report-key', boundWorkloads: ['nightly'] })).resolves.toMatchObject({ change: expect.anything() });
-  }, 25000);
+  });
 
   it("does not take a Secret's lock, or wait for its cleanup, for a plain variable named like it", async () => {
     const env = await environment('plain-lock');
@@ -709,5 +710,5 @@ describe('Managed Service provisioning', () => {
     }
     // The cleanup side reads plain variables as plain too: neither the name nor the value is a reference.
     expect(await hasActiveSecretVersionReference(harness.pool, projectId, 'dbpass', '2')).toBe(false);
-  }, 25000);
+  });
 });

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { readEnvFile } from './scripts/soldeck/env.mjs';
+import { DATABASE_TEST_TIME_MS } from './tests/wait-time';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -64,8 +65,8 @@ const workers: Record<Group, number> = {
   unit: Math.min(6, spare), ui: Math.min(6, spare), database: Math.min(5, spare),
 };
 const order: Group[] = ['unit', 'ui', 'database'];
-/** Per test and per hook in the database group (see below). */
-const DATABASE_TEST_TIMEOUT_MS = 30_000;
+/** Per test and per hook in the database group (see below and tests/wait-time.ts). */
+const DATABASE_TEST_TIMEOUT_MS = DATABASE_TEST_TIME_MS;
 
 export default defineConfig({
   resolve: {
@@ -87,8 +88,9 @@ export default defineConfig({
         include: groups[name].length ? groups[name] : ['tests/no-such-file'],
         maxWorkers: workers[name],
         sequence: { groupOrder: index },
-        // A database test copies the template database and runs pg-boss: on a slow runner (Windows CI)
-        // that takes longer than the 5-second default, so the whole group gets more time.
+        // A database test copies the template database and runs pg-boss, and waits for background work
+        // (up to WAIT_TIME_MS each): on a slow runner (Windows CI) that takes far longer than the 5-second
+        // default, so the whole group gets more time than one full wait.
         ...(name === 'database' ? { testTimeout: DATABASE_TEST_TIMEOUT_MS, hookTimeout: DATABASE_TEST_TIMEOUT_MS } : {}),
       },
     })),

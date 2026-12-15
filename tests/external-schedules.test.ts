@@ -28,6 +28,7 @@ import { externalResources, runDiscoveryWorker } from '../packages/db/src/extern
 import { getExternalResourceDeletion, runOperationsWorker } from '../packages/db/src/operations';
 import { managedJobScheduleName, managedScheduleNames } from '../packages/db/src/physical-ownership';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const org = DEFAULT_ORGANIZATION_ID;
 let harness: Awaited<ReturnType<typeof createHarness>>;
@@ -54,8 +55,8 @@ beforeAll(async () => {
       };
     },
   });
-}, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+});
+afterAll(async () => { await harness?.close(); });
 
 const service = () => externalResources(harness.pool, harness.boss, org);
 const getDeletion = async (actor: Parameters<typeof getExternalResourceDeletion>[2]) =>
@@ -84,7 +85,7 @@ async function sync(target: { id: string }) {
   const run = () => harness.pool.query<{ status: string; coverage: InventoryCoverage[] }>(
     `SELECT inventory->>'status' AS status, inventory->'coverage' AS coverage FROM discovery_runs WHERE discovery_id = $1`, [discoveryId])
     .then(({ rows }) => rows[0]);
-  await expect.poll(async () => (await run())?.status, { timeout: 20_000 }).toMatch(/^(succeeded|partial|failed)$/);
+  await expect.poll(async () => (await run())?.status, { timeout: WAIT_TIME_MS }).toMatch(/^(succeeded|partial|failed)$/);
   return (await run())!;
 }
 
@@ -104,7 +105,7 @@ const operation = (id: string) => harness.pool.query(
   'SELECT status, result, error_message AS "errorMessage", operation_type AS "operationType", parameters, logs FROM operations WHERE id = $1', [id])
   .then(({ rows }) => rows[0]);
 const finished = (id: string, status: 'succeeded' | 'failed') =>
-  expect.poll(() => operation(id), { timeout: 20_000 }).toMatchObject({ status });
+  expect.poll(() => operation(id), { timeout: WAIT_TIME_MS }).toMatchObject({ status });
 const stored = (id: string) => harness.pool.query('SELECT 1 FROM external_resources WHERE id = $1', [id]).then(result => result.rowCount);
 const auditOf = (operationId: string) => harness.pool.query<{ actor: string; action: string; outcome: string; details: Record<string, unknown> }>(
   `SELECT actor, action, outcome, details FROM audit_log WHERE details->>'operationId' = $1 ORDER BY id`, [operationId])

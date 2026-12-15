@@ -15,8 +15,8 @@ const needs = (code: string) => expect.objectContaining({
 });
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 30000);
-afterAll(async () => { await harness?.close(); }, 20000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 test.each(['', '../postgres', 'a/b', 'name\u0000', 'a'.repeat(64), '123bad', 'analytics\n'])('rejects unsafe SQL object name %j', name => {
   expect(() => databaseObjectName(name)).toThrow();
@@ -178,7 +178,7 @@ test('managed and external administration is scoped, protected, audited and neve
   expect(accepted.rowCount).toBe(1);
   await harness.pool.query('UPDATE cloud_targets SET disconnected_at=clock_timestamp() WHERE id=$1', [target.id]);
   await expect(service.details(id)).rejects.toThrow('disconnected');
-}, 30000);
+});
 
 test('real administration acts as the signed-in account, maps metadata, polls operations and filters provider credentials', async () => {
   const t: DatabaseTarget = {
@@ -441,7 +441,7 @@ test('secret ownership, rollout sync, external DB restrictions, and Protected cr
     action: 'complete_manual_cutover',
     verificationNote: 'Updated external clients with new password.',
   })).resolves.toMatchObject({ status: 'succeeded' });
-}, 30000);
+});
 
 test('GcpDatabaseAdminAdapter enforces secret labels, 403/409 fail-closed rules, Protected confirmation, and direct private URL formatting', async () => {
   const managedProtected: DatabaseTarget = {

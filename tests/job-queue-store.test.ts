@@ -120,8 +120,8 @@ describe('pg-boss tables are reached only through job-queue-store.ts', () => {
 
 describe('job-queue-store.ts against a real pg-boss schema', () => {
   let harness: Awaited<ReturnType<typeof createHarness>>;
-  beforeAll(async () => { harness = await createHarness(); }, 30_000);
-  afterAll(async () => { await harness?.close(); }, 30_000);
+  beforeAll(async () => { harness = await createHarness(); });
+  afterAll(async () => { await harness?.close(); });
 
   it('every table, column and job state it uses exists', async () => {
     const { rows } = await harness.pool.query<{ table: string; column: string }>(`SELECT table_name AS table, column_name AS column

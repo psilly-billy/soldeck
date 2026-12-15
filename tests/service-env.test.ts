@@ -309,11 +309,11 @@ describe('planning a Service with the real runner', () => {
 it('the fake cloud preview names variables without their values', async () => {
   const fake = new FakeOpenTofuExecutionAdapter();
   const first = await fake.planEnvironment(environment, [service({ env: [{ name: 'NODE_ENV', value: 'production' }] })]);
-  expect(first.planOutput).toContain('"env":["NODE_ENV"]');
+  expect(first.planOutput).toMatch(/^\+ Create Service /);
   expect(first.planOutput).not.toContain('production');
   await fake.applyEnvironment(environment, first.planRef);
   const next = await fake.planEnvironment({ ...environment, changeId: 'change-2' },
     [service({ env: [{ name: 'NODE_ENV', value: 'staging' }, { name: 'LOG_LEVEL', value: 'debug' }] })]);
-  expect(next.planOutput).toContain('  environment variables: adds LOG_LEVEL; changes NODE_ENV');
+  expect(next.planOutput).toContain('  Environment variables: adds LOG_LEVEL; changes NODE_ENV');
   expect(next.planOutput).not.toMatch(/staging|debug/);
 });

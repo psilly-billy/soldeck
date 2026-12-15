@@ -114,7 +114,7 @@ afterAll(async () => {
   await stop?.();
   await database?.drop();
   vi.unstubAllEnvs();
-}, 60_000);
+});
 
 describe('the workspace snapshot answers what the ten lists answered', () => {
   test('every section is the answer of its own route', async () => {

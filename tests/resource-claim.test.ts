@@ -17,6 +17,7 @@ import { projectApiUsage } from '../packages/db/src/apis';
 import { classifySoldeckLabelled } from '../packages/db/src/external-resources';
 import { getInstallIdentity } from '../packages/db/src/install-identity';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const org = DEFAULT_ORGANIZATION_ID;
 const admin = { organizationId: org, actor: 'admin@example.test' };
@@ -36,8 +37,8 @@ beforeAll(async () => {
   ownInstallId = (await getInstallIdentity(harness.pool)).installId;
   await runResourceAdoptionWorker(harness.pool, harness.boss, adapter,
     new StateBucketClaimCheck(harness.pool, fixedStateLocation('claim-state', store)));
-}, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+});
+afterAll(async () => { await harness?.close(); });
 
 type Labels = Record<string, string>;
 const otherLabels = (env: string, install: string | null = otherInstall): Labels => ({
@@ -59,7 +60,7 @@ async function setup(name: string, options: { labels?: Labels; soldeckInstall?: 
   adapter.labels.set(name, labels);
   const service = resourceAdoption(harness.pool, harness.boss, admin);
   async function wait(id: string, status: OwnershipChangeStatus) {
-    await expect.poll(async () => (await service.read(id)).status, { timeout: 10_000 }).toBe(status);
+    await expect.poll(async () => (await service.read(id)).status, { timeout: WAIT_TIME_MS }).toBe(status);
     return service.read(id);
   }
   return { environment, external: external.id, labelEnv: labels['soldeck-env'] ?? labelEnv, labels, service, wait };
@@ -125,7 +126,7 @@ describe('This is mine (claim an orphaned resource)', () => {
     const plain = await setup('claim-plain', { labels: {}, soldeckInstall: null });
     await expect(plain.service.claim(plain.external, randomUUID(), plain.environment.id, 'claim-plain'))
       .rejects.toMatchObject({ status: 409, message: CLAIM_NOT_ORPHAN_REFUSAL });
-  }, 20_000);
+  });
 
   it('keeps refusing ordinary adoption of another install\'s resource, on the server and in the worker', async () => {
     const subject = await setup('claim-adopt-refused');
@@ -175,7 +176,7 @@ describe('This is mine (claim an orphaned resource)', () => {
     expect((await claimAudit(change.id)).map(row => [row.action, row.outcome])).toEqual([
       ['resource_claim_requested', 'requested'], ['resource_claim_completed', 'succeeded'],
     ]);
-  }, 30_000);
+  });
 
   it('refuses when another install\'s marker names the environment (before planning and again before importing)', async () => {
     const subject = await setup('claim-live');
@@ -186,7 +187,7 @@ describe('This is mine (claim an orphaned resource)', () => {
     await vi.waitFor(async () => {
       expect((await claimAudit(change.id)).map(row => [row.action, row.outcome]))
         .toEqual([['resource_claim_requested', 'requested'], ['resource_claim_refused', 'refused']]);
-    }, { timeout: 10_000 });
+    }, { timeout: WAIT_TIME_MS });
 
     // A marker that appears after the preview is caught right before importing.
     const late = await setup('claim-late');
@@ -200,8 +201,8 @@ describe('This is mine (claim an orphaned resource)', () => {
     // The refusal is audited just after the change is marked failed, so wait for the row rather than race it.
     await vi.waitFor(async () => {
       expect((await claimAudit(second.id)).at(-1)).toMatchObject({ action: 'resource_claim_refused', details: { phase: 'execute', liveCheck: { outcome: 'live_install' } } });
-    }, { timeout: 10_000 });
-  }, 30_000);
+    }, { timeout: WAIT_TIME_MS });
+  });
 
   it('refuses when the state bucket cannot be read', async () => {
     const subject = await setup('claim-check-fails');
@@ -212,7 +213,7 @@ describe('This is mine (claim an orphaned resource)', () => {
     } finally {
       storageFails = false;
     }
-  }, 20_000);
+  });
 
   it('allows a resource with no install label and no marker, saying Soldeck cannot tell', async () => {
     const env = randomUUID();
@@ -221,7 +222,7 @@ describe('This is mine (claim an orphaned resource)', () => {
     const planned = await subject.wait(change.id, 'awaiting_confirmation');
     expect(planned.preview?.claim?.liveCheck).toMatchObject({ outcome: 'cannot_tell', allowed: true });
     await subject.service.transition(change.id, 'cancel');
-  }, 20_000);
+  });
 
   it('allows this install\'s own unrecorded resource', async () => {
     const env = randomUUID();
@@ -233,7 +234,7 @@ describe('This is mine (claim an orphaned resource)', () => {
       liveCheck: { outcome: 'own_install', allowed: true } });
     await subject.service.transition(change.id, 'confirm', { previewDigest: planned.previewDigest! });
     await subject.wait(change.id, 'succeeded');
-  }, 25_000);
+  });
 
   it('asks first before targeting an environment in install conflict; the worker honours the answer', async () => {
     const subject = await setup('claim-conflict');
@@ -250,7 +251,7 @@ describe('This is mine (claim an orphaned resource)', () => {
       .toEqual(['copied_database']);
     const planned = await subject.wait(change.id, 'awaiting_confirmation');
     expect(planned.errorMessage).toBeNull();
-  }, 20_000);
+  });
 });
 
 describe('the conventional records bucket (<project>-soldeck-state) in the claim check', () => {

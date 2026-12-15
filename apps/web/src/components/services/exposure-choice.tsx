@@ -8,6 +8,7 @@
  */
 import { useId } from 'react';
 import { cn } from 'cn';
+import { CHOICE_CARD_TITLE, CHOICE_CARDS_CONTAINER, CHOICE_CARDS_GRID_3 } from '@/components/choice-cards';
 import { EXPOSURE_HELP, EXPOSURE_OPTIONS, PUBLIC_ACCESS_STATEMENT, type ServiceExposure } from './service-exposure';
 
 export function ExposureChoice({
@@ -27,10 +28,10 @@ export function ExposureChoice({
   const helpId = useId();
   const confirmId = useId();
   return (
-    <fieldset className="grid min-w-0 gap-2 text-sm" disabled={disabled} aria-describedby={helpId} data-testid="exposure-choice">
+    <fieldset className={cn(CHOICE_CARDS_CONTAINER, 'grid min-w-0 gap-2 text-sm')} disabled={disabled} aria-describedby={helpId} data-testid="exposure-choice">
       <legend className="mb-1 font-medium">Who can reach it</legend>
       <p id={helpId} className="text-xs text-muted-foreground">{help}</p>
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className={cn(CHOICE_CARDS_GRID_3, 'gap-2')} data-testid="exposure-options">
         {EXPOSURE_OPTIONS.map(option => {
           // A user who may not choose Public still sees a service that already is Public as chosen.
           const gated = option.id === 'public' && Boolean(publicReason) && value !== 'public';
@@ -57,7 +58,7 @@ export function ExposureChoice({
                 className="mt-0.5 size-4 accent-primary"
               />
               <span className="min-w-0">
-                <span className="block font-medium">{option.label}</span>
+                <span className={CHOICE_CARD_TITLE}>{option.label}</span>
                 <span id={hintId} className="mt-0.5 block text-xs text-muted-foreground">
                   {option.description}
                   {gated && <span className="mt-1 block">{publicReason}</span>}

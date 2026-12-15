@@ -5,8 +5,8 @@ import { createHarness } from './harness';
 
 // L9: the project's name in Soldeck can be changed. Database only, never GCP.
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 20_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 const url = 'http://localhost/api/cloud-targets';
 const patch = (id: string, body: unknown) => new Request(`${url}/${id}`, {

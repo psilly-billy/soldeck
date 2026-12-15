@@ -13,12 +13,13 @@ import { databaseAdministration } from '../packages/db/src/database-admin';
 import { applications, DEFAULT_ORGANIZATION_ID as org, managedExtras } from '../packages/db/src/index';
 import { DAY2_OPERATION_QUEUE, day2Operations, runOperationsWorker } from '../packages/db/src/operations';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 const region = 'europe-west1';
 
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 async function fixture(name: string, protectionTier: 'protected' | 'standard' = 'protected', organizationId = org) {
   const projectId = `soldeck-${name}`;
@@ -218,7 +219,7 @@ test.each(['teardown', 'structural change', 'structural recovery_required', 'act
         expect(await f.service.getOperation(clone.id)).toMatchObject({
           status: 'failed', errorMessage: expect.stringContaining('active operation'),
         });
-      }, { timeout: 10_000 });
+      }, { timeout: WAIT_TIME_MS });
     });
     expect(adapter.databaseClones).toEqual([]);
     await harness.boss.offWork(DAY2_OPERATION_QUEUE);
@@ -265,17 +266,17 @@ test('clone cleanup failure preserves success and ambiguous cleanup keeps the de
       warnings: [{ code: 'CLONE_OWNERSHIP_LABEL_CLEANUP_FAILED' }],
     } });
     expect(JSON.stringify(operation)).not.toContain('secret-provider-canary');
-  }, { timeout: 9_000 });
+  }, { timeout: WAIT_TIME_MS });
   const unknownId = await execute('unknown-cleanup');
   await vi.waitFor(async () => {
     const operation = await f.service.getOperation(unknownId);
     expect(operation).toMatchObject({ status: 'running', result: { created: true }, reconciliation: { state: 'submission_unknown' } });
     expect(JSON.stringify(operation)).not.toContain('secret-cleanup-canary');
-  }, { timeout: 9_000 });
+  }, { timeout: WAIT_TIME_MS });
   expect(polling).toHaveBeenCalledTimes(3);
   await expect(f.service.requestDatabaseClone('external', f.anotherSource, f.destination.id, 'unknown-cleanup'))
     .rejects.toThrow('active operation');
-}, 25_000);
+});
 
 test('concurrent workers submit a clone once and a polling outage retains every reservation', async () => {
   await harness.boss.offWork(DAY2_OPERATION_QUEUE);
@@ -297,7 +298,7 @@ test('concurrent workers submit a clone once and a polling outage retains every 
       },
     });
     expect(JSON.stringify(operation)).not.toContain('private-poll-outage');
-  }, { timeout: 9_000 });
+  }, { timeout: WAIT_TIME_MS });
   expect(adapter.databaseClones).toHaveLength(1);
   await expect(f.service.triggerDatabaseBackup('external', f.source)).rejects.toThrow('active operation');
   const discovered = await f.addExternal('polling-destination');
@@ -314,6 +315,6 @@ test('concurrent workers submit a clone once and a polling outage retains every 
   adapter.snapshots.delete(clone.id);
   await vi.waitFor(async () => {
     expect(await f.service.getOperation(clone.id)).toMatchObject({ status: 'succeeded', reconciliation: null });
-  }, { timeout: 10_000 });
+  }, { timeout: WAIT_TIME_MS });
   expect(adapter.databaseClones).toHaveLength(1);
-}, 22_000);
+});

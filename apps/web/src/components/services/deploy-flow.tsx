@@ -18,6 +18,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, Container, GitBranch, LayoutTemplate } from 'lucide-react';
 import { cn } from 'cn';
+import { CHOICE_CARD_TITLE, CHOICE_CARDS_CONTAINER, CHOICE_CARDS_GRID_2 } from '@/components/choice-cards';
 import { buttonVariants } from '@/components/ui/button';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { InlineAlert, Panel } from '@/components/workspace/primitives';
@@ -123,9 +124,9 @@ export function DeployFlow({
 
       {targetNotice && <InlineAlert tone="warning">{targetNotice}</InlineAlert>}
 
-      <fieldset className="grid min-w-0 gap-3">
+      <fieldset className={cn(CHOICE_CARDS_CONTAINER, 'grid min-w-0 gap-3')}>
         <legend className="mb-3 text-sm font-semibold">1. Source</legend>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className={cn(CHOICE_CARDS_GRID_2, 'gap-3')} data-testid="deploy-source-options">
           {SOURCES.map(({ id, title, description, icon: Icon }) => (
             <label key={id} className={cn(
               'flex cursor-pointer items-start gap-3 rounded-2xl border bg-card p-4 text-sm transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring',
@@ -135,7 +136,7 @@ export function DeployFlow({
                 className="sr-only" aria-describedby={`deploy-source-${id}`} />
               <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               <span className="min-w-0">
-                <span className="block font-medium">{title}</span>
+                <span className={CHOICE_CARD_TITLE}>{title}</span>
                 <span id={`deploy-source-${id}`} className="mt-0.5 block text-xs text-muted-foreground">{description}</span>
               </span>
             </label>

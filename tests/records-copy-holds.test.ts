@@ -10,6 +10,7 @@ import {
 import { ensureStructuralQueue, managedResources, runStructuralWorker, STRUCTURAL_CHANGE_QUEUE } from '../packages/db/src/managed-resources';
 import { firstChangeAfterRecords } from '../packages/db/src/records-rebuild';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 type Harness = Awaited<ReturnType<typeof createHarness>>;
 
@@ -53,11 +54,11 @@ describe('records-copy holds', () => {
     await ensureStructuralQueue(harness.boss);
     visible = (await newTarget(harness, 'seen')).id;
     hidden = (await newTarget(harness, 'hidden')).id;
-  }, 30_000);
+  });
   afterAll(async () => {
     await harness?.boss.offWork(STRUCTURAL_CHANGE_QUEUE, { wait: true }).catch(() => {});
     await harness?.close();
-  }, 20_000);
+  });
 
   test('a copy newer than this database refuses every change, and no confirmation lets one through', async () => {
     const environment = await environmentIn(harness, visible, 'newer');
@@ -76,10 +77,10 @@ describe('records-copy holds', () => {
     await hold(harness, environment.id, runningCopy);
     await runStructuralWorker(harness.pool, harness.boss, tofu);
     await expect.poll(async () => (await harness.pool.query(
-      'SELECT status, error_message FROM structural_changes WHERE id = $1', [change.id])).rows[0], { timeout: 15_000, interval: 200 })
+      'SELECT status, error_message FROM structural_changes WHERE id = $1', [change.id])).rows[0], { timeout: WAIT_TIME_MS, interval: 200 })
       .toEqual({ status: 'failed', error_message: recordsCopyHoldText('another_running_copy', OTHER_INSTANCE) });
     await harness.boss.offWork(STRUCTURAL_CHANGE_QUEUE, { wait: true });
-  }, 30_000);
+  });
 
   test('the summary shows holds only for projects the account reaches', async () => {
     const seen = await environmentIn(harness, visible, 'summary-seen');

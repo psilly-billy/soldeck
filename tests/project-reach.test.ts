@@ -19,6 +19,7 @@ import {
 import { FakeProjectLifecycleAdapter } from '../packages/core/src/fakes/project-deletion';
 import { forgetAccountLocalState } from '../apps/web/src/lib/account-local-state';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const A = 'a@example.com';
 const B = 'b@example.com';
@@ -65,8 +66,8 @@ beforeAll(async () => {
   onlyB = await connect('example-only-b', 'Only B');
   sees[A] = new Set([onlyA.projectId, shared.projectId]);
   sees[B] = new Set([shared.projectId, onlyB.projectId]);
-}, 60_000);
-afterAll(async () => { await harness?.close(); }, 30_000);
+});
+afterAll(async () => { await harness?.close(); });
 beforeEach(() => { offline = false; });
 
 describe('what each account can reach', () => {
@@ -347,11 +348,11 @@ describe('the worker', () => {
     const forShared = (await harness.boss.send(queue, { organizationId: ORG, environmentId: shared.environmentId }))!;
 
     // B can reach the shared project: that job runs as B. The other one is never started.
-    await expect.poll(() => ran, { timeout: 10_000 }).toEqual([shared.environmentId]);
+    await expect.poll(() => ran, { timeout: WAIT_TIME_MS }).toEqual([shared.environmentId]);
     await pause(2_500);
     expect(ran).toEqual([shared.environmentId]);
     // Put back every time the worker takes it: waiting, with no attempt used and no failure.
-    await expect.poll(() => jobState(queue, forOnlyA), { timeout: 5_000, interval: 50 }).toEqual({ state: 'created', retry_count: 0 });
+    await expect.poll(() => jobState(queue, forOnlyA), { timeout: WAIT_TIME_MS, interval: 50 }).toEqual({ state: 'created', retry_count: 0 });
     expect((await jobState(queue, forShared)).state).toBe('completed');
     const skipped = await backgroundHiddenTargets(harness.boss);
     expect(skipped).toContain(onlyA.id);
@@ -359,9 +360,9 @@ describe('the worker', () => {
     expect(skipped).not.toContain(onlyB.id);
 
     await saveSoldeckSession(harness.pool, A);
-    await expect.poll(() => ran, { timeout: 10_000 }).toEqual([shared.environmentId, onlyA.environmentId]);
-    await expect.poll(() => jobState(queue, forOnlyA), { timeout: 5_000 }).toEqual({ state: 'completed', retry_count: 0 });
-  }, 40_000);
+    await expect.poll(() => ran, { timeout: WAIT_TIME_MS }).toEqual([shared.environmentId, onlyA.environmentId]);
+    await expect.poll(() => jobState(queue, forOnlyA), { timeout: WAIT_TIME_MS }).toEqual({ state: 'completed', retry_count: 0 });
+  });
 
   test('a job that names a hidden project by its GCP project id waits too', async () => {
     const queue = `project-reach-${randomUUID()}`;
@@ -374,10 +375,10 @@ describe('the worker', () => {
     const id = (await harness.boss.send(queue, { projectId: onlyB.projectId }))!;
     await pause(2_500);
     expect(ran).toEqual([]);
-    await expect.poll(() => jobState(queue, id), { timeout: 5_000, interval: 50 }).toEqual({ state: 'created', retry_count: 0 });
+    await expect.poll(() => jobState(queue, id), { timeout: WAIT_TIME_MS, interval: 50 }).toEqual({ state: 'created', retry_count: 0 });
     await saveSoldeckSession(harness.pool, B);
-    await expect.poll(() => ran, { timeout: 10_000 }).toEqual([onlyB.projectId]);
-  }, 30_000);
+    await expect.poll(() => ran, { timeout: WAIT_TIME_MS }).toEqual([onlyB.projectId]);
+  });
 
   test('the scheduled sync skips projects the signed-in account cannot reach and leaves them due', async () => {
     await harness.pool.query(`UPDATE cloud_targets SET status = 'healthy' WHERE id = ANY($1::uuid[])`, [[onlyA.id, shared.id, onlyB.id]]);
@@ -393,7 +394,7 @@ describe('the worker', () => {
     // B signs in: its own project is synced now.
     await saveSoldeckSession(harness.pool, B);
     expect(await runDiscoverySchedulerTick(harness.pool, harness.boss)).toBe(1);
-  }, 30_000);
+  });
 });
 
 describe('the browser', () => {

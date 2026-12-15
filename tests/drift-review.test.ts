@@ -5,6 +5,7 @@ import { driftReview, externalResources, runDiscoveryWorker } from '../packages/
 import { compareDiscoverySnapshots, normalizeDriftResource } from '../packages/db/src/discovery-snapshots';
 import type { DiscoverySnapshot } from '../packages/core/src/drift-review';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const service = (nativeName: string, metadata: Record<string, unknown> = {}): DiscoveredExternalResource =>
   ({ resourceType: 'service', nativeName, region: 'us-central1', status: 'active', metadata });
@@ -65,7 +66,7 @@ test('a failed inventory snapshot breaks the chain and provider ownership filter
     const store = externalResources(harness.pool, harness.boss, target.organizationId);
     const scan = async (status: 'succeeded' | 'failed') => {
       const { discoveryId } = await store.requestDiscovery(target.id);
-      await expect.poll(() => store.readDiscoveryRun(target.id, discoveryId), { timeout: 8000 })
+      await expect.poll(() => store.readDiscoveryRun(target.id, discoveryId), { timeout: WAIT_TIME_MS })
         .toMatchObject({ inventory: { status } });
       return discoveryId;
     };
@@ -125,7 +126,7 @@ test('a failed inventory snapshot breaks the chain and provider ownership filter
   } finally {
     await harness.close();
   }
-}, 30_000);
+});
 
 test('the sync closes changes Soldeck finished itself, records it in Activity once, and leaves the rest open', async () => {
   const harness = await createHarness();
@@ -139,7 +140,7 @@ test('the sync closes changes Soldeck finished itself, records it in Activity on
     const store = externalResources(harness.pool, harness.boss, org);
     const scan = async () => {
       const { discoveryId } = await store.requestDiscovery(target.id);
-      await expect.poll(() => store.readDiscoveryRun(target.id, discoveryId), { timeout: 8000 })
+      await expect.poll(() => store.readDiscoveryRun(target.id, discoveryId), { timeout: WAIT_TIME_MS })
         .toMatchObject({ inventory: { status: 'succeeded' } });
       return discoveryId;
     };
@@ -215,7 +216,7 @@ test('the sync closes changes Soldeck finished itself, records it in Activity on
   } finally {
     await harness.close();
   }
-}, 40_000);
+});
 
 test('the state bucket Soldeck created in the project is closed by the sync; a similarly named bucket stays open', async () => {
   const harness = await createHarness();
@@ -228,7 +229,7 @@ test('the state bucket Soldeck created in the project is closed by the sync; a s
     const store = externalResources(harness.pool, harness.boss, target.organizationId);
     const scan = async () => {
       const { discoveryId } = await store.requestDiscovery(target.id);
-      await expect.poll(() => store.readDiscoveryRun(target.id, discoveryId), { timeout: 8000 })
+      await expect.poll(() => store.readDiscoveryRun(target.id, discoveryId), { timeout: WAIT_TIME_MS })
         .toMatchObject({ inventory: { status: 'succeeded' } });
     };
     const bucket = (nativeName: string): DiscoveredExternalResource =>
@@ -253,7 +254,7 @@ test('the state bucket Soldeck created in the project is closed by the sync; a s
   } finally {
     await harness.close();
   }
-}, 40_000);
+});
 
 test("Soldeck's own removals (secret, bucket, database, job) are closed by the sync; earlier missed items close on the next sync", async () => {
   const harness = await createHarness();
@@ -267,7 +268,7 @@ test("Soldeck's own removals (secret, bucket, database, job) are closed by the s
     const store = externalResources(harness.pool, harness.boss, org);
     const scan = async () => {
       const { discoveryId } = await store.requestDiscovery(target.id);
-      await expect.poll(() => store.readDiscoveryRun(target.id, discoveryId), { timeout: 8000 })
+      await expect.poll(() => store.readDiscoveryRun(target.id, discoveryId), { timeout: WAIT_TIME_MS })
         .toMatchObject({ inventory: { status: 'succeeded' } });
       return discoveryId;
     };
@@ -340,4 +341,4 @@ test("Soldeck's own removals (secret, bucket, database, job) are closed by the s
   } finally {
     await harness.close();
   }
-}, 40_000);
+});

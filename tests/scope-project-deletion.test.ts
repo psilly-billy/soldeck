@@ -7,8 +7,8 @@ import { hiddenEntityIds } from '../packages/db/src/project-reach';
 import { createHarness } from './harness';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 30_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 async function seedProject(suffix: string) {
   const projectId = `example-pdel-${suffix}-${randomUUID().slice(0, 6)}`;

@@ -4,7 +4,7 @@ import { classifyInstallMarker, INSTALL_TAKE_OVER_LABEL, ownInstallIds, shortIns
 import { environmentBackendStateKey, environmentStatePrefix } from '../../../packages/core/src/audit-teardown';
 import {
   buildEnvironmentRecords, environmentRecordsContentHash, environmentRecordsKey, EnvironmentRecordsError,
-  parseEnvironmentRecords, serializeEnvironmentRecords, type EnvironmentRecords,
+  noRecordsBucketMessage, parseEnvironmentRecords, serializeEnvironmentRecords, type EnvironmentRecords,
 } from '../../../packages/core/src/project-records';
 import {
   collectEnvironmentRecordsSource, DATABASE_SCHEMA_VERSION, ensureInstallInstance, getInstallIdentity, instanceScopeOf,
@@ -105,7 +105,7 @@ function when(time: string | null | undefined): string {
 
 /** `detail`: the other install's id, or for `unreadable` the object's key. */
 function problemMessage(
-  code: Exclude<RecordsCopyProblemCode, 'storage'>, candidate: RecordsCopyCandidate, detail?: string,
+  code: Exclude<RecordsCopyProblemCode, 'storage' | 'fake_cloud'>, candidate: RecordsCopyCandidate, detail?: string,
   details: Omit<RecordsCopyProblem, 'code' | 'message' | 'at'> = {},
 ): string {
   const otherInstallId = code === 'unreadable' ? undefined : detail;
@@ -113,7 +113,7 @@ function problemMessage(
   const location = `gs://${candidate.bucket}/${recordsKeyOf(candidate)}`;
   switch (code) {
     case 'no_bucket':
-      return 'This project has no records bucket yet. Soldeck creates it with the first change you apply, and saves the copy then.';
+      return noRecordsBucketMessage();
     case 'install_conflict':
       return `This environment belongs to another Soldeck install (${other}), so this install does not write its records copy. ` +
         `If this install replaces the original, choose "${INSTALL_TAKE_OVER_LABEL}" in Settings.`;
@@ -282,7 +282,7 @@ export async function runRecordsCopyPass(
    * A reason not to write. Those found in the database are looked at again on every pass (no
    * Google call); those found in the bucket (`recheck`) only after `RECORDS_COPY_RECHECK_MS`.
    */
-  async function problem(candidate: RecordsCopyCandidate, code: Exclude<RecordsCopyProblemCode, 'storage'>,
+  async function problem(candidate: RecordsCopyCandidate, code: Exclude<RecordsCopyProblemCode, 'storage' | 'fake_cloud'>,
     options: { forget?: boolean; detail?: string; recheck?: boolean; details?: Omit<RecordsCopyProblem, 'code' | 'message' | 'at'> } = {}) {
     // A problem already recorded from the database is not written again on every pass.
     if (!options.recheck && candidate.status?.problemCode === code && !(options.forget && candidate.status.contentHash)) return;

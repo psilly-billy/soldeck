@@ -141,7 +141,7 @@ test('upgrades an earlier version-29 installation with missing polling metadata'
       SELECT enabled, interval_minutes, next_run_at FROM target_discovery_schedules WHERE cloud_target_id = $1`, [target.id]))
       .resolves.toMatchObject({ rows: [{ enabled: false, interval_minutes: 1440, next_run_at: null }] });
   } finally { await harness.close(); }
-}, 30000);
+});
 
 test('upgrades a real version-44 database built by an older Soldeck (commit 6fd81a9), keeping its data', async () => {
   await withEmptyDatabase(async pool => {
@@ -168,7 +168,7 @@ test('upgrades a real version-44 database built by an older Soldeck (commit 6fd8
     const apps = await applications(pool, DEFAULT_ORGANIZATION_ID).listApplications();
     expect(apps.map(app => app.name)).toEqual(['upgrade-app']);
   });
-}, 60000);
+});
 
 test('refuses a database from a newer Soldeck, plainly and without changing it', async () => {
   const harness = await createHarness();
@@ -185,7 +185,7 @@ test('refuses a database from a newer Soldeck, plainly and without changing it',
     await expect(harness.pool.query('SELECT count(*)::int AS n FROM soldeck_migrations')).resolves
       .toMatchObject({ rows: [{ n: DATABASE_SCHEMA_VERSION + 1 }] });
   } finally { await harness.close(); }
-}, 30000);
+});
 
 test('refuses a non-empty database that Soldeck never set up, and adds nothing to it', async () => {
   await withEmptyDatabase(async pool => {
@@ -198,7 +198,7 @@ test('refuses a non-empty database that Soldeck never set up, and adds nothing t
       "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename");
     expect(rows.map(row => row.tablename)).toEqual(['customers']);
   });
-}, 30000);
+});
 
 test('an empty database is set up from scratch', async () => {
   await withEmptyDatabase(async pool => {
@@ -206,7 +206,7 @@ test('an empty database is set up from scratch', async () => {
     await expect(pool.query('SELECT max(version) AS v FROM soldeck_migrations')).resolves
       .toMatchObject({ rows: [{ v: DATABASE_SCHEMA_VERSION }] });
   });
-}, 60000);
+});
 
 test('the web app and the worker may start together: two migrations of one empty database apply each step once', async () => {
   await withEmptyDatabase(async pool => {
@@ -224,4 +224,4 @@ test('the web app and the worker may start together: two migrations of one empty
     await expect(pool.query('SELECT count(*)::int AS steps FROM soldeck_migrations')).resolves
       .toMatchObject({ rows: [{ steps: ledger.steps }] });
   });
-}, 60000);
+});

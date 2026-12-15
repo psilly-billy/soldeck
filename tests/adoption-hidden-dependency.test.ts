@@ -11,6 +11,7 @@ import { runResourceAdoptionWorker } from '../apps/worker/src/resource-adoption-
 import type { AdoptionDependency, OwnershipChange, OwnershipChangeStatus } from '../packages/core/src/resource-adoption';
 import { adoptionSummaryForReader, applications, DEFAULT_ORGANIZATION_ID, managedResources, resourceAdoption } from '../packages/db/src/index';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const org = DEFAULT_ORGANIZATION_ID;
 const VISIBLE_PROJECT = 'example-adopt-visible';
@@ -66,8 +67,8 @@ beforeAll(async () => {
   // The same name exists in the hidden project too, with the id a lookup by name alone would find first.
   await external(hiddenTarget, 'secret', 'api-key', 'global', '00000000-0000-4000-8000-000000000001');
   await runResourceAdoptionWorker(harness.pool, harness.boss, new DependencyAdapter());
-}, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+});
+afterAll(async () => { await harness?.close(); });
 
 const everything = { organizationId: org, actor: 'owner@example.com' } as const;
 const restricted = () => ({ organizationId: org, actor: 'restricted@example.com', hiddenCloudTargetIds: [hiddenTarget] }) as const;
@@ -79,7 +80,7 @@ async function setup(name: string, account: { organizationId: string; actor: str
   const service = resourceAdoption(harness.pool, harness.boss, account);
   const serviceId = await external(visibleTarget, 'service', name, REGION);
   async function wait(id: string, status: OwnershipChangeStatus) {
-    await expect.poll(async () => (await service.read(id)).status, { timeout: 10_000 }).toBe(status);
+    await expect.poll(async () => (await service.read(id)).status, { timeout: WAIT_TIME_MS }).toBe(status);
     return service.read(id);
   }
   return { environment, serviceId, service, wait };
@@ -113,7 +114,7 @@ it('the worker stores an inventory id only for a resource in the project of the 
   expect(JSON.stringify(row.preview)).not.toContain(inventory.hiddenSecret);
   expect(JSON.stringify(row.preview)).not.toContain(inventory.hiddenDatabase);
   expect(JSON.stringify(row.preview)).not.toContain(HIDDEN_NAMESAKE);
-}, 30_000);
+});
 
 it('a dependency in a hidden project reads exactly like one Soldeck does not know, in every answer', async () => {
   const subject = await setup('restricted-preview', restricted());
@@ -149,7 +150,7 @@ it('a dependency in a hidden project reads exactly like one Soldeck does not kno
   const full = byName((await resourceAdoption(harness.pool, harness.boss, everything).read(change.id)).preview?.dependencies);
   expect(full[`projects/${HIDDEN_PROJECT}/secrets/db-password`]).toEqual(dependency('secret', `projects/${HIDDEN_PROJECT}/secrets/db-password`, 'resolved'));
   expect(full[`${HIDDEN_PROJECT}:${REGION}:orders`]).toEqual(dependency('database', `${HIDDEN_PROJECT}:${REGION}:orders`, 'missing'));
-}, 40_000);
+});
 
 it('a preview stored with the id of a hidden resource (as older versions did) is read without it', async () => {
   const subject = await setup('older-preview', restricted());
@@ -173,7 +174,7 @@ it('a preview stored with the id of a hidden resource (as older versions did) is
   // The account that reaches the project still gets what is stored.
   const full = await resourceAdoption(harness.pool, harness.boss, everything).read(change.id);
   expect(full.preview?.dependencies[0]).toMatchObject({ externalResourceId: inventory.hiddenSecret, resolution: 'resolved' });
-}, 30_000);
+});
 
 it('approving and executing links and changes nothing in the hidden project', async () => {
   const before = await hiddenRows();
@@ -196,7 +197,7 @@ it('approving and executing links and changes nothing in the hidden project', as
     `SELECT count(*) AS rows FROM managed_resources mr JOIN environments e ON (e.organization_id, e.id) = (mr.organization_id, mr.environment_id)
      WHERE e.cloud_target_id = $1`, [hiddenTarget]);
   expect(counts.rows).toBe('0');
-}, 40_000);
+});
 
 it('the summary kept with an adopted service is read the same way, also one an older version stored with an id', async () => {
   const subject = await setup('kept-summary', everything);
@@ -239,7 +240,7 @@ it('the summary kept with an adopted service is read the same way, also one an o
   // The account that reaches every project gets what is stored.
   const full = await managedResources(harness.pool, harness.boss, everything).listForEnvironment(subject.environment.id);
   expect(full.find(resource => resource.id === done.managedResourceId)?.adoption?.dependencies).toEqual(stored);
-}, 40_000);
+});
 
 it('every place that returns the summary kept with an adopted service passes it through the reader', async () => {
   const { readFileSync } = await import('node:fs');

@@ -5,7 +5,9 @@
  * `ActivityTimeline`. It merges the audit history from GET /api/activity with the
  * live records the workspace already polls (structural changes, Deployments,
  * Operations, teardowns, cost scans, syncs). Work in flight stays actionable at the
- * top through `LiveItemCard`. Selecting a row opens it in the one inspector, which the workspace
+ * top through `LiveItemCard`, also with "Show each step separately" on; the list reports the items it
+ * shows (`useReportShownInFull`), and the live bar above the tabs shows those as a summary only, so a
+ * preview and its buttons appear once. Selecting a row opens it in the one inspector, which the workspace
  * renders (`?inspect=operation:{id}`, `deployment:{id}` or `activity:{auditEntryId}`).
  *
  * Accepts `?tab=activity&category=<key>` on the workspace URL; the legacy `&operationId=<id>` still
@@ -24,6 +26,7 @@ import { LiveItemCard } from './live-activity';
 import { isLiveActive, type LiveItem } from './model';
 import { Panel, SectionHeader } from './primitives';
 import { useWorkspace } from './workspace-context';
+import { useReportShownInFull } from './shown-in-full';
 
 export { AuditItemRows } from './billing-tab';
 
@@ -37,11 +40,15 @@ function readUrlFocus(): { category?: ActivityCategory } {
   }
 }
 
-function InProgress({ items, focusId }: { items: LiveItem[]; focusId: string | null }) {
+function InProgress({ items, focus }: { items: LiveItem[]; focus: { id: string; nonce: number } | null }) {
   const [toggled, setToggled] = useState<Readonly<Record<string, boolean>>>({});
+  const focusId = focus?.id ?? null;
+  // Every request opens the item again, also one the person collapsed after an earlier request.
   useEffect(() => {
-    if (focusId) setToggled(current => ({ ...current, [focusId]: true }));
-  }, [focusId]);
+    if (focus) setToggled(current => ({ ...current, [focus.id]: true }));
+  }, [focus]);
+  // The live bar shows these items as a summary only, so each appears in full once on the page.
+  useReportShownInFull(items.map(item => item.id));
   if (items.length === 0) return null;
   const isOpen = (item: LiveItem) =>
     toggled[item.id] ?? (item.phase === 'needs_confirmation' || item.phase === 'recovery_required');
@@ -80,15 +87,22 @@ export function ActivityTab() {
   const urlFocus = useRef(readUrlFocus());
   const [category, setCategory] = useState<ActivityCategory>(urlFocus.current.category ?? 'all');
   const [raw, setRaw] = useState(false);
-  const [focusItemId, setFocusItemId] = useState<string | null>(null);
+  const [focusItem, setFocusItem] = useState<{ id: string; nonce: number } | null>(null);
   const sectionRef = useRef<HTMLDivElement>(null);
+  const activeRef = useRef(activeItems);
+  activeRef.current = activeItems;
 
   /* Requests from the live bar, the header button, and resource sheets. */
   useEffect(() => {
     if (!activityFocus) return;
     if (activityFocus.category) setCategory(activityFocus.category);
+    else if (activityFocus.itemId) {
+      // A request to show one item must not land on a filter that hides it.
+      const item = activeRef.current.find(entry => entry.id === activityFocus.itemId);
+      if (item) setCategory(current => (current === 'all' || liveItemCategory(item) === current ? current : 'all'));
+    }
     if (activityFocus.operationId) openInspector({ kind: 'operation', id: activityFocus.operationId });
-    setFocusItemId(activityFocus.itemId ?? null);
+    setFocusItem(activityFocus.itemId ? { id: activityFocus.itemId, nonce: activityFocus.nonce } : null);
     const node = sectionRef.current;
     if (node && typeof node.scrollIntoView === 'function') {
       const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -138,7 +152,8 @@ export function ActivityTab() {
 
   return (
     <div ref={sectionRef} className="grid max-w-4xl scroll-mt-4 gap-6">
-      {!raw && <InProgress items={inFlight} focusId={focusItemId} />}
+      {/* Also with "Show each step separately" on: work waiting for the person must stay reachable. */}
+      <InProgress items={inFlight} focus={focusItem} />
 
       <ActivityTimeline
         scope="project"

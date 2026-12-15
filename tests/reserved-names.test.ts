@@ -64,4 +64,4 @@ test('the store refuses a new secret with a reserved variable name, and keeps se
   } finally {
     await close();
   }
-}, 30_000);
+});

@@ -93,13 +93,13 @@ beforeAll(async () => {
   }
   [low, mid, high] = seeded.sort((a, b) => a.targetId.localeCompare(b.targetId));
   all = [low, mid, high];
-}, 60_000);
+});
 
 afterAll(async () => {
   await stop?.();
   await database?.drop();
   vi.unstubAllEnvs();
-}, 60_000);
+});
 
 /**
  * Alice reaches only `low` and takes over an id that also covers `mid` and `high`. Before that,

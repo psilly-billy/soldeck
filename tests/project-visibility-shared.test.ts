@@ -114,7 +114,7 @@ beforeAll(async () => {
     pool,
     probe: { readProject: async projectId => ({ state: googleStates.get(projectId) ?? 'NOT_VISIBLE', deleteTime: null }) },
   }));
-}, 60_000);
+});
 
 afterAll(async () => {
   const { setProjectScopeDependencies } = await import('../apps/web/src/project-scope');
@@ -129,7 +129,7 @@ afterAll(async () => {
   await stop?.();
   await database?.drop();
   vi.unstubAllEnvs();
-}, 60_000);
+});
 
 describe('Account-scoping in shared lookups', () => {
   test('systemResourceConfig hides hidden state buckets while protecting shared former buckets generically', async () => {

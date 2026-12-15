@@ -10,6 +10,7 @@ import {
   backfillLegacyStateBuckets, findTargetStateRow, runStateMoveOperation, stateLocations, systemResourceConfig,
 } from '../packages/db/src/state-location';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 const org = DEFAULT_ORGANIZATION_ID;
@@ -17,8 +18,8 @@ const admin: ActorContext = { actor: 'state-admin', organizationId: org };
 const operator: ActorContext = { actor: 'state-operator', organizationId: org };
 const LEGACY = 'shared-legacy-state';
 
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 async function target(suffix: string, legacy: string | null = LEGACY) {
   const projectId = `state-${suffix}-${randomUUID().slice(0, 6)}`;
@@ -199,11 +200,11 @@ describe('state location resolver', () => {
     // The change finished: the put-off write lands by itself.
     await vi.waitFor(async () => {
       expect(await findTargetStateRow(harness.pool, org, id)).toMatchObject({ bucket: `${projectId}-soldeck-state`, source: 'project' });
-    }, { timeout: 10_000, interval: 50 });
+    }, { timeout: WAIT_TIME_MS, interval: 50 });
     await expect(resolve({ organizationId: org, projectId, cloudTargetId: id }))
       .resolves.toMatchObject({ bucket: `${projectId}-soldeck-state`, source: 'project' });
     expect(ensureBucket).toHaveBeenCalledTimes(1);
-  }, 30_000);
+  });
 
   it('a failed bucket creation is reported at once while the project row is locked', async () => {
     const { id, projectId } = await target('locked-fail', null);
@@ -222,7 +223,7 @@ describe('state location resolver', () => {
       await change.query('ROLLBACK').catch(() => undefined);
       change.release();
     }
-  }, 30_000);
+  });
 
   it('tells the store when the project bucket access was granted, so writes can ride out IAM propagation', async () => {
     const expectAccessPropagation = vi.fn();

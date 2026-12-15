@@ -77,8 +77,8 @@ function serviceFor(pool: Pool) {
 
 describe('one-click take-over and "No, this is a copy"', () => {
   let harness: Harness;
-  beforeAll(async () => { harness = await createHarness(); }, 30_000);
-  afterAll(async () => { await harness?.close(); }, 20_000);
+  beforeAll(async () => { harness = await createHarness(); });
+  afterAll(async () => { await harness?.close(); });
 
   test('asks admins once there are candidates; one click takes over every previous install', async () => {
     const target = await newTarget(harness, 'all');
@@ -165,8 +165,8 @@ describe('one-click take-over and "No, this is a copy"', () => {
 
 describe('another install seen recently: one click asks first', () => {
   let harness: Harness;
-  beforeAll(async () => { harness = await createHarness(); }, 30_000);
-  afterAll(async () => { await harness?.close(); }, 20_000);
+  beforeAll(async () => { harness = await createHarness(); });
+  afterAll(async () => { await harness?.close(); });
 
   test('one click asks first (409 confirmation_required) on the server and the route; typing the id still works', async () => {
     const target = await newTarget(harness, 'live');
@@ -249,8 +249,8 @@ describe('forgetting a copied environment\'s record', () => {
   beforeAll(async () => {
     harness = await createHarness();
     targetId = (await newTarget(harness, 'forget')).id;
-  }, 30_000);
-  afterAll(async () => { await harness?.close(); }, 20_000);
+  });
+  afterAll(async () => { await harness?.close(); });
 
   async function jobCount() {
     const { rows: [row] } = await harness.pool.query<{ count: number }>('SELECT count(*)::int AS count FROM pgboss.job');
@@ -315,7 +315,7 @@ describe('forgetting a copied environment\'s record', () => {
     expect(entry.details).toMatchObject({
       name: 'hotel', conflictKind: 'copied_database', managedResourceRecords: 1, cloudResourcesChanged: false,
     });
-  }, 30_000);
+  });
 
   test('(d) every other change to a copied environment asks first (copied_database)', async () => {
     const environment = await environmentIn(harness, targetId, 'kilo');
@@ -342,8 +342,8 @@ describe('forgetting a copied environment\'s record', () => {
 
 describe('the guard trigger\'s refusal through a real route', () => {
   let harness: Harness;
-  beforeAll(async () => { harness = await createHarness(); }, 30_000);
-  afterAll(async () => { await harness?.close(); }, 20_000);
+  beforeAll(async () => { harness = await createHarness(); });
+  afterAll(async () => { await harness?.close(); });
 
   /**
    * A pool on which the explicit install-conflict checks see nothing, so the request reaches the
@@ -394,8 +394,8 @@ describe('the guard trigger\'s refusal through a real route', () => {
 
 describe('pnpm doctor --take-over', () => {
   let harness: Harness;
-  beforeAll(async () => { harness = await createHarness(); }, 30_000);
-  afterAll(async () => { await harness?.close(); }, 20_000);
+  beforeAll(async () => { harness = await createHarness(); });
+  afterAll(async () => { await harness?.close(); });
 
   function terminal(answers: (string | null)[], interactive = true) {
     const output: string[] = [];
@@ -501,5 +501,5 @@ describe('pnpm doctor --take-over', () => {
     expect(checks.takeOverFromTerminal).toBeTypeOf('function');
     const source = (await import('node:fs')).readFileSync('scripts/soldeck/checks.ts', 'utf8');
     expect(source).toContain(`const DEFAULT_ORGANIZATION_ID = '${org}'`);
-  }, 30_000);
+  });
 });

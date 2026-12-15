@@ -46,7 +46,7 @@ afterAll(async () => {
   await stop?.();
   await database?.drop();
   vi.unstubAllEnvs();
-}, 60_000);
+});
 
 /** The spellings of one id that PostgreSQL reads as the same row. */
 function spellings(id: string): string[] {

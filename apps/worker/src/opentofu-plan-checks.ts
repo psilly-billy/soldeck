@@ -1,6 +1,8 @@
 // Reading an OpenTofu plan and the checks that refuse a plan before it is saved or applied.
 import type { PlannedResource, StructuralChangeDiff } from '@soldeck/core';
 import { planNameMap, planResourceLabel, planResourceName } from './plan-names';
+import { plannedSettingsByAddress, type ServiceSentencesByAddress } from './plan-setting-changes';
+import { SETTING_LINE_INDENT } from '../../../packages/core/src/setting-change-words';
 import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 
 interface PlanEvent {
@@ -12,8 +14,17 @@ interface PlanEvent {
   changes?: { add: number; change: number; remove: number };
 }
 
-export function parseOpenTofuPlan(stdout: string, resources: readonly PlannedResource[] = [], view?: TofuPlanView) {
+/**
+ * The change preview: one line per resource the plan creates, updates, deletes or replaces, named as
+ * the user named it, and under each the settings that change ("Max instances: 1 → 2"), read from the
+ * saved plan `view` (plan-setting-changes.ts). `services` is what the Service sentences name
+ * (service-env.ts), so a variable is named once: by its sentence or under its Service.
+ */
+export function parseOpenTofuPlan(
+  stdout: string, resources: readonly PlannedResource[] = [], view?: TofuPlanView, services: ServiceSentencesByAddress = {},
+) {
   const names = planNameMap(resources, view);
+  const settings = plannedSettingsByAddress(view, services);
   const lines: string[] = [];
   let diffSummary: StructuralChangeDiff | undefined;
 
@@ -34,7 +45,9 @@ export function parseOpenTofuPlan(stdout: string, resources: readonly PlannedRes
     const descriptions: Record<string, string> = {
       create: '+ Create', update: '~ Update', delete: '- Delete', replace: '-/+ Replace',
     };
-    if (Object.hasOwn(descriptions, action)) lines.push(`${descriptions[action]} ${label}${name ? ' ' + name : ''}`);
+    if (!Object.hasOwn(descriptions, action)) continue;
+    lines.push(`${descriptions[action]} ${label}${name ? ' ' + name : ''}`);
+    if (action !== 'delete') lines.push(...settings.get(resource.addr) ?? []);
   }
 
   if (!diffSummary) throw new Error('OpenTofu did not return a plan summary.');
@@ -82,7 +95,10 @@ export function collapseInstallLabelOnlyUpdates(
   for (const line of quiet) {
     const at = lines.indexOf(line);
     if (at < 0) continue;
-    lines.splice(at, 1);
+    // With its setting lines, if any (only the label changes, so there are none to lose).
+    let end = at + 1;
+    while (end < lines.length && lines[end]!.startsWith(SETTING_LINE_INDENT)) end += 1;
+    lines.splice(at, end - at);
     collapsed += 1;
   }
   if (!collapsed) return planOutput;

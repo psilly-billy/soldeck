@@ -87,7 +87,7 @@ describe('StateLocationPanel', () => {
   it('explains a bucket that is not created yet, with no grant flow', async () => {
     stub({ ...base, error: { code: 'permission_denied', message: 'you@example.com is not allowed to create the state bucket.', at: observedAt } });
     renderPanel();
-    expect(await screen.findByText('Not created yet')).toBeTruthy();
+    expect(await screen.findByText('Not used yet')).toBeTruthy();
     // Stored worker wording is shown in plain words ("state bucket" becomes "records bucket").
     expect(screen.getByText(/is not allowed to create the records bucket/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Grant storage access/ })).toBeNull();

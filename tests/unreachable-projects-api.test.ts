@@ -104,13 +104,13 @@ beforeAll(async () => {
   lifecycle.states.set(THEIRS, { state: 'NOT_VISIBLE', deleteTime: null });
   lifecycle.states.set(SHARED, { state: 'NOT_VISIBLE', deleteTime: null });
   await google(MINE, 'NOT_VISIBLE');
-}, 60_000);
+});
 
 afterAll(async () => {
   await stop?.();
   await database?.drop();
   vi.unstubAllEnvs();
-}, 60_000);
+});
 
 describe('projects this account can no longer reach', () => {
   test('are listed by ID when this account reached them, counted only when no account ever did, and are not listed as projects', async () => {

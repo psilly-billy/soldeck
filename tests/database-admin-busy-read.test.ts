@@ -19,8 +19,8 @@ import { createHarness } from './harness';
 let harness: Awaited<ReturnType<typeof createHarness>>;
 const admin = { actor: 'test-admin', organizationId: org } as const;
 
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 /** Cloud SQL Admin's answer when the per-minute read quota is used up. */
 function quotaExceeded() {

@@ -19,6 +19,7 @@ import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { ensureStructuralQueue, managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
 import { approvalOf } from './change-approval';
+import { WAIT_TIME_MS } from './wait-time';
 
 const serviceSpec = {
   name: 'checkout', port: 8080, cpuPreset: '1', memoryPreset: '512Mi',
@@ -85,7 +86,7 @@ describe('Review changes to resources before they are applied', () => {
     await expect.poll(async () => {
       status = (await service().getChange(changeId)).status;
       return ['planning', 'applying'].includes(status) ? 'busy' : 'settled';
-    }, { timeout: 11000, interval: 100 }).toBe('settled');
+    }, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('settled');
     return service().getChange(changeId);
   }
 
@@ -233,7 +234,7 @@ describe('Review changes to resources before they are applied', () => {
     const env = await environment('teardown-reviewed', { reviewChanges: true });
     const teardowns = cloudAuditsAndTeardown(harness.pool, harness.boss, DEFAULT_ORGANIZATION_ID);
     const started = await teardowns.requestTeardown(env.id, undefined, new Set(['permanent_delete']));
-    await expect.poll(async () => (await teardowns.getTeardown(started.id)).status, { timeout: 11000, interval: 100 })
+    await expect.poll(async () => (await teardowns.getTeardown(started.id)).status, { timeout: WAIT_TIME_MS, interval: 100 })
       .toBe('awaiting_confirmation');
     expect(destroyContexts.find(context => context.teardownId === started.id)?.mayCreateRecordsBucket).toBe(false);
   });

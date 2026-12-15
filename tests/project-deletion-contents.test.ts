@@ -16,8 +16,8 @@ const OTHER_INSTALL = '11111111-1111-4111-8111-111111111111';
 const OTHER_ENV = '22222222-2222-4222-8222-222222222222';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 30_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 let serial = 0;
 async function newProject() {

@@ -36,6 +36,7 @@ import {
 import { DATABASE_SCHEMA_VERSION } from '../packages/db/src/schema-version';
 import { createHarness } from './harness';
 import { withoutDefaultEnvironment } from './project-registration-fixtures';
+import { WAIT_TIME_MS } from './wait-time';
 
 /*
  * "Rebuild this environment here": records copies written by another install (the format of
@@ -49,8 +50,8 @@ const org = DEFAULT_ORGANIZATION_ID;
 const admin = { organizationId: org, actor: 'admin@example.test' };
 let harness: Awaited<ReturnType<typeof createHarness>>;
 
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 const HOUR = 60 * 60 * 1000;
 const OLD = new Date(Date.now() - 72 * HOUR).toISOString();
@@ -613,7 +614,7 @@ describe('after the take-over every kind is managed here again', () => {
     const service = externalResources(harness.pool, harness.boss, org);
     const sync = async () => {
       const { discoveryId } = await service.requestDiscovery(target.id);
-      await expect.poll(async () => (await service.readDiscoveryRun(target.id, discoveryId)).inventory.status, { timeout: 15_000 })
+      await expect.poll(async () => (await service.readDiscoveryRun(target.id, discoveryId)).inventory.status, { timeout: WAIT_TIME_MS })
         .toBe('succeeded');
       return service.listForCloudTarget(target.id);
     };
@@ -641,7 +642,7 @@ describe('after the take-over every kind is managed here again', () => {
       'SELECT resource_type AS type FROM managed_resources WHERE environment_id = $1 ORDER BY resource_type', [env]);
     expect(rows.map(row => row.type)).toEqual(['bucket', 'database', 'job', 'secret', 'service']);
     expect((await installIdentitySummary(harness.pool, org)).conflicts.filter(conflict => conflict.environmentId === env)).toEqual([]);
-  }, 60_000);
+  });
 });
 
 describe('"This is mine" points to the rebuild', () => {

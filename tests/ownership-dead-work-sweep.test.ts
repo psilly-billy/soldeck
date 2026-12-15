@@ -61,5 +61,5 @@ describe('dead and expired ownership changes are recorded by the worker', () => 
     expect(await statusOf(work.preview)).toBe('expired');
     const { rows } = await harness.pool.query(`SELECT name FROM pgboss.schedule WHERE name = 'resource-ownership-reconciliation'`);
     expect(rows).toHaveLength(1);
-  }, 30000);
+  });
 });

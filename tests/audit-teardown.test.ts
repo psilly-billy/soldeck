@@ -36,6 +36,7 @@ import { ensureStructuralQueue, managedResources, runStructuralWorker } from '..
 import { migrateAuditsAndTeardowns } from '../packages/db/src/migrations/005-audits-and-teardowns';
 import { createHarness } from './harness';
 import { approvalOf } from './change-approval';
+import { WAIT_TIME_MS } from './wait-time';
 
 type TeardownSavedPlanIdentity = Pick<TeardownSavedPlan, 'planRef' | 'planDigest'>;
 
@@ -224,7 +225,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
       }
       await new Promise(resolve => setTimeout(resolve, 100));
     }
-  }, 30000);
+  });
 
   afterAll(async () => {
     await harness?.close();
@@ -326,7 +327,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
         }),
       ]),
     );
-  }, 25000);
+  });
 
   it('reclaims a cloud audit after its original worker lease expires', async () => {
     const { rows: [{ id }] } = await harness.pool.query<{ id: string }>(`
@@ -440,7 +441,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
         }),
       ]),
     );
-  }, 25000);
+  });
 
   it('requires destroy preview and exact typed confirmation on Protected Environments, and audits all steps', async () => {
     const prodEnv = await createEnvironment('production', 'protected');
@@ -517,7 +518,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
         }),
       ]),
     );
-  }, 25000);
+  });
 
   it('rejects teardown when an active structural change is in progress and marks teardown failed if post-audit finds remaining billable resources', async () => {
     // 1. Active structural change blocks teardown with 409 EnvironmentLockedError.
@@ -579,7 +580,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
         }),
       ]),
     );
-  }, 25000);
+  });
 
   it('blocks application deletion and structural changes during planning and after a partial network failure', async () => {
     const env = await createEnvironment('delayed-vpc');
@@ -614,10 +615,10 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
     await harness.boss.send(ENVIRONMENT_TEARDOWN_QUEUE, { organizationId: DEFAULT_ORGANIZATION_ID, teardownId: started.id });
     await service.reconcileEnvironmentTeardown(started.id, { action: 'reverify_and_resume' });
     await expect.poll(async () => (await service.getTeardown(started.id)).recoveryReason,
-      { timeout: 11000 }).toMatch(/Create a fresh plan/);
+      { timeout: WAIT_TIME_MS }).toMatch(/Create a fresh plan/);
     expect(destroyAttempts.filter(id => id === env.id)).toHaveLength(1);
     expect((await service.getTeardown(started.id)).confirmedPlanDigest).toBe(failed.planDigest);
-  }, 25000);
+  });
 
   it('reverifies a completed destroy after an ambiguous failure and resumes the post-teardown audit', async () => {
     const env = await createEnvironment('ambiguous-destroy');
@@ -639,7 +640,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
     expect(destroyAttempts.filter(id => id === env.id)).toHaveLength(1);
     expect(postAuditContexts.find(call => call.environmentId === env.id)?.destroyedResources)
       .toMatchObject([{ name: 'applied-api' }]);
-  }, 25000);
+  });
 
   it('rejects a tampered saved plan and requires fresh Protected confirmation after replan', async () => {
     const env = await createEnvironment('protected-replan', 'protected');
@@ -665,7 +666,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
     expect(destroyAttempts).not.toContain(env.id);
     await service.confirmTeardown(started.id, env.name, fresh.planDigest);
     await waitForTeardown(env.id, started.id, 'destroyed');
-  }, 25000);
+  });
 
   it('releases the lock the user confirmed, by its lock ID only, before the teardown is prepared again', async () => {
     const env = await createEnvironment('teardown-lock-release', 'protected');
@@ -684,7 +685,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
     const { rows: [entry] } = await harness.pool.query<{ details: Record<string, unknown> }>(`SELECT details FROM audit_log
       WHERE action = 'environment_teardown_recovery_requested' AND details->>'teardownId' = $1 ORDER BY id DESC LIMIT 1`, [started.id]);
     expect(entry?.details).toMatchObject({ action: 'replan', releasedLockId: '1797311077271413' });
-  }, 25000);
+  });
 
   it('blocks teardown during structural recovery_required or active deployment and attributes authenticated actors', async () => {
     const recoveryEnv = await createEnvironment('recovery-locked', 'protected');
@@ -729,7 +730,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
         { actor: 'alice-admin@example.com', action: 'cloud_audit_requested' },
       ]),
     );
-  }, 25000);
+  });
 
   it('selects only this Environment deployment artifacts when another Environment has a same-named service and shared bucket, keeping promoted digests', async () => {
     const envA = await createEnvironment('artifact-env-a', 'standard');
@@ -832,7 +833,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
         notes: expect.stringMatching(/Kept:/),
       }),
     ]);
-  }, 25000);
+  });
 
   it('fails teardown and lists artifact cleanup errors in postAuditItems when artifacts cannot be deleted', async () => {
     const env = await createEnvironment('artifact-fail-env', 'standard');
@@ -881,7 +882,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
         notes: expect.stringMatching(/Permission denied/),
       }),
     ]);
-  }, 25000);
+  });
 
   it('never cleans up artifacts before destroy succeeds (awaiting confirmation or failed destroy)', async () => {
     // 1. Protected environment awaiting confirmation must not clean up artifacts.
@@ -932,7 +933,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
     } finally {
       destroyAdapter.setFailure({ organizationId: DEFAULT_ORGANIZATION_ID, id: failDestroyEnv.id }, null);
     }
-  }, 25000);
+  });
 
   it('persists deployment artifacts across a worker crash in auditing and still cleans them on retry after deployments cascade-delete', async () => {
     const env = await createEnvironment('artifact-crash-retry', 'standard');
@@ -997,7 +998,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
     expect(calls[1].sourceArchives).toEqual([
       expect.objectContaining({ deploymentId: depId, bucket: 'shared-github-source', object: archiveObject, generation: '5555' }),
     ]);
-  }, 25000);
+  });
 
   it('requests tfstate bucket object cleanup with exact environment paths only after successful destroy and surfaces leftovers in post-audit', async () => {
     const env = await createEnvironment('state-cleanup-env', 'standard');
@@ -1055,5 +1056,5 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
         notes: expect.stringMatching(/OpenTofu state object/),
       }),
     ]);
-  }, 25000);
+  });
 });

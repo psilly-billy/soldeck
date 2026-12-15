@@ -32,8 +32,8 @@ function configFor(stateBucket: string | null): SystemResourceConfig {
 beforeAll(async () => {
   harness = await createHarness();
   await runOperationsWorker(harness.pool, harness.boss, new FakeDay2OperationsAdapter(), port);
-}, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+});
+afterAll(async () => { await harness?.close(); });
 
 async function bucketFixture(suffix: string, labels: Record<string, string> = {}) {
   const projectId = `test-system-${suffix}`;
@@ -79,7 +79,7 @@ test('the state bucket: the detail lists the warning, admission asks first and p
   expect(enqueue).toHaveBeenCalledTimes(1);
   const { rows: [operation] } = await harness.pool.query('SELECT parameters FROM operations WHERE id = $1', [operationId]);
   expect(operation.parameters.authorization.confirmedOverrides).toEqual(['not_created_by_soldeck', 'state_bucket', 'not_empty']);
-}, 20_000);
+});
 
 test('a bucket whose live labels mark it as part of Soldeck is a system_resource warning', async () => {
   const { id, input } = await bucketFixture('labelled', { 'soldeck-system': 'true' });
@@ -94,7 +94,7 @@ test('a bucket whose live labels mark it as part of Soldeck is a system_resource
   await admitExternalBucketDelete(harness.pool, harness.boss, bucketAdmin, port, id,
     { ...input, confirmOverrides: ['system_resource', 'not_empty'] }, enqueue, configFor(null));
   expect(enqueue).toHaveBeenCalledTimes(1);
-}, 20_000);
+});
 
 test('the worker step stops a queued delete when the bucket has since become a system resource the user did not accept', async () => {
   const { id, name, input } = await bucketFixture('worker');
@@ -111,7 +111,7 @@ test('the worker step stops a queued delete when the bucket has since become a s
   const { rows: [row] } = await harness.pool.query('SELECT status, result FROM operations WHERE id = $1', [operationId]);
   expect(row).toMatchObject({ status: 'failed', result: { errorCode: 'confirmation_required' } });
   expect(port.calls.slice(calls).filter(call => call.bucketName === name && /delete/i.test(call.method))).toHaveLength(0);
-}, 20_000);
+});
 
 test('adoption asks before taking a resource labelled as a Soldeck system resource', async () => {
   const target = await harness.targets.register({ projectId: 'test-system-adopt', displayName: 'Adopt', defaultRegion: 'us-central1' });
@@ -127,7 +127,7 @@ test('adoption asks before taking a resource labelled as a Soldeck system resour
     .rejects.toMatchObject(SYSTEM);
   const { rowCount } = await harness.pool.query('SELECT 1 FROM resource_ownership_changes WHERE external_resource_id = $1', [external.id]);
   expect(rowCount).toBe(0);
-}, 20_000);
+});
 
 test('the unlabelled GitHub webhook service is listed as a system resource and adoption asks first, by name', async () => {
   const target = await harness.targets.register({ projectId: 'test-system-webhook', displayName: 'Webhook', defaultRegion: 'us-central1' });
@@ -149,7 +149,7 @@ test('the unlabelled GitHub webhook service is listed as a system resource and a
     .rejects.toMatchObject(SYSTEM);
   const { rowCount } = await harness.pool.query('SELECT 1 FROM resource_ownership_changes WHERE external_resource_id = $1', [webhook.id]);
   expect(rowCount).toBe(0);
-}, 20_000);
+});
 
 test('a new service may take the webhook receiver name only outside the project that hosts the receiver', async () => {
   await ensureStructuralQueue(harness.boss);
@@ -197,4 +197,4 @@ test('a new service may take the webhook receiver name only outside the project 
   } finally {
     vi.unstubAllEnvs();
   }
-}, 30_000);
+});

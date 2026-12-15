@@ -9,6 +9,7 @@ import { RecordsCopyLineView } from './records-copy-line';
  */
 export async function RecordsCopyLine({ organizationId, environmentId }: { organizationId: string; environmentId: string }) {
   const { pool } = await getRuntime();
-  const status = await readRecordsCopyStatus(pool, organizationId, environmentId);
+  const status = await readRecordsCopyStatus(pool, organizationId, environmentId,
+    { fake: process.env.SOLDECK_USE_FAKE_CLOUD === 'true' });
   return status ? <RecordsCopyLineView status={status} /> : null;
 }

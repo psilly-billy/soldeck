@@ -106,7 +106,7 @@ test('giving a role to a workload identity, a workforce identity or a GKE worklo
     }
     for (const entry of await details('iam_binding_revoke', 'requested')) expect(entry).not.toHaveProperty('confirmedWarnings');
   } finally { await harness.close(); }
-}, 60_000);
+});
 
 test('a basic role for an identity from outside Google asks both warnings in one answer', async () => {
   const harness = await setup();
@@ -147,7 +147,7 @@ test('a basic role for an identity from outside Google asks both warnings in one
       code: 'confirmation_required', warnings: [expect.objectContaining({ code: 'basic_role' })],
     });
   } finally { await harness.close(); }
-}, 60_000);
+});
 
 test('adding an identity from outside Google as a member asks external_identity; changing it down or removing it does not', async () => {
   const harness = await setup();
@@ -217,7 +217,7 @@ test('a Google account, a group and a service account are not asked external_ide
       expect(await members('roles/viewer')).toContain(member);
     }
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('giving a role to everyone or to a whole domain asks public_access, then does it and records the answer', async () => {
   const harness = await setup();
@@ -261,7 +261,7 @@ test('giving a role to everyone or to a whole domain asks public_access, then do
       code: 'confirmation_required', warnings: [expect.objectContaining({ code: 'public_access' })],
     });
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('shows Google\'s own reason when Google does not accept the member', async () => {
   const harness = await setup();
@@ -292,7 +292,7 @@ test('shows Google\'s own reason when Google does not accept the member', async 
     await expect(service.mutateBinding(id, { ...await binding('grant', 'domain:other.example'), confirmOverrides: ['public_access'] }))
       .rejects.toMatchObject({ code: 'provider_rejected', status: 400, message: expect.stringContaining('organization policy') });
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('removes a deleted account, with one role or with Remove member, and never gives it access', async () => {
   const harness = await setup();
@@ -314,7 +314,7 @@ test('removes a deleted account, with one role or with Remove member, and never 
       .resolves.toMatchObject({ status: 'succeeded', revokedRoles: ['roles/owner'] });
     expect(await members('roles/owner')).toEqual(['user:owner@example.com']);
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('adds, changes and removes everyone and a domain as members', async () => {
   const harness = await setup();
@@ -341,4 +341,4 @@ test('adds, changes and removes everyone and a domain as members', async () => {
       .toEqual([expect.objectContaining({ confirmedWarnings: [expect.objectContaining({ code: 'public_access' })] }),
         expect.objectContaining({ confirmedWarnings: [expect.objectContaining({ code: 'public_access' })] })]);
   } finally { await harness.close(); }
-}, 30_000);
+});

@@ -9,6 +9,7 @@ import { OperationLeaseLostError } from '../packages/db/src/operation-provider-s
 import { DAY2_OPERATION_QUEUE, day2Operations, runOperationsWorker } from '../packages/db/src/operations';
 import { bucketAdmin, bucketDeleteRequest, bucketMetadata, objectVersion } from './bucket-fixtures';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 const port = new FakeBucketsAdapter();
@@ -17,8 +18,8 @@ const org = bucketAdmin.organizationId;
 beforeAll(async () => {
   harness = await createHarness();
   await runOperationsWorker(harness.pool, harness.boss, new FakeDay2OperationsAdapter(), port);
-}, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+});
+afterAll(async () => { await harness?.close(); });
 
 async function fixture(suffix: string, ...objects: ReturnType<typeof objectVersion>[]) {
   const projectId = `test-buckets-${suffix}`;
@@ -47,7 +48,7 @@ const admit = (id: string, input: unknown) =>
   requestExternalBucketDelete(harness.pool, harness.boss, bucketAdmin, port, id, input);
 const listOperation = (id: string) => harness.pool.query('SELECT status, result FROM operations WHERE id = $1', [id])
   .then(({ rows }) => rows[0]);
-const waitForStatus = (id: string, status: string) => expect.poll(() => listOperation(id), { timeout: 15_000 })
+const waitForStatus = (id: string, status: string) => expect.poll(() => listOperation(id), { timeout: WAIT_TIME_MS })
   .toMatchObject({ status });
 
 test('admission keeps the hard checks (identity, emptiness, retention) and asks once before Soldeck-specific risks', async () => {
@@ -106,7 +107,7 @@ test('admission keeps the hard checks (identity, emptiness, retention) and asks 
   });
   expect(stored.parameters).not.toHaveProperty('confirmOverrides');
   await waitForStatus(accepted.correlationId, 'succeeded');
-}, 20_000);
+});
 
 test('a bucket holding Soldeck state is a state_bucket warning; confirmed, it is emptied and deleted', async () => {
   const { id, name, input } = await fixture('state', objectVersion('soldeck/org/env/default.tfstate'), objectVersion('data.csv'));
@@ -127,7 +128,7 @@ test('a bucket holding Soldeck state is a state_bucket warning; confirmed, it is
     authorization: { confirmedOverrides: ['not_created_by_soldeck', 'state_bucket', 'not_empty'] },
     confirmedWarnings: [{ code: 'not_created_by_soldeck' }, { code: 'state_bucket' }, { code: 'not_empty' }],
   });
-}, 20_000);
+});
 
 test('emptying a bucket another Environment manages asks both things, each under its own code', async () => {
   const { id, target, name, input } = await fixture('both', objectVersion('data.csv'));
@@ -151,7 +152,7 @@ test('emptying a bucket another Environment manages asks both things, each under
   });
   const accepted = await admit(id, { ...payload, confirmOverrides: ['in_use', 'not_empty'] });
   await waitForStatus(accepted.correlationId, 'succeeded');
-}, 20_000);
+});
 
 test('the worker stops when it finds a risk the user did not confirm (Soldeck state appeared after admission)', async () => {
   const { id, name, input, metadata } = await fixture('late');
@@ -165,7 +166,7 @@ test('the worker stops when it finds a risk the user did not confirm (Soldeck st
   await runBucketOperation(harness.pool, harness.boss, port, { ...operation, operationType: 'bucket_delete' as const }, lease, enqueue);
   expect(await listOperation(operationId)).toMatchObject({ status: 'failed', result: { errorCode: 'confirmation_required' } });
   expect(port.calls.filter(call => call.bucketName === name && call.method.startsWith('delete'))).toHaveLength(0);
-}, 20_000);
+});
 
 test('persists batches, reconciles a lost final response and ignores an inventory scan started before deletion', async () => {
   const objects = Array.from({ length: 103 }, (_, index) => objectVersion(`folder/${index}`));
@@ -209,10 +210,10 @@ test('persists batches, reconciles a lost final response and ignores an inventor
     releaseScan();
   }
   await expect.poll(async () => (await discovery.readDiscoveryRun(target.id, discoveryId)).inventory.status,
-    { timeout: 10_000 }).toBe('succeeded');
+    { timeout: WAIT_TIME_MS }).toBe('succeeded');
   expect((await harness.pool.query('SELECT id FROM external_resources WHERE cloud_target_id = $1 AND native_name = $2',
     [target.id, name])).rowCount).toBe(0);
-}, 30_000);
+});
 
 test('fails on object holds without clearing them or deleting the bucket', async () => {
   const { id, name, input } = await fixture('held', { ...objectVersion(), eventBasedHold: true });
@@ -222,7 +223,7 @@ test('fails on object holds without clearing them or deleting the bucket', async
     result: { deletedGenerationCount: 0, errorCode: 'object_hold' },
   });
   expect(port.calls.filter(call => call.bucketName === name && call.method.startsWith('delete'))).toHaveLength(0);
-}, 20_000);
+});
 
 test('checkpoints successful generations before failing a partially completed batch', async () => {
   const versions = [objectVersion('one'), objectVersion('two'), objectVersion('three')];
@@ -237,7 +238,7 @@ test('checkpoints successful generations before failing a partially completed ba
   const retained = await port.listObjectVersions({ projectId: input.expectedIdentity.projectId, bucketName: name }, { maxResults: 100 });
   expect(retained.items).toEqual([versions[0]]);
   expect((await harness.pool.query('SELECT id FROM external_resources WHERE id = $1', [id])).rowCount).toBe(1);
-}, 20_000);
+});
 
 test('fences a worker with a superseded lease before any provider request', async () => {
   const { id, name, input } = await fixture('lease');
@@ -255,7 +256,7 @@ test('fences a worker with a superseded lease before any provider request', asyn
   await runBucketOperation(harness.pool, harness.boss, port, request, lease, enqueue);
   expect(await listOperation(operationId)).toMatchObject({ status: 'succeeded' });
   expect(port.calls.filter(call => call.bucketName === name && call.method === 'deleteBucket')).toHaveLength(1);
-}, 20_000);
+});
 
 test('reconciliation detects a replacement even when it shares the approved metageneration', async () => {
   const { id, name, input, metadata } = await fixture('replacement');
@@ -274,7 +275,7 @@ test('reconciliation detects a replacement even when it shares the approved meta
   } finally {
     spy.mockRestore();
   }
-}, 20_000);
+});
 
 test('the database itself checks bucket delete parameters and allows one active delete per bucket and one per request', async () => {
   const { pool } = harness;

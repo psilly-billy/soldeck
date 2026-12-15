@@ -5,6 +5,7 @@ import { runResourceAdoptionWorker } from '../apps/worker/src/resource-adoption-
 import { applications, DEFAULT_ORGANIZATION_ID, managedResources, resourceAdoption } from '../packages/db/src/index';
 import type { OwnershipChangeStatus } from '../packages/core/src/resource-adoption';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const org = DEFAULT_ORGANIZATION_ID;
 const operator = { organizationId: org, actor: 'operator@example.test' } as const;
@@ -19,7 +20,7 @@ beforeAll(async () => {
     projectId: 'adoption-test', displayName: 'Adoption', defaultRegion: 'us-central1',
   })).id;
   await runResourceAdoptionWorker(harness.pool, harness.boss, adapter);
-}, 15000);
+});
 afterAll(async () => { await harness?.close(); });
 
 async function setup(name: string, protectionTier = 'standard') {
@@ -32,7 +33,7 @@ async function setup(name: string, protectionTier = 'standard') {
   const service = resourceAdoption(harness.pool, harness.boss, operator);
   const administrator = resourceAdoption(harness.pool, harness.boss, admin);
   async function wait(id: string, status: OwnershipChangeStatus) {
-    await expect.poll(async () => (await service.read(id)).status, { timeout: 8000 }).toBe(status);
+    await expect.poll(async () => (await service.read(id)).status, { timeout: WAIT_TIME_MS }).toBe(status);
     return service.read(id);
   }
   return { environment, external, service, administrator, wait };
@@ -69,7 +70,7 @@ it('imports only after confirmation, releases and reuses the tombstone', async (
   await service.transition(readopted.id, 'confirm', { previewDigest: nextPlan.previewDigest! });
   await wait(readopted.id, 'succeeded');
   expect(await resources.listForEnvironment(environment.id)).toHaveLength(1);
-}, 35000);
+});
 
 it('requires the Protected confirmation and reconciles an interrupted mutation without replay', async () => {
   const { environment, external, service, wait } = await setup('protected-web', 'protected');
@@ -84,7 +85,7 @@ it('requires the Protected confirmation and reconciles an interrupted mutation w
   await expect(service.adopt(external.id, randomUUID(), environment.id)).rejects.toMatchObject({ status: 409 });
   await service.transition(first.id, 'reconcile');
   await wait(first.id, 'succeeded');
-}, 25000);
+});
 
 it('asks before adopting a Soldeck system service, and keeps the accepted warning with the preview', async () => {
   const { environment, external, service, wait } = await setup('soldeck-github-webhook');
@@ -100,7 +101,7 @@ it('asks before adopting a Soldeck system service, and keeps the accepted warnin
   expect(row.execution_metadata).toMatchObject({ acceptedOverrides: ['system_resource'] });
   await service.transition(first.id, 'confirm', { previewDigest: planned.previewDigest! });
   await wait(first.id, 'succeeded');
-}, 25000);
+});
 
 it('blocks unsupported configurations and rejects changes after the preview', async () => {
   const { environment, external, service, wait } = await setup('drift-web');
@@ -116,7 +117,7 @@ it('blocks unsupported configurations and rejects changes after the preview', as
   adapter.drift.add(environment.name);
   await service.transition(second.id, 'confirm', { previewDigest: planned.previewDigest! });
   expect((await wait(second.id, 'failed')).errorMessage).toContain('Request a new preview');
-}, 25000);
+});
 
 it('expires unconfirmed previews and releases their reservations', async () => {
   const { environment, external, service, wait } = await setup('expired-web');
@@ -127,7 +128,7 @@ it('expires unconfirmed previews and releases their reservations', async () => {
   await expect(service.transition(first.id, 'confirm', { previewDigest: planned.previewDigest! })).rejects.toMatchObject({ status: 409 });
   expect((await service.read(first.id)).status).toBe('expired');
   expect((await service.adopt(external.id, randomUUID(), environment.id)).status).toBe('planning');
-}, 15000);
+});
 
 it('adopts an existing GCP resource into any Environment of the project, not only the one it was found from', async () => {
   const found = await setup('any-env-found');
@@ -141,4 +142,4 @@ it('adopts an existing GCP resource into any Environment of the project, not onl
   const resources = managedResources(harness.pool, harness.boss, operator);
   expect(await resources.listForEnvironment(other.environment.id)).toMatchObject([{ name: 'any-env-found' }]);
   expect(await resources.listForEnvironment(found.environment.id)).toEqual([]);
-}, 20000);
+});

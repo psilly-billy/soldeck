@@ -105,3 +105,32 @@ test('logs unexpected errors to the server log without the request body', async 
     expect(JSON.stringify(logged.mock.calls)).not.toContain('Bearer');
   } finally { logged.mockRestore(); }
 });
+
+test('a refused body names every missing field, what a wrong field must be, and the whole expected body', async () => {
+  const { parseIamBindingRequest } = await import('../packages/core/src/iam');
+  const { routes, mutateBinding } = api();
+  (mutateBinding as unknown as { mockImplementation: (run: (id: string, body: unknown) => Promise<unknown>) => void })
+    .mockImplementation(async (_id, body) => { parseIamBindingRequest(body); return receipt; });
+
+  // An empty body: all required fields at once, not one per try.
+  const empty = await routes.mutateBinding(request('POST', {}), params);
+  expect(empty.status).toBe(400);
+  const emptyBody = await empty.json() as { code: string; error: string; problems: string[]; expected: Record<string, string> };
+  expect(emptyBody.code).toBe('invalid_request');
+  expect(emptyBody.problems).toEqual(['Missing: requestId, action, member, role, expectedEtag, confirmation.']);
+  expect(Object.keys(emptyBody.expected)).toEqual(
+    ['requestId', 'protectedEnvironmentConfirmations', 'action', 'member', 'role', 'expectedEtag', 'confirmation']);
+  expect(emptyBody.expected.requestId).toMatch(/UUID/);
+  expect(emptyBody.expected.confirmation).toMatch(/member, role/);
+
+  // An unknown field and a missing one together.
+  const extra = await (await routes.mutateBinding(request('POST', { object: 'x', action: 'grant' }), params)).json() as { problems: string[] };
+  expect(extra.problems).toEqual(['Missing: requestId, member, role, expectedEtag, confirmation.', 'Not allowed: object.']);
+
+  // A wrong value: which field, and what it must be.
+  const member = 'user:a@example.com';
+  const wrong = await (await routes.mutateBinding(request('POST', {
+    requestId: 'not-a-uuid', action: 'grant', member, role: 'roles/viewer', expectedEtag: 'abc', confirmation: { member, role: 'roles/viewer' },
+  }), params)).json() as { error: string };
+  expect(wrong.error).toBe('Invalid IAM request: requestId must be a new UUID for this request; send the same one again to retry it.');
+});

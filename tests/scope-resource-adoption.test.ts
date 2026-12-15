@@ -60,11 +60,11 @@ beforeAll(async () => {
      VALUES ($1, $2, $3, $4, 'owner@example.com', $5, 'digest-hid', 'adopt', 'planning', $6, $7, 'hidden-svc', $8)`,
     [hiddenChangeId, org, hiddenEnvId, hiddenTarget, randomUUID(), HIDDEN_PROJECT, REGION, randomUUID()],
   );
-}, 30_000);
+});
 
 afterAll(async () => {
   await harness?.close();
-}, 30_000);
+});
 
 describe('resourceAdoption second-layer hidden-target enforcement', () => {
   test('read, list, adopt, claim, release and transition all reject hidden-project targets with 404', async () => {

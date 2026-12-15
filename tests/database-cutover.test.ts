@@ -20,14 +20,15 @@ import {
 } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
 import { approvalOf } from './change-approval';
+import { WAIT_TIME_MS } from './wait-time';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 const admin = { actor: 'cutover-admin', organizationId: org } as const;
 const operator = { actor: 'cutover-operator', organizationId: org } as const;
 const password = 'Cutover-Secret-Password-2026!';
 
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 async function setupCutoverEnv(
   suffix: string,
@@ -133,7 +134,7 @@ test('managed_maintenance prepares plan with zero SQL calls, blocks unrelated op
         [started.mutation.cutoverPlanChangeId ?? started.mutation.rolloutChangeId],
       );
       expect(change?.status).toBe('awaiting_confirmation');
-    }, { timeout: 5000 });
+    }, { timeout: WAIT_TIME_MS });
 
     const awaitingApproval = await f.service.reconcileMutation(f.dbId, started.mutation.id);
     expect(awaitingApproval).toMatchObject({
@@ -200,7 +201,7 @@ test('managed_maintenance prepares plan with zero SQL calls, blocks unrelated op
         [approved.rolloutChangeId],
       );
       expect(change?.status).toBe('succeeded');
-    }, { timeout: 5000 });
+    }, { timeout: WAIT_TIME_MS });
 
     const finalRecord = await f.service.reconcileMutation(f.dbId, started.mutation.id);
     expect(finalRecord).toMatchObject({
@@ -220,7 +221,7 @@ test('managed_maintenance prepares plan with zero SQL calls, blocks unrelated op
   } finally {
     await harness.boss.offWork(STRUCTURAL_CHANGE_QUEUE);
   }
-}, 20_000);
+});
 
 test('rejects managed_maintenance when bound secret or consumer pins latest', async () => {
   const f = await setupCutoverEnv('reject-latest', {
@@ -260,7 +261,7 @@ test('a refusal found after the 1.5 s answer window is still answered with its o
   } finally {
     slow.mockRestore();
   }
-}, 15_000);
+});
 
 test('approval becomes invalid if consumer snapshot or protection tier drifts before SQL execution', async () => {
   const f = await setupCutoverEnv('drift-invalidates', { protectionTier: 'standard' });
@@ -281,7 +282,7 @@ test('approval becomes invalid if consumer snapshot or protection tier drifts be
         [started.mutation.cutoverPlanChangeId],
       );
       expect(change?.status).toBe('awaiting_confirmation');
-    }, { timeout: 5000 });
+    }, { timeout: WAIT_TIME_MS });
     const awaiting = await f.service.reconcileMutation(f.dbId, started.mutation.id);
     expect(awaiting.recoveryCode).toBe('CUTOVER_APPROVAL_REQUIRED');
 
@@ -301,7 +302,7 @@ test('approval becomes invalid if consumer snapshot or protection tier drifts be
   } finally {
     await harness.boss.offWork(STRUCTURAL_CHANGE_QUEUE);
   }
-}, 15_000);
+});
 
 test('failed rollout holds reservation and staging, and retry_rollout succeeds without repeating SQL', async () => {
   const f = await setupCutoverEnv('retry-rollout', { protectionTier: 'protected' });
@@ -325,7 +326,7 @@ test('failed rollout holds reservation and staging, and retry_rollout succeeds w
         [started.mutation.cutoverPlanChangeId],
       );
       expect(change?.status).toBe('awaiting_confirmation');
-    }, { timeout: 5000 });
+    }, { timeout: WAIT_TIME_MS });
     const awaiting = await f.service.reconcileMutation(f.dbId, started.mutation.id);
     await f.service.reconcileMutation(f.dbId, started.mutation.id, {
       action: 'confirm_cutover',
@@ -341,7 +342,7 @@ test('failed rollout holds reservation and staging, and retry_rollout succeeds w
         status: 'recovery_required',
         recoveryCode: 'CUTOVER_ROLLOUT_FAILED',
       });
-    }, { timeout: 5000 });
+    }, { timeout: WAIT_TIME_MS });
     expect(cleanupSpy).not.toHaveBeenCalled();
     await expect(f.service.createDatabase(f.dbId, { name: 'still_blocked' })).rejects.toMatchObject({ status: 409 });
 
@@ -355,7 +356,7 @@ test('failed rollout holds reservation and staging, and retry_rollout succeeds w
       expect(m.secretRollout).toBe('awaiting_confirmation');
       const change = await managedResources(harness.pool, harness.boss, admin).getChange(retried.rolloutChangeId!);
       expect(change.status).toBe('awaiting_confirmation');
-    }, { timeout: 5000 });
+    }, { timeout: WAIT_TIME_MS });
     // No second apply has occurred before explicit Protected confirmation!
     expect(applySpy).toHaveBeenCalledTimes(1);
     expect(cleanupSpy).not.toHaveBeenCalled();
@@ -365,14 +366,14 @@ test('failed rollout holds reservation and staging, and retry_rollout succeeds w
     await vi.waitFor(async () => {
       const finished = await f.service.reconcileMutation(f.dbId, started.mutation.id);
       expect(finished).toMatchObject({ status: 'succeeded', cleanupState: 'complete' });
-    }, { timeout: 5000 });
+    }, { timeout: WAIT_TIME_MS });
     expect(submitSpy).toHaveBeenCalledOnce();
     expect(applySpy).toHaveBeenCalledTimes(2);
     expect(cleanupSpy).toHaveBeenCalledOnce();
   } finally {
     await harness.boss.offWork(STRUCTURAL_CHANGE_QUEUE);
   }
-}, 20_000);
+});
 
 test('manual_maintenance holds reservation until complete_manual_cutover records verification', async () => {
   const f = await setupCutoverEnv('manual-cutover', { protectionTier: 'protected' });
@@ -444,7 +445,7 @@ test('StructuralApplyOutcomeUnknownError preserves recovery_required and never u
       expect(current.status).toBe('recovery_required');
       expect(current.recoveryReason).toBe('remote_state_drift_after_interrupted_apply');
       expect(current.completedAt).toBeNull();
-    }, { timeout: 5000 });
+    }, { timeout: WAIT_TIME_MS });
 
     // Simulate an expired/failed pg-boss job and verify listChangesForEnvironment / reconcileStuckChanges does NOT turn recovery_required into failed!
     await harness.pool.query(
@@ -471,7 +472,7 @@ test('StructuralApplyOutcomeUnknownError preserves recovery_required and never u
   } finally {
     await harness.boss.offWork(STRUCTURAL_CHANGE_QUEUE);
   }
-}, 15_000);
+});
 
 test('ordinary confirmChange rejects held cutover plans on both Standard and Protected environments', async () => {
   for (const tier of ['standard', 'protected'] as const) {
@@ -495,7 +496,7 @@ test('ordinary confirmChange rejects held cutover plans on both Standard and Pro
           [heldChangeId],
         );
         expect(change?.status).toBe('awaiting_confirmation');
-      }, { timeout: 5000 });
+      }, { timeout: WAIT_TIME_MS });
 
       for (const actor of [operator, admin]) {
         await expect(
@@ -513,7 +514,7 @@ test('ordinary confirmChange rejects held cutover plans on both Standard and Pro
       await harness.boss.offWork(STRUCTURAL_CHANGE_QUEUE);
     }
   }
-}, 20_000);
+});
 
 test('terminated applying job transitions to recovery_required without unlocking the environment', async () => {
   const f = await setupCutoverEnv('crashed-applying', { protectionTier: 'standard' });
@@ -585,7 +586,7 @@ test('stale cancel does not mutate held plan and failed retry_rollout CAS does n
         [heldChangeId],
       );
       expect(change?.status).toBe('awaiting_confirmation');
-    }, { timeout: 5000 });
+    }, { timeout: WAIT_TIME_MS });
     const awaiting = await f.service.reconcileMutation(f.dbId, started.mutation.id);
 
     // 1. Active lease blocks cancel atomically without mutating held structural change!
@@ -615,7 +616,7 @@ test('stale cancel does not mutate held plan and failed retry_rollout CAS does n
     await vi.waitFor(async () => {
       const rec = await f.service.reconcileMutation(f.dbId, started.mutation.id);
       expect(rec.recoveryCode).toBe('CUTOVER_ROLLOUT_FAILED');
-    }, { timeout: 5000 });
+    }, { timeout: WAIT_TIME_MS });
 
     // 2. Active lease blocks retry_rollout atomically: zero extra structural_changes or jobs committed!
     const beforeChanges = (await harness.pool.query('SELECT id FROM structural_changes WHERE environment_id = $1', [f.env.id])).rowCount;
@@ -631,7 +632,7 @@ test('stale cancel does not mutate held plan and failed retry_rollout CAS does n
   } finally {
     await harness.boss.offWork(STRUCTURAL_CHANGE_QUEUE);
   }
-}, 20_000);
+});
 
 test.each(['rejected', 'op-error'] as const)('definitive SQL %s terminates the held plan, restores secret spec, and unlocks the environment', async mode => {
   const f = await setupCutoverEnv('sql-fail-' + mode, { protectionTier: 'protected' });
@@ -653,7 +654,7 @@ test.each(['rejected', 'op-error'] as const)('definitive SQL %s terminates the h
         [heldChangeId],
       );
       expect(change?.status).toBe('awaiting_confirmation');
-    }, { timeout: 5000 });
+    }, { timeout: WAIT_TIME_MS });
     const awaiting = await f.service.reconcileMutation(f.dbId, started.mutation.id);
 
     if (mode === 'rejected') {
@@ -725,7 +726,7 @@ test('release_unsubmitted on an approved managed rotation cancels its held plan,
         [heldChangeId],
       );
       expect(change?.status).toBe('awaiting_confirmation');
-    }, { timeout: 5000 });
+    }, { timeout: WAIT_TIME_MS });
     const awaiting = await f.service.reconcileMutation(f.dbId, started.mutation.id);
 
     // Simulate network drop before Cloud SQL receives the request -> SQL_SUBMISSION_UNKNOWN.
@@ -789,7 +790,7 @@ test('release_unsubmitted on an approved managed rotation cancels its held plan,
   } finally {
     await harness.boss.offWork(STRUCTURAL_CHANGE_QUEUE);
   }
-}, 20_000);
+});
 
 test('pre-SQL verification fails closed on disabled candidate secret, missing bundle, or missing verifier with zero SQL calls', async () => {
   for (const mode of ['disabled-secret', 'missing-bundle', 'missing-verifier'] as const) {
@@ -813,7 +814,7 @@ test('pre-SQL verification fails closed on disabled candidate secret, missing bu
           [heldChangeId],
         );
         expect(change?.status).toBe('awaiting_confirmation');
-      }, { timeout: 15_000 });
+      }, { timeout: WAIT_TIME_MS });
       const awaiting = await f.service.reconcileMutation(f.dbId, started.mutation.id);
 
       if (mode === 'disabled-secret') {
@@ -846,7 +847,7 @@ test('pre-SQL verification fails closed on disabled candidate secret, missing bu
       await harness.boss.offWork(STRUCTURAL_CHANGE_QUEUE);
     }
   }
-}, 45_000);
+});
 
 test('abandoned destination disable retries cleanly preserving terminal status, and never disables on submission_unknown or rollout failure', async () => {
   const f = await setupCutoverEnv('m3-cleanup-retry', { protectionTier: 'protected' });
@@ -893,7 +894,7 @@ test('abandoned destination disable retries cleanly preserving terminal status, 
   expect(disableSpy2).not.toHaveBeenCalled();
   expect(f2.port.isSecretVersionDisabled(f2.projectId, 'db-password', '2')).toBe(false);
   // Two whole rotations (each with its cutover preparation) and two recoveries, like the file's other multi-rotation tests.
-}, 20_000);
+});
 
 test('integrated: structural recovery_required -> abandon_for_replan -> retry_rollout succeeds with SQL called ONCE', async () => {
   const f = await setupCutoverEnv('h2-e2e-abandon-retry', { protectionTier: 'protected' });
@@ -918,7 +919,7 @@ test('integrated: structural recovery_required -> abandon_for_replan -> retry_ro
     await vi.waitFor(async () => {
       const m = await f.service.reconcileMutation(f.dbId, started.mutation.id);
       expect(m.stage).toBe('awaiting_cutover_approval');
-    }, { timeout: 10_000, interval: 100 });
+    }, { timeout: WAIT_TIME_MS, interval: 100 });
     const awaiting = await f.service.reconcileMutation(f.dbId, started.mutation.id);
 
     // Approve cutover -> SQL runs ONCE, pre-approved rollout crashes into recovery_required.
@@ -938,7 +939,7 @@ test('integrated: structural recovery_required -> abandon_for_replan -> retry_ro
       stuckChangeId = m.rolloutChangeId!;
       const change = await managedResources(harness.pool, harness.boss, admin).getChange(stuckChangeId);
       expect(change.status).toBe('recovery_required');
-    }, { timeout: 10_000, interval: 100 });
+    }, { timeout: WAIT_TIME_MS, interval: 100 });
 
     // Configure FakeOpenTofu recovery outcome for abandon_for_replan and reconcile.
     expect(capturedPlanRef).toBeTruthy();
@@ -959,7 +960,7 @@ test('integrated: structural recovery_required -> abandon_for_replan -> retry_ro
     await vi.waitFor(async () => {
       const change = await managedResources(harness.pool, harness.boss, admin).getChange(stuckChangeId);
       expect(change.status).toBe('failed');
-    }, { timeout: 10_000, interval: 100 });
+    }, { timeout: WAIT_TIME_MS, interval: 100 });
 
     // Now retry_rollout creates a replacement rollout requiring Protected confirmation, WITHOUT repeating SQL.
     const retried = await f.service.reconcileMutation(f.dbId, started.mutation.id, { action: 'retry_rollout' });
@@ -971,7 +972,7 @@ test('integrated: structural recovery_required -> abandon_for_replan -> retry_ro
       expect(m.secretRollout).toBe('awaiting_confirmation');
       const change = await managedResources(harness.pool, harness.boss, admin).getChange(retried.rolloutChangeId!);
       expect(change.status).toBe('awaiting_confirmation');
-    }, { timeout: 10_000, interval: 100 });
+    }, { timeout: WAIT_TIME_MS, interval: 100 });
     expect(applySpy).toHaveBeenCalledTimes(1);
 
     { const store = managedResources(harness.pool, harness.boss, admin); await store.confirmChange(retried.rolloutChangeId!, await approvalOf(store, retried.rolloutChangeId!, 'prod')); }
@@ -979,14 +980,14 @@ test('integrated: structural recovery_required -> abandon_for_replan -> retry_ro
     await vi.waitFor(async () => {
       const m = await f.service.reconcileMutation(f.dbId, started.mutation.id);
       expect(m).toMatchObject({ status: 'succeeded', rolloutChangeStatus: 'succeeded', cleanupState: 'complete' });
-    }, { timeout: 10_000, interval: 100 });
+    }, { timeout: WAIT_TIME_MS, interval: 100 });
 
     expect(submitSpy).toHaveBeenCalledOnce();
     expect(f.port.isSecretVersionDisabled(f.projectId, 'db-password', '2')).toBe(false);
   } finally {
     await harness.boss.offWork(STRUCTURAL_CHANGE_QUEUE);
   }
-}, 25_000);
+});
 
 test('integrated: structural recovery_required -> reverify_and_resume wakes linked cutover to succeeded without replaying SQL or apply', async () => {
   const f = await setupCutoverEnv('h2-e2e-resume-wake', { protectionTier: 'protected' });
@@ -1011,7 +1012,7 @@ test('integrated: structural recovery_required -> reverify_and_resume wakes link
     await vi.waitFor(async () => {
       const m = await f.service.reconcileMutation(f.dbId, started.mutation.id);
       expect(m.stage).toBe('awaiting_cutover_approval');
-    }, { timeout: 10_000, interval: 100 });
+    }, { timeout: WAIT_TIME_MS, interval: 100 });
     const awaiting = await f.service.reconcileMutation(f.dbId, started.mutation.id);
 
     await f.service.reconcileMutation(f.dbId, started.mutation.id, {
@@ -1029,7 +1030,7 @@ test('integrated: structural recovery_required -> reverify_and_resume wakes link
       stuckChangeId = m.rolloutChangeId!;
       const change = await managedResources(harness.pool, harness.boss, admin).getChange(stuckChangeId);
       expect(change.status).toBe('recovery_required');
-    }, { timeout: 10_000, interval: 100 });
+    }, { timeout: WAIT_TIME_MS, interval: 100 });
 
     f.tofu.setRecoveryOutcome(capturedPlanRef!, {
       outcome: 'resumed',
@@ -1044,7 +1045,7 @@ test('integrated: structural recovery_required -> reverify_and_resume wakes link
     await vi.waitFor(async () => {
       const change = await managedResources(harness.pool, harness.boss, admin).getChange(stuckChangeId);
       expect(change.status).toBe('succeeded');
-    }, { timeout: 10_000, interval: 100 });
+    }, { timeout: WAIT_TIME_MS, interval: 100 });
 
     // Trigger database admin reconciliation worker sweep — wakes the resumed cutover to succeeded.
     await reconcileDatabaseAdminMutations(harness.pool, f.port, harness.boss, {
@@ -1057,7 +1058,7 @@ test('integrated: structural recovery_required -> reverify_and_resume wakes link
   } finally {
     await harness.boss.offWork(STRUCTURAL_CHANGE_QUEUE);
   }
-}, 25_000);
+});
 
 test('destination cleanup respects provenance, active references, deferred reservation, and adoption clears stale cleanup', async () => {
   // 1. Adopted existing version (same bytes as pre-existing pinned v1) is NEVER disabled on cancel or SQL failure!
@@ -1201,7 +1202,7 @@ test('destination cleanup respects provenance, active references, deferred reser
     retainedReason: 'active_reference',
     completed: true,
   });
-}, 25_000);
+});
 
 test('retry_rollout auto-applies on Standard, blocks with zero new jobs on disabled candidate, payload mismatch, or unreadable staging', async () => {
   // 1. Standard environment retry_rollout auto-applies cleanly without manual structural confirmation.
@@ -1220,7 +1221,7 @@ test('retry_rollout auto-applies on Standard, blocks with zero new jobs on disab
     await vi.waitFor(async () => {
       const m = await fStd.service.reconcileMutation(fStd.dbId, started.mutation.id);
       expect(m.stage).toBe('awaiting_cutover_approval');
-    }, { timeout: 10_000, interval: 100 });
+    }, { timeout: WAIT_TIME_MS, interval: 100 });
     const awaiting = await fStd.service.reconcileMutation(fStd.dbId, started.mutation.id);
     await fStd.service.reconcileMutation(fStd.dbId, started.mutation.id, {
       action: 'confirm_cutover',
@@ -1229,7 +1230,7 @@ test('retry_rollout auto-applies on Standard, blocks with zero new jobs on disab
     await vi.waitFor(async () => {
       const m = await fStd.service.reconcileMutation(fStd.dbId, started.mutation.id);
       expect(m.recoveryCode).toBe('CUTOVER_ROLLOUT_FAILED');
-    }, { timeout: 10_000, interval: 100 });
+    }, { timeout: WAIT_TIME_MS, interval: 100 });
 
     // Verify failure modes block retry_rollout with ZERO new structural changes queued!
     const countChanges = async () => Number((await harness.pool.query('SELECT count(*) FROM structural_changes WHERE environment_id=$1', [fStd.env.id])).rows[0].count);
@@ -1260,13 +1261,13 @@ test('retry_rollout auto-applies on Standard, blocks with zero new jobs on disab
     await vi.waitFor(async () => {
       const m = await fStd.service.reconcileMutation(fStd.dbId, started.mutation.id);
       expect(m).toMatchObject({ status: 'succeeded', rolloutChangeStatus: 'succeeded', cleanupState: 'complete' });
-    }, { timeout: 10_000, interval: 100 });
+    }, { timeout: WAIT_TIME_MS, interval: 100 });
     expect(submitSpy).toHaveBeenCalledOnce();
     expect(applySpy).toHaveBeenCalledTimes(2);
   } finally {
     await harness.boss.offWork(STRUCTURAL_CHANGE_QUEUE);
   }
-}, 25_000);
+});
 
 test('pre-SQL planning failures disable owned unused candidate versions and retain adopted versions with zero SQL calls', async () => {
   // 1. Failed structural plan during prepareRotationCutover disables owned candidate v2 with zero SQL calls.
@@ -1286,7 +1287,7 @@ test('pre-SQL planning failures disable owned unused candidate versions and reta
     await vi.waitFor(async () => {
       const m = await fFail.service.reconcileMutation(fFail.dbId, started.mutation.id);
       expect(m).toMatchObject({ status: 'failed', cleanupState: 'complete' });
-    }, { timeout: 10_000, interval: 100 });
+    }, { timeout: WAIT_TIME_MS, interval: 100 });
     expect(submitSpy).not.toHaveBeenCalled();
     expect(fFail.port.isSecretVersionDisabled(fFail.projectId, 'db-password', '2')).toBe(true);
     expect(fFail.port.isSecretVersionDisabled(fFail.projectId, 'db-password', '1')).toBe(false);
@@ -1318,7 +1319,7 @@ test('pre-SQL planning failures disable owned unused candidate versions and reta
     await vi.waitFor(async () => {
       const m = await fAdopt.service.reconcileMutation(fAdopt.dbId, ambig.mutation.id);
       expect(m).toMatchObject({ status: 'failed', cleanupState: 'complete' });
-    }, { timeout: 10_000, interval: 100 });
+    }, { timeout: WAIT_TIME_MS, interval: 100 });
     expect(disableSpy).not.toHaveBeenCalled();
     expect(fAdopt.port.isSecretVersionDisabled(fAdopt.projectId, 'db-password', '1')).toBe(false);
   } finally {
@@ -1358,7 +1359,7 @@ test('pre-SQL planning failures disable owned unused candidate versions and reta
     await vi.waitFor(async () => {
       const m = await svcNoBoss.reconcileMutation(fNoBoss.dbId, started.mutation.id);
       expect(m).toMatchObject({ status: 'failed', cleanupState: 'complete' });
-    }, { timeout: 10_000, interval: 100 });
+    }, { timeout: WAIT_TIME_MS, interval: 100 });
     // Because 'drift-latest' pins 'latest', the cleanup conservatively retains v2 (must NOT disable while a consumer uses latest!).
     expect(fNoBoss.port.isSecretVersionDisabled(fNoBoss.projectId, 'db-password', '2')).toBe(false);
     const { rows: [latestRow] } = await harness.pool.query(
@@ -1468,7 +1469,7 @@ test('pre-SQL planning failures disable owned unused candidate versions and reta
     status: 'retained',
     retainedReason: 'reference_check_failed',
   });
-}, 30_000);
+});
 
 test('cross-org physical project scan, cross-env/org secret cleanup exclusion, and already-failed held plan restoration on cancel/release', async () => {
   // 1. Cross-organization reference in the SAME physical GCP project blocks disabling!
@@ -1594,7 +1595,7 @@ test('cross-org physical project scan, cross-env/org secret cleanup exclusion, a
       await vi.waitFor(async () => {
         const m = await fHeld.service.reconcileMutation(fHeld.dbId, started.mutation.id);
         expect(m.stage).toBe('awaiting_cutover_approval');
-      }, { timeout: 10_000, interval: 100 });
+      }, { timeout: WAIT_TIME_MS, interval: 100 });
       const awaiting = await fHeld.service.reconcileMutation(fHeld.dbId, started.mutation.id);
 
       // Simulate structural worker already marking the held plan 'failed' while managed_resources.spec still has version '2'!
@@ -1758,4 +1759,4 @@ test('cross-org physical project scan, cross-env/org secret cleanup exclusion, a
     maintenanceAcknowledged: true,
   });
   expect(allowedAfterCleanup.mutation.stage).toBe('awaiting_cutover_approval');
-}, 45_000);
+});

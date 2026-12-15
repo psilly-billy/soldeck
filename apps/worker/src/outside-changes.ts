@@ -18,6 +18,8 @@
 import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 import type { CoveredPaths } from './service-env';
 import { planNameMap, planResourceLabel, planResourceName } from './plan-names';
+import { grewByItself, plainSettingFor } from './plan-setting-changes';
+import { oneLine } from '../../../packages/core/src/setting-change-words';
 
 type Value = unknown;
 type Segment = string | number;
@@ -85,6 +87,8 @@ interface Setting {
   /** Variables: named by variable name, never by value. */
   env?: boolean;
   format?: Format;
+  /** The values are not shown (a plain name read from the preview's table for a setting whose values it hides). */
+  hideValues?: boolean;
 }
 
 const onOff: Format = value => value === true ? 'on' : value === false ? 'off' : shown(value);
@@ -226,9 +230,15 @@ const SETTINGS: Record<string, Record<string, Setting>> = {
   },
 };
 
+/** A value as a sentence shows it, on one line (a line break set outside Soldeck never starts a line of its own). */
 function shown(value: Value): string {
   if (value === undefined || value === null || value === '') return 'not set';
-  return String(value);
+  return oneLine(String(value));
+}
+
+/** Settings with no entry in SETTINGS and no plain name, counted: never shown by their internal path. */
+function unnamedSettings(count: number): string {
+  return count === 1 ? 'a setting Soldeck does not show by name was' : `${count} settings Soldeck does not show by name were`;
 }
 
 const isObject = (value: Value): value is Record<string, Value> =>
@@ -350,14 +360,21 @@ function noise(type: string, path: string) {
   return [...SOLDECK_WRITES[type] ?? [], ...OUTPUT_ONLY[type] ?? []].some(parent => within(path, parent));
 }
 
-/** The setting that names `path`: its own entry, or the nearest entry above it. */
+/**
+ * The setting that names `path`: its own entry, or the nearest entry above it; else the plain name the
+ * change preview uses for it (plan-setting-changes.ts FIELDS, words from setting-change-words.ts), so a
+ * sentence never shows an internal path such as `settings.disk_size`.
+ */
 function settingFor(type: string, path: string): { key: string; setting: Setting } | null {
   const settings = SETTINGS[type] ?? {};
   let best: string | null = null;
   for (const key of Object.keys(settings)) {
     if (within(path, key) && (best === null || key.length > best.length)) best = key;
   }
-  return best === null ? null : { key: best, setting: settings[best] };
+  if (best !== null) return { key: best, setting: settings[best] };
+  const plain = plainSettingFor(type, path);
+  if (!plain) return null;
+  return { key: plain.key, setting: { label: plain.label, format: plain.format, ...(plain.valuesHidden || !plain.exact ? { plural: false, hideValues: true } : {}) } };
 }
 
 const SCALAR = (value: Value) => value === null || value === undefined || ['string', 'number', 'boolean'].includes(typeof value);
@@ -410,8 +427,10 @@ export function describeOutsideChanges(
 
     const drifted: Segment[][] = [];
     changedPaths(comparable(change.type, outside.change.before), comparable(change.type, outside.change.after), undefined, [], drifted);
-    if (!drifted.length) continue;
-    const driftedPaths = drifted.map(display);
+    // A disk that grew by itself (automatic storage increase) was not changed by a person.
+    const driftedPaths = drifted.map(display)
+      .filter(path => !grewByItself(change.type, path, outside.change.before, outside.change.after));
+    if (!driftedPaths.length) continue;
     const planned: Segment[][] = [];
     changedPaths(before, after, change.change.after_unknown, [], planned);
     // A bucket's lifecycle rules are a list in any order, compared rule by rule (lifecycleRulesSetBack).
@@ -438,7 +457,14 @@ export function describeOutsideChanges(
       groups.set(key, group);
     }
 
+    // Settings with no name at all are counted in one sentence, never shown by their internal path.
+    const unnamed = [...groups.values()].filter(group => !group.setting).length;
+    if (unnamed) {
+      add(`${resource}: ${unnamedSettings(unnamed)} changed outside Soldeck. ` +
+        `This change sets ${unnamed === 1 ? 'it' : 'them'} back to what Soldeck has saved.`);
+    }
     for (const { setting, key, paths } of groups.values()) {
+      if (!setting) continue;
       const first = paths[0];
       const hidden = sensitive(change.change.before_sensitive, first) || sensitive(change.change.after_sensitive, first);
       if (setting?.env) {
@@ -464,12 +490,11 @@ export function describeOutsideChanges(
       }
       const wholeMap = setting?.map === true && settingFor(change.type, key)?.key === key;
       const plural = setting?.plural === true || wholeMap;
-      const label = !setting ? `the setting ${key}`
-        : wholeMap ? `the ${setting.label}${setting.label.endsWith('s') ? 'es' : 's'}` : setting.map ? `the ${setting.label} ${key.split('.').pop()}` : setting.label;
+      const label = wholeMap ? `the ${setting.label}${setting.label.endsWith('s') ? 'es' : 's'}` : setting.map ? `the ${setting.label} ${key.split('.').pop()}` : setting.label;
       const exact = display(first) === key;
       const live = at(before, first);
       const planned = at(after, first);
-      if (!hidden && exact && paths.length === 1 && !plural && SCALAR(live) && SCALAR(planned) &&
+      if (!setting.hideValues && !hidden && exact && paths.length === 1 && !plural && SCALAR(live) && SCALAR(planned) &&
           shortEnough(live) && shortEnough(planned)) {
         const format = setting?.format ?? shown;
         add(`${resource}: ${label} is ${format(live)} in Google Cloud, changed outside Soldeck. This change sets it to ${format(planned)}.`);
@@ -672,16 +697,21 @@ export function describeUnfinishedChanges(
       groups.set(key, group);
     }
     const keep = keepAdvice(label(owner), 'what the earlier change set').trim();
+    const unnamed = [...groups.values()].filter(group => !group.setting).length;
+    if (unnamed) {
+      add(`${resource}: ${unnamedSettings(unnamed)} set by an earlier change that did not finish. ` +
+        `This change sets ${unnamed === 1 ? 'it' : 'them'} back to Soldeck's last successful change.${keep ? ` ${keep}` : ''}`);
+    }
     for (const [key, { setting, paths }] of groups) {
+      if (!setting) continue;
       const first = paths[0];
       const hidden = setting?.env === true || sensitive(change.change.before_sensitive, first) || sensitive(change.change.after_sensitive, first);
       const wholeMap = setting?.map === true && settingFor(change.type, key)?.key === key;
       const plural = setting?.plural === true || setting?.env === true || wholeMap;
-      const named = !setting ? `the setting ${key}`
-        : wholeMap ? `the ${setting.label}${setting.label.endsWith('s') ? 'es' : 's'}` : setting.map ? `the ${setting.label} ${key.split('.').pop()}` : setting.label;
+      const named = wholeMap ? `the ${setting.label}${setting.label.endsWith('s') ? 'es' : 's'}` : setting.map ? `the ${setting.label} ${key.split('.').pop()}` : setting.label;
       const now = at(before, first);
       const next = at(after, first);
-      if (!hidden && display(first) === key && paths.length === 1 && !plural && SCALAR(now) && SCALAR(next) &&
+      if (!setting.hideValues && !hidden && display(first) === key && paths.length === 1 && !plural && SCALAR(now) && SCALAR(next) &&
           shortEnough(now) && shortEnough(next)) {
         const format = setting?.format ?? shown;
         add(`${resource}: ${named} is ${format(now)} in Google Cloud, set by an earlier change that did not finish. ` +

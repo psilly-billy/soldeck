@@ -18,6 +18,7 @@ import { applications, DEFAULT_ORGANIZATION_ID } from '../packages/db/src';
 import { getExternalResourceDeletion, runOperationsWorker } from '../packages/db/src/operations';
 import { bucketMetadata, objectVersion } from './bucket-fixtures';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 const google = new FakeGoogleResourceDeletionAdapter();
@@ -27,8 +28,8 @@ const org = DEFAULT_ORGANIZATION_ID;
 beforeAll(async () => {
   harness = await createHarness();
   await runOperationsWorker(harness.pool, harness.boss, new FakeDay2OperationsAdapter(), storage, undefined, google);
-}, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+});
+afterAll(async () => { await harness?.close(); });
 
 const get = async (actor: Parameters<typeof getExternalResourceDeletion>[2]) =>
   getExternalResourceDeletion(harness.pool, harness.boss, actor, storage);
@@ -55,7 +56,7 @@ const operation = (id: string) => harness.pool.query(
   'SELECT status, result, error_message AS "errorMessage", operation_type AS "operationType", parameters, logs FROM operations WHERE id = $1', [id])
   .then(({ rows }) => rows[0]);
 const finished = (id: string, status: 'succeeded' | 'failed') =>
-  expect.poll(() => operation(id), { timeout: 20_000 }).toMatchObject({ status });
+  expect.poll(() => operation(id), { timeout: WAIT_TIME_MS }).toMatchObject({ status });
 const stored = (id: string) => harness.pool.query('SELECT 1 FROM external_resources WHERE id = $1', [id]).then(result => result.rowCount);
 const auditOf = (operationId: string) => harness.pool.query<{ actor: string; action: string; outcome: string; details: Record<string, unknown> }>(
   `SELECT actor, action, outcome, details FROM audit_log WHERE details->>'operationId' = $1 ORDER BY id`, [operationId])

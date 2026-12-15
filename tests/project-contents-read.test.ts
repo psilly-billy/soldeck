@@ -17,8 +17,8 @@ const OTHER_INSTALL = '11111111-1111-4111-8111-111111111111';
 const OTHER_ENV = '33333333-3333-4333-8333-333333333333';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 30_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 beforeEach(() => {
   resetQuotaProjectMemory();
   vi.spyOn(userCredentials, 'signedInAccount').mockResolvedValue('you@example.com');

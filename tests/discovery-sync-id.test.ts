@@ -4,16 +4,17 @@ import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/fakes
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { externalResources, runDiscoveryWorker } from '../packages/db/src/external-resources';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 
 beforeAll(async () => {
   harness = await createHarness();
-}, 20_000);
+});
 
 afterAll(async () => {
   await harness?.close();
-}, 20_000);
+});
 
 test('both scans of a sync carry its discoveryId, so they can share their Google reads; the next sync carries its own', async () => {
   const fake = new FakeExternalResourceDiscoveryAdapter();
@@ -43,9 +44,9 @@ test('both scans of a sync carry its discoveryId, so they can share their Google
     return !['queued', 'running'].includes(run.inventory.status) && !['queued', 'running'].includes(run.architecture.status);
   };
   const first = (await service.requestDiscovery(target.id)).discoveryId;
-  await expect.poll(() => finished(first), { timeout: 15_000 }).toBe(true);
+  await expect.poll(() => finished(first), { timeout: WAIT_TIME_MS }).toBe(true);
   const second = (await service.requestDiscovery(target.id)).discoveryId;
-  await expect.poll(() => finished(second), { timeout: 15_000 }).toBe(true);
+  await expect.poll(() => finished(second), { timeout: WAIT_TIME_MS }).toBe(true);
 
   expect(second).not.toBe(first);
   for (const syncId of [first, second]) {
@@ -62,4 +63,4 @@ test('both scans of a sync carry its discoveryId, so they can share their Google
     enableCommand: 'gcloud services enable run.googleapis.com --project=sync-id-project',
     message: 'Cloud Run services were not read: the run.googleapis.com API is turned off in this project.',
   });
-}, 40_000);
+});

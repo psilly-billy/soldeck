@@ -71,11 +71,11 @@ beforeAll(async () => {
   await runOperationsWorker(harness.pool, harness.boss, opsAdapter);
   await runDiscoveryWorker(harness.pool, harness.boss, discoveryAdapter);
   await runStructuralWorker(harness.pool, harness.boss, tofuAdapter);
-}, 30_000);
+});
 
 afterAll(async () => {
   await harness?.close();
-}, 20_000);
+});
 
 test('executes all Ticket 07 day-2 Operations across Managed and External Resources with Protected confirmation, zero plaintext secret leakage, Organization scoping, and immutable Audit Log', async () => {
   const ops = day2Operations(harness.pool, harness.boss, { actor: 'test-operator', organizationId: DEFAULT_ORGANIZATION_ID }, opsAdapter);
@@ -633,7 +633,7 @@ test('executes all Ticket 07 day-2 Operations across Managed and External Resour
   await expect(
     ops.requestDatabaseClone('managed', prodDb.id, prodEnv.id, prodDb.name),
   ).rejects.toThrow(InvalidOperationError);
-}, 30_000);
+});
 
 test('persists verified live backup selections and recovers legacy queued restores', async () => {
   const { pool, boss } = harness;
@@ -757,7 +757,7 @@ test('persists verified live backup selections and recovers legacy queued restor
   const failed = await waitFor(() => service.getOperation(onDemand.id), op => op.status === 'failed');
   expect(failed.errorMessage).toContain('select the live backup');
   expect(opsAdapter.databaseRestores.some(input => input.operationId === onDemand.id)).toBe(false);
-}, 30_000);
+});
 
 test('recovers an exhausted queue job on worker startup without leaking job output', async () => {
   const isolated = await createHarness();
@@ -803,4 +803,4 @@ test('recovers an exhausted queue job on worker startup without leaking job outp
     const audit = await isolated.pool.query("SELECT * FROM audit_log WHERE action='operation_completed' AND details->>'operationId'=$1", [op.id]);
     expect(audit.rowCount).toBe(1);
   } finally { await isolated.close(); }
-}, 30000);
+});

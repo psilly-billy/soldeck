@@ -6,6 +6,7 @@ import { applications, DEFAULT_ORGANIZATION_ID, jobs } from '../packages/db/src'
 import { recordInstallConflict } from '../packages/db/src/install-identity';
 import { DAY2_OPERATION_QUEUE, day2Operations, runOperationsWorker } from '../packages/db/src/operations';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 /**
  * An environment from a copy of another install's database (or one another install was
@@ -27,8 +28,8 @@ beforeAll(async () => {
   harness = await createHarness();
   targetId = (await harness.targets.register({ projectId: `cdo-${randomUUID().slice(0, 6)}`, displayName: 'Copied', defaultRegion: 'us-central1' })).id;
   await runOperationsWorker(harness.pool, harness.boss, ops);
-}, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+});
+afterAll(async () => { await harness?.close(); });
 
 async function environmentInConflict(name: string) {
   const store = applications(harness.pool, org);
@@ -61,8 +62,8 @@ describe('day-2 operations', () => {
 
     const operation = await day2Operations(harness.pool, harness.boss, actor, undefined, COPIED).triggerDatabaseBackup('managed', databaseId);
     expect((await operationRow(operation.id)).confirmed_overrides).toEqual(['copied_database']);
-    await expect.poll(async () => (await operationRow(operation.id)).status, { timeout: 15_000, interval: 200 }).toBe('succeeded');
-  }, 30_000);
+    await expect.poll(async () => (await operationRow(operation.id)).status, { timeout: WAIT_TIME_MS, interval: 200 }).toBe('succeeded');
+  });
 
   test('the worker refuses an admitted operation nobody confirmed', async () => {
     const { environment, conflict } = await environmentInConflict('ops-late');
@@ -72,9 +73,9 @@ describe('day-2 operations', () => {
     expect((await operationRow(operation.id)).confirmed_overrides).toEqual([]);
     await conflict();
     await runOperationsWorker(harness.pool, harness.boss, ops);
-    await expect.poll(async () => (await operationRow(operation.id)).status, { timeout: 15_000, interval: 200 }).toBe('failed');
+    await expect.poll(async () => (await operationRow(operation.id)).status, { timeout: WAIT_TIME_MS, interval: 200 }).toBe('failed');
     expect((await operationRow(operation.id)).error_message).toContain('made by another Soldeck install');
-  }, 30_000);
+  });
 });
 
 describe('jobs', () => {

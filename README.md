@@ -31,7 +31,7 @@ Everything in this list works today. Each line links to its guide.
 
 - Lists every Google Cloud project your account can see, and what your account can do in each. [Guide](docs/projects.md)
 - Creates a new project and links a billing account to it. [Guide](docs/projects.md#creating-a-project)
-- Groups resources into environments. A Protected environment waits until you type its name before it applies a change. [Guide](docs/safety-and-permissions.md#protected-environments)
+- Groups resources into environments. In new environments, every change to resources shows a preview first and waits until you click **Apply change** (you can turn this off for an environment; an environment made before this setting existed keeps applying at once until you turn it on); a Protected environment also asks you to type its name. [Guide](docs/safety-and-permissions.md#protected-environments)
 - Draws a map of a project: services, jobs, databases, buckets, networks and how they are connected. [Guide](docs/project-map.md)
 
 ![The project map: two public services and two internal ones, connected to a database, secrets and a network](docs/images/map.png)
@@ -80,7 +80,7 @@ Everything in this list works today. Each line links to its guide.
 - **It acts as your own Google account.** Soldeck has no service account and no roles of its own. Google Cloud IAM (Google's permission system) decides what is allowed, and Google's audit logs show your account. Soldeck stores no tokens and no passwords. [More](docs/signing-in.md#how-soldeck-uses-your-google-login)
 - **It runs only on your computer, and only for you.** The web app listens on `127.0.0.1`, so another computer cannot connect to it. It refuses requests that another website tries to send to it, and requests from other users of the same computer: your browser is linked to it once, through a link `pnpm start` prints. There is no hosted service. [More](docs/signing-in.md#only-this-computer-and-only-you-can-reach-soldeck)
 - **It backs up its own records.** Soldeck's local database is the only copy of your projects, environments and history. Soldeck backs it up every day while it runs and before each upgrade of its schema, keeps the last few, and shows the newest on the Status page. `pnpm backup` takes one whenever you want. [More](docs/backup-and-restore.md)
-- **It warns before a risky change.** Risky actions include granting Owner, making something public, turning off an API in use, or deleting a database without a final backup. Soldeck explains what could go wrong and asks first. You can still go ahead. [More](docs/safety-and-permissions.md#warnings-you-can-confirm)
+- **It warns before a risky change.** Risky actions include granting Owner, making something public, turning off an API in use, deleting a database without a final backup, deleting a bucket that still holds files, or a change that adds more than an amount you set to the monthly bill. Soldeck explains what could go wrong and asks first. You can still go ahead. [More](docs/safety-and-permissions.md#warnings-you-can-confirm)
 
   ![The warning before granting Owner: "Are you sure? Owner can do everything in this project, including deleting it and changing who has access."](docs/images/warning-owner.png)
 
@@ -133,9 +133,9 @@ The full list, with a guide for each feature, is in the [documentation index](do
 
 These are plans, not promises, and have no dates.
 
-- Plain environment variables on services. Today a service gets its configuration from secrets and from what you connect to it.
-- A cost estimate before you create something that is billed.
 - More kinds of resource.
+
+For what Soldeck does not do today, see [Known limits](docs/known-limits.md).
 
 ## Project
 

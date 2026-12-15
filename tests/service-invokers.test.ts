@@ -12,6 +12,7 @@ import type { TofuPlanView } from '../packages/gcp/src/structural-apply-recovery
 import { applications, DEFAULT_ORGANIZATION_ID, managedResources, runStructuralWorker } from '../packages/db/src';
 import { createHarness } from './harness';
 import { approvalOf } from './change-approval';
+import { WAIT_TIME_MS } from './wait-time';
 
 // Services that may call a service: the caller's own service account gets the Cloud Run invoker role
 // on that one service, and the caller gets the service's address in SOLDECK_SERVICE_URL_<NAME>.
@@ -108,11 +109,11 @@ describe('the runner', () => {
 test('fake cloud: the preview names each permission to call a service, and its removal', async () => {
   const tofu = new FakeOpenTofuExecutionAdapter();
   const first = await tofu.planEnvironment(environment, [api, worker(['shop-api', 'gone'])]);
-  expect(first.planOutput).toContain('+ Permission to call Service shop-worker for Service shop-api');
+  expect(first.planOutput).toContain('+ Create Permission to call (Cloud Run invoker) Service shop-worker for Service shop-api');
   expect(first.planOutput).not.toContain('for Service gone');
   await tofu.applyEnvironment(environment, first.planRef);
   const second = await tofu.planEnvironment({ ...environment, changeId: 'change-2' }, [api, worker()]);
-  expect(second.planOutput).toContain('- Permission to call Service shop-worker for Service shop-api');
+  expect(second.planOutput).toContain('- Delete Permission to call (Cloud Run invoker) Service shop-worker for Service shop-api');
 });
 
 test('a launched "API with async worker" lets only the API call the worker, and a Service accepts only services of its environment', async () => {
@@ -132,10 +133,10 @@ test('a launched "API with async worker" lets only the API call the worker, and 
 
     const launch = await service.launchBlueprint(env.id, { blueprintId: 'api-async-worker', params: { stackPrefix: 'shop' }, requestId: randomUUID() });
     await runStructuralWorker(pool, boss, new FakeOpenTofuExecutionAdapter());
-    await expect.poll(async () => (await service.getChange(launch.change.id)).status, { timeout: 10_000, interval: 100 })
+    await expect.poll(async () => (await service.getChange(launch.change.id)).status, { timeout: WAIT_TIME_MS, interval: 100 })
       .toBe('awaiting_confirmation');
     expect((await service.getChange(launch.change.id)).planOutput)
-      .toContain('+ Permission to call Service shop-worker for Service shop-api');
+      .toContain('+ Create Permission to call (Cloud Run invoker) Service shop-worker for Service shop-api');
 
     // Edit configuration: a caller must be a service Soldeck created in this environment.
     const spec = { ...authenticated, name: 'lonely' };
@@ -150,16 +151,16 @@ test('a launched "API with async worker" lets only the API call the worker, and 
 
     // A service of the same environment is accepted.
     const caller = await service.upsertService(other.id, { ...authenticated, name: 'caller' });
-    await expect.poll(async () => (await service.getChange(caller.change.id)).status, { timeout: 10_000, interval: 100 }).toBe('succeeded');
+    await expect.poll(async () => (await service.getChange(caller.change.id)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('succeeded');
     const callee = await service.upsertService(other.id, { ...authenticated, name: 'callee', invokers: ['caller'] });
-    await expect.poll(async () => (await service.getChange(callee.change.id)).status, { timeout: 10_000, interval: 100 }).toBe('succeeded');
-    expect((await service.getChange(callee.change.id)).planOutput).toContain('+ Permission to call Service callee for Service caller');
+    await expect.poll(async () => (await service.getChange(callee.change.id)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('succeeded');
+    expect((await service.getChange(callee.change.id)).planOutput).toContain('+ Create Permission to call (Cloud Run invoker) Service callee for Service caller');
     expect((await service.listForEnvironment(other.id)).find(resource => resource.name === 'callee')?.spec)
       .toMatchObject({ invokers: ['caller'] });
   } finally {
     await close();
   }
-}, 30_000);
+});
 
 test('a caller must be a service Soldeck manages here now, and a deleted caller\'s name grants nothing to a new service of that name', async () => {
   const { pool, boss, targets, close } = await createHarness();
@@ -172,11 +173,11 @@ test('a caller must be a service Soldeck manages here now, and a deleted caller\
     const service = managedResources(pool, boss, { actor: 'Admin', organizationId });
     await runStructuralWorker(pool, boss, new FakeOpenTofuExecutionAdapter());
     const settled = async (changeId: string) => {
-      await expect.poll(async () => (await service.getChange(changeId)).status, { timeout: 10_000, interval: 100 })
+      await expect.poll(async () => (await service.getChange(changeId)).status, { timeout: WAIT_TIME_MS, interval: 100 })
         .toMatch(/^(succeeded|awaiting_confirmation)$/);
       if ((await service.getChange(changeId)).status === 'awaiting_confirmation') {
         await service.confirmChange(changeId, await approvalOf(service, changeId, env.name), new Set(['permanent_delete']));
-        await expect.poll(async () => (await service.getChange(changeId)).status, { timeout: 10_000, interval: 100 }).toBe('succeeded');
+        await expect.poll(async () => (await service.getChange(changeId)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('succeeded');
       }
       return service.getChange(changeId);
     };
@@ -189,7 +190,7 @@ test('a caller must be a service Soldeck manages here now, and a deleted caller\
     await settled(callee.change.id);
     const removal = await service.removeService(env.id, (await named('caller')).id, new Set(['permanent_delete'])) as { change: { id: string } };
     const removed = await settled(removal.change.id);
-    expect(removed.planOutput).toContain('- Permission to call Service callee for Service caller');
+    expect(removed.planOutput).toContain('- Delete Permission to call (Cloud Run invoker) Service callee for Service caller');
     expect((await named('callee')).spec).not.toHaveProperty('invokers');
     expect((await named('callee')).appliedSpec ?? {}).not.toHaveProperty('invokers');
 
@@ -213,4 +214,4 @@ test('a caller must be a service Soldeck manages here now, and a deleted caller\
   } finally {
     await close();
   }
-}, 60_000);
+});

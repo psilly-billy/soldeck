@@ -10,11 +10,12 @@ import { applications } from '../packages/db/src/applications';
 import { APPLICATION_DELETION_QUEUE, applicationDeletions, ensureApplicationDeletionQueue, runApplicationDeletionWorker } from '../packages/db/src/application-deletion';
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const ORG = DEFAULT_ORGANIZATION_ID;
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 30_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -58,14 +59,14 @@ test('a running deletion keeps one job across its checks and across worker resta
     expect(first).toBeTruthy();
 
     // Several checks go by, one second apart: still that same single job.
-    await expect.poll(steps, { timeout: 20_000, interval: 200 }).toBeGreaterThanOrEqual(3);
+    await expect.poll(steps, { timeout: WAIT_TIME_MS, interval: 200 }).toBeGreaterThanOrEqual(3);
     expect((await jobsOf(deletionId)).map(job => job.id)).toEqual([first!.id]);
 
     // The worker starts again twice: no second job.
     await restartWorker();
     await restartWorker();
     const before = steps();
-    await expect.poll(steps, { timeout: 20_000, interval: 200 }).toBeGreaterThanOrEqual(before + 2);
+    await expect.poll(steps, { timeout: WAIT_TIME_MS, interval: 200 }).toBeGreaterThanOrEqual(before + 2);
     expect((await jobsOf(deletionId)).map(job => job.id)).toEqual([first!.id]);
     await harness.boss.offWork(APPLICATION_DELETION_QUEUE);
 
@@ -79,7 +80,7 @@ test('a running deletion keeps one job across its checks and across worker resta
   } finally {
     errors.mockRestore();
   }
-}, 60_000);
+});
 
 test('a run held by a step that died comes back once the hold runs out, and extra jobs from before end', async () => {
   const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -100,17 +101,17 @@ test('a run held by a step that died comes back once the hold runs out, and extr
     expect(steps()).toBe(0);
     expect(live(await jobsOf(deletionId)).length).toBeGreaterThanOrEqual(1);
     // Once the hold runs out the run is looked at again, and one job is left.
-    await expect.poll(steps, { timeout: 20_000, interval: 200 }).toBeGreaterThanOrEqual(2);
-    await expect.poll(async () => live(await jobsOf(deletionId)).length, { timeout: 10_000, interval: 200 }).toBe(1);
+    await expect.poll(steps, { timeout: WAIT_TIME_MS, interval: 200 }).toBeGreaterThanOrEqual(2);
+    await expect.poll(async () => live(await jobsOf(deletionId)).length, { timeout: WAIT_TIME_MS, interval: 200 }).toBe(1);
     const before = steps();
-    await expect.poll(steps, { timeout: 20_000, interval: 200 }).toBeGreaterThanOrEqual(before + 2);
+    await expect.poll(steps, { timeout: WAIT_TIME_MS, interval: 200 }).toBeGreaterThanOrEqual(before + 2);
     expect(live(await jobsOf(deletionId))).toHaveLength(1);
     await harness.boss.offWork(APPLICATION_DELETION_QUEUE);
     await harness.pool.query(`UPDATE application_deletions SET status = 'cancelled' WHERE id = $1`, [deletionId]);
   } finally {
     errors.mockRestore();
   }
-}, 60_000);
+});
 
 test('Retry right as the last step of a run ends still leaves the run one job', async () => {
   const app = await applications(harness.pool, ORG).createApplication({ name: `Retry ${Math.random().toString(36).slice(2, 8)}` });
@@ -129,7 +130,7 @@ test('Retry right as the last step of a run ends still leaves the run one job', 
   expect((await jobsOf(deletionId)).filter(job => ['created', 'retry'].includes(job.state))).toHaveLength(1);
   await harness.pool.query(`UPDATE application_deletions SET status = 'cancelled' WHERE id = $1`, [deletionId]);
   await harness.pool.query(`DELETE FROM pgboss.job WHERE name = $1 AND data->>'deletionId' = $2`, [APPLICATION_DELETION_QUEUE, deletionId]);
-}, 60_000);
+});
 
 test('Retry still sees the run\'s waiting job when more than 1,000 older jobs of the run are stored', async () => {
   // pg-boss's findJobs answers at most 1,000 jobs, oldest first, and keeps finished jobs until its retention
@@ -150,4 +151,4 @@ test('Retry still sees the run\'s waiting job when more than 1,000 older jobs of
   expect((await jobsOf(deletionId)).filter(job => ['created', 'retry'].includes(job.state)).map(job => job.id)).toEqual([waiting]);
   await harness.pool.query(`UPDATE application_deletions SET status = 'cancelled' WHERE id = $1`, [deletionId]);
   await harness.pool.query(`DELETE FROM pgboss.job WHERE name = $1 AND data->>'deletionId' = $2`, [APPLICATION_DELETION_QUEUE, deletionId]);
-}, 60_000);
+});

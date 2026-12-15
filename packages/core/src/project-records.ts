@@ -41,6 +41,19 @@ export function environmentRecordsKey(scope: { organizationId: string; environme
   return `${environmentStatePrefix(scope)}/${ENVIRONMENT_RECORDS_FILE}`;
 }
 
+/**
+ * The "Records copy" line of an environment whose project has no records bucket that Soldeck knows
+ * of. Soldeck learns a project's records bucket with the first change it applies there (it reuses
+ * the project's bucket, or creates one), so before that it says only what it knows: it has not used
+ * one yet. It never claims the project has none. Fake cloud mode keeps no records bucket at all.
+ */
+export function noRecordsBucketMessage(options: { fake?: boolean } = {}): string {
+  return options.fake
+    ? 'Fake cloud mode keeps no records bucket, so Soldeck saves no records copy here.'
+    : 'Soldeck has not used a records bucket in this project yet. With the first change you apply, it uses the '
+      + "project's records bucket (or creates one if there is none) and saves the copy then.";
+}
+
 export type RecordedResourceType = 'service' | 'job' | 'database' | 'secret' | 'bucket';
 export const RECORDED_RESOURCE_TYPES: readonly RecordedResourceType[] = ['service', 'job', 'database', 'secret', 'bucket'];
 export type RecordedResourceStatus = 'pending' | 'healthy' | 'failed';

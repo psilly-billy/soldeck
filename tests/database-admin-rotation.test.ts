@@ -8,13 +8,14 @@ import { runStructuralWorker, STRUCTURAL_CHANGE_QUEUE } from '../packages/db/src
 import { applications, databaseAdministration, DEFAULT_ORGANIZATION_ID as org } from '../packages/db/src/index';
 import { plainMessage } from '../apps/web/src/lib/plain-messages';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 const actor = { actor: 'rotation-admin', organizationId: org } as const;
 const password = 'Never-persist-this\n"credential"';
 
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 async function fixture(name: string) {
   const projectId = 'rot-test-' + name.slice(0, 20);
@@ -180,7 +181,7 @@ test('managed cutover rollout reports structural change status without double co
         [mutation.cutoverPlanChangeId],
       );
       expect(change?.status).toBe('awaiting_confirmation');
-    }, { timeout: 5000 });
+    }, { timeout: WAIT_TIME_MS });
     const awaiting = await serviceWithVerifier.reconcileMutation(f.id, mutation.id);
     expect(awaiting.recoveryCode).toBe('CUTOVER_APPROVAL_REQUIRED');
     await serviceWithVerifier.reconcileMutation(f.id, mutation.id, {
@@ -192,11 +193,11 @@ test('managed cutover rollout reports structural change status without double co
       const done = await serviceWithVerifier.reconcileMutation(f.id, mutation.id);
       expect(done).toMatchObject({ status: 'succeeded', rolloutChangeStatus: 'succeeded', cleanupState: 'complete' });
       expect(done.rolloutAppliedAt).toEqual(expect.any(String));
-    }, { timeout: 5000 });
+    }, { timeout: WAIT_TIME_MS });
   } finally {
     await harness.boss.offWork(STRUCTURAL_CHANGE_QUEUE);
   }
-}, 15_000);
+});
 
 test('the GCP adapter verifies ownership, enabled state, and constant-time payload equality without leaking secrets', async () => {
   const target = {

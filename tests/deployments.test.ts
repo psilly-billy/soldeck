@@ -20,6 +20,7 @@ import { recordInstallConflict } from '../packages/db/src/install-identity';
 import { DEPLOYMENT_QUEUE, deployments, dispatchGitHubAppWebhook, runDeploymentWorker } from '../packages/db/src/deployments';
 import { DEFAULT_ORGANIZATION_ID, migrate, reconcileOrphanedRollbacksEverywhere } from '../packages/db/src/index';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const source = { sourceType: 'git_cloud_build', repo: 'Example/Checkout', branch: 'release/main', buildStrategy: 'buildpacks' };
 const commit = 'a'.repeat(40);
@@ -127,7 +128,7 @@ describe('Git-connected Deployments', () => {
   }
 
   async function waitFor(id: string, status: Deployment['status']) {
-    await expect.poll(async () => (await (await get()).getDeployment(id)).status, { timeout: 8000 }).toBe(status);
+    await expect.poll(async () => (await (await get()).getDeployment(id)).status, { timeout: WAIT_TIME_MS }).toBe(status);
     return (await get()).getDeployment(id);
   }
 
@@ -172,7 +173,7 @@ describe('Git-connected Deployments', () => {
     try {
       const building = await waitFor(manual.id, 'building');
       await expect.poll(async () => (await (await get()).getDeployment(building.id)).buildLogs,
-        { timeout: 4000 }).toContain(commit);
+        { timeout: WAIT_TIME_MS }).toContain(commit);
     } finally {
       releaseBuild?.();
       buildGate = undefined;
@@ -242,10 +243,10 @@ describe('Git-connected Deployments', () => {
     });
     const admin = await getOperations({ organizationId, actor: 'local operator' });
     await admin.confirmOperation(operation.id, 'production');
-    await expect.poll(async () => (await admin.getOperation(operation.id)).status, { timeout: 10_000 }).toBe('succeeded');
+    await expect.poll(async () => (await admin.getOperation(operation.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     await expect(harness.pool.query("UPDATE audit_log SET outcome = 'tampered' WHERE environment_id = $1", [environmentId]))
       .rejects.toThrow('append-only');
-  }, 20000);
+  });
 
   it('asks first in an environment in install conflict; a confirmed deployment is recorded and the worker runs it', async () => {
     const env = await fixture(organizationId, 'copied-deploy', 'standard');
@@ -260,7 +261,7 @@ describe('Git-connected Deployments', () => {
       'SELECT confirmed_overrides FROM deployments WHERE id = $1', [accepted.id]);
     expect(row.confirmed_overrides).toEqual(['copied_database']);
     await waitFor(accepted.id, 'succeeded');
-  }, 20000);
+  });
 
   it('blocks legacy sources after protection and reviews the exact Git source for manual staging', async () => {
     const env = await fixture(organizationId, 'newly-protected', 'standard');
@@ -295,7 +296,7 @@ describe('Git-connected Deployments', () => {
     const queued = await admin.triggerDeployment(env.resourceId, stage, git);
     expect(queued).toMatchObject({ mode: 'candidate', commitSha: commit });
     expect(await waitFor(queued.id, 'succeeded')).toMatchObject({ active: false });
-  }, 20_000);
+  });
 
   it('records only verified matching pushes and stages protected candidates without changing traffic', async () => {
     const env = await fixture(organizationId, 'webhook-stage', 'protected');
@@ -333,7 +334,7 @@ describe('Git-connected Deployments', () => {
 
     await admin.configureGitSource(env.resourceId, { ...config, branch: 'replacement' }, env.environmentId, 'webhook-stage');
     expect((await configured())[0].lastWebhookDelivery).toBeNull();
-  }, 20_000);
+  });
 
   it('retries unavailable branch checks, supersedes stale pushes, and preserves current force-pushes', async () => {
     // Automatic promotion only exists in Standard environments: Protected ones always deploy without traffic.
@@ -383,7 +384,7 @@ describe('Git-connected Deployments', () => {
     const [forced] = await deliver(commit, '2026-11-27T10:04:00Z', pushCommit);
     expect(await waitFor(forced.id, 'succeeded')).toMatchObject({ commitSha: commit, active: true, rolloutOutcome: 'promoted' });
     expect((await configured())[0].lastWebhookDelivery).toMatchObject({ outcome: 'queued', deploymentId: forced.id });
-  }, 30_000);
+  });
 
   it('exposes canonical protection before connecting a new Git source for a standard alias', async () => {
     const primary = await fixture(organizationId, 'canonical-protected', 'protected');
@@ -416,14 +417,14 @@ describe('Git-connected Deployments', () => {
       .rejects.toThrow('exact confirmation name');
     expect(await admin.recoverBuild(aliasId, buildingId, 'mark_failed', 'canonical-protected', undefined, alias.id))
       .toMatchObject({ status: 'failed' });
-  }, 20_000);
+  });
 
   it('persists ambiguous Cloud Build submission and resumes only with an attached build ID', async () => {
     const env = await fixture(organizationId, 'build-recovery', 'standard');
     const store = deployments(harness.pool, harness.boss, { organizationId, actor: 'operator' });
     await store.configureGitSource(env.resourceId, { ...source, branch: 'recovery' });
     const queued = await store.triggerDeployment(env.resourceId, { commitSha: commit });
-    await expect.poll(async () => (await store.getDeployment(queued.id)).errorMessage, { timeout: 8_000 })
+    await expect.poll(async () => (await store.getDeployment(queued.id)).errorMessage, { timeout: WAIT_TIME_MS })
       .toContain('Cloud Build submission is unconfirmed');
     expect(await store.getDeployment(queued.id)).toMatchObject({ buildSubmitted: true, buildId: null, status: 'building' });
     await expect(store.recoverBuild(env.resourceId, queued.id, 'resume', undefined, undefined, env.environmentId))
@@ -431,7 +432,7 @@ describe('Git-connected Deployments', () => {
     await store.recoverBuild(env.resourceId, queued.id, 'attach', undefined, buildRecoveryId, env.environmentId);
     expect(await waitFor(queued.id, 'succeeded')).toMatchObject({ buildId: buildRecoveryId });
     expect(buildSubmissions).toHaveBeenCalledTimes(1);
-  }, 20_000);
+  });
 
   it('deploys an image digest to a Managed Job (its Settings image) and refuses promote', async () => {
     const env = await fixture(organizationId, 'job-image', 'standard');
@@ -442,7 +443,7 @@ describe('Git-connected Deployments', () => {
     const staged = await store.stageImage(env.jobId, image, image, env.environmentId);
     expect(staged).toMatchObject({ managedResourceId: env.jobId, image });
     expect(await waitFor(staged.id, 'succeeded')).toMatchObject({ image });
-  }, 20_000);
+  });
 
   it('requests and removes a zero-percent candidate testing tag without changing the live split', async () => {
     const env = await fixture(organizationId, 'health-check', 'standard');
@@ -488,7 +489,7 @@ describe('Git-connected Deployments', () => {
     }), getScoped, git, probe, getOperations);
     expect(enable.status).toBe(202);
     const enabled = await enable.json() as OperationRecord;
-    await expect.poll(async () => (await operations.getOperation(enabled.id)).status, { timeout: 8_000 }).toBe('succeeded');
+    await expect.poll(async () => (await operations.getOperation(enabled.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     const tagged = [...baseline, pinned(revision, 0, candidateHealthTag(candidate.id))];
     const snapshot = await adapter.readServiceTrafficState('deployment-health-check', 'us-central1', 'checkout');
     expect(snapshot.effectiveTraffic).toEqual(tagged);
@@ -511,9 +512,9 @@ describe('Git-connected Deployments', () => {
     }), getScoped, git, probe, getOperations);
     expect(remove.status).toBe(202);
     const removed = await remove.json() as OperationRecord;
-    await expect.poll(async () => (await operations.getOperation(removed.id)).status, { timeout: 8_000 }).toBe('succeeded');
+    await expect.poll(async () => (await operations.getOperation(removed.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     expect((await adapter.readServiceTrafficState('deployment-health-check', 'us-central1', 'checkout')).effectiveTraffic).toEqual(baseline);
-  }, 20_000);
+  });
 
   it('releases database locks during a candidate probe and rechecks the caller and target before recording evidence', async () => {
     const env = await fixture(organizationId, 'health-probe', 'standard');
@@ -532,7 +533,7 @@ describe('Git-connected Deployments', () => {
     });
     const rejected = expect(probe).rejects.toThrow('protection changed');
     try {
-      await expect.poll(() => started.mock.calls.length).toBe(1);
+      await expect.poll(() => started.mock.calls.length, { timeout: WAIT_TIME_MS }).toBe(1);
       // This takes a row write lock. It must complete while the provider request is still outstanding.
       await applications(harness.pool, organizationId).setProtectionTier(env.environmentId, 'protected');
     } finally {
@@ -607,7 +608,7 @@ describe('Git-connected Deployments', () => {
     const id = await seedDeployment(env, 'migrating', { ...source, preDeployMigrationJobId: env.jobId }, operationName);
     await harness.boss.send(DEPLOYMENT_QUEUE, { organizationId, deploymentId: id });
 
-    if (!operationName) await expect.poll(async () => (await (await get()).getDeployment(id)).errorMessage, { timeout: 8000 })
+    if (!operationName) await expect.poll(async () => (await (await get()).getDeployment(id)).errorMessage, { timeout: WAIT_TIME_MS })
       .toContain('migration submission outcome is unknown');
     const deployment = await waitFor(id, expected);
     const phases = execution.calls.filter(call => call.execution.deploymentId === id).map(call => call.phase);
@@ -629,7 +630,7 @@ describe('Git-connected Deployments', () => {
     try {
       const initialJob = await harness.boss.send(DEPLOYMENT_QUEUE, { organizationId, deploymentId: id }, { retryLimit: 0 });
       if (!initialJob) throw new Error('Could not enqueue the migration polling fixture.');
-      await expect.poll(async () => (await harness.boss.getJobById(DEPLOYMENT_QUEUE, initialJob))?.state, { timeout: 8000 }).toBe('failed');
+      await expect.poll(async () => (await harness.boss.getJobById(DEPLOYMENT_QUEUE, initialJob))?.state, { timeout: WAIT_TIME_MS }).toBe('failed');
       expect((await admin.getDeployment(id)).errorMessage).toContain('read failure');
       expect(await admin.getDeployment(id)).toMatchObject({ status: 'migrating', migrationOperationKnown: true });
       const abandon = { resolution: 'mark_failed', confirmationText: 'schema', operationName: undefined, evidence: 'Reviewed Cloud Run operation' };
@@ -649,7 +650,7 @@ describe('Git-connected Deployments', () => {
     } finally {
       blockedMigrationPolls.delete(id);
     }
-  }, 20_000);
+  });
 
   it('adopts an unknown migration only after provider correlation verifies it', async () => {
     const env = await fixture(organizationId, 'migration-adopt', 'standard');
@@ -674,7 +675,7 @@ describe('Git-connected Deployments', () => {
     expect(verify).toHaveBeenCalledWith(expect.objectContaining({ deploymentId: id }), 'schema', storedOperation, marker, expect.any(Date));
     expect(await waitFor(id, 'succeeded')).toMatchObject({ migrationOperationKnown: true });
     expect(execution.calls.filter(call => call.execution.deploymentId === id).map(call => call.phase)).toEqual(['rollout']);
-  }, 20_000);
+  });
 
   it('requires approval for immutable image staging and records a non-serving candidate', async () => {
     const image = 'us-docker.pkg.dev/cloudrun/container/hello@sha256:' + '9'.repeat(64);
@@ -690,7 +691,7 @@ describe('Git-connected Deployments', () => {
     const staged = await waitFor(queued.id, 'succeeded');
     expect(staged).toMatchObject({ active: false, buildLogs: '', migrationLogs: '' });
     expect(staged.revisionName).toBeTruthy();
-  }, 20_000);
+  });
 
   describe('image deploy to an existing service (Deploy flow)', () => {
     const image = 'us-docker.pkg.dev/cloudrun/container/hello@sha256:' + '7'.repeat(64);
@@ -718,7 +719,7 @@ describe('Git-connected Deployments', () => {
       // Leaving `promote` out keeps the old behaviour of "Stage image digest": no traffic.
       const legacy = await stage(env.environmentId, { managedResourceId: env.resourceId, confirmationText: image });
       expect((await legacy.json() as Deployment).mode).toBe('candidate');
-    }, 20_000);
+    });
 
     it('does not promote while automatic promotion is paused for the service', async () => {
       const env = await fixture(organizationId, 'image-paused', 'standard');
@@ -730,7 +731,7 @@ describe('Git-connected Deployments', () => {
       const queued = await response.json() as Deployment;
       expect(await waitFor(queued.id, 'succeeded'))
         .toMatchObject({ mode: 'automatic', rolloutOutcome: 'staged', rolloutReason: 'promotion_paused', active: false });
-    }, 20_000);
+    });
 
     it('keeps every guard on the promoting path', async () => {
       const env = await fixture(organizationId, 'image-guards', 'standard');
@@ -762,7 +763,7 @@ describe('Git-connected Deployments', () => {
       const { rows: [{ count }] } = await harness.pool.query<{ count: string }>(
         'SELECT count(*) FROM deployments WHERE environment_id = $1', [env.environmentId]);
       expect(Number(count)).toBe(0);
-    }, 20_000);
+    });
 
     it('rejects an adopted service', async () => {
       const env = await fixture(organizationId, 'image-adopted', 'standard');
@@ -803,7 +804,7 @@ describe('Git-connected Deployments', () => {
       const { rows: [requested] } = await harness.pool.query(`SELECT details FROM audit_log
         WHERE action = 'deployment_requested' AND details->>'deploymentId' = $1`, [promotedNow.id]);
       expect(requested.details).toMatchObject({ acceptedOverrides: ['protected_environment'] });
-    }, 20_000);
+    });
   });
 
   it('does not automatically promote a Git build after the control generation changes', async () => {
@@ -830,7 +831,7 @@ describe('Git-connected Deployments', () => {
       releaseBuild?.();
       buildGate = undefined;
     }
-  }, 20_000);
+  });
 
   it('keeps Standard environment Git deploys unchanged: manual and push deploys promote automatically', async () => {
     const store = await get();
@@ -846,7 +847,7 @@ describe('Git-connected Deployments', () => {
     const [pushed] = await store.handleGitWebhook(push.headers, new Uint8Array(await push.arrayBuffer()), git);
     expect(pushed).toMatchObject({ mode: 'automatic', commitSha: pushCommit });
     expect(await waitFor(pushed.id, 'succeeded')).toMatchObject({ active: true, rolloutOutcome: 'promoted' });
-  }, 20_000);
+  });
 
   it('never promotes in a Protected environment at the worker, even for a deployment stored as automatic', async () => {
     const store = await get();
@@ -859,7 +860,7 @@ describe('Git-connected Deployments', () => {
       // Queued in a Standard environment as an automatic (promoting) deploy.
       const queued = await store.stageImage(env.resourceId, image, image, env.environmentId, true);
       expect(queued).toMatchObject({ mode: 'automatic' });
-      await expect.poll(() => gate.entered, { timeout: 8000 }).toBe(true);
+      await expect.poll(() => gate.entered, { timeout: WAIT_TIME_MS }).toBe(true);
       // The environment becomes Protected while the rollout runs: the worker must not move traffic.
       await applications(harness.pool, organizationId).setProtectionTier(env.environmentId, 'protected');
       release();
@@ -869,7 +870,7 @@ describe('Git-connected Deployments', () => {
       release();
       execution.rolloutGates.delete('deployment-protected-later');
     }
-  }, 20_000);
+  });
 
   it('backfills actual historical rollout outcome from the completion audit even when active has changed', async () => {
     const env = await fixture(organizationId, 'rollout-history', 'standard');
@@ -912,7 +913,7 @@ describe('Git-connected Deployments', () => {
     });
     try {
       await enqueue(id);
-      await expect.poll(async () => (await store.getDeployment(id)).errorMessage, { timeout: 8000 }).toBe('Operation timed out.');
+      await expect.poll(async () => (await store.getDeployment(id)).errorMessage, { timeout: WAIT_TIME_MS }).toBe('Operation timed out.');
       expect(await store.getDeployment(id)).toMatchObject({ status: 'rolling_out', completedAt: null });
       const overlapId = await insert();
       await enqueue(overlapId);
@@ -945,7 +946,7 @@ describe('Git-connected Deployments', () => {
       expect(await waitFor(id, 'succeeded')).toMatchObject({ active: true });
       expect(readJob).toHaveBeenCalledOnce();
     } finally { rollout.mockRestore(); }
-  }, 30_000);
+  });
 
   it('abandons a Job rollout whose worker stopped before PATCH and unblocks a new deployment', async () => {
     const env = await fixture(organizationId, 'job-rollout-abandon', 'protected');
@@ -988,7 +989,7 @@ describe('Git-connected Deployments', () => {
     const next = await insert(null);
     await harness.boss.send(DEPLOYMENT_QUEUE, { organizationId, deploymentId: next }, { retryLimit: 0 });
     expect(await waitFor(next, 'succeeded')).toMatchObject({ active: true });
-  }, 30_000);
+  });
 
   it('keeps a submitted rollout reserved when recovery preflight is blocked', async () => {
     const store = await get();
@@ -1007,7 +1008,7 @@ describe('Git-connected Deployments', () => {
       WHERE organization_id = $1 AND project_id = 'deployment-production'`, [organizationId]);
     try {
       await store.recoverRollout(resourceId, id, 'recheck', undefined, environmentId);
-      await expect.poll(async () => (await store.getDeployment(id)).errorMessage, { timeout: 8_000 })
+      await expect.poll(async () => (await store.getDeployment(id)).errorMessage, { timeout: WAIT_TIME_MS })
         .toContain('disconnected');
       expect(await store.getDeployment(id)).toMatchObject({ status: 'rolling_out', completedAt: null, rolloutSubmitted: true });
       await expect(store.recoverRollout(resourceId, id, 'mark_failed', 'incorrect', environmentId))
@@ -1018,7 +1019,7 @@ describe('Git-connected Deployments', () => {
       await harness.pool.query(`UPDATE cloud_targets SET disconnected_at = NULL
         WHERE organization_id = $1 AND project_id = 'deployment-production'`, [organizationId]);
     }
-  }, 20_000);
+  });
 
   it.each(['structural', 'teardown', 'database'] as const)('blocks trigger, rollback, and worker rollout during %s operations', async kind => {
     const env = await fixture(organizationId, 'locked-' + kind, 'standard');
@@ -1108,7 +1109,7 @@ describe('Git-connected Deployments', () => {
     const adminOperations = await getOperations(admin);
     await expect(adminOperations.confirmOperation(pending.id, 'wrong')).rejects.toThrow('exact Environment name');
     await adminOperations.confirmOperation(pending.id, 'protected-audit');
-    await expect.poll(async () => (await adminOperations.getOperation(pending.id)).status, { timeout: 10_000 }).toBe('succeeded');
+    await expect.poll(async () => (await adminOperations.getOperation(pending.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     expect((await adminOperations.getOperation(pending.id)).result).toMatchObject({
       effectiveTraffic: [pinned(prior.revisionName!), canary], autoPromotePaused: true,
     });
@@ -1134,7 +1135,7 @@ describe('Git-connected Deployments', () => {
       status: 'awaiting_confirmation',
       parameters: { desiredTraffic: expectedTraffic, expectedTraffic: activeTraffic, expectedEtag: 'restored' },
     });
-  }, 20000);
+  });
 
   it('blocks deployments during active day-2 db operations, reconciles orphaned rollbacks, and rejects Job rollback', async () => {
     const env = await fixture(organizationId, 'r1-r2-r3', 'standard');
@@ -1218,7 +1219,7 @@ describe('Git-connected Deployments', () => {
     );
     expect(backfilled?.migration_submitted_at).toBeInstanceOf(Date);
     await harness.boss.send(DEPLOYMENT_QUEUE, { organizationId, deploymentId: legacyMigratingId });
-    await expect.poll(async () => (await store.getDeployment(legacyMigratingId)).errorMessage, { timeout: 8000 })
+    await expect.poll(async () => (await store.getDeployment(legacyMigratingId)).errorMessage, { timeout: WAIT_TIME_MS })
       .toContain('migration submission outcome is unknown');
     expect(await store.getDeployment(legacyMigratingId)).toMatchObject({ status: 'migrating', migrationSubmitted: true });
     expect(execution.calls.filter(call => call.execution.deploymentId === legacyMigratingId)).toEqual([]);
@@ -1242,7 +1243,7 @@ describe('Git-connected Deployments', () => {
     }), get, getOperations);
     expect(jobRollback.status).toBe(409);
     expect(await jobRollback.json()).toMatchObject({ error: expect.stringContaining('only supported for Cloud Run Services') });
-  }, 20000);
+  });
 
   it('routes App pushes to the linked installation owner and exact repository ID', async () => {
     const first = await fixture(organizationId, 'app-first', 'standard');
@@ -1288,8 +1289,8 @@ describe('Git-connected Deployments', () => {
       const { rows } = await harness.pool.query('SELECT status FROM deployments WHERE id = ANY($1::uuid[])',
         [[...firstPush, ...secondPush, ...outsiderPush].map(item => item.id)]);
       return rows.map(row => row.status);
-    }, { timeout: 10_000 }).toEqual(['succeeded', 'succeeded', 'succeeded']);
-  }, 12_000);
+    }, { timeout: WAIT_TIME_MS }).toEqual(['succeeded', 'succeeded', 'succeeded']);
+  });
 
   it('checks current App access before a new migration and continues polling a recorded migration', async () => {
     const env = await fixture(organizationId, 'revoked-app', 'standard');
@@ -1303,7 +1304,7 @@ describe('Git-connected Deployments', () => {
     buildGate = new Promise<void>(resolve => { releaseBuild = resolve; });
     const queued = await withConnection(organizationId).triggerDeployment(env.resourceId, { commitSha: commit }, undefined, env.environmentId);
     try {
-      await expect.poll(async () => (await store.getDeployment(queued.id)).buildLogs, { timeout: 8000 }).toContain(`Built ${commit}`);
+      await expect.poll(async () => (await store.getDeployment(queued.id)).buildLogs, { timeout: WAIT_TIME_MS }).toContain(`Built ${commit}`);
       execution.revokedGitEnvironments.add(env.environmentId);
     } finally {
       releaseBuild?.();
@@ -1318,7 +1319,7 @@ describe('Git-connected Deployments', () => {
     blockedMigrationPolls.add(submitted);
     try {
       await harness.boss.send(DEPLOYMENT_QUEUE, { organizationId, deploymentId: submitted }, { retryLimit: 0 });
-      await expect.poll(async () => (await store.getDeployment(submitted)).errorMessage, { timeout: 8000 })
+      await expect.poll(async () => (await store.getDeployment(submitted)).errorMessage, { timeout: WAIT_TIME_MS })
         .toBe('Temporary Cloud Run read failure.');
       expect(await store.getDeployment(submitted)).toMatchObject({ status: 'migrating', migrationSubmitted: true });
     } finally {
@@ -1331,7 +1332,7 @@ describe('Git-connected Deployments', () => {
     expect(execution.pollMigration.mock.calls.filter(([input]) => input.deploymentId === submitted)
       .map(([, operation]) => operation)).toEqual([storedOperation, storedOperation]);
     expect(execution.calls.filter(call => call.execution.deploymentId === submitted)).toEqual([]);
-  }, 20_000);
+  });
 });
 
 

@@ -587,7 +587,7 @@ export async function computeLiveCutoverPlanState(
       [row.organization_id, row.cutover_plan_change_id],
     );
     if (!changeRow || changeRow.held_for_admin_mutation_id !== row.id) {
-      return { planDigest: '', consumers, planStatus: changeRow?.status ?? null, validForApproval: false, reason: 'Prepared rollout change no longer matches this mutation.' };
+      return { planDigest: '', consumers, planStatus: changeRow?.status ?? null, validForApproval: false, reason: 'The prepared change no longer matches this database change.' };
     }
     if (changeRow.status !== 'awaiting_confirmation' || !changeRow.plan_ref) {
       return {
@@ -595,7 +595,7 @@ export async function computeLiveCutoverPlanState(
         consumers,
         planStatus: changeRow.status,
         validForApproval: false,
-        reason: `Prepared rollout plan is in status "${changeRow.status}" instead of awaiting cutover approval.`,
+        reason: `The prepared change is "${changeRow.status}" instead of waiting for your approval.`,
       };
     }
     const planDigest = sha256Hex({

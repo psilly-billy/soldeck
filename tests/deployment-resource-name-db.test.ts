@@ -4,8 +4,8 @@ import { createHarness } from './harness';
 
 // a Deployment keeps the name of its Service after the Service is removed from Soldeck.
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 test('lists and reads a Deployment with the recorded resource name, also once the resource is removed', async () => {
   const target = await harness.targets.register({ projectId: 'deploy-names', displayName: 'Names', defaultRegion: 'us-central1' });

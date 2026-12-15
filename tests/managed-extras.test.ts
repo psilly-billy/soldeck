@@ -17,6 +17,7 @@ import { approvalBody } from './change-approval';
 import { FakeBucketsAdapter } from '../packages/gcp/src/fakes/gcp-buckets';
 import { BucketError, RETENTION_LOCKED_DELETE_MESSAGE } from '../packages/core/src/buckets';
 import { bucketMetadata } from './bucket-fixtures';
+import { WAIT_TIME_MS } from './wait-time';
 
 const secret = 'plaintext-' + randomUUID();
 const organizationId = DEFAULT_ORGANIZATION_ID;
@@ -81,7 +82,7 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
     await expect.poll(async () => {
       const change = await (await structural()).getChange(id);
       return change.status === 'failed' ? change.errorMessage : change.status;
-    }, { timeout: 11000, interval: 100 }).toBe(status);
+    }, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(status);
     return (await structural()).getChange(id);
   }
 
@@ -160,7 +161,7 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
     }
     const { rows: jobs } = await harness.pool.query("SELECT data FROM pgboss.job WHERE name = 'structural-change'");
     expect(JSON.stringify(jobs)).not.toContain(secret);
-  }, 30000);
+  });
 
   it.each(cases)('gates $type provisioning and removal behind exact Protected confirmation', async entry => {
     const env = await environment('protected-' + entry.type, 'protected');
@@ -247,7 +248,7 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
     const versions = valuePort.versions.length;
     expect((await managedExtrasRoute('secret', other).POST(json({ name: 'denied', value: secret }), context(env.id))).status).toBe(404);
     expect(valuePort.versions).toHaveLength(versions);
-  }, 15000);
+  });
 
   it('refuses on the server to remove a provisioned bucket with a locked retention policy, before anything is queued', async () => {
     const env = await environment('retention-lock');
@@ -282,7 +283,7 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
     const removed = await route.DELETE(removeRequest(resource.id, resource.name), context(env.id));
     expect(removed.status).toBe(202);
     expect(await changes()).toBe(before + 1);
-  }, 20000);
+  });
 
   it('redacts adapter errors and rolls back the failed Secret request', async () => {
     const env = await environment('secret-error');
@@ -304,5 +305,5 @@ describe('Managed Database, Secret, Bucket and Job provisioning', () => {
     expect(await response.json()).toEqual({ error: 'The Secret version could not be written.' });
     expect(await (await get()).listForEnvironment(env.id, 'secret')).toMatchObject([{ status: 'healthy', spec: { hasValue: false } }]);
     expect(await (await structural()).listChangesForEnvironment(env.id)).toHaveLength(1);
-  }, 15000);
+  });
 });

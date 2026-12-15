@@ -21,11 +21,11 @@ beforeAll(async () => {
   harness = await createHarness();
   worker = new FakeDay2OperationsAdapter();
   await runOperationsWorker(harness.pool, harness.boss, worker);
-}, 30_000);
+});
 
 afterAll(async () => {
   await harness?.close();
-}, 20_000);
+});
 
 async function waitForTerminal(service: ReturnType<typeof day2Operations>, id: string): Promise<OperationRecord> {
   const deadline = Date.now() + 15_000;
@@ -118,7 +118,7 @@ test('deletes an on-demand backup with a typed confirmation and tenant scoping',
   const { rows: [{ count: fromDelete }] } = await harness.pool.query<{ count: string }>(
     'SELECT count(*) FROM database_backups WHERE operation_id = $1', [requested.id]);
   expect(fromDelete).toBe('0');
-}, 30_000);
+});
 
 test('a Protected Environment waits for someone to type the Environment name', async () => {
   const db = await managedDatabase('billing-db', 'protected');
@@ -136,7 +136,7 @@ test('a Protected Environment waits for someone to type the Environment name', a
   const done = await waitForTerminal(service, pending.id);
   expect(done.status).toBe('succeeded');
   expect((await service.listLiveDatabaseBackups('managed', db.databaseId))).toEqual([]);
-}, 30_000);
+});
 
 test('the worker re-reads the backup run and refuses one that Cloud SQL reports as automated', async () => {
   const db = await managedDatabase('audit-db', 'standard');
@@ -154,7 +154,7 @@ test('the worker re-reads the backup run and refuses one that Cloud SQL reports 
   expect(done.errorMessage).toContain('Only on-demand backups can be deleted');
   expect(worker.databaseBackupDeletes.some(input => input.operationId === requested.id)).toBe(false);
   expect((await worker.listDatabaseBackups(db.projectId, db.name)).map(backup => backup.id)).toEqual(['501']);
-}, 30_000);
+});
 
 test('a backup that is already gone finishes as success and leaves the list', async () => {
   const db = await managedDatabase('events-db', 'standard');
@@ -171,7 +171,7 @@ test('a backup that is already gone finishes as success and leaves the list', as
   expect(done.result).toEqual({ externalBackupId: '601', alreadyDeleted: true, removedRecordedBackups: 1 });
   expect(done.logs.join('\n')).toContain('no longer exists');
   await expect(service.listDatabaseBackups('managed', db.databaseId)).resolves.toEqual([]);
-}, 30_000);
+});
 
 test('a rejected Cloud SQL delete fails the Operation and keeps the backup', async () => {
   const db = await managedDatabase('ledger-db', 'standard');
@@ -189,7 +189,7 @@ test('a rejected Cloud SQL delete fails the Operation and keeps the backup', asy
   } finally {
     worker.clearFailure(`db_backup_delete:${db.name}`);
   }
-}, 30_000);
+});
 
 test('migration 044 only widens the operation type check, keeps every earlier type and is idempotent', async () => {
   const { migrateDatabaseBackupDelete } = await import('../packages/db/src/migrations/044-database-backup-delete');
@@ -213,4 +213,4 @@ test('migration 044 only widens the operation type check, keeps every earlier ty
   await expect(pool.query(`INSERT INTO operations (organization_id, resource_id, resource_name, operation_type, ownership, cloud_target_id, status, parameters)
     VALUES ($1, $2, 'x', 'db_backup_nope', 'managed', $3, 'failed', '{}')`, [org, randomUUID(), target.id]))
     .rejects.toMatchObject({ constraint: 'operations_operation_type_check' });
-}, 30_000);
+});

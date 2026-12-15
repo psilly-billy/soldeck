@@ -4,8 +4,9 @@ import { GCP_REGIONS } from '../apps/web/src/app/gcp-regions';
 import { expandBlueprint, BLUEPRINT_CATALOG, blueprintCost } from '../packages/core/src/blueprints';
 import {
   DATABASE_MACHINES, describePlanCosts, describeStorageGrowth, estimateCosts, estimateResourceCost, estimateScannedCost, describeCloneCost,
-  formatMonthly, isUnpriced, memoryGib, type ResourceCost,
+  aboutUsd, formatMonthly, formatWasMonthly, isUnpriced, memoryGib, type ResourceCost,
 } from '../packages/core/src/cost-estimate';
+import { costConfirmationWarning } from '../packages/core/src/cost-confirmation';
 import { GCP_PRICES_AS_OF, PRICED_REGIONS, regionPrices } from '../packages/core/src/gcp-prices';
 import { databaseTiers, parseDatabaseSpec } from '../packages/core/src/managed-extras';
 import { cpuPresets, memoryPresets } from '../packages/core/src/managed-resources';
@@ -277,7 +278,7 @@ describe('cost lines of a change preview', () => {
     const lines = describePlanCosts([db({ diskAutoresizeLimitGb: 100 }), web(0)],
       [db({ diskAutoresizeLimitGb: 100, tierPreset: 'small' }), web(1)], 'us-central1');
     expect(lines).toContain('  Database orders: about $51 a month, was about $9 a month. Storage increases on its own up to 100 GB: at that size the disks cost about $17 a month.');
-    expect(lines).toContain('  Service web: about $10 a month, was charged by use.');
+    expect(lines).toContain('  Service web: about $10 a month, up from no fixed charge.');
     expect(lines.find(line => line.includes('Fixed charges'))).toBe('  Fixed charges of all resources in this environment: about $61 a month, was about $9 a month.');
   });
 
@@ -287,7 +288,7 @@ describe('cost lines of a change preview', () => {
   });
 
   it('names what a removal saves, and is empty when nothing has a fixed charge', () => {
-    expect(describePlanCosts([db({ diskAutoresizeLimitGb: 100 })], [], 'us-central1')).toContain('  Database orders (removed): about $9 a month less.');
+    expect(describePlanCosts([db({ diskAutoresizeLimitGb: 100 })], [], 'us-central1')).toContain('  Database orders (removed): its fixed charge of about $9 a month ends.');
     // Nothing new and nothing with a fixed charge changed: no cost section.
     expect(describePlanCosts([web(0)], [web(0)], 'us-central1')).toEqual([]);
   });
@@ -298,5 +299,33 @@ describe('cost lines of a change preview', () => {
     expect(lines).toContain('  Service web (new): no fixed charge. Requests, and CPU and memory while instances handle them, are charged by use. It scales to zero when idle.');
     expect(lines).toContain('  Bucket media (new): no fixed charge. Stored data, operations and network traffic are charged by use.');
     expect(lines).toContain('  Fixed charges of all resources in this environment: none.');
+  });
+});
+
+describe('cost phrases read correctly for every amount', () => {
+  it('puts "about" only before a rounded figure, in the "is" and the "was" form', () => {
+    expect(aboutUsd(0)).toBe('$0');
+    expect(aboutUsd(0.06)).toBe('less than $1');
+    expect(aboutUsd(9.2)).toBe('about $9');
+    expect(formatMonthly(0)).toBe('charged by use');
+    expect(formatMonthly(0.1)).toBe('less than $1 a month');
+    expect(formatMonthly(1240.4)).toBe('about $1,240 a month');
+    expect(formatWasMonthly(0)).toBe('up from no fixed charge');
+    expect(formatWasMonthly(0.1)).toBe('was less than $1 a month');
+    expect(formatWasMonthly(9)).toBe('was about $9 a month');
+  });
+
+  it('a schedule added to a job is "less than $1 a month, up from no fixed charge"', () => {
+    const job = (schedule?: string) => ({ id: 'j', resourceType: 'job' as const, spec: { name: 'etl', ...(schedule ? { schedule } : {}) } });
+    const secret = (hasValue: boolean) => ({ id: 's', resourceType: 'secret' as const, spec: { name: 'key', hasValue } });
+    const lines = describePlanCosts([job(), secret(true)], [job('0 * * * *')], 'us-central1');
+    expect(lines).toContain('  Job etl: less than $1 a month, up from no fixed charge.');
+    expect(lines).toContain('  Secret key (removed): its fixed charge of less than $1 a month ends.');
+    expect(lines).toContain('  Fixed charges of all resources in this environment: less than $1 a month.');
+    const raised = costConfirmationWarning([{ before: job(), after: job('0 * * * *') }], 'us-central1', 0);
+    expect(raised?.message).toContain('This change adds less than $1 a month in fixed charges: the job etl: less than $1 a month, up from no fixed charge.');
+    for (const text of [...lines, raised?.message ?? '']) {
+      expect(text).not.toMatch(/about less than|was charged by use|a month less/);
+    }
   });
 });

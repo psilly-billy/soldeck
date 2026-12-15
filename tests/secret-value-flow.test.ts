@@ -16,6 +16,7 @@ import { managedExtras } from '../packages/db/src/managed-extras';
 import { ensureStructuralQueue, managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
 import { approvalOf } from './change-approval';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const ORG = DEFAULT_ORGANIZATION_ID;
 
@@ -103,7 +104,7 @@ describe('setting a Managed Secret value', () => {
     await expect.poll(async () => {
       const status = (await service().getChange(changeId)).status;
       return ['planning', 'applying'].includes(status) ? 'busy' : 'settled';
-    }, { timeout: 15000, interval: 100 }).toBe('settled');
+    }, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('settled');
     return service().getChange(changeId);
   }
   /** Applies a change, approving it first when the environment reviews it. */
@@ -130,7 +131,7 @@ describe('setting a Managed Secret value', () => {
     harness = await createHarness();
     await ensureStructuralQueue(harness.boss);
     await runStructuralWorker(harness.pool, harness.boss, tofu);
-  }, 60_000);
+  });
   afterAll(async () => { await harness?.close(); });
 
   describe('for a secret no service or job uses yet', () => {
@@ -158,7 +159,7 @@ describe('setting a Managed Secret value', () => {
       } }]);
       const { rows: everything } = await harness.pool.query(`SELECT * FROM audit_log WHERE environment_id = $1`, [env.id]);
       expect(JSON.stringify(everything)).not.toContain(plaintext);
-    }, 30000);
+    });
 
     it('says in a Protected environment that the value is written right away, with no change to review', async () => {
       const env = await environment('unbound-protected', { protectionTier: 'protected' });
@@ -172,7 +173,7 @@ describe('setting a Managed Secret value', () => {
         new Set(['protected_environment']));
       expect(written.change).toBeNull();
       expect(values.versions).toHaveLength(before + 1);
-    }, 30000);
+    });
 
     it('counts a bound name that is no applied service or job as unused, and the value reaches it when it is created', async () => {
       const env = await environment('bound-later', { reviewChanges: false });
@@ -187,7 +188,7 @@ describe('setting a Managed Secret value', () => {
       // The service's change planned the secret as applied: with its value and version, so it is mounted.
       const planned = tofu.planned.at(-1)!.find(resource => resource.id === secret.id);
       expect(planned?.spec).toMatchObject({ hasValue: true, version });
-    }, 30000);
+    });
   });
 
   describe('for a secret a service uses', () => {
@@ -203,7 +204,7 @@ describe('setting a Managed Secret value', () => {
       await applied(written.change!.id);
       const version = values.versions.at(-1)!.version;
       expect(await row(secret.id)).toMatchObject({ appliedSpec: { hasValue: true, version } });
-    }, 30000);
+    });
 
     it('keeps that Google holds a value when the change for a bound service is discarded', async () => {
       const env = await environment('bound-discard', { reviewChanges: true });
@@ -224,7 +225,7 @@ describe('setting a Managed Secret value', () => {
         appliedSpec: { name: 'api-token', boundWorkloads: ['checkout'], hasValue: false },
         status: 'healthy',
       });
-    }, 30000);
+    });
 
     it('takes back a binding but keeps the value when a change that did both is discarded', async () => {
       const env = await environment('rebind-discard', { reviewChanges: true });
@@ -239,7 +240,7 @@ describe('setting a Managed Secret value', () => {
       await service().discardChange(waiting.id, await approvalOf(service(), waiting.id));
       const version = values.versions.at(-1)!.version;
       expect((await row(secret.id)).spec).toEqual({ name: 'api-token', boundWorkloads: [], hasValue: true, version });
-    }, 30000);
+    });
 
     it('prepares a change when the same request also changes the bindings', async () => {
       const env = await environment('rebind', { reviewChanges: false });
@@ -251,7 +252,7 @@ describe('setting a Managed Secret value', () => {
       const written = await extras().upsertSecret(env.id, { name: 'api-token', boundWorkloads: ['checkout'], value: plaintext });
       expect(written.change).not.toBeNull();
       await applied(written.change!.id);
-    }, 30000);
+    });
   });
 
   describe('while a failed database password change still has to clean up the Secret', () => {
@@ -281,7 +282,7 @@ describe('setting a Managed Secret value', () => {
       expect(values.versions).toHaveLength(before);
       expect(await changeCount(env.id)).toBe(changes);
       expect((await row(secret.id)).spec).toEqual({ name: 'db-password', boundWorkloads: [], hasValue: false });
-    }, 30000);
+    });
 
     it('writes no value when a service uses the Secret and the change is refused', async () => {
       const env = await environment('cleanup-bound', { reviewChanges: false });
@@ -299,7 +300,7 @@ describe('setting a Managed Secret value', () => {
       expect(values.versions).toHaveLength(before);
       expect(await changeCount(env.id)).toBe(changes);
       expect((await row(secret.id)).spec).toEqual({ name: 'db-password', boundWorkloads: ['checkout'], hasValue: false });
-    }, 30000);
+    });
   });
 
   describe("when Google refuses the write", () => {
@@ -345,7 +346,7 @@ describe('setting a Managed Secret value', () => {
       expect((await managedExtrasRoute('secret', async () => extras(google.port))
         .POST(json({ name: 'api-token', boundWorkloads: [], value: plaintext }), context(env.id))).status).toBe(202);
       expect(await row(secret.id)).toMatchObject({ spec: { hasValue: true, version: '2' } });
-    }, 30000);
+    });
 
     it('reads the version from what Google answers when the write succeeds', async () => {
       const env = await environment('written', { reviewChanges: false });
@@ -355,6 +356,6 @@ describe('setting a Managed Secret value', () => {
         .POST(json({ name: 'api-token', boundWorkloads: [], value: plaintext }), context(env.id));
       expect(response.status).toBe(202);
       expect(await row(secret.id)).toMatchObject({ spec: { hasValue: true, version: '7' }, appliedSpec: { hasValue: true, version: '7' } });
-    }, 30000);
+    });
   });
 });

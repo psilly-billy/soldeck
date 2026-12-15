@@ -92,7 +92,7 @@ beforeAll(async () => {
     pool,
     probe: { readProject: async projectId => ({ state: googleStates.get(projectId) ?? 'NOT_VISIBLE', deleteTime: null }) },
   }));
-}, 60_000);
+});
 
 beforeEach(async () => {
   await signInAs(DEFAULT_ACCOUNT);
@@ -105,7 +105,7 @@ afterAll(async () => {
   await stop?.();
   await database?.drop();
   vi.unstubAllEnvs();
-}, 60_000);
+});
 
 describe('install identity account scoping', () => {
   test('only hidden environments foreign: summary, liveInstall, copy-answer, take-over and Activity reveal nothing', async () => {

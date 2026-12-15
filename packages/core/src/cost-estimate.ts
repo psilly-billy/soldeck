@@ -242,9 +242,26 @@ export function formatUsd(amount: number): string {
   return `$${Math.round(amount).toLocaleString('en-US')}`;
 }
 
-/** `about $9 a month`, or `charged by use` for nothing fixed. */
+/**
+ * An approximate amount: `about $9`, `less than $1`, `$0`. "About" goes only before a rounded
+ * figure, never before "less than". Every cost sentence builds on this one, so none reads
+ * "about less than $1".
+ */
+export function aboutUsd(amount: number): string {
+  return amount >= 1 ? `about ${formatUsd(amount)}` : formatUsd(amount);
+}
+
+/** `about $9 a month`, `less than $1 a month`, or `charged by use` for nothing fixed. */
 export function formatMonthly(amount: number): string {
-  return amount <= 0 ? 'charged by use' : `about ${formatUsd(amount)} a month`;
+  return amount <= 0 ? 'charged by use' : `${aboutUsd(amount)} a month`;
+}
+
+/**
+ * The earlier amount, after the new one: `was about $9 a month`, `was less than $1 a month`, or
+ * `up from no fixed charge` (not "was charged by use": it is still charged by use, on top).
+ */
+export function formatWasMonthly(amount: number): string {
+  return amount <= 0 ? 'up from no fixed charge' : `was ${formatMonthly(amount)}`;
 }
 
 /** One sentence on how far a database's storage may grow and what its disks then cost. */
@@ -342,19 +359,19 @@ export function describePlanCosts(
     }
     const amount = formatMonthly(cost.monthlyUsd) === formatMonthly(was.monthlyUsd)
       ? `${formatMonthly(cost.monthlyUsd)}, as before`
-      : `${formatMonthly(cost.monthlyUsd)}, was ${formatMonthly(was.monthlyUsd)}`;
+      : `${formatMonthly(cost.monthlyUsd)}, ${formatWasMonthly(was.monthlyUsd)}`;
     const growthText = keptUnlimited ?? growth;
     lines.push(`${label(cost)}: ${amount}.${growthText ? ' ' + growthText : ''}`);
   }
   for (const [id, was] of previous) {
     if (next.has(id) || isUnpriced(was) || was.monthlyUsd <= 0) continue;
-    lines.push(`${label(was)} (removed): ${formatMonthly(was.monthlyUsd)} less.`);
+    lines.push(`${label(was)} (removed): its fixed charge of ${formatMonthly(was.monthlyUsd)} ends.`);
   }
   if (!lines.length) return [];
   const total = (costs: Map<string, ResourceCost | UnpricedResource>) =>
     [...costs.values()].reduce((sum, cost) => sum + (isUnpriced(cost) ? 0 : cost.monthlyUsd), 0);
   const [totalBefore, totalAfter] = [total(previous), total(next)];
-  const fixed = (amount: number) => amount <= 0 ? 'none' : `about ${formatUsd(amount)} a month`;
+  const fixed = (amount: number) => amount <= 0 ? 'none' : formatMonthly(amount);
   return [
     'Approximate monthly cost:',
     ...lines.map(line => `  ${line}`),

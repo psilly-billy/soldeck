@@ -14,8 +14,8 @@ import { createHarness } from './harness';
 import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 30_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 async function seed(label: string) {
   const target = await harness.targets.register({

@@ -176,7 +176,7 @@ function queriesFor(template: string): string[] {
 
 afterAll(async () => {
   await world?.stop();
-}, 60_000);
+});
 
 /** Per table: rows and the newest writing transaction. */
 async function fingerprint(): Promise<Map<string, string>> {
@@ -309,7 +309,7 @@ test('the ownership-change routes show a dead change as stored and a preview pas
   expect(listed.status).toBe(200);
   expect(JSON.stringify(await listed.json())).toContain(deadWork.ownership);
   expect(changed(before, await fingerprint())).toEqual([]);
-}, 60_000);
+});
 
 test('the routes that answer the dead work show it to the account', async () => {
   const route = await routeModules['../apps/web/src/app/api/environments/[id]/changes/route.ts']!();
@@ -324,7 +324,7 @@ test('the routes that answer the dead work show it to the account', async () => 
     { params: Promise.resolve({ id: deadWork.rollback }) });
   expect(shown.status).toBe(200);
   expect(await shown.json()).toMatchObject({ id: deadWork.rollback, status: 'rolling_out' });
-}, 60_000);
+});
 
 test('with a GitHub App set up, only GitHub\'s return writes, and it writes only the connection', async () => {
   const github = await fakeGitHubApp(BASE);
@@ -375,7 +375,7 @@ test('with a GitHub App set up, only GitHub\'s return writes, and it writes only
   } finally {
     github.restore();
   }
-}, 60_000);
+});
 
 test('a project without an environment is opened without creating one', async () => {
   const { DEFAULT_ORGANIZATION_ID } = await import('../packages/db/src/index');
@@ -401,4 +401,4 @@ test('a project without an environment is opened without creating one', async ()
   expect(shown.props).toMatchObject({ cloudTargetId: target });
   expect((await world.pool.query('SELECT 1 FROM environments WHERE cloud_target_id = $1', [target])).rowCount).toBe(0);
   expect((await world.pool.query<{ n: string }>(`SELECT count(*)::text AS n FROM audit_log`)).rows[0]!.n).toBe(before.rows[0]!.n);
-}, 60_000);
+});

@@ -6,6 +6,7 @@ import { type DiscoveredExternalResource, type ExternalResourceScan } from '../p
 import { FakeExternalResourceDiscoveryAdapter } from '../packages/core/src/fakes/external-resources';
 import { DEFAULT_ORGANIZATION_ID, externalResources, runDiscoveryWorker } from '../packages/db/src/index';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 test('reports independent durable phases and scopes status to the organization and target', async () => {
   const harness = await createHarness();
@@ -41,7 +42,7 @@ test('reports independent durable phases and scopes status to the organization a
       await blocked;
       throw new Error('private upstream details');
     });
-    await expect.poll(async () => (await (await status()).json()), { timeout: 8000 }).toMatchObject({
+    await expect.poll(async () => (await (await status()).json()), { timeout: WAIT_TIME_MS }).toMatchObject({
       inventory: { status: 'succeeded', startedAt: expect.any(String), completedAt: expect.any(String),
         coverage: expect.arrayContaining([expect.objectContaining({ resourceType: 'service', count: 1, status: 'complete' })]) },
       architecture: { status: 'running', completedAt: null },
@@ -52,7 +53,7 @@ test('reports independent durable phases and scopes status to the organization a
     await expect.poll(async () => {
       const result = await status();
       return { status: result.status, body: await result.json() };
-    }, { timeout: 8000 }).toMatchObject({
+    }, { timeout: WAIT_TIME_MS }).toMatchObject({
       status: 200, body: { architecture: { status: 'failed', completedAt: expect.any(String),
         errorMessage: 'The architecture scan could not be completed.' }, inventory: { status: 'succeeded' } },
     });
@@ -68,7 +69,7 @@ test('reports independent durable phases and scopes status to the organization a
     releaseArchitecture();
     await harness.close();
   }
-}, 30_000);
+});
 
 test('updates observed inventory and deletes only in completely listed scopes', async () => {
   const harness = await createHarness();
@@ -90,7 +91,7 @@ test('updates observed inventory and deletes only in completely listed scopes', 
     });
     const store = externalResources(harness.pool, harness.boss, DEFAULT_ORGANIZATION_ID);
     const first = await store.requestDiscovery(target.id);
-    await expect.poll(() => store.readDiscoveryRun(target.id, first.discoveryId), { timeout: 8000 }).toMatchObject({
+    await expect.poll(() => store.readDiscoveryRun(target.id, first.discoveryId), { timeout: WAIT_TIME_MS }).toMatchObject({
       inventory: { status: 'succeeded' }, architecture: { status: 'skipped' },
     });
     override = {
@@ -104,7 +105,7 @@ test('updates observed inventory and deletes only in completely listed scopes', 
       ],
     };
     const second = await store.requestDiscovery(target.id);
-    await expect.poll(() => store.readDiscoveryRun(target.id, second.discoveryId), { timeout: 8000 }).toMatchObject({
+    await expect.poll(() => store.readDiscoveryRun(target.id, second.discoveryId), { timeout: WAIT_TIME_MS }).toMatchObject({
       inventory: { status: 'partial', coverage: override.coverage },
     });
     expect((await store.listForCloudTarget(target.id)).map(resource => resource.nativeName).sort())
@@ -112,7 +113,7 @@ test('updates observed inventory and deletes only in completely listed scopes', 
   } finally {
     await harness.close();
   }
-}, 30_000);
+});
 
 test('an older overlapping run cannot overwrite the inventory or snapshot committed by a newer run', async () => {
   const harness = await createHarness();
@@ -145,11 +146,11 @@ test('an older overlapping run cannot overwrite the inventory or snapshot commit
     const store = externalResources(harness.pool, harness.boss, DEFAULT_ORGANIZATION_ID);
     await runWorkers();
     const older = await store.requestDiscovery(target.id);
-    await expect.poll(() => [scans, architectureScans], { timeout: 8000 }).toEqual([1, 1]);
+    await expect.poll(() => [scans, architectureScans], { timeout: WAIT_TIME_MS }).toEqual([1, 1]);
 
     await runWorkers();
     const newer = await store.requestDiscovery(target.id);
-    await expect.poll(() => store.readDiscoveryRun(target.id, newer.discoveryId), { timeout: 8000 }).toMatchObject({
+    await expect.poll(() => store.readDiscoveryRun(target.id, newer.discoveryId), { timeout: WAIT_TIME_MS }).toMatchObject({
       inventory: { status: 'succeeded' }, architecture: { status: 'succeeded' },
     });
     await expect(store.readArchitecture(target.id)).resolves.toMatchObject({ nodes: [{ name: 'newer' }] });
@@ -157,7 +158,7 @@ test('an older overlapping run cannot overwrite the inventory or snapshot commit
       .resolves.toMatchObject({ rowCount: 0 });
 
     releaseOlder();
-    await expect.poll(() => store.readDiscoveryRun(target.id, older.discoveryId), { timeout: 8000 }).toMatchObject({
+    await expect.poll(() => store.readDiscoveryRun(target.id, older.discoveryId), { timeout: WAIT_TIME_MS }).toMatchObject({
       inventory: { status: 'skipped' }, architecture: { status: 'skipped' },
     });
     await expect(harness.pool.query(`
@@ -176,4 +177,4 @@ test('an older overlapping run cannot overwrite the inventory or snapshot commit
     releaseOlder();
     await harness.close();
   }
-}, 30_000);
+});

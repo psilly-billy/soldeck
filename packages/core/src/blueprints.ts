@@ -1,6 +1,6 @@
 import { isUuid } from './applications';
 import { cronScheduleProblem } from './cron-schedule';
-import { estimateCosts, formatUsd, type CostEstimate } from './cost-estimate';
+import { aboutUsd, estimateCosts, type CostEstimate } from './cost-estimate';
 import { PRICED_REGIONS, regionPrices } from './gcp-prices';
 import {
   DEFAULT_SERVICE_EXPOSURE, exposureServiceFields, parseServiceSpec, serviceUrlEnvVarName,
@@ -185,7 +185,7 @@ export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([i
         : []),
     ],
     costEstimate: { currency: 'USD', period: 'month', notes: db
-      ? `The Cloud SQL database is charged all month, from about ${formatUsd(cheapestDatabase)} a month (micro, 10 GB) depending on the region. `
+      ? `The Cloud SQL database is charged all month, from ${aboutUsd(cheapestDatabase)} a month (micro, 10 GB) depending on the region. `
         + 'The launch form shows the estimate for the project\'s region. Services, buckets and traffic are charged by use.'
       : 'Charged by use: nothing is kept running when idle. The launch form shows the estimate for the project\'s region.' },
   };

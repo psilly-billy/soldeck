@@ -14,6 +14,7 @@ import {
 import { createHarness } from './harness';
 import { approvalOf } from './change-approval';
 import { FIRST_GITHUB_DEPLOY_SETUP_NOTE } from '../packages/db/src/managed-resources';
+import { WAIT_TIME_MS } from './wait-time';
 
 it('detects a root Dockerfile at the resolved commit and falls back only on a missing file', async () => {
   const commitSha = '5'.repeat(40);
@@ -154,12 +155,12 @@ describe('Deploy from GitHub', () => {
     const [change] = await store(admin).listChangesForEnvironment(env.id);
     expect(change).toMatchObject({ resourceId: created.resourceId });
     // The plan still waits for the typed confirmation of a Protected environment, which any signed-in account may give.
-    await expect.poll(async () => (await store(admin).getChange(change.id)).status, { timeout: 8000 }).toBe('awaiting_confirmation');
+    await expect.poll(async () => (await store(admin).getChange(change.id)).status, { timeout: WAIT_TIME_MS }).toBe('awaiting_confirmation');
     // The preview says what applying it also sets up for builds from GitHub, before anything is set up.
     expect((await store(admin).getChange(change.id)).planOutput).toContain(FIRST_GITHUB_DEPLOY_SETUP_NOTE);
     await expect(store(operator).confirmChange(change.id, await approvalOf(store(operator), change.id, 'wrong'))).rejects.toBeInstanceOf(InvalidConfirmationError);
     await store(operator).confirmChange(change.id, await approvalOf(store(operator), change.id, env.name));
-  }, 15000);
+  });
 
   it('returns one Service for concurrent identical requests and deploys the selected commit without a push', async () => {
     const env = await fixture('review', 'standard');
@@ -173,7 +174,7 @@ describe('Deploy from GitHub', () => {
     expect(resolveBranch).toHaveBeenCalledWith('419', '52', 'octocat/example', 'release/main', 'auto');
 
     const deploy = deployments(harness.pool, harness.boss, operator);
-    await expect.poll(async () => (await deploy.listDeployments(env.id, first.resourceId))[0]?.status, { timeout: 8000 }).toBe('succeeded');
+    await expect.poll(async () => (await deploy.listDeployments(env.id, first.resourceId))[0]?.status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     await expect(deploy.listDeployments(env.id, first.resourceId)).resolves.toMatchObject([{ commitSha, actor: 'operator@example.com', active: true,
       startedBy: { kind: 'operator', name: 'operator@example.com' } }]);
     await expect(deploy.listSources(env.id, first.resourceId)).resolves.toMatchObject([{ config: { repo: 'octocat/example',
@@ -184,14 +185,14 @@ describe('Deploy from GitHub', () => {
     expect(unavailable).not.toHaveBeenCalled();
     await expect(store(operator).createServiceFromGitHub(env.id, { ...body, branch: 'different' }, resolveBranch)).rejects.toBeInstanceOf(DeploymentConflict);
     await expect(store(operator).createServiceFromGitHub(env.id, input('checkout'), resolveBranch)).rejects.toBeInstanceOf(DeploymentConflict);
-  }, 20000);
+  });
 
   it('uses the pinned import as its polling baseline and queues each observed transition once', async () => {
     const env = await fixture('poll-import', 'standard');
     const deploy = deployments(harness.pool, harness.boss, operator);
     const body = { ...input('poll-import'), automaticDeploy: true };
     const { resourceId } = await store(operator).createServiceFromGitHub(env.id, body, resolveBranch);
-    await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId))[0]?.status, { timeout: 8000 }).toBe('succeeded');
+    await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId))[0]?.status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     await expect(deploy.listSources(env.id, resourceId)).resolves.toMatchObject([{
       config: { pushDetection: 'poll' }, lastBranchPoll: null,
     }]);
@@ -232,19 +233,19 @@ describe('Deploy from GitHub', () => {
       commitSha: newer, actor: 'github-branch-poller', mode: 'automatic',
       startedBy: { kind: 'scheduled_sync', name: 'github-branch-poller', repository: 'octocat/example', branch: body.branch },
     }]);
-    await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId))[0]?.status, { timeout: 8000 }).toBe('succeeded');
+    await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId))[0]?.status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     await due();
     await expect(poll()).resolves.toMatchObject({ queued: [] });
 
     await due();
     git.resolveCommit.mockResolvedValue(commitSha);
     await expect(poll()).resolves.toMatchObject({ queued: [{ commitSha, actor: 'github-branch-poller' }] });
-    await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId)).length).toBe(3);
+    await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId)).length, { timeout: WAIT_TIME_MS }).toBe(3);
     const [source] = await deploy.listSources(env.id, resourceId);
     await deploy.configureGitSource(resourceId, { ...source.config, pushDetection: 'webhook' }, env.id, undefined, async () => commitSha);
     const delayedPush = { ...git, verifyPush: async () => ({ ...await git.verifyPush(), commitSha }) };
     await expect(deploy.handleGitWebhook(new Headers(), new Uint8Array([1]), delayedPush)).resolves.toEqual([]);
-  }, 20000);
+  });
 
   it('backs off a rate-limited installation while polling another installation', async () => {
     const env = await fixture('poll-rate-limit', 'standard');
@@ -254,13 +255,13 @@ describe('Deploy from GitHub', () => {
       ...input(name), installationId, automaticDeploy: true, pushDetection: 'poll',
     }, resolveBranch);
     const first = await create('poll-limited', '419');
-    await expect.poll(async () => (await deploy.listDeployments(env.id, first.resourceId))[0]?.status, { timeout: 8000 }).toBe('succeeded');
+    await expect.poll(async () => (await deploy.listDeployments(env.id, first.resourceId))[0]?.status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     const second = await create('poll-other', '427');
-    await expect.poll(async () => (await deploy.listDeployments(env.id, second.resourceId))[0]?.status, { timeout: 8000 }).toBe('succeeded');
+    await expect.poll(async () => (await deploy.listDeployments(env.id, second.resourceId))[0]?.status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     const due = (resourceId: string, ageSeconds: number) => harness.pool.query(`UPDATE deployment_sources
       SET branch_poll_after = now() - $2::integer * interval '1 second' WHERE managed_resource_id = $1`, [resourceId, ageSeconds]);
     const sibling = await create('poll-shared-installation', '419');
-    await expect.poll(async () => (await deploy.listDeployments(env.id, sibling.resourceId))[0]?.status, { timeout: 8000 }).toBe('succeeded');
+    await expect.poll(async () => (await deploy.listDeployments(env.id, sibling.resourceId))[0]?.status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     const legacy = { checkedAt: '2026-01-01T00:00:00.000Z', commitSha };
     await harness.pool.query('UPDATE deployment_sources SET last_branch_poll = $2 WHERE managed_resource_id = $1',
       [sibling.resourceId, legacy]);
@@ -291,13 +292,13 @@ describe('Deploy from GitHub', () => {
     // Restore its normal schedule for later tests that share the fixture database.
     await harness.pool.query("UPDATE deployment_sources SET branch_poll_after = now() + interval '5 minutes' WHERE managed_resource_id = $1",
       [first.resourceId]);
-  }, 20000);
+  });
 
   it('drops a pending poll if its source switches back to webhook while GitHub is responding', async () => {
     const env = await fixture('poll-reconfigure', 'standard');
     const deploy = deployments(harness.pool, harness.boss, operator);
     const { resourceId } = await store(operator).createServiceFromGitHub(env.id, input('poll-switch'), resolveBranch);
-    await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId))[0]?.status, { timeout: 8000 }).toBe('succeeded');
+    await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId))[0]?.status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     const [source] = await deploy.listSources(env.id, resourceId);
     const configure = (pushDetection: 'poll' | 'webhook') => deploy.configureGitSource(resourceId, {
       ...source.config, automaticDeploy: false, webhookMode: 'candidate', pushDetection,
@@ -308,7 +309,7 @@ describe('Deploy from GitHub', () => {
     const git = { resolveCommit: vi.fn(() => new Promise<string>(resolve => { release = resolve; })), verifyPush: async () => null };
     const polling = pollGitHubBranches(harness.pool, harness.boss, git, new AbortController().signal);
     try {
-      await expect.poll(() => git.resolveCommit.mock.calls.length).toBe(1);
+      await expect.poll(() => git.resolveCommit.mock.calls.length, { timeout: WAIT_TIME_MS }).toBe(1);
       await expect(deploy.listSources(env.id, resourceId)).resolves.toMatchObject([{
         lastBranchPoll: { status: 'running', attemptedAt: expect.any(String), errorCode: null, errorMessage: null },
       }]);
@@ -321,7 +322,7 @@ describe('Deploy from GitHub', () => {
     await expect(deploy.listSources(env.id, resourceId)).resolves.toMatchObject([{
       config: { pushDetection: 'webhook' }, lastBranchPoll: null,
     }]);
-  }, 20000);
+  });
 
   it('keeps the first commit through a failed plan and stages it when a newer push arrives during build', async () => {
     const env = await fixture('replan', 'standard');
@@ -330,7 +331,7 @@ describe('Deploy from GitHub', () => {
     vi.spyOn(tofu, 'planEnvironment').mockRejectedValueOnce(new Error('Temporary plan failure'));
     const { resourceId } = await resources.createServiceFromGitHub(env.id,
       { ...input('retryable'), branch: 'replan' }, resolveBranch);
-    await expect.poll(async () => (await resources.listChangesForEnvironment(env.id))[0]?.status, { timeout: 8000 }).toBe('failed');
+    await expect.poll(async () => (await resources.listChangesForEnvironment(env.id))[0]?.status, { timeout: WAIT_TIME_MS }).toBe('failed');
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     const build = cloud.build.bind(cloud);
@@ -342,7 +343,7 @@ describe('Deploy from GitHub', () => {
     try {
       const [resource] = await resources.listForEnvironment(env.id);
       await resources.upsertService(env.id, resource.spec);
-      await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId))[0]?.status, { timeout: 8000 }).toBe('building');
+      await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId))[0]?.status, { timeout: WAIT_TIME_MS }).toBe('building');
       const [source] = await deploy.listSources(env.id, resourceId);
       await deploy.configureGitSource(resourceId, { ...source.config, automaticDeploy: true, pushDetection: 'webhook' }, env.id, undefined, async () => {});
       const queued = await deploy.handleGitWebhook(new Headers({ 'x-github-delivery': randomUUID() }), new Uint8Array(), {
@@ -353,22 +354,22 @@ describe('Deploy from GitHub', () => {
     } finally {
       release();
     }
-    await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId))[0]?.active, { timeout: 8000 }).toBe(true);
+    await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId))[0]?.active, { timeout: WAIT_TIME_MS }).toBe(true);
     expect(await deploy.listDeployments(env.id, resourceId)).toMatchObject([
       { commitSha: newer, active: true }, { commitSha, active: false, rolloutReason: 'git_push_superseded' },
     ]);
-  }, 30000);
+  });
 
   it('stops before provisioning if a build dependency cannot be prepared', async () => {
     const env = await fixture('no-storage', 'standard');
     prepare.mockRejectedValueOnce(new Error('Missing permission to create image storage'));
     const applies = tofu.applies.length;
     const { resourceId } = await store(operator).createServiceFromGitHub(env.id, input('web'), resolveBranch);
-    await expect.poll(async () => (await store(operator).listChangesForEnvironment(env.id))[0]?.status, { timeout: 8000 }).toBe('failed');
+    await expect.poll(async () => (await store(operator).listChangesForEnvironment(env.id))[0]?.status, { timeout: WAIT_TIME_MS }).toBe('failed');
     expect(tofu.applies).toHaveLength(applies);
     expect((await store(operator).listChangesForEnvironment(env.id))[0].errorMessage).toContain('permission');
     expect(await deployments(harness.pool, harness.boss, operator).listDeployments(env.id, resourceId)).toHaveLength(0);
-  }, 15000);
+  });
 
   it('requires an in-organization installation and separately approves the protected plan', async () => {
     const env = await fixture('production', 'protected');
@@ -382,17 +383,17 @@ describe('Deploy from GitHub', () => {
     const { resourceId } = await store(admin).createServiceFromGitHub(env.id, approved, resolveBranch);
     const deploy = deployments(harness.pool, harness.boss, admin);
     const changes = () => store(admin).listChangesForEnvironment(env.id);
-    await expect.poll(async () => (await changes())[0]?.status, { timeout: 8000 }).toBe('awaiting_confirmation');
+    await expect.poll(async () => (await changes())[0]?.status, { timeout: WAIT_TIME_MS }).toBe('awaiting_confirmation');
     await expect(deploy.listDeployments(env.id, resourceId)).resolves.toEqual([]);
     expect(prepare.mock.calls.some(([target]) => target.projectId === 'github-deploy-production')).toBe(false);
     const [change] = await changes();
     await store(admin).confirmChange(change.id, await approvalOf(store(admin), change.id, env.name));
-    await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId))[0]?.status, { timeout: 8000 }).toBe('succeeded');
+    await expect.poll(async () => (await deploy.listDeployments(env.id, resourceId))[0]?.status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     // First deploy of a brand-new Service in a Protected environment: the revision Soldeck provisioned keeps
     // its traffic and the new revision is staged at 0% for the user to promote.
     await expect(deploy.listDeployments(env.id, resourceId)).resolves.toMatchObject([
       { mode: 'candidate', active: false, rolloutOutcome: 'staged', rolloutReason: 'protected_environment' },
     ]);
     await expect(deploy.listSources(env.id, resourceId)).resolves.toMatchObject([{ authorized: true, config: { automaticDeploy: false } }]);
-  }, 20000);
+  });
 });

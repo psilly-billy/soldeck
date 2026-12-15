@@ -1,20 +1,8 @@
 /** The fake adapters of ../managed-resources.ts, for the fake cloud (`SOLDECK_USE_FAKE_CLOUD=true`) and the tests. Only the files in FAKE_OR_REAL_CHOOSERS (eslint.config.mjs) may import them. */
 import { describePlanCosts } from '../cost-estimate';
-import type { OpenTofuEnvironment, OpenTofuExecutionPort, OpenTofuPlan, PlannedResource, StructuralRecoveryCommand, StructuralRecoveryResult, WorkloadEnvVar } from '../managed-resources';
+import type { OpenTofuEnvironment, OpenTofuExecutionPort, OpenTofuPlan, PlannedResource, StructuralRecoveryCommand, StructuralRecoveryResult } from '../managed-resources';
+import { fakeCreateLines, fakeKindLabel, fakeSettingLines } from './plan-setting-lines';
 import { StructuralRecoveryConflictError, serviceInvokers } from '../managed-resources';
-
-/** "adds A; changes B; removes C" by name. Values are left out of a plan. */
-function describeEnvChange(before: unknown, after: unknown): string {
-  const map = (list: unknown) => new Map((Array.isArray(list) ? list as WorkloadEnvVar[] : []).map(item => [item.name, item.value]));
-  const was = map(before);
-  const now = map(after);
-  const parts = [
-    ['adds', [...now.keys()].filter(name => !was.has(name))],
-    ['changes', [...now.keys()].filter(name => was.has(name) && was.get(name) !== now.get(name))],
-    ['removes', [...was.keys()].filter(name => !now.has(name))],
-  ].filter(([, names]) => names.length).map(([verb, names]) => `${verb} ${(names as string[]).join(', ')}`);
-  return parts.join('; ') || 'reordered';
-}
 
 export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
   readonly plans: string[] = [];
@@ -83,30 +71,28 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
     this.plans.push(environment.changeId);
     const previous = this.deployed.get(this.key(environment));
     const diffSummary = { toAdd: 0, toChange: 0, toDestroy: 0 };
+    // The same words as the real preview (plan-setting-lines.ts): a line per resource, the settings that change under it.
     const lines = resources.flatMap(({ id, spec, resourceType }) => {
       const deployed = previous?.get(id)?.spec;
-      const label = resourceType[0].toUpperCase() + resourceType.slice(1);
+      const label = fakeKindLabel(resourceType);
       if (!deployed) {
         diffSummary.toAdd++;
-        // Plain variable values stay out of a plan, like the real runner's: names only.
-        const shown = 'env' in spec && Array.isArray(spec.env) ? { ...spec, env: spec.env.map(item => item.name) } : spec;
-        return [`+ ${label} ${spec.name}: ${JSON.stringify(shown)}`];
+        return [`+ Create ${label} ${spec.name}`, ...fakeCreateLines(resourceType, spec as unknown as Record<string, unknown>)];
       }
-      const before: Record<string, unknown> = { ...deployed };
-      const after: Record<string, unknown> = { ...spec };
-      const fields = new Set([...Object.keys(before), ...Object.keys(after)]);
-      const changed = [...fields].filter(field => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
-      if (!changed.length) return [];
+      const before = deployed as unknown as Record<string, unknown>;
+      const after = spec as unknown as Record<string, unknown>;
+      // Never a bare "~ Update" line: an update says what it changes, and a spec that differs only where a
+      // real plan changes nothing (a list kept in any order) is no update.
+      const settingLines = fakeSettingLines(resourceType, before, after);
+      if (!settingLines.length) return [];
       diffSummary.toChange++;
-      return [`~ ${label} ${spec.name}`, ...changed.map(field => field === 'env'
-        ? `  environment variables: ${describeEnvChange(before.env, after.env)}`
-        : `  ${field}: ${before[field]} → ${after[field]}`)];
+      return [`~ Update ${label} ${spec.name}`, ...settingLines];
     });
     const desired = new Set(resources.map(resource => resource.id));
     for (const resource of previous?.values() ?? []) {
       if (!desired.has(resource.id)) {
         diffSummary.toDestroy++;
-        lines.push(`- ${resource.resourceType} ${resource.spec.name}`);
+        lines.push(`- Delete ${fakeKindLabel(resource.resourceType)} ${resource.spec.name}`);
       }
     }
     // Each permission to call a service, like the real runner's preview: granted only to services that exist.
@@ -119,10 +105,10 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
     const grantsBefore = grants(previous?.values() ?? []);
     const grantsAfter = grants(resources);
     for (const grant of grantsAfter) {
-      if (!grantsBefore.has(grant)) { diffSummary.toAdd++; lines.push(`+ Permission to call Service ${grant}`); }
+      if (!grantsBefore.has(grant)) { diffSummary.toAdd++; lines.push(`+ Create Permission to call (Cloud Run invoker) Service ${grant}`); }
     }
     for (const grant of grantsBefore) {
-      if (!grantsAfter.has(grant)) { diffSummary.toDestroy++; lines.push(`- Permission to call Service ${grant}`); }
+      if (!grantsAfter.has(grant)) { diffSummary.toDestroy++; lines.push(`- Delete Permission to call (Cloud Run invoker) Service ${grant}`); }
     }
     this.saved.set(environment.changeId, structuredClone({ environment, resources }));
     lines.push(`Plan: ${diffSummary.toAdd} to add, ${diffSummary.toChange} to change, ${diffSummary.toDestroy} to destroy.`);

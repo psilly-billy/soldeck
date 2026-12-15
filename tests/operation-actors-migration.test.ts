@@ -73,4 +73,4 @@ test('migration 046 adds who started each record and fills it in only where the 
   } finally {
     await close();
   }
-}, 30_000);
+});

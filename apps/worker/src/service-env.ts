@@ -215,7 +215,8 @@ const SHOWN_SETTINGS: { label: string; path: string; live: (service: Block) => u
     saved: spec => spec.ingress === 'public' ? 'INGRESS_TRAFFIC_ALL' : 'INGRESS_TRAFFIC_INTERNAL_ONLY' },
 ];
 
-const shown = (value: unknown) => value === undefined || value === null ? 'not set' : String(value);
+/** A value on one line: a line break in a value set outside Soldeck must never start a line of its own. */
+const shown = (value: unknown) => value === undefined || value === null ? 'not set' : String(value).replace(/\s*[\r\n]+\s*/g, ' ');
 const names = (items: readonly string[]) => items.join(', ');
 const plural = (count: number, one: string, many: string) => count === 1 ? one : many;
 
@@ -225,6 +226,13 @@ const plural = (count: number, one: string, many: string) => count === 1 ? one :
  * twice. A path covers the attributes under it, unless `exact`.
  */
 export type CoveredPaths = Map<string, { path: string; exact?: boolean }[]>;
+
+/**
+ * The variables of each Service (by resource address) that the sentences below name. Every other
+ * variable the plan adds, changes, removes or reorders is listed under the Service's own line
+ * (plan-setting-changes.ts), so a Service update is never a bare line.
+ */
+export type NamedVariables = Map<string, Set<string>>;
 
 /**
  * Plain sentences for the change preview about each Service the plan updates: its variables (by
@@ -238,11 +246,19 @@ export function describeServiceChanges(
   applied: readonly PlannedResource[],
   /** Specs of applies since the last successful one that did not finish: their variables are Soldeck's. */
   attempted: readonly PlannedResource[] = [],
-): { lines: string[]; outsideChanges: string[]; covered: CoveredPaths } {
+): { lines: string[]; outsideChanges: string[]; covered: CoveredPaths; namedVariables: NamedVariables } {
   const lines: string[] = [];
   const outsideChanges: string[] = [];
   const covered: CoveredPaths = new Map();
+  const namedVariables: NamedVariables = new Map();
   let address = '';
+  // Every variable a sentence below names; the preview lists every other changed variable under the Service line.
+  const named = (name: string) => {
+    const set = namedVariables.get(address) ?? new Set<string>();
+    set.add(name);
+    namedVariables.set(address, set);
+    return name;
+  };
   const cover = (path: string, exact = false) => {
     const paths = covered.get(address) ?? [];
     paths.push({ path, exact });
@@ -289,8 +305,9 @@ export function describeServiceChanges(
         const callee = addresses.get(name);
         if (callee !== undefined) {
           // Soldeck's own: the address of a service this one may call.
-          if (!was.has(name)) adds.push(`${name} (the address of Service ${callee})`);
+          if (!was.has(name)) adds.push(`${named(name)} (the address of Service ${callee})`);
           else if (!sameEntry(was.get(name)!, entry)) {
+            named(name);
             outside(`${label}: the variable ${name} was changed outside Soldeck. This change sets it back to the address of Service ${callee}.`,
               'template.containers.env');
           }
@@ -301,6 +318,7 @@ export function describeServiceChanges(
           // A Secret Soldeck injects, changed in Google Cloud since (another secret, a plain value).
           const live = was.get(name);
           if (live && !sameSecretReference(live, entry)) {
+            named(name);
             outside(`${label}: the variable ${name} was changed outside Soldeck. This change sets it back to the secret ${secret}.`,
               'template.containers.env');
           }
@@ -308,8 +326,9 @@ export function describeServiceChanges(
         }
         if (!wanted.has(name)) continue;
         const live = was.get(name);
-        if (!live) adds.push(name);
+        if (!live) adds.push(named(name));
         else if (!sameEntry(live, entry)) {
+          named(name);
           if (savedValues.get(name) === wanted.get(name) && live.value !== savedValues.get(name)) {
             outside(`${label}: the variable ${name} was changed outside Soldeck. This change sets it back to the value saved in Soldeck.`,
               'template.containers.env');
@@ -321,10 +340,11 @@ export function describeServiceChanges(
       }
       for (const name of was.keys()) {
         if (now.has(name)) continue;
-        if (savedValues.has(name) || attemptedNames.has(name)) removes.push(name);
-        else if (anyAddresses.has(name)) removes.push(`${name} (it may no longer call Service ${anyAddresses.get(name)})`);
+        if (savedValues.has(name) || attemptedNames.has(name)) removes.push(named(name));
+        else if (anyAddresses.has(name)) removes.push(`${named(name)} (it may no longer call Service ${anyAddresses.get(name)})`);
+        // Listed under the Service line with the other variables no sentence names (plan-setting-changes.ts).
         else if (name === 'SOLDECK_EXTERNAL_DATABASES' || secrets.has(name)) continue;
-        else outside(`${label}: removes the variable ${name}, which was set outside Soldeck.`, 'template.containers.env');
+        else if (named(name)) outside(`${label}: removes the variable ${name}, which was set outside Soldeck.`, 'template.containers.env');
       }
       const parts = [
         adds.length ? `adds ${names(adds)}` : '',
@@ -386,5 +406,5 @@ export function describeServiceChanges(
       }
     }
   }
-  return { lines, outsideChanges, covered };
+  return { lines, outsideChanges, covered, namedVariables };
 }

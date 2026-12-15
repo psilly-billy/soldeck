@@ -8,7 +8,7 @@
  * Deploy and a bare API call all get the same question with the same numbers.
  */
 import {
-  databaseStorageGrowthLimit, estimateResourceCost, estimateScannedCost, formatMonthly, formatUsd, isUnpriced,
+  aboutUsd, databaseStorageGrowthLimit, estimateResourceCost, estimateScannedCost, formatMonthly, formatUsd, formatWasMonthly, isUnpriced,
   type CostedResource, type ResourceCost, type ScannedCostInput, type UnpricedResource,
 } from './cost-estimate';
 import type { OverridableWarning } from './overrides';
@@ -108,7 +108,7 @@ export function costConfirmationWarning(changes: readonly CostedChange[], region
     if (next.monthlyUsd > was) {
       increase += next.monthlyUsd - was;
       raised.push(`the ${KIND[next.resourceType]} ${next.name}: ${formatMonthly(next.monthlyUsd)}`
-        + (previous ? `, was ${formatMonthly(was)}` : ' (new)'));
+        + (previous ? `, ${formatWasMonthly(was)}` : ' (new)'));
     }
   }
   increase = round2(increase);
@@ -116,7 +116,7 @@ export function costConfirmationWarning(changes: readonly CostedChange[], region
   if (!expensive && !unlimited.length && !unpriced.length) return null;
   const parts: string[] = [];
   if (expensive) {
-    parts.push(`This change adds about ${formatUsd(increase)} a month in fixed charges: ${raised.join('; ')}.`);
+    parts.push(`This change adds ${aboutUsd(increase)} a month in fixed charges: ${raised.join('; ')}.`);
   }
   for (const cost of unpriced) {
     parts.push(`The ${KIND[cost.resourceType]} ${cost.name} has a fixed monthly charge, but Soldeck has no price for this region `

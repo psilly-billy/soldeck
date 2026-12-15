@@ -73,7 +73,7 @@ afterAll(async () => {
   await stop?.();
   await database?.drop();
   vi.unstubAllEnvs();
-}, 60_000);
+});
 
 /** How a call ended, as text that can be compared. */
 async function ending(call: () => Promise<unknown>): Promise<string> {

@@ -22,6 +22,7 @@ import { managedExtras } from '../packages/db/src/managed-extras';
 import { managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
 import { createHarness } from './harness';
 import { approvalBody } from './change-approval';
+import { WAIT_TIME_MS } from './wait-time';
 
 const organizationId = DEFAULT_ORGANIZATION_ID;
 
@@ -81,7 +82,7 @@ describe('Editing Managed Jobs and Buckets in place', () => {
   }
 
   async function waitForChange(id: string, status: StructuralChange['status']) {
-    await expect.poll(async () => (await (await structural()).getChange(id)).status, { timeout: 11000, interval: 100 }).toBe(status);
+    await expect.poll(async () => (await (await structural()).getChange(id)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(status);
     return (await structural()).getChange(id);
   }
 
@@ -112,7 +113,7 @@ describe('Editing Managed Jobs and Buckets in place', () => {
   beforeAll(async () => {
     harness = await createHarness();
     await runStructuralWorker(harness.pool, harness.boss, tofu);
-  }, 30_000);
+  });
 
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -149,7 +150,7 @@ describe('Editing Managed Jobs and Buckets in place', () => {
     expect(planned?.spec).toEqual({ ...edited, computeDriver: 'cloud_run' });
     const row = await stored(env.id, 'report');
     expect(row).toMatchObject({ status: 'healthy', spec: planned!.spec, applied: planned!.spec });
-  }, 30000);
+  });
 
   it('validates Job fields with the same limits as create', async () => {
     const env = await environment('job-limits');
@@ -170,7 +171,7 @@ describe('Editing Managed Jobs and Buckets in place', () => {
     const response = await post('job', env.id, { ...jobInput, env: [{ name: 'DB_PASSWORD', value: 'x' }] });
     expect(response.status).toBe(400);
     expect(response.body.error).toContain('bound Secret db-password');
-  }, 20000);
+  });
 
   it('requires confirmation, enforced by the server, to remove a schedule', async () => {
     const env = await environment('job-schedule');
@@ -186,7 +187,7 @@ describe('Editing Managed Jobs and Buckets in place', () => {
     expect((await stored(env.id, 'report')).spec).not.toHaveProperty('schedule');
     // Adding and changing a schedule needs no confirmation.
     expect((await post('job', env.id, { ...unscheduled, schedule: '0 4 * * *' })).status).toBe(202);
-  }, 30000);
+  });
 
   it('does not create an operation for an edit that changes nothing', async () => {
     const env = await environment('noop');
@@ -202,7 +203,7 @@ describe('Editing Managed Jobs and Buckets in place', () => {
     expect(job).toMatchObject({ status: 202, body: { unchanged: true, change: null } });
     expect(bucket).toMatchObject({ status: 202, body: { unchanged: true, change: null } });
     expect(await changeCount(env.id)).toBe(before);
-  }, 30000);
+  });
 
   it('edits Bucket labels, versioning, lifecycle and public access prevention, with confirmations', async () => {
     const env = await environment('bucket-edit');
@@ -257,7 +258,7 @@ describe('Editing Managed Jobs and Buckets in place', () => {
     await waitForChange(opened.body.change!.id, 'succeeded');
     // Keeping it Inherited on a later edit, or turning it back on, needs nothing.
     expect((await post('bucket', env.id, { ...inherited, labels: { team: 'api' } })).status).toBe(202);
-  }, 60000);
+  });
 
   it('refuses reserved labels and invalid Bucket fields', async () => {
     const env = await environment('bucket-limits');
@@ -289,7 +290,7 @@ describe('Editing Managed Jobs and Buckets in place', () => {
     const { rows: [audit] } = await harness.pool.query(
       "SELECT details FROM audit_log WHERE details->>'changeId' = $1 AND action = 'structural_plan_requested'", [accepted.body.change!.id]);
     expect(audit.details).toMatchObject({ acceptedOverrides: ['state_bucket'] });
-  }, 20000);
+  });
 
   it('only edits Managed resources: a name that exists only in GCP (External) is refused', async () => {
     const env = await environment('external');
@@ -315,7 +316,7 @@ describe('Editing Managed Jobs and Buckets in place', () => {
     const edit = await post('job', env.id, { ...jobInput, maxRetries: 2 });
     expect(edit.status).toBe(202);
     await waitForChange(edit.body.change!.id, 'awaiting_confirmation');
-  }, 30000);
+  });
 
   it('keeps the applied configuration when an apply fails, and lets the same edit be retried', async () => {
     const env = await environment('failed-apply');
@@ -334,5 +335,5 @@ describe('Editing Managed Jobs and Buckets in place', () => {
     expect(retry.body).not.toHaveProperty('unchanged');
     await waitForChange(retry.body.change!.id, 'succeeded');
     expect(await stored(env.id, 'edit-retry')).toMatchObject({ status: 'healthy', spec: edit, applied: edit });
-  }, 30000);
+  });
 });

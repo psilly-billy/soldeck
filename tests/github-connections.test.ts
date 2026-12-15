@@ -22,6 +22,7 @@ import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { managedResources } from '../packages/db/src/managed-resources';
 import { githubConnectionsMigrationSql } from '../packages/db/src/migrations/056-github-connections';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const organizationId = DEFAULT_ORGANIZATION_ID;
 const accountA: ActorContext = { organizationId, actor: 'account-a@example.com', googleEmail: 'account-a@example.com' };
@@ -127,7 +128,7 @@ describe('GitHub connections belong to a Google account', () => {
     // Deploying what is configured keeps working for B: the tip of the configured branch...
     const branchTip = { resolveCommit: vi.fn(async () => tip), verifyPush: async () => null };
     const finished = async (id: string) =>
-      expect.poll(async () => (await store(accountB).getDeployment(id)).status, { timeout: 10_000 }).toBe('succeeded');
+      expect.poll(async () => (await store(accountB).getDeployment(id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     // ...but not a commit B names itself that this service never deployed. Nothing is queued for it.
     expect(await refusal(store(accountB).triggerDeployment(first, { commitSha: newer }, branchTip, environmentId)))
       .toEqual({ type: 'DeploymentConflict', message: GITHUB_CONNECTION_REQUIRED_FOR_COMMIT_MESSAGE });
@@ -148,7 +149,7 @@ describe('GitHub connections belong to a Google account', () => {
     // A, whose connection it is, deploys any commit of the repository.
     const byOwner = await store(accountA).triggerDeployment(first, { commitSha: newer }, undefined, environmentId);
     expect(byOwner).toMatchObject({ commitSha: newer, status: 'queued' });
-    await expect.poll(async () => (await store(accountA).getDeployment(byOwner.id)).status, { timeout: 10_000 }).toBe('succeeded');
+    await expect.poll(async () => (await store(accountA).getDeployment(byOwner.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
 
     // B passes GitHub's check for the same installation: it gets its own connection. A keeps its own,
     // and the installation still records who connected it first.
@@ -234,7 +235,7 @@ describe('GitHub connections belong to a Google account', () => {
     await earlier(sha('9'), config, 'failed', 'image:9');
     const again = await store(accountB).triggerDeployment(guarded, { commitSha: sha('9') }, undefined, quietEnvironmentId);
     expect(again).toMatchObject({ commitSha: sha('9'), status: 'queued' });
-    await expect.poll(async () => (await store(accountB).getDeployment(again.id)).status, { timeout: 10_000 }).toBe('succeeded');
+    await expect.poll(async () => (await store(accountB).getDeployment(again.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
   });
 
   it('checks the connection again when the source changed while GitHub was being asked', async () => {
@@ -307,7 +308,7 @@ describe('GitHub connections belong to a Google account', () => {
 
     // Both run to the end in the deployment worker, which checks the installation again, not who connected it.
     for (const serviceId of [polled, pushed]) {
-      await expect.poll(() => deploymentsOf(serviceId), { timeout: 10_000 })
+      await expect.poll(() => deploymentsOf(serviceId), { timeout: WAIT_TIME_MS })
         .toEqual([{ status: 'succeeded', commitSha: newer, error: null }]);
     }
 
@@ -332,7 +333,7 @@ describe('GitHub connections belong to a Google account', () => {
       .rejects.toBeInstanceOf(GitHubConnectionRequired);
     const { rows: [installation] } = await harness.pool.query(`SELECT connected_by AS "connectedBy" FROM github_app_installations WHERE id = '7100'`);
     expect(installation).toEqual({ connectedBy: 'local operator' });
-  }, 30_000);
+  });
 
   it('answers a project hidden from the signed-in account as not found, in the setup functions themselves', async () => {
     const svc = await service('hidden-check');

@@ -55,13 +55,13 @@ beforeAll(async () => {
     await started.boss.stop({ close: true }).catch(() => {});
     await pool.end().catch(() => {});
   };
-}, 60_000);
+});
 
 afterAll(async () => {
   await stop?.();
   await database?.drop();
   vi.unstubAllEnvs();
-}, 60_000);
+});
 
 describe('a project Google does not show is not added', () => {
   test('refused with what to check, and nothing is stored', async () => {

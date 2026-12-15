@@ -19,6 +19,7 @@ import { hasActiveServiceTrafficOperation } from '../packages/db/src/deployments
 import { DAY2_OPERATION_QUEUE, day2Operations, runOperationsWorker } from '../packages/db/src/operations';
 import { createOperationHandler } from '../apps/web/src/operations-api';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const target = (revision: string, percent = 100, tag?: string): ServiceTrafficTarget =>
   ({ type: 'revision', revision, percent, ...(tag ? { tag } : {}) });
@@ -139,7 +140,7 @@ test('recovers interrupted traffic submission, saves pinned previous traffic, an
     })).rejects.toThrow('active traffic Operation');
     await admin.setExternalServiceWritesEnabled(id, false);
     await runOperationsWorker(pool, boss, adapter);
-    await expect.poll(async () => (await admin.getOperation(revoked.id)).status, { timeout: 10_000 }).toBe('failed');
+    await expect.poll(async () => (await admin.getOperation(revoked.id)).status, { timeout: WAIT_TIME_MS }).toBe('failed');
     // Requested while nobody had to be asked, so no answer was recorded: the worker does not guess one.
     expect((await admin.getOperation(revoked.id)).errorMessage).toBe(
       "Soldeck didn't create checkout. This changes its traffic in Google Cloud. It was not confirmed, so Soldeck did not make the change. Start it again.");
@@ -149,14 +150,14 @@ test('recovers interrupted traffic submission, saves pinned previous traffic, an
     const drift = await operator.requestServiceTrafficUpdate('external', id, {
       desiredTraffic: [next], expectedTraffic: [previous],
     });
-    await expect.poll(async () => (await admin.getOperation(drift.id)).status, { timeout: 10_000 }).toBe('failed');
+    await expect.poll(async () => (await admin.getOperation(drift.id)).status, { timeout: WAIT_TIME_MS }).toBe('failed');
     expect((await admin.getOperation(drift.id)).errorMessage).toContain('Service traffic changed');
 
     adapter.trafficLoseSubmission = true;
     const interrupted = await operator.requestServiceRollback('external', id, {
       mode: 'single_revision', revisionName: next.revision, expectedTraffic: initialBaseline, expectedEtag: 'initial-etag',
     });
-    await expect.poll(async () => (await admin.getOperation(interrupted.id)).status, { timeout: 15_000 }).toBe('succeeded');
+    await expect.poll(async () => (await admin.getOperation(interrupted.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     expect((await state()).control).toMatchObject({
       autoPromotePaused: true, promotionGeneration: 1, previousTraffic: [previous, canary],
       lastVerifiedTraffic: [next, canary], lastOperationId: interrupted.id,
@@ -179,8 +180,8 @@ test('recovers interrupted traffic submission, saves pinned previous traffic, an
     const restore = await operator.requestServiceRollback('external', id, {
       mode: 'restore_previous', expectedTraffic: [next, canary], expectedPreviousTraffic: [canary, previous],
     });
-    await expect.poll(async () => (await admin.getOperation(restore.id)).reconciliation?.state, { timeout: 5_000 }).toBe('polling');
-    await expect.poll(async () => (await admin.getOperation(restore.id)).status, { timeout: 15_000 }).toBe('succeeded');
+    await expect.poll(async () => (await admin.getOperation(restore.id)).reconciliation?.state, { timeout: WAIT_TIME_MS }).toBe('polling');
+    await expect.poll(async () => (await admin.getOperation(restore.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     expect((await admin.getOperation(restore.id)).result).toMatchObject({ effectiveTraffic: [previous, canary], autoPromotePaused: true });
 
     // submission_unknown must stay blocking ('running'), appear in activeOperations, block competing writes,
@@ -190,7 +191,7 @@ test('recovers interrupted traffic submission, saves pinned previous traffic, an
     const ambiguous = await operator.requestServiceTrafficUpdate('external', id, {
       desiredTraffic: [next], expectedTraffic: [previous, canary],
     });
-    await expect.poll(async () => (await admin.getOperation(ambiguous.id)).reconciliation?.state, { timeout: 15_000 }).toBe('submission_unknown');
+    await expect.poll(async () => (await admin.getOperation(ambiguous.id)).reconciliation?.state, { timeout: WAIT_TIME_MS }).toBe('submission_unknown');
     expect((await admin.getOperation(ambiguous.id)).status).toBe('running');
     expect((await state()).activeOperations.map(operation => operation.id)).toEqual([ambiguous.id]);
     expect((await state()).control.lastOperationId).toBe(restore.id);
@@ -228,7 +229,7 @@ test('recovers interrupted traffic submission, saves pinned previous traffic, an
     adapter.trafficLoseSubmission = true;
     adapter.trafficSkipMutation = true;
     await admin.confirmOperation(externalProtected.id, 'prod');
-    await expect.poll(async () => (await admin.getOperation(externalProtected.id)).reconciliation?.state, { timeout: 15_000 }).toBe('submission_unknown');
+    await expect.poll(async () => (await admin.getOperation(externalProtected.id)).reconciliation?.state, { timeout: WAIT_TIME_MS }).toBe('submission_unknown');
     // Recovery enforces resource scope and the exact environment name for mark_failed; explicit recheck settles succeeded once live matches.
     await expect(admin.resolveUnknownTrafficOperation(externalProtected.id, {
       mode: 'mark_failed', confirmationText: 'prod', ownership: 'managed', resourceId: managedId,
@@ -259,7 +260,7 @@ test('recovers interrupted traffic submission, saves pinned previous traffic, an
     expect((await state()).activeOperations.map(operation => operation.id)).toEqual([protectedOperation.id]);
     await expect(admin.confirmOperation(protectedOperation.id, 'wrong')).rejects.toThrow('exact Environment name');
     await operator.confirmOperation(protectedOperation.id, 'prod');
-    await expect.poll(async () => (await admin.getOperation(protectedOperation.id)).status, { timeout: 10_000 }).toBe('succeeded');
+    await expect.poll(async () => (await admin.getOperation(protectedOperation.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     expect(await hasActiveServiceTrafficOperation(pool, organizationId, environment.id)).toBe(false);
 
     const deploymentId = randomUUID();
@@ -275,7 +276,7 @@ test('recovers interrupted traffic submission, saves pinned previous traffic, an
     });
     expect(restoreBaseline.status).toBe('awaiting_confirmation');
     await admin.confirmOperation(restoreBaseline.id, 'prod');
-    await expect.poll(async () => (await admin.getOperation(restoreBaseline.id)).status, { timeout: 10_000 }).toBe('succeeded');
+    await expect.poll(async () => (await admin.getOperation(restoreBaseline.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     expect((await admin.getOperation(restoreBaseline.id)).result).toMatchObject({
       effectiveTraffic: baseline, autoPromotePaused: true,
     });
@@ -295,7 +296,7 @@ test('recovers interrupted traffic submission, saves pinned previous traffic, an
     });
     await expect(admin.confirmOperation(aliasRollback.id, 'standard-alias')).rejects.toThrow('exact Environment name "prod"');
     expect((await admin.confirmOperation(aliasRollback.id, 'prod')).status).toBe('queued');
-    await expect.poll(async () => (await admin.getOperation(aliasRollback.id)).status, { timeout: 10_000 }).toBe('succeeded');
+    await expect.poll(async () => (await admin.getOperation(aliasRollback.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
 
     const live = await adapter.readServiceTrafficState(cloud.projectId, 'europe-west1', 'checkout');
     const pending = await operator.requestServiceTrafficUpdate('external', id, {
@@ -326,7 +327,7 @@ test('recovers interrupted traffic submission, saves pinned previous traffic, an
   } finally {
     await harness.close();
   }
-}, 60_000);
+});
 
 test('a traffic change on a service Soldeck did not create asks first; the accepted answer is recorded and the worker honours it', async () => {
   const { pool, boss, targets, close } = await createHarness();
@@ -366,18 +367,18 @@ test('a traffic change on a service Soldeck did not create asks first; the accep
       WHERE action = 'operation_requested' AND details->>'operationId' = $1`, [operation.id]);
     expect(requested.details).toMatchObject({ acceptedOverrides: ['not_created_by_soldeck'] });
     await runOperationsWorker(pool, boss, adapter);
-    await expect.poll(async () => (await bare.getOperation(operation.id)).status, { timeout: 15_000 }).toBe('succeeded');
+    await expect.poll(async () => (await bare.getOperation(operation.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     expect((await adapter.readServiceTrafficState(projectId, region, 'checkout')).effectiveTraffic).toEqual([next]);
 
     // "Change without asking" for this service: no question, and nothing to record.
     await bare.setExternalServiceWritesEnabled(id, true);
     const quiet = await bare.requestServiceTrafficUpdate('external', id, { desiredTraffic: [previous], expectedTraffic: [next] });
     expect(await recorded(quiet.id)).toEqual([]);
-    await expect.poll(async () => (await bare.getOperation(quiet.id)).status, { timeout: 15_000 }).toBe('succeeded');
+    await expect.poll(async () => (await bare.getOperation(quiet.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
   } finally {
     await close();
   }
-}, 60_000);
+});
 
 test('a protected traffic change on a service Soldeck did not create keeps its answer through the typed confirmation', async () => {
   const { pool, boss, targets, close } = await createHarness();
@@ -410,7 +411,7 @@ test('a protected traffic change on a service Soldeck did not create keeps its a
     // The typed confirmation does not ask again: the answer was recorded with the request.
     expect((await bare.confirmOperation(pending.id, 'prod')).status).toBe('queued');
     await runOperationsWorker(pool, boss, adapter);
-    await expect.poll(async () => (await bare.getOperation(pending.id)).status, { timeout: 15_000 }).toBe('succeeded');
+    await expect.poll(async () => (await bare.getOperation(pending.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
 
     // Requested while the user had chosen not to be asked, then that choice was taken back: the
     // typed confirmation asks, and records the answer for the worker.
@@ -422,11 +423,11 @@ test('a protected traffic change on a service Soldeck did not create keeps its a
     });
     expect((await confirmed.confirmOperation(later.id, 'prod')).status).toBe('queued');
     expect(await recorded(later.id)).toEqual(['not_created_by_soldeck']);
-    await expect.poll(async () => (await bare.getOperation(later.id)).status, { timeout: 15_000 }).toBe('succeeded');
+    await expect.poll(async () => (await bare.getOperation(later.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
   } finally {
     await close();
   }
-}, 60_000);
+});
 
 test('backs off unreadable Cloud Run handles and rechecks the recorded submission without another PATCH', async () => {
   const { pool, boss, targets, close } = await createHarness();
@@ -458,17 +459,17 @@ test('backs off unreadable Cloud Run handles and rechecks the recorded submissio
       await pool.query(`UPDATE pgboss.job SET start_after = clock_timestamp() WHERE name = $1
         AND state = 'created' AND data->>'operationId' = $2`, [DAY2_OPERATION_QUEUE, operation.id]);
     };
-    await expect.poll(async () => (await read()).reconciliation?.state, { timeout: 10_000 }).toBe('polling');
+    await expect.poll(async () => (await read()).reconciliation?.state, { timeout: WAIT_TIME_MS }).toBe('polling');
     expect((await read()).reconciliation?.trafficReadFailures).toBeUndefined();
     await expedite();
     for (const [index, delay] of [5, 10, 20, 40].entries()) {
-      await expect.poll(async () => (await read()).reconciliation?.trafficReadFailures, { timeout: 5_000 }).toBe(index + 1);
+      await expect.poll(async () => (await read()).reconciliation?.trafficReadFailures, { timeout: WAIT_TIME_MS }).toBe(index + 1);
       const nextAttemptAt = (await read()).reconciliation?.nextAttemptAt;
       expect(Date.parse(nextAttemptAt!) - Date.now()).toBeGreaterThan((delay - 3) * 1000);
       await expedite();
     }
     const handle = { projectId, operationName: operation.id };
-    await expect.poll(async () => (await read()).reconciliation?.state, { timeout: 5_000 }).toBe('submission_unknown');
+    await expect.poll(async () => (await read()).reconciliation?.state, { timeout: WAIT_TIME_MS }).toBe('submission_unknown');
     expect((await read()).reconciliation).toMatchObject({ providerOperation: handle, nextAttemptAt: null });
     await expect(admin.resolveUnknownTrafficOperation(operation.id, { mode: 'mark_failed' }, adapter))
       .rejects.toThrow('terminal failure');
@@ -489,7 +490,7 @@ test('backs off unreadable Cloud Run handles and rechecks the recorded submissio
   } finally {
     await close();
   }
-}, 30_000);
+});
 
 test('lets any signed-in account release a repeatedly missing handle after proving its original traffic never changed', async () => {
   const { pool, boss, targets, close } = await createHarness();
@@ -526,7 +527,7 @@ test('lets any signed-in account release a repeatedly missing handle after provi
     const waitForMissing = async () => {
       for (const count of [1, 2, 3, 4, 5]) {
         await expect.poll(async () => (await admin.getOperation(operation.id)).reconciliation?.trafficHandleNotFoundCount,
-          { timeout: 10_000 }).toBe(count);
+          { timeout: WAIT_TIME_MS }).toBe(count);
         if (count < 5) await expedite();
       }
     };
@@ -562,7 +563,7 @@ test('lets any signed-in account release a repeatedly missing handle after provi
   } finally {
     await close();
   }
-}, 45_000);
+});
 
 
 test('Cloud Run traffic submission uses a pinned revision and the live etag', async () => {

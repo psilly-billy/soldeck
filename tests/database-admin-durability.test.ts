@@ -8,13 +8,14 @@ import {
 import { claimAdminMutation } from '../packages/db/src/database-admin-worker';
 import { recordInstallConflict } from '../packages/db/src/install-identity';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 const operator = { actor: 'test-operator', organizationId: org } as const;
 const admin = { ...operator, actor: 'test-admin' } as const;
 
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 async function fixture(suffix: string) {
   const projectId = 'durable-' + suffix;
@@ -54,7 +55,7 @@ test('admission releases the only connection and excludes operations, structural
   const other = databaseAdministration(one, { ...operator, organizationId: otherOrg }, port);
   const running = service.createDatabase(id, { name: 'tenant' });
   try {
-    await vi.waitFor(() => expect(entered).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(entered).toHaveBeenCalledOnce(), { timeout: WAIT_TIME_MS });
     expect((await one.query('SELECT 1 AS ready')).rows).toEqual([{ ready: 1 }]);
     await expect(other.createDatabase(alias, { name: 'alias_tenant' })).rejects.toMatchObject({ status: 404 });
     await expect(other.listMutations(alias)).rejects.toMatchObject({ status: 404 });
@@ -80,7 +81,7 @@ test('admission releases the only connection and excludes operations, structural
   await harness.pool.query("UPDATE structural_changes SET status='failed' WHERE id=$1", [change.id]);
   await teardown.requestTeardown(env.id, { databaseBackup: { mode: 'none' } }, new Set(['skip_safety_step', 'permanent_delete']));
   await expect(mutation()).rejects.toMatchObject({ status: 409 });
-}, 15_000);
+});
 
 test('an environment in install conflict asks first; a confirmed mutation runs and is recorded with the answer', async () => {
   const { id, env } = await fixture('copied');

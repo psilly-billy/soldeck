@@ -61,4 +61,4 @@ test('readiness requires a contiguous schema, fresh worker and valid auth while 
     authentication: { status: 'configured' },
     provisioning: { status: 'unconfigured' },
   });
-}, 30_000);
+});

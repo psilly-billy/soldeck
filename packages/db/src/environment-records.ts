@@ -3,7 +3,7 @@ import { installConflict, type InstallConflict, type InstallConflictKind } from 
 import { isUuid } from '../../core/src/applications';
 import type { StateBucketSource } from '../../core/src/state-location';
 import {
-  environmentRecordsKey, type EnvironmentRecordsSource,
+  environmentRecordsKey, noRecordsBucketMessage, type EnvironmentRecordsSource,
 } from '../../core/src/project-records';
 import { activeStateMoveSql } from './state-location';
 import { getInstallIdentity, liveDatabaseFingerprint, type InstallIdentity } from './install-identity';
@@ -19,8 +19,10 @@ type Queryable = Pool | PoolClient;
 
 /** Why the copy of an environment cannot be written now. Stored with the plain sentence the page shows. */
 export type RecordsCopyProblemCode =
-  /** The project has no records bucket yet (no change has needed one). */
+  /** Soldeck knows no records bucket in the project yet (no change has needed one). */
   | 'no_bucket'
+  /** Fake cloud mode keeps no records bucket at all. Only shown (from `no_bucket`), never stored. */
+  | 'fake_cloud'
   /** This database is a copy of another install's, or another install was seen working on it. */
   | 'install_conflict'
   /** The environment's state marker names another install. */
@@ -466,7 +468,13 @@ export interface RecordsCopyStatus {
   failures: number;
 }
 
-export async function readRecordsCopyStatus(db: Queryable, organizationId: string, environmentId: string): Promise<RecordsCopyStatus | null> {
+/**
+ * `fake`: the install runs in fake cloud mode, which keeps no records bucket. A "no records bucket"
+ * problem is worded here from what Soldeck knows now, not from the sentence stored when it was found:
+ * once the project has a records bucket it is "not saved yet" until the writer's next pass.
+ */
+export async function readRecordsCopyStatus(db: Queryable, organizationId: string, environmentId: string,
+  options: { fake?: boolean } = {}): Promise<RecordsCopyStatus | null> {
   if (!isUuid(environmentId)) return null;
   const { rows: [row] } = await db.query<{
     projectBucket: string | null; bucket: string | null; writtenAt: Date | null; problem: RecordsCopyProblem | null;
@@ -481,11 +489,17 @@ export async function readRecordsCopyStatus(db: Queryable, organizationId: strin
   if (!row) return null;
   const bucket = row.bucket ?? row.projectBucket;
   const key = environmentRecordsKey({ organizationId: organizationId.toLowerCase(), environmentId: environmentId.toLowerCase() });
+  let problem = row.problem;
+  if (problem?.code === 'no_bucket') {
+    // Fake cloud mode never has a records bucket: not "not yet" but never.
+    problem = row.projectBucket ? null
+      : { ...problem, code: options.fake ? 'fake_cloud' : 'no_bucket', message: noRecordsBucketMessage(options) };
+  }
   return {
-    state: !row.hasStatus ? 'not_yet' : row.problem ? 'problem' : row.writtenAt ? 'saved' : 'not_yet',
+    state: !row.hasStatus ? 'not_yet' : problem ? 'problem' : row.writtenAt ? 'saved' : 'not_yet',
     location: bucket ? `gs://${bucket}/${key}` : null,
     writtenAt: row.writtenAt ? row.writtenAt.toISOString() : null,
-    problem: row.problem,
+    problem,
     failures: row.failures ?? 0,
   };
 }

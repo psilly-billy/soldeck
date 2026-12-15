@@ -117,7 +117,7 @@ test('an access change waits behind a running change: answered at once, nothing 
     await context.release();
     await context.close();
   }
-}, 60_000);
+});
 
 test('a warning is still asked after the wait, never skipped', async () => {
   const context = await setup();
@@ -137,7 +137,7 @@ test('a warning is still asked after the wait, never skipped', async () => {
     await context.release();
     await context.close();
   }
-}, 60_000);
+});
 
 test('every project-level change answers waiting_for_change behind a running change and works afterwards', async () => {
   const context = await setup();
@@ -213,7 +213,7 @@ test('the lock wait limit is local to its transaction and never leaks to the poo
   } finally {
     await context.close();
   }
-}, 60_000);
+});
 
 test('a busy row without a running change says "another change"; other errors pass through', async () => {
   const context = await setup();
@@ -238,7 +238,7 @@ test('a busy row without a running change says "another change"; other errors pa
     await context.release();
     await context.close();
   }
-}, 60_000);
+});
 
 test('finds what is running in the project: kinds, labels and links', async () => {
   const context = await setup();
@@ -273,7 +273,7 @@ test('finds what is running in the project: kinds, labels and links', async () =
   } finally {
     await context.close();
   }
-}, 60_000);
+});
 
 test('labels, sentence and API answer', async () => {
   const base = { id: randomUUID(), cloudTargetId: randomUUID(), environmentId: null, environmentName: null,

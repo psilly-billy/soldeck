@@ -3,6 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RecordsCopyStatus } from '../packages/db/src/environment-records';
 import { RecordsCopyLineView } from '../apps/web/src/components/records-copy/records-copy-line';
+import { noRecordsBucketMessage } from '../packages/core/src/project-records';
 
 afterEach(cleanup);
 
@@ -37,10 +38,22 @@ describe('the Records copy line', () => {
   it('says plainly when there is nothing to save yet', () => {
     render(<RecordsCopyLineView status={{
       state: 'problem', location: null, writtenAt: null, failures: 0,
-      problem: { code: 'no_bucket', message: 'This project has no records bucket yet. Soldeck creates it with the first change you apply, and saves the copy then.', at: '2026-12-01T11:00:00.000Z' },
+      problem: { code: 'no_bucket', message: noRecordsBucketMessage(), at: '2026-12-01T11:00:00.000Z' },
+    }} />);
+    // "Not yet", not "None": Soldeck has not used a bucket yet; one may already exist.
+    expect(line().textContent).toContain('Not yet');
+    expect(line().textContent).not.toContain('None');
+    expect(line().textContent).toContain('Soldeck has not used a records bucket in this project yet.');
+  });
+
+  it('says "None" in fake cloud mode, which never keeps a records bucket', () => {
+    render(<RecordsCopyLineView status={{
+      state: 'problem', location: null, writtenAt: null, failures: 0,
+      problem: { code: 'fake_cloud', message: noRecordsBucketMessage({ fake: true }), at: '2026-12-01T11:00:00.000Z' },
     }} />);
     expect(line().textContent).toContain('None');
-    expect(line().textContent).toContain('This project has no records bucket yet.');
+    expect(line().textContent).not.toContain('Not yet');
+    expect(line().textContent).toContain('Fake cloud mode keeps no records bucket');
   });
 
   it('says when the worker has not looked yet', () => {

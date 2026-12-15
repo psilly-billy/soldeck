@@ -319,7 +319,7 @@ afterAll(async () => {
   session?.setGoogleSessionDependencies(null);
   (await import('../apps/web/src/google-sign-in-api')).setGoogleSignInFlow(null);
   await world?.stop();
-}, 60_000);
+});
 
 const segmentsOf = (template: string) => template.split('/').filter(Boolean)
   .map(part => /^\[(.+)\]$/.exec(part)?.[1]).filter((name): name is string => Boolean(name));
@@ -1074,7 +1074,7 @@ describe('an address that names nothing is answered exactly like the address of 
     } finally {
       await world.setHiddenReachable(false);
     }
-  }, 60_000);
+  });
 
   test('Google is asked the same question for both, at most once a minute', async () => {
     const environment = (await routeModules['../apps/web/src/app/api/environments/[id]/route.ts']!()).GET!;
@@ -1094,7 +1094,7 @@ describe('an address that names nothing is answered exactly like the address of 
     expect(forMissing).toBeGreaterThan(0);
     expect(forHidden).toBe(forMissing);
     expect([missingAgain, hiddenAgain]).toEqual([0, 0]);
-  }, 60_000);
+  });
 
   test('an Activity entry: the number of a hidden entry and a number that names no entry', async () => {
     const module = await routeModules['../apps/web/src/app/api/audit-log/[id]/route.ts']!();

@@ -19,9 +19,12 @@ const POLL_MS = 3_000;
 export const ORIGINALS_KEPT_NOTE =
   'Soldeck copies the files and keeps the originals in the shared bucket. It never deletes or changes them.';
 
-/** "In this project: gs://…", "Shared legacy bucket gs://…", or "Not created yet". */
+/**
+ * "In this project: gs://…", "Shared legacy bucket gs://…", or "Not used yet": Soldeck learns the
+ * bucket with the first change it applies (it may already exist), so it never says there is none.
+ */
 export function stateLocationText(location: Pick<CloudTargetStateLocation, 'bucket' | 'source'>): string {
-  if (!location.bucket) return 'Not created yet';
+  if (!location.bucket) return 'Not used yet';
   return location.source === 'project'
     ? `In this project: gs://${location.bucket}`
     : `Shared legacy bucket gs://${location.bucket}`;
@@ -115,7 +118,7 @@ export function StateLocationPanel({
             {location && !location.bucket && (
               <p className="mt-1 text-xs text-muted-foreground">
                 {plainMessage(location.error?.message)
-                  ?? 'Soldeck creates a private bucket inside this project, as your Google account, the first time a change needs it.'}
+                  ?? "The first time a change needs it, Soldeck uses this project's records bucket, or creates a private one inside this project as your Google account if there is none."}
               </p>
             )}
           </div>

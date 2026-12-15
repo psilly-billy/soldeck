@@ -25,6 +25,7 @@ import { managedExtras } from '../packages/db/src/managed-extras';
 import { managedResources, runStructuralWorker } from '../packages/db/src/managed-resources';
 import { retainedDatabaseBackups } from '../packages/db/src/retained-backups';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 function request(method: string, body?: unknown, url = 'http://localhost') {
   return new Request(url, {
@@ -82,7 +83,7 @@ describe('database delete safeguard', () => {
     await expect.poll(async () => {
       const change = await managedResources(harness.pool, harness.boss, org).getChange(changeId);
       return change.status === 'failed' ? change.errorMessage : change.status;
-    }, { timeout: 11_000, interval: 100 }).toBe(status);
+    }, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(status);
   }
 
   async function provisionedDatabase(envId: string, name: string) {
@@ -100,8 +101,8 @@ describe('database delete safeguard', () => {
     cloudTargetId = (await harness.targets.register({
       projectId: 'final-backup-test', displayName: 'Final backup', defaultRegion: 'us-central1',
     })).id;
-  }, 30_000);
-  afterAll(async () => { await harness?.close(); }, 20_000);
+  });
+  afterAll(async () => { await harness?.close(); });
 
   it('refuses a database delete without the typed name or a backup choice, and asks before skipping the final backup', async () => {
     const env = await environment('refusals');
@@ -130,7 +131,7 @@ describe('database delete safeguard', () => {
     expect(await managedResources(harness.pool, harness.boss, org).listChangesForEnvironment(env.id)).toHaveLength(1);
     const { rows: [row] } = await harness.pool.query('SELECT deletion_choice FROM managed_resources WHERE id = $1', [db.id]);
     expect(row.deletion_choice).toBeNull();
-  }, 25_000);
+  });
 
   it('stages the removal with the confirmed choice, records it, and hands it to the worker', async () => {
     const env = await environment('accepted');
@@ -152,7 +153,7 @@ describe('database delete safeguard', () => {
     expect(executions.find(execution => execution.changeId === change.id)?.databaseDeletions).toEqual([
       { instanceName: 'accepted-db', backup: { mode: 'final_backup', retentionDays: 14, keepExistingBackups: false } },
     ]);
-  }, 25_000);
+  });
 
   it('deletes without a final backup once the warning is accepted, and records the override', async () => {
     const env = await environment('no-backup');
@@ -170,7 +171,7 @@ describe('database delete safeguard', () => {
     expect(executions.find(execution => execution.changeId === change.id)?.databaseDeletions).toEqual([
       { instanceName: 'no-backup-db', backup: { mode: 'none' } },
     ]);
-  }, 25_000);
+  });
 
   it('hands the worker no choice for a database that was edited again after a refused or failed removal', async () => {
     const env = await environment('edited');
@@ -184,7 +185,7 @@ describe('database delete safeguard', () => {
     expect(row.deletion_choice).toBeNull();
     await waitFor(edit.change.id, 'succeeded');
     expect(executions.find(execution => execution.changeId === edit.change.id)?.databaseDeletions).toEqual([]);
-  }, 25_000);
+  });
 
   it('refuses a teardown of an environment with databases until the backup choice is given', async () => {
     const env = await environment('teardown');
@@ -217,7 +218,7 @@ describe('database delete safeguard', () => {
     const { rows: [audit] } = await harness.pool.query(
       "SELECT details FROM audit_log WHERE action = 'environment_teardown_requested' AND details->'databases' ? 'teardown-db'");
     expect(audit.details).toMatchObject({ databaseBackup: { mode: 'final_backup', retentionDays: 60 }, databases: ['teardown-db'] });
-  }, 25_000);
+  });
 
   it('tears down without a final backup once the warning is accepted, and records the override', async () => {
     const env = await environment('teardown-none');
@@ -229,7 +230,7 @@ describe('database delete safeguard', () => {
     const { rows: [audit] } = await harness.pool.query(
       "SELECT details FROM audit_log WHERE action = 'environment_teardown_requested' AND details->'databases' ? 'teardown-none-db'");
     expect(audit.details).toMatchObject({ databaseBackup: { mode: 'none' }, acceptedOverrides: ['permanent_delete', 'skip_safety_step'] });
-  }, 25_000);
+  });
 
   it('lets an environment without databases be torn down without a backup choice', async () => {
     const env = await environment('no-databases');

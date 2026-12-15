@@ -61,6 +61,7 @@ export type {
 import { useWorkspaceNavigation } from './use-workspace-navigation';
 import { useWorkspaceData } from './use-workspace-data';
 import { ACTIVE_OPERATION_STATES } from '@/lib/active-states';
+import { ShownInFullProvider } from './shown-in-full';
 export type { MapView, ResourceKindFilter, SettingsSection, WorkspaceLocation };
 
 const WorkspaceContext = createContext<WorkspaceValue | null>(null);
@@ -520,7 +521,7 @@ export function WorkspaceProvider({
 
   return (
     <ProjectAccessProvider cloudTargetId={target.id} project={target.displayName || target.projectId}>
-      <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
+      <WorkspaceContext.Provider value={value}><ShownInFullProvider>{children}</ShownInFullProvider></WorkspaceContext.Provider>
     </ProjectAccessProvider>
   );
 }

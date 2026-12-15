@@ -46,7 +46,7 @@ test('migration 10 backfills operation and Cloud Target provenance once, leaving
   } finally {
     await close();
   }
-}, 30_000);
+});
 
 test('restoring a recorded backup re-checks Cloud SQL and refuses one deleted outside Soldeck', async () => {
   const { pool, boss, targets, close } = await createHarness();
@@ -104,4 +104,4 @@ test('restoring a recorded backup re-checks Cloud SQL and refuses one deleted ou
   } finally {
     await close();
   }
-}, 30_000);
+});

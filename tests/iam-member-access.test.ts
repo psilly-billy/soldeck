@@ -66,7 +66,7 @@ test('adds, changes and removes a member in one etag-checked write each, auditin
     expect(removed.revokedRoles).toEqual(['roles/bigquery.user', 'roles/viewer']);
     expect(removed.policy!.bindings.filter(binding => binding.members.includes(ana))).toEqual([conditional]);
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('keeps the hard guards (etag, confirmed diff, disconnected) and asks before Soldeck-specific risks', async () => {
   const harness = await setup();
@@ -128,4 +128,4 @@ test('keeps the hard guards (etag, confirmed diff, disconnected) and asks before
       protectedEnvironmentConfirmations: [{ environmentId: environment.id, confirmationText: 'Production' }] }))
       .rejects.toMatchObject({ code: 'target_disconnected' });
   } finally { await harness.close(); }
-}, 30_000);
+});

@@ -79,7 +79,7 @@ test('granting a role that leads to Owner asks first, like Owner; nothing is wri
       `SELECT details FROM audit_log WHERE action = 'iam_binding_grant' AND outcome = 'requested' ORDER BY occurred_at LIMIT 1`)).rows;
     expect(requested?.details).toMatchObject({ confirmedWarnings: [{ code: 'privilege_escalation' }] });
   } finally { await harness.close(); }
-}, 60_000);
+});
 
 test('a people-first preset that includes such a role asks first, with a sentence per role in one warning', async () => {
   const harness = await setup();
@@ -103,7 +103,7 @@ test('a people-first preset that includes such a role asks first, with a sentenc
     const developer = [...ACCESS_PRESETS.developer.roles].sort();
     expect(developer.some(role => accessEscalationNote(role))).toBe(false);
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('the API answers 409 with the warning and its sentence, and accepts the confirmed request', async () => {
   const harness = await setup();
@@ -123,4 +123,4 @@ test('the API answers 409 with the warning and its sentence, and accepts the con
     });
     expect((await send({ ...body, confirmOverrides: ['privilege_escalation'] })).status).toBe(200);
   } finally { await harness.close(); }
-}, 30_000);
+});

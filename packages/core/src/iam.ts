@@ -106,6 +106,9 @@ export interface IamApiError {
   error: string;
   correlationId?: string;
   retryAfterSeconds?: number;
+  /** A refused request body: each problem, and what every field of the body must be. */
+  problems?: string[];
+  expected?: Record<string, string>;
 }
 export interface IamPort {
   readApiStates(projectId: string, services: readonly string[], signal?: AbortSignal): Promise<Record<string, ApiState>>;
@@ -119,7 +122,11 @@ export interface IamPort {
 }
 export class IamError extends Error {
   constructor(readonly code: string, message: string, readonly status = 400,
-    readonly details: { correlationId?: string; retryAfterSeconds?: number } = {}) {
+    readonly details: {
+      correlationId?: string; retryAfterSeconds?: number;
+      /** `invalid_request` for a body: each problem found, and what every field must be. */
+      problems?: string[]; expected?: Record<string, string>;
+    } = {}) {
     super(message);
     this.name = 'IamError';
   }
@@ -194,54 +201,152 @@ export function isPublicIamMember(member: string): boolean {
   return member === 'allUsers' || member === 'allAuthenticatedUsers';
 }
 
-function invalid(field: string): never {
-  throw new IamError('invalid_request', `Invalid IAM request field: ${field}.`);
+/*
+ * Request bodies of the IAM changes. Only scripts see these answers (the app always sends a whole
+ * body), so a refused body says everything at once: which fields are missing or not allowed, which
+ * field is wrong and what it must be, and the whole expected body (`expected` in the answer).
+ */
+
+/** What each field of a request body must be, in words. A field marked "optional" may be left out. */
+type RequestShape = Readonly<Record<string, string>>;
+
+const GUARD_SHAPE: RequestShape = {
+  requestId: 'a new UUID for this request; send the same one again to retry it',
+  protectedEnvironmentConfirmations: 'optional: [{ environmentId, confirmationText }], the typed names that confirm a Protected environment',
+};
+
+const BINDING_SHAPE: RequestShape = {
+  ...GUARD_SHAPE,
+  action: '"grant" or "revoke"',
+  member: 'a Google IAM member, such as "user:name@example.com" or "serviceAccount:…"',
+  role: 'a role, such as "roles/viewer" or "projects/<project>/roles/<name>"',
+  expectedEtag: 'the policy etag from GET /api/cloud-targets/<id>/iam',
+  confirmation: '{ member, role }: the same member and role again',
+};
+
+const MEMBER_ACCESS_SHAPE: RequestShape = {
+  ...GUARD_SHAPE,
+  action: '"set_preset" or "remove"',
+  member: 'a Google IAM member, such as "user:name@example.com"',
+  preset: 'an access preset id with "set_preset"; leave it out with "remove"',
+  expectedEtag: 'the policy etag from GET /api/cloud-targets/<id>/iam',
+  confirmation: '{ member, preset, grant, revoke }: the member and preset again, and the roles the change grants and removes',
+};
+
+const SERVICE_ACCOUNT_CREATE_SHAPE: RequestShape = {
+  ...GUARD_SHAPE,
+  accountId: '6 to 30 lowercase letters, digits or hyphens, starting with a letter',
+  displayName: 'a name of 1 to 100 characters',
+  confirmation: '{ accountId }: the same account id again',
+};
+
+const SERVICE_ACCOUNT_STATE_SHAPE: RequestShape = {
+  ...GUARD_SHAPE,
+  action: '"disable" or "enable"',
+  expectedUniqueId: "the service account's uniqueId from GET /api/cloud-targets/<id>/iam",
+  confirmation: "{ email }: the service account's email",
+};
+
+const OPTIONAL = new Set(['protectedEnvironmentConfirmations', 'preset']);
+
+function refuse(shape: RequestShape, problems: string[]): never {
+  throw new IamError('invalid_request', `Invalid IAM request: ${problems.join(' ')}`, 400, {
+    problems, expected: { ...shape },
+  });
 }
-function record(input: unknown, fields: string[]) {
+
+/** A checker for one body: `field` stops at the first wrong value and names what it must be (`why` overrides it). */
+function checker(shape: RequestShape) {
+  const invalid = (field: string, why?: string): never => {
+    const top = field.split('.')[0];
+    refuse(shape, [why ?? `${field} must be ${shape[top] ?? 'as described in "expected"'}.`]);
+  };
+  return { invalid };
+}
+
+/** At most this many field names the answer repeats, each cut to this length: a body can send anything. */
+const MAX_NAMED_FIELDS = 10;
+const MAX_FIELD_NAME = 64;
+
+/** Field names a script sent that are not allowed, as the answer repeats them: printable, short, and a few. */
+function namedFields(fields: readonly string[]): string {
+  const shown = fields.slice(0, MAX_NAMED_FIELDS).map(field => {
+    const printable = field.replace(/[^\x20-\x7e]/g, '?');
+    return printable.length > MAX_FIELD_NAME ? `${printable.slice(0, MAX_FIELD_NAME - 3)}...` : printable;
+  });
+  const more = fields.length - shown.length;
+  return `${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+}
+
+/** The body itself: an object, with every required field and no other. All such problems at once. */
+function body(input: unknown, shape: RequestShape): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) refuse(shape, ['The body must be a JSON object.']);
+  const value = input as Record<string, unknown>;
+  const allowed = Object.keys(shape);
+  const unknown = Object.keys(value).filter(field => !allowed.includes(field));
+  const missing = allowed.filter(field => !OPTIONAL.has(field) && value[field] === undefined);
+  const problems = [
+    ...(missing.length ? [`Missing: ${missing.join(', ')}.`] : []),
+    ...(unknown.length ? [`Not allowed: ${namedFields(unknown)}.`] : []),
+  ];
+  if (problems.length) refuse(shape, problems);
+  return value;
+}
+
+/** A nested object of exactly `fields`, named `field` in the answer. */
+function nested(input: unknown, fields: string[], field: string, invalid: (field: string) => never): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
-      Object.keys(input).some(field => !fields.includes(field))) invalid('object');
+      Object.keys(input).some(key => !fields.includes(key))) invalid(field);
   return input as Record<string, unknown>;
 }
-function identifier(input: unknown, field: string): string {
+
+function identifier(input: unknown, field: string, invalid: (field: string) => never): string {
   if (typeof input !== 'string' || !input || /[\s\p{Cc}]/u.test(input)) invalid(field);
-  return input;
+  return input as string;
 }
-const guardFields = ['requestId', 'protectedEnvironmentConfirmations'];
-function guard(input: Record<string, unknown>): IamMutationGuard {
+
+function guard(input: Record<string, unknown>, invalid: (field: string) => never): IamMutationGuard {
   if (!isUuid(input.requestId)) invalid('requestId');
   const values = input.protectedEnvironmentConfirmations === undefined ? [] : input.protectedEnvironmentConfirmations;
   if (!Array.isArray(values)) invalid('protectedEnvironmentConfirmations');
   const seen = new Set<string>();
-  const protectedEnvironmentConfirmations = values.map(value => {
-    const { environmentId, confirmationText } = record(value, ['environmentId', 'confirmationText']);
+  const protectedEnvironmentConfirmations = (values as unknown[]).map(value => {
+    const { environmentId, confirmationText } = nested(value, ['environmentId', 'confirmationText'], 'protectedEnvironmentConfirmations', invalid);
     if (!isUuid(environmentId) || typeof confirmationText !== 'string' || !confirmationText ||
         /\p{Cc}/u.test(confirmationText) || seen.has(environmentId.toLowerCase())) invalid('protectedEnvironmentConfirmations');
-    seen.add(environmentId.toLowerCase());
-    return { environmentId: environmentId.toLowerCase(), confirmationText };
+    seen.add((environmentId as string).toLowerCase());
+    return { environmentId: (environmentId as string).toLowerCase(), confirmationText: confirmationText as string };
   }).sort((a, b) => a.environmentId.localeCompare(b.environmentId));
-  return { requestId: input.requestId.toLowerCase(), protectedEnvironmentConfirmations };
+  return { requestId: (input.requestId as string).toLowerCase(), protectedEnvironmentConfirmations };
 }
 
 export function parseIamBindingRequest(input: unknown): IamBindingRequest {
-  const value = record(input, [...guardFields, 'action', 'member', 'role', 'expectedEtag', 'confirmation']);
+  const { invalid } = checker(BINDING_SHAPE);
+  const value = body(input, BINDING_SHAPE);
   const { action } = value;
   if (action !== 'grant' && action !== 'revoke') invalid('action');
-  const member = identifier(value.member, 'member');
+  const member = identifier(value.member, 'member', invalid);
   const kind = iamMemberKind(member);
+  if (!kind) invalid('member');
   // A deleted account can only be removed: Google refuses to give access to one.
-  if (!kind || (kind === 'deleted' && action === 'grant')) invalid('member');
-  const role = identifier(value.role, 'role');
+  if (kind === 'deleted' && action === 'grant') {
+    invalid('member', 'member is a deleted account: Google Cloud gives no access to a deleted account; it can only be removed (action "revoke").');
+  }
+  const role = identifier(value.role, 'role', invalid);
   if (!predefinedRole.test(role) && !customRole.test(role)) invalid('role');
-  const confirmation = record(value.confirmation, ['member', 'role']);
+  const confirmation = nested(value.confirmation, ['member', 'role'], 'confirmation', invalid);
   if (confirmation.member !== member || confirmation.role !== role) invalid('confirmation');
-  return { ...guard(value), action, member, role, expectedEtag: identifier(value.expectedEtag, 'expectedEtag'), confirmation: { member, role } };
+  return {
+    ...guard(value, invalid), action: action as IamBindingRequest['action'], member, role,
+    expectedEtag: identifier(value.expectedEtag, 'expectedEtag', invalid), confirmation: { member, role },
+  };
 }
 
-function roleList(input: unknown, field: string): string[] {
+function roleList(input: unknown, field: string, invalid: (field: string) => never): string[] {
   if (!Array.isArray(input)) invalid(field);
-  const roles = input.map(role => {
+  const roles = (input as unknown[]).map(role => {
     if (typeof role !== 'string' || (!predefinedRole.test(role) && !customRole.test(role))) invalid(field);
-    return role;
+    return role as string;
   });
   if (new Set(roles).size !== roles.length) invalid(field);
   return roles.sort();
@@ -253,49 +358,55 @@ function roleList(input: unknown, field: string): string[] {
  * Safety concerns (basic roles, own access, Google service agents) are warnings decided on the server.
  */
 export function parseIamMemberAccessRequest(input: unknown): IamMemberAccessRequest {
-  const value = record(input, [...guardFields, 'action', 'member', 'preset', 'expectedEtag', 'confirmation']);
+  const { invalid } = checker(MEMBER_ACCESS_SHAPE);
+  const value = body(input, MEMBER_ACCESS_SHAPE);
   const { action } = value;
   if (action !== 'set_preset' && action !== 'remove') invalid('action');
-  const member = identifier(value.member, 'member');
+  const member = identifier(value.member, 'member', invalid);
   const kind = iamMemberKind(member);
   if (!kind || (kind === 'deleted' && action !== 'remove')) invalid('member');
   let preset: AccessPresetId | undefined;
   if (action === 'set_preset') {
     if (!isAccessPresetId(value.preset)) invalid('preset');
-    preset = value.preset;
+    preset = value.preset as AccessPresetId;
   } else if (value.preset !== undefined) invalid('preset');
-  const confirmation = record(value.confirmation, ['member', 'preset', 'grant', 'revoke']);
+  const confirmation = nested(value.confirmation, ['member', 'preset', 'grant', 'revoke'], 'confirmation', invalid);
   if (confirmation.member !== member || confirmation.preset !== preset) invalid('confirmation');
-  const grant = roleList(confirmation.grant, 'confirmation.grant');
-  const revoke = roleList(confirmation.revoke, 'confirmation.revoke');
+  const grant = roleList(confirmation.grant, 'confirmation.grant', invalid);
+  const revoke = roleList(confirmation.revoke, 'confirmation.revoke', invalid);
   if (action === 'remove' && grant.length) invalid('confirmation.grant');
   const presetRoles: readonly string[] = preset ? ACCESS_PRESETS[preset].roles : [];
   if (grant.some(role => !presetRoles.includes(role))) invalid('confirmation.grant');
   return {
-    ...guard(value), action, member, ...(preset ? { preset } : {}),
-    expectedEtag: identifier(value.expectedEtag, 'expectedEtag'),
+    ...guard(value, invalid), action: action as IamMemberAccessRequest['action'], member, ...(preset ? { preset } : {}),
+    expectedEtag: identifier(value.expectedEtag, 'expectedEtag', invalid),
     confirmation: { member, ...(preset ? { preset } : {}), grant, revoke },
   };
 }
 
 export function parseIamServiceAccountCreateRequest(input: unknown): IamServiceAccountCreateRequest {
-  const value = record(input, [...guardFields, 'accountId', 'displayName', 'confirmation']);
-  const accountId = identifier(value.accountId, 'accountId');
+  const { invalid } = checker(SERVICE_ACCOUNT_CREATE_SHAPE);
+  const value = body(input, SERVICE_ACCOUNT_CREATE_SHAPE);
+  const accountId = identifier(value.accountId, 'accountId', invalid);
   if (!projectIdPattern.test(accountId)) invalid('accountId');
   if (typeof value.displayName !== 'string' || /\p{Cc}/u.test(value.displayName)) invalid('displayName');
-  const displayName = value.displayName.trim();
+  const displayName = (value.displayName as string).trim();
   if (!displayName || displayName.length > 100) invalid('displayName');
-  if (record(value.confirmation, ['accountId']).accountId !== accountId) invalid('confirmation');
-  return { ...guard(value), accountId, displayName, confirmation: { accountId } };
+  if (nested(value.confirmation, ['accountId'], 'confirmation', invalid).accountId !== accountId) invalid('confirmation');
+  return { ...guard(value, invalid), accountId, displayName, confirmation: { accountId } };
 }
 
 export function parseIamServiceAccountStateRequest(input: unknown, expectedEmail?: string): IamServiceAccountStateRequest {
-  const value = record(input, [...guardFields, 'action', 'expectedUniqueId', 'confirmation']);
+  const { invalid } = checker(SERVICE_ACCOUNT_STATE_SHAPE);
+  const value = body(input, SERVICE_ACCOUNT_STATE_SHAPE);
   const { action } = value;
-  const { email } = record(value.confirmation, ['email']);
   if (action !== 'disable' && action !== 'enable') invalid('action');
+  const { email } = nested(value.confirmation, ['email'], 'confirmation', invalid);
   if (!isIamEmail(email) || (expectedEmail !== undefined && email !== expectedEmail)) invalid('confirmation');
-  return { ...guard(value), action, expectedUniqueId: identifier(value.expectedUniqueId, 'expectedUniqueId'), confirmation: { email } };
+  return {
+    ...guard(value, invalid), action: action as IamServiceAccountStateRequest['action'],
+    expectedUniqueId: identifier(value.expectedUniqueId, 'expectedUniqueId', invalid), confirmation: { email: email as string },
+  };
 }
 
 /** Roles that let a member raise their own access (asked first when granted). */

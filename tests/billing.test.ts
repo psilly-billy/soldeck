@@ -45,7 +45,7 @@ test('resolves actionable BigQuery guidance to a connected export project in the
     await targets.disconnect(connected.id);
     expect((await service.get(id)).costs.error?.guidance?.enableApi).toEqual(enableApi);
   } finally { await close(); }
-}, 30_000);
+});
 
 test('GET caches Tier 1 for 15 minutes, skips BigQuery, and returns stale snapshots for disconnected targets', async () => {
   const { close, id, service, port, advance, targets } = await setup();
@@ -63,7 +63,7 @@ test('GET caches Tier 1 for 15 minutes, skips BigQuery, and returns stale snapsh
     expect(port.calls).toHaveLength(4);
     await expect(service.refresh(id)).rejects.toMatchObject({ code: 'target_disconnected' });
   } finally { await close(); }
-}, 30000);
+});
 
 test('refresh preserves prior successful tiers on failure and config changes clear costs while retaining cooldown', async () => {
   const { close, id, service, port, advance, pool } = await setup();
@@ -93,7 +93,7 @@ test('refresh preserves prior successful tiers on failure and config changes cle
       .toEqual(['billing_export_config_saved', 'billing_refresh', 'billing_refresh', 'billing_export_config_saved',
         'billing_export_config_cleared', 'billing_export_config_cleared']);
   } finally { await close(); }
-}, 30000);
+});
 
 test.each(['replace', 'clear', 'disconnect'] as const)('rejects late refresh results after %s', async mutation => {
   const { close, id, service, port, targets } = await setup();
@@ -139,7 +139,7 @@ test('scopes targets to the actor organization and lets any signed-in account ch
     await expect(service.clearConfig(id)).resolves.toBeDefined();
     expect((await service.get(id)).config).toBeNull();
   } finally { await close(); }
-}, 30000);
+});
 
 test('the database itself enforces tenant and BigQuery identifier constraints on billing records', async () => {
   const { close, pool, id } = await setup();
@@ -161,7 +161,7 @@ test('the database itself enforces tenant and BigQuery identifier constraints on
     await expect(pool.query(snapshot, [randomUUID(), id])).rejects.toMatchObject({ code: '23503' });
     await expect(pool.query(snapshot, valid.slice(0, 2))).resolves.toMatchObject({ rowCount: 1 });
   } finally { await close(); }
-}, 30000);
+});
 
 test('migration 037 runs once when two starts apply it at the same time', async () => {
   const { close, pool } = await setup();
@@ -176,4 +176,4 @@ test('migration 037 runs once when two starts apply it at the same time', async 
       "SELECT to_regclass('billing_export_configs') IS NOT NULL AS configs, to_regclass('billing_cost_snapshots') IS NOT NULL AS snapshots",
     )).rows).toEqual([{ configs: true, snapshots: true }]);
   } finally { await close(); }
-}, 30000);
+});

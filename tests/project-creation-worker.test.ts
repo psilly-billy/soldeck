@@ -35,8 +35,8 @@ const BILLING = 'billingAccounts/012345-6789AB-CDEF01';
 const ORG = DEFAULT_ORGANIZATION_ID;
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 30_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 beforeEach(async () => { await harness.pool.query('DELETE FROM project_creations'); });
 
 let serial = 0;

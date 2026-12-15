@@ -1,0 +1,154 @@
+/**
+ * The fake cloud's change preview, in the same words as the real one: "+ Create Service web",
+ * "~ Update Service web" with "  Max instances: 1 → 2" under it, "- Delete Service web". Read from the
+ * spec before and after (the real preview reads OpenTofu's saved plan, apps/worker/src/plan-setting-changes.ts);
+ * both take the names and units from ../setting-change-words.ts. No spec is ever printed whole, and
+ * variable values never appear.
+ */
+import { DATABASE_MACHINES } from '../cost-estimate';
+import type { PlannedResource, WorkloadEnvVar } from '../managed-resources';
+import {
+  createSummaryLine, databaseFlagLine, envChangeLine, labelLine, lifecycleRuleLines, lifecycleRuleWords, otherSettingsLine,
+  settingChangeLine, settingValue, SETTING_LINE_INDENT, SETTING_WORDS, type SettingName,
+} from '../setting-change-words';
+
+type Spec = Record<string, unknown>;
+type Kind = PlannedResource['resourceType'];
+
+const KIND_LABELS: Record<Kind, string> = { service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket' };
+
+const tier = (preset: unknown) => typeof preset === 'string' && preset in DATABASE_MACHINES
+  ? DATABASE_MACHINES[preset as keyof typeof DATABASE_MACHINES].machineType : preset;
+const replicaNames = (replicas: unknown) => Array.isArray(replicas) ? replicas.map(replica => (replica as { name?: unknown }).name) : replicas;
+const sorted = (list: unknown) => Array.isArray(list) ? [...list].sort() : list;
+
+/** Spec field to the setting it is, with how the spec value reads as the real one (a preset as its machine type). */
+const FIELDS: Record<Kind, Record<string, SettingName | readonly [SettingName, (value: unknown) => unknown]>> = {
+  service: {
+    port: 'port', cpuPreset: 'cpu', memoryPreset: 'memory', maxConcurrency: 'maxConcurrency', requestTimeoutSeconds: 'requestTimeout',
+    minInstances: 'minInstances', maxInstances: 'maxInstances', ingress: 'ingress', allowUnauthenticated: 'publicAccess',
+    invokers: ['callers', sorted], externalDatabaseIds: 'externalDatabases',
+  },
+  job: {
+    command: 'command', args: 'args', cpuPreset: 'cpu', memoryPreset: 'memory', maxRetries: 'maxRetries',
+    taskTimeoutSeconds: 'taskTimeout', schedule: 'schedule', externalDatabaseIds: 'externalDatabases',
+  },
+  database: {
+    postgresVersion: 'postgresVersion', tierPreset: ['databaseTier', tier], storageGb: 'storage', availabilityType: 'availability',
+    preferredZone: 'preferredZone', backupEnabled: 'backups', backupStartTime: 'backupStartTime', backupRetentionCount: 'backupsKept',
+    backupRetention: 'backupsKept', pointInTimeRecovery: 'pointInTimeRecovery', diskAutoresize: 'diskAutoresize',
+    diskAutoresizeLimitGb: 'diskAutoresizeLimit', deletionProtection: 'deletionProtection', readReplicas: ['readReplicas', replicaNames],
+    boundWorkloads: ['usedBy', sorted],
+  },
+  bucket: {
+    storageClass: 'storageClass', versioning: 'versioning', boundWorkloads: ['usedBy', sorted],
+    publicAccessPrevention: ['publicAccessPrevention', value => value ?? 'enforced'],
+  },
+  secret: { boundWorkloads: ['usedBy', sorted], hasValue: 'secretValue', version: 'secretValue' },
+};
+
+/** Fields that are not settings (the name is on the plan line; the compute driver has one value). */
+const NOT_SETTINGS = new Set(['name', 'computeDriver', 'privateNetworking']);
+
+/** The database flags a spec sets, by flag name, as the OpenTofu module writes them. */
+function databaseFlags(spec: Spec): Map<string, string> {
+  const flags = new Map(Object.entries((spec.databaseFlags ?? {}) as Record<string, string>));
+  if (spec.iamAuthEnabled === true) flags.set('cloudsql.iam_authentication', 'on');
+  if (typeof spec.maxConnections === 'number') flags.set('max_connections', String(spec.maxConnections));
+  if (typeof spec.logMinDurationMs === 'number') flags.set('log_min_duration_statement', String(spec.logMinDurationMs));
+  if (typeof spec.pgStatStatements === 'boolean') flags.set('pg_stat_statements.track', spec.pgStatStatements ? 'top' : 'none');
+  return flags;
+}
+const FLAG_FIELDS = new Set(['databaseFlags', 'iamAuthEnabled', 'maxConnections', 'logMinDurationMs', 'pgStatStatements']);
+
+function lifecycleRules(spec: Spec): string[] {
+  const lifecycle = (spec.lifecycle ?? {}) as { deleteAfterDays?: number; noncurrentVersionsToKeep?: number };
+  return [
+    ...lifecycle.deleteAfterDays !== undefined ? [lifecycleRuleWords({ deleteAfterDays: lifecycle.deleteAfterDays })] : [],
+    ...lifecycle.noncurrentVersionsToKeep !== undefined ? [lifecycleRuleWords({ noncurrentVersionsToKeep: lifecycle.noncurrentVersionsToKeep })] : [],
+  ];
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** Settings that apply only while another is on; once it is off they read "not used" (as in the real preview). */
+const DEPENDS_ON: Partial<Record<string, string>> = { diskAutoresizeLimitGb: 'diskAutoresize', backupStartTime: 'backupEnabled' };
+
+function dependentLine(field: string, setting: SettingName, before: Spec, after: Spec, line: string): string {
+  const on = DEPENDS_ON[field];
+  if (!on || after[on] !== false) return line;
+  if (before[on] === false) return '';
+  return `${SETTING_LINE_INDENT}${SETTING_WORDS[setting].label}: ${settingValue(setting, before[field])} → not used`;
+}
+
+/**
+ * The setting lines of an update, from the spec Soldeck last applied and the spec now. Empty when
+ * nothing the real plan would change differs (a list Soldeck keeps in any order, such as the services
+ * that may call this one, only reordered): the fake then lists no update, as a real plan would not.
+ */
+export function fakeSettingLines(kind: Kind, before: Spec, after: Spec): string[] {
+  const lines: string[] = [];
+  let other = 0;
+  for (const field of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (NOT_SETTINGS.has(field) || same(before[field], after[field])) continue;
+    if (field === 'env' || FLAG_FIELDS.has(field) || field === 'labels' || field === 'lifecycle') continue;
+    const mapped = FIELDS[kind][field];
+    if (!mapped) { other += 1; continue; }
+    const [setting, read] = typeof mapped === 'string' ? [mapped, (value: unknown) => value] as const : mapped;
+    const line = dependentLine(field, setting, before, after, settingChangeLine(setting, read(before[field]), read(after[field])));
+    if (line && !lines.includes(line)) lines.push(line);
+    // Read replicas are named by name: a change to a replica's own settings is counted, never dropped.
+    else if (!line && field === 'readReplicas') other += 1;
+  }
+  if (!same(before.env, after.env)) {
+    const values = (list: unknown) => new Map((Array.isArray(list) ? list as WorkloadEnvVar[] : []).map(item => [item.name, item.value]));
+    const was = values(before.env);
+    const now = values(after.env);
+    const line = envChangeLine(
+      [...now.keys()].filter(name => !was.has(name)),
+      [...now.keys()].filter(name => was.has(name) && was.get(name) !== now.get(name)),
+      [...was.keys()].filter(name => !now.has(name)),
+    );
+    // The same variables in another order (the order is what Cloud Run reads them in).
+    lines.push(line || `${SETTING_LINE_INDENT}Environment variables: order changed`);
+  }
+  if (kind === 'database') {
+    const was = databaseFlags(before);
+    const now = databaseFlags(after);
+    for (const flag of new Set([...was.keys(), ...now.keys()])) lines.push(databaseFlagLine(flag, was.get(flag), now.get(flag)));
+  }
+  if (kind === 'bucket') {
+    const was = (before.labels ?? {}) as Record<string, string>;
+    const now = (after.labels ?? {}) as Record<string, string>;
+    for (const key of new Set([...Object.keys(was), ...Object.keys(now)])) lines.push(labelLine(key, was[key], now[key]));
+    const rulesBefore = lifecycleRules(before);
+    const rulesAfter = lifecycleRules(after);
+    lines.push(...lifecycleRuleLines(rulesAfter.filter(rule => !rulesBefore.includes(rule)), rulesBefore.filter(rule => !rulesAfter.includes(rule))));
+  }
+  const named = lines.filter(Boolean);
+  return [...named, otherSettingsLine(other, named.length > 0)].filter(Boolean);
+}
+
+const CREATE_SUMMARY: Record<Kind, string[]> = {
+  service: ['memoryPreset', 'cpuPreset', 'minInstances', 'maxInstances', 'port', 'ingress'],
+  job: ['memoryPreset', 'cpuPreset', 'maxRetries', 'taskTimeoutSeconds'],
+  database: ['postgresVersion', 'tierPreset', 'storageGb', 'availabilityType', 'backupEnabled', 'deletionProtection'],
+  bucket: ['storageClass', 'versioning', 'publicAccessPrevention'],
+  secret: [],
+};
+
+/** The main settings of a resource being created, on one line. */
+export function fakeCreateLines(kind: Kind, spec: Spec): string[] {
+  const line = createSummaryLine(CREATE_SUMMARY[kind].flatMap(field => {
+    const mapped = FIELDS[kind][field];
+    if (!mapped) return [];
+    const [setting, read] = typeof mapped === 'string' ? [mapped, (value: unknown) => value] as const : mapped;
+    return [[setting, read(spec[field])] as const];
+  }));
+  return line ? [line] : [];
+}
+
+/** "Service", "Database": the label the real preview gives the kind. */
+export function fakeKindLabel(kind: Kind): string {
+  return KIND_LABELS[kind];
+}

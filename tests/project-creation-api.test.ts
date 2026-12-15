@@ -25,8 +25,8 @@ const BILLING = 'billingAccounts/012345-6789AB-CDEF01';
 const ORGANIZATION = 'organizations/123456789012';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 30_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 beforeEach(async () => {
   resetProjectCreations();

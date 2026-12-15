@@ -65,7 +65,7 @@ test('scopes targets to the organization, has no role check, and asks before tur
     await harness.targets.disconnect(target.id);
     await expect(service.list(target.id)).rejects.toMatchObject({ code: 'target_disconnected' });
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('Protected Environments in the project (any organization) are one warning; typed names still count', async () => {
   const harness = await createHarness();
@@ -117,7 +117,7 @@ test('Protected Environments in the project (any organization) are one warning; 
     expect((await service.list(target.id)).protectedEnvironments).toHaveLength(2);
     expect(enable).toHaveBeenCalledTimes(3);
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('commits audit intent before dispatch and invalidates IAM and both billing cache paths for accepted writes', async () => {
   const harness = await createHarness();
@@ -156,7 +156,7 @@ test('commits audit intent before dispatch and invalidates IAM and both billing 
       details: expect.objectContaining({ correlationId: result.correlationId }),
     })]);
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 const none = { services: 0, jobs: 0 };
 const idle: ProjectApiUsage = {
@@ -263,4 +263,4 @@ test('asks before Disable on the server for an API a managed or existing resourc
     vi.unstubAllEnvs();
     await harness.close();
   }
-}, 30_000);
+});

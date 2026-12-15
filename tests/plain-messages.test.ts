@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { KNOWN_STORED_MESSAGES, plainMessage } from '../apps/web/src/lib/plain-messages';
 import { errorMessage } from '../apps/web/src/lib/api';
@@ -146,5 +148,104 @@ describe('database change messages', () => {
 
   it('API errors from the database recovery panel go through the mapping', () => {
     expect(errorMessage(new Error('Database mutation not found.'), 'fallback')).toBe('This database change was not found.');
+  });
+});
+
+describe('internal words never reach the person using Soldeck', () => {
+  /**
+   * Words for Soldeck's own machinery. A message with one of them must be mapped by plainMessage
+   * before it is shown, or be on the short list below with the reason it may keep the word.
+   */
+  const INTERNAL = /\blineage\b|\bexecutor\b|\blease\b|checkpoint|backend state|\bmutation\b|cutover|\bTicket \d+|reconcil|\bdigest\b/i;
+
+  /** Messages that may keep an internal word, and why. */
+  const ALLOWED: ReadonlyArray<readonly [RegExp, string]> = [
+    // Answers to a script that sent a wrong request body: they name the field it must send.
+    [/^Provide a valid preview digest/, 'request field for scripts'],
+    [/^Provide exact mutationConfirmation/, 'request field for scripts'],
+    [/^Provide a valid 64-character hex planDigest/, 'request field for scripts'],
+    [/^Provide a verificationNote .* cutover\.$/, 'request field for scripts'],
+    [/^Choose cutoverStrategy /, 'request field for scripts'],
+    [/^Managed maintenance cutover requires/, 'names the cutoverStrategy value a script sent'],
+    [/^Background job queue is unavailable for managed maintenance cutover\.$/, 'names the cutoverStrategy value a script sent'],
+    // An image digest is what Google and Docker call the image's fingerprint.
+    [/^An image digest is sha256:/, "Google's word"],
+    [/^The candidate requires an immutable image digest\.$/, "Google's word"],
+    // Setup errors for whoever starts the worker, not shown in the app.
+    [/^Configure a positive executor heartbeat interval/, 'worker setup'],
+    // Never reached: guards in code and in the fake cloud used by tests.
+    [/^Unreachable: /, 'never reached'],
+    [/^Fake interrupted mutation\.$/, 'fake cloud for tests'],
+    [/^Invalid submission verification window for this mutation\.$/, 'guard in code; never reached from the app'],
+  ];
+
+  function sourceFiles(dir: string, out: string[] = []): string[] {
+    for (const name of readdirSync(dir)) {
+      if (name === 'node_modules' || name === 'dist' || name.startsWith('.')) continue;
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) sourceFiles(path, out);
+      else if (/\.tsx?$/.test(name) && !/\.test\./.test(name)) out.push(path);
+    }
+    return out;
+  }
+
+  /**
+   * Every error text in apps/ and packages/: thrown (`new …Error('…')`), answered or stored as a field
+   * (`{ error: '…' }`, `reason: '…'`, `message: '…'`, `errorMessage: '…'`), and every recovery reason
+   * returned as text.
+   */
+  function errorTexts(): Array<{ file: string; text: string }> {
+    const found: Array<{ file: string; text: string }> = [];
+    const thrown = /(?:Error|Exception)\(\s*(['"`])((?:(?!\1).)*)\1/g;
+    const field = /\b(?:error|reason|message|errorMessage)\s*:\s*(['"`])((?:(?!\1).)*)\1/g;
+    const returned = /return\s+(['"`])((?:(?!\1).)*)\1;/g;
+    for (const file of [...sourceFiles('apps'), ...sourceFiles('packages')]) {
+      const source = readFileSync(file, 'utf8');
+      for (const match of source.matchAll(thrown)) found.push({ file, text: match[2] });
+      for (const match of source.matchAll(field)) found.push({ file, text: match[2] });
+      if (/structural-apply-recovery|recovery/.test(file)) {
+        for (const match of source.matchAll(returned)) found.push({ file, text: match[2] });
+      }
+    }
+    return found;
+  }
+
+  it('maps every error text that names Soldeck\'s machinery, or lists why it may keep the word', () => {
+    const texts = errorTexts();
+    // The scan sees the sources (a broken pattern would pass silently).
+    expect(texts.some(({ text }) => text.includes('has not advanced on the recorded lineage'))).toBe(true);
+    // ... and the texts answered or stored as a field.
+    expect(texts.some(({ text }) => text === 'The prepared change no longer matches this database change.')).toBe(true);
+    const leaks = texts
+      .filter(({ text }) => INTERNAL.test(text) && INTERNAL.test(plainMessage(text)))
+      .filter(({ text }) => !ALLOWED.some(([pattern]) => pattern.test(text)))
+      .map(({ file, text }) => `${file}: ${text} -> ${plainMessage(text)}`);
+    expect(leaks).toEqual([]);
+  });
+
+  it('says the recovery check in plain words', () => {
+    const shown = plainMessage('Backend state has not advanced on the recorded lineage. The previous executor may still be starting.');
+    expect(shown).not.toMatch(INTERNAL);
+    expect(shown).toContain('Try again in a minute.');
+    expect(plainMessage(shown)).toBe(shown);
+    expect(plainMessage('Could not reconcile roles/cloudsql.client on project "p" after etag retries.'))
+      .toBe('Could not update who has roles/cloudsql.client on project "p": its access policy kept changing while Soldeck tried.');
+  });
+
+  it('never says "grant" for a failed removal of access', () => {
+    // The same check grants and removes; the command after the sentence says which.
+    const removal = 'Could not reconcile roles/cloudsql.instanceUser on project "p" (HTTP 403). Retry or run:\n' +
+      'gcloud projects remove-iam-policy-binding p --member=serviceAccount:a@p.iam.gserviceaccount.com --role=roles/cloudsql.instanceUser';
+    const shown = plainMessage(removal);
+    expect(shown).toMatch(/^Could not update who has roles\/cloudsql\.instanceUser on project "p" \(HTTP 403\)\./);
+    expect(shown).not.toMatch(/grant/i);
+    expect(shown).toContain('remove-iam-policy-binding');
+    expect(plainMessage('Could not inspect project IAM policy for "p" to reconcile roles/run.invoker (HTTP 403).'))
+      .toBe('Could not inspect project IAM policy for "p" to update who has roles/run.invoker (HTTP 403).');
+    expect(plainMessage(shown)).toBe(shown);
+  });
+
+  it('names no internal ticket in any message', () => {
+    expect(errorTexts().filter(({ text }) => /\bTicket \d+/.test(text))).toEqual([]);
   });
 });

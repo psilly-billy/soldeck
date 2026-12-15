@@ -379,7 +379,7 @@ afterAll(async () => {
   await stop?.();
   await database?.drop();
   vi.unstubAllEnvs();
-}, 60_000);
+});
 
 /** The names of a function's parameters, read from its source. A destructured one is `{...}`. */
 function parametersOf(fn: (...args: never[]) => unknown): string[] {

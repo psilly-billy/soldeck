@@ -21,6 +21,7 @@ import { FakeResourceAdoptionAdapter } from '../apps/worker/src/fakes/resource-a
 import { runResourceAdoptionWorker } from '../apps/worker/src/resource-adoption-worker';
 import { GcpCredentialsError } from '../packages/gcp/src/gcp-user-credentials';
 import { applications, DEFAULT_ORGANIZATION_ID, resourceAdoption } from '../packages/db/src/index';
+import { WAIT_TIME_MS } from './wait-time';
 
 const org = DEFAULT_ORGANIZATION_ID;
 const change: OwnershipChange = {
@@ -95,8 +96,8 @@ describe('the worker', () => {
     harness = await createHarness();
     target = (await harness.targets.register({ projectId: 'example-outcomes', displayName: 'Outcomes', defaultRegion: REGION })).id;
     await runResourceAdoptionWorker(harness.pool, harness.boss, new ScriptedAdapter(), undefined, { cancelCheckMs: 100 });
-  }, 30_000);
-  afterAll(async () => { await harness?.close(); }, 20_000);
+  });
+  afterAll(async () => { await harness?.close(); });
   beforeEach(() => { logged = vi.spyOn(console, 'error').mockImplementation(() => {}); });
   afterEach(() => { logged.mockRestore(); });
 
@@ -109,7 +110,7 @@ describe('the worker', () => {
     [org, target, name, REGION]);
     const service = resourceAdoption(harness.pool, harness.boss, { organizationId: org, actor: 'owner@example.com' });
     const wait = async (id: string, status: OwnershipChangeStatus) => {
-      await expect.poll(async () => (await service.read(id)).status, { timeout: 10_000 }).toBe(status);
+      await expect.poll(async () => (await service.read(id)).status, { timeout: WAIT_TIME_MS }).toBe(status);
       return service.read(id);
     };
     return { service, wait, request: () => service.adopt(external.id, randomUUID(), environment.id) };
@@ -130,7 +131,7 @@ describe('the worker', () => {
     const lines = logLines(requested.id);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain('The service or its isolated state changed.');
-  }, 30_000);
+  });
 
   it('stops a preview that is cancelled meanwhile, and nothing is stored or logged for it', async () => {
     let seen: AbortSignal | undefined;
@@ -140,12 +141,12 @@ describe('the worker', () => {
     }));
     const subject = await setup('cancelled-preview');
     const requested = await subject.request();
-    await expect.poll(() => seen, { timeout: 10_000 }).toBeDefined();
+    await expect.poll(() => seen, { timeout: WAIT_TIME_MS }).toBeDefined();
     expect(seen!.aborted).toBe(false);
     await subject.service.transition(requested.id, 'cancel');
-    await expect.poll(() => seen!.aborted, { timeout: 10_000 }).toBe(true);
+    await expect.poll(() => seen!.aborted, { timeout: WAIT_TIME_MS }).toBe(true);
     const cancelled = await subject.wait(requested.id, 'cancelled');
     expect(cancelled.errorMessage).toBeNull();
     expect(logLines(requested.id)).toEqual([]);
-  }, 30_000);
+  });
 });

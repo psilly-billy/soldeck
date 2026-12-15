@@ -31,6 +31,7 @@ import { runResourceAdoptionWorker } from '../apps/worker/src/resource-adoption-
 import { StateBucketClaimCheck } from '../apps/worker/src/resource-claim-check';
 import { TOFU_ERROR_MESSAGE_LIMIT } from '../apps/worker/src/tofu-command';
 import { applications, DEFAULT_ORGANIZATION_ID, resourceAdoption } from '../packages/db/src/index';
+import { WAIT_TIME_MS } from './wait-time';
 
 const org = DEFAULT_ORGANIZATION_ID;
 const actor = { organizationId: org, actor: 'owner@example.com' } as const;
@@ -119,11 +120,11 @@ beforeAll(async () => {
   vi.stubGlobal('fetch', googleStandIn);
   await runResourceAdoptionWorker(harness.pool, harness.boss, new GcpResourceAdoptionAdapter('example-records', store),
     new StateBucketClaimCheck(harness.pool, fixedStateLocation('example-records', store)));
-}, 30_000);
+});
 afterAll(async () => {
   vi.unstubAllGlobals();
   await harness?.close();
-}, 20_000);
+});
 beforeEach(() => {
   logged = vi.spyOn(console, 'error').mockImplementation(() => {});
   recordsFailure = undefined;
@@ -142,7 +143,7 @@ async function setup(name: string, how: Behaviour = {}, claim = false) {
   [org, target, name, REGION, labels ? { labels, soldeckInstall: 'other', soldeckInstallId: otherInstall } : {}]);
   const service = resourceAdoption(harness.pool, harness.boss, actor);
   async function wait(id: string, status: OwnershipChangeStatus) {
-    await expect.poll(async () => (await service.read(id)).status, { timeout: 10_000 }).toBe(status);
+    await expect.poll(async () => (await service.read(id)).status, { timeout: WAIT_TIME_MS }).toBe(status);
     return service.read(id);
   }
   const request = () => claim
@@ -178,7 +179,7 @@ describe('a failed "This is mine" shows what Google said', () => {
     expect(lines[0]).toContain('run.services.get');
     // Nothing was started for a service that could not be read.
     expect(tofuCalls.filter(call => call.service === 'mine-refused')).toEqual([]);
-  }, 30_000);
+  });
 
   const cases: [string, GoogleAnswer, string][] = [
     ['api-off', { status: 403, body: googleError(403, 'Cloud Run Admin API has not been used in project example-adopt-messages before or it is disabled.', 'PERMISSION_DENIED',
@@ -209,7 +210,7 @@ describe('a failed "This is mine" shows what Google said', () => {
       await holder.query('LOCK TABLE audit_log IN EXCLUSIVE MODE');
       await expect.poll(async () => (await side.query(`SELECT 1 FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
         WHERE l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-          AND c.relname = 'audit_log' AND NOT l.granted`)).rowCount, { timeout: 10_000 }).toBeGreaterThan(0);
+          AND c.relname = 'audit_log' AND NOT l.granted`)).rowCount, { timeout: WAIT_TIME_MS }).toBeGreaterThan(0);
       // The entry cannot be written yet, so the outcome is not visible yet either.
       expect((await subject.service.read(change.id)).status).toBe('planning');
     } finally {
@@ -221,7 +222,7 @@ describe('a failed "This is mine" shows what Google said', () => {
     const { rowCount } = await harness.pool.query(
       `SELECT 1 FROM audit_log WHERE action = 'resource_claim_failed' AND details->>'ownershipChangeId' = $1`, [change.id]);
     expect(rowCount).toBe(1);
-  }, 30_000);
+  });
 
   it('a very long answer of Google is stored cut to the limit', async () => {
     const subject = await setup('long-answer', { read: { status: 400, body: googleError(400, `The request is not valid: ${'detail '.repeat(2_000)}`, 'INVALID_ARGUMENT') } }, true);
@@ -229,7 +230,7 @@ describe('a failed "This is mine" shows what Google said', () => {
     const failed = await subject.wait(change.id, 'failed');
     expect(failed.errorMessage).toMatch(/^Soldeck could not read the Cloud Run service long-answer in us-central1. The request is not valid: detail /);
     expect(failed.errorMessage).toHaveLength(TOFU_ERROR_MESSAGE_LIMIT);
-  }, 30_000);
+  });
 
   it.each(cases)('%s: the stored message says it', async (name, read, said) => {
     const subject = await setup(name, { read }, true);
@@ -272,7 +273,7 @@ describe('a failed OpenTofu command of an ownership change', () => {
     // The log is on the user's own machine: no token there either.
     for (const secret of [TOKEN, '0gMadeUpRefreshToken', '0123abcd']) expect(lines[0]).not.toContain(secret);
     expect(tofuCalls.filter(call => call.service === 'plan-refused').map(call => call.command)).toEqual(['init', 'plan']);
-  }, 30_000);
+  });
 
   it('says that OpenTofu could not be started, not that Google refused', async () => {
     const subject = await setup('no-program', { tofu: { init: { code: 'ENOENT' } } });
@@ -280,7 +281,7 @@ describe('a failed OpenTofu command of an ownership change', () => {
     const failed = await subject.wait(change.id, 'failed');
     expect(failed.errorMessage).toBe('The OpenTofu CLI is unavailable on this worker.');
     expect(logLines(change.id)).toHaveLength(1);
-  }, 30_000);
+  });
 
   it('names the records bucket when the saved plan cannot be written', async () => {
     recordsFailure = (operation, key) => operation === 'put' && key.endsWith('.tfplan')
@@ -295,7 +296,7 @@ describe('a failed OpenTofu command of an ownership change', () => {
     expect(lines[0]).toContain('GCS upload returned HTTP 403.');
     expect(lines[0]).not.toContain(TOKEN);
     expect(lines[0]).not.toContain('worker-messages-made-up-token');
-  }, 30_000);
+  });
 
   it('keeps the fixed sentence for an error nobody foresaw, points to the log, and logs it once', async () => {
     // OpenTofu answers something that is not a plan: a defect, not something the user can act on.
@@ -318,7 +319,7 @@ describe('a failed OpenTofu command of an ownership change', () => {
     } finally {
       mocks.execFile.mockImplementation(tofuStandIn);
     }
-  }, 30_000);
+  });
 
   it('after confirmation: a refusal before anything changed fails with Google\'s reason', async () => {
     const subject = await setup('verify-refused');
@@ -330,7 +331,7 @@ describe('a failed OpenTofu command of an ownership change', () => {
     expect(failed.errorMessage).toContain('Soldeck could not read the Cloud Run service verify-refused');
     expect(failed.errorMessage).toContain('run.services.get');
     expect(logLines(change.id)).toHaveLength(1);
-  }, 30_000);
+  });
 
   it('after confirmation: a refused import asks for reconciliation and says why', async () => {
     const subject = await setup('apply-refused');
@@ -347,5 +348,5 @@ describe('a failed OpenTofu command of an ownership change', () => {
     // Cut to the limit as a whole, the first sentence included.
     expect(stopped.errorMessage).toHaveLength(TOFU_ERROR_MESSAGE_LIMIT);
     expect(logLines(change.id)).toHaveLength(1);
-  }, 30_000);
+  });
 });

@@ -22,6 +22,7 @@ import { DAY2_OPERATION_QUEUE, day2Operations, runOperationsWorker } from '../pa
 import { serviceDomains } from '../packages/db/src/service-domains';
 import { bucketAdmin, bucketDeleteRequest, bucketMetadata, objectVersion } from './bucket-fixtures';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 const org = DEFAULT_ORGANIZATION_ID;
@@ -31,8 +32,8 @@ const labels = (env: string | null) => ({ 'managed-by': 'soldeck', 'soldeck-org'
 
 beforeAll(async () => {
   harness = await createHarness();
-}, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+});
+afterAll(async () => { await harness?.close(); });
 
 async function project(suffix: string) {
   const projectId = `mi-${suffix}`.slice(0, 30).replace(/-$/, 'x');
@@ -93,7 +94,7 @@ describe('G3: a bucket holding Soldeck state is deleted only once the user confi
       .rejects.toMatchObject({ code: 'confirmation_required', warnings: expect.arrayContaining([expect.objectContaining({ code: 'state_bucket' })]) });
     expect(deletions(current.name)).toHaveLength(0);
     expect(deletions(artifacts.name)).toHaveLength(0);
-  }, 20_000);
+  });
 
   test('the worker stops when state appears after admission, including noncurrent-only, and deletes nothing', async () => {
     for (const [suffix, object] of [
@@ -109,7 +110,7 @@ describe('G3: a bucket holding Soldeck state is deleted only once the user confi
       const left = await port.listObjectVersions({ projectId: metadata.identity.projectId, bucketName: name }, { maxResults: 10 });
       expect(left.items).toHaveLength(2);
     }
-  }, 30_000);
+  });
 
   test('the worker stops when the state check itself fails and the user did not accept that', async () => {
     const { id, name, input } = await bucketFixture('worker-list-fails', [objectVersion('data/a.csv')]);
@@ -120,7 +121,7 @@ describe('G3: a bucket holding Soldeck state is deleted only once the user confi
     expect(row.errorMessage).toContain('could not check whether this bucket holds its records');
     expect(row.result).toMatchObject({ errorCode: 'confirmation_required', partialDeletion: false });
     expect(deletions(name)).toHaveLength(0);
-  }, 20_000);
+  });
 
   test('confirmed, a bucket holding Soldeck state is emptied and deleted', async () => {
     const { id, name, input } = await bucketFixture('worker-confirmed', [objectVersion('soldeck/org/env/default.tfstate')]);
@@ -140,7 +141,7 @@ describe('G3: a bucket holding Soldeck state is deleted only once the user confi
     const { rows: [row] } = await harness.pool.query('SELECT status FROM operations WHERE id = $1', [operationId]);
     expect(row.status).toBe('succeeded');
     expect(deletions(name).some(call => call.method === 'deleteBucket')).toBe(true);
-  }, 30_000);
+  });
 
   test('the worker proceeds when the bucket holds no Soldeck state', async () => {
     const { id, name, input } = await bucketFixture('worker-clean', [objectVersion('soldeckish/not-state.txt'), objectVersion('data/a.csv')]);
@@ -166,7 +167,7 @@ describe('G3: a bucket holding Soldeck state is deleted only once the user confi
       expect.objectContaining({ prefix: 'soldeck/', maxResults: 1 }),
       expect.objectContaining({ prefix: 'soldeck-artifacts/', maxResults: 1 }),
     ]));
-  }, 30_000);
+  });
 
   test('discovery\'s "holds Soldeck state" flag shows in the UI as a state_bucket warning', async () => {
     const { target } = await project('bucket-flag');
@@ -286,7 +287,7 @@ describe('G2: resources managed by another Soldeck install', () => {
       .rejects.toMatchObject({ status: 409, code: 'confirmation_required', warnings: [{ code: 'in_use', message: FOREIGN_INSTALL_BUCKET_WARNING }] });
     expect((await buckets(harness.pool, bucketAdmin, port).detail('external', ids.bucket)).capability)
       .toMatchObject({ canDelete: true, warnings: [{ code: 'in_use', message: FOREIGN_INSTALL_BUCKET_WARNING }] });
-  }, 30_000);
+  });
 
   test('the operations worker fails an admitted operation whose target turned out to be another install\'s', async () => {
     const { target } = await project('worker-gate');
@@ -301,9 +302,9 @@ describe('G2: resources managed by another Soldeck install', () => {
       await harness.boss.send(DAY2_OPERATION_QUEUE, { organizationId: org, operationId: operation.id });
     }
     await expect.poll(async () => (await harness.pool.query(
-      'SELECT status, error_message AS "errorMessage" FROM operations WHERE id = $1', [operation.id])).rows[0], { timeout: 15_000 })
+      'SELECT status, error_message AS "errorMessage" FROM operations WHERE id = $1', [operation.id])).rows[0], { timeout: WAIT_TIME_MS })
       .toMatchObject({ status: 'failed', errorMessage: FOREIGN_INSTALL_REFUSAL });
-  }, 30_000);
+  });
 
   test('the worker stops a bucket deletion whose live labels now say another install manages it', async () => {
     const { target, projectId } = await project('bucket-live-labels');
@@ -324,7 +325,7 @@ describe('G2: resources managed by another Soldeck install', () => {
     const { rows: [row] } = await harness.pool.query('SELECT status, error_message AS "errorMessage" FROM operations WHERE id = $1', [operationId]);
     expect(row).toMatchObject({ status: 'failed', errorMessage: expect.stringContaining(FOREIGN_INSTALL_BUCKET_WARNING) });
     expect(port.calls.some(call => call.bucketName === name && call.method === 'deleteBucket')).toBe(false);
-  }, 20_000);
+  });
 
   test('projectApiUsage counts another install\'s resources and keeps their APIs locked', async () => {
     const { projectId, target } = await project('apis');

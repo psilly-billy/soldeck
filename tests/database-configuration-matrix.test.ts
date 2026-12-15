@@ -84,8 +84,8 @@ test('normalizes replicas across default, same and cross-region placements', () 
 });
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 
 test('checks primary and replica names against active discovery records for the same project', async () => {
   const projectId = 'database-config-matrix';

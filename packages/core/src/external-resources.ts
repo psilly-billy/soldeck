@@ -467,13 +467,13 @@ export function scheduleTargetSummary(metadata: Record<string, unknown> | null |
 export class UnconfiguredExternalResourceDiscoveryAdapter implements ExternalResourceDiscoveryPort {
   async discoverExternalResources(): Promise<ExternalResourceScan> {
     throw new Error(
-      'GCP External Resource discovery adapter is not configured yet (scheduled in Ticket 11). Set SOLDECK_USE_FAKE_CLOUD=true for local fake mode.',
+      'GCP External Resource discovery adapter is not configured on this worker. Set SOLDECK_USE_FAKE_CLOUD=true for local fake mode.',
     );
   }
 
   async observeExternalResource(): Promise<ExternalResourceObservation> {
     throw new Error(
-      'GCP External Resource observation adapter is not configured yet (scheduled in Ticket 11). Set SOLDECK_USE_FAKE_CLOUD=true for local fake mode.',
+      'GCP External Resource observation adapter is not configured on this worker. Set SOLDECK_USE_FAKE_CLOUD=true for local fake mode.',
     );
   }
 }

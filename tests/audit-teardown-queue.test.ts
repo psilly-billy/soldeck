@@ -22,6 +22,7 @@ import {
 } from '../packages/db/src/audit-teardown';
 import { createDatabase, DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const ORG = DEFAULT_ORGANIZATION_ID;
 let harness: Awaited<ReturnType<typeof createHarness>>;
@@ -33,8 +34,8 @@ beforeAll(async () => {
     projectId: 'soldeck-teardown-queue', displayName: 'Teardown queue', defaultRegion: 'us-central1',
   });
   cloudTargetId = target.id;
-}, 30_000);
-afterAll(async () => { await harness?.close(); }, 30_000);
+});
+afterAll(async () => { await harness?.close(); });
 
 /** Holds every destroy preview until `release()`: the job stays running meanwhile. */
 class HeldDestroyAdapter extends FakeEnvironmentDestroyAdapter {
@@ -110,7 +111,7 @@ test('a teardown that lost its job gets one at worker start, and a second start 
     await start();
     expect(await jobsOf(ENVIRONMENT_TEARDOWN_QUEUE, 'teardownId', planning)).toHaveLength(1);
     // The job is picked up and is now running (held in the destroy preview).
-    await expect.poll(() => destroy.planned, { timeout: 10_000, interval: 100 }).toBe(1);
+    await expect.poll(() => destroy.planned, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(1);
 
     // The worker starts again while that job runs: no second job.
     await start();
@@ -119,13 +120,13 @@ test('a teardown that lost its job gets one at worker start, and a second start 
     expect(await jobsOf(ENVIRONMENT_TEARDOWN_QUEUE, 'teardownId', waiting)).toHaveLength(0);
 
     destroy.release();
-    await expect.poll(() => teardownStatus(planning), { timeout: 15_000, interval: 100 }).toBe('destroyed');
+    await expect.poll(() => teardownStatus(planning), { timeout: WAIT_TIME_MS, interval: 100 }).toBe('destroyed');
     expect(destroy.planned).toBe(1);
   } finally {
     destroy.release();
     await stopWorkers();
   }
-}, 60_000);
+});
 
 test('a cost scan that lost its job, queued or stopped mid-run, gets one at worker start', async () => {
   const insertAudit = async (status: 'queued' | 'running') => (await harness.pool.query<{ id: string }>(`INSERT INTO cloud_audits
@@ -139,14 +140,14 @@ test('a cost scan that lost its job, queued or stopped mid-run, gets one at work
   try {
     await start();
     await start();
-    await expect.poll(() => auditStatus(queued), { timeout: 15_000, interval: 100 }).toBe('succeeded');
-    await expect.poll(() => auditStatus(stopped), { timeout: 15_000, interval: 100 }).toBe('succeeded');
+    await expect.poll(() => auditStatus(queued), { timeout: WAIT_TIME_MS, interval: 100 }).toBe('succeeded');
+    await expect.poll(() => auditStatus(stopped), { timeout: WAIT_TIME_MS, interval: 100 }).toBe('succeeded');
     expect(await jobsOf(CLOUD_TARGET_AUDIT_QUEUE, 'auditId', queued)).toHaveLength(1);
     expect(await jobsOf(CLOUD_TARGET_AUDIT_QUEUE, 'auditId', stopped)).toHaveLength(1);
   } finally {
     await stopWorkers();
   }
-}, 60_000);
+});
 
 const liveJobs = async (id: string) => (await harness.pool.query<{ state: string }>(
   `SELECT state::text FROM pgboss.job WHERE name = $1 AND data->>'teardownId' = $2 AND state IN ('created', 'retry', 'active')`,
@@ -176,26 +177,26 @@ test('a teardown job failed by a stale heartbeat while its run is alive does not
   const teardown = await teardownWithoutJob('planning');
   try {
     await runAuditTeardownWorker(harness.pool, harness.boss, new FakeCloudAuditAdapter(), destroy);
-    await expect.poll(() => destroy.started, { timeout: 10_000, interval: 100 }).toBe(1);
+    await expect.poll(() => destroy.started, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(1);
     // What pg-boss's supervisor does to a job whose heartbeat is older than its limit (the computer
     // slept for three minutes): it fails the job while the worker is still at work.
     await harness.boss.fail(ENVIRONMENT_TEARDOWN_QUEUE, jobId!);
     // The worker's next refresh finds the claim gone and aborts pg-boss's job signal.
-    await expect.poll(() => jobSignal?.aborted, { timeout: 10_000, interval: 100 }).toBe(true);
+    await expect.poll(() => jobSignal?.aborted, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(true);
     await new Promise(resolve => setTimeout(resolve, 1_500));
     // The teardown's own lease is still held, so its command goes on.
     expect(destroy.stoppedWith).toBeNull();
     expect(await teardownRow(teardown)).toMatchObject({ status: 'planning', leaseHeld: true, reason: null });
 
     destroy.release();
-    await expect.poll(async () => (await teardownRow(teardown)).status, { timeout: 15_000, interval: 100 }).toBe('destroyed');
+    await expect.poll(async () => (await teardownRow(teardown)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('destroyed');
     expect(destroy.started).toBe(1);
   } finally {
     boss.work = work;
     destroy.release();
     await stopWorkers();
   }
-}, 60_000);
+});
 
 test('a teardown still running at its time limit is stopped and says why in plain words', async () => {
   const destroy = new LongPlan();
@@ -203,7 +204,7 @@ test('a teardown still running at its time limit is stopped and says why in plai
   const options: AuditTeardownWorkerOptions = { teardownTimeLimitMs: 1_500 };
   try {
     await runAuditTeardownWorker(harness.pool, harness.boss, new FakeCloudAuditAdapter(), destroy, options);
-    await expect.poll(async () => (await teardownRow(teardown)).status, { timeout: 15_000, interval: 100 }).toBe('recovery_required');
+    await expect.poll(async () => (await teardownRow(teardown)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('recovery_required');
     const reason = teardownTimeLimitReason(1_500);
     expect(reason).toMatch(/^Soldeck stopped this teardown because it was still running after 1 minute\./);
     expect(destroy.stoppedWith).toBe(reason);
@@ -216,7 +217,7 @@ test('a teardown still running at its time limit is stopped and says why in plai
     destroy.release();
     await stopWorkers();
   }
-}, 60_000);
+});
 
 test('a teardown running when the worker stops keeps its status and one job, and is not left for the user', async () => {
   const destroy = new LongPlan();
@@ -224,9 +225,9 @@ test('a teardown running when the worker stops keeps its status and one job, and
   const stopping = new AbortController();
   try {
     await runAuditTeardownWorker(harness.pool, harness.boss, new FakeCloudAuditAdapter(), destroy, { stopping: stopping.signal });
-    await expect.poll(() => destroy.started, { timeout: 10_000, interval: 100 }).toBe(1);
+    await expect.poll(() => destroy.started, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(1);
     stopping.abort();
-    await expect.poll(async () => (await teardownRow(teardown)).leaseHeld, { timeout: 10_000, interval: 100 }).toBe(false);
+    await expect.poll(async () => (await teardownRow(teardown)).leaseHeld, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(false);
     expect(destroy.stoppedWith).not.toBeNull();
     expect(await teardownRow(teardown)).toEqual({ status: 'planning', leaseHeld: false, reason: null });
     await new Promise(resolve => setTimeout(resolve, 1_500));
@@ -236,7 +237,7 @@ test('a teardown running when the worker stops keeps its status and one job, and
     destroy.release();
     await stopWorkers();
   }
-}, 60_000);
+});
 
 test('the check every minute gives a teardown whose job ran out of tries one job, never two', async () => {
   const destroy = new HeldDestroyAdapter();
@@ -245,7 +246,7 @@ test('the check every minute gives a teardown whose job ran out of tries one job
     // Lost after the worker started: its last try failed.
     const teardown = await teardownWithoutJob('planning');
     await harness.boss.send(AUDIT_TEARDOWN_RECOVERY_QUEUE, {});
-    await expect.poll(() => destroy.planned, { timeout: 15_000, interval: 100 }).toBe(1);
+    await expect.poll(() => destroy.planned, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(1);
     expect(await jobsOf(ENVIRONMENT_TEARDOWN_QUEUE, 'teardownId', teardown)).toHaveLength(1);
 
     // Checks at the same moment, and while the job runs: still one job.
@@ -255,12 +256,12 @@ test('the check every minute gives a teardown whose job ran out of tries one job
     expect(await jobsOf(ENVIRONMENT_TEARDOWN_QUEUE, 'teardownId', teardown)).toHaveLength(1);
 
     destroy.release();
-    await expect.poll(() => teardownStatus(teardown), { timeout: 15_000, interval: 100 }).toBe('destroyed');
+    await expect.poll(() => teardownStatus(teardown), { timeout: WAIT_TIME_MS, interval: 100 }).toBe('destroyed');
   } finally {
     destroy.release();
     await stopWorkers();
   }
-}, 60_000);
+});
 
 test('checks at the same moment send one job for a teardown that has none', async () => {
   // No worker runs here, so the jobs stay queued and can be counted.
@@ -284,7 +285,7 @@ test('checks at the same moment send one job for a teardown that has none', asyn
     await harness.pool.query(`DELETE FROM pgboss.job WHERE name = $1 AND data->>'teardownId' = $2`, [ENVIRONMENT_TEARDOWN_QUEUE, teardown]);
     await harness.pool.query(`UPDATE environment_teardowns SET status = 'failed', completed_at = clock_timestamp() WHERE id = $1`, [teardown]);
   }
-}, 60_000);
+});
 
 /** What pg-boss leaves when a job used up its tries: the job failed, with its last error. */
 async function failLiveJobs(queue: string, key: 'teardownId' | 'auditId', id: string) {
@@ -324,7 +325,7 @@ test('a teardown whose jobs keep failing is given up after a fixed number of rec
   expect((await recoveriesOf(ENVIRONMENT_TEARDOWN_QUEUE, 'teardownId', teardown)).slice(-2)).toEqual([null, 1]);
   await harness.pool.query(`DELETE FROM pgboss.job WHERE name = $1 AND data->>'teardownId' = $2`, [ENVIRONMENT_TEARDOWN_QUEUE, teardown]);
   await harness.pool.query(`UPDATE environment_teardowns SET status = 'failed', completed_at = clock_timestamp() WHERE id = $1`, [teardown]);
-}, 60_000);
+});
 
 test('a cost scan whose jobs keep failing ends as failed with a plain reason after the same number of recoveries', async () => {
   const { rows: [row] } = await harness.pool.query<{ id: string }>(`INSERT INTO cloud_audits (organization_id, cloud_target_id, status)
@@ -339,4 +340,4 @@ test('a cost scan whose jobs keep failing ends as failed with a plain reason aft
   const { rows: [scan] } = await harness.pool.query<{ status: string; error: string; done: boolean }>(
     'SELECT status, error_message AS error, completed_at IS NOT NULL AS done FROM cloud_audits WHERE id = $1', [audit]);
   expect(scan).toEqual({ status: 'failed', error: costScanGaveUpReason(), done: true });
-}, 60_000);
+});

@@ -69,5 +69,5 @@ describe('dead background work is recorded by the worker', () => {
     const { rows } = await harness.pool.query<{ name: string }>(`SELECT name FROM pgboss.schedule
       WHERE name IN ('structural-change-reconciliation', 'deployment-rollback-reconciliation') ORDER BY name`);
     expect(rows.map(row => row.name)).toEqual(['deployment-rollback-reconciliation', 'structural-change-reconciliation']);
-  }, 30000);
+  });
 });

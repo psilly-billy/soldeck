@@ -559,7 +559,7 @@ export function externalResources(pool: Pool, boss: PgBoss, scope: string | Acto
               nativeName: resource.nativeName,
               ownership: resource.ownership,
               mutationType,
-              reason: error instanceof Error ? error.message : 'Structural mutation blocked.',
+              reason: error instanceof Error ? error.message : 'Soldeck refused to change a resource it does not manage.',
             },
           );
         });

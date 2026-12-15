@@ -84,13 +84,13 @@ beforeAll(async () => {
   organizationId = (await import('../packages/db/src/index')).DEFAULT_ORGANIZATION_ID;
   visible = await seedProject(`example-rw-vis-${randomUUID().slice(0, 6)}`, 'Visible');
   hidden = await seedProject(`example-rw-hid-${randomUUID().slice(0, 6)}`, 'Hidden');
-}, 60_000);
+});
 
 afterAll(async () => {
   await stop?.();
   await database?.drop();
   vi.unstubAllEnvs();
-}, 60_000);
+});
 
 describe('loadResourceWorkspace hidden-project enforcement', () => {
   test('returns not_found for hidden managed and external resources and loads visible ones without leaks', async () => {
@@ -120,5 +120,5 @@ describe('loadResourceWorkspace hidden-project enforcement', () => {
     const full: ActorContext = { organizationId, actor: 'owner@example.com', googleEmail: 'owner@example.com' };
     expect((await loadResourceWorkspace(full, { kind: 'service', origin: 'managed', id: hidden.managedServiceId })).status).toBe('ok');
     expect((await loadResourceWorkspace(full, { kind: 'secret', origin: 'external', id: hidden.externalSecretId })).status).toBe('ok');
-  }, 30_000);
+  });
 });

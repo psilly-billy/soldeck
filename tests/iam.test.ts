@@ -57,7 +57,7 @@ test('reads IAM for the signed-in account on its first visit, then caches it wit
     expect(stale.policy).toMatchObject({ data: policy, stale: true, status: 'unavailable' });
     expect(stale.apis.status).toBe('available');
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('expires sections independently and clears staleness on a successful refresh', async () => {
   const harness = await setup();
@@ -83,7 +83,7 @@ test('expires sections independently and clears staleness on a successful refres
     await pool.query('UPDATE target_capability_checks SET invalidated_at = now() WHERE cloud_target_id = $1', [id]);
     expect((await service.get(id)).policy.stale).toBe(true);
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('leases refreshes and enforces the deadline even when a provider call ignores cancellation', async () => {
   const harness = await setup();
@@ -101,7 +101,7 @@ test('leases refreshes and enforces the deadline even when a provider call ignor
     await expect(service.check(id)).rejects.toMatchObject({ code: 'check_in_progress' });
     expect((await pending).policy.status).toBe('unavailable');
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('journals before a provider write, preserves conditional policy, and replays the receipt', async () => {
   const harness = await setup();
@@ -129,7 +129,7 @@ test('journals before a provider write, preserves conditional policy, and replay
     // The audit records the Google account that made the change.
     expect((await auditDetails(pool, 'iam_binding_grant', 'requested'))[0]).toMatchObject({ account: 'user:alice@example.com' });
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('stores the written policy so the list and the next change use it without another check', async () => {
   const harness = await setup();
@@ -158,7 +158,7 @@ test('stores the written policy so the list and the next change use it without a
       { accountId, displayName: 'Cache patch', confirmation: { accountId }, requestId: randomUUID() });
     expect((await service.get(id)).serviceAccounts.data).toContainEqual(expect.objectContaining({ email: created.serviceAccount!.email }));
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('basic roles, the last Owner and the own account are warnings: 409 first, done when confirmed', async () => {
   const harness = await setup();
@@ -211,7 +211,7 @@ test('basic roles, the last Owner and the own account are warnings: 409 first, d
     await expect(service.mutateBinding(id, { ...agent, confirmOverrides: ['google_service_agent'] }))
       .resolves.toMatchObject({ status: 'no_change' });
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('Soldeck service accounts and Protected Environments are warnings, confirmed once per request', async () => {
   const harness = await setup();
@@ -265,7 +265,7 @@ test('Soldeck service accounts and Protected Environments are warnings, confirme
     await expect(service.mutateBinding(id, { ...both, confirmOverrides: ['protected_environment'] }))
       .resolves.toMatchObject({ status: 'succeeded' });
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('creates and disables under identity guard, then journals ambiguous writes without replay', async () => {
   const harness = await setup();
@@ -297,7 +297,7 @@ test('creates and disables under identity guard, then journals ambiguous writes 
     });
     expect(port.calls.filter(call => call.method === 'setProjectPolicy')).toHaveLength(1);
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('passes a Google refusal through as gcp_permission_denied', async () => {
   const harness = await setup();
@@ -310,7 +310,7 @@ test('passes a Google refusal through as gcp_permission_denied', async () => {
       code: 'gcp_permission_denied', status: 403, message: expect.stringContaining('resourcemanager.projects.setIamPolicy'),
     });
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('rejects IAM checks on a disconnected project with target_disconnected', async () => {
   const harness = await setup();
@@ -325,7 +325,7 @@ test('rejects IAM checks on a disconnected project with target_disconnected', as
     });
     expect(port.calls).toHaveLength(0);
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('the first-visit check runs once under concurrency, and again when the snapshot is another account\'s', async () => {
   const harness = await setup();
@@ -357,7 +357,7 @@ test('the first-visit check runs once under concurrency, and again when the snap
     await Promise.all(pending);
     expect((await service.get(id)).policy.status).toBe('available');
   } finally { await harness.close(); }
-}, 30_000);
+});
 
 test('never auto-checks disconnected or unhealthy projects and does not retry a failed check within the cooldown', async () => {
   const harness = await setup();
@@ -387,4 +387,4 @@ test('never auto-checks disconnected or unhealthy projects and does not retry a 
     expect(port.calls).toHaveLength(callsAfterFail);
     expect(pending).toHaveLength(1);
   } finally { await harness.close(); }
-}, 30_000);
+});

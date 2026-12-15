@@ -9,6 +9,7 @@
 import { useId, type ReactNode } from 'react';
 import { Plus, X } from 'lucide-react';
 import { cn } from 'cn';
+import { CHOICE_CARD_TITLE, CHOICE_CARDS_CONTAINER, CHOICE_CARDS_GRID_2 } from '@/components/choice-cards';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -214,9 +215,9 @@ export function BucketSettingsFields({ values, set, disabled }: {
         disabled={disabled}
         onChange={checked => set('versioning', checked)}
       />
-      <fieldset className="grid min-w-0 gap-2 text-sm sm:col-span-2" disabled={disabled}>
+      <fieldset className={cn(CHOICE_CARDS_CONTAINER, 'grid min-w-0 gap-2 text-sm sm:col-span-2')} disabled={disabled}>
         <legend className="mb-1 text-[13px] font-medium text-foreground">Public access prevention</legend>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className={cn(CHOICE_CARDS_GRID_2, 'gap-2')} data-testid="public-access-prevention-options">
           {([
             ['enforced', 'Enforced (recommended)', 'No object in this bucket can be made public.'],
             ['inherited', 'Inherited', 'Objects can be made public if the project allows it. Soldeck asks you to confirm this choice.'],
@@ -238,7 +239,7 @@ export function BucketSettingsFields({ values, set, disabled }: {
                   className="mt-0.5 size-4 accent-primary"
                 />
                 <span className="min-w-0">
-                  <span className="block font-medium">{label}</span>
+                  <span className={CHOICE_CARD_TITLE}>{label}</span>
                   <span className="mt-0.5 block text-xs text-muted-foreground">
                     {description}
                   </span>

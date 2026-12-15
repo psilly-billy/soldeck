@@ -26,6 +26,7 @@ import {
 } from '../packages/db/src/managed-resources';
 import { approvalOf } from './change-approval';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 const ORG = DEFAULT_ORGANIZATION_ID;
 const serviceSpec = {
@@ -98,7 +99,7 @@ describe('a change that waits for approval', () => {
     await expect.poll(async () => {
       const status = (await service().getChange(changeId)).status;
       return ['planning', 'applying'].includes(status) ? 'busy' : 'settled';
-    }, { timeout: 15000, interval: 100 }).toBe('settled');
+    }, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('settled');
     return service().getChange(changeId);
   }
   async function resourceRow(id: string) {
@@ -119,7 +120,7 @@ describe('a change that waits for approval', () => {
     await runAuditTeardownWorker(harness.pool, harness.boss, new FakeCloudAuditAdapter(), destroyer);
     await runApplicationDeletionWorker(harness.pool, harness.boss, new FakeCloudAuditAdapter(), new FakeGoogleResourceDeletionAdapter(),
       { pollSeconds: 1, maxUnexpectedFailures: 3 });
-  }, 60_000);
+  });
   afterAll(async () => { await harness?.close(); });
 
   describe('discarding it', () => {
@@ -288,7 +289,7 @@ describe('a change that waits for approval', () => {
       await service().confirmChange(created.change.id, await approvalOf(service(), created.change.id));
       expect((await settled(created.change.id)).status).toBe('succeeded');
       const run = await teardowns().requestTeardown(env.id, undefined, new Set(['permanent_delete']));
-      await expect.poll(async () => (await teardowns().getTeardown(run.id)).status, { timeout: 15000, interval: 100 })
+      await expect.poll(async () => (await teardowns().getTeardown(run.id)).status, { timeout: WAIT_TIME_MS, interval: 100 })
         .toBe('awaiting_confirmation');
       return { env, run: await teardowns().getTeardown(run.id), resourceId: created.resource.id };
     }
@@ -329,14 +330,14 @@ describe('a change that waits for approval', () => {
       await expect.poll(async () => {
         const now = await teardowns().getTeardown(run.id);
         return now.status === 'awaiting_confirmation' && now.planDigest !== run.planDigest;
-      }, { timeout: 15000, interval: 100 }).toBe(true);
+      }, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(true);
       const again = await teardowns().getTeardown(run.id);
       expect(again.destroyPreview).toMatch(new RegExp(`^${PREVIEWED_AGAIN_NOTE} Bucket uploads changed in Google Cloud`));
       expect(again.errorMessage).toBeNull();
       expect(destroyer.destroyCalls.some(call => call.teardownId === run.id)).toBe(false);
       expect(await audits(env.id, 'environment_teardown_preview_outdated')).toHaveLength(1);
       await confirmEnvironmentTeardown(run.id, json({ confirmationText: env.name, planDigest: again.planDigest }), async () => teardowns());
-      await expect.poll(async () => (await teardowns().getTeardown(run.id)).status, { timeout: 15000, interval: 100 }).toBe('destroyed');
+      await expect.poll(async () => (await teardowns().getTeardown(run.id)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('destroyed');
     });
   });
 
@@ -351,7 +352,7 @@ describe('a change that waits for approval', () => {
       VALUES ($1, $2, $3, 'plan_apply', 'applying', $4, '{"toAdd":1,"toChange":0,"toDestroy":0}', '+ Create Service checkout')
       RETURNING id`, [ORG, env.id, resource.id, randomUUID()]);
     await harness.boss.send(STRUCTURAL_CHANGE_QUEUE, { organizationId: ORG, changeId: change.id, phase: 'apply' });
-    await expect.poll(async () => (await service().getChange(change.id)).status, { timeout: 15000, interval: 100 })
+    await expect.poll(async () => (await service().getChange(change.id)).status, { timeout: WAIT_TIME_MS, interval: 100 })
       .toBe('awaiting_confirmation');
     expect(tofu.applies).not.toContain(change.id);
     expect((await service().getChange(change.id)).previewToken).toMatch(/^[0-9a-f-]{36}$/);
@@ -444,5 +445,5 @@ describe('a change that waits for approval', () => {
     await expect.poll(async () => (await deletions.get(run.id)).status, { timeout: 40_000, interval: 250 }).not.toBe('running');
     const ended = await deletions.get(run.id);
     expect(ended.status, JSON.stringify(ended)).toBe('completed');
-  }, 60_000);
+  });
 });

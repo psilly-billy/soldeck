@@ -716,7 +716,7 @@ export class UnconfiguredDay2OperationsAdapter implements Day2OperationsPort {
 
   private unconfigured(action: string): never {
     throw new Error(
-      `GCP Day-2 Operations adapter (${action}) is not configured yet (scheduled in Ticket 11). Set SOLDECK_USE_FAKE_CLOUD=true for local fake mode.`,
+      `GCP Day-2 Operations adapter (${action}) is not configured on this worker. Set SOLDECK_USE_FAKE_CLOUD=true for local fake mode.`,
     );
   }
 

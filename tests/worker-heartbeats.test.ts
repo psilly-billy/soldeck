@@ -37,4 +37,4 @@ test('heartbeats use DB time and require matching organization, worker, schema a
   } finally {
     await close();
   }
-}, 30_000);
+});

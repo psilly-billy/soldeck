@@ -19,8 +19,8 @@ const ACCOUNT = 'you@example.com';
 const BASE = 'http://127.0.0.1:3999';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
-beforeAll(async () => { harness = await createHarness(); resetProjectCreations(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 30_000);
+beforeAll(async () => { harness = await createHarness(); resetProjectCreations(); });
+afterAll(async () => { await harness?.close(); });
 
 const post = (projectId: string) => new Request(`${BASE}/api/account/project-creation`, {
   method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -83,7 +83,7 @@ test('the request answers at once, the worker creates the project, and a reload 
   const { rows } = await harness.pool.query(`SELECT project_id FROM cloud_targets WHERE organization_id = $1 AND project_id LIKE 'queued-%'`,
     [DEFAULT_ORGANIZATION_ID]);
   expect(rows).toHaveLength(2);
-}, 40_000);
+});
 
 test('one job per creation: a waiting creation puts its job back, and a restarted worker adds none', async () => {
   // Runs after the test above, whose worker is still registered: it is stopped first.
@@ -124,4 +124,4 @@ test('one job per creation: a waiting creation puts its job back, and a restarte
   await runProjectCreationWorker(harness.boss, { ...work, signedInAccount: async () => null });
   expect(await jobsOf()).toHaveLength(1);
   await harness.boss.offWork('project-creation');
-}, 30_000);
+});

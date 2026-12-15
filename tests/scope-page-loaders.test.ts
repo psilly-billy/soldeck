@@ -101,7 +101,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await world?.stop();
-}, 60_000);
+});
 
 /** The async server components that ran inside the pages this file opened (`renderServerTree`). */
 const ranAsync: string[] = [];
@@ -259,7 +259,7 @@ describe('cached-actor helper', () => {
       visit(source);
     }
     expect(hits).toEqual([]);
-  }, 60_000); // Parses every source file; slow while the whole suite runs.
+  }); // Parses every source file; slow while the whole suite runs.
 });
 
 describe('every page, with a project the account cannot reach in the database', () => {
@@ -393,7 +393,7 @@ describe('the Service page reads what was stored through the reader\'s filter', 
     } finally {
       await world.setHiddenReachable(false);
     }
-  }, 60_000);
+  });
 
   test('the summary kept with a service Soldeck took over is read the same way', async () => {
     const address = `/services/managed/${seen.adopted}`;
@@ -411,5 +411,5 @@ describe('the Service page reads what was stored through the reader\'s filter', 
     } finally {
       await world.setHiddenReachable(false);
     }
-  }, 60_000);
+  });
 });

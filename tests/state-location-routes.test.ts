@@ -18,8 +18,8 @@ import { linkedRequest } from './access-cookie';
 let harness: Awaited<ReturnType<typeof createHarness>>;
 const enqueue = vi.fn(async () => {});
 
-beforeAll(async () => { harness = await createHarness(); }, 30_000);
-afterAll(async () => { await harness?.close(); }, 20_000);
+beforeAll(async () => { harness = await createHarness(); });
+afterAll(async () => { await harness?.close(); });
 beforeEach(() => { enqueue.mockClear(); });
 afterEach(() => setGoogleSessionDependencies(null));
 

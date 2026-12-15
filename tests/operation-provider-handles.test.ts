@@ -17,6 +17,7 @@ import {
 } from '../packages/db/src/operation-provider-steps';
 import { DAY2_OPERATION_QUEUE, reconcileOperations, runOperationsWorker } from '../packages/db/src/operations';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 let harness: Awaited<ReturnType<typeof createHarness>>;
 let cloudTargetId: string;
@@ -26,9 +27,9 @@ beforeAll(async () => {
   harness = await createHarness();
   const target = await harness.targets.register({ projectId, displayName: 'Durable operations', defaultRegion: 'europe-west1' });
   cloudTargetId = target.id;
-}, 30_000);
+});
 
-afterAll(async () => { await harness?.close(); }, 20_000);
+afterAll(async () => { await harness?.close(); });
 
 async function seedOperation(operationType: OperationType, status = 'running', parameters = {}, lease?: string) {
   const { rows: [row] } = await harness.pool.query<{ id: string }>(
@@ -222,7 +223,7 @@ test('worker startup recovers all nine durable database operations and finalizes
   const backupRecord = JSON.stringify(await operation(backup.id));
   expect(backupRecord).not.toContain('private-backup-marker');
   expect(backupRecord).not.toContain('private-finalization-canary');
-}, 40_000);
+});
 
 test('a late handle survives lease loss and can unblock an unknown submission', async () => {
   const lease = randomUUID();
@@ -248,8 +249,8 @@ test('a late handle survives lease loss and can unblock an unknown submission', 
   await reconcileOperations(harness.pool, harness.boss);
   await vi.waitFor(async () => {
     expect(await operation(id)).toMatchObject({ status: 'succeeded', reconciliation: null });
-  }, { timeout: 10_000 });
-}, 15_000);
+  }, { timeout: WAIT_TIME_MS });
+});
 
 test.each(['cancelled', 'expired', 'archived', 'missing'])('reconciliation queue recovers %s deliveries without API reads', async scenario => {
   const id = await seedOperation('db_start');
@@ -274,7 +275,7 @@ test.each(['cancelled', 'expired', 'archived', 'missing'])('reconciliation queue
   await harness.boss.send('day2-operation-reconciliation');
   await vi.waitFor(async () => {
     expect(await operation(id)).toMatchObject({ status: 'succeeded', reconciliation: null });
-  }, { timeout: 10_000 });
+  }, { timeout: WAIT_TIME_MS });
 }, 15_000);
 
 test('clone cleanup handle-persistence failure keeps operation running, retains reservation, and prevents a second PATCH', async () => {
@@ -374,4 +375,4 @@ test('clone cleanup handle-persistence failure keeps operation running, retains 
   );
   expect(quarantinedRows).toEqual([{ state: 'submission_unknown' }]);
   expect((await operation(id)).status).toBe('running');
-}, 15_000);
+});

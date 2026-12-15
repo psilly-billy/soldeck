@@ -109,7 +109,7 @@ test('enforces canonical Protected authorization and records durable intent and 
   } finally {
     await close();
   }
-}, 20_000);
+});
 
 test('a domain change on a service Soldeck did not create asks once for everything, then goes ahead and records the answers', async () => {
   const { pool, close, targets } = await createHarness();
@@ -175,7 +175,7 @@ test('a domain change on a service Soldeck did not create asks once for everythi
   } finally {
     await close();
   }
-}, 30_000);
+});
 
 test('an environment in install conflict asks first; a confirmed domain change goes ahead and is audited with the answer', async () => {
   const { pool, close, targets } = await createHarness();
@@ -204,4 +204,4 @@ test('an environment in install conflict asks first; a confirmed domain change g
   } finally {
     await close();
   }
-}, 30_000);
+});
