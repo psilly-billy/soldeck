@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Pool } from 'pg';
 import { createDatabase, LOCAL_DATABASE_URL, migrate, startQueue } from '../packages/db/src/index';
-import { ADMIN_APPLICATION_NAME, TEST_DATABASE_PREFIX } from './database-guard';
+import { ADMIN_APPLICATION_NAME, TEST_DATABASE_PREFIX, undroppedTestDatabases } from './database-guard';
 
 /**
  * Throw-away PostgreSQL databases for tests.
@@ -109,21 +109,30 @@ export async function createTestDatabase(options: { template?: string | null } =
   }
   const url = new URL(server.href);
   url.pathname = '/' + name;
-  let dropped = false;
-  return {
-    name,
-    url: url.href,
-    migrated,
-    async drop() {
-      if (dropped) return;
-      dropped = true;
-      try {
-        await admin.query(`DROP DATABASE IF EXISTS ${quoteIdentifier(name)} WITH (FORCE)`);
-      } finally {
-        await admin.end();
-      }
-    },
-  };
+  let dropping: Promise<void> | undefined;
+  // Until it is dropped, the database is on this test file's list: the guard drops whatever is still
+  // on it when the file ends and fails the file (tests/database-guard.ts), so none is ever left behind.
+  const undropped = undroppedTestDatabases();
+  const drop = () => dropping ??= (async () => {
+    try {
+      await admin.query(`DROP DATABASE IF EXISTS ${quoteIdentifier(name)} WITH (FORCE)`);
+      undropped.delete(name);
+    } finally {
+      await admin.end().catch(() => {});
+    }
+  })();
+  undropped.set(name, () => dropAgain(server, name));
+  return { name, url: url.href, migrated, drop };
+}
+
+/** Drops a test database on a connection of its own: for the guard, when the database's own `drop()` was never called or failed. */
+async function dropAgain(server: URL, name: string): Promise<void> {
+  const admin = createAdminConnection(server);
+  try {
+    await admin.query(`DROP DATABASE IF EXISTS ${quoteIdentifier(name)} WITH (FORCE)`);
+  } finally {
+    await admin.end().catch(() => {});
+  }
 }
 
 /**

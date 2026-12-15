@@ -26,7 +26,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { accessCookie } from './access-cookie';
-import { AllowList, mainPathQuery, mainPathSegment, REDIRECTING_PAGES, seedMainPathRows, type MainPathRows } from './route-walk-fakes';
+import {
+  AllowList, ASYNC_NOT_RUN, asyncServerComponentNames, mainPathQuery, mainPathSegment, REDIRECTING_PAGES, renderServerTree, seedMainPathRows, type MainPathRows,
+} from './route-walk-fakes';
 import { ACCOUNT, marksOf, startScopeWorld, type ScopeWorld } from './scope-fixtures';
 import { createTestDatabase } from './test-database';
 
@@ -592,6 +594,9 @@ function rendered(value: unknown): string {
   }) ?? 'nothing';
 }
 
+/** The async server components that ran inside the pages this file opened. */
+const ranAsync: string[] = [];
+
 async function openPage(load: () => Promise<PageModule>, address: string, params: Record<string, string>) {
   nav.state.path = address;
   const url = new URL(address, 'http://127.0.0.1');
@@ -600,7 +605,8 @@ async function openPage(load: () => Promise<PageModule>, address: string, params
   let shown = '';
   const outcome = async (run: () => unknown) => {
     try {
-      shown = rendered(await run());
+      // Rendered as Next.js renders it: the async server components inside what the page returned run too.
+      shown = rendered(await renderServerTree(await run(), ranAsync));
       return 'RENDERED';
     } catch (error) {
       return error instanceof nav.Navigation ? error.what : `ERROR ${(error as Error).message}`;
@@ -1047,6 +1053,8 @@ describe('an address that names nothing is answered exactly like the address of 
     expect(exercised.length).toBe(pages.reduce((count, { template }) => count + queryNames().length
       + segmentsOf(template).filter(name => !('exempt' in scope.addressRules(template).get(name)!.rule)).length, 0));
     expect(filters).toBeGreaterThan(pages.length * 15);
+    // Every async server component the app defines ran inside some page, so what it shows was compared too.
+    expect((await asyncServerComponentNames()).filter(name => !ranAsync.includes(name)), ASYNC_NOT_RUN).toEqual([]);
   }, 900_000);
 
   test('the same for an account that reaches every project: an address that names nothing is still "Not found."', async () => {

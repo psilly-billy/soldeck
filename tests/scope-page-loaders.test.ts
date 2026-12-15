@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import type { ActorContext } from '../packages/core/src/actor';
 import { cacheForActor, deserializeActorKey, serializeActorKey } from '@/lib/cached-actor';
 import { accessCookie } from './access-cookie';
-import { AllowList, REDIRECTING_PAGES } from './route-walk-fakes';
+import { AllowList, asyncServerComponentNames, REDIRECTING_PAGES, renderServerTree } from './route-walk-fakes';
 import { marksOf, startScopeWorld, type ScopeWorld } from './scope-fixtures';
 import { createTestDatabase } from './test-database';
 
@@ -103,30 +103,10 @@ afterAll(async () => {
   await world?.stop();
 }, 60_000);
 
-const isElement = (node: unknown): node is { type: unknown; props: Record<string, unknown> } =>
-  Boolean(node) && typeof node === 'object' && typeof (node as { $$typeof?: unknown }).$$typeof === 'symbol' && 'props' in (node as object);
-
-/**
- * What a page hands to the browser: the element tree it returns, with every async server
- * component in it run in turn (those are the ones that load data), as plain data.
- */
-async function rendered(node: unknown, seenNodes = new WeakSet<object>()): Promise<unknown> {
-  if (node === null || typeof node !== 'object') return typeof node === 'function' || typeof node === 'symbol' ? undefined : node;
-  if (seenNodes.has(node)) return undefined;
-  seenNodes.add(node);
-  if (Array.isArray(node)) return Promise.all(node.map(item => rendered(item, seenNodes)));
-  if (isElement(node)) {
-    const { type, props } = node;
-    if (typeof type === 'function' && type.constructor.name === 'AsyncFunction') {
-      return rendered(await (type as (props: unknown) => Promise<unknown>)(props), seenNodes);
-    }
-    return { element: typeof type === 'string' ? type : ((type as { displayName?: string; name?: string })?.displayName ?? (type as { name?: string })?.name ?? 'component'), props: await rendered(props, seenNodes) };
-  }
-  if (node instanceof Date) return node.toISOString();
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(node)) out[key] = await rendered(value, seenNodes);
-  return out;
-}
+/** The async server components that ran inside the pages this file opened (`renderServerTree`). */
+const ranAsync: string[] = [];
+/** What a page hands to the browser, with its async server components run (route-walk-fakes.ts). */
+const rendered = (node: unknown) => renderServerTree(node, ranAsync);
 
 interface Opened { outcome: string; text: string; tree: unknown }
 
@@ -309,6 +289,8 @@ describe('every page, with a project the account cannot reach in the database', 
     }).map(([, address]) => `${address.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>')}: ${outcomes[address.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '<id>')]}`);
     expect(notShown).toEqual([]);
     expect(redirects.unused(), 'listed as sending the browser on, but now shown').toEqual([]);
+    // Every async server component the app defines ran inside some page, so what it shows was compared too.
+    expect((await asyncServerComponentNames()).filter(name => !ranAsync.includes(name))).toEqual([]);
     for (const address of ['/', '/activity', '/settings', '/services/external/<id>', '/services/managed/<id>', '/secrets/external/<id>',
       '/databases/external/<id>', '/buckets/external/<id>', '/jobs/external/<id>', '/projects/<id>/environments/<id>', '/projects/<id>?tab=settings']) {
       expect(outcomes[address], address).toBe('RENDERED');

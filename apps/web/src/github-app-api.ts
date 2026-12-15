@@ -67,8 +67,15 @@ function cookie(request: Request, name: string) {
     .find(part => part.startsWith(`${name}=`))?.slice(name.length + 1) ?? '';
 }
 
+/**
+ * The setup cookie's name, with the port of Soldeck's address in it: browsers keep cookies per host
+ * name and ignore the port, so two Soldecks on one computer setting up GitHub at the same time would
+ * otherwise overwrite each other's setup. A setup started before the name had a port is started again.
+ */
 function stateCookieName(config: Setup) {
-  return config.secure ? '__Host-soldeck_github_setup' : 'soldeck_github_setup';
+  const url = new URL(config.origin);
+  const port = url.port || (config.secure ? '443' : '80');
+  return `${config.secure ? '__Host-' : ''}soldeck_github_setup_${port}`;
 }
 
 function signState(payload: string, config: Setup) {

@@ -3,6 +3,7 @@
 import type { OpenTofuEnvironment, OpenTofuPlan, PlannedResource } from '@soldeck/core';
 import { googleRefusalMessage } from '@soldeck/gcp/gcp-denied';
 import { googleFetch, isTransientAnswer, transientReadMessage, type TransientReadOptions } from '@soldeck/gcp/transient-read';
+import { readGoogleError, readGoogleJson } from '@soldeck/gcp/google-json';
 
 export interface RunnerGoogleFetchOptions {
   method?: 'GET' | 'POST';
@@ -50,11 +51,11 @@ export async function readDatabaseDiskSize(projectId: string, instanceName: stri
   const response = await fetchGoogleApi(url, accessToken, { timeoutMs: 15_000 });
   if (response.status === 404) return null;
   if (!response.ok) {
-    const payload = await response.json().catch(() => undefined);
+    const payload = await readGoogleError(response);
     if (isTransientAnswer(response.status, payload)) throw new Error(transientReadMessage(url, response.status));
     throw new Error(`Could not read the current Cloud SQL disk size (HTTP ${response.status}).`);
   }
-  const instance = await response.json() as { settings?: { dataDiskSizeGb?: string | number } };
+  const instance = await readGoogleJson<{ settings?: { dataDiskSizeGb?: string | number } }>(response);
   const size = Number(instance.settings?.dataDiskSizeGb);
   if (!Number.isSafeInteger(size) || size < 10 || size > 65536) throw new Error('Cloud SQL returned an invalid disk size.');
   return size;
@@ -87,6 +88,33 @@ export function requiredApisForResources(resources: readonly PlannedResource[]):
     }
   }
   return [...apis].sort();
+}
+
+/**
+ * The APIs a waiting preview found off that resources this environment already has need (a
+ * Scheduler job that exists, while the Cloud Scheduler API is off). OpenTofu reads every resource
+ * it already manages before it plans; with that resource's API off, Google answers the read with
+ * 403 SERVICE_DISABLED and the preview fails. A new resource is not read, so creating one with
+ * its API off previews fine. `applied` is the environment's last applied resources
+ * (`appliedDatabaseWorkloads`).
+ */
+export function apisOffForExistingResources(applied: readonly PlannedResource[], apisToTurnOn: readonly string[]): string[] {
+  const needed = new Set(requiredApisForResources(applied));
+  return apisToTurnOn.filter(api => needed.has(api));
+}
+
+/**
+ * The preview line for a waiting preview made without reading the current settings
+ * (`tofu plan -refresh=false`), because an API those resources need is off
+ * (`apisOffForExistingResources`). Applying it turns the APIs on first, reads again, and makes a new
+ * preview when anything differs from what Soldeck last applied.
+ */
+export function previewWithoutReadingNote(projectId: string, apis: readonly string[]): string {
+  const named = apis.join(', ');
+  return `${named} ${apis.length === 1 ? 'is' : 'are'} off in ${projectId}, so Soldeck could not read the current settings `
+    + 'of the resources that need it. This preview compares with what Soldeck last applied. When you apply it, Soldeck '
+    + `turns on ${named} first and reads the current settings again. If anything differs, nothing else is changed and you `
+    + 'get a new preview to review.';
 }
 
 export interface CheckRequiredGcpApisOptions {
@@ -129,13 +157,13 @@ export async function readMissingGcpApis(
   const url = `https://serviceusage.googleapis.com/v1/projects/${encodedProject}/services:batchGet?${query}`;
   const response = await fetchGoogleApi(url, accessToken, { timeoutMs: 8_000, fetchImpl: options.fetchImpl });
   if (!response.ok) {
-    const payload = await response.json().catch(() => undefined);
+    const payload = await readGoogleError(response);
     if (isTransientAnswer(response.status, payload)) throw new Error(transientReadMessage(url, response.status));
     throw new Error(`Soldeck could not check which APIs are on in ${projectId}. ${googleRefusalMessage(response.status, payload)}`);
   }
-  const payload = (await response.json()) as {
+  const payload = await readGoogleJson<{
     services?: Array<{ name?: string; config?: { name?: string }; state?: string }>;
-  };
+  }>(response);
   const enabled = new Set<string>();
   for (const svc of payload.services ?? []) {
     if (svc.state !== 'ENABLED') continue;
@@ -169,17 +197,17 @@ async function enableGcpApis(
   const enableToken = accessToken;
   const enableRes = await tryEnable(enableToken);
   if (!enableRes.ok) {
-    const payload = await enableRes.json().catch(() => undefined);
+    const payload = await readGoogleError(enableRes);
     throw new Error(
       `This change needs ${missing.join(', ')} turned on in ${projectId}, and Google Cloud did not let your Google account turn ${missing.length === 1 ? 'it' : 'them'} on. ${googleRefusalMessage(enableRes.status, payload)}`,
     );
   }
 
-  const operation = (await enableRes.json().catch(() => ({}))) as {
-    name?: string;
-    done?: boolean;
-    error?: { message?: string };
-  };
+  // A body that cannot be read leaves the operation unknown: Google may have turned the APIs on.
+  const operation = await readGoogleJson<{ name?: string; done?: boolean; error?: { message?: string } }>(enableRes).catch(() => {
+    throw new Error(`Soldeck asked Google Cloud to turn on ${missing.join(', ')} in ${projectId}, but could not read the answer. `
+      + 'Check the APIs page, then try again.');
+  });
   if (operation.error) {
     throw new Error(
       `Failed to auto-enable GCP API(s) on project "${projectId}" (${missing.join(', ')}): ${operation.error.message ?? 'unknown error'}.`,
@@ -191,10 +219,9 @@ async function enableGcpApis(
       if (pollIntervalMs > 0) await new Promise(resolve => setTimeout(resolve, pollIntervalMs));
       const opRes = await fetchGoogleApi(opUrl, enableToken, { timeoutMs: 8_000, fetchImpl: options.fetchImpl });
       if (!opRes.ok) continue;
-      const opState = (await opRes.json().catch(() => ({}))) as {
-        done?: boolean;
-        error?: { message?: string };
-      };
+      // An answer that cannot be read is asked again on the next poll.
+      const opState = await readGoogleJson<{ done?: boolean; error?: { message?: string } }>(opRes)
+        .catch((): { done?: boolean; error?: { message?: string } } => ({ done: false }));
       if (opState.error) {
         throw new Error(
           `Failed to auto-enable GCP API(s) on project "${projectId}" (${missing.join(', ')}): ${opState.error.message ?? 'unknown error'}.`,
@@ -237,13 +264,13 @@ export async function inspectExternalDatabase(identity: ExternalIdentity, token:
   const url = `https://sqladmin.googleapis.com/sql/v1beta4/projects/${encodeURIComponent(identity.projectId)}/instances/${encodeURIComponent(identity.instanceName)}`;
   const response = await fetchGoogleApi(url, token, { timeoutMs: 15_000 });
   if (!response.ok) {
-    const payload = await response.json().catch(() => undefined);
+    const payload = await readGoogleError(response);
     if (isTransientAnswer(response.status, payload)) throw new Error(transientReadMessage(url, response.status));
     throw new Error(`Cannot inspect external database ${identity.instanceName} (HTTP ${response.status}).`);
   }
-  return response.json() as Promise<{
+  return readGoogleJson<{
     connectionName: string; region: string; databaseVersion: string;
     ipAddresses?: { type: string; ipAddress: string }[];
     settings?: { databaseFlags?: { name: string; value: string }[]; ipConfiguration?: { privateNetwork?: string } };
-  }>;
+  }>(response);
 }

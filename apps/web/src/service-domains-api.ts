@@ -5,6 +5,7 @@ import { serviceDomains } from '../../../packages/db/src/service-domains';
 import { GcpServiceDomainsAdapter } from '@soldeck/gcp/gcp-service-domains';
 import { FakeServiceDomainsAdapter } from '@soldeck/gcp/fakes/gcp-service-domains';
 import { respond } from './api-route';
+import { requestJson } from './json-body';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
 import { getRuntime } from './runtime';
@@ -34,7 +35,7 @@ async function parseBody(request: Request, allowed: readonly string[]): Promise<
   if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new ServiceDomainError('unsupported_media_type', 'Send an application/json request body.');
   }
-  const body: unknown = await request.json().catch(() => undefined);
+  const body: unknown = await requestJson(request).catch(() => undefined);
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     throw new ServiceDomainError('invalid_request', 'Provide a JSON object body.');
   }

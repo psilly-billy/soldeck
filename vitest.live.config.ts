@@ -16,7 +16,7 @@ export default defineConfig({
   },
   test: {
     include: ['tests/smoke/**/*.smoke.test.ts'],
-    setupFiles: ['tests/database-guard.ts'],
+    setupFiles: ['tests/database-guard.ts', 'tests/test-database-cleanup.ts'],
     globalSetup: ['tests/global-setup.ts'],
     env: { SOLDECK_LIVE_SMOKE_CONFIG: 'true' },
     maxWorkers: 1,

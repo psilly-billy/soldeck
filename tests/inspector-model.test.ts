@@ -214,6 +214,9 @@ describe('describeFailure', () => {
   const context = { cloudTargetId: CT, environmentId: ENV, projectId: 'alpha-prod' };
   it.each([
     ['Cloud Run Admin API has not been used in project 123 before or it is disabled. SERVICE_DISABLED', 'api_disabled', `/projects/${CT}?tab=apis&env=${ENV}`],
+    // Soldeck's own sentences for an API that is off (gcp-denied, billing, the Scheduler and Run reads), even with "HTTP 403" in them.
+    ['Could not read the environment variables of the Cloud Run service api (HTTP 403). The Cloud Run Admin API (run.googleapis.com) is turned off in alpha-prod. Turn it on in APIs, then try again.', 'api_disabled', `/projects/${CT}?tab=apis&env=${ENV}`],
+    ['The Cloud Billing API is turned off in alpha-prod.', 'api_disabled', `/projects/${CT}?tab=apis&env=${ENV}`],
     ['googleapi: Error 403: caller does not have permission, forbidden', 'permission', `/projects/${CT}?tab=access&env=${ENV}`],
     ['NoSuchBucket: The specified bucket does not exist.', 'bucket_missing', `/projects/${CT}/environments/${ENV}?tab=resources&kind=bucket`],
     ['RESOURCE_EXHAUSTED: Quota exceeded for quota metric', 'quota', 'https://console.cloud.google.com/iam-admin/quotas?project=alpha-prod'],

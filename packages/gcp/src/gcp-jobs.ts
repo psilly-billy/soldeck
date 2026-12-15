@@ -7,6 +7,8 @@ import {
 import type { ExternalResourceLogEntry } from '../../core/src/external-resources';
 import { GcpCredentialsError } from './gcp-user-credentials';
 import { GcpUserTokenProvider } from './gcp-token-provider';
+import { explainGoogleRefusal } from './gcp-denied';
+import { GoogleInvalidAnswerError, readGoogleError, readGoogleJson } from './google-json';
 import {
   googleFetch, isGoogleRead, isTransientAnswer, MAX_GOOGLE_READ_MS, transientReadMessage,
   type TransientReadOptions,
@@ -180,14 +182,15 @@ export class GcpJobsAdapter implements JobsPort {
     }
     if (!response.ok) {
       if (mutation && (response.status >= 500 || response.status === 408)) throw submissionUnknown();
-      if (read) {
-        const payload = await response.clone().json().catch(() => undefined);
-        // Still failing after its retries: name what could not be read and what to do.
-        if (isTransientAnswer(response.status, payload)) throw new JobError('provider_unavailable', transientReadMessage(url, response.status), 502);
-      }
+      const payload = await readGoogleError(response);
+      // Still failing after its retries: name what could not be read and what to do.
+      if (read && isTransientAnswer(response.status, payload)) throw new JobError('provider_unavailable', transientReadMessage(url, response.status), 502);
       if (response.status === 404) throw new JobError('provider_not_found', 'The Google Cloud resource was not found.', 404);
       if (response.status === 401 || response.status === 403) {
-        throw new JobError('provider_forbidden', 'Google Cloud denied the request.', 502);
+        // Google's own reason in plain words: an API that is off (Cloud Scheduler, Cloud Run), or the missing permission.
+        const explained = explainGoogleRefusal(response.status, payload);
+        if (explained?.kind === 'service_disabled') throw new JobError('api_disabled', explained.message, 409);
+        throw new JobError('provider_forbidden', explained?.message ?? 'Google Cloud denied the request.', 502);
       }
       if (response.status === 409 || response.status === 412) {
         throw new JobError('provider_conflict', 'The Google Cloud resource changed or cannot accept this action.', 409);
@@ -196,11 +199,10 @@ export class GcpJobsAdapter implements JobsPort {
     }
     try {
       const bodyDeadline = AbortSignal.timeout(this.requestTimeoutMs);
-      const data: unknown = await beforeAbort(budget ? AbortSignal.any([bodyDeadline, budget]) : bodyDeadline, () => response.json());
-      if (data !== record(data)) throw new Error();
-      return data as RecordData;
-    } catch {
-      throw mutation ? submissionUnknown() : new JobError('provider_invalid_response', 'Google Cloud returned an invalid response.', 502);
+      return await beforeAbort(budget ? AbortSignal.any([bodyDeadline, budget]) : bodyDeadline, () => readGoogleJson<RecordData>(response));
+    } catch (error) {
+      throw mutation ? submissionUnknown() : new JobError('provider_invalid_response',
+        error instanceof GoogleInvalidAnswerError ? error.message : 'Google Cloud returned an invalid response.', 502);
     }
   }
 

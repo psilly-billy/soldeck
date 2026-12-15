@@ -3,6 +3,8 @@ import type { OpenTofuEnvironment, PlannedResource } from '@soldeck/core';
 import { workloadRuntimeServiceAccountEmail } from './runtime-iam-reconciler';
 import { artifactDigest, artifactJson, readArtifact, requestWithRefresh, writtenGeneration, type StructuralArtifactStore } from './structural-artifact-store';
 import type { TransientReadOptions } from './transient-read';
+import { explainGoogleRefusal } from './gcp-denied';
+import { readGoogleError, readGoogleJson } from './google-json';
 
 export interface DesiredRuntimeSqlUser {
   projectId: string;
@@ -50,8 +52,11 @@ export function cloudSqlRuntimeUserPort(
       headers: { 'Content-Type': 'application/json' },
       body: body ? JSON.stringify(body) : undefined,
     }, readRetry);
-    if (!response.ok) throw new Error(`Cloud SQL runtime user request failed for ${user.instanceName} (HTTP ${response.status}).`);
-    return response.json() as Promise<T>;
+    if (!response.ok) {
+      const explained = explainGoogleRefusal(response.status, await readGoogleError(response));
+      throw new Error(`Cloud SQL runtime user request failed for ${user.instanceName} (HTTP ${response.status}).${explained ? ` ${explained.message}` : ''}`);
+    }
+    return readGoogleJson<T>(response);
   }
   async function list<T>(user: DesiredRuntimeSqlUser, path: string) {
     const items: T[] = [];

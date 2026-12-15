@@ -100,3 +100,31 @@ export function installDatabaseGuard() {
 }
 
 installDatabaseGuard();
+
+const UNDROPPED = Symbol.for('soldeck.testDatabaseGuard.undropped');
+
+/**
+ * The throw-away databases this test file made and has not dropped yet, by name, each with a way to
+ * drop it. `createTestDatabase()` (tests/test-database.ts) adds every database it makes and takes it
+ * off again when its `drop()` worked; `tests/test-database-cleanup.ts` (a setup file) drops what is
+ * left when the file ends. Kept on the process, so every copy of these modules sees the same list.
+ */
+export function undroppedTestDatabases(): Map<string, () => Promise<void>> {
+  const store = globalThis as { [UNDROPPED]?: Map<string, () => Promise<void>> };
+  return store[UNDROPPED] ??= new Map();
+}
+
+/**
+ * Drops every database still on `undroppedTestDatabases()` and empties the list. Returns the names
+ * that were on it and, for any that could not be dropped, why. Called when a test file ends.
+ */
+export async function dropUndroppedTestDatabases(): Promise<{ names: string[]; problems: string[] }> {
+  const undropped = undroppedTestDatabases();
+  const names = [...undropped.keys()];
+  const problems: string[] = [];
+  for (const [name, drop] of undropped) {
+    await drop().catch((error: unknown) => problems.push(`${name}: ${String((error as Error)?.message ?? error)}`));
+  }
+  undropped.clear();
+  return { names, problems };
+}

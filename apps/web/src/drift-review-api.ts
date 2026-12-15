@@ -5,6 +5,7 @@ import type {
   DriftReviewStatus, DriftReviewTransitionRequest, UpdateDiscoveryScheduleRequest,
 } from '../../../packages/core/src/drift-review';
 import { respond } from './api-route';
+import { requestJson } from './json-body';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { getDriftReviewRuntime } from './runtime';
 
@@ -35,7 +36,7 @@ const answer = (
 });
 
 async function objectBody(request: Request): Promise<Record<string, unknown>> {
-  const value: unknown = await request.json().catch(() => null);
+  const value: unknown = await requestJson(request).catch(() => null);
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new InvalidDriftReviewRequest('A JSON object is required.');
   }

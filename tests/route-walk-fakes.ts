@@ -255,3 +255,74 @@ export const REDIRECTING_PAGES: Record<string, { answer: string; why: string }> 
   '/environments/[id]/github-deploy': { answer: 'REDIRECT /projects/', why: 'an older address: an Environment is shown under its project' },
   '/projects/[id]': { answer: 'REDIRECT /projects/', why: "a project's address opens its Environment (its default one) unless a project tab is asked for" },
 };
+
+const isElement = (node: unknown): node is { type: unknown; props: Record<string, unknown> } =>
+  Boolean(node) && typeof node === 'object' && typeof (node as { $$typeof?: unknown }).$$typeof === 'symbol' && 'props' in (node as object);
+
+/**
+ * What a page hands to the browser, rendered as Next.js renders it: a page's function returns
+ * elements, and an `async` component among them (one that reads the database itself, such as the
+ * records-copy line of an environment) runs only when the tree is rendered. Calling the page's
+ * function alone would never run it, so a write, a thrown error or a difference in what it shows
+ * would go unseen. Each `async` component is called with its props and replaced by what it returns,
+ * rendered in turn; other components are client components (or markup) and are not called, but the
+ * props handed to them are rendered. The result is plain data (`{ element, props }` for an element,
+ * functions and symbols left out, dates as text). The name of every async component that ran is
+ * added to `ran`. A thrown error (`notFound()` included) is passed on.
+ */
+export async function renderServerTree(node: unknown, ran: string[] = [], seen = new WeakSet<object>()): Promise<unknown> {
+  if (node === null || typeof node !== 'object') return typeof node === 'function' || typeof node === 'symbol' ? undefined : node;
+  if (seen.has(node)) return undefined;
+  seen.add(node);
+  if (Array.isArray(node)) {
+    const out: unknown[] = [];
+    for (const item of node) out.push(await renderServerTree(item, ran, seen));
+    return out;
+  }
+  if (isElement(node)) {
+    const { type, props } = node;
+    if (typeof type === 'function' && type.constructor.name === 'AsyncFunction') {
+      ran.push(type.name);
+      return renderServerTree(await (type as (props: unknown) => Promise<unknown>)(props ?? {}), ran, seen);
+    }
+    const name = typeof type === 'string' ? type
+      : (type as { displayName?: string; name?: string } | null)?.displayName ?? (type as { name?: string } | null)?.name ?? 'component';
+    return { element: name, props: await renderServerTree(props, ran, seen) };
+  }
+  if (node instanceof Date) return node.toISOString();
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) out[key] = await renderServerTree(value, ran, seen);
+  return out;
+}
+
+/**
+ * The failure message when an async server component never ran in a walk. `renderServerTree` calls
+ * only `async` components: it cannot tell a plain server component from a client one, so it does not
+ * call a plain one, and an async component that only a plain server component renders is never reached.
+ */
+export const ASYNC_NOT_RUN = 'These async server components never ran in a walked page. Show each in a page the walk ' +
+  'renders, or, if it is rendered only inside a plain (not async) server component, make that component async or render ' +
+  'it from the page directly: the walk calls only async components (renderServerTree in tests/route-walk-fakes.ts).';
+
+/**
+ * The names of the `async` server components the web app defines outside its pages and layouts
+ * (`export async function Name(` in a .tsx file): a walk that renders every page must have run
+ * each of them, or a component of that kind was added that no walked page shows.
+ */
+export async function asyncServerComponentNames(): Promise<string[]> {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const root = path.resolve(import.meta.dirname, '../apps/web/src');
+  const names: string[] = [];
+  const visit = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) visit(full);
+      else if (entry.name.endsWith('.tsx') && !/^(page|layout)\.tsx$/.test(entry.name)) {
+        for (const match of fs.readFileSync(full, 'utf8').matchAll(/^export (?:default )?async function ([A-Z]\w*)/gm)) names.push(match[1]!);
+      }
+    }
+  };
+  visit(root);
+  return names.sort();
+}

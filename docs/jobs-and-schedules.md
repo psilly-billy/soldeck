@@ -37,7 +37,11 @@ New executions run the updated image. Executions that are already running keep t
 | **Environment variables** | Optional, up to 100 plain key/value pairs (names up to 255 characters starting with a letter or underscore; values up to 32 KiB). Reserved names (`PORT`, `K_*`, `CLOUD_RUN_*`, `SOLDECK_*`, `X_GOOGLE_*`) are not allowed. | None |
 | **External databases** | Optional, up to 16 synced external Cloud SQL databases. | None |
 
-Unlike services, managed jobs support plain **Environment variables** (choose **Add variable**). Plain values are visible to anyone who can read the job's configuration, and they are stored in Soldeck's records bucket. For passwords and keys, bind a secret instead (see [Secrets](secrets.md)). To bind managed databases, secrets and buckets to a job, open those resources' forms.
+Like services, managed jobs support plain **Environment variables** (choose **Add variable**). Plain values are visible to anyone who can read the job's configuration, and they are stored in Soldeck's records bucket. For passwords and keys, bind a secret instead (see [Secrets](secrets.md)). To bind managed databases, secrets and buckets to a job, open those resources' forms.
+
+### Changes made outside Soldeck
+
+Soldeck changes only the environment variables it set on a job: the ones listed on the job in Soldeck now or at its last applied change, the ones it injects for secrets bound to the job, and the external databases variable. A setting Soldeck tried to set in an apply that then failed, stopped or was abandoned counts as Soldeck's too, until the next successful apply: that apply may have written it, so taking it out again in Soldeck removes it. A variable added in the Google Cloud console or with `gcloud run jobs update --update-env-vars` is kept by every later change Soldeck applies, also one that deletes another resource of the environment. The preview of a change that updates the job says so ("Job nightly keeps the variable DEBUG, set outside Soldeck."). Values never appear in the preview. To take over such a variable, add it in Soldeck with the same name; from then on Soldeck manages its value. Other job settings changed in the console, such as memory or the task timeout, are set back by the next change; the preview names each one first, and the change waits for your approval.
 
 ## The Job page
 
@@ -74,6 +78,8 @@ The **Executions** tab lists past and running executions with their status (**Su
 To run a managed job on a schedule, enter a five-field cron expression in **Schedule** when creating or editing the job (for example `0 2 * * *` for 02:00 every day). Soldeck creates a Cloud Scheduler job in the project's default region. Its time zone is fixed to **`Etc/UTC`**, and it triggers the Cloud Run job's `:run` endpoint.
 
 Open the job's **Schedule** tab to inspect its Cloud Scheduler trigger. You can choose **Pause** or **Resume**, then confirm with **Confirm pause** or **Confirm resume**. If you clear the **Schedule** field while editing a managed job, Soldeck asks you to tick a confirmation under **Confirm these changes** before deleting the Cloud Scheduler trigger.
+
+If the Cloud Scheduler API is turned off in the project, **Pause** and **Resume** change nothing and say so: "The Cloud Scheduler API (cloudscheduler.googleapis.com) is turned off in … Turn it on in APIs, then try again." Adding a schedule to a job turns the API on when you apply the change, as the preview says.
 
 ## Service accounts used
 

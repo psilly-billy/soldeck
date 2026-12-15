@@ -263,8 +263,9 @@ describe('a server process started with the front check', () => {
     });
     expect(pasted.status).toBe(303);
     expect(pasted.headers.location).toBe('/settings');
-    expect(pasted.headers['set-cookie']).toEqual([expect.stringMatching(/^soldeck_access=[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; SameSite=Strict/)]);
-    expect(pasted.headers['set-cookie']![0]).toContain(key.Cookie);
+    // Named for the port the browser opened, so a Soldeck on another port keeps a cookie of its own.
+    expect(pasted.headers['set-cookie']).toEqual([expect.stringMatching(new RegExp(`^soldeck_access_${server.port}=[A-Za-z0-9_-]{43}; Path=/; HttpOnly; SameSite=Strict`))]);
+    expect(pasted.headers['set-cookie']![0]).toContain(`=${readOrCreateAccessKey()};`);
     // A second time the link is used up.
     const again = await send(server.port, { path: '/api/access', method: 'POST', headers: FORM, body: `do=link&link=${ticket}` });
     expect(again.status).toBe(303);
@@ -630,7 +631,7 @@ describe('the front check: who is asking, and what it tells them', () => {
     const followed = await send(server.port, { path: `/api/access?link=${ticket}&next=%2Fsettings`, headers: { ...PAGE_VIEW, 'Sec-Fetch-Site': 'same-origin' } });
     expect(followed.status).toBe(303);
     expect(followed.headers.location).toBe('/settings');
-    expect(followed.headers['set-cookie']?.[0]).toContain(key.Cookie);
+    expect(followed.headers['set-cookie']?.[0]).toContain(`soldeck_access_${server.port}=${readOrCreateAccessKey()};`);
   });
 
   test('a request without a Host is refused, with or without the key', async () => {

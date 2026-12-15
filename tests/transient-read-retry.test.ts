@@ -64,7 +64,9 @@ describe('the project IAM policy read in the follow-up step', () => {
     const fetchImpl = iamFetch([429, 429, 429, 429, 429]);
     const sleep = vi.fn(async () => {});
     await expect(reconcileRuntimeCloudSqlIamMembers(env, [member], [], { fetchImpl, resolveToken: async () => 'token', readRetry: { sleep } }))
-      .rejects.toThrow('Could not inspect project IAM policy for "example-project" to reconcile roles/cloudsql.instanceUser (HTTP 429).');
+      .rejects.toThrow('Could not inspect project IAM policy for "example-project" to reconcile roles/cloudsql.instanceUser (HTTP 429). '
+        + 'Google Cloud is limiting requests from your account right now (HTTP 429, a per-minute quota), also after trying again for a while. '
+        + 'Wait a minute, then try again.');
     expect(reads(fetchImpl)).toBe(TRANSIENT_READ_DELAYS_MS.length + 1);
   });
 

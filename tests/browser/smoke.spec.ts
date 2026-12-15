@@ -3,7 +3,7 @@
 // console, any uncaught error in a page, and any failed request to Soldeck fails the test, before the
 // sign-in too: the start page asks only for what it may read before anyone has signed in.
 import { expect, test, type Page } from '@playwright/test';
-import { ACCESS_COOKIE_NAME, accessLinkUrl, createAccessLinkTicket } from '../../packages/core/src/local-access-key';
+import { accessCookieName, accessLinkUrl, createAccessLinkTicket } from '../../packages/core/src/local-access-key';
 import { browserSmokeSettings } from './settings';
 
 const settings = browserSmokeSettings();
@@ -62,7 +62,7 @@ test('link the browser, sign in, add a project and open the main screens', async
     await page.goto(link);
     await expect(page).toHaveURL(`${settings.baseUrl}/`);
     const cookies = await context.cookies(settings.baseUrl);
-    expect(cookies.map(cookie => cookie.name)).toContain(ACCESS_COOKIE_NAME);
+    expect(cookies.map(cookie => cookie.name)).toContain(accessCookieName(new URL(settings.baseUrl).port || '80'));
   });
 
   await test.step('sign in as the fake Google account', async () => {

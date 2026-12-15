@@ -138,6 +138,16 @@ Backups still work in the second folder. Its own Compose project has no containe
 
 Soldeck uses that container only after two checks. First, it is the only running container that publishes the address's port on this computer, and it runs the official PostgreSQL image. Second, it runs the same database server that `DATABASE_URL` reaches: Soldeck asks the server for its identity (its `system_identifier` and the time it started) once through `DATABASE_URL` and once inside the container, connected to the database named in `DATABASE_URL`, and the two answers must be equal. If either check fails, Soldeck uses the `pg_dump` installed on this computer when there is one, because it connects through `DATABASE_URL` itself. Otherwise the backup stops and says what it found and what to do. The first folder's container must be running for the second folder's backups. See [Take a backup](backup-and-restore.md#take-a-backup).
 
+## Two installs in one browser
+
+Two Soldeck folders on one computer run on two ports, for example `127.0.0.1:3000` and `127.0.0.1:3001`. A browser keeps cookies per host name and ignores the port, so both installs see the same cookies. Each cookie Soldeck sets therefore has the port in its name:
+
+- **The access cookie** (`soldeck_access_<port>`) that links the browser. Both installs use the same access key when you run them as the same user, so one link is enough for both. If one install keeps its key elsewhere (`SOLDECK_ACCESS_DIR`), each install has its own cookie, and linking one does not unlink the other.
+- **The "hide sensitive details" choice** (`soldeck-sensitive-preferences-<port>`). Each install remembers its own choice and shows it from the first moment a page appears.
+- **The GitHub setup cookie** (`soldeck_github_setup_<port>`), so two installs can connect GitHub at the same time.
+
+After an upgrade, a browser that was linked before keeps working: the older `soldeck_access` cookie is still accepted. The first page of each install may hide more than you chose (sensitive details, and project IDs if you hid them before) until that page has read your choice again; it never shows more. A GitHub setup that was halfway through asks you to start again.
+
 ## Rebuilding an environment from its records copy
 
 If another install is gone for good (for example, its database was lost or it was shut down without tearing down its environments), its resources stay read-only here. Each environment's records copy is in the project's records bucket, next to its state. Under **Records from another install** in the project's **Settings → Connection**, **Read records bucket** lists those copies, and **Rebuild this environment here** recreates the environment in this database with its original ids, resources and deployment sources. Nothing changes in Google Cloud and the state is not moved.

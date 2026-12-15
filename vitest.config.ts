@@ -94,7 +94,7 @@ export default defineConfig({
       reporter: ['text-summary', 'html', 'json-summary'],
       reportsDirectory: 'coverage',
     },
-    setupFiles: ['tests/database-guard.ts', 'tests/process-guard.ts'],
+    setupFiles: ['tests/database-guard.ts', 'tests/test-database-cleanup.ts', 'tests/process-guard.ts'],
     globalSetup: ['tests/global-setup.ts'],
     exclude: ['**/node_modules/**', '**/dist/**', '.scratch/**', 'tests/smoke/**', 'tests/browser/**'],
     // Tests never use the developer's real Google sign-in: no ADC file, no gcloud folder, and a

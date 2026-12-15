@@ -57,6 +57,14 @@ Changes that relax access or can delete stored data require ticking a box under 
 
 External buckets cannot be edited in Soldeck. Change their settings in the Google Cloud Console instead.
 
+### Changes made outside Soldeck
+
+Soldeck sets two kinds of lifecycle rule: **Delete objects after (days)** and **Noncurrent versions to keep**. A rule of either kind on the bucket is Soldeck's while you set that kind in Soldeck, or did at its last applied change, or tried to in an apply that then failed, stopped or was abandoned (until the next successful apply). Every other lifecycle rule, for example one added in the Google Cloud console that moves old objects to a colder storage class or deletes objects under a prefix, is kept by every later change Soldeck applies, also one that deletes another resource of the environment. The preview of a change that updates the bucket says so ("Bucket uploads keeps 1 lifecycle rule added outside Soldeck."). A rule of a kind Soldeck sets that was changed in the console is set back to the value saved in Soldeck; the preview names it first, and the change waits for your approval. To take over a rule made in the console, set the same kind in Soldeck: Soldeck's rule then replaces it. Kept rules come after Soldeck's own rules; their order does not change what they do.
+
+One kind of rule cannot be kept when Soldeck writes the bucket's lifecycle rules: a rule whose only condition is zero, such as "age 0 days" (a common way to act on every object at once). The OpenTofu provider leaves a zero out of what it sends unless told otherwise, and it does not read that setting from Google Cloud, so the rule could reach Cloud Storage with no condition at all, which Cloud Storage refuses. While a change leaves the lifecycle rules as they are (for example it changes only the storage class), such a rule stays untouched. A change that writes them (you changed **Delete objects after**, for example) says in its preview that it removes that rule and waits for your approval; add the rule again in the console afterwards if you still need it.
+
+Other bucket settings changed in the console, such as CORS rules or the retention policy, are set back by the next change, after the same warning (see [Known limits](known-limits.md)).
+
 ## Emptying and deleting a Bucket
 
 Deleting a bucket requires `storage.buckets.delete` on your signed-in Google account. Soldeck refuses to delete a bucket with a **locked retention policy**: Google Cloud does not delete files that are still under retention, so the deletion would stop halfway with part of the files gone. Soldeck reads the bucket in Google Cloud when you ask, and again when it prepares the deletion, and nothing is deleted if the lock is on. Delete such a bucket in the Google Cloud console once every file is past its retention time.

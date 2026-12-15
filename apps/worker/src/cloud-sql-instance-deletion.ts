@@ -21,6 +21,7 @@ import type { CloudSqlInstanceDeletion, DatabaseDeletionBackup } from '../../../
 import { sleepWithSignal } from './structural-transient-retry';
 import { googleFetch, isGoogleRead, isTransientAnswer, transientReadMessage, type TransientReadOptions } from '@soldeck/gcp/transient-read';
 import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
+import { readGoogleBody, readGoogleError } from '@soldeck/gcp/google-json';
 
 const SQL_INSTANCE = 'google_sql_database_instance';
 const API = 'https://sqladmin.googleapis.com/v1/projects/';
@@ -125,17 +126,18 @@ export function fetchCloudSqlHttp(token: string, fetcher: typeof fetch = (...arg
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
         ...(init.signal ? { signal: init.signal } : {}),
       }, { ...readRetry, timeoutMs: isGoogleRead(method, url) ? 30_000 : 0 });
-      const text = await response.text();
-      let parsed: unknown = undefined;
-      try { parsed = text ? JSON.parse(text) : undefined; } catch { /* not JSON */ }
       if (!response.ok) {
-        if (isGoogleRead(method, url) && isTransientAnswer(response.status, parsed)) {
+        const payload = await readGoogleError(response);
+        if (isGoogleRead(method, url) && isTransientAnswer(response.status, payload)) {
           throw new CloudSqlHttpError(response.status, transientReadMessage(url, response.status));
         }
-        const message = (parsed as { error?: { message?: unknown } } | undefined)?.error?.message;
+        const message = payload?.error?.message;
         throw new CloudSqlHttpError(response.status, typeof message === 'string' && message ? message : `HTTP ${response.status}`);
       }
-      return parsed as T;
+      // A success whose body is empty or not JSON is no operation to follow: callers treat it as an
+      // unknown outcome, never as a refusal (a delete that was answered 200 may have started).
+      const body = await readGoogleBody(response);
+      return (body.kind === 'json' ? body.value : undefined) as T;
     },
   };
 }
@@ -164,9 +166,10 @@ const isNotFound = (error: unknown) => error instanceof CloudSqlHttpError && err
 async function waitFor(input: DeleteCloudSqlInstancesInput, operation: SqlOperation, what: string) {
   const sleep = input.sleep ?? sleepWithSignal;
   const deadline = Date.now() + (input.timeoutMs ?? 45 * 60_000);
-  let current = operation;
-  while (current.status !== 'DONE') {
-    if (!current.name) throw new Error(`Cloud SQL did not return an operation for ${what}.`);
+  // An answer that was not JSON leaves no operation (CloudSqlHttp.json): an unknown outcome, said plainly.
+  let current: SqlOperation | undefined = operation;
+  while (current?.status !== 'DONE') {
+    if (!current?.name) throw new Error(`Cloud SQL did not return an operation for ${what}.`);
     if (Date.now() > deadline) throw new Error(`Cloud SQL did not finish ${what} in time. Check the instance in Google Cloud.`);
     await sleep(input.pollIntervalMs ?? 5_000, input.signal);
     current = await input.http.json<SqlOperation>(

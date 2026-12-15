@@ -123,6 +123,15 @@ variable "jobs" {
       name  = string
       value = string
     })), [])
+    # Variables someone set on the live job outside Soldeck (Cloud Console, gcloud). The runner reads
+    # them from the refreshed plan and passes them back unchanged, so an apply never removes them.
+    # Each is a plain value, or a Secret Manager reference (secret and version) exactly as Cloud Run returned it.
+    kept_env = optional(list(object({
+      name    = string
+      value   = optional(string)
+      secret  = optional(string)
+      version = optional(string)
+    })), [])
     # Null keeps the Cloud Run defaults (3 retries, 10 minute task timeout).
     max_retries  = optional(number)
     task_timeout = optional(string)
@@ -137,9 +146,10 @@ variable "jobs" {
         && length(job.env) <= 100
         && length(job.env) == length(toset([for variable in job.env : variable.name]))
         && alltrue([for variable in job.env : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", variable.name)) && !startswith(upper(variable.name), "SOLDECK_") && !startswith(upper(variable.name), "CLOUD_RUN_")])
+        && alltrue([for variable in job.kept_env : (variable.secret == null) != (variable.value == null)])
       )
     ])
-    error_message = "Job retries must be 0-10, task timeouts whole seconds, and environment variables unique, valid names that Cloud Run and Soldeck do not reserve."
+    error_message = "Job retries must be 0-10, task timeouts whole seconds, environment variables unique, valid names that Cloud Run and Soldeck do not reserve, and each kept variable either a value or a secret reference."
   }
 }
 
@@ -164,6 +174,12 @@ variable "databases" {
     pg_stat_statements       = optional(bool)
     deletion_protection      = optional(bool, false)
     database_flags           = optional(map(string), {})
+    # Flags someone set on the live instance outside Soldeck (Cloud Console, gcloud), by name. The
+    # runner reads them from the refreshed plan and passes them back unchanged, so an apply never
+    # removes them. Never a flag Soldeck sets now or set at its last apply.
+    kept_flags = optional(map(string), {})
+    # The same for each read replica, by replica name.
+    replica_kept_flags = optional(map(map(string)), {})
     read_replicas = optional(list(object({
       name              = string
       region            = optional(string)
@@ -278,6 +294,33 @@ variable "buckets" {
     # Each set value adds a Delete lifecycle rule.
     lifecycle_delete_after_days           = optional(number)
     lifecycle_noncurrent_versions_to_keep = optional(number)
+    # Lifecycle rules someone added to the live bucket outside Soldeck (Cloud Console, gcloud), in
+    # their order. The runner reads them from the refreshed plan and passes them back unchanged, so an
+    # apply never removes them. Never a rule of a kind Soldeck sets (delete after days, keep noncurrent
+    # versions) while Soldeck sets that kind now or set it at its last apply.
+    kept_lifecycle_rules = optional(list(object({
+      action = object({
+        type          = string
+        storage_class = optional(string)
+      })
+      condition = object({
+        age                                     = optional(number)
+        created_before                          = optional(string)
+        custom_time_before                      = optional(string)
+        days_since_custom_time                  = optional(number)
+        days_since_noncurrent_time              = optional(number)
+        matches_prefix                          = optional(list(string))
+        matches_storage_class                   = optional(list(string))
+        matches_suffix                          = optional(list(string))
+        noncurrent_time_before                  = optional(string)
+        num_newer_versions                      = optional(number)
+        send_age_if_zero                        = optional(bool)
+        send_days_since_custom_time_if_zero     = optional(bool)
+        send_days_since_noncurrent_time_if_zero = optional(bool)
+        send_num_newer_versions_if_zero         = optional(bool)
+        with_state                              = optional(string)
+      })
+    })), [])
   }))
   default = {}
 

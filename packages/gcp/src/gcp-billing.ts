@@ -16,6 +16,7 @@ import {
 import { GCP_SERVICE_NAME_PATTERN } from '../../core/src/apis';
 import { GcpCredentialsError } from './gcp-user-credentials';
 import { GcpUserTokenProvider } from './gcp-token-provider';
+import { GoogleInvalidAnswerError, readGoogleError, readGoogleJson } from './google-json';
 import { googleFetch, isGoogleRead, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
 
 export type { BillingPort } from '../../core/src/billing';
@@ -80,7 +81,7 @@ function providerError(api: string, status: number, error: GoogleError = {}, con
     } else if (consumerProjectId && GCP_PROJECT_ID_PATTERN.test(consumerProjectId)) {
       targetProjectId = consumerProjectId;
     }
-    return new BillingError('api_disabled', 'A required Google Cloud API is disabled.', 503,
+    return new BillingError('api_disabled', `The ${service} API is turned off${targetProjectId ? ` in ${targetProjectId}` : ''}.`, 503,
       { api: service, message: `Enable ${service} in Google Cloud.`,
         ...(targetProjectId && typeof service === 'string' && GCP_SERVICE_NAME_PATTERN.test(service) && service.trim() === service && {
           enableApi: { serviceName: service, projectId: targetProjectId },
@@ -262,13 +263,13 @@ export class GcpBillingAdapter implements BillingPort {
         ...init, signal, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       }, { ...this.readRetry, idempotent });
       if (!response.ok) {
-        const body = await response.json().catch(() => null);
+        const body = await readGoogleError(response);
         if (read && isTransientAnswer(response.status, body)) {
           // Still failing after its retries: name what could not be read and what to do.
           throw new BillingError(response.status === 408 || response.status === 504 ? 'provider_timeout' : 'provider_unavailable',
             transientReadMessage(url, response.status), response.status === 408 || response.status === 504 ? 504 : 503);
         }
-        const rawError: GoogleError = body?.error && typeof body.error === 'object' ? body.error : {};
+        const rawError: GoogleError = body?.error ?? {};
         const rawConsumer = extractErrorConsumer(rawError);
         const numberMatch = rawConsumer ? CONSUMER_PROJECT_NUMBER_PATTERN.exec(rawConsumer) : null;
         if (numberMatch) {
@@ -279,7 +280,7 @@ export class GcpBillingAdapter implements BillingPort {
               { signal, headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' } }, this.readRetry,
             );
             if (lookup.ok) {
-              const proj = (await lookup.json().catch(() => null)) as { projectId?: unknown } | null;
+              const proj = await readGoogleJson<{ projectId?: unknown }>(lookup).catch(() => null);
               if (typeof proj?.projectId === 'string' && GCP_PROJECT_ID_PATTERN.test(proj.projectId)) {
                 resolvedId = proj.projectId;
               }
@@ -301,16 +302,17 @@ export class GcpBillingAdapter implements BillingPort {
         }
         throw providerError(api, response.status, rawError, consumerProjectId);
       }
-      const body = await response.json();
-      if (!body || typeof body !== 'object' || Array.isArray(body)) throw providerError(api, 400);
-      return body as T;
+      return await readGoogleJson<T>(response);
     } catch (error) {
       if (error instanceof BillingError) throw error;
       if (signal.aborted) throw providerError(api, 504);
       if (error instanceof GcpCredentialsError && (error.status === 401 || error.status === 403)) {
         throw new BillingError('permission_denied', error.message, error.status, { message: error.message });
       }
-      throw providerError(api, error instanceof SyntaxError ? 400 : 503);
+      if (error instanceof GoogleInvalidAnswerError) {
+        throw new BillingError('provider_error', error.message, 502);
+      }
+      throw providerError(api, 503);
     }
   }
 

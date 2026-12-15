@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { createDatabase, databaseUrlFromEnv, migrate } from '../packages/db/src/index';
-import { adminQueryProblem, testConnectionProblem } from './database-guard';
+import { adminQueryProblem, dropUndroppedTestDatabases, testConnectionProblem, undroppedTestDatabases } from './database-guard';
 import {
   ADMIN_APPLICATION_NAME, adminDatabaseUrl, createAdminConnection, createTestDatabase, isTestDatabaseName,
   oldTemplatesToDrop, sweepStaleTestDatabases, testDatabaseCreatedAt, testDatabaseName,
@@ -74,6 +74,21 @@ describe('test database guard against a real server (PostgreSQL)', () => {
     const admin = createAdminConnection();
     cleanups.push(() => admin.end());
     expect((await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [database.name])).rowCount).toBe(0);
+  });
+
+  test('a database a test file did not drop is dropped when the file ends, and named', async () => {
+    const forgotten = await createTestDatabase();
+    const dropped = await createTestDatabase();
+    await dropped.drop();
+    expect([...undroppedTestDatabases().keys()]).toEqual([forgotten.name]);
+    const admin = createAdminConnection();
+    cleanups.push(() => admin.end());
+    expect((await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [forgotten.name])).rowCount).toBe(1);
+    // What tests/test-database-cleanup.ts does after the file's own afterAll hooks, before it fails the file.
+    await expect(dropUndroppedTestDatabases()).resolves.toEqual({ names: [forgotten.name], problems: [] });
+    expect((await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [forgotten.name])).rowCount).toBe(0);
+    expect(undroppedTestDatabases().size).toBe(0);
+    await forgotten.drop();
   });
 
   test('the sweep drops stale test databases and keeps fresh ones', async () => {

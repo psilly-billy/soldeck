@@ -27,6 +27,7 @@ import {
   GcpReadUnavailableError,
   sanitizeMessage,
 } from './gcp-api-error';
+import { GoogleInvalidAnswerError, readGoogleError, readGoogleJson } from './google-json';
 
 export type GcpFetch = typeof fetch;
 
@@ -145,8 +146,12 @@ export class GcpUserTokenProvider {
     // 429/503 (Google did not do it). A 409/412 after such a resend is checked by reading the resource
     // back (it may be the first try's own change); any other 409/412 goes back to the caller.
     const guarded = !read && isEtagGuardedWrite(init.method, url, init.body);
-    const readBack = (target: string, request: RequestInit) =>
-      this.requestJson<unknown>(projectId, target, { ...request, ...(init.signal ? { signal: init.signal } : {}) }, secretsToRedact, requestTimeoutMs);
+    // An empty answer is no policy and no service: the outcome stays unknown.
+    const readBack = async (target: string, request: RequestInit) => {
+      const current = await this.requestJson<Record<string, unknown>>(projectId, target,
+        { ...request, ...(init.signal ? { signal: init.signal } : {}) }, secretsToRedact, requestTimeoutMs);
+      return Object.keys(current).length ? current : null;
+    };
     const retry = { ...this.readRetry, signal: init.signal, deadlineAt };
     const send = () => read ? readWithRetry(sendOnce, retry)
       : guarded ? sendEtagGuardedWrite(sendOnce, readBack, init.method, url, init.body, retry) : sendOnce();
@@ -170,7 +175,7 @@ export class GcpUserTokenProvider {
     }
 
     if (!response.ok) {
-      let payload = (await response.json().catch(() => undefined)) as GcpErrorPayload | undefined;
+      let payload: GcpErrorPayload | undefined = await readGoogleError(response);
       if (quotaProject && response.status === 403 && isUserProjectDenied(payload)) {
         // The account may not bill API quota to this project: ask again without naming a quota project.
         rememberQuotaProjectRefused(quotaProject);
@@ -181,7 +186,7 @@ export class GcpUserTokenProvider {
           init.signal?.throwIfAborted();
           throw new GcpApiError('GCP API request could not be sent.', 502, safeEndpoint());
         }
-        payload = response.ok ? undefined : (await response.json().catch(() => undefined)) as GcpErrorPayload | undefined;
+        payload = response.ok ? undefined : await readGoogleError(response);
       }
       if (!response.ok) {
         // A read that still failed after its retries says what could not be read and what to do.
@@ -197,13 +202,12 @@ export class GcpUserTokenProvider {
       }
     }
 
-    if (response.status === 204) {
-      return {} as T;
-    }
-    try { return (await response.json()) as T; }
-    catch {
+    // An empty body is an empty answer; a body that is not JSON (a proxy's page) is an invalid answer (google-json.ts).
+    try { return await readGoogleJson<T>(response); }
+    catch (error) {
       init.signal?.throwIfAborted();
-      throw new GcpApiError('GCP API returned an invalid JSON response.', 502, safeEndpoint());
+      throw new GcpApiError(error instanceof GoogleInvalidAnswerError ? error.message : 'GCP API returned an invalid JSON response.',
+        502, safeEndpoint());
     }
   }
 

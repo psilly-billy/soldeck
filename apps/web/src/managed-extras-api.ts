@@ -83,7 +83,7 @@ export function managedExtrasRoute(type: ManagedExtraType, get: GetExtras = getM
         const actor = await authorizeRequest(request);
         const extras = await get(actor);
         const raw: unknown = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/json'
-          ? await request.json().catch(() => undefined) : undefined;
+          ? await requestJson(request).catch(() => undefined) : undefined;
         // A bodyless delete is re-sent with `{ confirmOverrides }` once the user accepts its warnings.
         const { body: confirmation, confirmed } = splitConfirmOverrides(raw);
         if (type !== 'bucket' && type !== 'database') {

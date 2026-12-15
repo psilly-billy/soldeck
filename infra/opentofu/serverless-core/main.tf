@@ -133,6 +133,7 @@ locals {
       for replica in db.read_replicas : "${db_id}/${replica.name}" => {
         deletion_protection      = db.deletion_protection
         database_flags           = db.database_flags
+        kept_flags               = lookup(db.replica_kept_flags, replica.name, {})
         primary_id               = db_id
         primary_label            = lower(replace(db_id, "/[^a-zA-Z0-9_-]/", "-"))
         name                     = replica.name
@@ -396,6 +397,23 @@ resource "google_cloud_run_v2_job" "jobs" {
             }
           }
         }
+        # Variables set outside Soldeck, passed back as they are so that no apply removes them.
+        dynamic "env" {
+          for_each = each.value.kept_env
+          content {
+            name  = env.value.name
+            value = env.value.value
+            dynamic "value_source" {
+              for_each = env.value.secret == null ? [] : [env.value]
+              content {
+                secret_key_ref {
+                  secret  = value_source.value.secret
+                  version = value_source.value.version
+                }
+              }
+            }
+          }
+        }
       }
 
       dynamic "vpc_access" {
@@ -533,15 +551,16 @@ resource "google_sql_database_instance" "databases" {
       }
     }
 
+    # The flags Soldeck sets, after the flags kept from outside Soldeck (never the same names).
     dynamic "database_flags" {
-      for_each = {
+      for_each = merge(each.value.kept_flags, {
         for name, value in merge(each.value.database_flags, {
           "cloudsql.iam_authentication" = each.value.iam_auth_enabled ? "on" : null
           "max_connections"             = each.value.max_connections == null ? null : tostring(each.value.max_connections)
           "log_min_duration_statement"  = each.value.log_min_duration_ms == null ? null : tostring(each.value.log_min_duration_ms)
           "pg_stat_statements.track"    = each.value.pg_stat_statements == null ? null : (each.value.pg_stat_statements ? "top" : "none")
         }) : name => value if value != null
-      }
+      })
       content {
         name  = database_flags.key
         value = database_flags.value
@@ -587,15 +606,16 @@ resource "google_sql_database_instance" "read_replicas" {
       soldeck-primary-resource = each.value.primary_label
     })
 
+    # The flags Soldeck sets, after the flags kept from outside Soldeck (never the same names).
     dynamic "database_flags" {
-      for_each = {
+      for_each = merge(each.value.kept_flags, {
         for name, value in merge(each.value.database_flags, {
           "cloudsql.iam_authentication" = each.value.iam_auth_enabled ? "on" : null
           "max_connections"             = each.value.max_connections == null ? null : tostring(each.value.max_connections)
           "log_min_duration_statement"  = each.value.log_min_duration_ms == null ? null : tostring(each.value.log_min_duration_ms)
           "pg_stat_statements.track"    = each.value.pg_stat_statements == null ? null : (each.value.pg_stat_statements ? "top" : "none")
         }) : name => value if value != null
-      }
+      })
       content {
         name  = database_flags.key
         value = database_flags.value
@@ -680,6 +700,34 @@ resource "google_storage_bucket" "buckets" {
       }
       action {
         type = "Delete"
+      }
+    }
+  }
+
+  # Rules added outside Soldeck, passed back as they are so that no apply removes them.
+  dynamic "lifecycle_rule" {
+    for_each = each.value.kept_lifecycle_rules
+    content {
+      condition {
+        age                                     = lifecycle_rule.value.condition.age
+        created_before                          = lifecycle_rule.value.condition.created_before
+        custom_time_before                      = lifecycle_rule.value.condition.custom_time_before
+        days_since_custom_time                  = lifecycle_rule.value.condition.days_since_custom_time
+        days_since_noncurrent_time              = lifecycle_rule.value.condition.days_since_noncurrent_time
+        matches_prefix                          = lifecycle_rule.value.condition.matches_prefix
+        matches_storage_class                   = lifecycle_rule.value.condition.matches_storage_class
+        matches_suffix                          = lifecycle_rule.value.condition.matches_suffix
+        noncurrent_time_before                  = lifecycle_rule.value.condition.noncurrent_time_before
+        num_newer_versions                      = lifecycle_rule.value.condition.num_newer_versions
+        send_age_if_zero                        = lifecycle_rule.value.condition.send_age_if_zero
+        send_days_since_custom_time_if_zero     = lifecycle_rule.value.condition.send_days_since_custom_time_if_zero
+        send_days_since_noncurrent_time_if_zero = lifecycle_rule.value.condition.send_days_since_noncurrent_time_if_zero
+        send_num_newer_versions_if_zero         = lifecycle_rule.value.condition.send_num_newer_versions_if_zero
+        with_state                              = lifecycle_rule.value.condition.with_state
+      }
+      action {
+        type          = lifecycle_rule.value.action.type
+        storage_class = lifecycle_rule.value.action.storage_class
       }
     }
   }

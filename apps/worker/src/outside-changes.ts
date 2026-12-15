@@ -422,14 +422,25 @@ export function describeOutsideChanges(
  * made, so applying the saved preview would undo or remove what they did without naming it. Output-
  * only fields and what Soldeck itself writes outside OpenTofu (deploys, traffic) are not compared.
  * Returns each resource's label and name, in plan order.
+ *
+ * `unread`: the preview was made without reading Google Cloud (`tofu plan -refresh=false`, an API
+ * its resources need was off), from what OpenTofu stored at Soldeck's last apply. Then what Soldeck
+ * writes outside OpenTofu is compared too: OpenTofu ignores a Job's or Service's image, a Service's
+ * traffic and a Database's activation policy and labels, so it plans the value it has, which for an
+ * unread preview is the stored one (the image of the last structural apply, a database that was
+ * running then). What each resource would be set to (`after`) and what the plan does to it are
+ * compared as well, so the saved plan is applied only when it is exactly what a plan made now would do.
  */
-export function changedSincePreview(saved: TofuPlanView, now: TofuPlanView): string[] {
+export function changedSincePreview(saved: TofuPlanView, now: TofuPlanView, unread = false): string[] {
   const managed = (view: TofuPlanView) => new Map(((view.resource_changes ?? []) as Change[])
     .filter(change => change.mode === 'managed').map(change => [change.address, change]));
   const before = managed(saved);
   const after = managed(now);
   const names = planNameMap([], saved);
   const changed: string[] = [];
+  const ignored = (type: string, path: string) => unread
+    ? NOISE_ATTRIBUTES.has(path.split('.')[0]!) || (OUTPUT_ONLY[type] ?? []).some(parent => within(path, parent))
+    : noise(type, path);
   for (const address of new Set([...before.keys(), ...after.keys()])) {
     const previous = before.get(address);
     const current = after.get(address);
@@ -438,7 +449,11 @@ export function changedSincePreview(saved: TofuPlanView, now: TofuPlanView): str
     if (!differs) {
       const paths: Segment[][] = [];
       changedPaths(previous!.change.before ?? null, current!.change.before ?? null, undefined, [], paths);
-      differs = paths.some(path => !noise(change.type, display(path)));
+      if (unread) {
+        changedPaths(previous!.change.after ?? null, current!.change.after ?? null, current!.change.after_unknown, [], paths);
+        differs = previous!.change.actions.join(',') !== current!.change.actions.join(',');
+      }
+      differs ||= paths.some(path => !ignored(change.type, display(path)));
     }
     if (!differs) continue;
     const shownName = planResourceName(names, change.index, change.name ?? '');

@@ -24,7 +24,26 @@ import {
 import { homedir } from 'node:os';
 import { posix, win32 } from 'node:path';
 
+/**
+ * The name the access cookie had before each port got its own (`accessCookieName`). A browser that
+ * holds it is still let in by every Soldeck that holds the same key; nothing sets it any more.
+ */
 export const ACCESS_COOKIE_NAME = 'soldeck_access';
+/** A name the access cookie may have: the old one, or the old one and a port. */
+const ACCESS_COOKIE_NAME_PATTERN = /^soldeck_access(?:_[1-9][0-9]{0,4})?$/;
+
+/**
+ * The access cookie's name for the Soldeck a browser reaches on `port`. Browsers keep cookies per
+ * host name and ignore the port, so with one name for every port two Soldecks on one computer that
+ * hold different keys (a folder with its own `SOLDECK_ACCESS_DIR`) would overwrite each other's
+ * cookie, and linking one would unlink the other. With a name per port each keeps its own. Every
+ * Soldeck accepts the key under any of these names (`accessCookieValues`), so Soldecks that share
+ * the key (the usual case: one key per user account) still need only one link between them.
+ */
+export function accessCookieName(port: string): string {
+  if (!/^[1-9][0-9]{0,4}$/.test(port)) throw new Error(`Not a port: ${port}`);
+  return `${ACCESS_COOKIE_NAME}_${port}`;
+}
 /** 400 days: the longest a browser keeps a cookie. */
 export const ACCESS_COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
 /** How long a one-time link works. */
@@ -248,14 +267,17 @@ export function secretsEqual(a: string, b: string): boolean {
   return timingSafeEqual(digest(a), digest(b));
 }
 
-/** Every value sent under the access cookie's name in a `Cookie` header (a browser may send several). */
+/**
+ * Every value sent under one of the access cookie's names in a `Cookie` header: the name of any port
+ * and the old name (a browser sends the cookies of every port of the host, and may send several).
+ */
 export function accessCookieValues(cookieHeader: string | null | undefined): string[] {
   if (!cookieHeader) return [];
   const values: string[] = [];
   for (const part of cookieHeader.split(';')) {
     const separator = part.indexOf('=');
     if (separator === -1) continue;
-    if (part.slice(0, separator).trim() !== ACCESS_COOKIE_NAME) continue;
+    if (!ACCESS_COOKIE_NAME_PATTERN.test(part.slice(0, separator).trim())) continue;
     let value = part.slice(separator + 1).trim();
     if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
     values.push(value);
@@ -277,12 +299,13 @@ export function accessCookieHeader(key: string): string {
 }
 
 /**
- * The `Set-Cookie` value that links a browser. `HttpOnly`: page scripts cannot read it.
- * `SameSite=Strict`: the browser sends it only with requests that Soldeck's own pages make, never
- * with one another site started. No `Secure`: Soldeck is plain http on this computer.
+ * The `Set-Cookie` value that links a browser to the Soldeck it reaches on `port` (the port in the
+ * address the browser opened). `HttpOnly`: page scripts cannot read it. `SameSite=Strict`: the
+ * browser sends it only with requests that Soldeck's own pages make, never with one another site
+ * started. No `Secure`: Soldeck is plain http on this computer.
  */
-export function accessSetCookie(key: string): string {
-  return `${ACCESS_COOKIE_NAME}=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${ACCESS_COOKIE_MAX_AGE_SECONDS}`;
+export function accessSetCookie(key: string, port: string): string {
+  return `${accessCookieName(port)}=${key}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${ACCESS_COOKIE_MAX_AGE_SECONDS}`;
 }
 
 function ticketHash(ticket: string): string {

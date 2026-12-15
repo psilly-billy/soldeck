@@ -2,6 +2,7 @@ import {
   EnvironmentLockedError, InvalidManagedResource, ManagedResourceNotFound,
 } from '../../../packages/core/src/managed-resources';
 import { respond } from './api-route';
+import { requestJson } from './json-body';
 import { authorizeRequest } from './auth';
 import { getManagedResources } from './managed-resources-api';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
@@ -16,7 +17,7 @@ export function deleteService(environmentId: string, request: Request, get = get
     // empty one, so the content type (not `request.body`) says whether there is JSON to read.
     const isJson = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() === 'application/json';
     if (isJson) {
-      const parsed = splitConfirmOverrides(await request.json().catch(() => null) as { serviceId?: unknown } | null);
+      const parsed = splitConfirmOverrides(await requestJson(request).catch(() => null) as { serviceId?: unknown } | null);
       confirmed = parsed.confirmed;
       if (serviceId === null) serviceId = parsed.body?.serviceId;
     } else if (serviceId === null && request.body !== null) {

@@ -22,6 +22,7 @@ import {
   replaceRecordsCopyWithDatabase, takeOverInstall,
 } from '../../../packages/db/src/install-identity';
 import { respond } from './api-route';
+import { requestJson } from './json-body';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { getRuntime } from './runtime';
 
@@ -64,7 +65,7 @@ async function jsonBody(request: Request): Promise<Record<string, unknown> | nul
     throw new InstallTakeOverError('Send an application/json request body.', 415);
   }
   try {
-    const body = await request.json() as unknown;
+    const body = await requestJson(request);
     return body && typeof body === 'object' ? body as Record<string, unknown> : null;
   } catch {
     throw new InstallTakeOverError('Invalid JSON body.', 400);

@@ -19,6 +19,7 @@ import {
   serializeSensitiveCookie,
   splitServiceAccountEmail,
 } from '../apps/web/src/components/sensitive';
+import { portOfHost, sensitiveCookieName } from '../apps/web/src/lib/sensitive-preferences';
 import { AccountMenu } from '../apps/web/src/components/app-shell';
 import { PrivacySettings } from '../apps/web/src/app/settings/privacy-settings';
 import { InstallPanel } from '../apps/web/src/components/workspace/install-panel';
@@ -29,17 +30,20 @@ import {
   formatWorkspaceTitle,
 } from '../apps/web/src/lib/page-titles';
 
-const { cookiesMock, resolvePageAuthMock, getApplicationsRuntimeMock } = vi.hoisted(() => ({
+const { cookiesMock, headersMock, resolvePageAuthMock, getApplicationsRuntimeMock } = vi.hoisted(() => ({
   cookiesMock: vi.fn(),
+  headersMock: vi.fn(async () => new Headers({ host: '127.0.0.1:3001' })),
   resolvePageAuthMock: vi.fn(),
   getApplicationsRuntimeMock: vi.fn(),
 }));
 
 vi.mock('next/headers', () => ({
   cookies: cookiesMock,
+  headers: headersMock,
 }));
 vi.mock('../apps/web/node_modules/next/headers.js', () => ({
   cookies: cookiesMock,
+  headers: headersMock,
 }));
 vi.mock('@/server-auth', () => ({ resolvePageAuth: resolvePageAuthMock }));
 vi.mock('../apps/web/src/server-auth', () => ({ resolvePageAuth: resolvePageAuthMock }));
@@ -52,8 +56,15 @@ import {
 } from '../apps/web/src/app/projects/workspace-page';
 import { readServerSensitivePreferences } from '../apps/web/src/lib/sensitive-server';
 
+/** The mirror cookie of this page (jsdom's address has a port, as Soldeck's has). */
+const PAGE_COOKIE = sensitiveCookieName(portOfHost(window.location.host));
+/** The mirror cookie of the Soldeck the server side of these tests runs as (`headersMock`: port 3001). */
+const SERVER_COOKIE = sensitiveCookieName('3001');
+
 function clearCookie() {
-  document.cookie = `${SENSITIVE_COOKIE_NAME}=; Path=/; Max-Age=0; SameSite=Strict`;
+  for (const name of [PAGE_COOKIE, SENSITIVE_COOKIE_NAME, sensitiveCookieName('3002')]) {
+    document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Strict`;
+  }
 }
 
 /** Collects text inside nodes that are NOT hidden via `visibility: hidden` or `aria-hidden="true"`. */
@@ -362,13 +373,13 @@ describe('Preferences, persistence, cookie mirror, and broken localStorage', () 
     expect(hideProjectsSwitch.getAttribute('aria-checked')).toBe('true');
     expect(JSON.parse(window.localStorage.getItem(SENSITIVE_STORAGE_KEY)!))
       .toEqual({ hideSensitive: true, hideProjectIds: true });
-    expect(document.cookie).toContain(`${SENSITIVE_COOKIE_NAME}=s1p1`);
+    expect(document.cookie).toContain(`${PAGE_COOKIE}=s1p1`);
 
     fireEvent.click(hideDetailsSwitch);
     expect(hideDetailsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(JSON.parse(window.localStorage.getItem(SENSITIVE_STORAGE_KEY)!))
       .toEqual({ hideSensitive: false, hideProjectIds: true });
-    expect(document.cookie).toContain(`${SENSITIVE_COOKIE_NAME}=s0p1`);
+    expect(document.cookie).toContain(`${PAGE_COOKIE}=s0p1`);
 
     // Remounting restores persisted preferences from localStorage.
     unmount();
@@ -450,7 +461,7 @@ describe('Page titles with "Also hide project IDs" on and off', () => {
 
   it('reads the cookie on the server so first-render generateMetadata omits project IDs when enabled', async () => {
     cookiesMock.mockResolvedValue({
-      get: (name: string) => (name === SENSITIVE_COOKIE_NAME ? { value: 's1p1' } : undefined),
+      get: (name: string) => (name === SERVER_COOKIE ? { value: 's1p1' } : undefined),
     });
     expect(await readServerSensitivePreferences()).toEqual({ hideSensitive: true, hideProjectIds: true });
 
@@ -476,12 +487,52 @@ describe('Page titles with "Also hide project IDs" on and off', () => {
 
     // With cookie off, project ID appears in titles as before.
     cookiesMock.mockResolvedValue({
-      get: (name: string) => (name === SENSITIVE_COOKIE_NAME ? { value: 's1p0' } : undefined),
+      get: (name: string) => (name === SERVER_COOKIE ? { value: 's1p0' } : undefined),
     });
     expect(await generateEnvironmentWorkspaceMetadata({
       params: Promise.resolve({ id: 'target-1', envId: 'env-1' }),
       searchParams: Promise.resolve({ tab: 'resources' }),
     })).toEqual({ title: 'Resources · default · example-project' });
+  });
+});
+
+describe('An address without a port', () => {
+  it('reads the cookie the page wrote for https on the default port, also when the server is not told the protocol', async () => {
+    // Behind a local https proxy on port 443 the page names its cookie from location.protocol: ...-443.
+    const jar = new Map([[sensitiveCookieName(portOfHost('soldeck.example.test', 'https:')), 's1p1']]);
+    cookiesMock.mockResolvedValue({ get: (name: string) => (jar.has(name) ? { value: jar.get(name) } : undefined) });
+    headersMock.mockResolvedValueOnce(new Headers({ host: 'soldeck.example.test' }));
+    expect(await readServerSensitivePreferences()).toEqual({ hideSensitive: true, hideProjectIds: true });
+    headersMock.mockResolvedValueOnce(new Headers({ host: 'soldeck.example.test', 'x-forwarded-proto': 'https' }));
+    expect(await readServerSensitivePreferences()).toEqual({ hideSensitive: true, hideProjectIds: true });
+    // Plain http on port 80 still reads its own.
+    jar.clear();
+    jar.set(sensitiveCookieName('80'), 's0p1');
+    headersMock.mockResolvedValueOnce(new Headers({ host: 'soldeck.example.test' }));
+    expect(await readServerSensitivePreferences()).toEqual({ hideSensitive: false, hideProjectIds: true });
+  });
+});
+
+describe('Two Soldecks on one computer', () => {
+  it('each reads and writes the mirror cookie of its own port, not the other port or the old shared name', async () => {
+    // One cookie jar for the host, as a browser keeps it: the Soldeck on port 3002 chose to show
+    // sensitive details, and an older version wrote the shared name.
+    const jar = new Map([[sensitiveCookieName('3002'), 's0p0'], [SENSITIVE_COOKIE_NAME, 's0p1']]);
+    cookiesMock.mockResolvedValue({ get: (name: string) => (jar.has(name) ? { value: jar.get(name) } : undefined) });
+    // The Soldeck on port 3001 has no cookie of its own yet: the old shared one may only hide more
+    // than the defaults (it hid project IDs, and sensitive details stay hidden).
+    expect(await readServerSensitivePreferences()).toEqual({ hideSensitive: true, hideProjectIds: true });
+    jar.delete(SENSITIVE_COOKIE_NAME);
+    expect(await readServerSensitivePreferences()).toEqual(DEFAULT_SENSITIVE_PREFERENCES);
+    jar.set(SERVER_COOKIE, 's1p1');
+    expect(await readServerSensitivePreferences()).toEqual({ hideSensitive: true, hideProjectIds: true });
+
+    // In the browser: the other port's cookie is left alone, and this page writes its own.
+    document.cookie = `${sensitiveCookieName('3002')}=s0p0; Path=/; SameSite=Strict`;
+    render(<SensitiveProvider><PrivacySettings /></SensitiveProvider>);
+    fireEvent.click(screen.getByRole('switch', { name: 'Also hide project IDs' }));
+    expect(document.cookie).toContain(`${PAGE_COOKIE}=s1p1`);
+    expect(document.cookie).toContain(`${sensitiveCookieName('3002')}=s0p0`);
   });
 });
 

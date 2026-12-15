@@ -16,6 +16,7 @@ import { migrateDiscardWaitingChanges } from './migrations/058-discard-waiting-c
 import { migrateImageCleanup } from './migrations/059-image-cleanup';
 import { migrateEnvironmentRecordsCopies } from './migrations/060-environment-records-copies';
 import { migrateProjectCreations } from './migrations/061-project-creations';
+import { migrateAttemptedSpecs } from './migrations/062-attempted-specs';
 import { ensureImageCleanupQueue } from './image-cleanup';
 import type { BackgroundWorkGate } from './background-work';
 import { ensureInstallIdentity } from './install-identity';
@@ -251,6 +252,7 @@ export async function migrate(pool: Pool) {
   await migrateImageCleanup(pool);
   await migrateEnvironmentRecordsCopies(pool);
   await migrateProjectCreations(pool);
+  await migrateAttemptedSpecs(pool);
   // Every start (web and worker): create the install id once, and take a new one when this
   // database turns out to be a copy or restore of another install's (see ensureInstallIdentity).
   await ensureInstallIdentity(pool);
@@ -921,5 +923,6 @@ export { migrateDiscardWaitingChanges } from './migrations/058-discard-waiting-c
 export { migrateImageCleanup } from './migrations/059-image-cleanup';
 export { migrateEnvironmentRecordsCopies } from './migrations/060-environment-records-copies';
 export { migrateProjectCreations } from './migrations/061-project-creations';
+export { migrateAttemptedSpecs } from './migrations/062-attempted-specs';
 export * from './environment-records';
 export * from './soldeck-session';

@@ -4,6 +4,7 @@ import {
 import { explainGoogleRefusal } from './gcp-denied';
 import { GcpCredentialsError } from './gcp-user-credentials';
 import { GcpUserTokenProvider } from './gcp-token-provider';
+import { GoogleInvalidAnswerError, readGoogleError, readGoogleJson } from './google-json';
 import { googleFetch, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
 
 const STORAGE_API = 'https://storage.googleapis.com/storage/v1/b';
@@ -54,7 +55,7 @@ export class GcpBucketsAdapter implements BucketsPort {
       throw new BucketError('provider_unavailable', 'Cloud Storage could not be reached.', 503);
     }
     if (response.ok) return response;
-    const body = await response.json().catch(() => null);
+    const body = await readGoogleError(response);
     if (method === 'GET' && isTransientAnswer(response.status, body)) {
       // A read that still failed after its retries: name what could not be read and what to do.
       throw new BucketError(response.status === 408 || response.status === 504 ? 'provider_timeout' : 'provider_unavailable',
@@ -84,12 +85,12 @@ export class GcpBucketsAdapter implements BucketsPort {
 
   private async json<T>(response: Response): Promise<T> {
     try {
-      return await response.json() as T;
+      return await readGoogleJson<T>(response);
     } catch (error) {
       if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
         throw new BucketError('provider_timeout', 'Cloud Storage response timed out.', 504);
       }
-      throw new BucketError('provider_error', 'Cloud Storage returned an invalid response.', 502);
+      throw new BucketError('provider_error', error instanceof GoogleInvalidAnswerError ? error.message : 'Cloud Storage returned an invalid response.', 502);
     }
   }
 

@@ -186,6 +186,30 @@ export async function enqueue(client: PoolClient, boss: PgBoss, change: Structur
 export const activeJobStates = new Set(['created', 'retry', 'active']);
 const terminalFailedStates = new Set(['failed', 'cancelled', 'expired']);
 
+/**
+ * Remembers what an apply that did not finish tried to set (`managed_resources.attempted_specs`,
+ * migration 062): the spec of each resource the change applies (the resource and its blueprint's
+ * members). It may have written some of it, so the planner counts those settings as Soldeck's.
+ * Deleting a resource tries to set nothing new, so nothing is remembered for it.
+ */
+export async function rememberAttemptedApply(client: PoolClient,
+  change: { organizationId: string; environmentId: string; resourceId: string; id: string; action: string }) {
+  if (change.action === 'destroy') return;
+  await client.query(`UPDATE managed_resources SET attempted_specs = attempted_specs || jsonb_build_array(spec)
+    WHERE organization_id = $1 AND environment_id = $2 AND (id = $3 OR ${isBlueprintMember('$4')}) AND spec IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(attempted_specs) AS attempt(value) WHERE attempt.value = spec)`,
+  [change.organizationId, change.environmentId, change.resourceId, change.id]);
+}
+
+/**
+ * A successful apply planned every resource of the environment with the settings of unfinished
+ * applies counted as Soldeck's, so whatever they wrote is now either applied or removed.
+ */
+export async function forgetAttemptedApplies(client: PoolClient, organizationId: string, environmentId: string) {
+  await client.query(`UPDATE managed_resources SET attempted_specs = '[]'::jsonb
+    WHERE organization_id = $1 AND environment_id = $2 AND attempted_specs <> '[]'::jsonb`, [organizationId, environmentId]);
+}
+
 export async function reconcileStuckChanges(pool: Pool, organizationId: string, environmentId: string) {
   const { rows: active } = await pool.query<StructuralChange & { stale: boolean }>(
     `SELECT ${changeColumns}, greatest(created_at, confirmed_at, setup_approved_at) < clock_timestamp() - interval '5 minutes' AS stale FROM structural_changes
@@ -215,6 +239,8 @@ export async function reconcileStuckChanges(pool: Pool, organizationId: string, 
           [organizationId, change.id, errorMessage, recoveryReason, STRUCTURAL_CHANGE_QUEUE],
         );
         if (!recovered) return;
+        // The apply may have written some of its settings before its job stopped.
+        await rememberAttemptedApply(client, recovered);
         await client.query(`UPDATE database_admin_mutations SET reconcile_after=clock_timestamp()
           WHERE organization_id=$1 AND (rollout_change_id=$2 OR cutover_plan_change_id=$2)`,
         [organizationId, change.id]);

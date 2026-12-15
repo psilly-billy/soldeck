@@ -95,11 +95,40 @@ export async function openApplyJournal(store: StructuralArtifactStore, prefix: s
 }
 
 export async function readBackendStateVersion(store: StructuralArtifactStore, backendPrefix: string) {
+  return (await readBackendState(store, backendPrefix)).version;
+}
+
+/** One managed resource instance of OpenTofu's state file, as the state file stores it. */
+interface StoredResource {
+  mode?: string;
+  type?: string;
+  name?: string;
+  module?: string;
+  instances?: { index_key?: string | number; deposed?: string; attributes?: Record<string, unknown> }[];
+}
+
+/**
+ * The backend state in one read: its version, and the attributes of every managed resource of the
+ * root module by OpenTofu address (`type.name["key"]`), as Soldeck's last apply stored them. The
+ * attributes have the shape `tofu show -json` gives (`values`), without asking Google Cloud anything.
+ */
+export async function readBackendState(store: StructuralArtifactStore, backendPrefix: string) {
   const state = await readArtifact(store, environmentBackendStateKey(backendPrefix));
-  if (!state) return null;
-  const version = { ...JSON.parse(state.bytes.toString()), generation: state.generation } as StructuralStateVersion;
+  const values = new Map<string, Record<string, unknown>>();
+  if (!state) return { version: null, values };
+  const parsed = JSON.parse(state.bytes.toString()) as StructuralStateVersion & { resources?: StoredResource[] };
+  const version = { ...parsed, generation: state.generation } as StructuralStateVersion;
   if (!validVersion(version)) throw new Error('Invalid OpenTofu backend state version.');
-  return { lineage: version.lineage, serial: version.serial, generation: version.generation };
+  for (const resource of Array.isArray(parsed.resources) ? parsed.resources : []) {
+    if (resource?.mode !== 'managed' || resource.module || !resource.type || !resource.name) continue;
+    for (const instance of resource.instances ?? []) {
+      if (instance.deposed || !instance.attributes || typeof instance.attributes !== 'object') continue;
+      const key = instance.index_key === undefined ? '' : typeof instance.index_key === 'number' ? `[${instance.index_key}]`
+        : `[${JSON.stringify(instance.index_key)}]`;
+      values.set(`${resource.type}.${resource.name}${key}`, instance.attributes);
+    }
+  }
+  return { version: { lineage: version.lineage, serial: version.serial, generation: version.generation }, values };
 }
 
 /**

@@ -24,7 +24,7 @@ import {
   safeLocalPath, ticketFromPastedLink, redeemAccessLinkTicket,
 } from '../../../packages/core/src/local-access-key';
 import {
-  ACCESS_FORM, accessKeyUnavailable, isDocumentNavigation, localRefusalResponse, NOT_LINKED_NOTICES, notLinkedPage,
+  ACCESS_FORM, accessKeyUnavailable, browserPort, isDocumentNavigation, localRefusalResponse, NOT_LINKED_NOTICES, notLinkedPage,
   openLinkInBrowser, printAccessLinkOnce, type NotLinkedNotice,
 } from './local-access';
 
@@ -52,14 +52,15 @@ export function noticeAddress(notice: NotLinkedNotice, next: string): string {
  * nothing else changes. Using a link never touches the limit on the "Link this browser" button
  * (`openLinkInBrowser`): that limit counts tabs, whatever becomes of their links.
  */
-function linkWith(ticket: string, key: string, next: string, linked: boolean): Response | null {
+function linkWith(request: Request, ticket: string, key: string, next: string, linked: boolean): Response | null {
   const good = redeemAccessLinkTicket(ticket);
   if (linked) return goTo(next);
   if (!good) return null;
   // The ticket itself is never written anywhere.
   console.log('A browser was linked to Soldeck.');
   noteBrowserLinked(key);
-  return goTo(next, { 'Set-Cookie': accessSetCookie(key) });
+  // The cookie is named for this port, so a Soldeck on another port with another key keeps its own.
+  return goTo(next, { 'Set-Cookie': accessSetCookie(key, browserPort(request)) });
 }
 
 function keyOr503(request: Request): string | Response {
@@ -79,7 +80,7 @@ export function answerAccessGet(request: Request): Response {
   const next = safeLocalPath(params.get(ACCESS_NEXT_PARAM));
   const linked = cookieCarriesKey(request.headers.get('cookie'), key);
   if (params.has('link')) {
-    const answer = linkWith(params.get('link') ?? '', key, next, linked);
+    const answer = linkWith(request, params.get('link') ?? '', key, next, linked);
     if (answer) return answer;
     if (isDocumentNavigation(request)) printAccessLinkOnce();
     // The page is shown at an address of its own: a link, even a used one, does not stay in the address bar.
@@ -102,7 +103,7 @@ export async function answerAccessPost(request: Request, form: URLSearchParams):
   const next = safeLocalPath(form.get(ACCESS_FORM.next));
   const action = form.get(ACCESS_FORM.action);
   if (action === ACCESS_FORM.paste) {
-    return linkWith(ticketFromPastedLink(form.get(ACCESS_FORM.link) ?? ''), key, next, cookieCarriesKey(request.headers.get('cookie'), key))
+    return linkWith(request, ticketFromPastedLink(form.get(ACCESS_FORM.link) ?? ''), key, next, cookieCarriesKey(request.headers.get('cookie'), key))
       ?? goTo(noticeAddress('used', next));
   }
   if (action === ACCESS_FORM.open) {

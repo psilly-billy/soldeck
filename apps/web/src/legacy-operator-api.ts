@@ -21,6 +21,7 @@ import { legacyOperatorGoogle } from '@soldeck/gcp/gcp-legacy-operator-google';
 import { GcpApiError } from '@soldeck/gcp/gcp-api-error';
 import { GcpCredentialsError } from '@soldeck/gcp/gcp-user-credentials';
 import { respond } from './api-route';
+import { requestJson } from './json-body';
 import { authorizeRequest, jsonNoStore } from './auth';
 
 export interface LegacyOperatorDependencies {
@@ -118,7 +119,7 @@ export function legacyOperatorRoutes(load: () => Promise<LegacyOperatorDependenc
         }
         let body: unknown;
         try {
-          body = JSON.parse(await request.text());
+          body = await requestJson(request);
         } catch {
           throw new BadRequest('Invalid JSON body.');
         }

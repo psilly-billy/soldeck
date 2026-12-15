@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { builtinModules } from 'node:module';
 import { describe, expect, it } from 'vitest';
+import { isGoogleRead } from '../packages/gcp/src/transient-read';
 
 /**
  * Every Google Cloud API request goes through one of two places, which try a read again after a
@@ -23,7 +25,7 @@ const ALLOWED: Record<string, { calls: number; why: string }> = {
   'packages/gcp/src/github-app-build-source.ts': { calls: 2, why: 'GitHub archive download and its redirect' },
   'packages/core/src/github-app.ts': { calls: 1, why: 'GitHub API' },
   'apps/web/src/components/auth-gate.tsx': { calls: 1, why: "the browser calling Soldeck's own API" },
-  'apps/worker/src/github-webhook-subscription.ts': { calls: 1, why: 'GitHub API' },
+  'apps/worker/src/github-webhook-subscription.ts': { calls: 1, why: 'Secret Manager access and Pub/Sub pull/acknowledge of the GitHub webhook subscription: a background poller that waits 5 s to 60 s after any failure, a 429 included, and tries again; no step the user started fails on it' },
   'packages/core/src/deployments.ts': { calls: 1, why: 'GitHub API' },
   'apps/web/src/app/api/environments/[id]/observe/route.ts': { calls: 1, why: 'a fetch implementation handed to the worker adapters, which retry' },
   'apps/web/src/external-resources-api.ts': { calls: 1, why: 'a fetch implementation handed to the worker adapters, which retry' },
@@ -158,5 +160,59 @@ describe('one time budget per Google read (review #16)', () => {
     const adapter = withoutComments(fs.readFileSync('packages/gcp/src/gcp-token-provider.ts', 'utf8'));
     expect(adapter).toMatch(/const deadlineAt = \(this\.readRetry\.now \?\? Date\.now\)\(\) \+ MAX_GOOGLE_READ_MS;/);
     expect(adapter).toMatch(/const retry = \{ \.\.\.this\.readRetry, signal: init\.signal, deadlineAt \};/);
+  });
+});
+
+/**
+ * A Google read sent by POST (`…:getIamPolicy`, `…:testIamPermissions`) is retried only when
+ * `isGoogleRead` knows its method. Every `:method` that Soldeck sends is listed here as a read or
+ * as a write, so a new read method cannot slip past the retry unnoticed (it would fail on the first
+ * 429), and a write is never mistaken for a read.
+ */
+const METHOD_ROOTS = ['packages/gcp/src', 'apps/worker/src'];
+/** Read by POST: must be retried. */
+const POST_READS = ['getIamPolicy', 'getEffectiveOrgPolicy', 'testIamPermissions', 'entries:list', 'search', 'batchGet'];
+/** Read by GET (retried as every GET is). */
+const GET_READS = ['access'];
+/** Changes: sent once, or etag-guarded (setIamPolicy, see above). */
+const WRITES = ['addVersion', 'batchEnable', 'cancel', 'destroy', 'disable', 'run', 'setIamPolicy', 'undelete', 'pull', 'acknowledge'];
+/** Matches that are not a Google method: an image tag (`…:latest`). */
+const NOT_METHODS = ['latest'];
+
+/** `:method` at the end of an address in code (`…/jobs/x:run'`, `${url}:disable`), Node built-ins (`node:fs`) left out. */
+function googleMethods(source: string): string[] {
+  const builtins = new Set(builtinModules.map(name => name.replace(/^node:/, '')));
+  // Cloud Logging's `entries:list` is kept whole: `:list` elsewhere would be another method.
+  return [...withoutComments(source).matchAll(/(?:(\bentries)|[\w}]):([a-z][A-Za-z]{2,})(?=[`'"?])/g)]
+    .map(match => (match[1] ? 'entries:' : '') + match[2]!).filter(name => !builtins.has(name) && !/^https?$/.test(name));
+}
+
+describe('every Google method sent is known as a read or a write', () => {
+  const found = new Map<string, string[]>();
+  for (const file of METHOD_ROOTS.flatMap(sourceFiles)) {
+    for (const method of googleMethods(fs.readFileSync(file, 'utf8'))) found.set(method, [...found.get(method) ?? [], file]);
+  }
+
+  it('no method is unlisted', () => {
+    const known = new Set([...POST_READS, ...GET_READS, ...WRITES, ...NOT_METHODS]);
+    const unknown = [...found].filter(([method]) => !known.has(method))
+      .map(([method, files]) => `:${method} (${[...new Set(files)].join(', ')}): add it to POST_READS (and to READ_ONLY_POST in transient-read.ts) or to WRITES.`);
+    expect(unknown).toEqual([]);
+  });
+
+  it('reads sent by POST are retried, and writes are not taken for reads', () => {
+    // `entries:list` is Cloud Logging's search (`https://logging.googleapis.com/v2/entries:list`).
+    const url = (method: string) => method.includes(':') ? `https://logging.googleapis.com/v2/${method}`
+      : `https://example.googleapis.com/v1/projects/p/resources/r:${method}`;
+    expect(POST_READS.filter(method => !isGoogleRead('POST', url(method)))).toEqual([]);
+    expect(WRITES.filter(method => isGoogleRead('POST', url(method)))).toEqual([]);
+  });
+
+  it('the scan finds methods and leaves Node built-ins and addresses out', () => {
+    expect(googleMethods("await send(`${url}:getAncestry`, { method: 'POST' });")).toEqual(['getAncestry']);
+    expect(googleMethods("const u = 'https://x.googleapis.com/v1/projects/p:testIamPermissions?alt=json';")).toEqual(['testIamPermissions']);
+    expect(googleMethods("import fs from 'node:fs'; const a = 'https://x'; // ${u}:run'")).toEqual([]);
+    expect(googleMethods("post('https://logging.googleapis.com/v2/entries:list');")).toEqual(['entries:list']);
+    expect(googleMethods('post(`${base}/jobs:list`);')).toEqual(['list']);
   });
 });

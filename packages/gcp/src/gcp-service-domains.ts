@@ -12,6 +12,8 @@ import {
 } from '@soldeck/core';
 import { GcpCredentialsError } from './gcp-user-credentials';
 import { GcpUserTokenProvider, type GcpOpsAdapterOptions } from './gcp-token-provider';
+import { explainGoogleRefusal } from './gcp-denied';
+import { GoogleInvalidAnswerError, readGoogleError, readGoogleJson } from './google-json';
 import { googleFetch, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
 
 interface DomainMappingResource {
@@ -96,6 +98,9 @@ function providerError(status: number, body: unknown, submitting: boolean): Serv
     return new ServiceDomainError('domain_unverified', 'Verify ownership of this domain with Google before mapping it.');
   }
   if (submitting && (status === 408 || status >= 500)) return submissionUnknown();
+  // Google's own reason in plain words: Cloud Run's API is off, or the account lacks a permission.
+  const explained = status === 401 || status === 403 ? explainGoogleRefusal(status, body) : null;
+  if (explained) return new ServiceDomainError('forbidden', explained.message);
   if (status === 429 || status === 503) return new ServiceDomainError('unavailable', 'Cloud Run is temporarily unavailable.');
   return new ServiceDomainError('provider_failure', 'Cloud Run rejected the domain mapping request.');
 }
@@ -150,7 +155,7 @@ export class GcpServiceDomainsAdapter implements ServiceDomainsPort {
       throw submitting ? submissionUnknown() : new ServiceDomainError('provider_failure', 'Could not reach Cloud Run.');
     }
     if (!response.ok) {
-      const payload = await response.json().catch(() => null);
+      const payload = await readGoogleError(response);
       // A read still failing after its retries: name what could not be read and what to do.
       if (!submitting && isTransientAnswer(response.status, payload)) {
         throw new ServiceDomainError('unavailable', transientReadMessage(url, response.status));
@@ -159,9 +164,10 @@ export class GcpServiceDomainsAdapter implements ServiceDomainsPort {
     }
     if (method === 'DELETE') return undefined as T;
     try {
-      return await response.json() as T;
-    } catch {
-      throw submitting ? submissionUnknown() : new ServiceDomainError('provider_failure', 'Cloud Run returned invalid JSON.');
+      return await readGoogleJson<T>(response);
+    } catch (error) {
+      throw submitting ? submissionUnknown() : new ServiceDomainError('provider_failure',
+        error instanceof GoogleInvalidAnswerError ? error.message : 'Cloud Run returned invalid JSON.');
     }
   }
 

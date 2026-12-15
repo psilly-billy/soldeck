@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { googleFetch, MAX_GOOGLE_READ_MS, type TransientReadOptions } from './transient-read';
+import { readGoogleJson } from './google-json';
 import {
   runtimeIamLedgerObjectKey,
   structuralArtifactSegment,
@@ -190,7 +191,7 @@ export class GcsStructuralArtifactStore implements StructuralArtifactStore {
       const metadata = await read(url + '?fields=generation,updated');
       if (metadata.status === 404) return { kind: 'not_found' };
       if (!metadata.ok) throw new Error(`GCS object metadata returned HTTP ${metadata.status}.`);
-      const fields = await metadata.json() as { generation?: unknown; updated?: unknown };
+      const fields = await readGoogleJson<{ generation?: unknown; updated?: unknown }>(metadata);
       const match = generation(fields.generation);
       const content = await read(url + '?alt=media&ifGenerationMatch=' + match);
       if (!content.ok) throw new Error(`GCS object read returned HTTP ${content.status}.`);
@@ -205,7 +206,7 @@ export class GcsStructuralArtifactStore implements StructuralArtifactStore {
       const response = await this.request(this.objectsUrl + '/' + encodeURIComponent(key) + '?fields=generation,updated');
       if (response.status === 404) return { kind: 'not_found' };
       if (!response.ok) throw new Error(`GCS object metadata returned HTTP ${response.status}.`);
-      const fields = await response.json() as { generation?: unknown; updated?: unknown };
+      const fields = await readGoogleJson<{ generation?: unknown; updated?: unknown }>(response);
       return { kind: 'ok', value: { generation: generation(fields.generation), ...updatedTime(fields.updated) } };
     } catch (error) {
       return storageError('read', error);
@@ -242,7 +243,7 @@ export class GcsStructuralArtifactStore implements StructuralArtifactStore {
         if (response.status === 412) {
           return mayHaveLanded ? await this.landedEarlier(key, bytes) : { kind: 'conflict' };
         }
-        if (response.ok) return { kind: 'ok', value: generation((await response.json()).generation) };
+        if (response.ok) return { kind: 'ok', value: generation((await readGoogleJson<{ generation?: unknown }>(response)).generation) };
         await response.body?.cancel().catch(() => {});
         const message = `GCS upload returned HTTP ${response.status}.`;
         if (TRANSIENT_WRITE_STATUSES.has(response.status)) throw new RetryableWriteError(message, response.status !== 429);
@@ -316,7 +317,7 @@ export class GcsStructuralArtifactStore implements StructuralArtifactStore {
       for (;;) {
         const response = await this.request(this.objectsUrl + '?' + query);
         if (!response.ok) throw new Error(`GCS listing returned HTTP ${response.status}.`);
-        const page = await response.json() as { items?: { name: string }[]; nextPageToken?: string };
+        const page = await readGoogleJson<{ items?: { name: string }[]; nextPageToken?: string }>(response);
         keys.push(...(page.items ?? []).map(item => item.name));
         if (!page.nextPageToken) return { kind: 'ok', value: keys };
         query.set('pageToken', page.nextPageToken);

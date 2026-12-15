@@ -23,6 +23,7 @@ import {
   STRUCTURAL_CHANGE_QUEUE, FIRST_GITHUB_DEPLOY_SETUP_NOTE, type StructuralJob, type ChangeRow, type TargetEnvironment,
   changeColumns, transaction, findEnvironment, changeConfirmedOverrides, appendAudit, ensureStructuralQueue, enqueue,
   reconcileStuckChangesEverywhere, recoveryAuditDetails, confirmedDatabaseDeletions, forgetCallers,
+  rememberAttemptedApply, forgetAttemptedApplies,
 } from './structural-change-records';
 
 /** Every minute the worker records changes whose job died (`reconcileStuckChangesEverywhere`). */
@@ -48,9 +49,17 @@ async function loadDesiredResources(client: PoolClient, execution: OpenTofuEnvir
       SELECT id, resource_type AS "resourceType", applied_spec AS spec
       FROM managed_resources WHERE organization_id = $1 AND environment_id = $2
         AND adoption IS NULL AND released_at IS NULL
-        AND applied_spec IS NOT NULL AND resource_type IN ('database', 'service', 'job', 'secret')
+        AND applied_spec IS NOT NULL AND resource_type IN ('database', 'service', 'job', 'secret', 'bucket')
       ORDER BY id`, [execution.organizationId, execution.environmentId]);
     execution.appliedDatabaseWorkloads = rows;
+    // What applies since the last successful one tried to set, and may have written (migration 062).
+    const { rows: attempted } = await client.query<PlannedResource>(`
+      SELECT id, resource_type AS "resourceType", attempt.value AS spec
+      FROM managed_resources CROSS JOIN LATERAL jsonb_array_elements(attempted_specs) WITH ORDINALITY AS attempt(value, position)
+      WHERE organization_id = $1 AND environment_id = $2 AND adoption IS NULL AND released_at IS NULL
+        AND resource_type IN ('database', 'service', 'job', 'secret', 'bucket')
+      ORDER BY id, attempt.position`, [execution.organizationId, execution.environmentId]);
+    execution.attemptedSpecs = attempted;
   }
   return resources;
 }
@@ -64,6 +73,8 @@ async function finish(client: PoolClient, environment: TargetEnvironment, change
     error_message = $4 WHERE organization_id = $1 AND id = $2`,
   [...keys, outcome, failed ? result.errorMessage : null]);
   const resourceKeys = [change.organizationId, change.environmentId, change.resourceId];
+  // OpenTofu applied the whole plan (also when a step after it failed): see forgetAttemptedApplies.
+  if (!failed || result.structuralApplyCompleted) await forgetAttemptedApplies(client, change.organizationId, change.environmentId);
   if (failed && result.structuralApplyCompleted) {
     // The setup reached Google Cloud, so the service counts as set up: the first deploy it kept is
     // never run by a later change (the Deploy page says so and offers to deploy to the service).
@@ -119,6 +130,8 @@ async function markRecoveryRequired(
   const errorMessage = executionError(error);
   const recoveryReason = error.recoveryReason ?? 'apply_outcome_unknown';
   const recoveryPlanRef = error.planRef ?? change.planRef;
+  // Its outcome is unknown: it may have written some of its settings.
+  await rememberAttemptedApply(client, change);
   await client.query(`UPDATE structural_changes
     SET status = 'recovery_required',
         error_message = $3,
@@ -363,6 +376,9 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
         }
         if (error instanceof StructuralApplyReconciliationError && canRetry) throw error;
         await recordMarkerConflict(client, execution, error);
+        // A failed apply may have written some of its settings before it stopped.
+        if (!(error instanceof StructuralApplyReconciliationError || error instanceof ServiceRolloutIncompleteError ||
+            error instanceof ConfirmationRequiredError)) await rememberAttemptedApply(client, change);
         await finish(client, environment, change, {
           errorMessage: executionError(error),
           structuralApplyCompleted: error instanceof StructuralApplyReconciliationError || error instanceof ServiceRolloutIncompleteError,

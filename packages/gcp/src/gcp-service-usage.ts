@@ -3,6 +3,7 @@ import { GCP_SERVICE_NAME_PATTERN, ProjectApiError, type ProjectApiService, type
 import { GcpCredentialsError } from './gcp-user-credentials';
 import { GcpUserTokenProvider } from './gcp-token-provider';
 import { explainGoogleRefusal } from './gcp-denied';
+import { readGoogleError, readGoogleJson } from './google-json';
 import { googleFetch, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
 
 const serviceUsage = 'https://serviceusage.googleapis.com/v1';
@@ -75,7 +76,7 @@ export class GcpServiceUsageAdapter implements ServiceUsagePort {
   }
 
   private async responseError(response: Response, projectId: string, action: Action, serviceName?: string, readUrl?: string) {
-    const body = await response.json().catch(() => undefined);
+    const body = await readGoogleError(response);
     // A read still failing after its retries: name what could not be read and what to do.
     if (readUrl && isTransientAnswer(response.status, body)) {
       return new ProjectApiError('provider_error', 503, transientReadMessage(readUrl, response.status), { projectId, serviceName });
@@ -89,7 +90,7 @@ export class GcpServiceUsageAdapter implements ServiceUsagePort {
       const projectUrl = `${resourceManager}/${encodeURIComponent(projectId)}`;
       const response = await this.request(projectUrl, token, signal);
       if (!response.ok) throw await this.responseError(response, projectId, action, serviceName, projectUrl);
-      const { projectNumber } = await response.json();
+      const { projectNumber } = await readGoogleJson<{ projectNumber?: unknown }>(response);
       if (typeof projectNumber !== 'string' || !/^\d+$/.test(projectNumber) || projectNumber.trim() !== projectNumber) {
         throw providerError(projectId, action, serviceName);
       }
@@ -116,7 +117,7 @@ export class GcpServiceUsageAdapter implements ServiceUsagePort {
         const pageUrl = `${base}?${query}`;
         const response = await this.request(pageUrl, token, budget);
         if (!response.ok) throw await this.responseError(response, projectId, 'list', undefined, pageUrl);
-        const result: ServicePage = await response.json();
+        const result = await readGoogleJson<ServicePage>(response);
         if (budget.aborted) break;
         for (const service of result.services ?? []) {
           const serviceName = service.name?.split('/').at(-1);
@@ -151,7 +152,7 @@ export class GcpServiceUsageAdapter implements ServiceUsagePort {
         if (response.status >= 500 || [408, 429].includes(response.status)) return { status: 'unknown' };
         throw await this.responseError(response, projectId, action, serviceName);
       }
-      let operation: Operation = await response.json();
+      let operation = await readGoogleJson<Operation>(response);
       const name = operation.name;
       if (typeof name !== 'string' || !operationPattern.test(name) || name.trim() !== name ||
           name === 'operations/.' || name === 'operations/..') return { status: 'unknown' };
@@ -160,7 +161,7 @@ export class GcpServiceUsageAdapter implements ServiceUsagePort {
         await delay(500, undefined, { signal: budget });
         const poll = await this.request(`${serviceUsage}/${operationName}`, token, budget);
         if (!poll.ok) return { status: 'unknown', operationName };
-        operation = await poll.json();
+        operation = await readGoogleJson<Operation>(poll);
         if (operation.name !== operationName) return { status: 'unknown', operationName };
       }
       if (operation.error) throw providerError(projectId, action, serviceName, 0, operation.error);

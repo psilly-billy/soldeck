@@ -139,6 +139,22 @@ describe('variables set outside Soldeck', () => {
     await expect(readLiveServiceEnv('p', 'r', 'api', 't', answer(403) as unknown as typeof fetch))
       .rejects.toThrow('Could not read the environment variables of the Cloud Run service api (HTTP 403)');
   });
+
+  it('explain, in plain words, a proxy page, an empty answer and an API that is off', async () => {
+    const raw = (status: number, body: string, type = 'text/html') => vi.fn(async () => new Response(body, { status, headers: { 'content-type': type } }));
+    const read = (f: ReturnType<typeof raw>) => readLiveServiceEnv('p', 'r', 'api', 't', f as unknown as typeof fetch, { delaysMs: [] });
+    // A network sign-in page answering 200: a plain sentence, never a raw JSON SyntaxError.
+    const page = await read(raw(200, '<html><body>Sign in to the network</body></html>')).catch((error: Error) => error);
+    expect(String(page)).toMatch(/Cloud Run service api\. Google Cloud answered HTTP 200 with something that is not JSON/);
+    expect(String(page)).not.toMatch(/Unexpected token|SyntaxError/);
+    await expect(read(raw(200, ''))).rejects.toThrow(/HTTP 200 with an empty answer.*Nothing was changed/);
+    // Google's real 403 SERVICE_DISABLED answer names the API that is off.
+    const off = { error: { code: 403, status: 'PERMISSION_DENIED', message: 'Cloud Run Admin API has not been used in project p before or it is disabled.',
+      details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'SERVICE_DISABLED', domain: 'googleapis.com',
+        metadata: { service: 'run.googleapis.com', consumer: 'projects/p', serviceTitle: 'Cloud Run Admin API' } }] } };
+    await expect(read(raw(403, JSON.stringify(off), 'application/json')))
+      .rejects.toThrow(/\(HTTP 403\)\. The Cloud Run Admin API \(run\.googleapis\.com\) is turned off in p\. Turn it on in APIs/);
+  });
 });
 
 function container(env: unknown[], extra: Record<string, unknown> = {}) {

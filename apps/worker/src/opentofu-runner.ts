@@ -36,6 +36,9 @@ import { changedSincePreview, describeOutsideChanges } from './outside-changes';
 import { planNameMap, resourceLabels } from './plan-names';
 import { describeServiceChanges, keepOutsideServiceEnv, type LiveEnvVar } from './service-env';
 import {
+  describeKeptSettings, dropUnsafeKeptRules, keepOutsideSettings, liveByAddress, sameKept, storedServiceEnv,
+} from './outside-settings';
+import {
   copyPrivateFile,
   createPrivateWorkFolder,
   initTofuSession,
@@ -62,6 +65,7 @@ import {
   hasLiveExecutorLease,
   openApplyJournal,
   parseTofuPlanView,
+  readBackendState,
   readBackendStateVersion,
   sameStateVersion,
   stateHasAdvanced,
@@ -94,8 +98,10 @@ import {
 import type { RunCommand, Target } from './opentofu-runner-base';
 import { OpenTofuDestroyRunner } from './opentofu-destroy-runner';
 import {
+  apisOffForExistingResources,
   apisToTurnOnNote,
   apisTurnedOnNote,
+  previewWithoutReadingNote,
   recordsBucketSetupPlan,
   requiredApisForResources,
 } from './opentofu-google-apis';
@@ -125,13 +131,23 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
     // off and names them. They are recorded in the saved plan and turned on when it is applied.
     const previewOnly = environment.previewOnly === true;
     let apisToTurnOn: string[] = [];
-    if (environment.action !== 'destroy' && (previewOnly ? this.listMissingApis : this.checkApis)) {
-      const requiredApis = requiredApisForResources(resources);
+    // APIs that are off while resources this environment already has need them: OpenTofu cannot read
+    // those resources, so the preview is made without reading (-refresh=false) and checked again at apply.
+    let previewedWithoutReading: string[] = [];
+    const applied = environment.appliedDatabaseWorkloads ?? [];
+    // Every change plans the whole environment, also one that deletes a single resource (`destroy`):
+    // OpenTofu reads every resource it manages, the one being deleted included.
+    const read = environment.action === 'destroy'
+      ? [...resources, ...applied.filter(resource => resource.id === environment.resourceId)] : resources;
+    if (previewOnly ? this.listMissingApis : this.checkApis) {
+      const requiredApis = requiredApisForResources(read);
       if (requiredApis.length > 0) {
         const token = await this.accessToken(environment.projectId);
         if (previewOnly) {
           apisToTurnOn = [...await this.listMissingApis!(environment.projectId, requiredApis, token)];
           setupNotes.push(...apisToTurnOnNote(environment.projectId, apisToTurnOn));
+          previewedWithoutReading = apisOffForExistingResources(applied, apisToTurnOn);
+          if (previewedWithoutReading.length) setupNotes.push(previewWithoutReadingNote(environment.projectId, previewedWithoutReading));
         } else {
           const turnedOn = await this.checkApis!(environment.projectId, requiredApis, token);
           setupNotes.push(...apisTurnedOnNote(environment.projectId, turnedOn ?? []));
@@ -163,6 +179,8 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
       }
       resources = preserveDatabaseDiskGrowth(resources, sizes);
     }
+    // What makes a setting Soldeck's: the last applied specs, and those of later applies that did not finish.
+    const owned = [...applied, ...environment.attemptedSpecs ?? []];
     // Variables set outside Soldeck are read first and passed back unchanged (service-env.ts).
     // With the Cloud Run API off there is no service to read.
     if (this.readServiceEnv && !apisToTurnOn.includes('run.googleapis.com') &&
@@ -174,7 +192,7 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
         const variables = await this.readServiceEnv(environment.projectId, environment.region, resource.spec.name, token);
         if (variables) live.set(resource.id, variables);
       }
-      resources = keepOutsideServiceEnv(resources, environment.appliedDatabaseWorkloads ?? [], live);
+      resources = keepOutsideServiceEnv(resources, owned, live);
     }
     const { store, bucket, createdNote } = location;
     if (createdNote) setupNotes.push(createdNote);
@@ -182,20 +200,48 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
     await assertInstallMarkerAllows(store, environment, environment.confirmedOverrides);
     return this.run(environment, this.moduleDirectory, resources, async (cwd, run, token) => {
       await assertBackendUnlocked(store, backend);
-      const plannedState = await readBackendStateVersion(store, backend);
-      let stdout = await run(['plan', '-json', '-input=false', '-lock-timeout=60s', '-out=' + planFile]);
-      let view = await run(['show', '-json', planFile]);
+      const { version: plannedState, values: stored } = await readBackendState(store, backend);
+      const planArgs = ['plan', '-json', '-input=false', '-lock-timeout=60s', ...(previewedWithoutReading.length ? ['-refresh=false'] : []), '-out=' + planFile];
+      // With the Cloud Run API off the live variables of a Service cannot be read (above): the ones
+      // kept at Soldeck's last apply are taken from the stored state instead, so they are not removed.
+      const base = this.readServiceEnv && apisToTurnOn.includes('run.googleapis.com')
+        ? keepOutsideServiceEnv(resources, owned, storedServiceEnv(stored, resources)) : resources;
+      // Variables, database flags and lifecycle rules set outside Soldeck on Jobs, Databases and Buckets
+      // are passed back (outside-settings.ts). The first plan gets what Soldeck's last apply kept (from
+      // the stored state); it is planned again only when the live values it read differ.
+      let planned = keepOutsideSettings(stored, base, owned) ?? base;
       // A service whose plan would only clear its deployed revision's name keeps that name: planned
       // again, it has no change, so Cloud Run makes no new, identical revision.
-      const keptNames = revisionNameOnlyServices(parseTofuPlanView(view));
-      if (keptNames.size) {
-        const variables = JSON.parse(await readFile(join(cwd, varsFile), 'utf8')) as { services?: Record<string, Record<string, unknown>> };
-        for (const [key, name] of keptNames) if (variables.services?.[key]) variables.services[key].revision = name;
-        await writePrivateFile(join(cwd, varsFile), JSON.stringify(variables));
-        stdout = await run(['plan', '-json', '-input=false', '-lock-timeout=60s', '-out=' + planFile]);
-        view = await run(['show', '-json', planFile]);
+      let keptNames = new Map<string, string>();
+      let written = resources;
+      const plan = async () => {
+        if (planned !== written || keptNames.size) {
+          written = planned;
+          const variables = buildOpenTofuVariables(environment, planned) as { services?: Record<string, Record<string, unknown>> };
+          for (const [key, name] of keptNames) if (variables.services?.[key]) variables.services[key].revision = name;
+          await writePrivateFile(join(cwd, varsFile), JSON.stringify(variables));
+        }
+        const stdout = await run(planArgs);
+        const view = await run(['show', '-json', planFile]);
+        return { stdout, view, parsed: parseTofuPlanView(view) };
+      };
+      let current = await plan();
+      keptNames = revisionNameOnlyServices(current.parsed);
+      // Live values of what the plan updates; what it does not update matches the stored state.
+      const live = keepOutsideSettings(new Map([...stored, ...liveByAddress(current.parsed)]), base, owned) ?? base;
+      if (keptNames.size || !sameKept(live, planned)) {
+        planned = live;
+        current = await plan();
       }
-      const approved = parseTofuPlanView(view);
+      // A kept lifecycle rule whose only condition is zero is not written back (dropUnsafeKeptRules).
+      const unsafe = dropUnsafeKeptRules(current.parsed, planned);
+      if (unsafe) {
+        planned = unsafe.resources;
+        current = await plan();
+      }
+      resources = planned;
+      const { stdout, view } = current;
+      const approved = current.parsed;
       // Named by what the user called them, also a resource this change deletes (last applied, or as OpenTofu has it).
       const named = [...resources, ...environment.appliedDatabaseWorkloads ?? []];
       const diff = parseOpenTofuPlan(stdout, named, approved);
@@ -216,10 +262,10 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
       diff.planOutput = collapseInstallLabelOnlyUpdates(diff.planOutput, approved, named);
       // Variables by name, and every setting changed outside Soldeck that this plan undoes or removes:
       // the Service sentences first, then every other attribute of every resource (outside-changes.ts).
-      const services = describeServiceChanges(approved, resources, environment.appliedDatabaseWorkloads ?? []);
+      const services = describeServiceChanges(approved, resources, applied, environment.attemptedSpecs ?? []);
       const otherOutside = describeOutsideChanges(approved, planNameMap(named, approved), services.covered, services.outsideChanges);
-      const outsideChanges = [...services.outsideChanges, ...otherOutside];
-      diff.planOutput += [...services.lines, ...otherOutside].map(line => `
+      const outsideChanges = [...services.outsideChanges, ...otherOutside, ...unsafe?.sentences ?? []];
+      diff.planOutput += [...services.lines, ...describeKeptSettings(resources, approved), ...otherOutside, ...unsafe?.sentences ?? []].map(line => `
 ${line}`).join('');
       // A Cloud SQL instance is only deleted with a confirmed backup choice; the preview says which.
       diff.planOutput += this.sqlDeletionPreview(plannedSqlDeletions(approved), environment.databaseDeletions);
@@ -262,6 +308,7 @@ ${describeServiceRollout(rollout)}`).join('');
         legacyRuntimeMember: iamPlan.legacyMember,
         disks: plannedDiskSizes(approved, variables),
         ...(apisToTurnOn.length ? { apisToTurnOn } : {}),
+        ...(previewedWithoutReading.length ? { previewedWithoutReading } : {}),
         ...(serviceRollouts.length ? { serviceRollouts } : {}),
         plannedAt: new Date(this.now()).toISOString(),
       });
@@ -412,13 +459,20 @@ ${describeServiceRollout(rollout)}`).join('');
         ? requireDeletionChoices(sqlDeletions.primaries, environment.databaseDeletions) : null;
       // Last check before acting: the state marker must not name another install.
       await assertInstallMarkerAllows(store, environment, environment.confirmedOverrides);
+      // A preview made without reading (an API its resources need was off) turns the APIs on first, so
+      // the resources can be read, and is then always checked against Google Cloud, whatever its age.
+      const unread = plan.previewedWithoutReading ?? [];
+      if (unread.length) {
+        if (!this.checkApis) throw new Error('This change needs APIs turned on, and this worker cannot turn APIs on.');
+        await this.checkApis(environment.projectId, plan.apisToTurnOn ?? unread, await this.accessToken(environment.projectId));
+      }
       // A preview that waited is applied only while it still describes Google Cloud.
-      await this.assertPreviewCurrent(environment, files, approved, plan);
+      await this.assertPreviewCurrent(environment, files, approved, plan, unread);
       if (JSON.stringify(await this.resolveExternalBindings(environment)) !== JSON.stringify(plan.externalDatabaseBindings)) {
         throw new Error('External database bindings changed. Re-plan this Environment change before applying.');
       }
       // The APIs the approved preview named ("When you apply this change, Soldeck turns on ..."), and no others.
-      if (plan.apisToTurnOn?.length) {
+      if (plan.apisToTurnOn?.length && !unread.length) {
         if (!this.checkApis) throw new Error('This change needs APIs turned on, and this worker cannot turn APIs on.');
         await this.checkApis(environment.projectId, plan.apisToTurnOn, await this.accessToken(environment.projectId));
       }
@@ -523,15 +577,20 @@ ${describeServiceRollout(rollout)}`).join('');
    * Soldeck's records are not touched), and when any of them changed since the preview, nothing is
    * applied. Applying it would undo or remove what was changed, without the preview naming it. A
    * preview older than PREVIEW_MAX_AGE_MS is not applied at all. Either way the change is previewed again.
+   *
+   * A preview made without reading (`unread`, the APIs that were off and are now on) is always
+   * checked, and compared strictly (`changedSincePreview` with `unread`): it was planned from the
+   * stored state, so it is applied only when a plan that reads Google Cloud now is exactly the same.
    */
   private async assertPreviewCurrent(
     environment: OpenTofuEnvironment, files: ReadonlyMap<string, Buffer>, approved: TofuPlanView, plan: PlanMetadata,
+    unread: readonly string[] = [],
   ) {
     const reason = await this.outdatedReason(plan.plannedAt, () => this.run(environment, files, null, async (_cwd, run) => {
       const recheck = 'recheck.tfplan';
       await run(['plan', '-json', '-input=false', '-lock-timeout=60s', '-out=' + recheck]);
-      return changedSincePreview(approved, parseTofuPlanView(await run(['show', '-json', recheck])));
-    }), 'preview', 'applied');
+      return changedSincePreview(approved, parseTofuPlanView(await run(['show', '-json', recheck])), unread.length > 0);
+    }), 'preview', 'applied', unread);
     if (reason) throw new PreviewOutdatedError(reason);
   }
 

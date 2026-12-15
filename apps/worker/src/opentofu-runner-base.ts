@@ -302,10 +302,12 @@ export abstract class OpenTofuRunnerBase {
   /**
    * Why a saved preview no longer describes Google Cloud, or null: it is more than 7 days old (or has
    * no recorded time), or, when older than a minute, `recheck` (a second plan compared with the saved
-   * one) names resources that changed since.
+   * one) names resources that changed since. A preview made without reading (`unread`: the APIs that
+   * were off, now turned on) is always checked, whatever its age, and its reason says so.
    */
   protected async outdatedReason(plannedAtText: string | undefined, recheck: () => Promise<string[]>,
-    preview: 'preview' | 'destroy preview', done: 'applied' | 'destroyed'): Promise<string | null> {
+    preview: 'preview' | 'destroy preview', done: 'applied' | 'destroyed',
+    unread: readonly string[] = []): Promise<string | null> {
     const again = preview === 'preview' ? 'Soldeck makes a new preview of the change; review it again.'
       : 'Soldeck makes a new destroy preview; review it again.';
     const plannedAt = plannedAtText === undefined ? Number.NaN : Date.parse(plannedAtText);
@@ -313,11 +315,17 @@ export abstract class OpenTofuRunnerBase {
     if (!Number.isFinite(age) || age > PREVIEW_MAX_AGE_MS) {
       return `This ${preview} is more than 7 days old, so Soldeck does not ${preview === 'preview' ? 'apply it' : 'destroy with it'}. Nothing was ${done}. ${again}`;
     }
-    if (age <= PREVIEW_RECHECK_AFTER_MS) return null;
+    if (!unread.length && age <= PREVIEW_RECHECK_AFTER_MS) return null;
     const changed = await recheck();
-    return changed.length
-      ? `${changed.join(', ')} changed in Google Cloud after the ${preview} was made. Nothing was ${done}. ${again}`
-      : null;
+    if (!changed.length) return null;
+    if (unread.length) {
+      const apis = unread.join(', ');
+      return `The ${preview} was made without reading the current settings, because ${apis} ${unread.length === 1 ? 'was' : 'were'} off. ` +
+        `Soldeck turned ${unread.length === 1 ? 'it' : 'them'} on, as the ${preview} said, and read the current settings: ` +
+        `${changed.join(', ')} ${changed.length === 1 ? 'differs' : 'differ'} from what the ${preview} showed. ` +
+        `Nothing else was ${done}. ${again}`;
+    }
+    return `${changed.join(', ')} changed in Google Cloud after the ${preview} was made. Nothing was ${done}. ${again}`;
   }
 
   protected async recordApplied(

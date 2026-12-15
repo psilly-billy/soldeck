@@ -528,9 +528,8 @@ describe('source guards for apps/web/src', () => {
     query: '?raw', import: 'default', eager: true,
   });
   const JSON_BODY_MODULE = new Set(['../apps/web/src/json-body.ts']);
-  // `install-api.ts` wraps `request.json()` in a local try/catch and belongs to another worker;
-  // remove it from this set once its call site is switched to `requestJson(request)`.
-  const BARE_JSON_EXCLUDED = new Set(['../apps/web/src/json-body.ts', '../apps/web/src/install-api.ts']);
+  // No other exception: every module reads bodies through json-body.ts (see request-body-reader.test.ts).
+  const BARE_JSON_EXCLUDED = new Set(['../apps/web/src/json-body.ts']);
 
   test('the source files under apps/web/src were found', () => {
     expect(Object.keys(sources).length).toBeGreaterThan(100);

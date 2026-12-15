@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { GitHubProviderAdapter, InvalidDeploymentConfig, WebhookVerificationError } from '@soldeck/core';
 import type { GitHubAppClient } from '@soldeck/core/github-app';
 import { getUserAccessToken, invalidateUserCredentials } from '@soldeck/gcp/gcp-user-credentials';
+import { readGoogleJson } from '@soldeck/gcp/google-json';
 
 interface ReceivedMessage {
   ackId: string;
@@ -92,7 +93,7 @@ async function cloudRequest<T>(
       signal: AbortSignal.any([signal, AbortSignal.timeout(95_000)]),
       redirect: 'error',
     });
-    if (response.ok) return await response.json() as T;
+    if (response.ok) return await readGoogleJson<T>(response);
     await response.body?.cancel();
     if (response.status !== 401 || attempt > 0) {
       throw new CloudRequestError(response.status, resource?.kind, resource?.name);

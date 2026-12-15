@@ -12,6 +12,7 @@ import type { Tone } from '@/components/workspace/model';
 import { JobApiError, jobPostJson } from './job-api';
 import { buildJobConfirmation, isJobConfirmationComplete, JobConfirmationFields } from './job-confirmations';
 import { isOverrideCancelled } from '@/lib/api';
+import { projectHref } from '@/lib/workspace-urls';
 
 const SCHEDULE_TONE: Record<JobSchedule['state'], Tone> = {
   ENABLED: 'success',
@@ -96,7 +97,15 @@ export function JobSchedulePanel({
         </StatusPill>
       </div>
 
-      {discovery.status === 'unavailable' && (
+      {discovery.status === 'unavailable' && discovery.errorCode === 'api_disabled' && (
+        <InlineAlert tone="warning" title="Cloud Scheduler API is turned off">
+          The Cloud Scheduler API is turned off in {detail.target.projectId}, so Soldeck cannot list this job&apos;s schedules.{' '}
+          <a className="underline" href={projectHref(detail.target.id, { tab: 'apis', env: detail.environment?.id })}>Turn it on in APIs</a>,
+          then reload this page. Cloud Run Job configuration and executions remain available.
+        </InlineAlert>
+      )}
+
+      {discovery.status === 'unavailable' && discovery.errorCode !== 'api_disabled' && (
         <InlineAlert tone="warning" title="Cloud Scheduler lookup unavailable">
           Could not inspect Cloud Scheduler triggers{discovery.errorCode ? ` (${discovery.errorCode})` : ''}.
           Cloud Run Job configuration and executions remain available.

@@ -22,9 +22,11 @@ import {
   maskValue,
   parseSensitiveCookie,
   parseSensitiveStorage,
+  portOfHost,
   SENSITIVE_COOKIE_MAX_AGE_SECONDS,
   SENSITIVE_COOKIE_NAME,
   SENSITIVE_STORAGE_KEY,
+  sensitiveCookieName,
   serializeSensitiveCookie,
   splitGitHubRepository,
   splitServiceAccountEmail,
@@ -41,6 +43,7 @@ export {
   parseSensitiveStorage,
   SENSITIVE_COOKIE_NAME,
   SENSITIVE_STORAGE_KEY,
+  sensitiveCookieName,
   serializeSensitiveCookie,
   splitGitHubRepository,
   splitServiceAccountEmail,
@@ -66,10 +69,15 @@ const DEFAULT_CONTEXT_VALUE: SensitiveContextValue = {
 
 const SensitiveContext = createContext<SensitiveContextValue>(DEFAULT_CONTEXT_VALUE);
 
+/** This page's mirror cookie: the port is in its name, as another Soldeck on this computer has its own (`sensitiveCookieName`). */
+function cookieName(): string {
+  return sensitiveCookieName(portOfHost(window.location.host, window.location.protocol));
+}
+
 function writeCookie(prefs: SensitivePreferences): void {
   try {
     if (typeof document === 'undefined') return;
-    document.cookie = `${SENSITIVE_COOKIE_NAME}=${serializeSensitiveCookie(prefs)}; Path=/; Max-Age=${SENSITIVE_COOKIE_MAX_AGE_SECONDS}; SameSite=Strict`;
+    document.cookie = `${cookieName()}=${serializeSensitiveCookie(prefs)}; Path=/; Max-Age=${SENSITIVE_COOKIE_MAX_AGE_SECONDS}; SameSite=Strict`;
   } catch {
     // Cookie writes can fail in restricted environments; keep working in memory.
   }
@@ -82,7 +90,7 @@ function readCookieFromDocument(): SensitivePreferences | null {
       const eq = part.indexOf('=');
       if (eq === -1) continue;
       const name = part.slice(0, eq).trim();
-      if (name === SENSITIVE_COOKIE_NAME) {
+      if (name === cookieName()) {
         return parseSensitiveCookie(part.slice(eq + 1).trim());
       }
     }

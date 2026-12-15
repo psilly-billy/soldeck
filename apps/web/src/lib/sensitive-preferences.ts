@@ -7,6 +7,7 @@
  */
 
 export const SENSITIVE_STORAGE_KEY = 'soldeck-sensitive-preferences';
+/** The start of the mirror cookie's name; the whole name has the port in it (`sensitiveCookieName`). */
 export const SENSITIVE_COOKIE_NAME = 'soldeck-sensitive-preferences';
 export const SENSITIVE_COOKIE_MAX_AGE_SECONDS = 31_536_000; // 1 year
 
@@ -19,6 +20,25 @@ export const DEFAULT_SENSITIVE_PREFERENCES: SensitivePreferences = {
   hideSensitive: true,
   hideProjectIds: false,
 };
+
+/**
+ * The port in a `Host` (`127.0.0.1:3001`) or `location.host`, or the default port of `protocol`
+ * when it names none.
+ */
+export function portOfHost(host: string | null | undefined, protocol = 'http:'): string {
+  const port = /:([1-9][0-9]{0,4})$/.exec(host ?? '')?.[1];
+  return port ?? (protocol === 'https:' ? '443' : '80');
+}
+
+/**
+ * The mirror cookie's name for the Soldeck on `port`. The preferences themselves are kept in
+ * localStorage, which the browser keeps per port; cookies it keeps per host name only. With one
+ * cookie name for every port, a second Soldeck on this computer would paint its first view with the
+ * other one's choice (sensitive values shown where this one hides them).
+ */
+export function sensitiveCookieName(port: string): string {
+  return `${SENSITIVE_COOKIE_NAME}-${port}`;
+}
 
 export function serializeSensitiveCookie(prefs: SensitivePreferences): string {
   return `s${prefs.hideSensitive ? '1' : '0'}p${prefs.hideProjectIds ? '1' : '0'}`;

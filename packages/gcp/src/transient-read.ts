@@ -28,6 +28,8 @@
  * across its re-sends after a sign-in refresh or a quota-project refusal.
  */
 
+import { parseGoogleError, readGoogleBody } from './google-json';
+
 /** Waits before the second, third and fourth try: 2 s, 5 s, 10 s (17 s in all, more when Google asks with Retry-After). */
 export const TRANSIENT_READ_DELAYS_MS: readonly number[] = [2_000, 5_000, 10_000];
 /** Longest wait a Retry-After header can ask for. */
@@ -133,8 +135,7 @@ function wait(ms: number, signal?: AbortSignal | null): Promise<void> {
 /** The answer as it was, with its body read already (so its status, headers and body can still be used). */
 async function settled(response: Response): Promise<{ response: Response; payload: unknown }> {
   const text = await response.text().catch(() => '');
-  let payload: unknown;
-  try { payload = text ? JSON.parse(text) : undefined; } catch { payload = undefined; }
+  const payload = parseGoogleError(text);
   const copy = new Response(response.status === 204 || response.status === 304 ? null : text,
     { status: response.status, statusText: response.statusText, headers: response.headers });
   return { response: copy, payload };
@@ -288,7 +289,10 @@ export function googleFetch(
       headers.delete('content-type');
       const answer = await googleFetch(fetchImpl, target, { ...request, headers, ...(caller ? { signal: caller } : {}) },
         { ...retry, timeoutMs });
-      return answer.ok ? await answer.json() as unknown : null;
+      if (!answer.ok) return null;
+      // An empty body or a page that is not JSON is no policy: the outcome stays unknown.
+      const body = await readGoogleBody(answer);
+      return body.kind === 'json' ? body.value : null;
     };
     return sendEtagGuardedWrite(sendOnce, readBack, init.method, url, init.body, { ...retry, deadlineAt, signal: caller });
   }

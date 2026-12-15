@@ -3,6 +3,7 @@ import { IamError, type ApiState, type IamPort, type IamServiceAccountCreateRequ
 import { GCP_PERMISSION_DENIED_CODE } from '../../core/src/gcp-permissions';
 import { explainGoogleRefusal } from './gcp-denied';
 import { GcpUserTokenProvider } from './gcp-token-provider';
+import { GoogleInvalidAnswerError, readGoogleError, readGoogleJson } from './google-json';
 import { googleFetch, isGoogleRead, isTransientAnswer, transientReadMessage, type TransientReadOptions } from './transient-read';
 
 export type { IamPort } from '../../core/src/iam';
@@ -68,10 +69,15 @@ export class GcpIamAdapter implements IamPort {
       throw new IamError('etag_conflict', 'Project IAM policy changed. Refresh and retry.', 409);
     }
     if (!response.ok) {
-      throw providerStatus(response.status, await response.json().catch(() => undefined), isGoogleRead(method, url) ? url : undefined);
+      throw providerStatus(response.status, await readGoogleError(response), isGoogleRead(method, url) ? url : undefined);
     }
-    if (response.status === 204) return undefined as T;
-    return await response.json() as T;
+    try {
+      return await readGoogleJson<T>(response);
+    } catch (error) {
+      // A page that is not JSON (a proxy's), or a body cut off: for a change, the outcome is unknown.
+      throw new IamError('provider_unavailable', error instanceof GoogleInvalidAnswerError ? error.message
+        : 'Google Cloud IAM did not return a definitive result.', 502);
+    }
   }
 
   async readApiStates(projectId: string, services: readonly string[], signal?: AbortSignal) {

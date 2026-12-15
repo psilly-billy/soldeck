@@ -13,8 +13,8 @@ import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  ACCESS_COOKIE_MAX_AGE_SECONDS, ACCESS_KEY_FAILURE_MEMORY_MS, ACCESS_LINK_TTL_MS, accessCookieHeader, accessCookieValues, accessDirectory,
-  AccessKeyError, accessLinkOutstanding, accessLinkUrl, accessSetCookie, cookieCarriesKey, createAccessLinkTicket,
+  ACCESS_COOKIE_MAX_AGE_SECONDS, ACCESS_COOKIE_NAME, ACCESS_KEY_FAILURE_MEMORY_MS, ACCESS_LINK_TTL_MS, accessCookieHeader, accessCookieName,
+  accessCookieValues, accessDirectory, AccessKeyError, accessLinkOutstanding, accessLinkUrl, accessSetCookie, cookieCarriesKey, createAccessLinkTicket,
   forgetCachedAccessKey, readOrCreateAccessKey, resetAccessKey, safeLocalPath, secretsEqual, redeemAccessLinkTicket,
 } from '../packages/core/src/local-access-key';
 
@@ -143,7 +143,11 @@ describe('comparing and carrying the key', () => {
     // Two cookies of the name (an old one beside the current one): the right one counts.
     expect(cookieCarriesKey(`soldeck_access=old; soldeck_access=${key}`, key)).toBe(true);
     expect(cookieCarriesKey(`soldeck_access=${key}; soldeck_access=old`, key)).toBe(true);
-    for (const header of [null, undefined, '', 'theme=dark', `xsoldeck_access=${key}`, `soldeck_access_2=${key}`,
+    // The name of any port is the cookie too: Soldecks that share the key need one link between them.
+    expect(cookieCarriesKey(`soldeck_access_3001=${key}`, key)).toBe(true);
+    expect(cookieCarriesKey(`soldeck_access_3000=other; soldeck_access_3001=${key}`, key)).toBe(true);
+    for (const header of [null, undefined, '', 'theme=dark', `xsoldeck_access=${key}`, `soldeck_access_0=${key}`,
+      `soldeck_access_123456=${key}`, `soldeck_access_x=${key}`, `soldeck_access_=${key}`, `soldeck_access_3000x=${key}`,
       `soldeck_access=${key}x`, `soldeck_access=`, `soldeck_access`, `other=soldeck_access=${key}`, `SOLDECK_ACCESS=${key}`]) {
       expect(cookieCarriesKey(header, key), String(header)).toBe(false);
     }
@@ -151,11 +155,40 @@ describe('comparing and carrying the key', () => {
 
   test('the cookie a browser gets: scripts cannot read it, other sites cannot send it, and it lasts 400 days', () => {
     const key = readOrCreateAccessKey(folder);
-    const attributes = accessSetCookie(key).split('; ');
-    expect(attributes).toEqual([`soldeck_access=${key}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${400 * 24 * 60 * 60}`]);
+    const attributes = accessSetCookie(key, '3000').split('; ');
+    expect(attributes).toEqual([`soldeck_access_3000=${key}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${400 * 24 * 60 * 60}`]);
     expect(ACCESS_COOKIE_MAX_AGE_SECONDS).toBe(34_560_000);
     // Plain http on this computer: a Secure cookie would never be sent.
-    expect(accessSetCookie(key)).not.toMatch(/secure/i);
+    expect(accessSetCookie(key, '3000')).not.toMatch(/secure/i);
+    expect(() => accessCookieName('0')).toThrow();
+    expect(() => accessCookieName('3000; Path=/x')).toThrow();
+  });
+
+  test('two Soldecks on one computer with different keys keep their own cookie in one cookie jar', () => {
+    // A browser keeps cookies per host name and ignores the port: one jar for 127.0.0.1:3000 and :3001.
+    const jar = new Map<string, string>();
+    const store = (setCookie: string) => {
+      const [pair] = setCookie.split(';');
+      const separator = pair!.indexOf('=');
+      jar.set(pair!.slice(0, separator), pair!.slice(separator + 1));
+    };
+    const header = () => [...jar].map(([name, value]) => `${name}=${value}`).join('; ');
+    const first = readOrCreateAccessKey(folder);
+    const second = 'B'.repeat(43);
+    // Each Soldeck links the browser; the second one does not overwrite the first one's cookie.
+    store(accessSetCookie(first, '3000'));
+    store(accessSetCookie(second, '3001'));
+    expect(cookieCarriesKey(header(), first)).toBe(true);
+    expect(cookieCarriesKey(header(), second)).toBe(true);
+    // A browser linked before the cookie had a port in its name is still let in by the Soldeck that holds that key.
+    jar.clear();
+    jar.set(ACCESS_COOKIE_NAME, first);
+    expect(cookieCarriesKey(header(), first)).toBe(true);
+    expect(cookieCarriesKey(header(), second)).toBe(false);
+    // Linking the second one now leaves the old cookie, and so the first Soldeck, as they were.
+    store(accessSetCookie(second, '3001'));
+    expect(cookieCarriesKey(header(), first)).toBe(true);
+    expect(cookieCarriesKey(header(), second)).toBe(true);
   });
 });
 

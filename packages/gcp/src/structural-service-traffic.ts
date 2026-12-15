@@ -28,6 +28,14 @@ import { desiredTrafficConfigurationsMatch, effectiveTrafficMatches, type Servic
 import { PreviewOutdatedError, ServiceRolloutIncompleteError, type ServiceRolloutResult } from '../../core/src/managed-resources';
 import type { TofuPlanView } from './structural-apply-recovery';
 import { googleFetch, isTransientAnswer, transientReadMessage } from './transient-read';
+import { explainGoogleRefusal } from './gcp-denied';
+import { readGoogleError, readGoogleJson } from './google-json';
+
+/** Google's own reason for a refusal (an API that is off, a missing permission), after the HTTP status, or nothing. */
+function refusalReason(status: number, payload: unknown) {
+  const explained = explainGoogleRefusal(status, payload);
+  return explained ? ` ${explained.message}` : '';
+}
 
 const REVISION_TYPE = 'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION';
 const LATEST_TYPE = 'TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST';
@@ -514,12 +522,13 @@ async function readByFetch(request: typeof fetch, project: string, region: strin
   // A read: tried again after 429 or 5xx (transient-read.ts).
   const response = await googleFetch(request, url, { headers: { Authorization: 'Bearer ' + token } }, { timeoutMs: 15_000 });
   if (!response.ok) {
-    if (isTransientAnswer(response.status)) {
+    const payload = await readGoogleError(response);
+    if (isTransientAnswer(response.status, payload)) {
       throw new Error('Could not verify serving revisions before OpenTofu apply. ' + transientReadMessage(url, response.status));
     }
-    throw new Error('Could not verify serving revisions before OpenTofu apply (HTTP ' + response.status + ').');
+    throw new Error('Could not verify serving revisions before OpenTofu apply (HTTP ' + response.status + ').' + refusalReason(response.status, payload));
   }
-  return await response.json() as CloudRunServiceJson;
+  return await readGoogleJson<CloudRunServiceJson>(response);
 }
 
 export interface RolloutContext {
@@ -835,11 +844,11 @@ export function cloudRunRolloutPort(fetchImpl: typeof fetch = fetch, pollInterva
       return null;
     }
     if (!response.ok) {
-      await response.body?.cancel();
-      if (isTransientAnswer(response.status)) throw new Error(transientReadMessage(url, response.status));
-      throw new Error(`Could not read ${what} (HTTP ${response.status}).`);
+      const payload = await readGoogleError(response);
+      if (isTransientAnswer(response.status, payload)) throw new Error(transientReadMessage(url, response.status));
+      throw new Error(`Could not read ${what} (HTTP ${response.status}).${refusalReason(response.status, payload)}`);
     }
-    return await response.json() as T;
+    return await readGoogleJson<T>(response);
   };
   return {
     readService: (projectId, region, service, token) =>
@@ -855,10 +864,10 @@ export function cloudRunRolloutPort(fetchImpl: typeof fetch = fetch, pollInterva
         body: JSON.stringify({ etag, traffic: traffic.map(target => ({ ...target, type: REVISION_TYPE })) }),
       }, { timeoutMs: 30_000 });
       if (!response.ok) {
-        await response.body?.cancel();
-        throw new Error(`Cloud Run refused the traffic change of Service ${service} (HTTP ${response.status}).`);
+        const payload = await readGoogleError(response);
+        throw new Error(`Cloud Run refused the traffic change of Service ${service} (HTTP ${response.status}).${refusalReason(response.status, payload)}`);
       }
-      let operation = await response.json() as { name?: string; done?: boolean; error?: { message?: string } };
+      let operation = await readGoogleJson<{ name?: string; done?: boolean; error?: { message?: string } }>(response);
       for (let attempt = 0; !operation.done && operation.name && attempt < 300; attempt += 1) {
         await sleep(pollIntervalMs);
         operation = await get<typeof operation>(`https://run.googleapis.com/v2/${operation.name}`, token, 'the traffic change') ?? {};

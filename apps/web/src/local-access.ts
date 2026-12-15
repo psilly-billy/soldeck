@@ -7,7 +7,7 @@
  *    page, or are absent as with a command-line client (`startedByAnotherPage`). Such a request
  *    is not this user's, whatever key it carries, reads included.
  * 3. The request comes from this operating-system user: it carries the access key in the
- *    `soldeck_access` cookie, or a signature made with the key for exactly this request
+ *    access cookie (`soldeck_access_<port>`, or the older `soldeck_access`), or a signature made with the key for exactly this request
  *    (packages/core/src/local-access-key.ts). A browser gets the cookie by opening a one-time
  *    link, once. No setting turns this off, and when the key cannot be read every request is
  *    refused.
@@ -110,6 +110,22 @@ function hostOf(request: Request): string | null {
     return new URL(request.url).host;
   } catch {
     return null;
+  }
+}
+
+/**
+ * The port in the address the browser opened (`Host`), or the scheme's default port when the
+ * address names none: what tells two Soldecks on one computer apart for the browser, whose cookies
+ * ignore the port. Call it after `assertLocalRequest` (or `checkThisComputerAndUser`) passed.
+ */
+export function browserPort(request: Request): string {
+  const host = hostOf(request) ?? '';
+  const port = LOCAL_HOST_PATTERN.exec(host)?.[1];
+  if (port) return port;
+  try {
+    return new URL(request.url).protocol === 'https:' ? '443' : '80';
+  } catch {
+    return '80';
   }
 }
 

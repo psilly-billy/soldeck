@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import type { OpenTofuEnvironment, PlannedResource } from '@soldeck/core';
 import { getUserAccessToken } from './gcp-user-credentials';
 import { artifactJson, readArtifact, runtimeIamLedgerKey, writtenGeneration, type StructuralArtifactStore } from './structural-artifact-store';
-import { googleFetch, type TransientReadOptions } from './transient-read';
+import { googleFetch, isTransientAnswer, transientReadReason, type TransientReadOptions } from './transient-read';
+import { explainGoogleRefusal } from './gcp-denied';
+import { readGoogleError, readGoogleJson } from './google-json';
 
 export type WorkloadType = 'service' | 'job';
 export type RuntimeIamTarget = Pick<OpenTofuEnvironment, 'organizationId' | 'environmentId' | 'projectId'>;
@@ -388,12 +390,16 @@ export async function reconcileRuntimeCloudSqlIamMembers(
       { ...options.readRetry, timeoutMs: 8_000 },
     );
     if (!getRes.ok) {
+      // Still failing after the shared retries: why, and what to do; or Google's own reason for a refusal.
+      const payload = await readGoogleError(getRes);
+      const explained = explainGoogleRefusal(getRes.status, payload);
+      const why = isTransientAnswer(getRes.status, payload) ? ` ${transientReadReason(getRes.status)}` : explained ? ` ${explained.message}` : '';
       throw new Error(
-        `Could not inspect project IAM policy for "${target.projectId}" to reconcile ${role} (HTTP ${getRes.status}).`,
+        `Could not inspect project IAM policy for "${target.projectId}" to reconcile ${role} (HTTP ${getRes.status}).${why}`,
       );
     }
 
-    const policy = (await getRes.json()) as ProjectIamPolicy;
+    const policy = await readGoogleJson<ProjectIamPolicy>(getRes);
     const bindings = Array.isArray(policy.bindings) ? policy.bindings.map(b => ({ ...b, members: [...b.members] })) : [];
     const matching = bindings.filter(b => b.role === role && b.condition == null);
     const currentMembers = matching.flatMap(binding => binding.members);
@@ -459,8 +465,9 @@ export async function reconcileRuntimeCloudSqlIamMembers(
     }
 
     const manual = formatManualIamCommands(role, target.projectId, toGrant, toRevoke);
+    const refusal = explainGoogleRefusal(setRes.status, await readGoogleError(setRes));
     throw new Error(
-      `Could not reconcile ${role} on project "${target.projectId}" (HTTP ${setRes.status}). Retry or run:\n${manual}`,
+      `Could not reconcile ${role} on project "${target.projectId}" (HTTP ${setRes.status}).${refusal ? ` ${refusal.message}` : ''} Retry or run:\n${manual}`,
     );
   }
 

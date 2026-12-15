@@ -7,6 +7,7 @@ import { CLAIM_LABELS_CHANGED_REFUSAL, type ResourceClaimRecord } from '../../..
 import { GoogleCallError, googleRefusalMessage } from '@soldeck/gcp/gcp-denied';
 import { getUserAccessToken } from '@soldeck/gcp/gcp-user-credentials';
 import { googleFetch, isTransientAnswer, transientReadReason } from '@soldeck/gcp/transient-read';
+import { readGoogleError, readGoogleJson } from '@soldeck/gcp/google-json';
 
 interface LiveService {
   name?: string;
@@ -71,12 +72,15 @@ export async function readCloudRunService(identity: ServiceNativeIdentity, readD
   });
   if (!response.ok) {
     // What Google said: the missing permission, the API that is off, the service that does not exist.
-    const payload: unknown = await response.json().catch(() => null);
+    const payload = await readGoogleError(response);
     // Still 429 or 5xx after its retries: why, and what to do.
     if (isTransientAnswer(response.status, payload)) throw new GoogleCallError(`${what} ${transientReadReason(response.status)}`, response.status);
     throw new GoogleCallError(`${what} ${googleRefusalMessage(response.status, payload)}`, response.status);
   }
-  const live = describeLiveService(identity, await response.json() as LiveService, claim);
+  const body = await readGoogleJson<LiveService>(response).catch((error: unknown) => {
+    throw new GoogleCallError(`${what} ${error instanceof Error ? error.message : 'Cloud Run did not answer with the service.'}`, 502, { cause: error });
+  });
+  const live = describeLiveService(identity, body, claim);
   if (!readDependencies) return live;
   await Promise.all(live.dependencies.map(async dependency => {
     const isSecret = dependency.resourceType === 'secret';

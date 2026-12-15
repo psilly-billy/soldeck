@@ -388,10 +388,18 @@ export interface ResolvedExternalDatabaseBinding {
 export interface OpenTofuEnvironment {
   cloudTargetId?: string;
   /**
-   * The last applied spec of every database, service, job and secret (set while planning). Used for
-   * Cloud SQL users and, for services, to tell the variables Soldeck set from ones set outside it.
+   * The last applied spec of every database, service, job, secret and bucket (set while planning).
+   * Used for Cloud SQL users, the cost lines, and to tell what Soldeck set (variables, database flags,
+   * lifecycle rules) from what was set outside it.
    */
   appliedDatabaseWorkloads?: PlannedResource[];
+  /**
+   * The specs of every apply since the last successful one that did not finish (it failed, its
+   * outcome was unknown, or it was abandoned), per database, service, job, secret and bucket (set
+   * while planning; `managed_resources.attempted_specs`). Such an apply may have written some of its
+   * settings, so what they set counts as Soldeck's, never as set outside Soldeck.
+   */
+  attemptedSpecs?: PlannedResource[];
   externalDatabaseBindings?: ResolvedExternalDatabaseBinding[];
   externalDatabaseIdentities?: Pick<ResolvedExternalDatabaseBinding, 'id' | 'projectId' | 'region' | 'instanceName'>[];
   changeId: string;

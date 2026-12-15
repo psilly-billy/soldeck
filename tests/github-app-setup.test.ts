@@ -100,6 +100,37 @@ describe('GitHub App installation and selection', () => {
       .toContain('INSERT INTO github_app_connections');
   });
 
+  it('two Soldecks on one computer setting up GitHub at once keep their own setup cookie in one cookie jar', async () => {
+    // A browser keeps cookies per host name and ignores the port: one jar for 127.0.0.1:3000 and :3001.
+    const jar = new Map<string, string>();
+    const store = (response: Response) => {
+      const [name, ...value] = cookie(response)!.split('=');
+      jar.set(name!, value.join('='));
+    };
+    const header = () => [...jar].map(([name, value]) => `${name}=${value}`).join('; ');
+    const other = 'http://127.0.0.1:3001';
+    const asSoldeckOn = (address: string, secret: string) => {
+      vi.stubEnv('SOLDECK_GITHUB_APP_BASE_URL', address);
+      vi.stubEnv('SOLDECK_GITHUB_APP_CLIENT_SECRET', secret);
+    };
+    // The first Soldeck starts a setup, then the second one starts its own.
+    const first = await startGitHubAppSetup(startRequest());
+    store(first);
+    asSoldeckOn(other, 'other-client-secret');
+    const second = await startGitHubAppSetup(new Request(`${other}/api/github/app/start`, {
+      method: 'POST', headers: { origin: other }, body: new URLSearchParams({ serviceId }),
+    }));
+    expect(second.status).toBe(303);
+    store(second);
+    expect(jar.size).toBe(2);
+    // GitHub sends the browser back to the first one: its setup is still there.
+    asSoldeckOn(origin, 'app-client-secret');
+    const back = await continueGitHubAppSetup(new Request(`${origin}/api/github/app/setup?installation_id=42&state=${state(first)}`,
+      { headers: { cookie: header() } }));
+    expect(back.status).toBe(303);
+    expect(new URL(back.headers.get('location')!).searchParams.get('code_challenge_method')).toBe('S256');
+  });
+
   it('shows the setup instructions only on this computer, and never repeats a name the request brought', async () => {
     const loopback = 'http://127.0.0.1:3000';
     const phone = 'https://soldeck.tailnet.ts.net:10000';

@@ -16,7 +16,9 @@ import {
 } from '../../../packages/core/src/managed-resources';
 import { secretEnvVarName } from '../../../packages/core/src/managed-extras';
 import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
-import { googleFetch, type TransientReadOptions } from '@soldeck/gcp/transient-read';
+import { googleFetch, isTransientAnswer, transientReadReason, type TransientReadOptions } from '@soldeck/gcp/transient-read';
+import { explainGoogleRefusal } from '@soldeck/gcp/gcp-denied';
+import { readGoogleError, readGoogleJson } from '@soldeck/gcp/google-json';
 
 /** One variable on the live service: a plain value, or a Secret Manager reference as Cloud Run returned it. */
 export interface LiveEnvVar {
@@ -74,12 +76,20 @@ export async function readLiveServiceEnv(
     await response.body?.cancel();
     return null;
   }
+  const what = `Could not read the environment variables of the Cloud Run service ${serviceName}`;
   if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(`Could not read the environment variables of the Cloud Run service ${serviceName} (HTTP ${response.status}). ` +
+    // Why, in plain words: still busy after the shared retries, or Google's reason (an API that is off, a permission).
+    const payload = await readGoogleError(response);
+    const explained = explainGoogleRefusal(response.status, payload);
+    const why = isTransientAnswer(response.status, payload) ? ` ${transientReadReason(response.status)}` : explained ? ` ${explained.message}` : '';
+    throw new Error(`${what} (HTTP ${response.status}).${why} ` +
       'Soldeck reads them first so that it never removes a variable set outside Soldeck. Nothing was changed.');
   }
-  return liveEnvFromCloudRun(await response.json() as Parameters<typeof liveEnvFromCloudRun>[0], serviceName);
+  const service = await readGoogleJson<Parameters<typeof liveEnvFromCloudRun>[0]>(response).catch((error: unknown) => {
+    throw new Error(`${what}. ${error instanceof Error ? error.message : ''} `
+      + 'Soldeck reads them first so that it never removes a variable set outside Soldeck. Nothing was changed.', { cause: error });
+  });
+  return liveEnvFromCloudRun(service, serviceName);
 }
 
 const lastSegment = (reference: string) => reference.slice(reference.lastIndexOf('/') + 1);
@@ -91,12 +101,12 @@ function appliedService(applied: readonly PlannedResource[], id: string): Servic
 }
 
 /**
- * Names under which Soldeck injects its Secrets into one Service: every Soldeck Secret of the
- * Environment that is bound to this Service, in the plan or at its last apply (so a Secret being
+ * Names under which Soldeck injects its Secrets into one Service or Job: every Soldeck Secret of the
+ * Environment that is bound to this workload, in the plan or at its last apply (so a Secret being
  * unbound or deleted in this change still counts), by injected name. A variable of any other name,
  * or named like a Secret that is not bound to this Service, was set outside Soldeck.
  */
-function secretEnvNamesFor(serviceName: string, ...lists: readonly (readonly PlannedResource[])[]) {
+export function secretEnvNamesFor(serviceName: string, ...lists: readonly (readonly PlannedResource[])[]) {
   const names = new Map<string, string>();
   for (const resource of lists.flat()) {
     if (resource.resourceType !== 'secret') continue;
@@ -122,22 +132,26 @@ function serviceUrlEnvNamesFor(serviceName: string, ...lists: readonly (readonly
 
 /**
  * Adds to each Service the variables set outside Soldeck, from `live` (service id to its live
- * variables). A variable is Soldeck's when it is listed on the Service in Soldeck now or at the last
- * successful apply, when it has the name of a Secret Soldeck binds to this Service (now or at the last
- * apply), when it holds the address of a service this one may call (now or at the last apply), or
- * SOLDECK_EXTERNAL_DATABASES.
+ * variables). A variable is Soldeck's when it is listed on the Service in Soldeck now, at the last
+ * successful apply or in an apply since then that did not finish, when it has the name of a Secret
+ * Soldeck binds to this Service (now or then), when it holds the address of a service this one may
+ * call (now or then), or SOLDECK_EXTERNAL_DATABASES. `owned` holds the last applied specs and the
+ * specs of those unfinished applies (`OpenTofuEnvironment.attemptedSpecs`).
  */
 export function keepOutsideServiceEnv(
   resources: readonly PlannedResource[],
-  applied: readonly PlannedResource[],
+  owned: readonly PlannedResource[],
   live: ReadonlyMap<string, readonly LiveEnvVar[]>,
 ): PlannedResource[] {
+  const applied = owned;
   return resources.map(resource => {
     if (resource.resourceType !== 'service') return resource;
     const variables = live.get(resource.id);
     if (!variables?.length) return resource;
     const secrets = secretEnvNamesFor(resource.spec.name, resources, applied);
-    const soldeck = new Set([...envNames(resource.spec.env), ...envNames(appliedService(applied, resource.id)?.env),
+    const ownedEnv = applied.filter(item => item.id === resource.id && item.resourceType === 'service')
+      .flatMap(item => [...envNames((item.spec as ServiceSpec).env)]);
+    const soldeck = new Set([...envNames(resource.spec.env), ...ownedEnv,
       ...serviceUrlEnvNamesFor(resource.spec.name, resources, applied).keys(), 'SOLDECK_EXTERNAL_DATABASES']);
     const seen = new Set<string>();
     const kept = variables.filter(variable => {
@@ -222,6 +236,8 @@ export function describeServiceChanges(
   view: TofuPlanView,
   resources: readonly PlannedResource[],
   applied: readonly PlannedResource[],
+  /** Specs of applies since the last successful one that did not finish: their variables are Soldeck's. */
+  attempted: readonly PlannedResource[] = [],
 ): { lines: string[]; outsideChanges: string[]; covered: CoveredPaths } {
   const lines: string[] = [];
   const outsideChanges: string[] = [];
@@ -264,6 +280,8 @@ export function describeServiceChanges(
     if (was && now) {
       const wanted = new Map((spec.env ?? []).map(variable => [variable.name, variable.value]));
       const savedValues = new Map((saved?.env ?? []).map(variable => [variable.name, variable.value]));
+      const attemptedNames = new Set(attempted.filter(item => item.id === resource.id && item.resourceType === 'service')
+        .flatMap(item => [...envNames((item.spec as ServiceSpec).env)]));
       const adds: string[] = [];
       const changes: string[] = [];
       const removes: string[] = [];
@@ -303,7 +321,7 @@ export function describeServiceChanges(
       }
       for (const name of was.keys()) {
         if (now.has(name)) continue;
-        if (savedValues.has(name)) removes.push(name);
+        if (savedValues.has(name) || attemptedNames.has(name)) removes.push(name);
         else if (anyAddresses.has(name)) removes.push(`${name} (it may no longer call Service ${anyAddresses.get(name)})`);
         else if (name === 'SOLDECK_EXTERNAL_DATABASES' || secrets.has(name)) continue;
         else outside(`${label}: removes the variable ${name}, which was set outside Soldeck.`, 'template.containers.env');

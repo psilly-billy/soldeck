@@ -1,6 +1,7 @@
 // The OpenTofu variables of an environment, built from its planned resources.
 import type { OpenTofuEnvironment, PlannedResource } from '@soldeck/core';
 import { keptEnvVariables } from './service-env';
+import { keptDatabaseFlagVariables, keptJobEnvVariables, keptLifecycleRuleVariables } from './outside-settings';
 import { type RuntimeSqlBinding, workloadRuntimeServiceAccountEmail } from '@soldeck/gcp/runtime-iam-reconciler';
 import type { Target } from './opentofu-runner-base';
 
@@ -120,6 +121,8 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           command: spec.command, args: spec.args, schedule: spec.schedule,
           // Every new field is left out at its default, so a Job that never set them plans exactly as before.
           ...(spec.env?.length ? { env: spec.env.map(({ name, value }) => ({ name, value })) } : {}),
+          // Variables set outside Soldeck, passed back unchanged (outside-settings.ts). Left out when none.
+          ...(keptJobEnvVariables(spec).length ? { kept_env: keptJobEnvVariables(spec) } : {}),
           // Left out (null in OpenTofu) keeps the Cloud Run defaults.
           ...(spec.maxRetries === undefined ? {} : { max_retries: spec.maxRetries }),
           ...(spec.taskTimeoutSeconds === undefined ? {} : { task_timeout: `${spec.taskTimeoutSeconds}s` }),
@@ -129,6 +132,8 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
         databases[id] = {
           name: spec.name, postgres_version: spec.postgresVersion, tier: spec.tierPreset,
           database_flags: spec.databaseFlags,
+          // Flags set outside Soldeck, passed back unchanged (outside-settings.ts). Left out when none.
+          ...keptDatabaseFlagVariables(spec),
           deletion_protection: target.protectionTier === 'protected' || spec.deletionProtection === true,
           read_replicas: (spec.readReplicas ?? []).map(replica => ({
             name: replica.name,
@@ -169,6 +174,8 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           ...(spec.lifecycle?.deleteAfterDays === undefined ? {} : { lifecycle_delete_after_days: spec.lifecycle.deleteAfterDays }),
           ...(spec.lifecycle?.noncurrentVersionsToKeep === undefined ? {}
             : { lifecycle_noncurrent_versions_to_keep: spec.lifecycle.noncurrentVersionsToKeep }),
+          // Lifecycle rules added outside Soldeck, passed back unchanged (outside-settings.ts). Left out when none.
+          ...keptLifecycleRuleVariables(spec),
         };
         break;
     }

@@ -209,7 +209,7 @@ describe('a one-time link', () => {
       expect(response.status, next).toBe(303);
       expect(response.headers.get('location'), next).toBe(location);
       const set = response.headers.get('set-cookie')!;
-      expect(set.startsWith(`soldeck_access=${readOrCreateAccessKey()}; Path=/; HttpOnly; SameSite=Strict`), next).toBe(true);
+      expect(set.startsWith(`soldeck_access_3000=${readOrCreateAccessKey()}; Path=/; HttpOnly; SameSite=Strict`), next).toBe(true);
       expect(response.headers.get('cache-control')).toBe('no-store');
       expect(response.headers.get('referrer-policy')).toBe('no-referrer');
     }
@@ -256,7 +256,7 @@ describe('a one-time link', () => {
     const first = await answerAccessPost(post(), form({ do: 'link', link: `http://127.0.0.1:3000/api/access?link=${ticket}`, next: '/settings' }));
     expect(first.status).toBe(303);
     expect(first.headers.get('location')).toBe('/settings');
-    expect(first.headers.get('set-cookie')).toContain(`soldeck_access=${readOrCreateAccessKey()};`);
+    expect(first.headers.get('set-cookie')).toContain(`soldeck_access_3000=${readOrCreateAccessKey()};`);
     const again = await answerAccessPost(post(), form({ do: 'link', link: ticket, next: '/settings' }));
     expect(again.status).toBe(303);
     expect(again.headers.get('location')).toBe('/api/access?notice=used&next=%2Fsettings');
@@ -330,7 +330,7 @@ describe('the "Link this browser" button', () => {
     const tab = answerAccessGet(get(`${link.pathname}${link.search}`));
     expect(tab.status).toBe(303);
     expect(tab.headers.get('location')).toBe('/projects/p1?tab=map');
-    expect(tab.headers.get('set-cookie')).toContain('soldeck_access=');
+    expect(tab.headers.get('set-cookie')).toContain('soldeck_access_3000=');
   });
 
   test('the address in the opened link is the one the server listens on, whatever the request names', async () => {
@@ -395,7 +395,7 @@ describe('the "Link this browser" button', () => {
     expect(await openLinkInBrowser('/', 1)).toBe('opened');
     const link = new URL(opened[0]);
     // The opened tab links a browser that was not linked ...
-    expect(answerAccessGet(get(`${link.pathname}${link.search}`)).headers.get('set-cookie')).toContain('soldeck_access=');
+    expect(answerAccessGet(get(`${link.pathname}${link.search}`)).headers.get('set-cookie')).toContain('soldeck_access_3000=');
     expect(await openLinkInBrowser('/', 2)).toBe('wait');
     expect(await openLinkInBrowser('/', OPEN_WAIT_MS)).toBe('wait');
     // ... the next one is used by a browser that is linked already, and one more is pasted into the field.
@@ -464,9 +464,9 @@ describe('the "Link this browser" button', () => {
     const pasted = await answerAccessPost(post(), form({ do: 'link', link: `${ORIGIN}/api/access?link=${createAccessLinkTicket().ticket}`, next: '/settings' }));
     expect(pasted.status).toBe(303);
     expect(pasted.headers.get('location')).toBe('/settings');
-    expect(pasted.headers.get('set-cookie')).toContain(`soldeck_access=${readOrCreateAccessKey()};`);
+    expect(pasted.headers.get('set-cookie')).toContain(`soldeck_access_3000=${readOrCreateAccessKey()};`);
     const typed = answerAccessGet(get(`/api/access?link=${createAccessLinkTicket().ticket}`));
-    expect(typed.headers.get('set-cookie')).toContain('soldeck_access=');
+    expect(typed.headers.get('set-cookie')).toContain('soldeck_access_3000=');
     // Linking did not lift the limit for whoever is pressing.
     expect(await openLinkInBrowser('/', during + 1)).toBe('wait');
     expect(opened).toHaveLength(12);

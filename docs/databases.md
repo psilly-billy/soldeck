@@ -45,6 +45,12 @@ Databases created before this default keep what they have. A database with no li
 
 Read replicas grow with their primary, up to the same limit (or their own size when that is larger). Cloud SQL gives a clone the settings of the database it was cloned from, a growth limit of "no limit" too. Soldeck then sets the clone's limit: the one you enter under **Clone to a new instance**, or by default twice the clone's disk size, at least 100 GB. Enter 0 to keep no limit. The preview of the clone names the limit.
 
+### Changes made outside Soldeck
+
+Soldeck changes only the database flags it sets: maximum connections, slow query logging, work memory, maintenance work memory, query statistics and IAM database authentication, when you set them in Soldeck now or did at its last applied change. A setting Soldeck tried to set in an apply that then failed, stopped or was abandoned counts as Soldeck's too, until the next successful apply: that apply may have written it, so taking it out again in Soldeck removes it. A flag added in the Google Cloud console or with `gcloud sql instances patch --database-flags`, on the database or on a read replica, is kept by every later change Soldeck applies, also one that deletes another resource of the environment. The preview of a change that updates the database says so ("Database main keeps the database flag temp_file_limit, set outside Soldeck."). To take over such a flag, set it in Soldeck; from then on Soldeck manages its value. A flag Soldeck sets that was changed in the console is set back to the value saved in Soldeck; the preview names it, and the change waits for your approval.
+
+Other settings changed in the console, such as the maintenance window or a network setting, are set back by the next change, after the same warning (see [Known limits](known-limits.md)).
+
 ## The Database page
 
 ![A database page: instance facts, the start, stop and restart buttons, and the connected services](images/database.png)

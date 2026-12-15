@@ -75,6 +75,12 @@ export interface PlanMetadata {
    * on exactly these, first. Missing on plans made before previews stopped turning APIs on.
    */
   apisToTurnOn?: string[];
+  /**
+   * Of `apisToTurnOn`, those that resources this environment already has need: the preview was made
+   * without reading current settings (`tofu plan -refresh=false`). Applying turns them on first and
+   * then always checks the preview against Google Cloud, whatever its age. Missing: the preview read everything.
+   */
+  previewedWithoutReading?: string[];
   /** When the preview was made (ISO time). Missing on plans made before previews had an age. */
   plannedAt?: string;
   /**

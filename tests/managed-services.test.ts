@@ -44,6 +44,7 @@ describe('Managed Service provisioning', () => {
   let harness: Awaited<ReturnType<typeof createHarness>>;
   let cloudTargetId: string;
   const interruptedEnvironments = new Set<string>();
+  const failingEnvironments = new Set<string>();
   const admin = { actor: 'recovery-admin@example.test', organizationId: DEFAULT_ORGANIZATION_ID } as const;
   const resume = { action: 'reverify_and_resume' } as const;
   const abandon: StructuralRecoveryRequest = {
@@ -64,6 +65,7 @@ describe('Managed Service provisioning', () => {
         await holdApply.wait;
         throw new Error('Simulated OpenTofu apply failure.');
       }
+      if (failingEnvironments.has(execution.environmentId)) throw new Error('Simulated OpenTofu apply failure after some updates.');
       if (interruptedEnvironments.has(execution.environmentId)) {
         throw new StructuralApplyOutcomeUnknownError('Interrupted rollout.', planRef, 'interrupted');
       }
@@ -592,12 +594,52 @@ describe('Managed Service provisioning', () => {
     expect(clash.status).toBe(400);
     expect((await clash.json()).error).toBe('DB_PASSWORD is already set from the bound Secret db-password. Rename the variable or unbind the Secret.');
 
+    // An applied Bucket reaches the planner too: its lifecycle rules set in Soldeck are told from ones
+    // added outside Soldeck, and the cost lines do not call it new.
+    await harness.pool.query(`INSERT INTO managed_resources (organization_id, environment_id, resource_type, name, spec, applied_spec, status)
+      VALUES ($1, $2, 'bucket', 'uploads-plain-env', $3, $3, 'healthy')`,
+    [DEFAULT_ORGANIZATION_ID, env.id, { name: 'uploads-plain-env', storageClass: 'STANDARD', boundWorkloads: [], lifecycle: { deleteAfterDays: 30 } }]);
+
     // The applied Secrets reach the planner, so a variable a Soldeck Secret is injected under is never taken for one set outside Soldeck.
     const removed = await submit(env.id);
     await waitForChange(env.id, removed.change.id, 'succeeded');
-    expect(lastPlanned?.appliedDatabaseWorkloads?.map(resource => resource.resourceType).sort()).toEqual(['secret', 'service']);
+    expect(lastPlanned?.appliedDatabaseWorkloads?.map(resource => resource.resourceType).sort()).toEqual(['bucket', 'secret', 'service']);
     expect(await (await listServices(env.id, get)).json()).toMatchObject([{ spec: expect.not.objectContaining({ env: expect.anything() }) }]);
   }, 25000);
+
+  it('remembers what a failed or interrupted apply tried to set, plans with it, and forgets it after the next successful apply', async () => {
+    const env = await environment('attempted-apply');
+    const attempted = async () => (await harness.pool.query<{ attempted: { env?: { name: string }[] }[] }>(
+      `SELECT attempted_specs AS attempted FROM managed_resources WHERE environment_id = $1 AND name = 'checkout'`, [env.id])).rows[0].attempted;
+    const first = await submit(env.id, { ...serviceSpec, env: [{ name: 'NODE_ENV', value: 'production' }] } as typeof serviceSpec);
+    await waitForChange(env.id, first.change.id, 'succeeded');
+    expect(await attempted()).toEqual([]);
+
+    // The apply fails part-way: it may have written DEBUG to Cloud Run before it stopped.
+    failingEnvironments.add(env.id);
+    const withDebug = { ...serviceSpec, env: [{ name: 'NODE_ENV', value: 'production' }, { name: 'DEBUG', value: '1' }] } as typeof serviceSpec;
+    const failed = await submit(env.id, withDebug);
+    await waitForChange(env.id, failed.change.id, 'failed');
+    failingEnvironments.delete(env.id);
+    expect((await attempted()).map(spec => spec.env?.map(variable => variable.name))).toEqual([['NODE_ENV', 'DEBUG']]);
+
+    // An apply whose outcome is unknown is remembered too (once per distinct spec).
+    interruptedEnvironments.add(env.id);
+    const interrupted = await submit(env.id, { ...withDebug, env: [{ name: 'NODE_ENV', value: 'production' }, { name: 'TRACE', value: '1' }] } as typeof serviceSpec);
+    await waitForChange(env.id, interrupted.change.id, 'recovery_required');
+    interruptedEnvironments.delete(env.id);
+    expect((await attempted()).map(spec => spec.env?.map(variable => variable.name))).toEqual([['NODE_ENV', 'DEBUG'], ['NODE_ENV', 'TRACE']]);
+    tofu.setRecoveryOutcome(await readPlanRef(interrupted.change.id), { outcome: 'abandoned', state });
+    await recoveryService().reconcileChange(interrupted.change.id, abandon);
+    await waitForChange(env.id, interrupted.change.id, 'failed');
+
+    // DEBUG and TRACE are taken out in Soldeck: the planner is told Soldeck may have set them, so they are removed, not kept.
+    const removed = await submit(env.id, { ...serviceSpec, env: [{ name: 'NODE_ENV', value: 'production' }] } as typeof serviceSpec);
+    await waitForChange(env.id, removed.change.id, 'succeeded');
+    expect(lastPlanned?.attemptedSpecs?.map(resource => (resource.spec as { env?: { name: string }[] }).env?.map(variable => variable.name)))
+      .toEqual([['NODE_ENV', 'DEBUG'], ['NODE_ENV', 'TRACE']]);
+    expect(await attempted()).toEqual([]);
+  }, 40000);
 
   it('refuses binding a Secret to a Service or Job that has a plain variable of that name, but not keeping a binding', async () => {
     const env = await environment('bind-clash');

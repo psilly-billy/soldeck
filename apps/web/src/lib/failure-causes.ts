@@ -51,7 +51,7 @@ export interface FailureContext {
 }
 
 const PERMISSION = /permission|PERMISSION_DENIED|\b403\b|forbidden|not authori[sz]ed|unauthori[sz]ed|iam\.serviceAccounts\.actAs|does not have [\w.]+ access/i;
-const API_DISABLED = /SERVICE_DISABLED|accessNotConfigured|has not been used in project|API has not been (?:used|enabled)|API is (?:not enabled|disabled)|enable it by visiting/i;
+const API_DISABLED = /SERVICE_DISABLED|accessNotConfigured|has not been used in project|API has not been (?:used|enabled)|API is (?:not enabled|disabled)|enable it by visiting|\bAPI(?: \([\w.-]+\))? is turned off\b/i;
 const BUCKET_MISSING = /NoSuchBucket|specified bucket does not exist|bucket[^.\n]{0,80}(?:does not exist|not found|was not found)/i;
 const QUOTA = /quota|RESOURCE_EXHAUSTED|rate ?limit|too many requests|\b429\b/i;
 const BUILD = /cloud ?build|build (?:step )?failed|failed to build|docker(?:file)? build|buildpacks?/i;

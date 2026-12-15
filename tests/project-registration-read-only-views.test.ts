@@ -5,7 +5,9 @@
  * page, so any page on the web could cause that write by navigation.
  *
  * Every page file and every route file with a GET is opened, each dynamic segment filled with the
- * id of a row of the visible project (by the segment's rule in project-scope.ts). Before and after
+ * id of a row of the visible project (by the segment's rule in project-scope.ts). A page is rendered
+ * as Next.js renders it: the async server components inside what it returns run too, and so do the
+ * layouts; every async server component the app defines must have run inside some page. Before and after
  * each, every table Soldeck keeps is read: its number of rows and the newest transaction that wrote
  * one (`xmin`), so an insert, an update and a delete all show. Only the tables that remember what
  * Google answered (`READ_CACHES`, with the reason) may change: those are copies of a read, not
@@ -34,7 +36,10 @@
  */
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { accessCookie } from './access-cookie';
-import { fakeGitHubApp, mainPathAddress, mainPathQuery, REDIRECTING_PAGES, seedMainPathRows, type MainPathRows } from './route-walk-fakes';
+import {
+  ASYNC_NOT_RUN, asyncServerComponentNames, fakeGitHubApp, mainPathAddress, mainPathQuery, REDIRECTING_PAGES, renderServerTree, seedMainPathRows,
+  type MainPathRows,
+} from './route-walk-fakes';
 import { startScopeWorld, type ScopeWorld } from './scope-fixtures';
 import { createTestDatabase } from './test-database';
 
@@ -66,6 +71,10 @@ const nav = vi.hoisted(() => {
  */
 vi.mock('../apps/web/src/project-deletion-api', async importOriginal => (await import('./route-walk-fakes')).projectDeletionApiWithFakes(importOriginal));
 vi.mock('../apps/web/src/project-creation-api', async importOriginal => (await import('./route-walk-fakes')).projectCreationApiWithFakes(importOriginal));
+// The root layout's fonts are made by Next.js's compiler; outside it the font functions only name a class.
+const fonts = vi.hoisted(() => () => ({ DM_Sans: () => ({ variable: 'font-sans' }), Geist_Mono: () => ({ variable: 'font-mono' }) }));
+vi.mock('next/font/google', fonts);
+vi.mock('../apps/web/node_modules/next/font/google/index.js', fonts);
 vi.mock('next/headers', nav.headers);
 vi.mock('../apps/web/node_modules/next/headers.js', nav.headers);
 vi.mock('next/navigation', nav.navigation);
@@ -75,6 +84,7 @@ type Handler = (request: Request, context: { params: Promise<Record<string, stri
 type PageModule = { default: (props: unknown) => unknown; generateMetadata?: (props: unknown) => unknown };
 const routeModules = import.meta.glob<{ GET?: Handler }>('../apps/web/src/app/api/**/route.ts');
 const pageModules = import.meta.glob<PageModule>('../apps/web/src/app/**/page.tsx');
+const layoutModules = import.meta.glob<PageModule>('../apps/web/src/app/**/layout.tsx');
 const BASE = 'http://127.0.0.1:3999';
 
 /** Tables a read may write, and why: each keeps what Google answered, never something the user did. */
@@ -201,6 +211,8 @@ test('no page and no GET route writes what Soldeck stores', async () => {
   const failures: string[] = [];
   /** The listed answers that were given: a listed answer no handler gives any more is taken off the list. */
   const seen = new Set<string>();
+  /** The async server components that ran inside the pages' trees. */
+  const rendered: string[] = [];
   let opened = 0;
   for (const [file, load] of Object.entries(routeModules)) {
     const template = file.replace('../apps/web/src/app', '').replace(/\/route\.ts$/, '');
@@ -234,8 +246,10 @@ test('no page and no GET route writes what Soldeck stores', async () => {
       const before = await fingerprint();
       const page = await load();
       const props = { params: Promise.resolve(params), searchParams: Promise.resolve(Object.fromEntries(new URLSearchParams(query))) };
-      const shown = await Promise.resolve().then(() => page.default(props)).then(() => 'shown', (error: unknown) =>
-        error instanceof nav.Navigation ? error.what : `threw ${String((error as Error)?.message ?? error)}`);
+      // The page is rendered as Next.js renders it: the async server components in what it returns run too.
+      const shown = await Promise.resolve().then(() => page.default(props))
+        .then(async tree => { await renderServerTree(tree, rendered); return 'shown'; })
+        .catch((error: unknown) => error instanceof nav.Navigation ? error.what : `threw ${String((error as Error)?.message ?? error)}`);
       const expected = EXPECTED_REDIRECTS[`${template}${query}`];
       if (expected && shown.startsWith(expected)) seen.add(`${template}${query}`);
       else if (shown !== 'shown') failures.push(`page ${template}${query}: ${shown}`);
@@ -249,7 +263,22 @@ test('no page and no GET route writes what Soldeck stores', async () => {
       if (tables.length) writes.push(`page ${template}${query}: ${tables.join(', ')}`);
     }
   }
+  // Every layout is rendered too (around a page's content), with its async server components.
+  for (const [file, load] of Object.entries(layoutModules)) {
+    nav.state.path = '/';
+    const before = await fingerprint();
+    const layout = await load();
+    const shown = await Promise.resolve().then(() => layout.default({ children: null }))
+      .then(async tree => { await renderServerTree(tree, rendered); return 'shown'; })
+      .catch((error: unknown) => `threw ${String((error as Error)?.message ?? error)}`);
+    if (shown !== 'shown') failures.push(`layout ${file}: ${shown}`);
+    opened += 1;
+    const tables = changed(before, await fingerprint());
+    if (tables.length) writes.push(`layout ${file}: ${tables.join(', ')}`);
+  }
   expect(opened).toBeGreaterThan(50);
+  // Every async server component the app defines ran inside some page (else a page that shows it is not walked).
+  expect((await asyncServerComponentNames()).filter(name => !rendered.includes(name)), ASYNC_NOT_RUN).toEqual([]);
   expect(failures).toEqual([]);
   expect(Object.keys({ ...EXPECTED_ANSWERS, ...EXPECTED_REDIRECTS }).filter(key => !seen.has(key))).toEqual([]);
   expect(writes).toEqual([]);
