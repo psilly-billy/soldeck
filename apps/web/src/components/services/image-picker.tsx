@@ -11,7 +11,7 @@
  * Only reads (`lib/image-api.ts`). The page checks the reference with the same rules as the server
  * (`lib/image-reference.ts`), and shows the server's plain message as it is when a read fails.
  */
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { cn } from 'cn';
 import { Input } from '@/components/ui/input';
@@ -110,7 +110,10 @@ export function ImagePicker({
   const reported = useRef<ResolvedImage | null>(null);
   const report = useRef(onResolved);
   report.current = onResolved;
-  useEffect(() => {
+  // Before the browser shows "Will run: …": the form must hold that digest by the time a person can
+  // click Deploy, or the deploy would go out without it (a layout effect runs before paint, and the
+  // form's own update from it lands in the same pass).
+  useLayoutEffect(() => {
     if (reported.current === resolvedValue) return;
     reported.current = resolvedValue;
     report.current?.(resolvedValue);
