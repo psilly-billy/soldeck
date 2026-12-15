@@ -26,6 +26,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import { desiredTrafficConfigurationsMatch, effectiveTrafficMatches, type ServiceTrafficTarget } from '../../core/src/operations';
 import { PreviewOutdatedError, ServiceRolloutIncompleteError, type ServiceRolloutResult } from '../../core/src/managed-resources';
+import { isCloudRunReportOf, parseImageReference } from '../../core/src/image-reference';
+import { RegistryImageResolver } from './image-resolver';
 import type { TofuPlanView } from './structural-apply-recovery';
 import { googleFetch, isTransientAnswer, transientReadMessage } from './transient-read';
 import { explainGoogleRefusal } from './gcp-denied';
@@ -104,6 +106,29 @@ export interface ServiceRolloutPort {
   readRevision(projectId: string, region: string, service: string, revision: string, token: string): Promise<CloudRunRevisionJson | null>;
   /** Sets the service's traffic (only `traffic`, guarded by `etag`) and waits until Cloud Run finished. */
   setTraffic(projectId: string, region: string, service: string, etag: string, traffic: readonly ServiceTrafficTarget[], token: string): Promise<void>;
+  /**
+   * The digests Cloud Run may report for a revision of a pinned image: its own and, for an image index,
+   * its linux/amd64 images' (RegistryImageResolver.cloudRunDigests). Missing: a revision is compared by the
+   * image it reports, as it is.
+   */
+  cloudRunDigests?(image: string): Promise<string[]>;
+}
+
+/**
+ * The image a revision runs, named the way Soldeck set it. Cloud Run reports a revision of a Docker Hub
+ * image, or of an image index, as the linux/amd64 image it pulled (`mirror.gcr.io/library/nginx@sha256:…`,
+ * isCloudRunReportOf); when the registry confirms that image belongs to `deployed`, the revision runs
+ * `deployed`. Undefined when the registry could not be asked, so the revision counts as not read. Any
+ * other image is returned as Cloud Run reported it.
+ */
+export async function revisionRuns(port: Pick<ServiceRolloutPort, 'cloudRunDigests'>, deployed: string | undefined,
+  reported: string | undefined): Promise<string | undefined> {
+  if (!deployed || !reported || reported === deployed || !isCloudRunReportOf(deployed, reported) || !port.cloudRunDigests) return reported;
+  const lookup = port.cloudRunDigests.bind(port);
+  // Called inside a promise: a port that throws at once (an image name it cannot read) counts as not read too.
+  const digests = await Promise.resolve().then(() => lookup(deployed)).catch(() => undefined);
+  if (!digests) return undefined;
+  return digests.includes(reported.slice(reported.indexOf('@') + 1)) ? deployed : reported;
 }
 
 /** What the preview promised for one service. Saved with the plan (`PlanMetadata.serviceRollouts`). */
@@ -260,6 +285,14 @@ export const MODULE_PLACEHOLDER_IMAGE = 'us-docker.pkg.dev/cloudrun/container/he
  * resolved again by Cloud Run when it creates a revision, so the same text can be newer code. Only
  * a digest (`@sha256:`) fixes the code; Soldeck's own deploys always use one.
  */
+/** How a message names the registry of a pinned image. */
+function registryName(image: string | undefined): string {
+  return image?.startsWith('docker.io/') ? 'Docker Hub' : 'Artifact Registry';
+}
+
+/** How long a failed registry lookup is kept before the registry is asked again. */
+const FAILED_LOOKUP_KEPT_MS = 60_000;
+
 export function sameCode(a: string | undefined, b: string | undefined): boolean {
   const code = codeOf(a);
   return code !== null && code === codeOf(b);
@@ -435,7 +468,7 @@ export async function planServiceRollouts(
     if (port && live && baseline) {
       for (const revision of servingShares(baseline).keys()) {
         const read = await port.readRevision(target.projectId, target.region, name, revision, token);
-        images.set(revision, read?.containers?.[0]?.image || undefined);
+        images.set(revision, await revisionRuns(port, live.template?.containers?.[0]?.image || undefined, read?.containers?.[0]?.image || undefined));
         const state = readyState(read);
         if (state.state === 'failed') failedRevisions.set(revision, state.message);
       }
@@ -575,7 +608,7 @@ export async function pinServicesBeforeApply(rollouts: readonly PlannedServiceRo
       // Left to Cloud Run only while it is still safe: not paused, and the latest ready revision runs the same code.
       const read = await context.port.readRevision(context.projectId, context.region, rollout.service, latestReady, context.token);
       pin = Boolean(context.pausedServices?.includes(rollout.service)) || !sameCode(live.template?.containers?.[0]?.image, rollout.image) ||
-        !sameCode(read?.containers?.[0]?.image, rollout.image);
+        !sameCode(await revisionRuns(context.port, rollout.image, read?.containers?.[0]?.image), rollout.image);
     }
     if (!pin) continue;
     const baseline = resolvedTraffic(live.traffic, latestReady);
@@ -773,8 +806,13 @@ export async function rollOutServiceSettings(
       results.push(keep(KEEP_REASONS.paused, 'paused'));
       continue;
     }
-    const newImage = (await context.port.readRevision(context.projectId, context.region, service, revision, context.token))
-      ?.containers?.[0]?.image;
+    const reportedImage = (await context.port.readRevision(context.projectId, context.region, service, revision, context.token))?.containers?.[0]?.image;
+    const newImage = await revisionRuns(context.port, rollout.image, reportedImage);
+    if (newImage === undefined && reportedImage) {
+      // The registry could not be asked which image the revision runs: not read, so traffic stays (never "the image changed").
+      results.push(keep(`Soldeck could not ask ${registryName(rollout.image)} which image the new revision runs (not read)`, 'unread'));
+      continue;
+    }
     if (!sameCode(newImage, rollout.image)) {
       results.push(sameCode(rollout.image, rollout.image) ? keep('it runs another image than the preview read (the image changed since)')
         : keep(KEEP_REASONS.tag, 'tag'));
@@ -834,6 +872,10 @@ export async function rollOutServiceSettings(
 /** Cloud Run's v2 API as the signed-in account (the default port). */
 export function cloudRunRolloutPort(fetchImpl: typeof fetch = fetch, pollIntervalMs = 2_000,
   sleep: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms))): ServiceRolloutPort {
+  // Registry reads (Docker Hub anonymously, Artifact Registry as the signed-in account), made only when a revision
+  // reports another digest of the template's repository; answers are kept per digest.
+  let images: RegistryImageResolver | undefined;
+  const failedLookups = new Map<string, { at: number; error: unknown }>();
   const base = (projectId: string, region: string, service: string) => `https://run.googleapis.com/v2/projects/${
     encodeURIComponent(projectId)}/locations/${encodeURIComponent(region)}/services/${encodeURIComponent(service)}`;
   const get = async <T>(url: string, token: string, what: string): Promise<T | null> => {
@@ -855,6 +897,19 @@ export function cloudRunRolloutPort(fetchImpl: typeof fetch = fetch, pollInterva
       get<CloudRunServiceJson>(base(projectId, region, service), token, `Cloud Run Service ${service}`),
     readRevision: (projectId, region, service, revision, token) =>
       get<CloudRunRevisionJson>(`${base(projectId, region, service)}/revisions/${encodeURIComponent(revision)}`, token, `revision ${revision}`),
+    async cloudRunDigests(image) {
+      // A failed lookup is kept for a minute, so several revisions of the same image wait for one answer, not one each.
+      const now = Date.now();
+      const failed = failedLookups.get(image);
+      if (failed && now - failed.at < FAILED_LOOKUP_KEPT_MS) throw failed.error;
+      try {
+        return await (images ??= new RegistryImageResolver({ fetchImpl })).cloudRunDigests(parseImageReference(image));
+      } catch (error) {
+        if (failedLookups.size >= 100) failedLookups.delete(failedLookups.keys().next().value!);
+        failedLookups.set(image, { at: now, error });
+        throw error;
+      }
+    },
     async setTraffic(projectId, region, service, etag, traffic, token) {
       // Carries the etag, so it is tried again only after 429/503 (transient-read.ts); after any other
       // failure, a 409/412 included, the callers read the service again to learn what took effect.

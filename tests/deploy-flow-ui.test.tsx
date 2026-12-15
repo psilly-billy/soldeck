@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseApprovedImageDigest } from '../packages/core/src/deployments';
 
@@ -112,7 +112,7 @@ async function waitForAccess() {
 
 /** Standard environments ask for the image once; Protected ones also need the typed environment name. */
 function fillImageForm(protectedConfirmation?: string) {
-  fireEvent.change(screen.getByLabelText(/Image digest/), { target: { value: IMAGE } });
+  fireEvent.change(screen.getByLabelText(/^Image to deploy$/), { target: { value: IMAGE } });
   if (protectedConfirmation !== undefined) {
     fireEvent.change(screen.getByLabelText(/^Type \S+ to confirm/), { target: { value: protectedConfirmation } });
   }
@@ -145,7 +145,7 @@ describe('Deploy flow: source step', () => {
 
     fireEvent.click(screen.getByRole('radio', { name: /Container image/ }));
     expect(screen.queryByTestId('github-form')).toBeNull();
-    expect(screen.getByLabelText(/Image digest/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Image to deploy$/)).toBeTruthy();
   });
 
   it('keeps ?source=template working: the blueprint panel opens and links the catalog', () => {
@@ -170,7 +170,7 @@ describe('Deploy flow: source step', () => {
     expect(screen.queryByTestId('github-form')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Deploy a container image instead' }));
     expect(screen.getByRole<HTMLInputElement>('radio', { name: /Container image/ }).checked).toBe(true);
-    expect(screen.getByLabelText(/Image digest/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Image to deploy$/)).toBeTruthy();
   });
 
   it('passes the Protected environment name to the GitHub form unchanged', () => {
@@ -242,9 +242,9 @@ describe('Deploy flow: target service', () => {
 
   it('keeps the image when the target changes', () => {
     flow({ initialSource: 'image' });
-    fireEvent.change(screen.getByLabelText(/Image digest/), { target: { value: IMAGE } });
+    fireEvent.change(screen.getByLabelText(/^Image to deploy$/), { target: { value: IMAGE } });
     fireEvent.click(screen.getByRole('radio', { name: /^web/ }));
-    expect(screen.getByLabelText<HTMLInputElement>(/Image digest/).value).toBe(IMAGE);
+    expect(screen.getByLabelText<HTMLInputElement>(/^Image to deploy$/).value).toBe(IMAGE);
     expect(screen.getByTestId('deploy-summary').textContent).toBe('Updates web: new revision, sends 100% of traffic to it.');
   });
 
@@ -368,6 +368,79 @@ describe('Deploy flow: container image', () => {
     expect(screen.getByRole('link', { name: /Open api/ }).getAttribute('href')).toBe('/services/managed/svc-1');
   });
 
+  it('deploys a Docker Hub tag: shows what will run, sends the tag as typed, and follows the deploy pinned to its digest', async () => {
+    const digest = `sha256:${'ab12cd34ef56'.padEnd(64, '0')}`;
+    const pinned = `docker.io/library/nginx@${digest}`;
+    const calls = stubApi({ changes: ['applying', 'succeeded'] });
+    const api = globalThis.fetch;
+    // The image read API (modelled on what the server answers for Docker Hub), then the deploy calls as before.
+    // The deploy Soldeck queued records the pinned digest and the canonical tag reference.
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/images/tags?')) {
+        return Response.json({ registry: 'docker-hub', repository: 'docker.io/library/nginx', tags: [
+          { tag: '1.27', digest, updatedAt: '2026-12-02T23:34:08Z' },
+        ] });
+      }
+      if (url.startsWith('/api/images/resolve?')) {
+        return Response.json({ canonical: pinned, registry: 'docker-hub', repository: 'docker.io/library/nginx', tag: '1.27',
+          digest, platforms: ['linux/amd64', 'linux/arm64'] });
+      }
+      if (url === '/api/environments/env-1/deployments?managedResourceId=svc-1') {
+        calls.push({ url, method: 'GET' });
+        return Response.json({ deployments: [{ id: 'dep-1', status: 'queued', image: pinned, imageReference: 'docker.io/library/nginx:1.27' }] });
+      }
+      return api(input, init);
+    }));
+    render(<ContainerImageDeploy environmentId="env-1" cloudTargetId="t-1" pollIntervalMs={1} imageDebounceMs={0} />);
+    await waitForAccess();
+    fireEvent.change(screen.getByLabelText(/^Image to deploy$/), { target: { value: 'nginx:1.27' } });
+    expect(await screen.findByText('nginx:1.27 → digest sha256:ab12cd34ef56… (linux/amd64)')).toBeTruthy();
+    expect(screen.getByLabelText<HTMLInputElement>(/Service name/).value).toBe('nginx');
+    // The picker hands the looked-up image to the form in an effect after it shows it: let that render
+    // land before clicking, as a person always does (a slow machine showed the click winning the race).
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('button', { name: /^Deploy$/ }));
+    await screen.findByText('Deployed');
+    expect(calls[0].body).toMatchObject({ name: 'nginx', firstImage: { image: 'nginx:1.27', confirmationText: 'nginx:1.27', promote: true,
+      expectedDigest: digest } });
+  });
+
+  it('a tag that moved since the field showed it: the server refuses, the form says so and shows the new digest', async () => {
+    const shown = `sha256:${'ab12cd34ef56'.padEnd(64, '0')}`;
+    const moved = `sha256:${'99887766aabb'.padEnd(64, '0')}`;
+    let resolves = 0;
+    const sent: unknown[] = [];
+    stubApi();
+    const api = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/images/tags?')) return Response.json({ registry: 'docker-hub', repository: 'docker.io/library/nginx', tags: [] });
+      if (url.startsWith('/api/images/resolve?')) {
+        resolves += 1;
+        const digest = resolves === 1 ? shown : moved;
+        return Response.json({ canonical: `docker.io/library/nginx@${digest}`, registry: 'docker-hub', repository: 'docker.io/library/nginx',
+          tag: '1.27', digest, platforms: ['linux/amd64'] });
+      }
+      if (url === '/api/environments/env-1/services' && init?.method === 'POST') {
+        sent.push(JSON.parse(String(init.body)));
+        // What the server answers when the tag resolves to another digest than the page sent (HTTP 409).
+        return Response.json({ error: `The tag now points to another image: ${moved}. Check it and deploy again.` }, { status: 409 });
+      }
+      return api(input, init);
+    }));
+    render(<ContainerImageDeploy environmentId="env-1" cloudTargetId="t-1" pollIntervalMs={1} imageDebounceMs={0} />);
+    await waitForAccess();
+    fireEvent.change(screen.getByLabelText(/^Image to deploy$/), { target: { value: 'nginx:1.27' } });
+    expect(await screen.findByText('nginx:1.27 → digest sha256:ab12cd34ef56… (linux/amd64)')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Deploy$/ }));
+    expect(await screen.findByText(/The tag now points to another image/)).toBeTruthy();
+    expect(sent[0]).toMatchObject({ firstImage: { image: 'nginx:1.27', expectedDigest: shown } });
+    // The field looked the tag up again, without its kept answer: it shows what would run now.
+    expect(await screen.findByText('nginx:1.27 → digest sha256:99887766aabb… (linux/amd64)')).toBeTruthy();
+    expect(resolves).toBe(2);
+  });
+
   it('asks for the image only once in a standard environment', async () => {
     stubApi();
     await renderImage();
@@ -409,14 +482,13 @@ describe('Deploy flow: container image', () => {
     expect(screen.getByText(/Container failed to start on port 8080\. The current revision keeps serving\./)).toBeTruthy();
   });
 
-  it('rejects an image that is not an Artifact Registry digest before creating anything', async () => {
+  it('rejects an image from a registry Soldeck does not support before creating anything', async () => {
     const calls = stubApi();
     await renderImage();
-    const tag = 'us-central1-docker.pkg.dev/proj/app/web:latest';
-    fireEvent.change(screen.getByLabelText(/Image digest/), { target: { value: tag } });
+    fireEvent.change(screen.getByLabelText(/^Image to deploy$/), { target: { value: 'quay.io/acme/web:1.0' } });
     fireEvent.change(screen.getByLabelText(/Service name/), { target: { value: 'web' } });
     fireEvent.click(screen.getByRole('button', { name: /^Deploy$/ }));
-    expect(screen.getByText(/Enter an Artifact Registry image digest/)).toBeTruthy();
+    expect(screen.getAllByText(/Images from quay\.io are not supported yet\. Use an Artifact Registry image/).length).toBeGreaterThan(0);
     expect(calls).toHaveLength(0);
   });
 
@@ -472,7 +544,7 @@ describe('Deploy flow: container image', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Deploy$/ }));
     expect(await screen.findByText('A Service named web already exists.')).toBeTruthy();
     expect(calls).toHaveLength(1);
-    expect(screen.getByLabelText(/Image digest/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Image to deploy$/)).toBeTruthy();
   });
 
   it('says so when the deploy is not listed yet, and finds it on Check again; nothing is created twice', async () => {
@@ -601,7 +673,7 @@ describe('Deploy flow: container image to an existing service', () => {
     expect(await screen.findByText("Your Google account doesn't have run.services.update in Project.")).toBeTruthy();
     expect(calls).toHaveLength(1);
     expect(calls[0].body).toMatchObject({ confirmationText: 'prod' });
-    expect(screen.getByLabelText(/Image digest/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Image to deploy$/)).toBeTruthy();
   });
 });
 

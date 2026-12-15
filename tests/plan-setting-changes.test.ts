@@ -169,6 +169,24 @@ describe('the settings a Job, Database, Bucket and Scheduler job update changes'
       .toEqual(['  Storage class: STANDARD → NEARLINE']);
   });
 
+  it('a new Bucket: a block the configuration leaves out (versioning never chosen) is not "known after the change"', () => {
+    // As the real plan of a new Bucket without a versioning choice: no versioning block in `after`, the whole block unknown.
+    const { versioning: _left, ...planned } = bucket();
+    const created = change(BUCKET, 'google_storage_bucket', 'bkt-1', 'buckets', ['create'], null, planned,
+      { after_unknown: { versioning: true, self_link: true, url: true } });
+    const [line] = describePlannedSettings(created);
+    expect(line).toContain('Storage class: STANDARD');
+    expect(line).not.toContain('known after the change');
+    expect(line).not.toContain('Object versioning');
+    // Chosen: the value is shown.
+    expect(describePlannedSettings(change(BUCKET, 'google_storage_bucket', 'bkt-1', 'buckets', ['create'], null, bucket({ versioning: true }))).join(''))
+      .toContain('Object versioning: on');
+    // Set but not known yet (a value OpenTofu learns at apply): still said so.
+    const { versioning: _unset, ...withBlock } = bucket();
+    expect(describePlannedSettings(change(BUCKET, 'google_storage_bucket', 'bkt-1', 'buckets', ['create'], null, { ...withBlock, versioning: [{}] },
+      { after_unknown: { versioning: [{ enabled: true }] } })).join('')).toContain('Object versioning: known after the change');
+  });
+
   it('hides labels a sensitive value went into', () => {
     const lines = describePlannedSettings(change(BUCKET, 'google_storage_bucket', 'bkt-1', 'buckets', ['update'], bucket(),
       bucket({ labels: { team: 'secret-team-zz' } }), { after_sensitive: { labels: true } }));

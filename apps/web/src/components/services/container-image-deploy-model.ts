@@ -8,7 +8,9 @@
  *
  * 1. `POST /api/environments/{envId}/services` with `firstImage: { image, confirmationText, promote }`
  *    queues the infrastructure plan (Environment lock checked; a Protected Environment holds the
- *    plan for your approval) and keeps the image on it. The server checks the digest and the
+ *    plan for your approval) and keeps the image on it. `image` is what the user typed or picked: an
+ *    Artifact Registry or public Docker Hub image by tag or digest; the server resolves a tag to its
+ *    digest and deploys the digest. The server checks the image and the
  *    typed confirmation here, as "Deploy image" does. A Public service (`allowUnauthenticated:
  *    true`) also needs `confirmPublicAccess: true` (see `buildServiceRequest`). Google checks the
  *    signed-in account's permissions when the change runs.
@@ -24,15 +26,17 @@
  *
  * Deploying to an existing service skips steps 1 and 2: the page sends `POST
  * /api/environments/{envId}/deployments` with `action: 'stage_image'` itself, the same call as
- * "Stage image digest" on the Service page (on a Protected Environment it may ask "Are you sure?" first).
+ * "Stage image" on the Service page (on a Protected Environment it may ask "Are you sure?" first).
  */
 import type { FirstImageOutcome, RolloutReason, StructuralChangeFirstImage } from '@soldeck/core';
 import { NEW_SERVICE_DEFAULTS } from '@/components/workspace/service-defaults';
+import { imageBaseName, imageReferenceProblem, parseImageReference } from '@/lib/image-reference';
 import { exposureSpec, type ServiceExposure } from './service-exposure';
 
 /**
- * Mirrors `parseApprovedImageDigest` in packages/core/src/deployments.ts (the server is the
- * authority; this only stops an obviously wrong value before anything is created).
+ * An Artifact Registry image pinned by digest: the form every older deployment and stored source
+ * uses, and still accepted unchanged. New input also accepts tags and Docker Hub images
+ * (`imageReferenceProblem` in lib/image-reference.ts); the server is the authority for both.
  */
 const IMAGE_DIGEST_PATTERN = /^[a-z0-9-]+-docker\.pkg\.dev\/[a-z0-9-]+\/[a-z0-9-]+\/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}$/;
 
@@ -42,9 +46,12 @@ export function isApprovedImageDigest(value: string): boolean {
 
 export const SERVICE_NAME_PATTERN = /^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 
-/** A service name suggested from the image path, for example `web` for `…/repo/web@sha256:…`. */
+/**
+ * A service name suggested from the image, for example `web` for `…/repo/web@sha256:…` or
+ * `…/repo/web:v2`, and `n8n` for `n8nio/n8n:latest`.
+ */
 export function serviceNameFromImage(image: string): string {
-  const last = image.split('@')[0]?.split('/').at(-1) ?? '';
+  const last = imageBaseName(image);
   const name = last.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+/, '');
   if (!name) return '';
   return (/^[a-z]/.test(name) ? name : `service-${name}`).slice(0, 48).replace(/-+$/, '');
@@ -117,9 +124,8 @@ export function validateImageDeploy(input: {
   existingService?: boolean;
 }): string | null {
   const { name, image, sizing } = input;
-  if (!isApprovedImageDigest(image)) {
-    return 'Enter an Artifact Registry image digest, for example us-docker.pkg.dev/project/repo/app@sha256:… (64 hex characters).';
-  }
+  const imageProblem = imageReferenceProblem(image);
+  if (imageProblem) return imageProblem;
   if (input.existingService) {
     return input.confirmationText !== input.confirmationName ? 'Type the confirmation exactly as shown.' : null;
   }
@@ -217,4 +223,18 @@ export interface DeploymentProgress {
 
 export function deploymentFinished(deployment: Pick<DeploymentProgress, 'status'>): boolean {
   return deployment.status === 'succeeded' || deployment.status === 'failed';
+}
+
+/**
+ * Whether a deployment of the new service is the one this page asked for. The server records the
+ * pinned digest in `image` and, for a tag, the canonical tag reference in `imageReference`
+ * (`docker.io/library/nginx:1.27` for `nginx:1.27`); a digest the user typed is the image itself.
+ * `resolvedImage` is the digest the page saw the tag resolve to, as a fallback.
+ */
+export function isRequestedDeployment(item: { image?: string | null; imageReference?: string | null },
+  submittedImage: string, resolvedImage?: string | null): boolean {
+  const parsed = parseImageReference(submittedImage);
+  const canonical = parsed.ok ? parsed.reference.canonical : null;
+  return item.image === submittedImage || (canonical !== null && (item.image === canonical || item.imageReference === canonical))
+    || Boolean(resolvedImage && item.image === resolvedImage);
 }

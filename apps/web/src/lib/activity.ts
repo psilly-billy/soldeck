@@ -15,6 +15,7 @@ import {
   type ActivityCategory, type ActivityEventCategory,
 } from './audit-labels';
 import { inspectHref } from './inspect-url';
+import { deployedImageLabel } from './image-reference';
 import {
   legacyEnvironmentHref, projectHref, resolveProjectLocation, RESOURCE_DETAIL_SEGMENTS, resourceDetailHref, workspaceHref,
   type ResourceDetailKind, type ResourceDetailOrigin, type WorkspaceHrefOptions,
@@ -304,7 +305,10 @@ function titleFor(kind: ActivityEventKind, entries: readonly AuditLogEntry[], la
         : operationTitle(firstDetail(entries, 'operationType'));
     case 'deployment': {
       const sha = firstDetail(entries, 'commitSha');
-      return sha ? `Deploy @ ${sha.slice(0, 7)}` : 'Deployment';
+      if (sha) return `Deploy @ ${sha.slice(0, 7)}`;
+      // An image deploy by tag: the tag the user gave and the digest it was pinned to.
+      const label = deployedImageLabel({ image: firstDetail(entries, 'image'), imageReference: firstDetail(entries, 'imageReference') });
+      return label && firstDetail(entries, 'imageReference') ? `Deploy ${label}` : 'Deployment';
     }
     case 'change': {
       const resourceKind = inferResourceKind(entries);

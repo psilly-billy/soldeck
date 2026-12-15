@@ -5,6 +5,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./github-app": "./src/github-app.ts",
+    "./image-reference": "./src/image-reference.ts",
     "./fakes/*": "./src/fakes/*.ts"
   },
   "scripts": {},

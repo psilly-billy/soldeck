@@ -61,7 +61,7 @@ describe('Deploy page without a GitHub App', () => {
   it('opens on Container image, which needs nothing set up', async () => {
     render(await DeployPage({ params, searchParams: Promise.resolve({}) }));
     expect(sourceRadio(/Container image/).checked).toBe(true);
-    expect(screen.getByLabelText(/Image digest/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Image to deploy$/)).toBeTruthy();
     expect(screen.queryByTestId('github-app-not-set-up')).toBeNull();
   });
 

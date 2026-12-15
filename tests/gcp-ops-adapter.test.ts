@@ -1127,7 +1127,8 @@ describe('GcpDeploymentExecutionAdapter', () => {
     { resourceType: 'job', mask: 'template.template.containers', status: 412 },
   ] as const)('forwards the $resourceType etag and propagates HTTP $status', async ({ resourceType, mask, status }) => {
     const containers = [{ image: 'old:img', env: [{ name: 'KEEP', value: 'yes' }] }, { image: 'sidecar:img' }];
-    const updatedContainers = [{ ...containers[0], image: 'new:img' }, containers[1]];
+    const newImage = `us-docker.pkg.dev/demo/app/job@sha256:${'d'.repeat(64)}`;
+    const updatedContainers = [{ ...containers[0], image: newImage }, containers[1]];
     const template = { template: { containers } };
     const { fetchImpl, requests } = createMockFetch(withUserAuth(req => {
       if (req.method === 'GET') return jsonResponse({ etag: 'current-etag', template });
@@ -1135,7 +1136,7 @@ describe('GcpDeploymentExecutionAdapter', () => {
     }));
     const adapter = new GcpDeploymentExecutionAdapter({ fetchImpl, pollIntervalMs: 0 });
 
-    await expect(adapter.rollout({ ...baseExecution, resourceType }, 'new:img', async () => {}, { checkpoint: null, save: async () => {}, beforeMutation: async () => {} }))
+    await expect(adapter.rollout({ ...baseExecution, resourceType }, newImage, async () => {}, { checkpoint: null, save: async () => {}, beforeMutation: async () => {} }))
       .rejects.toBeInstanceOf(JobRolloutRejected);
     const patches = requests.filter(req => req.method === 'PATCH');
     expect(patches).toHaveLength(1);
@@ -1152,7 +1153,7 @@ describe('GcpDeploymentExecutionAdapter', () => {
     'timeout', 'lost PATCH response', 'checkpoint write failure', 'handle write failure',
     'terminal error with matching Job', 'terminal error with different image', 'unreadable Job', 'reconciling Job',
   ])('reconciles Job updates after %s', async scenario => {
-    const image = 'job@sha256:' + 'a'.repeat(64);
+    const image = 'us-docker.pkg.dev/demo/app/job@sha256:' + 'a'.repeat(64);
     const operationName = 'projects/demo/locations/us-central1/operations/update-job';
     let saved: JobRolloutCheckpoint | null = null;
     let patched = false;
@@ -1179,7 +1180,7 @@ describe('GcpDeploymentExecutionAdapter', () => {
       });
     }));
     const adapter = () => new GcpDeploymentExecutionAdapter({ fetchImpl, pollIntervalMs: 0, maxPollAttempts: 1 });
-    const roll = () => adapter().rollout({ ...baseExecution, resourceType: 'job' }, restarted ? 'different:image' : image, async () => {}, {
+    const roll = () => adapter().rollout({ ...baseExecution, resourceType: 'job' }, restarted ? `us-docker.pkg.dev/demo/app/job@sha256:${'9'.repeat(64)}` : image, async () => {}, {
       checkpoint: saved,
       beforeMutation,
       save: async checkpoint => {
@@ -1209,6 +1210,36 @@ describe('GcpDeploymentExecutionAdapter', () => {
     }
     expect(beforeMutation).toHaveBeenCalledOnce();
     expect(requests.filter(req => req.method === 'PATCH')).toHaveLength(1);
+  });
+
+  // A real image deploy to a Job (no commit) logged 'Updated Cloud Run Job "zz-job" (zz-job-).'
+  test('a Job image deploy without a commit names the update by the image digest', async () => {
+    const image = 'docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028';
+    let current = 'us-docker.pkg.dev/cloudrun/container/job@sha256:' + 'b'.repeat(64);
+    const { fetchImpl } = createMockFetch(withUserAuth(req => {
+      if (req.method === 'PATCH') {
+        current = image;
+        return jsonResponse({ name: 'projects/p/locations/europe-west1/operations/o', done: true });
+      }
+      return jsonResponse({ etag: 'job-etag', terminalCondition: { state: 'CONDITION_SUCCEEDED' }, template: { template: { containers: [{ image: current }] } } });
+    }));
+    const lines: string[] = [];
+    const adapter = new GcpDeploymentExecutionAdapter({ fetchImpl, pollIntervalMs: 0 });
+    await expect(adapter.rollout({ ...baseExecution, resourceType: 'job', commitSha: '' }, image, async line => { lines.push(line); }, {
+      checkpoint: null, save: async () => {}, beforeMutation: async () => {},
+    })).resolves.toEqual({ revisionName: 'api-svc-5b0da975' });
+    expect(lines.at(-1)).toBe('Updated Cloud Run Job "api-svc" (api-svc-5b0da975).\n');
+  });
+
+  test('a Job image deploy refuses an image that is not pinned by digest, before asking Cloud Run anything', async () => {
+    const { fetchImpl, requests } = createMockFetch(withUserAuth(() => jsonResponse({})));
+    const adapter = new GcpDeploymentExecutionAdapter({ fetchImpl, pollIntervalMs: 0 });
+    for (const image of ['docker.io/library/busybox:1.37', 'busybox@sha256:' + '5'.repeat(64), 'ghcr.io/a/b@sha256:' + '5'.repeat(64)]) {
+      await expect(adapter.rollout({ ...baseExecution, resourceType: 'job', commitSha: '' }, image, async () => {}, {
+        checkpoint: null, save: async () => {}, beforeMutation: async () => {},
+      })).rejects.toThrow('Enter an image pinned by digest');
+    }
+    expect(requests.filter(request => request.url.includes('run.googleapis.com'))).toEqual([]);
   });
 
   test.each([
@@ -1308,6 +1339,112 @@ describe('GcpDeploymentExecutionAdapter', () => {
       { ...first, type: 'revision' }, { ...tagged, type: 'revision' },
     ]);
     expect(requests.filter(request => request.method === 'PATCH')).toHaveLength(1);
+  });
+
+  // Measured on real Cloud Run (europe-west1): the template set to docker.io/library/nginx@<index digest>
+  // stays as set on the service, while the revision made from it reports Google's mirror and the digest
+  // of the linux/amd64 image inside that index.
+  describe('a Docker Hub image, which Cloud Run reports as its mirror', () => {
+    const indexDigest = 'sha256:6784fb0834aa7dbbe12e3d7471e69c290df3e6ba810dc38b34ae33d3c1c05f7d';
+    const amd64Digest = 'sha256:fafd5f55296511cd0f1c991efa0cb85f323449bf643f3b6d760c6542f020d6e5';
+    const image = `docker.io/library/nginx@${indexDigest}`;
+    const revisionType = 'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION';
+
+    function cloudRun(options: { reported: (candidate: string) => string; templateImage?: (set: string) => string; registry?: unknown[] }) {
+      let traffic: unknown[] = [{ type: revisionType, revision: 'api-svc-00001-ps8', percent: 100 }];
+      let template: { revision?: string; containers: { name?: string; image: string }[] } = {
+        revision: 'api-svc-00001-ps8', containers: [{ name: 'hello-1', image: 'us-docker.pkg.dev/cloudrun/container/hello@sha256:' + 'b'.repeat(64) }],
+      };
+      let etag = 0;
+      const google = withUserAuth(req => {
+        if (req.method === 'GET' && req.url.endsWith('/services/api-svc')) {
+          return jsonResponse({ traffic, trafficStatuses: traffic, etag: String(etag), latestReadyRevision: template.revision, template });
+        }
+        if (req.method === 'GET' && req.url.includes('/revisions/')) {
+          const name = req.url.split('/revisions/')[1];
+          if (name !== template.revision) return jsonResponse({ error: { code: 404, status: 'NOT_FOUND' } }, 404);
+          return jsonResponse({
+            containers: [{ name: 'nginx-1', image: options.reported(name) }],
+            conditions: [{ type: 'Ready', state: 'CONDITION_SUCCEEDED' }, { type: 'ContainerReady', state: 'CONDITION_SUCCEEDED' }],
+          });
+        }
+        if (req.method === 'PATCH') {
+          etag++;
+          const body = req.body as { template?: typeof template; traffic?: unknown[] };
+          if (body.traffic) traffic = body.traffic;
+          if (body.template) {
+            template = { revision: body.template.revision, containers: body.template.containers.map(container =>
+              ({ ...container, image: options.templateImage ? options.templateImage(container.image) : container.image })) };
+          }
+          return jsonResponse({ done: true });
+        }
+        throw new Error(`Unexpected request: ${req.method} ${req.url}`);
+      });
+      return createMockFetch(req => {
+        if (!/^https:\/\/(auth|registry-1)\.docker\.io\//.test(req.url)) return google(req);
+        // Docker Hub, asked only once the template moved on (answers as measured: an anonymous token, then the index).
+        // It never gets the Google token.
+        expect(req.headers.get('authorization') ?? '').not.toContain(USER_TOKEN);
+        if (options.registry && req.url.startsWith('https://auth.docker.io/token')) return jsonResponse({ token: 'anonymous-pull-token' });
+        if (options.registry && req.url === `https://registry-1.docker.io/v2/library/nginx/manifests/${indexDigest}`) {
+          return jsonResponse({ schemaVersion: 2, mediaType: 'application/vnd.oci.image.index.v1+json', manifests: options.registry });
+        }
+        throw new Error(`Unexpected request: ${req.method} ${req.url}`);
+      });
+    }
+
+    test('once the template moved on (a console deploy meanwhile), the candidate is verified only when Docker Hub lists its digest in the image', async () => {
+      const console = () => `docker.io/library/nginx@sha256:${'c'.repeat(64)}`;
+      const listed = [
+        { mediaType: 'application/vnd.oci.image.manifest.v1+json', digest: amd64Digest, platform: { architecture: 'amd64', os: 'linux' } },
+        { mediaType: 'application/vnd.oci.image.manifest.v1+json', digest: `sha256:${'e'.repeat(64)}`, platform: { architecture: 'arm64', os: 'linux', variant: 'v8' } },
+      ];
+      const run = async (registry: unknown[], reported: string) => {
+        const { fetchImpl } = cloudRun({ reported: () => reported, templateImage: console, registry });
+        const adapter = new GcpDeploymentExecutionAdapter({ fetchImpl, pollIntervalMs: 0 });
+        let checkpoint: import('../packages/core/src/deployments').ServiceRolloutCheckpoint | null = null;
+        return adapter.rolloutService(baseExecution, image, async () => {}, {
+          checkpoint, save: async state => { checkpoint = state; }, allowPromotion: async () => false,
+        });
+      };
+      await expect(run(listed, `mirror.gcr.io/library/nginx@${amd64Digest}`)).resolves.toMatchObject({ promoted: false });
+      // The arm64 image, or a digest the index does not list, is not this deployment's image.
+      await expect(run(listed, `mirror.gcr.io/library/nginx@sha256:${'e'.repeat(64)}`)).rejects.toThrow('Cloud Run has not verified the requested rollout state.');
+      await expect(run(listed, `mirror.gcr.io/library/nginx@sha256:${'f'.repeat(64)}`)).rejects.toThrow('Cloud Run has not verified the requested rollout state.');
+    });
+
+    test('the candidate is verified and promoted while the template that made it holds the image', async () => {
+      const { fetchImpl } = cloudRun({ reported: () => `mirror.gcr.io/library/nginx@${amd64Digest}` });
+      let checkpoint: import('../packages/core/src/deployments').ServiceRolloutCheckpoint | null = null;
+      const adapter = new GcpDeploymentExecutionAdapter({ fetchImpl, pollIntervalMs: 0 });
+      await expect(adapter.rolloutService(baseExecution, image, async () => {}, {
+        checkpoint, save: async state => { checkpoint = state; }, allowPromotion: async () => true,
+      })).resolves.toEqual({ revisionName: expect.stringMatching(/^api-svc-[a-f0-9]{13}$/), promoted: true });
+    });
+
+    test('an Artifact Registry image index: the revision reports the same repository with its linux/amd64 digest', async () => {
+      const ar = 'europe-west1-docker.pkg.dev/example-project/app/nginx';
+      const { fetchImpl } = cloudRun({ reported: () => `${ar}@${amd64Digest}` });
+      const adapter = new GcpDeploymentExecutionAdapter({ fetchImpl, pollIntervalMs: 0 });
+      let checkpoint: import('../packages/core/src/deployments').ServiceRolloutCheckpoint | null = null;
+      await expect(adapter.rolloutService(baseExecution, `${ar}@${indexDigest}`, async () => {}, {
+        checkpoint, save: async state => { checkpoint = state; }, allowPromotion: async () => true,
+      })).resolves.toMatchObject({ promoted: true });
+    });
+
+    test('another repository in the mirror, or a template that holds another image, is not verified', async () => {
+      for (const options of [
+        { reported: () => `mirror.gcr.io/library/httpd@${amd64Digest}` },
+        { reported: () => `mirror.gcr.io/library/nginx@${amd64Digest}`, templateImage: () => `docker.io/library/nginx@sha256:${'c'.repeat(64)}` },
+      ]) {
+        const { fetchImpl } = cloudRun(options);
+        const adapter = new GcpDeploymentExecutionAdapter({ fetchImpl, pollIntervalMs: 0 });
+        let checkpoint: import('../packages/core/src/deployments').ServiceRolloutCheckpoint | null = null;
+        await expect(adapter.rolloutService(baseExecution, image, async () => {}, {
+          checkpoint, save: async state => { checkpoint = state; }, allowPromotion: async () => true,
+        })).rejects.toThrow('Cloud Run has not verified the requested rollout state.');
+      }
+    });
   });
 
   test('fails before submitting when candidate verification is denied', async () => {

@@ -23,7 +23,14 @@ export function isGitHubId(value: unknown): value is string {
 
 export type DeploymentSource = DeploymentSourceConfig | {
   sourceType: 'image_digest';
+  /** The pinned image that runs: an Artifact Registry or Docker Hub image by digest (image-reference.ts). */
   image: string;
+  /**
+   * The tag form the user gave (`docker.io/library/nginx:1.27`), resolved to `image` when the deploy
+   * was requested. Absent when the user gave a digest, and on deployments recorded before tags were
+   * supported. Kept in `deployments.source_config`, so no column was added for it.
+   */
+  imageReference?: string;
   preDeployMigrationJobId?: undefined;
 };
 
@@ -161,6 +168,8 @@ export interface Deployment {
   rolloutOutcome?: RolloutOutcome | null;
   rolloutReason?: RolloutReason | null;
   image?: string | null;
+  /** The tag the user gave for an image deploy, resolved to `image` when it was requested; null otherwise. */
+  imageReference?: string | null;
   baselineTraffic?: ServiceTrafficTarget[] | null;
   rolloutSubmitted?: boolean;
   buildSubmitted?: boolean;
@@ -287,6 +296,11 @@ export function parseDeploymentSource(input: unknown): DeploymentSourceConfig {
     ...(pushDetection === undefined ? {} : { pushDetection }) };
 }
 
+/**
+ * An Artifact Registry image by digest, the only image form Soldeck deployed before tags and Docker
+ * Hub were supported. No deploy path uses it any more (image-reference.ts decides what can be
+ * deployed); the live smoke test and the page's mirror test still check against it.
+ */
 export function parseApprovedImageDigest(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-z0-9-]+-docker\.pkg\.dev\/[a-z0-9-]+\/[a-z0-9-]+\/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}$/.test(value) ||
       value.split('/').some(part => part === '.' || part === '..' || !part)) {

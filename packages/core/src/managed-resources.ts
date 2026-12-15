@@ -287,7 +287,10 @@ export type FirstImageOutcome = 'waiting' | 'deployed' | 'kept' | 'handed_on' | 
 
 /** `StructuralChange.firstImage`: the image, whether it gets all traffic, and its outcome. */
 export interface StructuralChangeFirstImage {
+  /** The pinned image (by digest). */
   image: string;
+  /** The tag the user gave, resolved to `image` when the service was asked for; absent for a digest. */
+  imageReference?: string;
   promote: boolean;
   outcome: FirstImageOutcome;
 }

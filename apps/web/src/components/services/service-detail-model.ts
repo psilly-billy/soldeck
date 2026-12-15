@@ -45,6 +45,8 @@ export interface ServiceDeploymentSummary {
   migrationSubmitted?: boolean;
   migrationJobId?: string | null;
   image?: string | null;
+  /** The image reference the user gave (a tag) when `image` is the digest it resolved to. Older deployments have none. */
+  imageReference?: string | null;
   buildStrategy?: Deployment['buildStrategy'];
 }
 

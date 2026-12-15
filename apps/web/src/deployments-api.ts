@@ -17,14 +17,15 @@ import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { googleErrorResponse } from './gcp-refusal-response';
 import { getOperationsService, type GetOperationsService } from './operations-api';
-import { getRuntime } from './runtime';
+import { getImageResolver, getRuntime } from './runtime';
 import { githubAppSetupAvailable } from './github-app-api';
 
 type GetDeployments = (actor: ActorContext) => Promise<ReturnType<typeof deployments>>;
 
 export async function getDeployments(actor: ActorContext) {
   const { pool, boss } = await getRuntime();
-  return deployments(pool, boss, actor);
+  // A tag given to "Deploy image" is resolved to its digest as the signed-in account (or anonymously on Docker Hub).
+  return deployments(pool, boss, actor, { imageResolver: getImageResolver() });
 }
 
 /**
@@ -126,7 +127,7 @@ export function postDeployment(
       },
     ), { status: 202 });
     if (body.action === 'stage_image') return jsonNoStore(await store.stageImage(
-      body.managedResourceId, body.image, body.confirmationText, environmentId, body.promote ?? false, confirmed,
+      body.managedResourceId, body.image, body.confirmationText, environmentId, body.promote ?? false, confirmed, body.expectedDigest,
     ), { status: 202 });
     if (body.action === 'recover_rollout') return jsonNoStore(await store.recoverRollout(
       body.managedResourceId, body.deploymentId, body.resolution, body.confirmationText, environmentId,

@@ -4,13 +4,14 @@ import { gcpConsoleUrl, isUuid, type ActorContext, type OwnershipChange, type Se
 import { AuthGate } from '@/components/auth-gate';
 import { loadResourceWorkspace } from '@/components/resource-detail/load-resource-workspace';
 import { ResourceWorkspace } from '@/components/resource-detail/resource-workspace';
-import { ServiceDetail, type ServiceDeploymentSummary } from '@/components/services/service-detail';
+import { ServiceDetail } from '@/components/services/service-detail';
 import { cacheForActor } from '@/lib/cached-actor';
 import { formatResourceTitle, PLAIN_TITLE_METADATA } from '@/lib/page-titles';
 import { readServerSensitivePreferences } from '@/lib/sensitive-server';
 import { workspaceHref } from '@/lib/workspace-urls';
-import { adoptionSummaryForReader, dependenciesForReader, DEPLOYMENT_STARTED_BY_SQL } from '@soldeck/db';
+import { adoptionSummaryForReader, dependenciesForReader } from '@soldeck/db';
 import { getRuntime } from '../../../../runtime';
+import { loadServicePageDeployments } from '../../../../service-page-deployments';
 import { resolvePageAuth } from '../../../../server-auth';
 
 export const dynamic = 'force-dynamic';
@@ -220,22 +221,7 @@ export default async function ServiceDetailPage({
     const row = await loadManagedServiceRow(auth.actor, id);
     if (!row) notFound();
 
-    const { rows: deployments } = await pool.query<ServiceDeploymentSummary>(
-      `SELECT
-        id,
-        commit_sha AS "commitSha",
-        actor, ${DEPLOYMENT_STARTED_BY_SQL} AS "startedBy",
-        status, error_message AS "errorMessage", service_rollout->'baseline' AS "baselineTraffic",
-        revision_name AS "revisionName",
-        created_at::text AS "createdAt",
-        completed_at::text AS "completedAt"
-      FROM deployments
-      WHERE organization_id = $1
-        AND managed_resource_id = $2
-      ORDER BY created_at DESC, id DESC
-      LIMIT 30`,
-      [auth.actor.organizationId, row.id],
-    );
+    const deployments = await loadServicePageDeployments(pool, auth.actor.organizationId, row.id);
 
     const activeOwnershipChange = row.adoption
       ? await findActiveOwnershipChange(row.projectId, row.adoption.identity.region, row.adoption.identity.nativeName)

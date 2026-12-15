@@ -2,6 +2,8 @@
 // running a migration job.
 import { createHash } from 'node:crypto';
 import type { GitHubAppClient } from '@soldeck/core/github-app';
+import { isCloudRunReportOf, parseImageReference, parsePinnedImage } from '@soldeck/core/image-reference';
+import { RegistryImageResolver } from './image-resolver';
 import {
   isValidCloudRunRevisionName,
   InvalidOperationError,
@@ -125,6 +127,8 @@ export class GcpDeploymentExecutionAdapter implements DeploymentExecutionPort {
   private readonly tokenProvider: GcpUserTokenProvider;
   private readonly pollIntervalMs: number;
   private readonly maxPollAttempts: number;
+  /** Registry reads, only to prove a candidate's image once its template moved on (`candidateRunsImage`). */
+  private images?: RegistryImageResolver;
 
   constructor(private readonly options: GcpDeploymentAdapterOptions = {}, tokenProvider?: GcpUserTokenProvider) {
     this.tokenProvider = tokenProvider ?? new GcpUserTokenProvider(options);
@@ -556,12 +560,14 @@ export class GcpDeploymentExecutionAdapter implements DeploymentExecutionPort {
     log: DeploymentLog,
     hooks: JobRolloutHooks,
   ): Promise<{ revisionName: string }> {
-
+    // As for a Service: a Job runs only a pinned image, never a tag that may move (image-reference.ts).
+    parsePinnedImage(image);
     const { projectId, resourceName } = execution;
     const url = `https://run.googleapis.com/v2/projects/${encodeURIComponent(projectId)}/locations/${encodeURIComponent(execution.region)}/jobs/${encodeURIComponent(resourceName)}`;
     const read = () => this.tokenProvider.requestJson<CloudRunJobResource>(projectId, url);
     const complete = async () => {
-      const revisionName = `${resourceName}-${execution.commitSha.slice(0, 8)}`;
+      // An image deploy has no commit: the image's digest names the update instead (never a bare "name-").
+      const revisionName = `${resourceName}-${execution.commitSha.slice(0, 8) || /@sha256:([a-f0-9]{8})/.exec(image)?.[1] || 'image'}`;
       await log(`Updated Cloud Run Job "${resourceName}" (${revisionName}).\n`);
       return { revisionName };
     };
@@ -653,6 +659,19 @@ export class GcpDeploymentExecutionAdapter implements DeploymentExecutionPort {
       return await this.rolloutServiceRevision(execution, image, log, hooks);
     } finally {
       await this.afterImageRollout(execution, image, log);
+    }
+  }
+
+  /**
+   * True when the registry lists `reported`'s digest as the image `image` or one of its linux/amd64 images
+   * (RegistryImageResolver.cloudRunDigests); false when it does not, or could not be asked.
+   */
+  private async candidateRunsImage(image: string, reported: string): Promise<boolean> {
+    try {
+      const digests = await (this.images ??= new RegistryImageResolver(this.options)).cloudRunDigests(parseImageReference(image));
+      return digests.includes(reported.slice(reported.indexOf('@') + 1));
+    } catch {
+      return false;
     }
   }
 
@@ -783,7 +802,16 @@ export class GcpDeploymentExecutionAdapter implements DeploymentExecutionPort {
       }, async () => {
         if (!isPinned(live, baseline)) return false;
         const revision = await readCandidate();
-        return Boolean(revision && readyCloudRunRevision(revision) && revision.containers?.[0]?.image === image);
+        if (!revision || !readyCloudRunRevision(revision)) return false;
+        const reported = revision.containers?.[0]?.image;
+        // A Docker Hub image, or an image index, comes back as the linux/amd64 image Cloud Run pulled (isCloudRunReportOf).
+        // The candidate then runs the image set only while the template that made it (named by this deployment) holds it.
+        if (reported === image) return true;
+        if (!isCloudRunReportOf(image, reported)) return false;
+        if (shortResourceName(live.template?.revision) === revisionName && live.template?.containers?.[0]?.image === image) return true;
+        // The template moved on (someone deployed from the Google Cloud console meanwhile): the registry must
+        // then list the reported digest in the image set. Not read means not verified yet.
+        return this.candidateRunsImage(image, reported!);
       });
       await log(`Candidate revision "${revisionName}" is ready with 0% traffic.
 `);

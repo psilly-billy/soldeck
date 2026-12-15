@@ -259,6 +259,8 @@ export const PARAMETER_DECISIONS: readonly ParameterDecision[] = [
     reason: 'The Environment a GitHub connection is set up for. Its routes answer "Environment not found." themselves when there is none.' },
   { where: 'query', name: 'serviceId', kind: 'address', tables: MANAGED,
     reason: 'DELETE /api/environments/[id]/services?serviceId= removes that one service.' },
+  { where: 'query', name: 'projectId', on: ['/api/images'], kind: 'address', tables: CLOUD_TARGET,
+    reason: 'GET /api/images/tags and /api/images/resolve read registries for that one project and answer "Project not found." themselves when there is none.' },
   { where: 'query', name: 'changeId', kind: 'address', tables: ['structural_changes'],
     reason: 'GET /api/environments/[id]/changes?changeId= reads that one change.' },
   // Query parameters that are no row of a project.

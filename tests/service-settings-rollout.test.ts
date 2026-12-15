@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ServiceRolloutIncompleteError } from '../packages/core/src/managed-resources';
 import type { ServiceTrafficTarget } from '../packages/core/src/operations';
 import {
-  checkKeptRevisionNames, checkStructuralServiceTraffic, decideServiceRollout, describeServiceRollout, MODULE_PLACEHOLDER_IMAGE,
+  checkKeptRevisionNames, cloudRunRolloutPort, revisionRuns, checkStructuralServiceTraffic, decideServiceRollout, describeServiceRollout, MODULE_PLACEHOLDER_IMAGE,
   pinServicesBeforeApply, revisionNameOnlyServices, planServiceRollouts, rollOutServiceSettings,
   trafficAfterMove, type CloudRunRevisionJson, type CloudRunServiceJson, type PlannedServiceRollout, type ServiceRolloutPort,
 } from '../packages/gcp/src/structural-service-traffic';
@@ -327,6 +327,95 @@ describe('after the change is applied', () => {
     const rollouts = await planServiceRollouts(memoryPlan(traffic), target, cloud.port, 'token');
     expect((await rollOutServiceSettings(rollouts, context(cloud.port)))[0].outcome).toBe('unchanged');
     expect(cloud.port.setTraffic).not.toHaveBeenCalled();
+  });
+});
+
+// Measured on real Cloud Run: a service whose template is docker.io/library/nginx@<index digest> keeps that
+// image on the service, while each revision reports Google's mirror and the digest of the linux/amd64 image
+// in the index. Digests below are nginx 1.27 and 1.28 as Docker Hub answered.
+describe('a service that runs a Docker Hub image, which Cloud Run reports as its mirror', () => {
+  const INDEX_127 = 'sha256:6784fb0834aa7dbbe12e3d7471e69c290df3e6ba810dc38b34ae33d3c1c05f7d';
+  const AMD64_127 = 'sha256:fafd5f55296511cd0f1c991efa0cb85f323449bf643f3b6d760c6542f020d6e5';
+  const INDEX_128 = 'sha256:146adea4768b83c607d0bdfa4188464e3da6e0a3ad4475db1d1d8f64f27c29cc';
+  const AMD64_128 = 'sha256:0ee3ad542a77edbf8bd220a6ad7a080134eac7b2bb123c4d4b19e06e50a1fc94';
+  const deployed128 = `docker.io/library/nginx@${INDEX_128}`;
+  const mirror = (digest: string) => `mirror.gcr.io/library/nginx@${digest}`;
+  // Docker Hub's index of each tag lists the linux/amd64 image Cloud Run picks.
+  const indexes: Record<string, string[]> = { [deployed128]: [INDEX_128, AMD64_128], [`docker.io/library/nginx@${INDEX_127}`]: [INDEX_127, AMD64_127] };
+  const withDockerHub = (port: ServiceRolloutPort, answer = async (image: string) => indexes[image] ?? [image.split('@')[1]]) =>
+    Object.assign(port, { cloudRunDigests: vi.fn(answer) });
+
+  it('a settings change moves the traffic of the revision that runs the deployed image, and sends it to the new revision', async () => {
+    const traffic = pinned(['api-d53278b3bd90b', 100]);
+    const cloud = fakeCloud({ traffic, templateImage: deployed128, revisions: { 'api-d53278b3bd90b': mirror(AMD64_128) }, latestReady: 'api-d53278b3bd90b' });
+    withDockerHub(cloud.port);
+    const rollouts = await planServiceRollouts(memoryPlan(traffic), target, cloud.port, 'token');
+    expect(rollouts[0]).toMatchObject({ mode: 'move', replaced: ['api-d53278b3bd90b'], image: deployed128 });
+    cloud.apply('api-00003');
+    cloud.revisions.get('api-00003')!.containers = [{ image: mirror(AMD64_128) }];
+    const [result] = await rollOutServiceSettings(rollouts, context(cloud.port));
+    expect(result).toMatchObject({ outcome: 'moved', revision: 'api-00003', percent: 100 });
+  });
+
+  it('a rolled-back revision of another tag of the same repository is another image: traffic stays', async () => {
+    const traffic = pinned(['api-d53278b3bd90b', 100]);
+    const cloud = fakeCloud({ traffic, templateImage: deployed128, revisions: { 'api-d53278b3bd90b': mirror(AMD64_127) }, latestReady: 'api-d53278b3bd90b' });
+    withDockerHub(cloud.port);
+    const [rollout] = await planServiceRollouts(memoryPlan(traffic), target, cloud.port, 'token');
+    expect(rollout).toMatchObject({ mode: 'keep', reason: 'image' });
+  });
+
+  it('an Artifact Registry image index: the revision reports the same repository with its linux/amd64 digest', async () => {
+    const ar = 'europe-west1-docker.pkg.dev/example-project/app/nginx';
+    const traffic = pinned(['api-50079cf5672af', 100]);
+    const cloud = fakeCloud({ traffic, templateImage: `${ar}@${INDEX_127}`, revisions: { 'api-50079cf5672af': `${ar}@${AMD64_127}` }, latestReady: 'api-50079cf5672af' });
+    withDockerHub(cloud.port, async image => image === `${ar}@${INDEX_127}` ? [INDEX_127, AMD64_127] : [image.split('@')[1]]);
+    const [rollout] = await planServiceRollouts(memoryPlan(traffic), target, cloud.port, 'token');
+    expect(rollout).toMatchObject({ mode: 'move', replaced: ['api-50079cf5672af'] });
+  });
+
+  it('when Docker Hub cannot be asked, the image counts as not read: traffic stays and the preview says why', async () => {
+    const traffic = pinned(['api-d53278b3bd90b', 100]);
+    const cloud = fakeCloud({ traffic, templateImage: deployed128, revisions: { 'api-d53278b3bd90b': mirror(AMD64_128) }, latestReady: 'api-d53278b3bd90b' });
+    withDockerHub(cloud.port, async () => { throw new Error('Docker Hub did not answer in time.'); });
+    const [rollout] = await planServiceRollouts(memoryPlan(traffic), target, cloud.port, 'token');
+    expect(rollout).toMatchObject({ mode: 'keep', reason: 'unread' });
+  });
+
+  it('when Docker Hub cannot be asked at apply (the kept answer is gone), traffic stays and the result says not read, not "the image changed"', async () => {
+    const traffic = pinned(['api-d53278b3bd90b', 100]);
+    const cloud = fakeCloud({ traffic, templateImage: deployed128, revisions: { 'api-d53278b3bd90b': mirror(AMD64_128) }, latestReady: 'api-d53278b3bd90b' });
+    withDockerHub(cloud.port);
+    const rollouts = await planServiceRollouts(memoryPlan(traffic), target, cloud.port, 'token');
+    expect(rollouts[0]).toMatchObject({ mode: 'move' });
+    // The worker restarted while the change waited for approval, and Docker Hub is limiting requests now.
+    withDockerHub(cloud.port, async () => { throw new Error('Docker Hub is limiting requests from this computer right now.'); });
+    cloud.apply('api-00003');
+    cloud.revisions.get('api-00003')!.containers = [{ image: mirror(AMD64_128) }];
+    const [result] = await rollOutServiceSettings(rollouts, context(cloud.port));
+    expect(result).toMatchObject({ outcome: 'kept' });
+    expect(result!.sentence).toContain('Soldeck could not ask Docker Hub which image the new revision runs (not read)');
+    expect(result!.sentence).not.toContain('the image changed');
+  });
+
+  it('a template image the registry lookup cannot read (refused at once, not inside a promise) counts as not read; the preview still works', async () => {
+    const odd = `us-docker.pkg.dev/example.com/proj/repo/app@${INDEX_127}`;
+    const port = { cloudRunDigests: (image: string): Promise<string[]> => { throw new Error(`cannot read ${image}`); } };
+    await expect(revisionRuns(port, odd, `us-docker.pkg.dev/example.com/proj/repo/app@${AMD64_127}`)).resolves.toBeUndefined();
+    // The real port: an image name the reference parser refuses.
+    const real = cloudRunRolloutPort((async () => { throw new Error('no network in this test'); }) as typeof fetch);
+    await expect(revisionRuns(real, `us-docker.pkg.dev/p/r/_app@${INDEX_127}`, `us-docker.pkg.dev/p/r/_app@${AMD64_127}`)).resolves.toBeUndefined();
+    await expect(revisionRuns(real, odd, `us-docker.pkg.dev/example.com/proj/repo/app@${AMD64_127}`)).resolves.toBeUndefined();
+  });
+
+  it('a failed lookup is kept for a minute: several serving revisions of one image wait for one answer, not one each', async () => {
+    let calls = 0;
+    const real = cloudRunRolloutPort((async () => { calls += 1; throw new Error('no network in this test'); }) as typeof fetch);
+    await expect(revisionRuns(real, deployed128, mirror(AMD64_128))).resolves.toBeUndefined();
+    const asked = calls;
+    expect(asked).toBeGreaterThan(0);
+    await expect(revisionRuns(real, deployed128, mirror(AMD64_127))).resolves.toBeUndefined();
+    expect(calls).toBe(asked);
   });
 });
 

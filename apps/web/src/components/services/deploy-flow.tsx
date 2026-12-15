@@ -38,7 +38,7 @@ export interface DeployEnvironmentOption {
 
 const SOURCES: { id: DeploySource; title: string; description: string; icon: typeof GitBranch }[] = [
   { id: 'github', title: 'GitHub repository', description: 'Build a branch and deploy it.', icon: GitBranch },
-  { id: 'image', title: 'Container image', description: 'Deploy an Artifact Registry image by digest.', icon: Container },
+  { id: 'image', title: 'Container image', description: 'Deploy an Artifact Registry or public Docker Hub image, by tag or digest.', icon: Container },
 ];
 
 export function DeployFlow({

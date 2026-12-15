@@ -4,9 +4,10 @@ import type { PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import { startedByDetails, startedByOperator } from '../../../core/src/started-by';
 import {
-  DeploymentConflict, parseApprovedImageDigest, rolloutModeFor, type Deployment, type DeploymentMode,
+  DeploymentConflict, rolloutModeFor, type Deployment, type DeploymentMode,
   type DeploymentSource, type DeploymentSourceConfig,
 } from '../../../core/src/deployments';
+import { describeDeployedImage, parsePinnedImage } from '../../../core/src/image-reference';
 import {
   branchPollInterval, type EnvironmentTarget, columns, findResource, readPromotionControl,
   protectedServiceEnvironment, appendAudit, insertDeployment,
@@ -19,7 +20,10 @@ import {
  */
 export interface FirstImageDeployIntent {
   kind: 'image';
+  /** The pinned image (by digest), resolved when the service was asked for. */
   image: string;
+  /** The tag the user gave, when it was resolved to `image`; absent for a digest and on older requests. */
+  imageReference?: string;
   /** Send 100% of traffic to the new revision. Never true for a Protected environment. */
   promote: boolean;
   actor: string;
@@ -45,15 +49,16 @@ export type FirstDeployEnd = 'handed_on' | 'replaced' | 'superseded' | 'setup_in
 export async function firstImagePreviewNote(client: PoolClient, organizationId: string, environment: EnvironmentTarget,
   resourceId: string, intent: FirstImageDeployIntent): Promise<string> {
   const resource = await findResource(client, organizationId, resourceId, environment.id);
+  const image = describeDeployedImage(intent.image, intent.imageReference);
   const currentProtectedName = environment.protectionTier === 'protected' ? environment.name
     : await protectedServiceEnvironment(client, organizationId, environment, resource.name);
   if (currentProtectedName && currentProtectedName !== intent.protectedName) {
-    return `The image ${intent.image} was asked for with this service, but a deploy to it now needs the Protected environment name `
+    return `The image ${image} was asked for with this service, but a deploy to it now needs the Protected environment name `
       + `${currentProtectedName} typed, so applying this change does not deploy the image. Deploy it to ${resource.name} from Deploy afterwards.`;
   }
   return intent.promote && !currentProtectedName
-    ? `Applying this change also deploys the image ${intent.image} to ${resource.name} and sends it all traffic.`
-    : `Applying this change also deploys the image ${intent.image} to ${resource.name}, without traffic. `
+    ? `Applying this change also deploys the image ${image} to ${resource.name} and sends it all traffic.`
+    : `Applying this change also deploys the image ${image} to ${resource.name}, without traffic. `
       + `Move traffic to it from the service's Deployments tab when it is ready.`;
 }
 
@@ -156,7 +161,10 @@ async function queueFirstImageDeployment(client: PoolClient, boss: PgBoss, organ
   const resource = await findResource(client, organizationId, resourceId, environment.id);
   const currentProtectedName = environment.protectionTier === 'protected' ? environment.name
     : await protectedServiceEnvironment(client, organizationId, environment, resource.name);
-  const source: DeploymentSource = { sourceType: 'image_digest', image: parseApprovedImageDigest(intent.image) };
+  // Pinned when the service was asked for: no registry is asked again here (this runs in the
+  // transaction that records the setup).
+  const source: DeploymentSource = { sourceType: 'image_digest', image: parsePinnedImage(intent.image),
+    ...(intent.imageReference ? { imageReference: intent.imageReference } : {}) };
   const startedBy = startedByOperator({ actor: intent.actor });
   if (currentProtectedName && currentProtectedName !== intent.protectedName) {
     // The image was confirmed for a standard environment (or another name): a Protected one needs

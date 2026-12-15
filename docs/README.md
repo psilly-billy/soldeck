@@ -80,6 +80,7 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0016](adr/0016-records-copy-in-project.md) | A copy of Soldeck's records of each environment is kept next to its OpenTofu state in the project's records bucket, written only by the install that holds it |
 | [ADR 0017](adr/0017-automatic-local-backups.md) | Soldeck backs its local database up daily and before every schema upgrade, and does not upgrade without a backup; the backups and `.env` are readable by the user only |
 | [ADR 0018](adr/0018-package-boundaries.md) | The Google Cloud code the web app and the worker share lives in `packages/gcp`; the web app, the worker, the scripts, the layered packages, the parts of a split store and the fakes stay apart, and `pnpm lint` refuses an import across those lines |
+| [ADR 0019](adr/0019-deploy-images-by-tag-pinned-to-a-digest.md) | An image is deployed by tag or digest, from Artifact Registry or public Docker Hub; a tag is resolved to its digest when the deploy is requested, and both are recorded |
 
 ## Project pages
 

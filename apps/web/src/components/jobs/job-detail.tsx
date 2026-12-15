@@ -95,6 +95,7 @@ function ManagedJobDetail(props: JobDetailViewProps & { workspaceSeed: DetailRes
             />
             <JobImageDeploy
               environmentId={environment.id}
+              cloudTargetId={props.initialDetail.target.id}
               resourceId={detail.resourceId}
               jobName={detail.jobName}
               currentImage={observation?.containers[0]?.image ?? null}

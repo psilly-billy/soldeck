@@ -12,11 +12,16 @@ import { plainMessage } from '@/lib/plain-messages';
 import { humanizeStatus } from '@/components/workspace/model';
 import { InlineAlert, Panel } from '@/components/workspace/primitives';
 import type { ServiceDeploymentSummary } from './service-detail-model';
+import { ImagePicker } from './image-picker';
+import { isTagMovedRefusal, withExpectedDigest, type ResolvedImage } from '@/lib/image-api';
+import { imageReferenceProblem } from '@/lib/image-reference';
 
 export function StageServiceRevision({
-  url, resourceId, serviceName, gitSource, historyHref, runningDeployment, latestDeployment, protectedName, permissionReason, disabled, onSubmitted,
+  url, cloudTargetId, resourceId, serviceName, gitSource, historyHref, runningDeployment, latestDeployment, protectedName, permissionReason, disabled, onSubmitted,
 }: {
   url: string;
+  /** Soldeck's id of the connected project, for the image field's tag list. */
+  cloudTargetId: string;
   resourceId: string;
   serviceName: string;
   gitSource?: GitDeploymentSourceSummary;
@@ -34,7 +39,11 @@ export function StageServiceRevision({
   const [confirmationText, setConfirmationText] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState('');
+  /** What the typed tag resolves to now, as the image field showed it; sent so a moved tag is refused. */
+  const [resolved, setResolved] = useState<ResolvedImage | null>(null);
+  const [recheck, setRecheck] = useState(0);
   const confirmationName = protectedName ?? (action === 'mark_failed' ? serviceName : image.trim());
+  const imageProblem = action === 'stage_image' && image.trim() ? imageReferenceProblem(image) : null;
 
   async function submit(body: object) {
     setSubmitting(true);
@@ -46,6 +55,7 @@ export function StageServiceRevision({
       onSubmitted();
     } catch (error) {
       if (isOverrideCancelled(error)) return;
+      if (isTagMovedRefusal(error)) setRecheck(value => value + 1);
       setMessage(errorMessage(error, 'The deployment request could not be completed.'));
     } finally {
       setSubmitting(false);
@@ -109,7 +119,7 @@ export function StageServiceRevision({
             )}
             <Button type="button" size="sm" variant="outline" title={permissionReason ?? undefined}
               disabled={submitting || disabled || Boolean(permissionReason)} onClick={() => { setAction('stage_image'); setConfirmationText(''); }}>
-              Stage image digest
+              Stage image
             </Button>
           </div>
           {permissionReason && <p className="text-xs text-muted-foreground">{permissionReason}</p>}
@@ -120,12 +130,10 @@ export function StageServiceRevision({
           event.preventDefault();
           if (action === 'mark_failed') void recover('mark_failed');
           else if (action === 'stage_git') void submit({ action: 'deploy', mode: 'candidate', reviewedSource: gitSource?.config, confirmationText });
-          else void submit({ action: 'stage_image', image: image.trim(), confirmationText });
+          else void submit({ action: 'stage_image', image: image.trim(), confirmationText, ...withExpectedDigest(image, resolved) });
         }}>
           {action === 'stage_image' ? (
-            <label className="grid gap-1">Artifact Registry image digest
-              <Input value={image} onChange={event => setImage(event.target.value)} required />
-            </label>
+            <ImagePicker value={image} onChange={setImage} projectId={cloudTargetId} onResolved={setResolved} recheck={recheck} />
           ) : action === 'stage_git' && gitSource ? (
             <p>Stage the current branch tip of <SensitiveGitHubRepo repository={gitSource.config.repo} /> @ {gitSource.config.branch} with 0% traffic.
               {gitSource.config.preDeployMigrationJobId
@@ -135,11 +143,13 @@ export function StageServiceRevision({
           ) : <p>Check that the Cloud Run update has settled before releasing the rollout lock.</p>}
           <label className="grid gap-1 break-all">
             {protectedName ? `Enter the exact Environment name, ${protectedName}` : action === 'mark_failed'
-              ? `Enter the exact Service name, ${serviceName}` : 'Confirm the exact image digest reference'}
+              ? `Enter the exact Service name, ${serviceName}` : 'Type the image again to confirm'}
             <Input value={confirmationText} onChange={event => setConfirmationText(event.target.value)} required />
           </label>
           <div className="flex gap-2">
-            <Button type="submit" size="sm" disabled={submitting || !confirmationName || confirmationText !== confirmationName}>
+            <Button type="submit" size="sm"
+              disabled={submitting || !confirmationName || confirmationText !== confirmationName || Boolean(imageProblem)
+                || (action === 'stage_image' && !image.trim())}>
               {action === 'mark_failed' ? 'Confirm failure' : 'Confirm staging'}
             </Button>
             <Button type="button" size="sm" variant="ghost" onClick={() => setAction(null)}>Cancel</Button>

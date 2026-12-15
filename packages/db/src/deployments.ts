@@ -18,11 +18,13 @@ import {
 } from './github-app-installations';
 import {
   DeploymentConflict, DeploymentNotFound, GitHubConnectionRequired, GITHUB_CONNECTION_REQUIRED_FOR_COMMIT_MESSAGE,
-  InvalidDeploymentConfig, parseApprovedImageDigest, parseCommitSha, parseDeploymentSource, rolloutModeFor,
+  InvalidDeploymentConfig, parseCommitSha, parseDeploymentSource, rolloutModeFor,
   type Deployment, type DeploymentMode, type DeploymentSource, type DeploymentExecutionPort,
   type DeploymentSourceConfig, type GitProviderPort, type GitBranchPoll, type GitDeploymentSourceSummary,
   type GitWebhookDelivery,
 } from '../../core/src/deployments';
+import { parsePinnedImage, type ImageResolverPort } from '../../core/src/image-reference';
+import { confirmsImage, imageForDeploy } from './internal/image-deploy';
 import {
   DEPLOYMENT_QUEUE, branchPollInterval, type BranchPollClaim, type DeploymentJob, type EnvironmentTarget,
   type Database, columns, summaryColumns, transaction, withClient, resourceLockKey, findEnvironment, findResource,
@@ -31,7 +33,16 @@ import {
   insertDeployment, executionFor,
 } from './internal/deployment-records';
 
-export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorContext) {
+export interface DeploymentsOptions {
+  /**
+   * Reads registries to resolve an image tag to its digest (packages/gcp/src/image-resolver.ts):
+   * Artifact Registry as the signed-in account, Docker Hub anonymously. Without it only an
+   * Artifact Registry image by digest can be deployed, as before tags were supported.
+   */
+  imageResolver?: ImageResolverPort;
+}
+
+export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorContext, options: DeploymentsOptions = {}) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
   const defaultActor = typeof scope === 'string' ? 'local operator' : scope.actor;
   // The Google account whose GitHub connections count for a change to a Git source. Null for work
@@ -239,15 +250,20 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
   }
 
   /**
-   * Stages an image digest as a new revision of a provisioned Managed Service. With `promote: true`
+   * Stages an image as a new revision of a provisioned Managed Service. `imageInput` is what the
+   * user typed: an image by digest, or by tag, which is resolved to its digest here, before any lock
+   * is taken (`imageForDeploy`); the deployment runs the digest and records the tag. With `promote: true`
    * the deployment runs in `automatic` mode: the worker moves 100% of traffic to the new revision
    * through the same automatic promotion as Git deploys, which still stops when promotion is paused,
    * its generation changed, or live traffic moved. Every other check is the same in both modes.
    * In a protected Environment `promote: true` is an "Are you sure?" warning (`protected_environment`):
-   * normally its candidates get traffic only through the confirmed traffic change.
+   * normally its candidates get traffic only through the confirmed traffic change. `expectedDigest`
+   * is the digest the page showed for a tag: the tag is resolved again here, and another digest
+   * refuses the request (`DeploymentConflict`), so what runs is what the person saw. Without it (a
+   * script) the lookup made here decides.
    */
   async function stageImage(managedResourceId: string, imageInput: unknown, confirmationText: unknown, environmentId: string,
-    promote: unknown = false, confirmOverrides?: ReadonlySet<string>) {
+    promote: unknown = false, confirmOverrides?: ReadonlySet<string>, expectedDigest?: unknown) {
     if (typeof promote !== 'boolean') throw new InvalidDeploymentConfig('Choose whether the new revision gets traffic.');
     const resource = await findResource(pool, scope, managedResourceId, environmentId);
     if (resource.type === 'job') {
@@ -258,9 +274,13 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
     } else if (resource.type !== 'service' || !resource.provisioned) {
       throw new DeploymentConflict('Choose a provisioned Managed Service to stage a candidate.');
     }
+    // The resource is found first: a registry is never asked about an image for a service the
+    // account cannot reach.
+    // `expectedDigest`: the digest the page showed. A tag that moved since is refused (HTTP 409).
+    const deploy = await imageForDeploy(imageInput, options.imageResolver, expectedDigest);
     return withClient(pool, client => transaction(client, async () => {
       const environment = await lockDeploymentEnvironment(client, resource);
-      const image = parseApprovedImageDigest(imageInput);
+      const image = parsePinnedImage(deploy.image);
       const protectedName = await protectionName(client, environment, resource);
       // Protected environments normally move traffic only through the separate, confirmed traffic
       // change on the service's Deployments tab. Promoting straight away is the user's call.
@@ -270,12 +290,14 @@ export function deployments(pool: Pool, boss: PgBoss, scope: string | ActorConte
         message: `${protectedName} is a protected Environment. Deploying this image sends all traffic to it right away.`,
       }]).map(warning => warning.code);
       if (copied.warning) await copied.allow();
-      if (confirmationText !== (protectedName ?? image)) {
+      if (protectedName ? confirmationText !== protectedName : !confirmsImage(confirmationText, deploy)) {
         throw new InvalidDeploymentConfig(protectedName
           ? 'Enter the exact protected Environment name to confirm staging.'
-          : 'Enter the exact image digest reference to confirm staging.');
+          : deploy.imageReference ? 'Enter the exact image reference to confirm staging.'
+            : 'Enter the exact image digest reference to confirm staging.');
       }
-      const deployment = await enqueue(client, environment, resource.id, { sourceType: 'image_digest', image },
+      const deployment = await enqueue(client, environment, resource.id,
+        { sourceType: 'image_digest', image, ...(deploy.imageReference ? { imageReference: deploy.imageReference } : {}) },
         '', defaultActor, null, promote || resource.type === 'job' ? 'automatic' : 'candidate', false, null, undefined, overrides);
       if (!deployment) throw new DeploymentConflict('The candidate could not be queued.');
       return deployment;

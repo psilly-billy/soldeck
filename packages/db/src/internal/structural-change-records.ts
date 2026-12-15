@@ -63,7 +63,10 @@ export const firstImageColumn = `CASE WHEN github_deploy->>'kind' = 'image' THEN
       WHEN github_deploy->>'ended' = 'setup_incomplete' THEN 'incomplete'
       WHEN github_deploy ? 'ended' THEN 'replaced'
       WHEN status = 'failed' THEN 'kept'
-      ELSE 'waiting' END) END AS "firstImage"`;
+      ELSE 'waiting' END)
+    -- The tag the user gave, when the image was asked for by tag.
+    || CASE WHEN github_deploy ? 'imageReference' THEN jsonb_build_object('imageReference', github_deploy->>'imageReference')
+      ELSE '{}'::jsonb END END AS "firstImage"`;
 
 export const changeColumns = `id, organization_id AS "organizationId", environment_id AS "environmentId",
   resource_id AS "resourceId", action, status, diff_summary AS "diffSummary", plan_output AS "planOutput",

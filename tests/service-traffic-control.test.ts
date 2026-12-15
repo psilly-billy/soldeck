@@ -271,6 +271,16 @@ test('recovers interrupted traffic submission, saves pinned previous traffic, an
        VALUES ($1, $2, $3, $4, '{}', '', 'operator', 'succeeded', $5)`,
       [organizationId, environment.id, managedId, deploymentId, { baseline }],
     );
+    // The deployment history: an older deploy made the previous revision, the newest one (active) the next.
+    const olderDeploy = randomUUID();
+    const newerDeploy = randomUUID();
+    await pool.query(
+      `INSERT INTO deployments (organization_id, environment_id, managed_resource_id, id, source_config,
+        commit_sha, actor, status, revision_name, active, created_at)
+       VALUES ($1, $2, $3, $4, '{}', '', 'operator', 'succeeded', $5, false, clock_timestamp() - interval '2 hours'),
+              ($1, $2, $3, $6, '{}', '', 'operator', 'succeeded', $7, true, clock_timestamp() - interval '1 hour')`,
+      [organizationId, environment.id, managedId, olderDeploy, previous.revision, newerDeploy, next.revision],
+    );
     const restoreBaseline = await operator.requestServiceRollback('managed', managedId, {
       mode: 'restore_deployment_baseline', deploymentId, expectedTraffic: [previous, canary],
     });
@@ -280,6 +290,10 @@ test('recovers interrupted traffic submission, saves pinned previous traffic, an
     expect((await admin.getOperation(restoreBaseline.id)).result).toMatchObject({
       effectiveTraffic: baseline, autoPromotePaused: true,
     });
+    // After the rollback the older deploy serves the most (75%): it is the active one now, not the newer one.
+    const { rows: activeRows } = await pool.query(`SELECT id FROM deployments WHERE organization_id = $1 AND managed_resource_id = $2 AND active`,
+      [organizationId, managedId]);
+    expect(activeRows.map(row => row.id)).toEqual([olderDeploy]);
     const aliasEnvironment = await apps.createEnvironment(app.id, {
       name: 'standard-alias', cloudTargetId: cloud.id, protectionTier: 'standard',
     });

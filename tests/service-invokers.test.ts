@@ -145,8 +145,8 @@ test('a launched "API with async worker" lets only the API call the worker, and 
     await expect(service.upsertService(other.id, { ...spec, invokers: ['shop-api'] }))
       .rejects.toThrow(/shop-api is not a service Soldeck created in this environment/);
     // Refused while the request is read, before anything is stored.
-    expect(() => service.upsertService(other.id, { ...base, ingress: 'private', name: 'lonely', invokers: ['shop-api'] }))
-      .toThrow(/Authenticated or Public/);
+    await expect(service.upsertService(other.id, { ...base, ingress: 'private', name: 'lonely', invokers: ['shop-api'] }))
+      .rejects.toThrow(/Authenticated or Public/);
     expect(await service.listForEnvironment(other.id)).toEqual([]);
 
     // A service of the same environment is accepted.

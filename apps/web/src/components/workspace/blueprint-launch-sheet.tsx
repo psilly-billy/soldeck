@@ -24,6 +24,8 @@ import {
 } from './blueprints-model';
 import { InlineAlert, StatusPill } from './primitives';
 import { CostEstimatePanel } from './cost-estimate-panel';
+import { BlueprintImageNote } from './blueprint-image';
+import { isTagMovedRefusal, withExpectedDigest, type ResolvedImage } from '@/lib/image-api';
 
 const PREVIEW_DEBOUNCE_MS = 220;
 
@@ -57,6 +59,9 @@ export function BlueprintLaunchSheet({
   const [previewError, setPreviewError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [launchError, setLaunchError] = useState('');
+  /** What the Blueprint's image tag resolves to now, as the sheet shows it; the launch sends its digest. */
+  const [imageResolved, setImageResolved] = useState<ResolvedImage | null>(null);
+  const [imageRecheck, setImageRecheck] = useState(0);
 
   const previewControllerRef = useRef<AbortController | null>(null);
   const previewGenRef = useRef(0);
@@ -241,12 +246,14 @@ export function BlueprintLaunchSheet({
           blueprintId: blueprint.id,
           params,
           ...(choosesPublic ? { confirmPublicAccess: publicConfirmed } : {}),
+          ...(blueprint.image?.deployOnLaunch ? withExpectedDigest(blueprint.image.reference, imageResolved) : {}),
         },
       );
       onOpenChange(false);
       onLaunched(submittedEnvId, result, submittedTargetId);
     } catch (err) {
       if (isOverrideCancelled(err)) return;
+      if (isTagMovedRefusal(err)) setImageRecheck(value => value + 1);
       setLaunchError(errorMessage(err, 'Could not launch blueprint.'));
     } finally {
       setSubmitting(false);
@@ -445,6 +452,12 @@ export function BlueprintLaunchSheet({
                   })}
                 </ul>
               </section>
+            )}
+
+            {blueprint.image && (
+              <BlueprintImageNote image={blueprint.image} projectId={selectedTarget?.id ?? null}
+                serviceName={preview?.resources.find(res => res.key === blueprint.image?.resourceKey)?.spec.name}
+                onResolved={setImageResolved} recheck={imageRecheck} />
             )}
 
             {preview && preview.resources.length > 0 && preview.cost && (

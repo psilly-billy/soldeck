@@ -1,8 +1,8 @@
 'use client';
 
 /**
- * Deploy flow, "Container image" source: deploys an existing Artifact Registry image either to a
- * new Cloud Run Service (created first) or to a Soldeck-managed Service of this environment. The
+ * Deploy flow, "Container image" source: deploys an existing image (Artifact Registry or a public
+ * Docker Hub image, by tag or digest; see `image-picker.tsx`) either to a new Cloud Run Service (created first) or to a Soldeck-managed Service of this environment. The
  * steps and the endpoints behind them are described in `container-image-deploy-model.ts`. Each
  * step keeps its own server-side checks; this form only collects what those calls require.
  *
@@ -30,10 +30,12 @@ import { plainMessage } from '@/lib/plain-messages';
 import { resourceDetailHref, workspaceHref } from '@/lib/workspace-urls';
 import {
   DEFAULT_SERVICE_SIZING, PROTECTED_NO_TRAFFIC_NOTE, buildServiceRequest, deploymentFinished, effectivePromote, imageDeployUrls,
-  provisionEnded, provisionState, serviceNameFromImage,
+  isRequestedDeployment, provisionEnded, provisionState, serviceNameFromImage,
   validateImageDeploy, type DeploymentProgress, type ProvisionState, type ServiceSizing, type SetupChange,
 } from './container-image-deploy-model';
 import { DeployStep } from './deploy-step';
+import { ImagePicker } from './image-picker';
+import { expectedDigestFor, isTagMovedRefusal, type ResolvedImage } from '@/lib/image-api';
 import { existingServiceSummary, newServiceSummary } from './deploy-target';
 import { ExposureChoice } from './exposure-choice';
 import {
@@ -69,7 +71,7 @@ function wait(ms: number) {
 
 export function ContainerImageDeploy({
   environmentId, cloudTargetId, region, protectedName, reviewChanges = false, pollIntervalMs = 3000, target = null, promote: controlledPromote,
-  onPromoteChange, servicePicker,
+  onPromoteChange, servicePicker, imageDebounceMs,
 }: {
   environmentId: string;
   cloudTargetId: string;
@@ -87,6 +89,8 @@ export function ContainerImageDeploy({
   onPromoteChange?: (promote: boolean) => void;
   /** Step 3's "Deploy to" choice, rendered by the flow. */
   servicePicker?: ReactNode;
+  /** How long the image field waits after typing before it looks up tags (tests use 0). */
+  imageDebounceMs?: number;
 }) {
   const { gate } = useProjectAccess({ cloudTargetId });
   const [image, setImage] = useState('');
@@ -99,10 +103,15 @@ export function ContainerImageDeploy({
   const [localPromote, setLocalPromote] = useState(true);
   const [formError, setFormError] = useState('');
   const [run, setRun] = useState<RunState | null>(null);
+  /** What the typed tag resolves to now, as the image field last read it. */
+  const [resolved, setResolved] = useState<ResolvedImage | null>(null);
   const alive = useRef(true);
   const pending = useRef(false);
   // The values the run was started with, so a retry deploys exactly what was confirmed.
-  const submitted = useRef({ image: '', name: '', confirmationText: '', promote: true, existing: false });
+  const submitted = useRef({ image: '', name: '', confirmationText: '', promote: true, existing: false, resolved: '',
+    expectedDigest: undefined as string | undefined });
+  /** Raised when the server says the tag moved since the field showed it: the field looks it up again. */
+  const [recheck, setRecheck] = useState(0);
 
   useEffect(() => {
     alive.current = true;
@@ -173,12 +182,14 @@ export function ContainerImageDeploy({
         image: submitted.current.image,
         confirmationText: submitted.current.confirmationText,
         promote: submitted.current.promote,
+        ...(submitted.current.expectedDigest ? { expectedDigest: submitted.current.expectedDigest } : {}),
       });
     } catch (error) {
       if (!alive.current) return;
       // Nothing was created: back to the form, with the server's reason unless the user cancelled.
       pending.current = false;
       setRun(null);
+      if (isTagMovedRefusal(error)) setRecheck(value => value + 1);
       if (!isOverrideCancelled(error)) setFormError(errorMessage(error, 'Could not deploy the image. Try again.'));
       return;
     }
@@ -190,9 +201,9 @@ export function ContainerImageDeploy({
     setRun({ step: 'stage', resourceId });
     let found: DeploymentProgress | undefined;
     try {
-      const { deployments } = await fetchJson<{ deployments: (DeploymentProgress & { image?: string | null })[] }>(
+      const { deployments } = await fetchJson<{ deployments: (DeploymentProgress & { image?: string | null; imageReference?: string | null })[] }>(
         imageDeployUrls.serviceDeployments(environmentId, resourceId));
-      found = deployments.find(item => item.image === submitted.current.image);
+      found = deployments.find(item => isRequestedDeployment(item, submitted.current.image, submitted.current.resolved));
     } catch (error) {
       if (alive.current) setRun({ step: 'stage', resourceId, error: errorMessage(error, 'Could not check the deployment.') });
       return;
@@ -262,7 +273,10 @@ export function ContainerImageDeploy({
     const env = serviceEnvFromRows(envRows);
     pending.current = true;
     setFormError('');
-    submitted.current = { image: trimmedImage, name, confirmationText: typedConfirmation, promote, existing: Boolean(target) };
+    submitted.current = {
+      image: trimmedImage, name, confirmationText: typedConfirmation, promote, existing: Boolean(target), resolved: resolved?.canonical ?? '',
+      expectedDigest: expectedDigestFor(trimmedImage, resolved),
+    };
     if (target) {
       await stage(target.id);
       return;
@@ -273,13 +287,15 @@ export function ContainerImageDeploy({
       created = await sendWithOverrides(imageDeployUrls.createService(environmentId), {
         ...buildServiceRequest(name, sizing, exposure, publicConfirmed), ...(env.length ? { env } : {}),
         // Soldeck deploys it once the service is set up, whether or not this page is still open.
-        firstImage: { image: trimmedImage, confirmationText: typedConfirmation, promote },
+        firstImage: { image: trimmedImage, confirmationText: typedConfirmation, promote,
+          ...(submitted.current.expectedDigest ? { expectedDigest: submitted.current.expectedDigest } : {}) },
       });
     } catch (error) {
       // Nothing was created: back to the form.
       pending.current = false;
       if (!alive.current) return;
       setRun(null);
+      if (isTagMovedRefusal(error)) setRecheck(value => value + 1);
       if (isOverrideCancelled(error)) return;
       setFormError(errorMessage(error, 'Could not create the service. Try again.'));
       return;
@@ -313,10 +329,8 @@ export function ContainerImageDeploy({
     <form onSubmit={event => void start(event)} className="grid gap-6 text-sm" noValidate>
       <DeployStep number={2} title="Image">
         <Panel className="grid gap-4 p-5">
-          <Field label="Image digest" hint="An Artifact Registry image pinned by digest: REGION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE@sha256:…">
-            <Input value={image} onChange={event => setImage(event.target.value)} required autoComplete="off" spellCheck={false}
-              placeholder="us-central1-docker.pkg.dev/my-project/app/web@sha256:…" className={MONO} />
-          </Field>
+          <ImagePicker value={image} onChange={setImage} projectId={cloudTargetId} onResolved={setResolved}
+            debounceMs={imageDebounceMs} recheck={recheck} />
         </Panel>
       </DeployStep>
 

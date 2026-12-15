@@ -98,7 +98,7 @@ describe('environment variables on the first deploy', () => {
     });
     render(<ContainerImageDeploy environmentId="env-1" cloudTargetId="t-1" pollIntervalMs={1} />);
     expect(within(screen.getByRole('group', { name: /Environment variables/ })).getByText(/not secrets/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/Image digest/), { target: { value: IMAGE } });
+    fireEvent.change(screen.getByLabelText(/^Image to deploy$/), { target: { value: IMAGE } });
     // The Google account check has answered.
     await waitFor(() => expect(screen.getByRole('button', { name: 'Deploy' }).getAttribute('aria-disabled')).toBeNull());
     addVariable('K_SERVICE', 'x');

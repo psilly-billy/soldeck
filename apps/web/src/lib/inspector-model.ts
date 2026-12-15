@@ -18,6 +18,7 @@ import {
 import { auditActionLabel, auditOutcomeLabel } from './audit-labels';
 import { describeFailure, type FailureCause, type FailureLink } from './failure-causes';
 import { plainMessage } from './plain-messages';
+import { recordedImageReference } from './image-reference';
 import { inspectHref, type InspectKind } from './inspect-url';
 import { makeStatus, statusFromDeployment, type ResourceStatus, type StatusState } from './status';
 import {
@@ -297,7 +298,9 @@ export function deploymentView(deployment: Deployment, context: DeploymentViewCo
   const resourceHref = context.resourceExists === false
     ? null
     : resourceDetailHref({ kind, origin: 'managed', id: deployment.managedResourceId });
-  const source = deployment.commitSha ? `commit ${deployment.commitSha.slice(0, 7)}` : 'a container image';
+  const imageReference = recordedImageReference(deployment);
+  const source = deployment.commitSha ? `commit ${deployment.commitSha.slice(0, 7)}`
+    : imageReference ? `image ${imageReference}` : 'a container image';
   const title = name ? `Deploy ${name} from ${source}` : `Deploy from ${source}`;
   const links: InspectorLink[] = [];
   const resourceGone = missingTargetsFromKeys(context.removedTargets).has(`resource:*:managed:${deployment.managedResourceId}`);
@@ -369,6 +372,7 @@ export function deploymentView(deployment: Deployment, context: DeploymentViewCo
         fact('Environment ID', deployment.environmentId),
         fact('Commit', deployment.commitSha),
         fact('Image', deployment.image),
+        fact('Image as requested', imageReference),
         fact('Revision', deployment.revisionName),
         fact('Cloud Build ID', deployment.buildId),
         fact('Build strategy', deployment.buildStrategy),

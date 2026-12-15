@@ -1,13 +1,9 @@
 import {
   hasPhysicalCollision, isWebhookServiceName, physicalJobLockKey, webhookServiceNameWarning,
 } from './physical-ownership';
-import { createHash, randomUUID } from 'node:crypto';
-import {
-  BlueprintError, blueprintCost, blueprintHasPublicService, expandBlueprint, getBlueprintDefinition,
-  parseBlueprintLaunchRequest, parseBlueprintPreviewRequest, type BlueprintLaunchResponse,
-  type BlueprintPreviewResponse,
-} from '../../core/src/blueprints';
-import { checkBlueprintResources, isBlueprintMember, lockBlueprintResources } from './blueprints';
+import { createHash } from 'node:crypto';
+import { isBlueprintMember } from './blueprints';
+import { blueprintLaunchMethods } from './internal/blueprint-launch';
 import { classifySystemResource, systemResourceWarning } from '../../core/src/system-resources';
 import { requireOverrides, splitConfirmOverrides, type OverridableWarning } from '../../core/src/overrides';
 import { costConfirmationWarning } from '../../core/src/cost-confirmation';
@@ -25,10 +21,12 @@ import { assertEnvironmentNotInConflict } from './install-identity';
 import { resolveExternalDatabaseIdentities } from './external-database-bindings';
 import { isDeepStrictEqual } from 'node:util';
 import type { FirstDeployEnd, FirstImageDeployIntent } from './deployments';
+import type { ImageResolverPort } from '../../core/src/image-reference';
+import { confirmsImage, parseFirstImageRequest } from './internal/image-deploy';
 import { githubConnectionAccount, requireGitHubConnection } from './github-app-installations';
 import { AuthorizationError, type ActorContext } from '../../core/src/actor';
 import {
-  DeploymentConflict, InvalidDeploymentConfig, isGitHubId, parseApprovedImageDigest, parseCommitSha,
+  DeploymentConflict, InvalidDeploymentConfig, isGitHubId, parseCommitSha,
   parseDeploymentSource, type DeploymentSourceConfig,
 } from '../../core/src/deployments';
 import type { Pool, PoolClient } from 'pg';
@@ -55,21 +53,6 @@ import {
   findChange, changeConfirmedOverrides, appendAudit, enqueue, activeJobStates, reconcileStuckChanges,
   recoveryAuditDetails, forgetCallers,
 } from './internal/structural-change-records';
-
-/** `firstImage` of a new service (see `upsertService`), or undefined when the request has none. */
-function parseFirstImageRequest(value: unknown): { image: string; confirmationText: unknown; promote: boolean } | undefined {
-  if (value === undefined) return undefined;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new InvalidManagedResource('Send the first image as { image, confirmationText, promote }.');
-  }
-  const { image, confirmationText, promote = false } = value as Record<string, unknown>;
-  if (typeof promote !== 'boolean') throw new InvalidManagedResource('Choose whether the new revision gets traffic.');
-  try {
-    return { image: parseApprovedImageDigest(image), confirmationText, promote };
-  } catch {
-    throw new InvalidManagedResource('Enter an Artifact Registry image digest with a sha256 digest.');
-  }
-}
 
 const resourceColumns = `id, organization_id AS "organizationId", environment_id AS "environmentId",
   resource_type AS "resourceType", name, compute_driver AS "computeDriver", spec, status,
@@ -103,6 +86,8 @@ export interface UpsertResourceOptions {
  */
 export interface ManagedResourcesOptions {
   bucketsPort?: Pick<BucketsPort, 'listObjectVersions'>;
+  /** Resolves the first image of a new service given by tag (`upsertService`); see `DeploymentsOptions`. */
+  imageResolver?: ImageResolverPort;
 }
 
 export function managedResources(pool: Pool, boss: PgBoss, scope: string | ActorContext, options: ManagedResourcesOptions = {}) {
@@ -166,7 +151,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       WHERE organization_id = $1 AND resource_id = $2 AND id <> $3 AND github_deploy IS NOT NULL
         AND NOT (github_deploy ? 'firstDeploymentId') AND NOT (github_deploy ? 'ended')`,
     [organizationId, resource.id, change.id, end]);
-    const { rows: [carried] } = await client.query<{ firstImage: { image: string; promote: boolean } | null }>(
+    const { rows: [carried] } = await client.query<{ firstImage: StructuralChange['firstImage'] }>(
       `SELECT ${firstImageColumn} FROM structural_changes WHERE organization_id = $1 AND id = $2`, [organizationId, change.id]);
     await enqueue(client, boss, change, 'plan');
     await appendAudit(client, environment, change, actorName, 'structural_plan_requested', 'queued',
@@ -175,11 +160,13 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         spec: withEnvNamesOnly(resource.spec as Record<string, unknown>),
         ...auditDetails,
         // Applying this change also deploys this image (the preview says so too).
-        ...(carried?.firstImage ? { firstImage: { image: carried.firstImage.image, promote: carried.firstImage.promote } } : {}),
+        ...(carried?.firstImage ? { firstImage: { image: carried.firstImage.image, promote: carried.firstImage.promote,
+          ...(carried.firstImage.imageReference ? { imageReference: carried.firstImage.imageReference } : {}) } } : {}),
         ...(heldForAdminMutationId ? { heldForAdminMutationId } : {}),
         ...(preApprovedBy ? { preApprovedBy } : {}),
       });
-    return { resource, change };
+    // The answer carries the first image as a read of the change shows it (it was written after the insert).
+    return { resource, change: { ...change, firstImage: carried?.firstImage ?? null } };
   }
 
   /**
@@ -454,110 +441,9 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
     });
   }
 
-  function assertBlueprintActor() {
-    if (typeof scope === 'string') throw new AuthorizationError('Authentication is required.', 401);
-  }
-
   return {
-    async previewBlueprint(environmentId: string, input: unknown): Promise<BlueprintPreviewResponse> {
-      const { blueprintId, params, requestId = randomUUID() } = parseBlueprintPreviewRequest(input);
-      const blueprint = getBlueprintDefinition(blueprintId)!;
-      // Named for the launch that will carry this requestId, so the preview shows the exact names.
-      const resources = expandBlueprint(blueprintId, params, requestId);
-      const environment = await findEnvironment(pool, scope, environmentId);
-      const blockers: BlueprintPreviewResponse['blockers'] = [];
-      try {
-        assertBlueprintActor();
-      } catch (error) {
-        if (!(error instanceof AuthorizationError)) throw error;
-        blockers.push({ error: error.message, code: 'launch_forbidden' });
-      }
-      if (environment.disconnected) {
-        blockers.push({ error: 'Connect the project before launching a Blueprint.', code: 'target_disconnected' });
-      }
-      try {
-        // A preview only: the copied-database warning is asked when the Blueprint is launched.
-        await assertUnlocked(pool, organizationId, environmentId, undefined, false, null);
-      } catch (error) {
-        if (!(error instanceof EnvironmentLockedError)) throw error;
-        blockers.push({ error: error.message, code: 'environment_locked' });
-      }
-      // Warnings (a service under the webhook receiver's name) are asked when the Blueprint is launched.
-      for (const { message, code } of (await checkBlueprintResources(pool, environment, resources)).blockers) {
-        blockers.push({ error: message, code });
-      }
-      return { blueprint, requestId, resources, canLaunch: blockers.length === 0, blockers, cost: blueprintCost(resources, environment.region) };
-    },
-
-    async launchBlueprint(environmentId: string, input: unknown): Promise<BlueprintLaunchResponse> {
-      if (typeof scope === 'string') throw new AuthorizationError('Authentication is required.', 401);
-      const { body, confirmed } = splitConfirmOverrides(input);
-      const { blueprintId, params, requestId, confirmPublicAccess } = parseBlueprintLaunchRequest(body);
-      const blueprint = getBlueprintDefinition(blueprintId)!;
-      const expanded = expandBlueprint(blueprintId, params, requestId);
-      // A new Public service needs the explicit confirmation, as for a Deploy.
-      authorizePublicAccess({ wasPublic: false, isPublic: blueprintHasPublicService(expanded), confirmPublicAccess });
-      const paramsHash = createHash('sha256').update(JSON.stringify({ blueprintId, version: blueprint.version, params })).digest('hex');
-      return transaction(pool, async client => {
-        const environment = await findEnvironment(client, scope, environmentId, 'FOR UPDATE OF e FOR SHARE OF ct');
-        assertBlueprintActor();
-        const { rows: [previous] } = await client.query<{ launchId: string; paramsHash: string; changeId: string }>(`
-          SELECT id AS "launchId", params_hash AS "paramsHash", structural_change_id AS "changeId"
-          FROM blueprint_launches WHERE organization_id = $1 AND environment_id = $2 AND request_id = $3`,
-        [organizationId, environmentId, requestId]);
-        if (previous) {
-          if (previous.paramsHash !== paramsHash) {
-            throw new BlueprintError('request_conflict', 'This requestId already belongs to a different Blueprint request.', 409);
-          }
-          const { rows: resources } = await client.query<ManagedResource>(`
-            SELECT ${resourceColumns} FROM managed_resources
-            WHERE organization_id = $1 AND environment_id = $2 AND id IN (
-              SELECT managed_resource_id FROM blueprint_launch_resources WHERE organization_id = $1 AND environment_id = $2 AND launch_id = $3
-            ) ORDER BY (SELECT ordinal FROM blueprint_launch_resources
-              WHERE organization_id = $1 AND environment_id = $2 AND launch_id = $3 AND managed_resource_id = managed_resources.id)`,
-          [organizationId, environmentId, previous.launchId]);
-          return { launchId: previous.launchId, change: await findChange(client, scope, previous.changeId), resources, replayed: true };
-        }
-        if (environment.disconnected) {
-          throw new BlueprintError('target_disconnected', 'Connect the project before launching a Blueprint.', 409);
-        }
-        await assertUnlocked(client, organizationId, environmentId, undefined, false, confirmed);
-        await lockBlueprintResources(client, environment, expanded);
-        const { blockers: [blocker], warnings } = await checkBlueprintResources(client, environment, expanded);
-        if (blocker) throw blocker;
-        const { costConfirmationUsd } = await readInstallSettings(client);
-        const acceptedOverrides = requireOverrides(confirmed, [...warnings, costConfirmationWarning(
-          expanded.map(({ resourceType, spec }) => ({ before: null, after: { resourceType, spec } })), environment.region, costConfirmationUsd,
-        )]).map(warning => warning.code);
-
-        const resources: ManagedResource[] = [];
-        for (const { resourceType, spec } of expanded) {
-          const driver = 'computeDriver' in spec ? spec.computeDriver : null;
-          const { rows: [resource] } = await client.query<ManagedResource>(`INSERT INTO managed_resources
-            (organization_id, environment_id, resource_type, name, compute_driver, spec, status)
-            VALUES ($1, $2, $3, $4, $5, $6, 'pending') RETURNING ${resourceColumns}`,
-          [organizationId, environmentId, resourceType, spec.name, driver, spec]);
-          resources.push(resource);
-        }
-        const change = await insertChange(client, environment, resources[0], 'plan_apply');
-        const { rows: [{ id: launchId }] } = await client.query<{ id: string }>(`
-          INSERT INTO blueprint_launches
-            (organization_id, environment_id, blueprint_id, blueprint_version, request_id, params_hash, structural_change_id, actor)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-        [organizationId, environmentId, blueprintId, blueprint.version, requestId, paramsHash, change.id, actorName]);
-        for (const [ordinal, resource] of resources.entries()) {
-          await client.query(`INSERT INTO blueprint_launch_resources
-            (organization_id, environment_id, launch_id, managed_resource_id, resource_key, ordinal)
-            VALUES ($1, $2, $3, $4, $5, $6)`, [organizationId, environmentId, launchId, resource.id, expanded[ordinal].key, ordinal]);
-        }
-        await enqueue(client, boss, change, 'plan');
-        await appendAudit(client, environment, change, actorName, 'blueprint_launch', 'queued', {
-          launchId, blueprintId, blueprintVersion: blueprint.version, requestId, resourceIds: resources.map(resource => resource.id),
-          ...(acceptedOverrides.length ? { acceptedOverrides } : {}),
-        });
-        return { launchId, change, resources, replayed: false };
-      }, requestQueue(environmentId));
-    },
+    ...blueprintLaunchMethods({ pool, boss, scope, organizationId, actorName, requestQueue, insertChange, resourceColumns,
+      imageResolver: options.imageResolver }),
     upsertResource,
     releasePreparedCutoverChange,
 
@@ -689,10 +575,13 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
      * Nothing waits on the browser, so closing the Deploy page never leaves the service on Google's
      * placeholder. The image is checked here with the same rules as "Deploy image" on a service.
      */
-    upsertService(environmentId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
+    async upsertService(environmentId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
       const spec = parseServiceSpec(input);
       const confirmPublicAccess = (input as { confirmPublicAccess?: unknown }).confirmPublicAccess;
-      const firstImage = parseFirstImageRequest((input as { firstImage?: unknown }).firstImage);
+      const requestedImage = (input as { firstImage?: unknown }).firstImage;
+      // The Environment is found for the account before any registry is asked about the image.
+      if (requestedImage !== undefined) await findEnvironment(pool, scope, environmentId);
+      const firstImage = await parseFirstImageRequest(requestedImage, options.imageResolver);
       const isPublic = spec.allowUnauthenticated === true;
       let intent: FirstImageDeployIntent | undefined;
       return upsertResource(environmentId, 'service', spec.name, spec.computeDriver, async (environment, existing) => {
@@ -703,16 +592,18 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
             throw new InvalidManagedResource(`${spec.name} already exists. Deploy the image to it from Deploy instead.`);
           }
           const protectedName = environment.protectionTier === 'protected' ? environment.name : null;
-          if (firstImage.confirmationText !== (protectedName ?? firstImage.image)) {
+          if (protectedName ? firstImage.confirmationText !== protectedName : !confirmsImage(firstImage.confirmationText, firstImage.deploy)) {
             throw new InvalidConfirmationError(protectedName
               ? 'Enter the exact protected Environment name to confirm the deploy.'
-              : 'Enter the exact image digest reference to confirm the deploy.');
+              : firstImage.deploy.imageReference ? 'Enter the exact image reference to confirm the deploy.'
+                : 'Enter the exact image digest reference to confirm the deploy.');
           }
           if (protectedName && firstImage.promote) {
             throw new InvalidManagedResource(
               `${protectedName} is a protected Environment: a new service's first image starts without traffic. Move traffic from the service's Deployments tab afterwards.`);
           }
-          intent = { kind: 'image', image: firstImage.image, promote: firstImage.promote, actor: actorName, protectedName };
+          intent = { kind: 'image', image: firstImage.deploy.image, promote: firstImage.promote, actor: actorName, protectedName,
+            ...(firstImage.deploy.imageReference ? { imageReference: firstImage.deploy.imageReference } : {}) };
         }
         await assertNoBoundSecretEnvClash(pool, organizationId, environment.id, spec);
         await assertInvokersAreServices(pool, organizationId, environment.id, spec.invokers ?? [], serviceInvokers(existing?.spec));

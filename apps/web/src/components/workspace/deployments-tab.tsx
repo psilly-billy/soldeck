@@ -44,6 +44,7 @@ import { deploymentHistoryStatuses, deploymentResourceLabel, stagedDeploymentSer
 import { useServingRevisions } from './use-serving-revisions';
 import { useWorkspace } from './workspace-context';
 import { ACTIVE_DEPLOYMENT_STATES } from '@/lib/active-states';
+import { imageDeploymentChip, recordedImageReference } from '@/lib/image-reference';
 
 const HISTORY_PAGE = 20;
 /** History filter value that groups every Deployment whose resource name is no longer known. */
@@ -539,7 +540,7 @@ function DeploymentRow({ deployment, live, historyStatus, selected, onOpen }: {
       <button
         type="button"
         aria-haspopup="dialog"
-        aria-label={`Open deployment of ${resourceLabel} ${deployment.commitSha.slice(0, 7) || 'image'}`}
+        aria-label={`Open deployment of ${resourceLabel} ${deployment.commitSha.slice(0, 7) || (recordedImageReference(deployment) ?? 'image')}`}
         onClick={onOpen}
         className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:px-5"
       >
@@ -550,10 +551,10 @@ function DeploymentRow({ deployment, live, historyStatus, selected, onOpen }: {
               {resourceLabel}
             </span>
             <code
-              title={deployment.commitSha}
-              className="shrink-0 rounded-md border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] leading-none text-foreground/85"
+              title={deployment.commitSha || deployment.image || undefined}
+              className="min-w-0 max-w-[22rem] shrink truncate rounded-md border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] leading-none text-foreground/85"
             >
-              {(deployment.commitSha.slice(0, 7) || 'Image digest')}
+              {(deployment.commitSha.slice(0, 7) || imageDeploymentChip(deployment))}
             </code>
             <StatusBadge status={deploymentStatus} />
             {resource?.kind === 'job' && deployment.active && (

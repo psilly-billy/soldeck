@@ -15,7 +15,7 @@ This guide explains how you create, configure, deploy, inspect, route traffic on
 Inside an environment workspace, you can create a managed service (a service created by Soldeck) in two ways:
 
 - **Deploy** (in the workspace header): opens a four-step deploy flow (**1. Source**, **2. Repository** or **Image**, **3. Service**, **4. Review**).
-  - Choose a **GitHub repository** (see [GitHub deploys](github-deploys.md)) or a **Container image** (an Artifact Registry image pinned by digest, `REGION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE@sha256:...`).
+  - Choose a **GitHub repository** (see [GitHub deploys](github-deploys.md)) or a **Container image**: an Artifact Registry image or a public Docker Hub image, by tag or by digest (see [Choosing the image](#choosing-the-image)).
   - Under **Deploy to**, pick **New service** or an existing managed service in the environment.
   - For a container image on a Standard environment, the new revision (one deployed version of a service) receives 100% of traffic unless you tick **Deploy without traffic (promote later from the service page)**.
   - On a Protected environment, services always stage at 0% traffic until you promote them.
@@ -23,6 +23,27 @@ Inside an environment workspace, you can create a managed service (a service cre
   - When the environment is Protected or reviews changes to resources, the Review step says that creating the service also waits for your approval in the workspace.
   - For a new service, Soldeck keeps the image with the service and deploys it as soon as setup finishes. You can close the page after **Deploy**; the service never stays on its placeholder because the page was closed. If setup fails before anything is created in Google Cloud, trying it again still deploys the same image. The image is deployed at most once, and only by the setup of the new service: a discarded setup, a setup that created the service but did not finish, and every later settings change deploy nothing. Where changes wait for approval, the preview of the setup names the image and whether it gets traffic. Until a GitHub App is set up, the page opens with **Container image** chosen.
 - **New resource → Service** (in the workspace header): creates an empty Cloud Run service running a placeholder container. This lets you configure bindings first and deploy code later.
+
+### Choosing the image
+
+The **Image to deploy** field takes these forms:
+
+| What you type | What it is |
+|---|---|
+| `nginx`, `nginx:1.27`, `library/nginx:1.27` | An official Docker Hub image. Without a tag Soldeck uses `latest` and says so under the field. |
+| `n8nio/n8n:latest`, `docker.io/n8nio/n8n:3.6.4` | Any other public Docker Hub image. |
+| `REGION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE:TAG` | An Artifact Registry image by tag, in any region and any project your Google account can read. |
+| `...@sha256:` and 64 hex characters | Any of the above pinned by digest. An Artifact Registry digest works exactly as before. |
+
+Other registries, such as `ghcr.io`, `quay.io` or `gcr.io`, and private Docker Hub images are refused with a message that says what is supported. An image that offers linux/amd64 in a variant (such as `linux/amd64/v2`) counts as linux/amd64.
+
+Once you have typed a repository, the field lists its tags, newest first, each with the date it was last updated. Choose one to use it. Under the field Soldeck shows what will run before you deploy, for example "nginx:1.27 → digest sha256:ab12cd34ef56… (linux/amd64)". Cloud Run runs linux/amd64 images only; an image without that version is flagged here and refused when you deploy.
+
+What runs is always pinned, and it is the digest you saw. When you choose **Deploy**, the page sends the digest it showed; Soldeck looks the tag up again and deploys that digest. If the tag was moved to another image in the meantime, nothing is deployed: the page says "The tag now points to another image", shows the new digest under the field, and you deploy again once you have checked it. Moving the tag later changes nothing that runs; to run the newer image, deploy the tag again. The service page, the Deployments tab and Activity show both, for example "nginx:1.27 (sha256:ab12cd34ef56…)". Older deployments, made from a digest, show the digest as before.
+
+In the Google Cloud console a revision of a Docker Hub image shows another name and digest, for example `mirror.gcr.io/library/nginx@sha256:fafd5f552965…`: Cloud Run pulls Docker Hub images through Google's mirror and names the linux/amd64 image it picked from the multi-platform image. A multi-platform image from Artifact Registry shows its linux/amd64 digest the same way. It is the image you deployed. Soldeck checks this before it counts the revision as deployed, and the service page shows the tag and digest you deployed.
+
+Soldeck reads Artifact Registry as your signed-in Google account and Docker Hub without signing in. If a registry is slow, refuses, or limits requests (Docker Hub does this for busy computers), the field says so in plain words and you can still type a tag yourself. The tag list and the preview only read; nothing changes until you deploy.
 
 You can also start a multi-resource setup, such as a service with a database, from **Start from a blueprint** at the bottom of the Deploy page. See [Blueprints](blueprints.md).
 
@@ -148,7 +169,7 @@ Select any service in **Resources** to open its detail page. The header includes
 
 Environment-wide rollout records live on the environment's **Deployments** tab. They include Cloud Build and pre-deploy migration diagnostics and recovery actions.
 
-On a service's **Overview** tab, **Stage a revision** lets you create a 0%-traffic candidate revision using **Stage from Git** or **Stage image digest**. This requires `run.services.update`.
+On a service's **Overview** tab, **Stage a revision** lets you create a 0%-traffic candidate revision using **Stage from Git** or **Stage image**. **Stage image** takes the same image forms as the Deploy flow ([Choosing the image](#choosing-the-image)). This requires `run.services.update`.
 
 You control live traffic from the service's **Overview** and **Deployments** tabs (requires `run.services.update`):
 
@@ -156,7 +177,7 @@ You control live traffic from the service's **Overview** and **Deployments** tab
 - **Promote to 100%** or **Send 100% here** (**Deployments** tab): send 100% of traffic to a ready revision.
 - **Restore previous split** (**Overview → Traffic routing**) or **Restore deployment baseline** (**Deployments** tab): roll traffic back to the previous pinned allocation or to the routing saved before a deployment.
 
-Rolling back traffic pauses automatic promotion for future deployments until you choose **Resume auto-promotion**. It does not reverse database schema migrations.
+Rolling back traffic pauses automatic promotion for future deployments until you choose **Resume auto-promotion**. It does not reverse database schema migrations. After any traffic change, the Deployments tab marks as active the deployment whose revision serves the most traffic, and when an older revision serves, the **Runtime configuration** panel lists what each serving revision runs next to the image of the newest revision.
 
 If Soldeck stops in the middle of a rollback, or the background job of a change to resources dies, the record stays as it was until the worker notices: it checks every minute and then marks the rollback failed (with "Verify active Cloud Run traffic in GCP before retrying") or the change failed (a change that was being applied needs recovery instead), each with an Activity entry. Opening a page or the API only shows the record; the next change you make to that environment also notices.
 

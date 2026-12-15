@@ -597,10 +597,10 @@ test('confirms a protected image candidate and offers promotion and exact baseli
     observeBaseUrl="/api/observe" target={{ id: 'target', projectId: 'demo-project', displayName: 'Demo' }}
     environment={{ id: 'env-1', name: 'production', protectionTier: 'protected', applicationName: 'Checkout' }}
  />);
-  const stage = await screen.findByRole('button', { name: 'Stage image digest' });
+  const stage = await screen.findByRole('button', { name: 'Stage image' });
   await waitFor(() => expect(stage).toHaveProperty('disabled', false));
   fireEvent.click(stage);
-  fireEvent.change(screen.getByLabelText('Artifact Registry image digest'), { target: { value: image } });
+  fireEvent.change(screen.getByLabelText('Image to deploy'), { target: { value: image } });
   const confirm = screen.getByRole('button', { name: 'Confirm staging' });
   expect(confirm).toHaveProperty('disabled', true);
   fireEvent.change(screen.getByLabelText('Enter the exact Environment name, production'), { target: { value: 'production' } });
@@ -802,8 +802,8 @@ test('maps legacy metrics/logs tab aliases, renders Settings Edit/Delete links, 
   // Without run.services.update, Overview keeps mutating actions disabled with Google's permission
   // as the reason, instead of hiding them.
   fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
-  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Stage image digest' }).title).toBe(NO_UPDATE_REASON));
-  const stageImage = screen.getByRole<HTMLButtonElement>('button', { name: 'Stage image digest' });
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Stage image' }).title).toBe(NO_UPDATE_REASON));
+  const stageImage = screen.getByRole<HTMLButtonElement>('button', { name: 'Stage image' });
   expect(stageImage.disabled).toBe(true);
   expect(screen.getAllByText(NO_UPDATE_REASON, { selector: 'p' }).length).toBeGreaterThan(0);
   expect(screen.queryByRole('button', { name: 'Stage from Git' })).toBeNull();
@@ -873,7 +873,7 @@ describe('Service header Deploy', () => {
   test('a Protected environment does not block deploying: the stage buttons stay enabled', async () => {
     stubServiceFetch(ALL_CHECKED_PERMISSIONS);
     renderService({ protectionTier: 'protected' });
-    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Stage image digest' }).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Stage image' }).disabled).toBe(false));
     expect(within(screen.getByRole('banner')).getByRole('link', { name: 'Deploy' })).toBeTruthy();
   });
 
@@ -881,7 +881,7 @@ describe('Service header Deploy', () => {
     stubServiceFetch(undefined);
     renderService({});
     await waitFor(() => expect(within(screen.getByRole('banner')).getByRole('link', { name: 'Deploy' })).toBeTruthy());
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Stage image digest' }).disabled).toBe(false);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Stage image' }).disabled).toBe(false);
     expect(screen.queryByText(/Your Google account doesn't have/)).toBeNull();
   });
 
@@ -1046,5 +1046,32 @@ describe('ServiceGitDeployment branch-poll diagnostics', () => {
     expect(screen.getByText(/Next retry/)).toBeTruthy();
     expect(screen.getByText('Last successful branch check')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'c'.repeat(12) })).toBeTruthy();
+  });
+});
+
+describe('the runtime panel says which image serves', () => {
+  const index = 'sha256:6784fb0834aa7dbbe12e3d7471e69c290df3e6ba810dc38b34ae33d3c1c05f7d';
+  const amd64 = 'sha256:fafd5f55296511cd0f1c991efa0cb85f323449bf643f3b6d760c6542f020d6e5';
+  const index128 = 'sha256:146adea4768b83c607d0bdfa4188464e3da6e0a3ad4475db1d1d8f64f27c29cc';
+  const deployments = [
+    { revisionName: 'web-new', image: `docker.io/library/nginx@${index128}`, imageReference: 'docker.io/library/nginx:1.28' },
+    { revisionName: 'web-old', image: `docker.io/library/nginx@${index}`, imageReference: 'docker.io/library/nginx:1.27' },
+  ];
+  test('after a rollback the older revision serves: both the serving image and the newest revision\'s are named', async () => {
+    const { imageFacts } = await import('../apps/web/src/components/services/service-runtime-panel');
+    // As measured: the service names the newest template image; the serving revision reports the mirror.
+    const facts = imageFacts({ image: `docker.io/library/nginx@${index128}`, latestReadyRevision: 'web-new' },
+      [{ id: 'web-new', trafficPercent: 0, image: 'mirror.gcr.io/library/nginx@sha256:' + '0'.repeat(64) },
+        { id: 'web-old', trafficPercent: 100, image: `mirror.gcr.io/library/nginx@${amd64}` }], deployments);
+    expect(facts).toEqual([
+      ['Serving now', 'web-old (100%): nginx:1.27 (sha256:6784fb0834aa…)'],
+      ['Image of the newest revision (no traffic unless listed above)', 'nginx:1.28 (sha256:146adea4768b…)'],
+    ]);
+  });
+
+  test('when the newest revision serves everything, one image as before', async () => {
+    const { imageFacts } = await import('../apps/web/src/components/services/service-runtime-panel');
+    expect(imageFacts({ image: `docker.io/library/nginx@${index128}`, latestReadyRevision: 'projects/p/locations/r/services/web/revisions/web-new' },
+      [{ id: 'web-new', trafficPercent: 100 }], deployments)).toEqual([['Container image', 'nginx:1.28 (sha256:146adea4768b…)']]);
   });
 });

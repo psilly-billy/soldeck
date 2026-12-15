@@ -705,6 +705,10 @@ function createLines(change: PlanResourceChange): string[] {
     const field = fieldOf(change.type, path);
     if (!field) return [];
     if (marked(maskAt(change.change.after_sensitive, path))) return [];
+    // A whole block unknown at creation (`versioning` with no `enabled` given) is one the configuration
+    // leaves out: Google picks its default. Only a value set but not yet known reads "known after the change".
+    const parent = path.includes('.') ? path.slice(0, path.lastIndexOf('.')) : null;
+    if (parent && maskAt(unknown, parent) === true && pick(after, parent) === undefined) return [];
     return [[field.setting, field.read(pick(after, path)), { unknown: maskAt(unknown, path) === true }] as const];
   });
   const line = createSummaryLine(settings);

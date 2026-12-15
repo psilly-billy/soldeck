@@ -395,6 +395,7 @@ export function ServiceDetailBody({
       {deploymentUrl && (
         <StageServiceRevision
           url={deploymentUrl}
+          cloudTargetId={target.id}
           resourceId={resourceId}
           serviceName={serviceName}
           gitSource={gitSource}
@@ -409,7 +410,8 @@ export function ServiceDetailBody({
         />
       )}
 
-      {overview && <ServiceRuntimePanel overview={overview} target={target} region={region} serviceName={serviceName} />}
+      {overview && <ServiceRuntimePanel overview={overview} target={target} region={region} serviceName={serviceName}
+        deployments={deploymentHistory} revisions={revisions} />}
     </>
   );
 

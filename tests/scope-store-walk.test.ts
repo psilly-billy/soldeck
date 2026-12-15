@@ -55,12 +55,15 @@ const ONLY_A_DELETED_PROJECT = 'Finds only a project deleted in Google, and the 
  * function, fails the test.
  */
 const INSERTS_A_DEPLOYMENT = 'Inserts a deployment for an environment and resource its caller has found already. The deployments store, which the walk decides, calls it. It is in packages/db/src/internal, which only packages/db may import.';
+const CARRIES_THE_LAUNCH_IMAGE = 'Adds the pinned first image to a Blueprint launch change its caller has just inserted, in the same transaction. managedResources.launchBlueprint, which the walk decides, calls it. It is in packages/db/src/internal, which only packages/db may import.';
 const NOT_DECIDED_BY_THE_WALK: Record<string, string> = {
   'appendCloudAuditLog organizationId': WRITES_AN_ENTRY,
   'appendCloudAuditLog cloudTargetId': WRITES_AN_ENTRY,
   'readCloneTargets targetEnvironmentId': 'Reads the clone targets of a request its caller is handling. day2Operations.requestDatabaseClone, which the walk decides, reaches it. It is in packages/db/src/internal, which only packages/db may import.',
   'findMigrationJob environmentId': 'Finds a migration Job in an environment its caller has found already. The deployments store, which the walk decides, reaches it. It is in packages/db/src/internal, which only packages/db may import.',
   'insertDeployment organizationId': INSERTS_A_DEPLOYMENT,
+  'carryBlueprintImage organizationId': CARRIES_THE_LAUNCH_IMAGE,
+  'carryBlueprintImage changeId': CARRIES_THE_LAUNCH_IMAGE,
   'insertDeployment resourceId': INSERTS_A_DEPLOYMENT,
   'insertDeployment branchPollId': INSERTS_A_DEPLOYMENT,
   'resolveResource resourceId': 'The finder every Day-2 operation request uses. The day2Operations requests, which the walk decides, reach it. It is in packages/db/src/internal, which only packages/db may import.',
@@ -134,6 +137,7 @@ const NOT_AN_ID: Record<string, string> = {
   origin: AN_ORIGIN, ownership: AN_ORIGIN, ownershipInput: AN_ORIGIN, sourceOwnershipInput: AN_ORIGIN, _ownershipInput: AN_ORIGIN,
   confirmOverrides: 'The codes of the warnings the user accepted.',
   confirmationText: CONFIRMATION, confirmation: CONFIRMATION, confirmationName: CONFIRMATION, expectedPlanDigest: CONFIRMATION,
+  expectedDigest: 'The image digest the page showed, compared with what the tag points to now; no id.',
   approval: 'The step and the preview token the page was shown, compared with the change the call names.',
   resolveBranch: A_CALLBACK, probe: A_CALLBACK, verifyGitHubSource: A_CALLBACK, prepareSpec: A_CALLBACK, onQueued: A_CALLBACK,
   accepts: A_CALLBACK, databaseBackupFor: A_CALLBACK,
@@ -159,6 +163,8 @@ const NOT_AN_ID_IN: Record<string, string> = {
   'resolveResource expectedType': A_NAME, 'resolveResource allowForeignInstall': A_NAME,
   'lockTrafficService allowDisconnected': A_NAME,
   'readCloneTargets sourceOwnership': AN_ORIGIN, 'readCloneTargets targetInstanceName': A_NAME,
+  'carryBlueprintImage environment': 'The environment row launchBlueprint has found and checked already, read for its name and protection: carryBlueprintImage is a helper of the managed resources store, in packages/db/src/internal, which only that package may import (eslint.config.mjs).',
+  'carryBlueprintImage deploy': 'The pinned image Soldeck looked up for the Blueprint, written into the change; no id.',
   'insertDeployment environment': 'A row its caller has found and checked already: insertDeployment is a helper of the deployments store, in packages/db/src/internal, which only that package may import (eslint.config.mjs).',
   'insertDeployment source': INSERTED, 'insertDeployment commitSha': INSERTED, 'insertDeployment delivery': INSERTED,
   'insertDeployment mode': INSERTED, 'insertDeployment promotionGeneration': INSERTED, 'insertDeployment protectedGitAuthorized': INSERTED,

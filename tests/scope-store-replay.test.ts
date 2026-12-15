@@ -234,7 +234,8 @@ const LOOKUPS_OF_AN_EARLIER_REQUEST: Record<string, { count: number; triedBy: st
   'bucket-operations.ts': { count: 1, triedBy: 'this file: deleting a bucket found in Google' },
   'state-location.ts': { count: 1, triedBy: 'this file: moving the state of a project' },
   'iam.ts': { count: 1, triedBy: 'this file: changing who has access to a project' },
-  'managed-resources.ts': { count: 2, triedBy: 'this file: launching a Blueprint; deploying a Service from GitHub' },
+  'managed-resources.ts': { count: 1, triedBy: 'this file: deploying a Service from GitHub' },
+  'internal/blueprint-launch.ts': { count: 1, triedBy: 'this file: launching a Blueprint' },
   'jobs.ts': { count: 2, triedBy: 'this file: running a Job (the lookup and the update of the same request)' },
   'resource-adoption.ts': { count: 1, triedBy: 'tests/scope-resource-adoption.test.ts ("An idempotent replay by the same actor after the project becomes hidden")' },
 };

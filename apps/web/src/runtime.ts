@@ -27,6 +27,9 @@ import { FakeJobsAdapter } from '@soldeck/gcp/fakes/gcp-jobs';
 import { GcpServiceUsageAdapter } from '@soldeck/gcp/gcp-service-usage';
 import { FakeServiceUsageAdapter } from '@soldeck/gcp/fakes/gcp-service-usage';
 import { GcpRetainedDatabaseBackupAdapter } from '@soldeck/gcp/gcp-retained-backups';
+import { RegistryImageResolver } from '@soldeck/gcp/image-resolver';
+import { fakeCloudImageResolver } from '@soldeck/gcp/fakes/image-registry';
+import type { ImageResolverPort } from '../../../packages/core/src/image-reference';
 import { FakeRetainedDatabaseBackupAdapter } from '../../../packages/core/src/fakes/database-deletion';
 import { retainedDatabaseBackups } from '../../../packages/db/src/retained-backups';
 import type { ActorContext } from '../../../packages/core/src/actor';
@@ -71,6 +74,18 @@ const serviceUsagePort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
 const retainedBackupPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
   ? new FakeRetainedDatabaseBackupAdapter()
   : new GcpRetainedDatabaseBackupAdapter();
+
+/**
+ * Image tags and digests: Artifact Registry as the signed-in account, Docker Hub anonymously. The
+ * fake cloud resolves every public-looking image over a fake registry (fakes/image-registry.ts).
+ */
+const imageResolverPort: ImageResolverPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
+  ? fakeCloudImageResolver()
+  : new RegistryImageResolver();
+
+export function getImageResolver(): ImageResolverPort {
+  return imageResolverPort;
+}
 
 /** The signed-in Google account (gcloud Application Default Credentials) and its per-project access. */
 const accountAccessPort: AccountAccessPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'

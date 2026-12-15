@@ -171,6 +171,19 @@ describe('internal words never reach the person using Soldeck', () => {
     // An image digest is what Google and Docker call the image's fingerprint.
     [/^An image digest is sha256:/, "Google's word"],
     [/^The candidate requires an immutable image digest\.$/, "Google's word"],
+    // Deploying an image by tag: the page shows "nginx:1.27 → digest sha256:…" and the docs call it
+    // the digest, as Docker and Google do. The messages use the same word so they match the field.
+    [/^An image reference has at most one @ before its digest\.$/, "Docker's and Google's word, shown in the image field"],
+    [/^A sha256 digest has exactly 64 lowercase hex characters/, "Docker's and Google's word, shown in the image field"],
+    [/^Enter the image name before the tag or digest, /, "Docker's and Google's word, shown in the image field"],
+    [/^Enter the image without a digest to list its tags\.$/, "Docker's and Google's word, shown in the image field"],
+    [/^Enter an image pinned by digest: /, "Docker's and Google's word, shown in the image field"],
+    [/^The registry did not return a usable digest for /, "Docker's and Google's word, shown in the image field"],
+    [/^The registry answered another digest for /, "Docker's and Google's word, shown in the image field"],
+    [/^Soldeck cannot look up images here\. Enter an Artifact Registry image by its sha256 digest\.$/, "Docker's and Google's word, shown in the image field"],
+    [/^(Docker Hub|Artifact Registry) did not say which digest /, "Docker's and Google's word, shown in the image field"],
+    [/^The tag now points to another image: /, "Docker's and Google's word, shown in the image field"],
+    [/^Send expectedDigest \(the digest the page showed\) as /, 'request field for scripts'],
     // Setup errors for whoever starts the worker, not shown in the app.
     [/^Configure a positive executor heartbeat interval/, 'worker setup'],
     // Never reached: guards in code and in the fake cloud used by tests.

@@ -205,6 +205,8 @@ export function mainPathQuery(world: WalkWorld, rows: MainPathRows): Record<stri
     '/api/environments/[id]/observe': `resourceId=${world.visible.rows.managed_resources}`,
     '/api/deployments/[id]/diagnostics': 'phase=build',
     '/api/github/app/picker': `serviceId=${world.visible.rows.managed_resources}`,
+    '/api/images/tags': `projectId=${world.visible.rows.cloud_targets}&ref=nginx`,
+    '/api/images/resolve': `projectId=${world.visible.rows.cloud_targets}&ref=${encodeURIComponent('nginx:1.27')}`,
     '/api/services/[origin]/[id]/observability/[stream]':
       `startTime=${encodeURIComponent('2026-12-01T00:00:00.000Z')}&endTime=${encodeURIComponent('2026-12-01T01:00:00.000Z')}`,
   };

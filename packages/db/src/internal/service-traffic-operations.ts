@@ -27,6 +27,35 @@ export const trafficOperationTypes = "('service_traffic_update', 'service_rollba
 const activeTrafficStatuses = "('awaiting_confirmation', 'queued', 'running')";
 export const TRAFFIC_READ_FAILURE_LIMIT = 5;
 
+/**
+ * After a traffic change of a managed Service (a rollback, a promotion, a split): marks as `active` the
+ * deployment whose revision serves the largest share now (the newest on a tie), and no other, so the
+ * deployment history says what serves. When the serving revisions are none of Soldeck's deployments,
+ * none is active. Traffic that names no revision (it follows the latest one, unresolved) changes nothing:
+ * Soldeck does not guess.
+ */
+export async function markServingDeployment(client: PoolClient, organizationId: string, resourceId: string,
+  traffic: readonly { type: string; revision?: string; percent: number }[]): Promise<void> {
+  const shares = new Map<string, number>();
+  for (const entry of traffic) {
+    if (entry.percent <= 0) continue;
+    if (!entry.revision) return;
+    shares.set(entry.revision, (shares.get(entry.revision) ?? 0) + entry.percent);
+  }
+  const { rows } = await client.query<{ id: string; revisionName: string }>(`SELECT id, revision_name AS "revisionName" FROM deployments
+    WHERE organization_id = $1 AND managed_resource_id = $2 AND status = 'succeeded' AND revision_name = ANY($3::text[])
+    ORDER BY created_at DESC, id DESC`, [organizationId, resourceId, [...shares.keys()]]);
+  let serving: string | null = null;
+  let best = 0;
+  for (const row of rows) {
+    const share = shares.get(row.revisionName) ?? 0;
+    if (share > best) { best = share; serving = row.id; }
+  }
+  await client.query(`UPDATE deployments SET active = (id IS NOT DISTINCT FROM $3::uuid)
+    WHERE organization_id = $1 AND managed_resource_id = $2 AND (active OR id IS NOT DISTINCT FROM $3::uuid)`,
+  [organizationId, resourceId, serving]);
+}
+
 export function isTrafficOperation(type: OperationType): type is TrafficOperationType {
   return type === 'service_traffic_update' || type === 'service_rollback' || type === 'external_revision_rollback';
 }

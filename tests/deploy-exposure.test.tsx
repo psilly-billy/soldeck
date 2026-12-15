@@ -118,7 +118,7 @@ describe('container image source', () => {
 
     fireEvent.click(radios.internal);
     expect(screen.getByTestId('deploy-summary').textContent).toMatch(/^Creates a new internal service/);
-    fireEvent.change(screen.getByLabelText(/Image digest/), {
+    fireEvent.change(screen.getByLabelText(/^Image to deploy$/), {
       target: { value: `us-docker.pkg.dev/p/r/web@sha256:${'a'.repeat(64)}` },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Deploy' }));
@@ -142,7 +142,7 @@ describe('container image source', () => {
     expect(screen.getByTestId('deploy-summary').textContent).toMatch(/^Creates a new public service .*: reachable by anyone on the internet, without signing in/);
     const confirm = within(screen.getByTestId('public-confirmation')).getByRole<HTMLInputElement>('checkbox', { name: /Anyone on the internet can open this/ });
     expect(confirm.checked).toBe(false);
-    fireEvent.change(screen.getByLabelText(/Image digest/), {
+    fireEvent.change(screen.getByLabelText(/^Image to deploy$/), {
       target: { value: `us-docker.pkg.dev/p/r/web@sha256:${'a'.repeat(64)}` },
     });
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Deploy' }).disabled).toBe(true);

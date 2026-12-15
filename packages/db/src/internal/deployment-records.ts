@@ -66,6 +66,7 @@ export const DEPLOYMENT_STARTED_BY_SQL = `CASE WHEN started_by_kind IS NOT NULL
 const summaryFields = `id, organization_id AS "organizationId", environment_id AS "environmentId",
   managed_resource_id AS "managedResourceId", source_config->>'sourceType' AS "sourceType",
   commit_sha AS "commitSha", rollout_mode AS mode, rollout_outcome AS "rolloutOutcome", rollout_reason AS "rolloutReason", image,
+  source_config->>'imageReference' AS "imageReference",
   service_rollout->'baseline' AS "baselineTraffic",
   COALESCE(service_rollout->>'submitted' = 'true' OR job_rollout->>'submitted' = 'true', false) AS "rolloutSubmitted",
   actor, status, revision_name AS "revisionName", active,
@@ -383,7 +384,10 @@ export async function appendAudit(db: PoolClient, environment: EnvironmentTarget
     actor, action, outcome, details) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
   [deployment.organizationId, environment.applicationId, environment.id, environment.cloudTargetId, deployment.actor,
     action, deployment.status, { deploymentId: deployment.id, managedResourceId: deployment.managedResourceId,
-      commitSha: deployment.commitSha, image: deployment.image, mode: deployment.mode, revisionName: deployment.revisionName, ...details }]);
+      commitSha: deployment.commitSha, image: deployment.image,
+      // The tag the user gave, next to the digest it resolved to (only on image deploys by tag).
+      ...(deployment.imageReference ? { imageReference: deployment.imageReference } : {}),
+      mode: deployment.mode, revisionName: deployment.revisionName, ...details }]);
 }
 
 /** The warnings the user accepted when this deployment was requested (migration 051). */

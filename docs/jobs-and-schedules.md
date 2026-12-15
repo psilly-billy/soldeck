@@ -16,11 +16,11 @@ Inside an environment workspace, choose **New resource → Job**. Your Google ac
 To deploy your own container image to that managed job:
 
 - Open the job's **Settings** tab and choose **Deploy image** under **Container image**.
-- Enter an Artifact Registry image digest (`REGION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE@sha256:...`).
+- Enter the image under **Image to deploy**: an Artifact Registry image or a public Docker Hub image, by tag or digest. The field lists the repository's tags and shows the digest a tag points to now, as described in [Choosing the image](services.md#choosing-the-image). Soldeck deploys that digest, so the job keeps running the same image when the tag moves later.
 - Type the same image reference again to confirm it. On a Protected environment, type the environment name instead.
 - Choose **Confirm deploy**.
 
-New executions run the updated image. Executions that are already running keep their previous image.
+New executions run the updated image. Executions that are already running keep their previous image. The **Container image** panel shows the running image with the tag it was deployed from, for example "nginx:1.27 (sha256:ab12cd34ef56…)".
 
 ## Job settings and allowed values
 

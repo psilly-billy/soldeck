@@ -36,7 +36,7 @@ import {
   enqueueOperation, ensureOperationsQueue,
 } from './operation-records';
 import {
-  trafficOperationTypes, TRAFFIC_READ_FAILURE_LIMIT, isTrafficOperation, createTrafficExecutionContext,
+  trafficOperationTypes, TRAFFIC_READ_FAILURE_LIMIT, isTrafficOperation, createTrafficExecutionContext, markServingDeployment,
 } from './service-traffic-operations';
 
 const OPERATIONS_RECONCILIATION_QUEUE = 'day2-operation-reconciliation';
@@ -734,6 +734,8 @@ export async function runOperationsWorker(
               [organizationId, projectId, region, claimed.resourceName, JSON.stringify(result.previousTraffic),
                 JSON.stringify(result.effectiveTraffic), claimed.id, pause],
             );
+            // The deployment history marks the deployment whose revision serves now (after a rollback: the older one).
+            if (claimed.ownership === 'managed') await markServingDeployment(client, organizationId, claimed.resourceId, result.effectiveTraffic);
             const opResult = { previousTraffic: result.previousTraffic, effectiveTraffic: result.effectiveTraffic,
               desiredTraffic: result.desiredTraffic, autoPromotePaused: control.autoPromotePaused };
             await client.query(`UPDATE operations SET status = 'succeeded', logs = $3, result = $4,

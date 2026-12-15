@@ -3,18 +3,19 @@ import {
   ConfirmationRequiredError, EnvironmentLockedError, InvalidConfirmationError,
   InvalidManagedResource, ManagedResourceNotFound, StalePreviewError, StructuralRecoveryConflictError, parseChangeApproval,
 } from '../../../packages/core/src/managed-resources';
+import { DeploymentConflict } from '../../../packages/core/src/deployments';
 import { managedResources } from '../../../packages/db/src/managed-resources';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
 import { requestJson } from './json-body';
 import { splitConfirmOverrides } from '../../../packages/core/src/overrides';
-import { getBucketsPort, getRuntime } from './runtime';
+import { getBucketsPort, getImageResolver, getRuntime } from './runtime';
 
 type GetResources = (actor: ActorContext) => Promise<ReturnType<typeof managedResources>>;
 
 export async function getManagedResources(actor: ActorContext) {
   const { pool, boss } = await getRuntime();
-  return managedResources(pool, boss, actor, { bucketsPort: getBucketsPort() });
+  return managedResources(pool, boss, actor, { bucketsPort: getBucketsPort(), imageResolver: getImageResolver() });
 }
 
 const answer = (run: () => Promise<unknown>, status = 200) => respond(run, {
@@ -27,7 +28,7 @@ const answer = (run: () => Promise<unknown>, status = 200) => respond(run, {
     }
     if (error instanceof ManagedResourceNotFound) return jsonNoStore({ error: error.message }, { status: 404 });
     if (error instanceof EnvironmentLockedError || error instanceof StructuralRecoveryConflictError ||
-        error instanceof StalePreviewError) {
+        error instanceof StalePreviewError || error instanceof DeploymentConflict) {
       return jsonNoStore({ error: error.message }, { status: 409 });
     }
     return null;

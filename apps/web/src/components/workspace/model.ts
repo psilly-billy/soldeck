@@ -13,6 +13,7 @@ import type {
 
 import { OPERATION_TITLES } from '../../lib/activity';
 import { plainMessage } from '../../lib/plain-messages';
+import { recordedImageReference } from '../../lib/image-reference';
 import { gerund, recoverySummary, type RecoverySummary } from './recovery-summary';
 import {
   statusFromExternalResource, statusFromStructuralResource, type ResourceStatus,
@@ -697,7 +698,9 @@ export function liveItemFromDeployment(
     id: 'deployment:' + deployment.id,
     source: 'deployment',
     recordId: deployment.id,
-    title: `Deploy ${subject ?? 'resource'} @ ${deployment.commitSha.slice(0, 7)}`,
+    title: deployment.commitSha || !recordedImageReference(deployment)
+      ? `Deploy ${subject ?? 'resource'} @ ${deployment.commitSha.slice(0, 7)}`
+      : `Deploy ${subject ?? 'resource'} from ${recordedImageReference(deployment)}`,
     subject,
     status: deployment.status,
     statusLabel: DEPLOYMENT_LABEL[deployment.status],

@@ -418,7 +418,7 @@ describe('Job image deploy', () => {
     const onDeployed = vi.fn();
     render(
       <JobImageDeploy
-        environmentId="env-1" resourceId="job-1" jobName="report" currentImage="us-docker.pkg.dev/p/repo/report@sha256:old"
+        environmentId="env-1" cloudTargetId="t-1" resourceId="job-1" jobName="report" currentImage="us-docker.pkg.dev/p/repo/report@sha256:old"
         protectedName={null} unavailableReason={null} onDeployed={onDeployed} {...props}
       />,
     );
@@ -430,12 +430,13 @@ describe('Job image deploy', () => {
     vi.stubGlobal('fetch', fetchMock);
     const { onDeployed } = renderPanel();
     fireEvent.click(screen.getByRole('button', { name: /Deploy image/ }));
-    fireEvent.change(screen.getByLabelText(/Artifact Registry image digest/), { target: { value: image.replace(/@.*/, ':latest') } });
-    expect(screen.getByText(/Enter an Artifact Registry image digest/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/Artifact Registry image digest/), { target: { value: image } });
+    // A registry Soldeck does not support is refused on the page, with what is supported.
+    fireEvent.change(screen.getByLabelText(/^Image to deploy$/), { target: { value: 'ghcr.io/acme/report:1' } });
+    expect(screen.getByText(/Images from ghcr\.io are not supported yet\./)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^Image to deploy$/), { target: { value: image } });
     const confirm = screen.getByRole<HTMLButtonElement>('button', { name: 'Confirm deploy' });
     expect(confirm.disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText(/Confirm the exact image digest/), { target: { value: image } });
+    fireEvent.change(screen.getByLabelText(/Type the image again to confirm/), { target: { value: image } });
     expect(confirm.disabled).toBe(false);
     fireEvent.click(confirm);
     await waitFor(() => expect(onDeployed).toHaveBeenCalledTimes(1));
@@ -443,6 +444,18 @@ describe('Job image deploy', () => {
     expect(url).toBe('/api/environments/env-1/deployments');
     expect(JSON.parse(String(init?.body))).toEqual({ managedResourceId: 'job-1', action: 'stage_image', image, confirmationText: image });
     expect(screen.getByText('Image deployment queued')).toBeTruthy();
+  });
+
+  it('shows the running digest with the tag it was deployed from, from the deployments Soldeck recorded', async () => {
+    const digest = 'sha256:' + 'ab12cd34ef56'.padEnd(64, '0');
+    const running = `docker.io/library/nginx@${digest}`;
+    const fetchMock = vi.fn(async (_url: string) => Response.json({ deployments: [
+      { id: 'dep-2', image: running, imageReference: 'docker.io/library/nginx:1.27' },
+    ] }));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPanel({ currentImage: running });
+    await waitFor(() => expect(screen.getByTestId('job-current-image').textContent).toBe('nginx:1.27 (sha256:ab12cd34ef56…)'));
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/environments/env-1/deployments?managedResourceId=job-1');
   });
 
   it('without run.jobs.update deploy is disabled with that reason, and an unprovisioned Job says why', () => {

@@ -193,6 +193,8 @@ const BODY_READERS: Record<string, { reads: number; why: string }> = {
   'packages/gcp/src/gcp-user-credentials.ts': { reads: 5, why: 'the sign-in itself: OAuth token endpoint, metadata server, userinfo (not Google Cloud API answers; their own formats)' },
   'packages/core/src/deployments.ts': { reads: 1, why: 'GitHub API' },
   'packages/core/src/github-app.ts': { reads: 1, why: 'GitHub API' },
+  'packages/gcp/src/docker-hub-registry.ts': { reads: 1, why: 'Docker Hub (token, manifests, tags): not Google answers; their own formats, read as a stream and stopped at 1 MB (readBodyText)' },
+  'packages/gcp/src/github-app-build-source.ts': { reads: 1, why: 'GitHub source archive download: not a Google answer; read as a stream with a size limit' },
 };
 
 function sources(dir: string): string[] {
@@ -203,10 +205,10 @@ function sources(dir: string): string[] {
   });
 }
 
-/** `.json()` and `.text()` calls in code (comments removed: a comment may name them). */
+/** `.json()`, `.text()` and `.getReader()` calls in code (comments removed: a comment may name them). A stream read is a body read too. */
 export function bodyReads(source: string): number {
   const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/([;,{}()])\s*\/\/.*$/gm, '$1');
-  return [...code.matchAll(/\.(?:json|text)\(\s*\)/g)].length;
+  return [...code.matchAll(/\.(?:json|text|getReader)\(\s*\)/g)].length;
 }
 
 describe('every Google answer is read through google-json.ts', () => {
@@ -229,6 +231,7 @@ describe('every Google answer is read through google-json.ts', () => {
     expect(bodyReads('const body = await response.json();')).toBe(1);
     expect(bodyReads('const payload = await response.clone().json().catch(() => undefined);')).toBe(1);
     expect(bodyReads('const text = await response.text( );')).toBe(1);
+    expect(bodyReads('const reader = response.body.getReader();')).toBe(1);
     expect(bodyReads('// await response.json() in a comment\nawait readGoogleJson(response);')).toBe(0);
     expect(bodyReads('/* response.text() */ const x = JSON.stringify(value);')).toBe(0);
   });

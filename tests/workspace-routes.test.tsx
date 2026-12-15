@@ -183,7 +183,7 @@ describe('/projects/{id}/environments/{envId}/deploy', () => {
   it('renders the flow with the source from the query and the current environment selected', async () => {
     render(await DeployPage({ params: params({ id: 't-1', envId: 'env-1' }), searchParams: params({ source: 'image' }) }));
     expect((screen.getByRole('radio', { name: /Container image/ }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByLabelText(/Image digest/)).toBeTruthy();
+    expect(screen.getByLabelText(/^Image to deploy$/)).toBeTruthy();
     expect((screen.getByRole('combobox', { name: 'Environment' }) as HTMLSelectElement).value).toBe('env-1');
     expect(screen.queryByTestId('deploy-form')).toBeNull();
   });

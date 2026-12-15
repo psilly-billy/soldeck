@@ -10,6 +10,7 @@ import { RelativeTime } from '@/components/relative-time';
 import { Sensitive } from '@/components/sensitive';
 import { StartedByText } from '@/components/started-by';
 import { Button } from '@/components/ui/button';
+import { imageDeploymentChip, revisionImageLabel } from '@/lib/image-reference';
 import { workspaceHref } from '@/lib/workspace-urls';
 import { KindIcon, Panel, StatusBadge } from '@/components/workspace/primitives';
 import { statusFromCloudRunConditions } from '@/components/workspace/resource-status';
@@ -85,13 +86,13 @@ export function ServiceRevisionList({
                             className="inline-flex items-center gap-1 font-mono text-primary underline-offset-2 hover:underline"
                           >
                             <GitCommitHorizontal size={12} aria-hidden="true" />
-                            {deployment.commitSha.slice(0, 7) || 'Image digest'}
+                            {deployment.commitSha.slice(0, 7) || imageDeploymentChip(deployment)}
                             <ArrowUpRight size={11} aria-hidden="true" />
                           </Link>
                         ) : (
                           <span className="inline-flex items-center gap-1 font-mono text-foreground/85">
                             <GitCommitHorizontal size={12} aria-hidden="true" />
-                            {deployment.commitSha.slice(0, 7) || 'Image digest'}
+                            {deployment.commitSha.slice(0, 7) || imageDeploymentChip(deployment)}
                           </span>
                         )}
                         {deployment.startedBy
@@ -102,7 +103,7 @@ export function ServiceRevisionList({
                   </p>
                   {revision.image && (
                     <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground" title={revision.image}>
-                      {revision.image}
+                      {revisionImageLabel(revision.image, deployment)}
                     </p>
                   )}
                 </div>

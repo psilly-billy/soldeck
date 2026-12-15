@@ -5,15 +5,15 @@ A blueprint is a ready-made set of resources that Soldeck creates together in on
 ## In short
 
 - A blueprint creates a ready-made set of managed resources (resources created by Soldeck) in one change.
-- Blueprints create infrastructure only: services and jobs run a placeholder image, secrets start empty, and no application software is installed.
+- Most blueprints create infrastructure only: their services and jobs run a placeholder image, and no application software is installed. "n8n automation" deploys the public n8n image, and "Self-hosted analytics" names the Umami image for you to deploy once it has its settings (see [Blueprints with an application image](#blueprints-with-an-application-image)). Secrets start empty.
 - Everything a blueprint creates becomes an ordinary managed resource that you can edit, deploy to, or delete on its own.
 - Any blueprint with a database is charged for Cloud SQL as soon as the instance exists, before you deploy your own code. The launch form shows about how much a month.
 
 ## What a blueprint is, and is not
 
-A blueprint creates infrastructure only. The page says so at the top: "Blueprints provision infrastructure only. Application software is not installed automatically."
+Most blueprints create infrastructure only. The page says so at the top: "Blueprints provision infrastructure only. Application software is not installed automatically." Two blueprints name a public application image; see [Blueprints with an application image](#blueprints-with-an-application-image).
 
-- The services, and the job of "Scheduled ETL", run a placeholder image from Google until you deploy your own.
+- The services, and the job of "Scheduled ETL", run a placeholder image from Google until you deploy your own (apart from n8n, which the launch deploys).
 - The secrets are created empty. You set their values afterwards.
 - No application is installed or configured.
 
@@ -41,7 +41,7 @@ A bucket name also ends in five letters and digits chosen for each launch, for e
 
 What every blueprint uses:
 
-- **Services**: port 8080, 1 CPU, 512Mi of memory, a minimum of 0 and a maximum of 3 instances.
+- **Services**: port 8080, 1 CPU, 512Mi of memory, a minimum of 0 and a maximum of 3 instances. The main service of a blueprint with an application image gets what that image needs instead (see below).
 - **Databases**: PostgreSQL 16 with 10 GB of storage, connected to the main service.
 - **Buckets**: storage class Standard, connected to the main service or job.
 - **Secrets**: no value, connected to the main service or job, and to the second service if there is one.
@@ -54,6 +54,36 @@ Read these before choosing:
 - "Static site / SPA" creates a Cloud Run service and a bucket, not a static website hosted from the bucket.
 - "Internal admin tool" is always Authenticated: it has a URL, and only callers who sign in with a Google account allowed to invoke it get through. It has no choice of who can reach it. From your computer, open it with `gcloud run services proxy`. An internal service could not be opened from a browser at all.
 - Google does not accept bucket names that start with `goog` or contain `google`. A blueprint with a bucket refuses such a prefix before anything is created.
+
+## Blueprints with an application image
+
+Two blueprints name a public Docker Hub image by a fixed version tag. Soldeck never runs a tag as such: it looks the tag up when the image is deployed and runs the digest the tag points to at that moment, as for any image deploy ([Choosing the image](services.md#choosing-the-image)). The launch form shows the image under **Application image**, with the digest it points to now. For n8n the launch deploys that digest: the form sends it, and if the tag was moved to another image in the meantime the launch is refused with "The tag now points to another image" and nothing is created; the form then shows the new digest and you launch again.
+
+| Blueprint | Image | Deployed at launch | Main service settings |
+|---|---|---|---|
+| n8n automation | `docker.io/n8nio/n8n:3.6.4` | Yes, once the service is set up | Port 5678, 2Gi of memory, at most 1 instance, and the variables `N8N_PORT=5678`, `N8N_PROTOCOL=https`, `N8N_ENDPOINT_HEALTH=health` and `GENERIC_TIMEZONE=UTC` |
+| Self-hosted analytics | `docker.io/umamisoftware/umami:3.5.1` | No, you deploy it after setting its database | Port 3000, 1Gi of memory |
+
+These settings follow each image's own documentation:
+
+- **n8n** ([n8n on Cloud Run](https://docs.n8n.io/hosting/installation/server-setups/google-cloud-run/)) listens on port 5678. Cloud Run keeps the path `/healthz` for itself, so n8n's health check moves to `/health`. n8n without queue mode runs as one instance only. Until you connect the database, n8n keeps its workflows and credentials on the instance's own disk, which Cloud Run discards when the instance stops or a new revision starts. Connect the database before you build anything you want to keep. Soldeck lets Cloud Run allocate CPU only while a request is handled, so schedules and polling triggers run only while the service is busy.
+- **Umami** ([Umami documentation](https://docs.umami.is/docs)) is an open-source web analytics app that stores its data in PostgreSQL. It does not start without `DATABASE_URL` and `APP_SECRET`, so the launch creates the service with the placeholder and you deploy Umami once both are set.
+
+Soldeck passes a secret to a service under the secret's own name in capitals, with hyphens as underscores: a secret named `database-url` arrives as `DATABASE_URL`. The blueprint's own secrets are named after the prefix (`demo-encryption-key` arrives as `DEMO_ENCRYPTION_KEY`), so the steps below create secrets with the names the applications read.
+
+### Connecting n8n to its database
+
+1. On the database (`<prefix>-db`), open **Connections** and create a user and a logical database for n8n.
+2. On the service (`<prefix>-n8n`), set the variables `DB_TYPE=postgresdb`, `DB_POSTGRESDB_HOST` (the database's private IP address), `DB_POSTGRESDB_DATABASE` and `DB_POSTGRESDB_USER`.
+3. Create a secret named `db-postgresdb-password` with the user's password, and bind it to the service. It arrives as `DB_POSTGRESDB_PASSWORD`.
+4. Create a secret named `n8n-encryption-key` with a long random value, and bind it to the service. It arrives as `N8N_ENCRYPTION_KEY`, which n8n uses to encrypt the credentials it stores.
+
+### Deploying Umami
+
+1. On the database (`<prefix>-db`), open **Connections** and create a user and a logical database for Umami.
+2. Create a secret named `database-url` with `postgresql://USER:PASSWORD@PRIVATE_IP:5432/DATABASE`, and a secret named `app-secret` with a long random value. Bind both to `<prefix>-analytics`. They arrive as `DATABASE_URL` and `APP_SECRET`.
+3. Deploy `docker.io/umamisoftware/umami:3.5.1` to `<prefix>-analytics` with **Stage image** on the service page or **Deploy** in the workspace. Soldeck pins the tag to its digest.
+4. Sign in with Umami's first account, `admin` with the password `umami`, and change the password at once.
 
 ## Launching a blueprint
 
@@ -91,7 +121,7 @@ The launch sheet lists these steps under **Scope & post-deploy steps**:
 
 1. In a Protected environment, review the preview of changes and confirm it.
 2. If the blueprint created a secret, set its value from its secret page (**Set value**). See [Secrets](secrets.md).
-3. Deploy and configure your application or workload. See [Services](services.md) and [Deploys from GitHub](github-deploys.md).
+3. Deploy and configure your application or workload. See [Services](services.md) and [Deploys from GitHub](github-deploys.md). For "n8n automation" and "Self-hosted analytics" the sheet lists the steps of [Blueprints with an application image](#blueprints-with-an-application-image) instead.
 4. Internal admin tool only: callers sign in with a Google account allowed to invoke the service. From your computer, open it with `gcloud run services proxy`.
 5. "API with async worker" and "Webhook receiver" only: the main service calls the second one as described below.
 
