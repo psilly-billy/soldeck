@@ -17,6 +17,9 @@ import { createTestDatabase, type TestDatabase } from './test-database';
 import { linkedRequest } from './access-cookie';
 import { withoutDefaultEnvironment } from './project-registration-fixtures';
 
+// Each test walks every grouping route against a real database; a slow machine needs more than the default 5 s.
+vi.setConfig({ testTimeout: 30_000 });
+
 const BASE = 'http://127.0.0.1:3999';
 const VISIBLE_PROJECT = 'example-vis-apps-0001';
 const HIDDEN_PROJECT = 'example-hid-apps-0001';
