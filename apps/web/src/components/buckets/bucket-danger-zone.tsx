@@ -225,7 +225,7 @@ export function BucketDangerZone({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-destructive">
             <Trash2 className="size-4" aria-hidden="true" />
-            Delete this bucket
+            Delete bucket
           </h2>
           {detail.environment?.protectionTier === 'protected' && (
             <StatusPill tone="warning">Protected Environment</StatusPill>
@@ -365,7 +365,7 @@ export function BucketDangerZone({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-sm font-semibold text-destructive">
           <Trash2 className="size-4" aria-hidden="true" />
-          Delete this bucket from GCP
+          Delete bucket from Google Cloud
         </h2>
         {detail.protectedEnvironments.length > 0 && (
           <StatusPill tone="warning">Project has a protected environment</StatusPill>

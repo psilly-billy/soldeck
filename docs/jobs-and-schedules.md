@@ -32,8 +32,8 @@ New executions run the updated image. Executions that are already running keep t
 | **Schedule** | Optional five-field cron expression in UTC (`Etc/UTC`), for example `0 2 * * *`. | Blank (on demand only) |
 | **CPU** | `1 vCPU` or `2 vCPU`. | `1 vCPU` |
 | **Memory** | `512Mi`, `1Gi`, `2Gi`, `4Gi`. `4Gi` requires `2 vCPU`. | `512Mi` |
-| **Maximum retries** | Optional integer `0` to `10` retries per failed task. | Blank (Cloud Run default: `3`) |
-| **Task timeout** | Optional integer `1` to `86400` seconds (24 hours). | Blank (Cloud Run default: 10 minutes) |
+| **Maximum retries** | Optional integer `0` to `10` retries per failed task. | Blank (not set by Soldeck; see [Cloud Run task retries](https://docs.cloud.google.com/run/docs/configuring/max-retries)) |
+| **Task timeout** | Optional integer `1` to `86400` seconds (24 hours). | Blank (not set by Soldeck; see [Cloud Run task timeout](https://docs.cloud.google.com/run/docs/configuring/task-timeout)) |
 | **Environment variables** | Optional, up to 100 plain key/value pairs (names up to 255 characters starting with a letter or underscore; values up to 32 KiB). Reserved names (`PORT`, `K_*`, `CLOUD_RUN_*`, `SOLDECK_*`, `X_GOOGLE_*`) are not allowed. | None |
 | **External databases** | Optional, up to 16 synced external Cloud SQL databases. | None |
 
@@ -75,9 +75,9 @@ The **Executions** tab lists past and running executions with their status (**Su
 
 ## Adding and managing a schedule
 
-To run a managed job on a schedule, enter a five-field cron expression in **Schedule** when creating or editing the job (for example `0 2 * * *` for 02:00 every day). Soldeck creates a Cloud Scheduler job in the project's default region. Its time zone is fixed to **`Etc/UTC`**, and it triggers the Cloud Run job's `:run` endpoint.
+To run a managed job on a schedule, enter a five-field cron expression in **Schedule** when creating or editing the job (for example `0 2 * * *` for 02:00 every day). Each field takes numbers (minute `0`–`59`, hour `0`–`23`, day of month `1`–`31`, month `1`–`12`, day of week `0`–`7`, where `0` and `7` are Sunday), `*`, ranges such as `1-5`, lists such as `1,15` and steps such as `*/15` or `5/10`; names such as `MON` are not accepted (Soldeck takes numbers only). A step can be at most the field's highest value (`*/12` for months, `*/31` for days of the month, `*/7` for days of the week). When you save, Soldeck refuses the schedules Cloud Scheduler was seen to refuse, including a date that never exists such as `0 0 31 4 *` (31 April), also together with a day of week (`0 3 31 4 1`). The check follows Cloud Scheduler's answers on a real project; should Cloud Scheduler still refuse a schedule when the change is applied, the change fails and says what was and was not applied. Soldeck creates a Cloud Scheduler job in the project's default region. Its time zone is fixed to **`Etc/UTC`**, and it triggers the Cloud Run job's `:run` endpoint.
 
-Open the job's **Schedule** tab to inspect its Cloud Scheduler trigger. You can choose **Pause** or **Resume**, then confirm with **Confirm pause** or **Confirm resume**. If you clear the **Schedule** field while editing a managed job, Soldeck asks you to tick a confirmation under **Confirm these changes** before deleting the Cloud Scheduler trigger.
+Open the job's **Schedule** tab to inspect its Cloud Scheduler trigger. The tab looks for triggers in every Cloud Scheduler location of the project, several locations at a time, so the lookup normally finishes in a few seconds; if some locations could not be read in time, it says **Schedule lookup was partial**. You can choose **Pause** or **Resume**, then confirm with **Confirm pause** or **Confirm resume**. If you clear the **Schedule** field while editing a managed job, Soldeck asks you to tick a confirmation under **Confirm these changes** before deleting the Cloud Scheduler trigger.
 
 If the Cloud Scheduler API is turned off in the project, **Pause** and **Resume** change nothing and say so: "The Cloud Scheduler API (cloudscheduler.googleapis.com) is turned off in … Turn it on in APIs, then try again." Adding a schedule to a job turns the API on when you apply the change, as the preview says.
 
@@ -103,4 +103,4 @@ See [Existing resources](existing-resources.md) for how Soldeck handles external
 ## Editing and deleting a Job
 
 - **Editing**: open **Settings → Edit configuration** on a managed job, or use the menu in **Resources** (requires `run.jobs.update`). Saving plans and applies changes through OpenTofu. On a Protected environment, it waits for your typed approval on **Activity**. External jobs are read-only in Soldeck.
-- **Deleting**: open **Settings → Delete**, or choose **Delete job** from the menu (requires `run.jobs.delete`). Soldeck destroys the Cloud Run job, its execution history, and its Cloud Scheduler trigger if scheduled. On a Protected environment, it waits for your approval on **Activity**. For an external job, choose **Delete job** on **Settings** (see [Existing resources](existing-resources.md)).
+- **Deleting**: open **Settings** and choose **Delete job…** under **Delete job**, or choose **Delete job…** from the menu (requires `run.jobs.delete`). Soldeck destroys the Cloud Run job, its execution history, and its Cloud Scheduler trigger if scheduled. On a Protected environment, it waits for your approval on **Activity**. For an external job, choose **Delete job…** under **Delete job from Google Cloud** on **Settings** (see [Existing resources](existing-resources.md)).

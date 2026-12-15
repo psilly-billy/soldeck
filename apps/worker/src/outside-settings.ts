@@ -251,6 +251,91 @@ export function keepOutsideSettings(
   return changed ? next : null;
 }
 
+/** A lifecycle rule as the Cloud Storage JSON API answers it (`lifecycle.rule[]`). */
+export interface LiveLifecycleRule {
+  action?: { type?: string; storageClass?: string };
+  condition?: Record<string, unknown>;
+}
+
+/** The numeric conditions that OpenTofu's state stores as 0 both when they are 0 and when they are not set. */
+const ZERO_FIELDS = [
+  ['age', 'age', 'send_age_if_zero'],
+  ['days_since_custom_time', 'daysSinceCustomTime', 'send_days_since_custom_time_if_zero'],
+  ['days_since_noncurrent_time', 'daysSinceNoncurrentTime', 'send_days_since_noncurrent_time_if_zero'],
+  ['num_newer_versions', 'numNewerVersions', 'send_num_newer_versions_if_zero'],
+] as const;
+/** The other conditions, state name to JSON name. */
+const OTHER_FIELDS = [
+  ['created_before', 'createdBefore'], ['custom_time_before', 'customTimeBefore'], ['noncurrent_time_before', 'noncurrentTimeBefore'],
+  ['matches_prefix', 'matchesPrefix'], ['matches_suffix', 'matchesSuffix'], ['matches_storage_class', 'matchesStorageClass'],
+] as const;
+
+const sameValue = (a: unknown, b: unknown) => JSON.stringify(unset(a) ? null : a) === JSON.stringify(unset(b) ? null : b);
+const stateOf = (state: unknown) => state === 'LIVE' || state === 'ARCHIVED' ? state : 'ANY';
+
+/** True when `live` (Cloud Storage's answer) is the rule `kept` (from OpenTofu's state, zeros not told apart). */
+function matchesLiveRule(kept: KeptLifecycleRule, live: LiveLifecycleRule): boolean {
+  const condition = live.condition ?? {};
+  if (kept.action.type !== live.action?.type || (kept.action.storage_class ?? '') !== (live.action?.storageClass ?? '')) return false;
+  if (stateOf(kept.condition.with_state) !== (condition.isLive === true ? 'LIVE' : condition.isLive === false ? 'ARCHIVED' : 'ANY')) return false;
+  return ZERO_FIELDS.every(([field, json]) => Number(kept.condition[field] ?? 0) === Number(condition[json] ?? 0)) &&
+    OTHER_FIELDS.every(([field, json]) => sameValue(kept.condition[field], condition[json]));
+}
+
+/** True when a kept rule has a numeric condition that reads 0, which Cloud Storage's own answer must settle. */
+const hasZeroCondition = (rule: KeptLifecycleRule) => ZERO_FIELDS.some(([field]) => rule.condition[field] === 0 || rule.condition[field] === undefined);
+
+/** The Buckets whose kept lifecycle rules need Cloud Storage's answer (`resolveKeptRuleZeros`), by id to bucket name. */
+export function bucketsNeedingLiveRules(resources: readonly PlannedResource[]): Map<string, string> {
+  return new Map(resources.flatMap(resource => resource.resourceType === 'bucket' &&
+    ((resource.spec as PlannedBucketSpec).keptLifecycleRules ?? []).some(hasZeroCondition) ? [[resource.id, resource.spec.name] as const] : []));
+}
+
+/**
+ * Settles each zero condition of the kept lifecycle rules from Cloud Storage's answer (`live`, by
+ * bucket id). OpenTofu's state stores 0 for a condition that is 0 and for one that is not set, and the
+ * provider sends a zero only when its `send_*_if_zero` is true. A zero Cloud Storage has is sent
+ * (`send_*_if_zero` true); one it does not have is left out. Without this, "prefix tmp/, days since
+ * noncurrent 0" went back as "prefix tmp/", a wider rule that also deletes live files.
+ *
+ * Each kept rule is matched to a live rule not matched before (same action and conditions, zeros
+ * counted as equal). With `strict`, a kept rule with no live match stops the plan with nothing
+ * changed: the rules changed while Soldeck read them. Otherwise (a first plan from the stored state,
+ * planned again from the live values when they differ) it is left as it was.
+ */
+export function resolveKeptRuleZeros(
+  resources: readonly PlannedResource[], live: ReadonlyMap<string, readonly LiveLifecycleRule[]>, strict: boolean,
+): PlannedResource[] {
+  return resources.map(resource => {
+    if (resource.resourceType !== 'bucket' || !live.has(resource.id)) return resource;
+    const rules = (resource.spec as PlannedBucketSpec).keptLifecycleRules ?? [];
+    if (!rules.some(hasZeroCondition)) return resource;
+    const unused = [...live.get(resource.id) ?? []];
+    const resolved = rules.map(rule => {
+      const index = unused.findIndex(candidate => matchesLiveRule(rule, candidate));
+      if (index < 0) {
+        if (!strict) return rule;
+        throw new Error(`The lifecycle rules of the bucket ${resource.spec.name} changed while Soldeck read them ` +
+          '(Cloud Storage and OpenTofu answered different rules). Nothing was changed. Preview the change again.');
+      }
+      const condition = { ...(unused.splice(index, 1)[0].condition ?? {}) };
+      const next: KeptLifecycleRule['condition'] = { ...rule.condition };
+      for (const [field, json, send] of ZERO_FIELDS) {
+        if (next[field] !== 0 && next[field] !== undefined) continue;
+        delete next[field];
+        delete next[send];
+        if (condition[json] !== undefined) {
+          next[field] = 0;
+          next[send] = true;
+        }
+      }
+      return { action: { ...rule.action }, condition: next };
+    });
+    const spec: PlannedBucketSpec = { ...resource.spec, keptLifecycleRules: resolved };
+    return { ...resource, spec };
+  });
+}
+
 /** The OpenTofu `kept_env` entries of a Job; empty when nothing was kept. */
 export function keptJobEnvVariables(spec: JobSpec) {
   return ((spec as PlannedJobSpec).keptEnv ?? []).map(variable => variable.secret !== undefined

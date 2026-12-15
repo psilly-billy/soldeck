@@ -16,6 +16,15 @@ import {
 
 const runBase = 'https://run.googleapis.com/v2/';
 const schedulerBase = 'https://cloudscheduler.googleapis.com/v1/';
+/** How long a job's schedule lookup may take before it answers "partial". */
+const SCHEDULE_SCAN_BUDGET_MS = 8_000;
+/**
+ * Scheduler locations listed at the same time. A project has about 35, so this is two rounds of
+ * reads: at 3 seconds a read (Google's slowest answer seen) the lookup still ends within its budget.
+ */
+export const SCHEDULE_SCAN_CONCURRENCY = 18;
+/** Pages a schedule lookup reads besides the first page of each location. */
+const SCHEDULE_SCAN_EXTRA_PAGES = 20;
 export const locationPath = (project: string, region: string) =>
   `projects/${encodeURIComponent(project)}/locations/${encodeURIComponent(region)}`;
 export const jobPath = (job: JobIdentity) => `${locationPath(job.projectId, job.region)}/jobs/${encodeURIComponent(job.jobName)}`;
@@ -264,19 +273,29 @@ export class GcpJobsAdapter implements JobsPort {
     return schedule(job, data);
   }
 
+  /**
+   * The Cloud Scheduler jobs that run `job`, from every Scheduler location of the project. A project
+   * has about 35 Scheduler locations and Google answers each list in 0.4 to 3 seconds, so the
+   * locations are listed `SCHEDULE_SCAN_CONCURRENCY` at a time: one after another they took about
+   * 40 seconds, and the lookup always stopped at its 8-second budget as "partial". The first page of
+   * each location is not counted against `SCHEDULE_SCAN_EXTRA_PAGES`; the pages after it and the
+   * pages of the location list are.
+   */
   async discoverSchedules(job: JobIdentity): Promise<JobScheduleDiscovery> {
     const schedules = new Map<string, JobSchedule>();
-    const budget = AbortSignal.timeout(8_000);
-    const deadline = this.now() + 8_000;
+    const budget = AbortSignal.timeout(SCHEDULE_SCAN_BUDGET_MS);
+    const deadline = this.now() + SCHEDULE_SCAN_BUDGET_MS;
     let pages = 0;
     let items = 0;
-    const exhausted = () => budget.aborted || this.now() >= deadline || pages >= 20 || items >= 500;
+    const exhausted = () => budget.aborted || this.now() >= deadline || pages >= SCHEDULE_SCAN_EXTRA_PAGES || items >= 500;
     const partial = { status: 'partial' as const };
-    const list = async (path: string, field: string, consume: (row: RecordData) => Promise<boolean>) => {
+    const list = async (path: string, field: string, consume: (row: RecordData) => Promise<boolean>, firstPageFree = false) => {
       let nextPageToken: string | undefined;
+      let first = firstPageFree;
       do {
         if (exhausted()) return false;
-        pages++;
+        if (!first) pages++;
+        first = false;
         const query = new URLSearchParams({ pageSize: '50' });
         if (nextPageToken) query.set('pageToken', nextPageToken);
         const data = await this.request(job, `${schedulerBase}${path}?${query}`, { budget });
@@ -295,7 +314,24 @@ export class GcpJobsAdapter implements JobsPort {
         if (found.location === location) schedules.set(found.name, found);
       }
       return true;
-    });
+    }, true);
+    /** Lists `locations` a few at a time; true when every one was listed to its end. */
+    const scanLocations = async (locations: readonly string[]) => {
+      let next = 0;
+      let complete = true;
+      const worker = async () => {
+        while (next < locations.length) {
+          if (exhausted()) {
+            complete = false;
+            return;
+          }
+          const location = locations[next++]!;
+          if (!await scanLocation(location)) complete = false;
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(SCHEDULE_SCAN_CONCURRENCY, locations.length) }, worker));
+      return complete;
+    };
     try {
       if (job.schedulerNameHint) {
         try {
@@ -310,14 +346,17 @@ export class GcpJobsAdapter implements JobsPort {
         if (error instanceof JobError && error.code === 'provider_not_found') return true;
         throw error;
       });
-      const complete = regionComplete && await list(
+      const others: string[] = [];
+      const listed = regionComplete && await list(
         `projects/${encodeURIComponent(job.projectId)}/locations`, 'locations', async data => {
           const location = str(data.locationId);
           if (!location || !/^[a-z0-9-]+$/.test(location) || visited.has(location)) return true;
           visited.add(location);
-          return scanLocation(location);
+          others.push(location);
+          return true;
         },
       );
+      const complete = listed && await scanLocations(others);
       return { ...(complete ? { status: 'complete' as const } : partial), schedules: [...schedules.values()] };
     } catch (error) {
       return {

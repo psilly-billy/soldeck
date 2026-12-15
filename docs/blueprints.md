@@ -71,7 +71,7 @@ Read these before choosing:
 | **Name prefix** | All blueprints | 1 to 32 lower-case letters, numbers and hyphens. Starts with a letter and ends with a letter or number. |
 | **Who can reach it** | The main service. Not offered for Scheduled ETL (a job) and Internal admin tool (always authenticated). | Internal, authenticated (the default) or public. Public asks for a confirmation. |
 | **Database tier** | Blueprints with a database | `micro` (the default), `small` or `medium` |
-| **Schedule (UTC)** | Scheduled ETL | A cron expression. The default is `0 * * * *`, every hour. |
+| **Schedule (UTC)** | Scheduled ETL | A five-field cron expression, checked by the same rules as a job's **Schedule** ([Jobs and schedules](jobs-and-schedules.md#adding-and-managing-a-schedule)). The default is `0 * * * *`, every hour. |
 
 "Authenticated" means the service gets a URL and callers must sign in with a Google Cloud permission to call it. You can change this later on the service page.
 

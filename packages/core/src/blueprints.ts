@@ -1,4 +1,5 @@
 import { isUuid } from './applications';
+import { cronScheduleProblem } from './cron-schedule';
 import { estimateCosts, formatUsd, type CostEstimate } from './cost-estimate';
 import { PRICED_REGIONS, regionPrices } from './gcp-prices';
 import {
@@ -202,22 +203,9 @@ function object(input: unknown, keys: readonly string[]): Record<string, unknown
   return input as Record<string, unknown>;
 }
 
+/** Cloud Scheduler's own rules (cron-schedule.ts). */
 function validSchedule(value: string) {
-  if (value.length > 128) return false;
-  const fields = value.trim().split(/[ \t]+/);
-  const bounds = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 6]];
-  return fields.length === bounds.length && fields.every((field, index) => {
-    const [min, max] = bounds[index];
-    return field.split(',').every(part => {
-      const match = /^(\*|\d{1,2})(?:-(\d{1,2}))?(?:\/(\d{1,2}))?$/.exec(part);
-      if (!match) return false;
-      const [, first, last, step] = match;
-      const start = first === '*' ? min : Number(first);
-      const end = last === undefined ? (first === '*' ? max : start) : Number(last);
-      return !(first === '*' && last) && start >= min && end >= start && end <= max &&
-        (step === undefined || ((first === '*' || last !== undefined) && Number(step) >= 1 && Number(step) <= max - min + 1));
-    });
-  });
+  return cronScheduleProblem(value) === null;
 }
 
 /** The exposure a request asked for: `exposure`, or the older `ingress` field (private: Internal, public: Authenticated). */

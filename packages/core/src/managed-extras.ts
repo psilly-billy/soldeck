@@ -2,6 +2,7 @@ import {
   parseExternalDatabaseIds, cpuPresets, InvalidManagedResource, memoryPresets, parseWorkloadEnv, WORKLOAD_ENV_LIMITS,
   workloadEnvVarNameProblem, type ComputeDriver, type WorkloadEnvVar,
 } from './managed-resources';
+import { cronScheduleProblem } from './cron-schedule';
 
 export const databaseTiers = ['micro', 'small', 'medium'] as const;
 export const databaseAvailabilityTypes = ['ZONAL', 'REGIONAL'] as const;
@@ -506,9 +507,11 @@ export function parseJobSpec(input: unknown): JobSpec {
     env, maxRetries, taskTimeoutSeconds,
   } = fields(input);
   if (computeDriver !== 'cloud_run') throw new InvalidManagedResource('Choose the Cloud Run compute driver.');
-  if (schedule !== undefined && (typeof schedule !== 'string' ||
-      !/^[0-9*,/-]+(?:\s+[0-9*,/-]+){4}$/.test(schedule.trim()))) {
-    throw new InvalidManagedResource('Enter a five-field cron schedule.');
+  if (schedule !== undefined) {
+    // Cloud Scheduler's own rules, so a schedule it would refuse is refused here instead of part-way through an apply.
+    if (typeof schedule !== 'string') throw new InvalidManagedResource('Enter a five-field cron schedule.');
+    const problem = cronScheduleProblem(schedule);
+    if (problem) throw new InvalidManagedResource(problem);
   }
   const cpu = preset(cpuPreset, cpuPresets, 'CPU preset');
   const memory = preset(memoryPreset, memoryPresets, 'memory preset');

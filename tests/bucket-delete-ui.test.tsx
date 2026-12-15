@@ -92,6 +92,7 @@ describe('Bucket deletion UX & safety gates', () => {
       />,
     );
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
+    expect(await screen.findByRole('heading', { name: 'Delete bucket from Google Cloud' })).toBeTruthy();
     expect((await screen.findAllByText('This bucket still has a retention lock.')).length).toBeGreaterThan(0);
     expect(screen.getByRole<HTMLButtonElement>('button', { name: /Delete bucket…/ }).getAttribute('aria-disabled')).toBe('true');
   });
@@ -382,7 +383,7 @@ describe('Bucket deletion UX & safety gates', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Settings' }));
     await screen.findByText(/including older versions of files/);
     // One "Danger zone" heading, not repeated in the panel title.
-    expect(screen.getByRole('heading', { name: 'Delete this bucket' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Delete bucket' })).toBeTruthy();
     expect(screen.queryByText(/Danger zone: /)).toBeNull();
 
     fireEvent.change(screen.getByLabelText('Type managed-uploads to delete it'), { target: { value: 'managed-uploads' } });

@@ -2,6 +2,8 @@
  * What is true after a bucket is deleted, in one sentence for the delete dialogs. Cloud Storage
  * soft delete keeps a deleted bucket and its deleted files for the bucket's retention time, and
  * they can be restored in Google Cloud until then; with soft delete off, nothing comes back.
+ * Restoring the bucket brings it back empty: Cloud Storage restores its files in a second step
+ * (seen on a real bucket deleted by Soldeck, which deletes the files first).
  */
 
 /**
@@ -32,8 +34,10 @@ export function retentionText(seconds: number): string {
  */
 export function bucketDeletionRecovery(retentionSeconds: number | null | undefined): string {
   if (retentionSeconds === null || retentionSeconds === undefined) {
-    return 'If soft delete is on for this bucket, Google Cloud keeps the bucket and its files for its retention time and can restore them until then. Otherwise this cannot be undone.';
+    return 'If soft delete is on for this bucket, Google Cloud keeps the bucket and its files for its retention time and can restore them until then: ' +
+      'the bucket first, which comes back empty, then its files. Otherwise this cannot be undone.';
   }
   if (retentionSeconds <= 0) return 'Soft delete is off for this bucket, so this cannot be undone.';
-  return `Soft delete is on: Google Cloud keeps the bucket and its files for ${retentionText(retentionSeconds)} and can restore them until then (in Google Cloud, not in Soldeck). After that this cannot be undone.`;
+  return `Soft delete is on: Google Cloud keeps the bucket and its files for ${retentionText(retentionSeconds)} and can restore them until then ` +
+    '(in Google Cloud, not in Soldeck): the bucket first, which comes back empty, then its files. After that this cannot be undone.';
 }

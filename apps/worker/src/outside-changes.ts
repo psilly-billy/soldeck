@@ -264,6 +264,63 @@ function changedPaths(a: Value, b: Value, unknown: Value, path: Segment[], out: 
   if (canonical(a) !== canonical(b)) out.push(path);
 }
 
+/** Conditions that only say how a zero is sent: the provider does not read them from Google Cloud. */
+const SEND_IF_ZERO = /^send_.*_if_zero$/;
+const firstBlock = (value: Value): Record<string, Value> => Array.isArray(value) && isObject(value[0]) ? value[0] : {};
+
+/**
+ * A bucket lifecycle rule as comparable text: what it does and which objects it matches. Left out:
+ * conditions that are zero or empty, `with_state` "ANY" or empty (both mean any object), and the
+ * `send_*_if_zero` flags. Real Cloud Storage answers make these differ for one and the same rule:
+ * after an apply the provider stores `with_state` "" for a rule that did not set it, and the next
+ * refresh reads "ANY"; and the state stores 0 both for a numeric condition that is 0 and for one
+ * that is not set, so two rules that differ only there ("prefix tmp/, days since noncurrent 0" and
+ * "prefix tmp/") read the same in a plan. A plan cannot see that difference; it is settled from Cloud
+ * Storage's own answer before a kept rule is written back (resolveKeptRuleZeros in outside-settings.ts).
+ */
+function lifecycleRuleKey(rule: Value): string {
+  const block = isObject(rule) ? rule : {};
+  const action = firstBlock(block.action);
+  const condition = firstBlock(block.condition);
+  const kept = Object.entries(condition).filter(([field, value]) => !SEND_IF_ZERO.test(field) && !isEmpty(value) &&
+    value !== 0 && value !== false && !(field === 'with_state' && value === 'ANY'));
+  return canonical({ action: { type: action.type ?? null, storage_class: isEmpty(action.storage_class) ? null : action.storage_class },
+    condition: Object.fromEntries(kept) });
+}
+
+/** A resource as it is compared: a bucket's lifecycle rules become their keys, in sorted order (their order does not matter). */
+function comparable(type: string, value: Value): Value {
+  if (type !== 'google_storage_bucket' || !isObject(value) || !Array.isArray(value.lifecycle_rule)) return value;
+  return { ...value, lifecycle_rule: value.lifecycle_rule.map(lifecycleRuleKey).sort() };
+}
+
+/** Each key with how often it occurs. */
+function counted(keys: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+  return counts;
+}
+
+/**
+ * True when a plan sets back a bucket's lifecycle rules changed outside Soldeck: it leaves out a rule
+ * added (or changed) outside Soldeck since the last apply, or writes again a rule removed outside
+ * Soldeck. Rules are compared by what they do (`lifecycleRuleKey`), in any order. A rule of a kind
+ * Soldeck sets that the person changes or removes in Soldeck is their own change, not named here.
+ */
+function lifecycleRulesSetBack(stored: Value, live: Value, planned: Value): boolean {
+  const keys = (rules: Value) => (Array.isArray(rules) ? rules : []).map(lifecycleRuleKey);
+  const was = counted(keys(stored));
+  const now = counted(keys(live));
+  const next = counted(keys(planned));
+  for (const [key, count] of now) {
+    if (count > (was.get(key) ?? 0) && (next.get(key) ?? 0) < count) return true;
+  }
+  for (const [key, count] of was) {
+    if (count > (now.get(key) ?? 0) && (next.get(key) ?? 0) > (now.get(key) ?? 0)) return true;
+  }
+  return false;
+}
+
 const display = (path: readonly Segment[]) => path.filter(segment => typeof segment === 'string').join('.');
 const within = (path: string, parent: string) => path === parent || path.startsWith(parent + '.');
 
@@ -352,17 +409,26 @@ export function describeOutsideChanges(
     if (!before || !after || !outside.change.before || !outside.change.after) continue;
 
     const drifted: Segment[][] = [];
-    changedPaths(outside.change.before, outside.change.after, undefined, [], drifted);
+    changedPaths(comparable(change.type, outside.change.before), comparable(change.type, outside.change.after), undefined, [], drifted);
     if (!drifted.length) continue;
     const driftedPaths = drifted.map(display);
     const planned: Segment[][] = [];
     changedPaths(before, after, change.change.after_unknown, [], planned);
+    // A bucket's lifecycle rules are a list in any order, compared rule by rule (lifecycleRulesSetBack).
+    const rulesByWhatTheyDo = change.type === 'google_storage_bucket';
+    const rulesSetBack = rulesByWhatTheyDo && !covers(covered.get(change.address), 'lifecycle_rule') &&
+      lifecycleRulesSetBack(at(outside.change.before, ['lifecycle_rule']), at(outside.change.after, ['lifecycle_rule']),
+        at(after, ['lifecycle_rule']));
 
     // Each setting once, in plan order: the attribute paths that both changed outside and are set back.
     const groups = new Map<string, { setting: Setting | null; key: string; paths: Segment[][] }>();
     for (const segments of planned) {
       const path = display(segments);
       if (!path || noise(change.type, path) || covers(covered.get(change.address), path)) continue;
+      if (rulesByWhatTheyDo && within(path, 'lifecycle_rule')) {
+        if (rulesSetBack) groups.set('lifecycle_rule', { setting: SETTINGS.google_storage_bucket.lifecycle_rule, key: 'lifecycle_rule', paths: [['lifecycle_rule']] });
+        continue;
+      }
       if (!driftedPaths.some(other => within(path, other) || within(other, path))) continue;
       const found = settingFor(change.type, path);
       const key = found?.setting.map && path !== found.key ? `${found.key}.${path.slice(found.key.length + 1).split('.')[0]}`
@@ -448,9 +514,10 @@ export function changedSincePreview(saved: TofuPlanView, now: TofuPlanView, unre
     let differs = !previous || !current;
     if (!differs) {
       const paths: Segment[][] = [];
-      changedPaths(previous!.change.before ?? null, current!.change.before ?? null, undefined, [], paths);
+      changedPaths(comparable(change.type, previous!.change.before ?? null), comparable(change.type, current!.change.before ?? null), undefined, [], paths);
       if (unread) {
-        changedPaths(previous!.change.after ?? null, current!.change.after ?? null, current!.change.after_unknown, [], paths);
+        changedPaths(comparable(change.type, previous!.change.after ?? null), comparable(change.type, current!.change.after ?? null),
+          current!.change.after_unknown, [], paths);
         differs = previous!.change.actions.join(',') !== current!.change.actions.join(',');
       }
       differs ||= paths.some(path => !ignored(change.type, display(path)));
@@ -461,4 +528,182 @@ export function changedSincePreview(saved: TofuPlanView, now: TofuPlanView, unre
     if (!changed.includes(label)) changed.push(label);
   }
   return changed;
+}
+
+/** What a plan is compared with to find what an earlier change that did not finish left behind. */
+export interface UnfinishedChangeContext {
+  /** Ids of the resources this plan configures. */
+  planned: ReadonlySet<string>;
+  /** Ids of the resources with settings Soldeck applied successfully. */
+  applied: ReadonlySet<string>;
+  /** Id to resource kind (`job`, `bucket`) of the resources an apply tried to set and did not finish. */
+  attempted: ReadonlyMap<string, string>;
+  /** The resource this change is for, and whether the change deletes it. */
+  target: { id: string; destroy: boolean };
+  /** What the Service sentences (service-env.ts) already name. */
+  covered?: CoveredPaths;
+  /**
+   * The same plan with the settings each unfinished change tried (`attempted`, except the resource
+   * this change is for) in place of the last successful ones: what Google Cloud would hold had those
+   * changes finished. 'unavailable' when that plan could not be made. Left out when there is no such
+   * change.
+   */
+  attemptedPlan?: PlanViewWithDrift | 'unavailable';
+}
+
+const RESOURCE_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
+const KIND_LABELS: Record<string, string> = { service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket' };
+
+function listed(items: readonly string[]) {
+  return items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+/** The sentence when Soldeck could not make the plan of what the unfinished changes tried. */
+export const UNFINISHED_CHANGES_UNKNOWN = 'An earlier change that did not finish may have left pieces or settings in Google Cloud that this change ' +
+  'deletes or sets back, and Soldeck could not work out which. Check the plan below before you approve it.';
+
+/**
+ * Plain sentences for what this plan does to what an earlier change that failed, stopped or was
+ * abandoned left in Google Cloud. Neither is a change made outside Soldeck, so `resource_drift`
+ * does not show them. Two sources:
+ * - A resource Soldeck never finished making (no successful apply) and that this plan does not
+ *   configure: every piece of it this plan deletes was made by such a change.
+ * - Every other piece and setting: the plan is compared with `attemptedPlan`, the plan of what the
+ *   unfinished changes tried. A piece this plan deletes that the attempt keeps, a piece it makes
+ *   that the attempt removes, a piece it replaces that the attempt does not, and a setting it
+ *   changes from exactly the value the attempt sets, are what such a change wrote. Anything this
+ *   plan changes that the attempt changes the same way (the person's own edit, a binding added to
+ *   another resource) is not named.
+ * Each sentence says how to keep what the earlier change made: discard this change and save that
+ * resource again in Soldeck. A plan with any of these waits for approval in every environment
+ * (`UNFINISHED_CHANGES_REVIEW_NOTE`).
+ */
+export function describeUnfinishedChanges(
+  view: PlanViewWithDrift, names: ReadonlyMap<string, string>, context: UnfinishedChangeContext,
+  alreadyNamed: readonly string[] = [],
+): string[] {
+  const sentences: string[] = [];
+  const add = (sentence: string) => {
+    if (!sentences.includes(sentence) && !alreadyNamed.includes(sentence)) sentences.push(sentence);
+  };
+  const attemptedIds = [...context.attempted.keys()].filter(id => id !== context.target.id);
+  const label = (id: string | undefined) => {
+    const name = id ? names.get(id) : undefined;
+    return id && name ? `${KIND_LABELS[context.attempted.get(id) ?? ''] ?? 'the resource'} ${name}` : null;
+  };
+  // Whose unfinished change a piece belongs to: the id in its key, or the only such change there is.
+  const ownerOf = (ids: readonly string[]) => ids.find(id => attemptedIds.includes(id)) ?? (attemptedIds.length === 1 ? attemptedIds[0] : undefined);
+  const keepAdvice = (owner: string | null, what: string) =>
+    owner ? ` To keep ${what}, discard this change and save ${owner} again in Soldeck.` : '';
+  const attemptedPlan = context.attemptedPlan === 'unavailable' ? null : context.attemptedPlan;
+  if (context.attemptedPlan === 'unavailable' && attemptedIds.length) add(UNFINISHED_CHANGES_UNKNOWN);
+  const tried = new Map(((attemptedPlan?.resource_changes ?? []) as Change[]).filter(change => change.mode === 'managed')
+    .map(change => [change.address, change]));
+  const drift = new Map((view.resource_drift ?? []).filter(change => change.mode === 'managed')
+    .map(change => [change.address, change]));
+  const neverMade = new Map<string, string[]>();
+  const deleted = new Map<string, string[]>();
+  for (const change of (view.resource_changes ?? []) as Change[]) {
+    if (change.mode !== 'managed') continue;
+    const ids: string[] = typeof change.index === 'string' ? change.index.match(RESOURCE_ID) ?? [] : [];
+    const actions = change.change.actions;
+    const shownName = planResourceName(names, change.index, change.name ?? '');
+    const resource = `${planResourceLabel(change.type, change.name)}${shownName ? ' ' + shownName : ''}`;
+    const attempt = tried.get(change.address);
+    const deletes = actions.includes('delete') && !actions.includes('create');
+    // Deleting what this change is for is what was asked.
+    if (deletes && context.target.destroy && ids.includes(context.target.id)) continue;
+    const unmade = ids.find(id => !context.planned.has(id) && !context.applied.has(id));
+    if (deletes && unmade) {
+      neverMade.set(unmade, [...neverMade.get(unmade) ?? [], resource]);
+      continue;
+    }
+    if (!attemptedPlan) continue;
+    const owner = ownerOf(ids);
+    if (deletes) {
+      // The attempt keeps this piece: an unfinished change made it.
+      if (attempt?.change.after) deleted.set(owner ?? '', [...deleted.get(owner ?? '') ?? [], resource]);
+      continue;
+    }
+    if (actions.includes('create') && actions.includes('delete')) {
+      const replaced = attempt?.change.actions;
+      if (attempt?.change.after && !(replaced?.includes('create') && replaced.includes('delete'))) {
+        add(`This change replaces ${resource} (deletes it and makes it again) to set back what an earlier change that did not finish set` +
+          `${label(owner) ? ` for ${label(owner)}` : ''}.${keepAdvice(label(owner), 'what the earlier change set')}`);
+      }
+      continue;
+    }
+    if (actions.includes('create')) {
+      // The attempt has no such piece (it deletes it, or it is in neither its settings nor the records):
+      // an unfinished change removed it, and this plan makes it again.
+      if (!attempt?.change.after) {
+        add(`This change makes ${resource} again in Google Cloud. An earlier change that did not finish removed it` +
+          `${label(owner) ? ` for ${label(owner)}` : ''}, and Soldeck's last successful change has it.${keepAdvice(label(owner), 'it removed')}`);
+      }
+      continue;
+    }
+    if (!actions.includes('update')) continue;
+    const { before, after } = change.change;
+    const goal = attempt?.change.after;
+    if (!before || !after || !goal) continue;
+    const outside = drift.get(change.address);
+    const drifted: Segment[][] = [];
+    if (outside?.change.before && outside.change.after) {
+      changedPaths(comparable(change.type, outside.change.before), comparable(change.type, outside.change.after), undefined, [], drifted);
+    }
+    const driftedPaths = drifted.map(display);
+    const planned: Segment[][] = [];
+    changedPaths(comparable(change.type, before), comparable(change.type, after), change.change.after_unknown, [], planned);
+    const live = comparable(change.type, before);
+    const wanted = comparable(change.type, goal);
+    const groups = new Map<string, { setting: Setting | null; paths: Segment[][] }>();
+    for (const segments of planned) {
+      const path = display(segments);
+      // A setting changed outside Soldeck is named by describeOutsideChanges. A setting is the
+      // unfinished change's only when Google Cloud holds exactly what that change set.
+      if (!path || noise(change.type, path) || covers(context.covered?.get(change.address), path) ||
+          driftedPaths.some(other => within(path, other) || within(other, path)) ||
+          canonical(at(live, segments) ?? null) !== canonical(at(wanted, segments) ?? null)) continue;
+      const found = settingFor(change.type, path);
+      const key = found?.setting.map && path !== found.key ? `${found.key}.${path.slice(found.key.length + 1).split('.')[0]}`
+        : found ? found.key : path;
+      const group = groups.get(key) ?? { setting: found?.setting ?? null, paths: [] };
+      group.paths.push(segments);
+      groups.set(key, group);
+    }
+    const keep = keepAdvice(label(owner), 'what the earlier change set').trim();
+    for (const [key, { setting, paths }] of groups) {
+      const first = paths[0];
+      const hidden = setting?.env === true || sensitive(change.change.before_sensitive, first) || sensitive(change.change.after_sensitive, first);
+      const wholeMap = setting?.map === true && settingFor(change.type, key)?.key === key;
+      const plural = setting?.plural === true || setting?.env === true || wholeMap;
+      const named = !setting ? `the setting ${key}`
+        : wholeMap ? `the ${setting.label}${setting.label.endsWith('s') ? 'es' : 's'}` : setting.map ? `the ${setting.label} ${key.split('.').pop()}` : setting.label;
+      const now = at(before, first);
+      const next = at(after, first);
+      if (!hidden && display(first) === key && paths.length === 1 && !plural && SCALAR(now) && SCALAR(next) &&
+          shortEnough(now) && shortEnough(next)) {
+        const format = setting?.format ?? shown;
+        add(`${resource}: ${named} is ${format(now)} in Google Cloud, set by an earlier change that did not finish. ` +
+          `This change sets it back to ${format(next)}, the value of Soldeck's last successful change.${keep ? ` ${keep}` : ''}`);
+      } else {
+        add(`${resource}: ${named} ${plural ? 'were' : 'was'} set by an earlier change that did not finish. ` +
+          `This change sets ${plural ? 'them' : 'it'} back to Soldeck's last successful change.${keep ? ` ${keep}` : ''}`);
+      }
+    }
+  }
+  for (const [owner, pieces] of deleted) {
+    const who = label(owner || undefined);
+    add(`This change deletes ${listed(pieces)} from Google Cloud. An earlier change that did not finish made ` +
+      `${pieces.length === 1 ? 'it' : 'them'}${who ? ` for ${who}` : ''}, and Soldeck's last successful change does not have ` +
+      `${pieces.length === 1 ? 'it' : 'them'}.${keepAdvice(who, pieces.length === 1 ? 'it' : 'them')}`);
+  }
+  for (const [owner, pieces] of neverMade) {
+    const who = label(owner);
+    const what = who ?? 'a resource Soldeck no longer lists';
+    add(`This change deletes ${listed(pieces)} from Google Cloud. An earlier change that did not finish made ` +
+      `${pieces.length === 1 ? 'it' : 'them'} for ${what}, which Soldeck never finished making, so nothing of it is kept.` +
+      `${keepAdvice(who, pieces.length === 1 ? 'it' : 'them')}`);
+  }
+  return sentences;
 }

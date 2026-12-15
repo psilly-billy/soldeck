@@ -159,3 +159,128 @@ export async function retryTransientApply(
     return { outcome: 'unknown', attempts, error: lastError ?? error };
   }
 }
+
+/** Google's answer to a request it refused for certain: an invalid value (400) or no permission or API (403). */
+const DEFINITIVE_REFUSAL = /\bgoogleapi: Error (?:400|403)\b/;
+/**
+ * The provider's words for the write request itself: "Error creating Job: googleapi: Error 400: …",
+ * "Error updating …", "Error deleting …", "Error setting IAM policy for …", Cloud SQL's "Error,
+ * failed to create instance …". Google's answer then is the answer to that request, so a refusal
+ * there means the request made nothing.
+ */
+const ON_THE_REQUEST = /\b(?:Error (?:creating|updating|patching|deleting|setting IAM policy for)|Error, failed to (?:create|update|patch|delete))\b[\s\S]*?\bgoogleapi: Error \d{3}\b/;
+/**
+ * The provider's words for a step after Google accepted the request, or for a read: waiting for its
+ * operation ("Error waiting to create Job: error while retrieving operation: googleapi: Error 429"),
+ * reading the resource back ("Error when reading or editing Job", "Error reading …"), or reading an
+ * IAM policy before writing it. Google may hold the resource then while OpenTofu's records do not
+ * (the provider forgets an id whose operation it could not follow), so such a failure is never
+ * taken as "made nothing": it is verified as an interrupted apply.
+ */
+const AFTER_THE_REQUEST = /\bError waiting\b|\bretrieving operation\b|\bwaiting for\b|\bwhen reading\b|\bError reading\b|\bError retrieving\b/i;
+
+/**
+ * Every error a failed apply reported is a refusal Google answered for certain to the write request
+ * itself (HTTP 400 or 403, such as "The provided schedule or timezone are invalid", or a rate limit,
+ * see `isRateLimited`): the refused request made nothing. Never an error while waiting for or reading
+ * back a request Google accepted, a conflict (409, where the resource may exist already), a timeout
+ * or an outage.
+ */
+export function isDefinitiveRefusal(error: unknown): boolean {
+  const blocks = errorBlocks(failureDetail(error));
+  return blocks.length > 0 && blocks.every(block => ON_THE_REQUEST.test(block) && !AFTER_THE_REQUEST.test(block) &&
+    (DEFINITIVE_REFUSAL.test(block) || isRateLimited(block)) && !isTransientSchedulerError(block));
+}
+
+/**
+ * Google's answer when a quota or rate limit stopped a request: HTTP 429, or HTTP 403 with the reason
+ * `rateLimitExceeded` or `userRateLimitExceeded` (Cloud Storage and other older APIs; the provider
+ * prints it as "googleapi: Error 403: <message>, rateLimitExceeded"). The provider retries these
+ * itself; one still reported after its retries made nothing. A rate limit passes by itself within
+ * minutes; a quota that is full (`isQuotaFull`) does not.
+ */
+const RATE_LIMIT_REASON = /\b(?:rateLimitExceeded|userRateLimitExceeded|RATE_LIMIT_EXCEEDED|RESOURCE_EXHAUSTED)\b/;
+function isRateLimited(block: string): boolean {
+  return /\bgoogleapi: Error 429\b/.test(block) || (/\bgoogleapi: Error 403\b/.test(block) && RATE_LIMIT_REASON.test(block));
+}
+
+/**
+ * A quota that is full and does not empty with time, answered like a rate limit: IAM's "Maximum
+ * number of service accounts on project reached." (HTTP 429, rateLimitExceeded), or a limit or quota
+ * Google says is reached.
+ */
+const QUOTA_FULL = /\bmaximum number of\b|\b(?:limit|quota)\b[^.]{0,80}?\breached\b/i;
+const isQuotaFull = (block: string) => isRateLimited(block) && QUOTA_FULL.test(block);
+
+/** Google's own words for one refusal, and the address OpenTofu names with it. */
+function refusalOf(block: string) {
+  const reason = /\bgoogleapi: Error \d{3}: (.*?)(?: with [\w.]+(?:\["[^"]*"\])?(?:,|$)|$)/.exec(block)?.[1]?.trim() ?? '';
+  const address = / with ([\w.]+(?:\["[^"]*"\])?)(?:,|$)/.exec(block)?.[1];
+  return { reason: reason.length > 300 ? `${reason.slice(0, 297)}...` : reason, address };
+}
+
+/**
+ * Soldeck's plain sentence for a known refusal (an API that is off, a missing permission, an
+ * organization policy), which `mapTofuCommandError` put before "OpenTofu apply failed: …" on the
+ * error's message. Empty when there is none.
+ */
+function plainExplanation(error: unknown): string {
+  if (!(error instanceof OpenTofuCommandError)) return '';
+  return /^([\s\S]*?)\s*OpenTofu \w+ failed: /.exec(error.message)?.[1]?.trim() ?? '';
+}
+
+export interface RefusedApplyPort {
+  /** A fresh refresh-and-plan of the approved configuration. */
+  readRemaining(): Promise<TofuPlanView>;
+  /** Human label for a resource change, e.g. "create Scheduler job nightly". */
+  describe(change: ResourceChange): string;
+  /** True when the change deletes the resource (the advice is then to delete it again, not to save it). */
+  deleting?: boolean;
+}
+
+/**
+ * After an apply that Google refused for certain (`isDefinitiveRefusal`): one fresh plan says what
+ * was applied before the refusal and what was not. When everything still wanted is part of the
+ * approved change (same address, same action), OpenTofu recorded each part it made and nothing
+ * else was made, so this is an ordinary failure: the message says why (Soldeck's plain sentence for
+ * a known refusal, else Google's words), what was applied and what was not. Anything else
+ * (something moved, the plan cannot be read, nothing is left) is `unknown`, and the apply is
+ * verified as an interrupted one.
+ */
+export async function explainRefusedApply(approved: TofuPlanView, error: unknown, port: RefusedApplyPort): Promise<TransientRetryOutcome> {
+  try {
+    const remaining = pendingChanges(await port.readRemaining());
+    if (!remaining.length || !remainderWithinApproved(approved, remaining)) return { outcome: 'unknown', attempts: 1, error };
+    const remainingAddresses = new Set(remaining.map(change => change.address));
+    const done = pendingChanges(approved).filter(change => !remainingAddresses.has(change.address));
+    const blocks = errorBlocks(failureDetail(error));
+    const limited = blocks.map(isRateLimited);
+    const full = blocks.map(isQuotaFull);
+    // Soldeck's plain sentence replaces Google's words for a refusal; a rate limit keeps its own sentence.
+    const plain = limited.some(Boolean) ? '' : plainExplanation(error);
+    const said = blocks.map(refusalOf).map(({ reason, address }, index) => {
+      const change = remaining.find(item => item.address === address);
+      const what = change ? ` ${port.describe(change).replace(/^(\w+) /, 'to $1 ')}` : '';
+      if (full[index]) return `A Google Cloud quota is full, so Google Cloud refused${what}: ${reason || 'see the details below.'}`;
+      if (limited[index]) return `Google Cloud asked Soldeck to slow down (a rate limit) when it tried${what}: ${reason || 'see the details below.'}`;
+      return plain ? `Google Cloud refused${what}.` : `Google Cloud refused${what}: ${reason || 'see the details below.'}`;
+    });
+    const sentences = [...new Set(said)].map(sentence => /[.!?]$/.test(sentence) ? sentence : `${sentence}.`);
+    const lead = [...sentences, ...plain ? [/[.!?]$/.test(plain) ? plain : `${plain}.`] : []].join(' ');
+    const again = port.deleting ? 'delete it again' : 'save the change again';
+    // A rate limit passes by itself: wait, then try again. A full quota needs room first, a refusal a fix.
+    const steps = [
+      ...full.some(Boolean) ? ['Delete what you no longer need of that kind, or ask Google Cloud for a higher quota (IAM & Admin, Quotas)'] : [],
+      ...limited.some(rate => !rate) ? ['Fix what Google Cloud refused'] : [],
+      ...limited.some((rate, index) => rate && !full[index]) ? ['wait a minute'] : [],
+    ];
+    const next = `${[...steps, `then ${again}`].join(', ').replace(/^\w/, letter => letter.toUpperCase())}`;
+    const message = done.length === 0
+      ? `${lead} Nothing was changed in Google Cloud, so nothing is half-applied. ${next}.`
+      : `${lead} Applied: ${done.map(port.describe).join('; ')}. Not applied: ${remaining.map(port.describe).join('; ')}. ` +
+        `${next}. What was already applied stays applied and is not done again.`;
+    return { outcome: 'failed', attempts: 1, message };
+  } catch {
+    return { outcome: 'unknown', attempts: 1, error };
+  }
+}

@@ -470,7 +470,20 @@ export interface OpenTofuPlan {
    * waits for approval in every environment (`OUTSIDE_CHANGES_REVIEW_NOTE`).
    */
   outsideChanges?: string[];
+  /**
+   * What an earlier change that failed, stopped or was abandoned left in Google Cloud and this plan
+   * deletes or sets back, one plain sentence each. Also in `planOutput`. A plan with any waits for
+   * approval in every environment (`UNFINISHED_CHANGES_REVIEW_NOTE`).
+   */
+  unfinishedChanges?: string[];
 }
+
+/**
+ * A line of the preview of a change that deletes or sets back what an earlier change that did not
+ * finish left in Google Cloud. Such a change waits for approval in every environment.
+ */
+export const UNFINISHED_CHANGES_REVIEW_NOTE = 'This change also deletes or sets back what an earlier change that did not finish '
+  + 'left in Google Cloud, as said below. It waits for your approval in every environment.';
 
 /**
  * The first line of the preview of a change that sets back or removes something changed outside

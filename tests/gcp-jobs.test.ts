@@ -59,10 +59,40 @@ test('bounds schedule discovery and returns unavailable for a denied API', async
   const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ nextPageToken: 'repeat' }));
   const port = new GcpJobsAdapter({ getAccessToken: () => 'token', fetchImpl });
   await expect(port.discoverSchedules(job)).resolves.toMatchObject({ status: 'partial' });
-  expect(fetchImpl).toHaveBeenCalledTimes(20);
+  // The first page of the job's region is not counted; the 20 pages after it are.
+  expect(fetchImpl).toHaveBeenCalledTimes(21);
   fetchImpl.mockResolvedValueOnce(new Response(null, { status: 403 }));
   await expect(port.discoverSchedules(job)).resolves.toMatchObject({ status: 'unavailable', errorCode: 'provider_forbidden' });
 });
+
+// The Scheduler locations a real project answered, and real timing: each location's list took 0.4 to
+// 3 seconds (about 40 seconds one after another). An empty location answers `{}`.
+const SCHEDULER_LOCATIONS = ['asia-east1', 'asia-east2', 'asia-northeast1', 'asia-northeast2', 'asia-northeast3', 'asia-south1',
+  'asia-south2', 'asia-southeast1', 'asia-southeast2', 'asia-southeast3', 'australia-southeast1', 'europe-central2', 'europe-west1',
+  'europe-west12', 'europe-west2', 'europe-west3', 'europe-west4', 'europe-west6', 'europe-west8', 'europe-west9', 'me-central1',
+  'me-central2', 'me-west1', 'northamerica-northeast1', 'northamerica-northeast2', 'southamerica-east1', 'us-central1', 'us-east1',
+  'us-east4', 'us-south1', 'us-west1', 'us-west2', 'us-west3', 'us-west4'];
+
+test('lists every Scheduler location of a real project within the lookup budget', async () => {
+  const listed: string[] = [];
+  const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async input => {
+    const url = String(input);
+    if (/\/locations\?/.test(url)) {
+      return Response.json({ locations: SCHEDULER_LOCATIONS.map(locationId => ({
+        name: `projects/test-project/locations/${locationId}`, labels: { 'cloud.googleapis.com/region': locationId }, locationId,
+      })) });
+    }
+    listed.push(/locations\/([a-z0-9-]+)\/jobs/.exec(url)![1]);
+    // Scaled down from the real 0.4 to 3 seconds: one after another, 34 locations take longer than the 8-second budget.
+    await new Promise(resolve => setTimeout(resolve, 300));
+    return url.includes('/us-east1/') ? Response.json({ jobs: [schedule] }) : Response.json({});
+  });
+  const started = Date.now();
+  const result = await new GcpJobsAdapter({ getAccessToken: () => 'token', fetchImpl }).discoverSchedules(job);
+  expect(result).toMatchObject({ status: 'complete', schedules: [expect.objectContaining({ name: schedule.name })] });
+  expect([...listed].sort()).toEqual([...SCHEDULER_LOCATIONS].sort());
+  expect(Date.now() - started).toBeLessThan(4_000);
+}, 15_000);
 
 test('reads the managed Scheduler hint first and verifies a regional v1 target', async () => {
   const hinted = { ...schedule, httpTarget: {

@@ -1196,7 +1196,7 @@ describe('OpenTofu structural adapter', () => {
       .map(file => readFile(new URL(file, module), 'utf8')));
     expect(files.join('\n')).not.toContain('google_secret_manager_secret_version');
     expect(files[0]).toMatch(/backend\s+"gcs"\s*\{\s*\}/);
-    expect(files[2]).toMatch(/ignore_changes\s*=\s*\[template\[0\]\.containers\[0\]\.image,\s*traffic\]/);
+    expect(files[2]).toMatch(/ignore_changes\s*=\s*\[template\[0\]\.containers\[0\]\.image,\s*traffic,\s*client,\s*client_version\]/);
     expect(files[2]).toMatch(/managed-by\s*=\s*"soldeck"/);
     expect(files[2]).toMatch(/soldeck-org\s*=\s*var\.organization_id/);
     expect(files[2]).toMatch(/soldeck-env\s*=\s*var\.environment_id/);

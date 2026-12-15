@@ -11,6 +11,8 @@ import {
 import { ServiceRolloutIncompleteError, type ServiceRolloutResult } from '../../../packages/core/src/managed-resources';
 import {
   DEFAULT_TRANSIENT_RETRY_DELAYS_MS,
+  explainRefusedApply,
+  isDefinitiveRefusal,
   isTransientSchedulerFailure,
   retryTransientApply,
   sleepWithSignal,
@@ -32,11 +34,12 @@ import {
   type StructuralRecoveryCommand,
   type StructuralRecoveryResult,
 } from '@soldeck/core';
-import { changedSincePreview, describeOutsideChanges } from './outside-changes';
-import { planNameMap, resourceLabels } from './plan-names';
+import { changedSincePreview, describeOutsideChanges, describeUnfinishedChanges, type PlanViewWithDrift } from './outside-changes';
+import { planNameMap, planResourceLabel, planResourceName, resourceLabels } from './plan-names';
 import { describeServiceChanges, keepOutsideServiceEnv, type LiveEnvVar } from './service-env';
 import {
-  describeKeptSettings, dropUnsafeKeptRules, keepOutsideSettings, liveByAddress, sameKept, storedServiceEnv,
+  bucketsNeedingLiveRules, describeKeptSettings, dropUnsafeKeptRules, keepOutsideSettings, liveByAddress, resolveKeptRuleZeros, sameKept,
+  storedServiceEnv, type LiveLifecycleRule,
 } from './outside-settings';
 import {
   copyPrivateFile,
@@ -116,6 +119,25 @@ import {
 } from './opentofu-plan-checks';
 import { assertModuleLockFile, publishBundle } from './opentofu-saved-plan';
 import { leaseTimestamps, startApplyExecutorHeartbeat } from './opentofu-apply-lease';
+
+type PlannedChange = NonNullable<TofuPlanView['resource_changes']>[number];
+
+/**
+ * A resource change as people read it, e.g. "create Scheduler job nightly". A resource whose name
+ * is known only after it is made (a service account) is named as the preview names it, from `names`.
+ */
+function describeResourceChange(change: PlannedChange, names: ReadonlyMap<string, string> = new Map()) {
+  const values = (change.change.before ?? change.change.after ?? {}) as { name?: unknown };
+  const action = change.change.actions.includes('delete') && change.change.actions.includes('create') ? 'replace'
+    : change.change.actions.includes('delete') ? 'delete'
+    : change.change.actions.includes('create') ? 'create' : 'update';
+  if (typeof values.name !== 'string' || !values.name) {
+    const { index, name: resourceName } = change as PlannedChange & { index?: unknown; name?: string };
+    const shown = planResourceName(names, index, resourceName ?? '');
+    return `${action} ${planResourceLabel(change.type, resourceName)}${shown ? ` ${shown}` : ''}`;
+  }
+  return `${action} ${resourceLabels.get(change.type) ?? change.type} ${values.name.split('/').pop()}`;
+}
 
 export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implements OpenTofuExecutionPort, EnvironmentDestroyPort {
 
@@ -209,7 +231,21 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
       // Variables, database flags and lifecycle rules set outside Soldeck on Jobs, Databases and Buckets
       // are passed back (outside-settings.ts). The first plan gets what Soldeck's last apply kept (from
       // the stored state); it is planned again only when the live values it read differ.
-      let planned = keepOutsideSettings(stored, base, owned) ?? base;
+      // OpenTofu's state cannot tell a lifecycle condition that is 0 from one that is not set; Cloud
+      // Storage's answer settles it before a kept rule is written back (resolveKeptRuleZeros). Read once per bucket.
+      const liveRules = new Map<string, LiveLifecycleRule[]>();
+      // The same array back when nothing needs settling, so an unchanged plan is not written again.
+      const settleZeros = async <T extends readonly PlannedResource[]>(set: T, strict: boolean): Promise<T | PlannedResource[]> => {
+        const needed = bucketsNeedingLiveRules(set);
+        if (!this.readBucketLifecycle || !needed.size) return set;
+        for (const [id, name] of needed) {
+          if (liveRules.has(id)) continue;
+          const rules = await this.readBucketLifecycle(environment.projectId, name, token);
+          if (rules) liveRules.set(id, rules);
+        }
+        return resolveKeptRuleZeros(set, liveRules, strict);
+      };
+      let planned = await settleZeros(keepOutsideSettings(stored, base, owned) ?? base, false);
       // A service whose plan would only clear its deployed revision's name keeps that name: planned
       // again, it has no change, so Cloud Run makes no new, identical revision.
       let keptNames = new Map<string, string>();
@@ -225,10 +261,39 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
         const view = await run(['show', '-json', planFile]);
         return { stdout, view, parsed: parseTofuPlanView(view) };
       };
+      // The plan of what each unfinished change tried (outside-changes.ts, describeUnfinishedChanges):
+      // the same plan, with the settings an apply that did not finish tried in place of the last
+      // successful ones (never for the resource this change is for: it gets the new settings in both).
+      // It reads nothing from Google Cloud (-refresh=false) and is saved nowhere. Undefined when no
+      // such change is on record; 'unavailable' when it cannot be made.
+      const planAttempted = async (planned: readonly PlannedResource[], tried: readonly PlannedResource[], target: string,
+        sizes: ReadonlyMap<string, number>): Promise<PlanViewWithDrift | 'unavailable' | undefined> => {
+        const last = new Map(tried.filter(resource => resource.id !== target).map(resource => [resource.id, resource]));
+        if (!last.size) return undefined;
+        const kept = (spec: object) => Object.fromEntries(Object.entries(spec).filter(([key]) => key.startsWith('kept')));
+        const withAttempts = [
+          ...planned.map(resource => {
+            const attempt = last.get(resource.id);
+            return attempt && attempt.resourceType === resource.resourceType
+              ? { ...attempt, spec: { ...attempt.spec, ...kept(resource.spec) } } as PlannedResource : resource;
+          }),
+          ...[...last.values()].filter(attempt => !planned.some(resource => resource.id === attempt.id)),
+        ];
+        try {
+          const attemptVars = 'unfinished.tfvars.json';
+          await writePrivateFile(join(cwd, attemptVars),
+            JSON.stringify(buildOpenTofuVariables(environment, preserveDatabaseDiskGrowth([...withAttempts], new Map(sizes)))));
+          await run([...planArgs.filter(arg => !arg.startsWith('-out=') && arg !== '-refresh=false'), '-refresh=false',
+            '-var-file=' + attemptVars, '-out=unfinished.tfplan']);
+          return parseTofuPlanView(await run(['show', '-json', 'unfinished.tfplan'])) as PlanViewWithDrift;
+        } catch {
+          return 'unavailable';
+        }
+      };
       let current = await plan();
       keptNames = revisionNameOnlyServices(current.parsed);
       // Live values of what the plan updates; what it does not update matches the stored state.
-      const live = keepOutsideSettings(new Map([...stored, ...liveByAddress(current.parsed)]), base, owned) ?? base;
+      const live = await settleZeros(keepOutsideSettings(new Map([...stored, ...liveByAddress(current.parsed)]), base, owned) ?? base, true);
       if (keptNames.size || !sameKept(live, planned)) {
         planned = live;
         current = await plan();
@@ -265,7 +330,21 @@ export class GcpOpenTofuStructuralAdapter extends OpenTofuDestroyRunner implemen
       const services = describeServiceChanges(approved, resources, applied, environment.attemptedSpecs ?? []);
       const otherOutside = describeOutsideChanges(approved, planNameMap(named, approved), services.covered, services.outsideChanges);
       const outsideChanges = [...services.outsideChanges, ...otherOutside, ...unsafe?.sentences ?? []];
-      diff.planOutput += [...services.lines, ...describeKeptSettings(resources, approved), ...otherOutside, ...unsafe?.sentences ?? []].map(line => `
+      // What an earlier change that did not finish left in Google Cloud and this plan deletes or sets back.
+      const attempted = environment.attemptedSpecs ?? [];
+      const attemptedPlan = environment.appliedDatabaseWorkloads
+        ? await planAttempted(resources, attempted, environment.resourceId, liveDiskSizes) : undefined;
+      const unfinishedChanges = environment.appliedDatabaseWorkloads ? describeUnfinishedChanges(approved,
+        planNameMap([...named, ...attempted], approved), {
+          planned: new Set(resources.map(resource => resource.id)),
+          applied: new Set(applied.map(resource => resource.id)),
+          attempted: new Map(attempted.map(resource => [resource.id, resource.resourceType])),
+          target: { id: environment.resourceId, destroy: environment.action === 'destroy' },
+          covered: services.covered,
+          ...(attemptedPlan ? { attemptedPlan } : {}),
+        }, outsideChanges) : [];
+      diff.planOutput += [...services.lines, ...describeKeptSettings(resources, approved), ...otherOutside, ...unsafe?.sentences ?? [],
+        ...unfinishedChanges].map(line => `
 ${line}`).join('');
       // A Cloud SQL instance is only deleted with a confirmed backup choice; the preview says which.
       diff.planOutput += this.sqlDeletionPreview(plannedSqlDeletions(approved), environment.databaseDeletions);
@@ -312,7 +391,8 @@ ${describeServiceRollout(rollout)}`).join('');
         ...(serviceRollouts.length ? { serviceRollouts } : {}),
         plannedAt: new Date(this.now()).toISOString(),
       });
-      return { planRef, ...diff, ...(outsideChanges.length ? { outsideChanges } : {}) };
+      return { planRef, ...diff, ...(outsideChanges.length ? { outsideChanges } : {}),
+        ...(unfinishedChanges.length ? { unfinishedChanges } : {}) };
     });
   }
 
@@ -535,9 +615,18 @@ ${describeServiceRollout(rollout)}`).join('');
         const retry = failure && !heartbeat.signal.aborted && isTransientSchedulerFailure(failure.error)
           ? await this.retryTransientApply(run, approved, heartbeat.signal, failure.error)
           : null;
+        // Google refused part of the change for certain (an invalid value, a missing permission): one fresh plan says what was applied.
+        const refused = failure && !retry && !heartbeat.signal.aborted && isDefinitiveRefusal(failure.error)
+          ? await this.explainRefusedApply(run, approved, heartbeat.signal, failure.error, environment.action === 'destroy')
+          : null;
         await heartbeat.stop();
         if (heartbeat.signal.aborted) {
           return stopRecovery(finished, 'The OpenTofu executor lease could not be renewed.');
+        }
+        if (refused?.outcome === 'failed') {
+          // The fresh plan proved what is applied, and OpenTofu recorded each part it made: an ordinary failure.
+          await record(finished).catch(() => {});
+          throw new Error(refused.message, { cause: failure?.error });
         }
         if (retry?.outcome === 'failed') {
           // The last re-read proved what is applied and the backend is consistent: an ordinary, retryable failure.
@@ -613,14 +702,20 @@ ${describeServiceRollout(rollout)}`).join('');
         await sleep(ms, signal);
         signal.throwIfAborted();
       },
-      describe: change => {
-        const values = (change.change.before ?? change.change.after ?? {}) as { name?: unknown };
-        const name = typeof values.name === 'string' && values.name ? values.name.split('/').pop() : change.address;
-        const action = change.change.actions.includes('delete') && change.change.actions.includes('create') ? 'replace'
-          : change.change.actions.includes('delete') ? 'delete'
-          : change.change.actions.includes('create') ? 'create' : 'update';
-        return `${action} ${resourceLabels.get(change.type) ?? change.type} ${name}`;
+      describe: change => describeResourceChange(change),
+    });
+  }
+
+  /** After an apply Google refused for certain: one fresh plan, saved nowhere, says what was applied (structural-transient-retry.ts). */
+  private async explainRefusedApply(run: RunCommand, approved: TofuPlanView, signal: AbortSignal, error: unknown, deleting: boolean) {
+    const reread = 'refused-reread.tfplan';
+    return explainRefusedApply(approved, error, {
+      readRemaining: async () => {
+        await run(['plan', '-json', '-input=false', '-lock-timeout=60s', '-out=' + reread], signal);
+        return parseTofuPlanView(await run(['show', '-json', reread], signal));
       },
+      describe: change => describeResourceChange(change, planNameMap([], approved)),
+      deleting,
     });
   }
 

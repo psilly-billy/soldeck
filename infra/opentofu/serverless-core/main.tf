@@ -291,7 +291,9 @@ resource "google_cloud_run_v2_service" "services" {
   }
 
   lifecycle {
-    ignore_changes = [template[0].containers[0].image, traffic]
+    # client and client_version name the tool that made the last change (gcloud, the console). They are
+    # not settings; without this, the next plan after a gcloud change clears them and shows a bare update.
+    ignore_changes = [template[0].containers[0].image, traffic, client, client_version]
 
     precondition {
       condition     = length(local.service_env_names[each.key]) == length(toset(local.service_env_names[each.key]))
@@ -430,7 +432,9 @@ resource "google_cloud_run_v2_job" "jobs" {
   }
 
   lifecycle {
-    ignore_changes = [template[0].template[0].containers[0].image]
+    # client and client_version name the tool that made the last change (gcloud, the console). They are
+    # not settings; without this, the next plan after a gcloud change clears them and shows a bare update.
+    ignore_changes = [template[0].template[0].containers[0].image, client, client_version]
   }
 
   depends_on = [google_secret_manager_secret_iam_member.runtime]

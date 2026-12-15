@@ -8,7 +8,7 @@ import {
 } from '../packages/core/src/audit-teardown';
 import { FakeCloudAuditAdapter, FakeEnvironmentDestroyAdapter } from '../packages/core/src/fakes/audit-teardown';
 import {
-  InvalidConfirmationError, OUTSIDE_CHANGES_REVIEW_NOTE,
+  InvalidConfirmationError, OUTSIDE_CHANGES_REVIEW_NOTE, UNFINISHED_CHANGES_REVIEW_NOTE,
   type OpenTofuEnvironment, type OpenTofuPlan, type PlannedResource,
 } from '../packages/core/src/managed-resources';
 import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
@@ -32,6 +32,8 @@ class RecordingTofu extends FakeOpenTofuExecutionAdapter {
   readonly bucketsCreated: string[] = [];
   /** Projects whose live Service was changed outside Soldeck in a way the next plan undoes. */
   readonly changedOutside = new Set<string>();
+  /** Projects where an earlier change that did not finish left pieces the next plan deletes. */
+  readonly leftBehind = new Set<string>();
 
   override async planEnvironment(environment: OpenTofuEnvironment, resources: readonly PlannedResource[]): Promise<OpenTofuPlan> {
     const { changeId, previewOnly, mayCreateRecordsBucket } = environment;
@@ -44,6 +46,11 @@ class RecordingTofu extends FakeOpenTofuExecutionAdapter {
       this.bucketsCreated.push(environment.projectId);
     }
     const plan = await super.planEnvironment(environment, resources);
+    if (this.leftBehind.has(environment.projectId)) {
+      const leftover = 'This change deletes Job report and Service Account report from Google Cloud. An earlier change that did not finish made them for Job report, which Soldeck never finished making, so nothing of it is kept.';
+      return { ...plan, planOutput: `${plan.planOutput}
+${leftover}`, unfinishedChanges: [leftover] };
+    }
     if (!this.changedOutside.has(environment.projectId)) return plan;
     const sentence = 'Service checkout: the variable NODE_ENV was changed outside Soldeck. This change sets it back to the value saved in Soldeck.';
     return { ...plan, planOutput: `${plan.planOutput}
@@ -115,6 +122,25 @@ describe('Review changes to resources before they are applied', () => {
     const { change } = await service().upsertService(env.id, serviceSpec);
     expect((await settled(change.id)).status).toBe('succeeded');
     expect(tofu.planned.find(plan => plan.changeId === change.id)).toMatchObject({ previewOnly: false, mayCreateRecordsBucket: true });
+  });
+
+  it('holds a change that deletes what an earlier unfinished change left behind, even where changes do not wait, and says why', async () => {
+    const env = await environment('leftover', { reviewChanges: false });
+    expect(changesWaitForReview(env)).toBe(false);
+    tofu.leftBehind.add(env.projectId);
+    const { change } = await service().upsertService(env.id, serviceSpec);
+    const waiting = await settled(change.id);
+    expect(waiting.status).toBe('awaiting_confirmation');
+    expect(waiting.planOutput?.startsWith(UNFINISHED_CHANGES_REVIEW_NOTE)).toBe(true);
+    expect(waiting.planOutput).toContain('This change deletes Job report and Service Account report from Google Cloud.');
+    expect(tofu.applies).not.toContain(change.id);
+    const { rows } = await harness.pool.query<{ details: { unfinishedChanges: string[] } }>(
+      `SELECT details FROM audit_log WHERE details->>'changeId' = $1 AND action = 'structural_outside_changes_held'`, [change.id]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].details.unfinishedChanges).toHaveLength(1);
+    await service().confirmChange(change.id, await approvalOf(service(), change.id));
+    expect((await settled(change.id)).status).toBe('succeeded');
+    tofu.leftBehind.delete(env.projectId);
   });
 
   it('holds a change that undoes something changed outside Soldeck, even where changes do not wait, and says why', async () => {

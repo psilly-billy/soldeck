@@ -15,7 +15,7 @@ import { gcpConsoleUrl } from '../../../core/src/external-resources';
 import {
   ConfirmationRequiredError, PreviewOutdatedError, PREVIEWED_AGAIN_NOTE, StructuralApplyOutcomeUnknownError,
   StructuralApplyReconciliationError, StructuralRecoveryConflictError, ServiceRolloutIncompleteError,
-  type ServiceRolloutResult, OUTSIDE_CHANGES_REVIEW_NOTE, type OpenTofuEnvironment, type OpenTofuExecutionPort,
+  type ServiceRolloutResult, OUTSIDE_CHANGES_REVIEW_NOTE, UNFINISHED_CHANGES_REVIEW_NOTE, type OpenTofuEnvironment, type OpenTofuExecutionPort,
   type OpenTofuPlan, type ManagedResourceType, type PlannedResource, type StructuralChange,
   type StructuralRecoveryCommand, type StructuralRecoveryResult,
 } from '../../../core/src/managed-resources';
@@ -327,18 +327,21 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
         // A change that sets back or removes something changed outside Soldeck waits in every
         // environment: whoever asked for it could not have known. Its preview says why, first.
         const undoesOutside = Boolean(plan.outsideChanges?.length);
+        // So does one that deletes or sets back what an earlier change that did not finish left behind.
+        const undoesUnfinished = Boolean(plan.unfinishedChanges?.length);
+        if (undoesUnfinished) plan.planOutput = `${UNFINISHED_CHANGES_REVIEW_NOTE}\n${plan.planOutput}`;
         if (undoesOutside) plan.planOutput = `${OUTSIDE_CHANGES_REVIEW_NOTE}\n${plan.planOutput}`;
         const recordsNote = afterRecords ? await firstChangeAfterRecordsNote(client, change, plan.planOutput) : null;
         if (recordsNote) plan.planOutput = `${recordsNote}\n${plan.planOutput}`;
-        const waits = holdForApproval || undoesOutside;
+        const waits = holdForApproval || undoesOutside || undoesUnfinished;
         await client.query(`UPDATE structural_changes SET status = $3, diff_summary = $4, plan_output = $5, plan_ref = $6,
           confirmation_token = CASE WHEN $3 = 'awaiting_confirmation' THEN gen_random_uuid() ELSE NULL END,
           error_message = NULL
           WHERE organization_id = $1 AND id = $2`,
         [...keys, waits ? 'awaiting_confirmation' : 'applying', plan.diffSummary, plan.planOutput, plan.planRef]);
-        if (undoesOutside && !holdForApproval) {
+        if ((undoesOutside || undoesUnfinished) && !holdForApproval) {
           await appendAudit(client, environment, change, 'structural worker', 'structural_outside_changes_held', 'awaiting_confirmation',
-            { outsideChanges: plan.outsideChanges });
+            { outsideChanges: plan.outsideChanges ?? [], ...(undoesUnfinished ? { unfinishedChanges: plan.unfinishedChanges } : {}) });
         }
         if (change.heldForAdminMutationId) {
           await client.query(`UPDATE database_admin_mutations SET reconcile_after=clock_timestamp()

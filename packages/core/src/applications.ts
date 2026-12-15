@@ -84,9 +84,9 @@ export function parseEnvironment(input: unknown) {
   };
 }
 
-/** An Environment as shown inside its project, with its internal grouping name. */
+/** An Environment as shown inside its project, with its Application grouping name. */
 export interface ProjectEnvironment extends Environment {
-  /** Name of the internal grouping that holds the Environment. Never shown as "Application" in the UI. */
+  /** Name of the Application that holds the Environment. Shown in Project Danger zone ("Delete application"), records rebuild, and when disambiguating duplicate Environment names. */
   applicationName: string;
   /** True for the Environment that `/projects/{id}` opens. */
   isDefault: boolean;

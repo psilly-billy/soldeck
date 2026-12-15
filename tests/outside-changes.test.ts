@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { OpenTofuEnvironment, PlannedResource, ServiceSpec } from '../packages/core/src/managed-resources';
 import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
 import { parseOpenTofuPlan } from '../apps/worker/src/opentofu-plan-checks';
-import { describeOutsideChanges, type PlanViewWithDrift } from '../apps/worker/src/outside-changes';
+import { changedSincePreview, describeOutsideChanges, type PlanViewWithDrift } from '../apps/worker/src/outside-changes';
 import { planNameMap } from '../apps/worker/src/plan-names';
 import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
 
@@ -247,6 +247,65 @@ describe('a change that sets back settings changed outside Soldeck', () => {
     ]);
   });
 
+  describe('bucket lifecycle rules, as real Cloud Storage and provider google 7.21 answered', () => {
+    // Values recorded on a real bucket: after an apply the provider stores `with_state` "" for
+    // Soldeck's "delete after N days" rule, and the next refresh reads "ANY". A rule that is planned
+    // leaves its unset conditions null, with `with_state` known only after applying.
+    const condition = (set: Record<string, unknown>) => ({
+      age: 0, created_before: '', custom_time_before: '', days_since_custom_time: 0, days_since_noncurrent_time: 0,
+      matches_prefix: [], matches_storage_class: [], matches_suffix: [], noncurrent_time_before: '', num_newer_versions: 0,
+      send_age_if_zero: false, send_days_since_custom_time_if_zero: false, send_days_since_noncurrent_time_if_zero: false,
+      send_num_newer_versions_if_zero: false, with_state: 'ANY', ...set,
+    });
+    const stored = (age: number) => ({ action: [{ type: 'Delete', storage_class: '' }], condition: [condition({ age, with_state: '' })] });
+    const liveAge = (age: number) => ({ action: [{ type: 'Delete', storage_class: '' }], condition: [condition({ age })] });
+    const plannedAge = (age: number) => ({ action: [{ type: 'Delete', storage_class: '' }], condition: [{
+      ...condition({ age }), days_since_custom_time: null, days_since_noncurrent_time: null, num_newer_versions: null,
+      send_age_if_zero: null, send_days_since_custom_time_if_zero: null, send_days_since_noncurrent_time_if_zero: null,
+      send_num_newer_versions_if_zero: null, with_state: undefined,
+    }] });
+    const nearline = { action: [{ type: 'SetStorageClass', storage_class: 'NEARLINE' }], condition: [condition({ age: 60 })] };
+    const zeroPrefix = { action: [{ type: 'Delete', storage_class: '' }], condition: [condition({ matches_prefix: ['tmp/'] })] };
+    const bucket = (lifecycle: unknown[], storageClass = 'STANDARD') => ({
+      name: 'uploads-a1b2', storage_class: storageClass, labels: ownership, lifecycle_rule: lifecycle, updated: 't',
+    });
+    const address = 'google_storage_bucket.buckets["bkt-1"]';
+    const names = new Map([['bkt-1', 'uploads-a1b2']]);
+    const plan = (storedRules: unknown[], liveRules: unknown[], plannedRules: unknown[]) => describeOutsideChanges(view(
+      [change(address, 'google_storage_bucket', 'bkt-1', 'buckets', ['update'], bucket(liveRules), bucket(plannedRules))],
+      [change(address, 'google_storage_bucket', 'bkt-1', 'buckets', ['update'], bucket(storedRules), bucket(liveRules))],
+    ), names);
+
+    it('names nothing when the person clears "Delete objects after" and the rule kept from outside stays', () => {
+      expect(plan([stored(45), nearline, zeroPrefix], [liveAge(45), nearline, zeroPrefix], [nearline, zeroPrefix])).toEqual([]);
+    });
+
+    it('names nothing when only the order changes: a rule the console put first is kept after Soldeck\'s', () => {
+      expect(plan([stored(30)], [nearline, liveAge(30)], [plannedAge(30), nearline])).toEqual([]);
+    });
+
+    it('names nothing when the person changes the age of Soldeck\'s rule', () => {
+      expect(plan([stored(30), nearline], [liveAge(30), nearline], [plannedAge(45), nearline])).toEqual([]);
+    });
+
+    it('names a rule changed outside Soldeck that the change sets back', () => {
+      expect(plan([stored(30), nearline], [liveAge(30), { ...nearline, condition: [condition({ age: 90 })] }],
+        [plannedAge(30), nearline])).toEqual([
+        'Bucket uploads-a1b2: the lifecycle rules were changed outside Soldeck. This change sets them back to what Soldeck has saved.',
+      ]);
+    });
+
+    it('a preview made without reading is not taken as changed because the stored rule says "" where Google says ANY', () => {
+      const unreadPreview = view([change(address, 'google_storage_bucket', 'bkt-1', 'buckets', ['update'],
+        bucket([stored(30), nearline]), bucket([plannedAge(30), nearline], 'NEARLINE'))]);
+      const planNow = view([change(address, 'google_storage_bucket', 'bkt-1', 'buckets', ['update'],
+        bucket([liveAge(30), nearline]), bucket([plannedAge(30), nearline], 'NEARLINE'))]);
+      expect(changedSincePreview(unreadPreview, planNow, true)).toEqual([]);
+      expect(changedSincePreview(unreadPreview, view([change(address, 'google_storage_bucket', 'bkt-1', 'buckets', ['update'],
+        bucket([liveAge(30)]), bucket([plannedAge(30), nearline], 'NEARLINE'))]), true)).toEqual(['Bucket uploads-a1b2']);
+    });
+  });
+
   it('names a resource deleted outside Soldeck that the change creates again', () => {
     const address = 'google_cloud_run_v2_service_iam_member.public_invoker["svc"]';
     const member = { name: 'projects/example-project/locations/europe-west1/services/api', role: 'roles/run.invoker', member: 'allUsers' };
@@ -370,5 +429,28 @@ describe('the change preview names resources, never their ids', () => {
         resource_key: 'svc', resource_name: 'services' } } }, { type: 'change_summary', changes: { add: 0, change: 0, remove: 1 } }]);
     expect(result.planOutput).toContain('- Delete Service api');
     expect(result.planOutput).not.toContain('- Delete Service svc');
+  });
+});
+
+describe('lifecycle rules compared as a set still show a real outside change', () => {
+  const ID = '00000000-0000-4000-8000-0000000000b1';
+  const rule = (action: Record<string, unknown>, condition: Record<string, unknown>) => ({ action: [action], condition: [condition] });
+  const bucket = (rules: unknown[]) => ({ name: 'uploads', storage_class: 'STANDARD', lifecycle_rule: rules });
+  const entry = (before: unknown, after: unknown) => ({
+    address: `google_storage_bucket.buckets["${ID}"]`, mode: 'managed', type: 'google_storage_bucket', name: 'buckets', index: ID,
+    change: { actions: ['update'], before, after, after_unknown: {} },
+  });
+  const own = rule({ type: 'Delete', storage_class: '' }, { age: 30, with_state: '' });
+
+  it('names a rule whose age was changed outside and is set back', () => {
+    const live = rule({ type: 'Delete', storage_class: '' }, { age: 60, with_state: 'ANY' });
+    const view = { resource_drift: [entry(bucket([own]), bucket([live]))], resource_changes: [entry(bucket([live]), bucket([own]))] } as unknown as PlanViewWithDrift;
+    expect(describeOutsideChanges(view, new Map([[ID, 'uploads']]))).toHaveLength(1);
+  });
+
+  it('names a duplicate of a rule added outside that the plan drops', () => {
+    const live = rule({ type: 'Delete', storage_class: '' }, { age: 30, with_state: 'ANY' });
+    const view = { resource_drift: [entry(bucket([own]), bucket([live, live]))], resource_changes: [entry(bucket([live, live]), bucket([own]))] } as unknown as PlanViewWithDrift;
+    expect(describeOutsideChanges(view, new Map([[ID, 'uploads']]))).toHaveLength(1);
   });
 });

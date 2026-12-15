@@ -11,6 +11,7 @@ import {
   PREVIEW_MAX_AGE_MS,
 } from '@soldeck/core';
 import { type ReadServiceEnv, readLiveServiceEnv } from './service-env';
+import { type ReadBucketLifecycle, readLiveBucketLifecycle } from './bucket-lifecycle-read';
 import { type TofuExecutor, type TofuRunCommand, type TofuSessionOptions, tofuUserAccessToken } from './tofu-command';
 import {
   type RuntimeSqlBinding,
@@ -116,6 +117,8 @@ export interface OpenTofuRunnerOptions {
    * (see service-env.ts). Default: Cloud Run as the signed-in account; tests inject one.
    */
   readServiceEnv?: ReadServiceEnv;
+  /** Reads a bucket's lifecycle rules from Cloud Storage, to settle the zero conditions of kept rules (outside-settings.ts). */
+  readBucketLifecycle?: ReadBucketLifecycle;
   /**
    * Reads a service's traffic and revisions and moves its traffic, for a change that gives a service
    * a new revision (see structural-service-traffic.ts). Default: Cloud Run as the signed-in account; tests inject one.
@@ -143,6 +146,7 @@ export abstract class OpenTofuRunnerBase {
   protected readonly listMissingApis?: NonNullable<OpenTofuRunnerOptions['listMissingApis']>;
   protected readonly readDiskSize?: NonNullable<OpenTofuRunnerOptions['readDatabaseDiskSize']>;
   protected readonly readServiceEnv?: ReadServiceEnv;
+  protected readonly readBucketLifecycle?: ReadBucketLifecycle;
   protected readonly serviceRollout?: ServiceRolloutPort;
   protected readonly reconcileIamUser?: NonNullable<OpenTofuRunnerOptions['reconcileIamUser']>;
   protected readonly moduleDirectory: string;
@@ -170,6 +174,7 @@ export abstract class OpenTofuRunnerBase {
     this.listMissingApis = options.listMissingApis ?? (options.execute ? undefined : readMissingGcpApis);
     this.readDiskSize = options.readDatabaseDiskSize ?? (options.execute ? undefined : readDatabaseDiskSize);
     this.readServiceEnv = options.readServiceEnv ?? (options.execute ? undefined : readLiveServiceEnv);
+    this.readBucketLifecycle = options.readBucketLifecycle ?? (options.execute ? undefined : readLiveBucketLifecycle);
     this.serviceRollout = options.serviceRollout ?? (options.execute ? undefined : cloudRunRolloutPort());
     this.reconcileIamUser = options.reconcileIamUser;
     this.moduleDirectory = options.moduleDirectory ??

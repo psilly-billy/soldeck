@@ -7,7 +7,8 @@ import { environmentBackendStateKey } from '../packages/core/src/index';
 import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
 import { buildOpenTofuVariables } from '../apps/worker/src/opentofu-variables';
 import {
-  describeKeptSettings, dropUnsafeKeptRules, keepOutsideSettings, sendsNoCondition, storedServiceEnv,
+  bucketsNeedingLiveRules, describeKeptSettings, dropUnsafeKeptRules, keepOutsideSettings, resolveKeptRuleZeros, sendsNoCondition,
+  storedServiceEnv,
 } from '../apps/worker/src/outside-settings';
 import { describeServiceChanges, keepOutsideServiceEnv } from '../apps/worker/src/service-env';
 import { statePrefix } from '../packages/gcp/src/structural-plan-bundle';
@@ -476,5 +477,81 @@ describe('lifecycle rules that cannot be written back', () => {
     const dropped = dropUnsafeKeptRules(view([change(BUCKET, 'google_storage_bucket', 'bkt-1', 'buckets', same, cloudStorageBucket([deleteAfter(45)]))]), [resource]);
     expect((dropped?.resources[0].spec as { keptLifecycleRules?: unknown[] }).keptLifecycleRules).toEqual([{ action: { type: 'Delete' }, condition: { age: 1 } }]);
     expect(dropped?.sentences).toHaveLength(1);
+  });
+});
+
+describe('zero conditions of kept lifecycle rules', () => {
+  // Answers of a real bucket (provider google 7.21, Cloud Storage JSON API). Rules added with gcloud:
+  // "prefix tmp/, days since noncurrent 0" and "prefix logs/, days since custom time 0". OpenTofu's
+  // refreshed state has 0 in every unset numeric condition and every send_*_if_zero false, so it
+  // cannot tell them apart from "prefix tmp/" alone. Cloud Storage's answer has the explicit zeros.
+  // Written back from the state alone, Cloud Storage was left with {"matchesPrefix":["tmp/"]} and
+  // {"matchesPrefix":["logs/"]}: rules that delete every object under the prefix.
+  const stateRule = (prefix: string) => rule('Delete', { matches_prefix: [prefix], with_state: '' });
+  const liveAnswer = [
+    { action: { type: 'Delete' }, condition: { age: 30 } },
+    { action: { type: 'Delete' }, condition: { matchesPrefix: ['tmp/'], daysSinceNoncurrentTime: 0 } },
+    { action: { type: 'Delete' }, condition: { matchesPrefix: ['logs/'], daysSinceCustomTime: 0 } },
+  ];
+  const kept = () => keepOutsideSettings(new Map([[BUCKET, cloudStorageBucket([deleteAfter(30), stateRule('tmp/'), stateRule('logs/')])]]),
+    [bucketResource({ lifecycle: { deleteAfterDays: 45 } })], [bucketResource()])!;
+
+  it('sends the zeros Cloud Storage has and leaves out the ones it has not', () => {
+    expect(bucketsNeedingLiveRules(kept())).toEqual(new Map([['bkt-1', 'uploads-a1b2']]));
+    const [bucket] = resolveKeptRuleZeros(kept(), new Map([['bkt-1', liveAnswer]]), true);
+    expect(buildOpenTofuVariables(environment, [bucket]).buckets?.['bkt-1']).toMatchObject({
+      kept_lifecycle_rules: [
+        { action: { type: 'Delete' }, condition: { matches_prefix: ['tmp/'], days_since_noncurrent_time: 0, send_days_since_noncurrent_time_if_zero: true } },
+        { action: { type: 'Delete' }, condition: { matches_prefix: ['logs/'], days_since_custom_time: 0, send_days_since_custom_time_if_zero: true } },
+      ],
+    });
+    const [tmp, logs] = (bucket.spec as unknown as { keptLifecycleRules: { condition: Record<string, unknown> }[] }).keptLifecycleRules;
+    expect(Object.keys(tmp.condition)).not.toEqual(expect.arrayContaining(['age']));
+    expect(tmp.condition).not.toHaveProperty('days_since_custom_time');
+    expect(logs.condition).not.toHaveProperty('days_since_noncurrent_time');
+    // A rule whose only condition is "age 0" is then sent with its zero, so it is no longer dropped.
+    expect(sendsNoCondition({ action: { type: 'Delete' }, condition: { age: 0, send_age_if_zero: true } })).toBe(false);
+  });
+
+  it('stops the plan, with nothing changed, when Cloud Storage has no such rule', () => {
+    expect(() => resolveKeptRuleZeros(kept(), new Map([['bkt-1', liveAnswer.slice(0, 2)]]), true))
+      .toThrow(/lifecycle rules of the bucket uploads-a1b2 changed while Soldeck read them.*Nothing was changed/);
+    expect(resolveKeptRuleZeros(kept(), new Map([['bkt-1', liveAnswer.slice(0, 2)]]), false)[0].spec)
+      .toMatchObject({ keptLifecycleRules: [{ condition: { send_days_since_noncurrent_time_if_zero: true } }, { condition: { matches_prefix: ['logs/'] } }] });
+  });
+
+  it('reads the rules from Cloud Storage before the runner writes them back', async () => {
+    const bucket = cloudStorageBucket([deleteAfter(30), stateRule('tmp/'), stateRule('logs/')]);
+    const plan = view([change(BUCKET, 'google_storage_bucket', 'bkt-1', 'buckets', bucket, { ...bucket, lifecycle_rule: [deleteAfter(45)] })]);
+    const root = await mkdtemp(join(dirname(fileURLToPath(import.meta.url)), '.tofu-test-'));
+    const tfvars: Record<string, Record<string, Record<string, unknown>>>[] = [];
+    const execute = vi.fn(async (args: readonly string[], { cwd }: { cwd: string }) => {
+      if (args[0] === 'init') await writeFile(join(cwd, '.terraform.lock.hcl'), '');
+      if (args[0] === 'plan') {
+        tfvars.push(JSON.parse(await readFile(join(cwd, 'terraform.tfvars.json'), 'utf8')));
+        await writeFile(join(cwd, args.find(arg => arg.startsWith('-out='))!.slice(5)), '');
+        return JSON.stringify({ type: 'change_summary', changes: { add: 0, change: 1, remove: 0 } });
+      }
+      if (args[0] === 'show') return JSON.stringify(plan);
+      return '';
+    });
+    const readBucketLifecycle = vi.fn(async () => liveAnswer);
+    try {
+      const adapter = new GcpOpenTofuStructuralAdapter({
+        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root,
+        planDirectory: join(root, 'plans'), accessToken: async () => 'token', execute, readBucketLifecycle,
+      });
+      await adapter.planEnvironment({ ...environment, resourceId: 'bkt-1', appliedDatabaseWorkloads: [bucketResource()] }, [bucketResource({ lifecycle: { deleteAfterDays: 45 } })]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+    expect(readBucketLifecycle).toHaveBeenCalledTimes(1);
+    expect(readBucketLifecycle).toHaveBeenCalledWith('example-project', 'uploads-a1b2', 'token');
+    expect(tfvars.at(-1)?.buckets['bkt-1']).toMatchObject({
+      kept_lifecycle_rules: [
+        { condition: { matches_prefix: ['tmp/'], send_days_since_noncurrent_time_if_zero: true } },
+        { condition: { matches_prefix: ['logs/'], send_days_since_custom_time_if_zero: true } },
+      ],
+    });
   });
 });

@@ -84,7 +84,7 @@ const ACTION_LABELS: Record<string, string> = {
   structural_change_confirmed: 'Confirm resource change',
   structural_setup_required: 'Wait for records bucket approval',
   structural_setup_approved: 'Approve records bucket',
-  structural_outside_changes_held: 'Hold change that undoes outside edits',
+  structural_outside_changes_held: 'Hold change that undoes outside or unfinished edits',
   structural_change_discarded: 'Discard resource change',
   structural_preview_outdated: 'Preview resource change again',
   structural_change_applied: 'Apply resource change',

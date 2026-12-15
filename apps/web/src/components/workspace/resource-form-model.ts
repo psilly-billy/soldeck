@@ -10,6 +10,7 @@ import {
   type JobSpec,
 } from '../../../../../packages/core/src/managed-extras';
 import type { JobBucketValues, KeyValueRow } from './job-bucket-fields';
+import { cronScheduleProblem } from '../../../../../packages/core/src/cron-schedule';
 import { errorMessage } from '@/lib/api';
 import {
   RESOURCE_KINDS, bucketStorageClasses, cpuPresets, databaseTiers, memoryPresets,
@@ -27,7 +28,6 @@ import { specList, specNumber, specText } from './resource-list';
 const NAME_PATTERN = /^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 /** Same rule for the `pattern` attribute, which browsers compile with the `v` flag. */
 export const NAME_PATTERN_ATTRIBUTE = '[a-z]([a-z0-9\\-]{0,46}[a-z0-9])?';
-const CRON_PATTERN = /^[0-9*,/-]+(?:\s+[0-9*,/-]+){4}$/;
 export const CRON_PATTERN_ATTRIBUTE = '\\s*[0-9*,\\/\\-]+(\\s+[0-9*,\\/\\-]+){4}\\s*';
 export const POSTGRES_VERSIONS = ['POSTGRES_18', 'POSTGRES_17', 'POSTGRES_16', 'POSTGRES_15', 'POSTGRES_14', 'POSTGRES_13'] as const;
 
@@ -388,8 +388,9 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
       }
     }
   }
-  if (kind === 'job' && values.schedule.trim() && !CRON_PATTERN.test(values.schedule.trim())) {
-    return 'Enter a five-field cron schedule, for example 0 2 * * *.';
+  if (kind === 'job' && values.schedule.trim()) {
+    const problem = cronScheduleProblem(values.schedule);
+    if (problem) return problem;
   }
   if (kind === 'database') {
     const workMem = values.flagWorkMem.trim();
