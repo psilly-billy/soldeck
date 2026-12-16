@@ -51,6 +51,14 @@ describe('a SOLDECK_ setting Soldeck does not read', () => {
     }
   });
 
+  test('a setting older versions used, which docs/upgrading.md says to delete, is named as such and not as required', () => {
+    for (const name of ['SOLDECK_PRINCIPAL_EMAIL', 'SOLDECK_RUNTIME_TOKEN', 'SOLDECK_ORGANIZATION_ID', 'SOLDECK_WEBHOOK_ORGANIZATION_ID']) {
+      expect(unknownSettingLines({ [name]: 'x' })).toEqual([expect.stringContaining('no longer reads it')]);
+    }
+    const doctor = readFileSync(join(root, 'scripts', 'soldeck', 'doctor.ts'), 'utf8');
+    expect(doctor).not.toMatch(/title: 'Settings', status: 'warn', need:/);
+  });
+
   test('pnpm start and pnpm doctor warn about such names', () => {
     expect(readFileSync(join(root, 'scripts', 'soldeck', 'start.ts'), 'utf8')).toContain('unknownSettingLines(env)');
     expect(readFileSync(join(root, 'scripts', 'soldeck', 'doctor.ts'), 'utf8')).toContain('unknownSoldeckSettings(env)');

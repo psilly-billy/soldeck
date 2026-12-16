@@ -81,7 +81,7 @@ show(await checkEnvFilePrivacy(rootDir));
 {
   const unknown = unknownSoldeckSettings(env);
   show(unknown.length
-    ? { title: 'Settings', status: 'warn', need: 'now', detail: `${unknown.join(', ')}: not read by Soldeck, so ${unknown.length === 1 ? 'it has' : 'they have'} no effect`,
+    ? { title: 'Settings', status: 'warn', detail: `${unknown.join(', ')}: not read by Soldeck, so ${unknown.length === 1 ? 'it has' : 'they have'} no effect`,
       fix: unknownSettingLines(env).map(line => line.replace(/^Warning: /, '')) }
     : { title: 'Settings', status: 'pass', detail: 'every SOLDECK_ setting that is set is one Soldeck reads' });
 }
