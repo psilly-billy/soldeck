@@ -25,7 +25,8 @@ export interface GoogleErrorPayload {
 }
 
 export type GoogleRefusalKind =
-  | 'permission' | 'org_policy' | 'deny_policy' | 'iam_condition' | 'service_disabled' | 'user_project_denied' | 'other';
+  | 'permission' | 'org_policy' | 'deny_policy' | 'iam_condition' | 'service_disabled' | 'user_project_denied' | 'billing_disabled'
+  | 'other';
 
 export interface GoogleRefusal {
   kind: GoogleRefusalKind;
@@ -65,6 +66,22 @@ function trimSentence(text: string) {
 function projectOf(value: string | undefined) {
   if (!value) return undefined;
   return value.replace(/^projects\//, '');
+}
+
+/**
+ * Google's wording when the project has no open billing account: ErrorInfo `BILLING_DISABLED`, a 403
+ * "billing account … is disabled", or a 400/404 "Billing account for project … is not found".
+ * Checked before the permission and not-found readings, which would send the user after an IAM role
+ * or a missing resource. A permission on a billing account (`billing.resourceAssociate`) is not this.
+ */
+const BILLING_TEXT = /BILLING_DISABLED|billing account[^.\n]{0,80}(?:not found|disabled|closed|is not open)|billing (?:must|needs to) be enabled|requires billing|billing (?:to be|is not|has not been|isn't) enabled|billing is disabled|enable billing on project/i;
+
+function billingDisabled(project: string | undefined, said: string): GoogleRefusal {
+  return {
+    kind: 'billing_disabled', reason: 'BILLING_DISABLED', project,
+    message: `Billing is turned off for ${project ?? 'this project'}, or it has no billing account. `
+      + `Link an open billing account to it (Cost & Billing links to the Google Cloud billing page), then try again.${said}`,
+  };
 }
 
 /** Pulls the permission and resource out of Google's message when ErrorInfo does not carry them. */
@@ -111,6 +128,10 @@ export function explainGoogleRefusal(status: number, payload: unknown): GoogleRe
       kind: 'user_project_denied', reason, project, permission: 'serviceusage.services.use',
       message: `Your Google account can't use ${project ?? 'that project'} for API quota (it doesn't have serviceusage.services.use there).`,
     };
+  }
+
+  if (reason === 'BILLING_DISABLED' || BILLING_TEXT.test(googleMessage)) {
+    return billingDisabled(projectOf(metadata.consumer ?? metadata.containerInfo), said);
   }
 
   // Organisation policy: FAILED_PRECONDITION (or 400/403) with a constraints/... violation.
@@ -187,6 +208,7 @@ export function explainProviderRefusal(detail: string): string | null {
   }
   const status = Number(match[1]);
   const message = match[2]!.trim();
+  if (BILLING_TEXT.test(detail)) return billingDisabled(undefined, ` Google said: ${trimSentence(message)}`).message;
   const statusText = /SERVICE_DISABLED|has not been used in project|it is disabled/i.test(detail) ? 'SERVICE_DISABLED' : undefined;
   if (statusText) {
     const api = /([a-z0-9-]+\.googleapis\.com)/.exec(detail)?.[1];

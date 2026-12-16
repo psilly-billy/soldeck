@@ -29,6 +29,40 @@ describe('plainMessage', () => {
     }
   });
 
+  // Stored by the worker, the database and the Google adapters before their wording was made plain;
+  // rows are never rewritten, so each still has to read plainly.
+  it.each([
+    ['OpenTofu apply timed out: it ran longer than 90 minutes and was stopped, together with the programs it started. Check the resource in the Google Cloud console, then try again.',
+      'Soldeck stopped making the change after 90 minutes: it took too long. The programs it started were stopped too. Check the resource in the Google Cloud console, then try again.'],
+    ['OpenTofu state rm timed out: it ran longer than 5 minutes and was stopped, together with the programs it started.',
+      'Soldeck stopped updating its records after 5 minutes: it took too long. The programs it started were stopped too.'],
+    ['OpenTofu init was stopped before it finished.', 'Soldeck stopped getting ready for the change before it finished.'],
+    ['OpenTofu verification found resources remaining: the teardown has not deleted 2 resources yet. Choose "Prepare teardown again" to make a new teardown preview of what is left.',
+      'The check after the teardown found resources remaining: the teardown has not deleted 2 resources yet. Choose "Prepare teardown again" to make a new teardown preview of what is left.'],
+    ['OpenTofu verification found resources remaining.', 'After the teardown, some resources were still in Google Cloud.'],
+    ['Another executor acquired this saved plan.', 'Another run took over this change.'],
+    ['This Environment already has an active structural change.', 'This environment already has a change in progress. Finish or discard it first.'],
+    ['Cloud Run changed after submission. The rollout must be reconciled before it can continue.',
+      'Cloud Run changed after Soldeck sent this rollout. Choose "Recheck rollout" to check the service before the rollout continues.'],
+  ])('reads %s plainly', (stored, plain) => {
+    expect(plainMessage(stored)).toBe(plain);
+    expect(plainMessage(stored)).not.toMatch(ENGINE);
+    expect(plainMessage(stored)).not.toMatch(/structural change|executor/i);
+    // Idempotent: the plain text is never mapped again.
+    expect(plainMessage(plain)).toBe(plain);
+  });
+
+  it('the worker and the Google adapters now write those messages plainly themselves', () => {
+    const sources = [
+      'apps/worker/src/tofu-command.ts', 'apps/worker/src/opentofu-destroy-runner.ts', 'apps/worker/src/opentofu-runner.ts',
+      'packages/gcp/src/gcp-deployment-adapter.ts',
+    ].map(file => readFileSync(join(process.cwd(), file), 'utf8')).join('\n');
+    for (const leaked of ['timed out: it ran longer', 'OpenTofu verification found resources remaining', 'Another executor acquired',
+      'must be reconciled']) {
+      expect(sources).not.toContain(leaked);
+    }
+  });
+
   it('replaces a known sentence inside a longer message and keeps the rest', () => {
     expect(plainMessage('The state move stopped: The OpenTofu backend lock is held.. Nothing was changed.'))
       .toBe("The state move stopped: The lock on this environment's records is still held.. Nothing was changed.");

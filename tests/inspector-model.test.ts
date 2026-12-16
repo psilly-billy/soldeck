@@ -167,6 +167,12 @@ describe('deploymentView', () => {
     expect(view.failure?.nextStep).toMatch(/build output under Technical details/);
   });
 
+  it('points a revision that did not start at the service logs', () => {
+    const view = deploymentView(deployment({ status: 'failed', rolloutSubmitted: true,
+      errorMessage: 'The user-provided container failed to start and listen on the port defined provided by the PORT=8080 environment variable within the allocated timeout.' }), context);
+    expect(view.failure).toMatchObject({ key: 'container_start', action: { label: 'Open logs', href: `/services/managed/${SVC}?tab=observability` } });
+  });
+
   it('uses the legacy environment link without a project id', () => {
     expect(deploymentView(deployment(), {}).links).toEqual([
       { label: 'Open the Service', href: `/services/managed/${SVC}` },
@@ -248,6 +254,62 @@ describe('describeFailure', () => {
 
   it('offers no Soldeck link without a project', () => {
     expect(describeFailure('PERMISSION_DENIED').action).toBeNull();
+  });
+
+  // Google's wording for a project without an open billing account arrives as a 403 or a 404, which
+  // used to read as a missing permission or a missing resource.
+  it.each([
+    'Billing account for project \'123456789\' is not found. Billing must be enabled for activation of service(s) \'run.googleapis.com\' to proceed.',
+    'googleapi: Error 403: The billing account for the owning project is disabled in state closed, accountDisabled',
+    'This API method requires billing to be enabled. Please enable billing on project #123456789 by visiting https://console.developers.google.com/billing/enable?project=123456789 then retry.',
+    'PERMISSION_DENIED: BILLING_DISABLED: Billing is disabled for project alpha-prod.',
+    'Error 403: Billing account billingAccounts/0X0X0X-0X0X0X-0X0X0X is disabled.',
+  ])('reads a billing refusal as billing, not permission or a missing resource: %s', message => {
+    const result = describeFailure(message, context);
+    expect(result.key).toBe('billing');
+    expect(result.action).toEqual({ label: 'Open Cost & Billing', href: `/projects/${CT}?tab=billing&env=${ENV}` });
+    expect(result.cause).toMatch(/Billing is turned off/);
+  });
+
+  it('does not read a billing permission as a billing problem', () => {
+    expect(describeFailure("Permission 'billing.resourceAssociate' denied on billing account", context).key).toBe('permission');
+  });
+
+  const logs = { ...context, resourceHref: `/services/managed/${SVC}`, logsHref: `/services/managed/${SVC}?tab=observability` };
+
+  it.each([
+    "Revision 'web-00002-abc' is not ready and cannot serve traffic. The user-provided container failed to start and listen on the port defined provided by the PORT=8080 environment variable within the allocated timeout. This can happen when the container port is misconfigured or if the timeout is too short. The health check timeout can be extended.",
+    'Ready condition status changed to False for Revision web-00002-abc with message: Container failed to start. Failed to start and then listen on the port defined by the PORT environment variable.',
+    'Default STARTUP TCP probe failed 1 time consecutively for container "web-1" on port 8080. The instance was not started.',
+  ])('reads a container that did not start as such, never as "try again": %s', message => {
+    const result = describeFailure(message, logs);
+    expect(result.key).toBe('container_start');
+    expect(result.cause).not.toMatch(/did not respond in time/);
+    expect(result.nextStep).toMatch(/Port/);
+    expect(result.action).toEqual({ label: 'Open logs', href: `/services/managed/${SVC}?tab=observability` });
+  });
+
+  it.each([
+    'Memory limit of 512 MiB exceeded with 530 MiB used. Consider increasing the memory limit, see https://cloud.google.com/run/docs/configuring/memory-limits',
+    "Revision 'web-00003-xyz' is not ready and cannot serve traffic. Container terminated: OOMKilled.",
+    'The container was terminated because it ran out of memory.',
+  ])('reads an out-of-memory stop as such: %s', message => {
+    const result = describeFailure(message, logs);
+    expect(result.key).toBe('out_of_memory');
+    expect(result.nextStep).toMatch(/Memory/);
+    expect(result.action?.href).toBe(`/services/managed/${SVC}?tab=observability`);
+  });
+
+  it('classifies plain-language timeout messages as timeout', () => {
+    const result = describeFailure('Soldeck stopped making the change after 90 minutes: it took too long. Check Activity and the Google Cloud Console to see what changed.', context);
+    expect(result.key).toBe('timeout');
+  });
+
+  it('falls back to the service, then to no link, when there is no logs link', () => {
+    const message = 'Container failed to start.';
+    expect(describeFailure(message, { ...context, resourceHref: '/services/managed/x' }).action)
+      .toEqual({ label: 'Open the service', href: '/services/managed/x' });
+    expect(describeFailure(message, context).action).toBeNull();
   });
 });
 

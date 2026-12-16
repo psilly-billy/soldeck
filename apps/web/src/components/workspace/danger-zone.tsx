@@ -40,6 +40,16 @@ import { heldLockId, ReleaseLockExplanation, releaseLockConfirmation } from './s
 
 const SETTLED = new Set<EnvironmentTeardownRun['status']>(['destroyed', 'failed', 'discarded']);
 
+/** The expanded row's cost scan line when the scan listed nothing. A scan that never ran never reads as clean. */
+export function teardownScanText(run: Pick<EnvironmentTeardownRun, 'status' | 'remainingBillableCount'>): string {
+  if (run.status === 'discarded') return 'No scan ran. Discarding changed nothing.';
+  if (run.status === 'failed') return 'The teardown failed. Run a cost scan from Cost & Billing to check what remains.';
+  if (run.remainingBillableCount === null || run.remainingBillableCount === undefined) {
+    return 'The cost scan did not run, so what is left is not known. Run a cost scan from Cost & Billing to check.';
+  }
+  return 'The cost scan found nothing left behind.';
+}
+
 function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
@@ -92,7 +102,7 @@ export function TeardownRecoveryControls({ run }: { run: EnvironmentTeardownRun 
       )}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" type="button" variant="outline" disabled={pending || !confirmed} onClick={() => void reconcile('reverify_and_resume')}>
-          Verify &amp; resume cost scan
+          Check again and continue
         </Button>
         <Button size="sm" type="button" disabled={pending || !confirmed} onClick={() => void reconcile('replan')}>
           Prepare teardown again
@@ -179,7 +189,7 @@ function TeardownRow({ run }: { run: EnvironmentTeardownRun }) {
           {run.errorMessage && (
             <InlineAlert
               tone={run.status === 'destroying' ? 'warning' : 'danger'}
-              title={run.status === 'destroying' ? 'Waiting for Google Cloud network release (auto-retry scheduled)' : 'What went wrong'}
+              title={run.status === 'destroying' ? 'Latest problem while destroying' : 'What went wrong'}
             >
               <ErrorText text={run.errorMessage} lines={4} />
             </InlineAlert>
@@ -212,7 +222,7 @@ function TeardownRow({ run }: { run: EnvironmentTeardownRun }) {
                   />
                 </Panel>
               ) : (
-                <p className="text-xs text-muted-foreground">{run.status === 'failed' ? 'The teardown failed. Run a cost scan from Cost & Billing to check what remains.' : 'The cost scan found nothing left behind.'}</p>
+                <p className="text-xs text-muted-foreground" data-testid="teardown-scan-result">{teardownScanText(run)}</p>
               )}
             </div>
           )}

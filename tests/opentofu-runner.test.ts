@@ -139,7 +139,7 @@ test.each([
     if (failure === 'partial') {
       // What is left is read from the saved check plan, so the user is told what it found.
       await expect(runner.reconcileEnvironmentDestroy(context, plan)).resolves.toEqual({ outcome: 'recovery_required',
-        reason: expect.stringContaining('OpenTofu verification found resources remaining: the teardown has not deleted one resource yet.') });
+        reason: expect.stringContaining('The check after the teardown found resources remaining: the teardown has not deleted one resource yet.') });
     }
   });
 });

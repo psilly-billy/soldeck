@@ -301,7 +301,7 @@ describe('audited structural recovery', () => {
       return result;
     });
     const apply = adapter.applyEnvironment(environment, planRef);
-    const rejected = expect(apply).rejects.toThrow(phase === 'pending' ? 'Another executor acquired' : 'lease expired');
+    const rejected = expect(apply).rejects.toThrow(phase === 'pending' ? 'Another run took over this change' : 'lease expired');
     try {
       await recorded;
       if (phase === 'running') {

@@ -42,4 +42,10 @@ describe('a teardown that stopped on a lock Soldeck could not prove free', () =>
     render(<TeardownRecoveryControls run={{ ...run, recoveryReason: 'OpenTofu could not reach Google Cloud.' }} />);
     expect(screen.queryByRole('button', { name: 'Release the lock and check again' })).toBeNull();
   });
+
+  it('names the recheck as every other recovery does', () => {
+    render(<TeardownRecoveryControls run={run} />);
+    expect(screen.getByRole('button', { name: 'Check again and continue' })).toBeTruthy();
+    expect(screen.queryByText(/resume cost scan/i)).toBeNull();
+  });
 });

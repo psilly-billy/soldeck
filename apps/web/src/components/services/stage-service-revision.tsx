@@ -45,6 +45,10 @@ export function StageServiceRevision({
   const [resolved, setResolved] = useState<ResolvedImage | null>(null);
   const [recheck, setRecheck] = useState(0);
   const confirmationName = protectedName ?? (action === 'mark_failed' ? serviceName : image.trim());
+  // Staging an image in a Standard environment asks for nothing more than the Deploy page does: the
+  // image entered once is sent as its own confirmation, which the server still checks.
+  const imageConfirmsItself = action === 'stage_image' && !protectedName;
+  const typedConfirmation = imageConfirmsItself ? image.trim() : confirmationText;
   const imageProblem = action === 'stage_image' && image.trim() ? imageReferenceProblem(image) : null;
 
   async function submit(body: object) {
@@ -93,7 +97,7 @@ export function StageServiceRevision({
               </InlineAlert>
               {/* Shown to everyone; disabled with the reason when the Google account cannot update the Service. */}
               <div className="flex flex-wrap gap-2">
-                <GatedButton type="button" size="sm" reason={permissionReason} disabled={submitting} onClick={() => void recover('recheck')}>Resume rollout recovery</GatedButton>
+                <GatedButton type="button" size="sm" reason={permissionReason} disabled={submitting} onClick={() => void recover('recheck')}>Recheck rollout</GatedButton>
                 <GatedButton type="button" size="sm" variant="outline" reason={permissionReason} disabled={submitting} onClick={() => { setAction('mark_failed'); setConfirmationText(''); }}>
                   Mark rollout failed
                 </GatedButton>
@@ -135,7 +139,7 @@ export function StageServiceRevision({
           event.preventDefault();
           if (action === 'mark_failed') void recover('mark_failed');
           else if (action === 'stage_git') void submit({ action: 'deploy', mode: 'candidate', reviewedSource: gitSource?.config, confirmationText });
-          else void submit({ action: 'stage_image', image: image.trim(), confirmationText, ...withExpectedDigest(image, resolved) });
+          else void submit({ action: 'stage_image', image: image.trim(), confirmationText: typedConfirmation, ...withExpectedDigest(image, resolved) });
         }}>
           {action === 'stage_image' ? (
             <ImagePicker value={image} onChange={setImage} projectId={cloudTargetId} region={region} onResolved={setResolved} recheck={recheck} />
@@ -146,14 +150,15 @@ export function StageServiceRevision({
                 : ' Pre-deploy migration Job is disabled.'}
             </p>
           ) : <p>Check that the Cloud Run update has settled before releasing the rollout lock.</p>}
-          <label className="grid gap-1 break-all">
-            {protectedName ? `Enter the exact Environment name, ${protectedName}` : action === 'mark_failed'
-              ? `Enter the exact Service name, ${serviceName}` : 'Type the image again to confirm'}
-            <Input value={confirmationText} onChange={event => setConfirmationText(event.target.value)} required />
-          </label>
+          {!imageConfirmsItself && (
+            <label className="grid gap-1 break-all">
+              {protectedName ? `Enter the exact Environment name, ${protectedName}` : `Enter the exact Service name, ${serviceName}`}
+              <Input value={confirmationText} onChange={event => setConfirmationText(event.target.value)} required />
+            </label>
+          )}
           <div className="flex gap-2">
             <Button type="submit" size="sm"
-              disabled={submitting || !confirmationName || confirmationText !== confirmationName || Boolean(imageProblem)
+              disabled={submitting || !confirmationName || typedConfirmation !== confirmationName || Boolean(imageProblem)
                 || (action === 'stage_image' && !image.trim())}>
               {action === 'mark_failed' ? 'Confirm failure' : 'Confirm staging'}
             </Button>

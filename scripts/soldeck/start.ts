@@ -31,6 +31,7 @@ import { buildCommand, startCommands, type StartCommand } from './start-commands
 import { backupBeforeMigration, failedMigrationBackupLines, migrationBackupLines } from './backup-run';
 import { autoBackupEnabled, MIGRATION_BACKUP_CHECKED_SETTING, SKIP_BACKUP_SETTING, skipBackupRequested } from './backup-policy';
 import { secureEnvFile } from './env-privacy';
+import { securePrivateFolders } from './folder-privacy';
 import { openChoiceFromArgs, readyLines, repeatUntilDone, shouldOpenBrowser } from './start-open';
 import { accessDirectory, browserWasLinked } from '../../packages/core/src/local-access-key';
 import { browserOpeningUnavailable, openInBrowser } from '../../packages/core/src/local-access-open';
@@ -44,6 +45,10 @@ process.stderr.on('error', () => undefined);
 
 const rootDir = rootDirFrom(import.meta.url);
 const env = loadRootEnv(rootDir);
+if ((process.env.VITEST ?? env.VITEST)?.trim()) {
+  console.error('Refusing to start Soldeck while VITEST is set in the environment. Unset VITEST and run again.');
+  process.exit(2);
+}
 const args = process.argv.slice(2);
 const portIndex = args.findIndex(a => a === '--port' || a.startsWith('--port='));
 const port = portIndex === -1
@@ -302,6 +307,14 @@ async function buildIfNeeded(): Promise<void> {
   if (privacy.status === 'warn') {
     console.error(`Warning: ${privacy.detail}.`);
     for (const step of privacy.fix ?? []) console.error(`  Fix: ${step}`);
+  }
+}
+{
+  const folders = await securePrivateFolders(rootDir, env);
+  if (folders.changed && folders.status !== 'warn') console.log(`${folders.detail}.`);
+  if (folders.status === 'warn') {
+    console.error(`Warning: ${folders.detail}.`);
+    for (const step of folders.fix ?? []) console.error(`  Fix: ${step}`);
   }
 }
 

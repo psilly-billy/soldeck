@@ -273,8 +273,25 @@ describe('Deploy flow: target service', () => {
 
   it('says a template creates new resources only and does not change the chosen service', () => {
     flow({ initialSource: 'template', initialTarget: 'svc-9' });
-    expect(screen.getByText(/infrastructure only: your code is not deployed, and web is not changed/)).toBeTruthy();
+    // Some blueprints run a ready-made app (n8n, Umami), so the page must not say "infrastructure only".
+    expect(screen.getByText(/Some deploy a ready-made app; others set up infrastructure for your own code\. web is not changed/)).toBeTruthy();
+    expect(screen.queryByText(/infrastructure only/)).toBeNull();
     expect(screen.getByRole('link', { name: /Browse blueprints/ })).toBeTruthy();
+  });
+
+  it('warns before deploying when the project has no billing account or billing is turned off', () => {
+    flow({ initialSource: 'image', billingOff: 'unlinked' });
+    const warning = screen.getByTestId('deploy-billing-off');
+    expect(screen.getByText('This project has no billing account')).toBeTruthy();
+    expect(warning.textContent).toContain('Most deploys and new resources fail until you link a billing account.');
+    expect(within(warning).getByRole('link', { name: 'Open Cost & Billing' }).getAttribute('href'))
+      .toBe('/projects/t-1?tab=billing&env=env-1');
+    cleanup();
+    flow({ initialSource: 'image', billingOff: 'disabled' });
+    expect(screen.getByText('Billing is turned off for this project')).toBeTruthy();
+    cleanup();
+    flow({ initialSource: 'image' });
+    expect(screen.queryByTestId('deploy-billing-off')).toBeNull();
   });
 });
 
@@ -317,6 +334,11 @@ describe('Deploy flow: container image', () => {
     const calls = stubApi();
     await renderImage();
     expect((screen.getByTestId('advanced-sizing') as HTMLDetailsElement).open).toBe(false);
+    // Port is shown under the image, not hidden in Advanced: an image on another port fails to start.
+    const port = screen.getByLabelText(/^Port/) as HTMLInputElement;
+    expect(port.value).toBe('8080');
+    expect(screen.getByTestId('advanced-sizing').contains(port)).toBe(false);
+    expect(within(screen.getByRole('region', { name: 'Image' })).getByLabelText(/^Port/)).toBe(port);
     fillImageForm();
     expect((screen.getByLabelText(/Service name/) as HTMLInputElement).value).toBe('web');
     fireEvent.click(screen.getByRole('button', { name: /^Deploy$/ }));
@@ -346,8 +368,8 @@ describe('Deploy flow: container image', () => {
     await renderImage();
     fillImageForm();
     fireEvent.change(screen.getByLabelText(/Service name/), { target: { value: 'api' } });
-    fireEvent.click(screen.getByText('Advanced'));
     fireEvent.change(screen.getByLabelText(/^Port/), { target: { value: '3000' } });
+    fireEvent.click(screen.getByText('Advanced'));
     fireEvent.change(screen.getByLabelText(/Maximum concurrency/), { target: { value: '40' } });
     expect(screen.getByTestId('deploy-summary').textContent)
       .toBe("Creates a new authenticated service api: reachable from the internet, but only by callers with Google Cloud permission to call it. Scales 0–3 instances and sends 100% of traffic to the new revision.");

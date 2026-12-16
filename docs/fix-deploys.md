@@ -6,7 +6,8 @@ Find out why a deploy, a GitHub build, a migration or a rollout failed or waits,
 > - If a step fails, traffic stays on the revision that worked.
 > - An image refused under the field: check the name, the tag, that it is public, and that it is built for linux/amd64.
 > - A failed build or migration: open the deploy on the **Deployments** tab and load its output.
-> - A revision that does not start: open the service's **Logs & Metrics** tab and choose **Errors**.
+> - A revision that does not start: open the service's **Logs & Metrics** tab and choose **Errors**. Check that **Port** matches the port the app listens on.
+> - Most deploys fail while the project has no billing account or billing is turned off: Overview and the Deploy page say so first.
 > - A rollout that does not move: check **System health** first, then use the recovery buttons on the deploy.
 
 A deploy puts a new image on a service or job. Soldeck checks the image first, builds it with Cloud Build when it comes from GitHub, runs a pre-deploy migration job if you set one, then starts a new revision (one deployed version of a service) with no traffic and moves traffic to it only once Cloud Run says it is ready. If a step fails, the traffic stays where it was.
@@ -27,6 +28,12 @@ flowchart TD
 ```
 
 The environment's **Deployments** tab lists every deploy with its build, migration and rollout, and the recovery buttons named below. See [Service operations](service-operations.md#cloud-run-service-operations) for the permissions each read needs.
+
+## Billing is off
+
+| What you see | Cause and fix |
+|---|---|
+| "Billing is turned off for this Google Cloud project, or it has no billing account." in the inspector, "This project has no billing account" or "Billing is turned off for this project" on Overview or the Deploy page, or Google's "Billing account for project … is not found", "billing account … is disabled", "This API method requires billing to be enabled" | Google Cloud refuses to create most things in a project without an open billing account. Open **Cost & Billing**: its **GCP Billing** link opens the project's billing page in the Google Cloud console, where you link an open billing account or turn billing back on. Then deploy again. Linking needs `billing.resourceAssociate` on the billing account. See [Creating a project](projects.md#creating-a-project). |
 
 ## The image is refused
 
@@ -71,7 +78,9 @@ When you deploy to a **New service**, Soldeck first sets the service up with a c
 
 | What you see | Cause and fix |
 |---|---|
-| The deploy ended as failed with Cloud Run's reason, and traffic stayed on the earlier revision | The container started but did not become ready. Open the service's **Logs & Metrics** tab and choose **Errors**. Usual causes: the app listens on another port than the service's (8080 unless you changed it under **Advanced**), it exits at start because a variable or secret is missing, or it needs more memory. Fix the image or the service's settings, then deploy again. |
+| "The container did not start: it stopped on its own, or it listens on a different port than the service's Port setting." (Cloud Run: "The user-provided container failed to start and listen on the port defined provided by the PORT=8080 environment variable within the allocated timeout") | Trying again without a change does not help. Open the service's **Logs & Metrics** tab and choose **Errors**. Usual causes: the app listens on another port than the service's **Port** (8080 unless you changed it when you deployed; the official `nginx` image, for example, listens on 80), or it exits at start because a variable or secret is missing. Fix the image or the service's settings, then deploy again. |
+| "The container used more memory than the service allows, so Cloud Run stopped it." (Cloud Run: "Memory limit of 512 MiB exceeded …") | Open **Logs & Metrics** to see what used the memory. Give the service more **Memory** in its settings, or make the app use less, then deploy again. |
+| The deploy ended as failed with another reason from Cloud Run, and traffic stayed on the earlier revision | The container started but did not become ready. Open the service's **Logs & Metrics** tab and choose **Errors**. Fix the image or the service's settings, then deploy again. |
 | A settings change ended as failed with a message that names the revision and where traffic is | The new settings made a revision that did not start, so no traffic moved. Correct the settings and apply again, or deploy again. See [Settings changes and traffic](service-operations.md#settings-changes-and-traffic). |
 | You want the earlier version back | On the service's **Deployments** tab choose **Send 100% here** on a revision that worked, or **Restore deployment baseline**. This pauses automatic promotion until you choose **Resume auto-promotion**, and does not undo database migrations. See [Deploy history, traffic and rollback](services.md#deploy-history-traffic-and-rollback). |
 

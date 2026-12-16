@@ -55,7 +55,7 @@ function NeedsAttention({ disconnected }: { disconnected: boolean }) {
   } = useWorkspace();
   const { access, loading: accessLoading } = useProjectAccess();
   const drift = useOpenDrift();
-  const { issue: billingIssue, loaded: billingLoaded } = useBillingAccessStatus(target.id, !disconnected);
+  const { issue: billingIssue, billingOff, loaded: billingLoaded } = useBillingAccessStatus(target.id, !disconnected);
   const now = useNow(60000);
   const openTarget = useOpenAttentionTarget();
 
@@ -75,7 +75,8 @@ function NeedsAttention({ disconnected }: { disconnected: boolean }) {
     disconnected,
     accountAccess: access,
     billingIssue,
-  }), [access, architectureSummary, billingIssue, deployments, disconnected, drift, environment.id, liveDatabaseStates, liveItems, now, operations, resourceName, resources, target.id]);
+    billingOff,
+  }), [access, architectureSummary, billingIssue, billingOff, deployments, disconnected, drift, environment.id, liveDatabaseStates, liveItems, now, operations, resourceName, resources, target.id]);
 
   // Every source the list is built from must have answered once, or rows would pop in one by one
   // after "Nothing needs attention" was already shown.

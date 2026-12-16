@@ -14,7 +14,7 @@ function diagnosticMessage(phase: DiagnosticPhase, status: DeploymentDiagnostics
     case 'no_data': return phase === 'build'
       ? 'Cloud Logging returned no build output. Cloud Build may store its logs in Cloud Storage.'
       : 'Cloud Logging returned no output for this Job execution. Recent entries can take time to appear.';
-    case 'denied': return 'The project lacks permission to read these provider diagnostics.';
+    case 'denied': return 'Your Google account does not have permission to read these logs.';
     case 'unavailable': return 'Provider diagnostics are unavailable for this Deployment.';
     case 'not_submitted': return phase === 'build'
       ? 'No Cloud Build submission was recorded for this Deployment.'

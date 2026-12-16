@@ -7,12 +7,13 @@ import {
   githubWebhookSubscriptionConfig,
   summarizeSubscriptionError,
 } from '../apps/worker/src/github-webhook-subscription';
-import { userCredentials } from '../packages/gcp/src/gcp-user-credentials';
+import { resetQuotaProjectMemory, userCredentials } from '../packages/gcp/src/gcp-user-credentials';
 
 /** The signed-in Google account's token (the process-wide credentials, stubbed). */
 const useTestToken = () => vi.spyOn(userCredentials, 'getAccessToken').mockResolvedValue('test-runtime-token');
 
 afterEach(() => {
+  resetQuotaProjectMemory();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -198,4 +199,99 @@ test('logs HTTP 404 once with missing resource and env vars, waits quietly on a 
   expect(warnings[1]).toContain('projects/example-sandbox-project/subscriptions/soldeck-github-app-local');
   expect(warnings[1]).toContain('SOLDECK_GITHUB_APP_WEBHOOK_SUBSCRIPTION');
   expect(logs.some(line => line.includes('is now reachable'))).toBe(true);
+});
+
+test('sends x-goog-user-project on Secret Manager and Pub/Sub calls and falls back once on USER_PROJECT_DENIED', async () => {
+  useTestToken();
+  const controller = new AbortController();
+  const seen: Array<{ url: string; quotaProject: string | null }> = [];
+  let deniedOnce = false;
+
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    const quotaProject = headers.get('x-goog-user-project');
+    seen.push({ url, quotaProject });
+    if (url.endsWith(':access') && !deniedOnce) {
+      deniedOnce = true;
+      return new Response(JSON.stringify({ error: { status: 'PERMISSION_DENIED', details: [{ reason: 'USER_PROJECT_DENIED' }] } }), { status: 403 });
+    }
+    if (url.endsWith(':access')) {
+      return Response.json({ payload: { data: Buffer.from('webhook-secret').toString('base64') } });
+    }
+    if (url.endsWith(':pull')) {
+      return Response.json({ receivedMessages: [{ ackId: 'ack-1', message: { data: Buffer.from('{}').toString('base64') } }] });
+    }
+    if (url.endsWith(':acknowledge')) {
+      controller.abort();
+      return Response.json({});
+    }
+    return new Response('unexpected', { status: 500 });
+  }));
+
+  await consumeGitHubWebhookSubscription(
+    {
+      subscription: 'projects/webhook-proj/subscriptions/github-hook',
+      secretVersion: 'projects/webhook-proj/secrets/github-hook/versions/1',
+    },
+    async () => undefined,
+    controller.signal,
+    undefined,
+    {
+      logger: { log: () => undefined, warn: () => undefined },
+      sleep: async () => undefined,
+    },
+  );
+
+  // First call sent x-goog-user-project, got USER_PROJECT_DENIED, then retried without it and remembered refusal.
+  expect(seen[0]).toEqual({
+    url: 'https://secretmanager.googleapis.com/v1/projects/webhook-proj/secrets/github-hook/versions/1:access',
+    quotaProject: 'webhook-proj',
+  });
+  expect(seen[1]).toEqual({
+    url: 'https://secretmanager.googleapis.com/v1/projects/webhook-proj/secrets/github-hook/versions/1:access',
+    quotaProject: null,
+  });
+  expect(seen[2]).toEqual({
+    url: 'https://pubsub.googleapis.com/v1/projects/webhook-proj/subscriptions/github-hook:pull',
+    quotaProject: null,
+  });
+  expect(seen[3]).toEqual({
+    url: 'https://pubsub.googleapis.com/v1/projects/webhook-proj/subscriptions/github-hook:acknowledge',
+    quotaProject: null,
+  });
+
+  // Fresh quota memory: every request carries x-goog-user-project.
+  resetQuotaProjectMemory();
+  seen.length = 0;
+  const controller2 = new AbortController();
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    seen.push({ url, quotaProject: headers.get('x-goog-user-project') });
+    if (url.endsWith(':access')) return Response.json({ payload: { data: Buffer.from('webhook-secret').toString('base64') } });
+    if (url.endsWith(':pull')) {
+      controller2.abort();
+      return Response.json({ receivedMessages: [] });
+    }
+    return Response.json({});
+  }));
+
+  await consumeGitHubWebhookSubscription(
+    {
+      subscription: 'projects/webhook-proj/subscriptions/github-hook',
+      secretVersion: 'projects/webhook-proj/secrets/github-hook/versions/1',
+    },
+    async () => undefined,
+    controller2.signal,
+    undefined,
+    {
+      logger: { log: () => undefined, warn: () => undefined },
+      sleep: async () => undefined,
+    },
+  );
+  expect(seen).toEqual([
+    { url: 'https://secretmanager.googleapis.com/v1/projects/webhook-proj/secrets/github-hook/versions/1:access', quotaProject: 'webhook-proj' },
+    { url: 'https://pubsub.googleapis.com/v1/projects/webhook-proj/subscriptions/github-hook:pull', quotaProject: 'webhook-proj' },
+  ]);
 });

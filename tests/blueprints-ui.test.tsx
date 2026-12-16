@@ -100,7 +100,7 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
     await act(async () => { await Promise.resolve(); });
 
     // Disclaimer appears once in the header, slugs are hidden on cards, and "Applications" category is labelled "Web apps"
-    expect(screen.getAllByText(/Blueprints provision infrastructure only/i)).toHaveLength(1);
+    expect(screen.getAllByText(/Some blueprints deploy a ready-made app; others set up infrastructure for your own code\./i)).toHaveLength(1);
     expect(screen.queryByText('web-app-postgres')).toBeNull();
     expect(screen.getByRole('button', { name: 'Web apps' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Applications' })).toBeNull();
@@ -134,7 +134,7 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
 
     // Switching to project with zero environments shows initialization link
     fireEvent.change(projectSelect, { target: { value: 'target-2' } });
-    expect(screen.getByText(/Project workspace Environment not initialized/i)).toBeTruthy();
+    expect(screen.getByText(/This project has no environment yet/)).toBeTruthy();
     expect(screen.getByRole('link', { name: /Open proj-beta workspace/i })).toBeTruthy();
 
     // Switch back to Standard environment on target-1 and launch
@@ -285,5 +285,69 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
     expect(launches).toEqual([expect.objectContaining({
       blueprintId: BLUEPRINT_CATALOG[0].id, params: expect.objectContaining({ exposure: 'public' }), confirmPublicAccess: true,
     })]);
+  });
+
+  it('shows n8n\'s proxy command while Authenticated and its own risk in the Public confirmation', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn((input: string | URL) => {
+      const url = String(input);
+      if (url.includes('/access')) return Promise.resolve(jsonResponse(accessAnswer({ granted: allBut() })));
+      if (url === '/api/blueprints') return Promise.resolve(jsonResponse({ blueprints: BLUEPRINT_CATALOG }));
+      if (url.endsWith('/blueprints/preview')) {
+        return Promise.resolve(jsonResponse({ blueprint: BLUEPRINT_CATALOG[0], resources: [], canLaunch: true, blockers: [] }));
+      }
+      return Promise.resolve(jsonResponse({ error: 'Not checked' }, 503));
+    }));
+    render(<BlueprintsClient options={sampleOptions} onNavigate={pushMock} />);
+    await act(async () => { await Promise.resolve(); });
+    const n8nIndex = BLUEPRINT_CATALOG.findIndex(blueprint => blueprint.id === 'n8n-automation');
+    fireEvent.click(screen.getAllByRole('button', { name: /Configure & launch/i })[n8nIndex]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    fireEvent.change(screen.getByLabelText('Name prefix'), { target: { value: 'demo' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+
+    expect(screen.getByLabelText('Database tier')).toBeTruthy();
+    const command = screen.getByTestId('blueprint-proxy-command');
+    expect(command.textContent).toMatch(/^gcloud run services proxy demo-n8n --region=<region> --project=/);
+    expect(screen.getByText(/Through the proxy, open n8n and create its owner account/)).toBeTruthy();
+    expect(screen.queryByText(/Open the service address/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('radio', { name: /Public/ }));
+    expect(screen.getByTestId('public-app-warning').textContent).toMatch(/anyone who finds the address can claim it/);
+    expect(screen.queryByTestId('blueprint-proxy-command')).toBeNull();
+    expect(screen.getByText(/Open the service address at once and create n8n's owner account/)).toBeTruthy();
+  });
+
+  it('masks --project=<id> in the proxy command even when the stack prefix equals the project ID', async () => {
+    vi.useFakeTimers();
+    const acmeOptions = {
+      ...sampleOptions,
+      targets: [{ ...sampleOptions.targets[0], projectId: 'acme' }],
+    };
+    vi.stubGlobal('fetch', vi.fn((input: string | URL) => {
+      const url = String(input);
+      if (url.includes('/access')) return Promise.resolve(jsonResponse(accessAnswer({ granted: allBut() })));
+      if (url === '/api/blueprints') return Promise.resolve(jsonResponse({ blueprints: BLUEPRINT_CATALOG }));
+      if (url.endsWith('/blueprints/preview')) {
+        return Promise.resolve(jsonResponse({ blueprint: BLUEPRINT_CATALOG[0], resources: [], canLaunch: true, blockers: [] }));
+      }
+      return Promise.resolve(jsonResponse({ error: 'Not checked' }, 503));
+    }));
+    const { SensitiveProvider } = await import('@/components/sensitive');
+    render(
+      <SensitiveProvider initialPreferences={{ hideSensitive: true, hideProjectIds: true }}>
+        <BlueprintsClient options={acmeOptions} onNavigate={pushMock} />
+      </SensitiveProvider>,
+    );
+    await act(async () => { await Promise.resolve(); });
+    const n8nIndex = BLUEPRINT_CATALOG.findIndex(blueprint => blueprint.id === 'n8n-automation');
+    fireEvent.click(screen.getAllByRole('button', { name: /Configure & launch/i })[n8nIndex]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    fireEvent.change(screen.getByLabelText('Name prefix'), { target: { value: 'acme' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+
+    const command = screen.getByTestId('blueprint-proxy-command').textContent ?? '';
+    expect(command).toContain('gcloud run services proxy acme-n8n --region=<region> --project=');
+    expect(command).not.toContain('--project=acme');
   });
 });

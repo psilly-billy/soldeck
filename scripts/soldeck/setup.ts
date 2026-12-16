@@ -15,6 +15,7 @@ import {
 } from './checks';
 import { databaseUrlFromEnv, localDatabasePort } from '../../packages/db/src/local-database-url';
 import { secureEnvFile } from './env-privacy';
+import { securePrivateFolders } from './folder-privacy';
 
 const rootDir = rootDirFrom(import.meta.url);
 const color = !!process.stdout.isTTY && !process.env.NO_COLOR;
@@ -46,6 +47,8 @@ if (existsSync(webEnvLocal)) {
 }
 
 heading('Access key');
+// Create and lock the access-key folder (and .local/ when present) before checkAccessKey creates the key.
+show(await securePrivateFolders(rootDir, env));
 // The secret that makes a request to Soldeck's local port a request from you (docs/adr/0008).
 show(checkAccessKey(env));
 

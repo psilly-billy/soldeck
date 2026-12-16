@@ -133,7 +133,7 @@ export function ImagePicker({
       <Input id={inputId} value={value} onChange={event => onChange(event.target.value)} disabled={disabled}
         autoComplete="off" autoCapitalize="none" spellCheck={false} aria-describedby={hintId}
         aria-invalid={lookup.problem ? true : undefined}
-        placeholder="nginx:1.27" className="font-mono text-[13px]" />
+        placeholder="us-docker.pkg.dev/cloudrun/container/hello" className="font-mono text-[13px]" />
       <p id={hintId} className="text-xs leading-relaxed text-muted-foreground">
         An Artifact Registry image or a public image from Docker Hub, ghcr.io or quay.io, by tag or digest, for example {IMAGE_EXAMPLES}.
         Soldeck pins a tag to its digest when you deploy.

@@ -66,6 +66,10 @@ const KNOWN_SENTENCES: ReadonlyArray<readonly [string, string]> = [
   ['The OpenTofu backend lock is held.', "The lock on this environment's records is still held."],
   ['The OpenTofu backend lock could not be inspected.', 'Soldeck could not check whether another run was working on this environment.'],
   ['The OpenTofu executor still holds a live lease.', 'Another run is still working on this environment.'],
+  ['Another executor acquired this saved plan.', 'Another run took over this change.'],
+  // Refused while another change of the environment is under way (one change at a time).
+  ['This Environment already has an active structural change.', 'This environment already has a change in progress. Finish or discard it first.'],
+  ['This Environment has an active structural change, teardown, deployment, or database operation.', 'Another change, teardown, deployment, or database operation is already running in this environment.'],
   ['The previous OpenTofu executor may still be starting.', 'An earlier run may still be starting. Try again in a minute.'],
   ['The OpenTofu executor lease expired or the checkpoint changed.', 'Soldeck lost track of this run before it finished.'],
   ['The OpenTofu executor lease expired during renewal.', 'Soldeck lost track of this run before it finished.'],
@@ -117,6 +121,8 @@ const KNOWN_SENTENCES: ReadonlyArray<readonly [string, string]> = [
   // Cloud Run "reconciling" is Google's word for "still applying an update".
   ['Cloud Run Service is still reconciling. Try again once it settles.', 'Cloud Run is still updating this Service. Try again once it settles.'],
   ['Cloud Run Service is still reconciling.', 'Cloud Run is still updating this Service.'],
+  ['Cloud Run changed after submission. The rollout must be reconciled before it can continue.',
+    'Cloud Run changed after Soldeck sent this rollout. Choose "Recheck rollout" to check the service before the rollout continues.'],
   ['Unable to confirm Cloud SQL operation status; will retry reconciliation.', 'Unable to confirm the Cloud SQL operation status yet; Soldeck will check again.'],
   // Cost and audit notes.
   ['Managed Resource is in failed state and may have partial drift.', 'Its last change failed, so it may not fully match what Soldeck expects.'],
@@ -150,9 +156,29 @@ const KNOWN_SENTENCES: ReadonlyArray<readonly [string, string]> = [
   ['Cloud SQL returned an unrecognized operation status; will retry reconciliation.', 'Cloud SQL returned an operation status Soldeck does not know; Soldeck will check again.'],
 ];
 
+/** What a command step was doing, as the worker now says it (`plainTofuStep` in the worker). */
+function plainStep(step: string): string {
+  if (step === 'plan') return 'preparing the change preview';
+  if (step === 'apply') return 'making the change';
+  if (step === 'init') return 'getting ready for the change';
+  if (step === 'destroy') return 'removing resources';
+  if (step === 'import') return 'taking over the resource';
+  if (step === 'show') return 'reading its records';
+  if (step.startsWith('state')) return 'updating its records';
+  return 'the change';
+}
+
+type Replacement = string | ((match: string, ...groups: string[]) => string);
+
 /** Templates with a name, a command or an HTTP code in them. */
-const KNOWN_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+const KNOWN_PATTERNS: ReadonlyArray<readonly [RegExp, Replacement]> = [
   [/OpenTofu apply outcome is unknown\./g, 'Soldeck could not tell whether the change finished.'],
+  // A command that ran too long or was stopped (any step), in the worker's older and current wording.
+  [/OpenTofu (plan|apply|init|destroy|import|show|state \w+) timed out: it ran longer than ([^:.]+?) and was stopped, together with the programs it started\./g,
+    (_match, step: string, time: string) => `Soldeck stopped ${plainStep(step)} after ${time}: it took too long. The programs it started were stopped too.`],
+  [/OpenTofu (plan|apply|init|destroy|import|show|state \w+) was stopped before it finished\./g,
+    (_match, step: string) => `Soldeck stopped ${plainStep(step)} before it finished.`],
+  [/OpenTofu verification found resources remaining: /g, 'The check after the teardown found resources remaining: '],
   [/OpenTofu (?:plan|apply|destroy|init|import|show|state \w+) failed\. Check this project's permissions/g, "The change could not be made. Check this project's permissions"],
   [/OpenTofu (?:destroy )?(?:plan|apply|destroy|init|import|show|state \w+) failed: /g, 'The change could not be made. Details: '],
   [/OpenTofu backend exclusivity or a zero-change verification plan could not be established\./g, 'Soldeck could not confirm that no other run was working on this environment.'],
@@ -208,7 +234,9 @@ export function plainMessage<T extends string | null | undefined>(message: T): T
   if (!message) return message;
   let text: string = message;
   for (const [pattern, replacement] of SENTENCE_RULES) text = text.replace(pattern, replacement);
-  for (const [pattern, replacement] of KNOWN_PATTERNS) text = text.replace(pattern, replacement);
+  for (const [pattern, replacement] of KNOWN_PATTERNS) {
+    text = typeof replacement === 'string' ? text.replace(pattern, replacement) : text.replace(pattern, replacement);
+  }
   for (const [pattern, replacement] of SOFTENINGS) text = text.replace(pattern, replacement);
   return text as T;
 }

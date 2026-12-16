@@ -199,6 +199,10 @@ export function operationView(operation: OperationRecord, context: OperationView
     ? {
       ...describeFailure(message, {
         cloudTargetId: operation.cloudTargetId, environmentId: operation.environmentId, projectId: context.projectId, resourceHref,
+        logsHref: resourceHref && kind === 'service' && operation.resourceId
+          ? resourceDetailHref({ kind, origin: operation.ownership, id: operation.resourceId },
+            { environmentId: operation.environmentId, tab: 'observability' })
+          : null,
       }),
       message,
     }
@@ -318,6 +322,8 @@ export function deploymentView(deployment: Deployment, context: DeploymentViewCo
       ...describeFailure(message, {
         cloudTargetId: context.cloudTargetId, environmentId: deployment.environmentId, projectId: context.projectId,
         phase: phase === 'rollout' ? null : phase, resourceHref,
+        logsHref: resourceHref && kind === 'service'
+          ? resourceDetailHref({ kind, origin: 'managed', id: deployment.managedResourceId }, { tab: 'observability' }) : null,
       }),
       message,
     }

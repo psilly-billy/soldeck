@@ -40,7 +40,7 @@ API clients get HTTP `409` with code `confirmation_required`; see [Answers for A
 
 A few checks protect data and Soldeck's own records. You cannot confirm past them.
 
-- **One change at a time.** While a change is planning, waiting for approval, applying or waiting for your decision, Soldeck refuses a second one: "This Environment already has an active structural change."
+- **One change at a time.** While a change is planning, waiting for approval, applying or waiting for your decision, Soldeck refuses a second one: "This environment already has a change in progress. Finish or discard it first."
 - **The OpenTofu state lock.** Two installs never apply the same state at the same moment.
 - **Another install's resources.** "This resource is managed by another Soldeck install. Soldeck shows it read-only here and will not change it." Soldeck also refuses background work on an environment with an unresolved install conflict.
 - **Input checks.** Names, roles, members, regions and sizes must be valid before Soldeck sends anything to Google.

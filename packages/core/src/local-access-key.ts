@@ -101,7 +101,9 @@ function pause(ms: number) {
 
 /**
  * Makes a folder only this user can use. Mode bits mean nothing on Windows, where the user
- * profile's own protection applies. Elsewhere a folder that other users can open or write to is
+ * profile's own protection applies by default and `pnpm start` / `pnpm setup:local` tighten
+ * Windows access lists for custom `SOLDECK_ACCESS_DIR` and `.local/` (`scripts/soldeck/folder-privacy.ts`,
+ * checked by `pnpm doctor`). Elsewhere a folder that other users can open or write to is
  * refused: someone who can write to `links/` could make a link of their own.
  */
 function ensurePrivateFolder(folder: string): void {

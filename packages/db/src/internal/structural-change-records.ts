@@ -91,19 +91,24 @@ export async function transaction<T>(pool: Pool, run: (client: PoolClient) => Pr
     }));
   }
   const client = await pool.connect();
+  let rollbackFailed = false;
   try {
     await client.query('BEGIN');
     const result = await run(client);
     await client.query('COMMIT');
     return result;
   } catch (error) {
-    await client.query('ROLLBACK');
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      rollbackFailed = true;
+    }
     if ((error as { constraint?: string }).constraint === 'structural_change_active_environment') {
       throw new EnvironmentLockedError('This Environment already has an active structural change.');
     }
     throw error;
   } finally {
-    client.release();
+    client.release(rollbackFailed);
   }
 }
 

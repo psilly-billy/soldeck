@@ -455,9 +455,9 @@ describe('next-dev.mjs', () => {
     // Neither setting comes from the environment the tests run in; `undefined` leaves a setting out.
     const childEnv = {} as NodeJS.ProcessEnv;
     for (const [name, value] of Object.entries({ ...process.env, NODE_OPTIONS: '--no-warnings', ...env })) {
-      if (value !== undefined && name !== 'SOLDECK_LOCAL_BIND_ADDRESS' && name !== 'NEXT_TELEMETRY_DISABLED') childEnv[name] = value;
+      if (value !== undefined && name !== 'SOLDECK_LOCAL_BIND_ADDRESS' && name !== 'NEXT_TELEMETRY_DISABLED' && name !== 'VITEST') childEnv[name] = value;
     }
-    for (const name of ['SOLDECK_LOCAL_BIND_ADDRESS', 'NEXT_TELEMETRY_DISABLED']) if (env[name] !== undefined) childEnv[name] = env[name]!;
+    for (const name of ['SOLDECK_LOCAL_BIND_ADDRESS', 'NEXT_TELEMETRY_DISABLED', 'VITEST']) if (env[name] !== undefined) childEnv[name] = env[name]!;
     const app = mkdtempSync(join(tmpdir(), 'soldeck-next-dev-'));
     try {
       const bin = join(app, 'node_modules', 'next', 'dist', 'bin');
@@ -508,6 +508,16 @@ describe('next-dev.mjs', () => {
     expect(report).toMatchObject({ marker: false, options: '--no-warnings', args: ['build'], telemetry: '1' });
     expect(runWrapper(['build'], { NEXT_TELEMETRY_DISABLED: '0' }).report).toMatchObject({ telemetry: '0' });
     expect(runWrapper(['serve']).status).toBe(2);
+  }, 60_000);
+
+  test('`start` and `dev` refuse to run when VITEST is set in the environment, while `build` still runs', () => {
+    for (const command of ['start', 'dev']) {
+      const { status, stderr, report } = runWrapper([command], { VITEST: 'true' });
+      expect(status, command).toBe(2);
+      expect(report, command).toBeNull();
+      expect(stderr, command).toContain('VITEST');
+    }
+    expect(runWrapper(['build'], { VITEST: 'true' }).status).toBe(0);
   }, 60_000);
 });
 

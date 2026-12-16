@@ -5,6 +5,7 @@
 import {
   type CloudAuditItem, type CloudAuditReport, type CloudTargetBilling, type Deployment, type OperationRecord,
 } from '@soldeck/core';
+import { billingOffDetail, billingOffTitle, type ProjectBillingOff } from '@/lib/billing-state';
 import { parseTimestamp } from '@/lib/time';
 import { projectHref, resourceDetailHref, type MapView, type ResourceKindFilter } from '@/lib/workspace-urls';
 import { coverageSourceLabel } from './coverage-labels';
@@ -131,6 +132,8 @@ export interface AttentionInput {
   /** What the signed-in Google account can do in the project (`useProjectAccess().access`); null while unknown. */
   accountAccess?: Pick<GcpProjectAccess, 'level' | 'error'> | null;
   billingIssue?: string | null;
+  /** The project's billing account is missing or turned off (`projectBillingOff`). */
+  billingOff?: ProjectBillingOff | null;
 }
 
 /**
@@ -366,6 +369,23 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
       }
     }
 
+    const billingTarget: AttentionTarget = input.projectRecordId
+      ? { href: projectHref(input.projectRecordId, { tab: 'billing', env: input.environmentId }) }
+      : { tab: 'billing' };
+
+    /* No billing account, or one that is turned off: most deploys fail. */
+    if (input.billingOff) {
+      danger.push({
+        id: 'billing-off',
+        tone: 'danger',
+        title: billingOffTitle(input.billingOff),
+        detail: billingOffDetail(input.billingOff),
+        scopeLabel: 'Project',
+        action: 'Open Cost & Billing',
+        target: billingTarget,
+      });
+    }
+
     /* Billing data Soldeck cannot read. */
     if (input.billingIssue) {
       warning.push({
@@ -375,9 +395,7 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
         detail: input.billingIssue,
         scopeLabel: 'Project',
         action: 'Open Cost & Billing',
-        target: input.projectRecordId
-          ? { href: projectHref(input.projectRecordId, { tab: 'billing', env: input.environmentId }) }
-          : { tab: 'billing' },
+        target: billingTarget,
       });
     }
   }

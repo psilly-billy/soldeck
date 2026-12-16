@@ -101,7 +101,7 @@ describe('Application Default Credentials order', () => {
   it('nothing found: a sign-in error in plain words, no gcloud command, and the metadata answer is reused for a minute', async () => {
     let now = 1_000_000;
     const { fetchImpl, sent } = google();
-    const c = creds({}, fetchImpl, () => now);
+    const c = creds({ GCE_METADATA_HOST: '169.254.169.254' }, fetchImpl, () => now);
     const error = await c.getAccessToken().catch(e => e);
     expect(error).toBeInstanceOf(SignInRequiredError);
     expect(error).toBeInstanceOf(GcpCredentialsError);
@@ -115,6 +115,36 @@ describe('Application Default Credentials order', () => {
     now += 61_000;
     await c.getAccessToken().catch(() => undefined);
     expect(sent.filter(s => s.url.includes('computeMetadata'))).toHaveLength(2);
+  });
+
+  it('off GCE (no GCE_METADATA_HOST and non-GCE machine): never probes the metadata server over the network', async () => {
+    const { fetchImpl, sent } = google({ metadata: true });
+    const c = new UserCredentials({
+      env: { CLOUDSDK_CONFIG: join(dir, 'gcloud') },
+      fetchImpl,
+      platform: 'linux',
+      homeDir: dir,
+      detectGce: async () => false,
+    });
+    await expect(c.getAccessToken()).rejects.toBeInstanceOf(SignInRequiredError);
+    expect(await c.signedInAccount()).toBeNull();
+    expect((await c.describe()).source).toBe('none');
+    expect(sent).toHaveLength(0);
+  });
+
+  it('on GCE with no GCE_METADATA_HOST: calls link-local 169.254.169.254 directly, never DNS metadata.google.internal', async () => {
+    const { fetchImpl, sent } = google({ metadata: true });
+    const c = new UserCredentials({
+      env: { CLOUDSDK_CONFIG: join(dir, 'gcloud') },
+      fetchImpl,
+      platform: 'linux',
+      homeDir: dir,
+      detectGce: async () => true,
+    });
+    expect(await c.getAccessToken()).toBe('metadata-token-1');
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every(s => s.url.startsWith('http://169.254.169.254/computeMetadata/'))).toBe(true);
+    expect(sent.some(s => s.url.includes('metadata.google.internal'))).toBe(false);
   });
 
   it('GOOGLE_APPLICATION_CREDENTIALS pointing nowhere says so (no fallback to another identity)', async () => {

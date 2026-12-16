@@ -334,6 +334,12 @@ export function ContainerImageDeploy({
         <Panel className="grid gap-4 p-5">
           <ImagePicker value={image} onChange={setImage} projectId={cloudTargetId} region={region} onResolved={setResolved}
             debounceMs={imageDebounceMs} recheck={recheck} />
+          {!target && (
+            <Field label="Port" hint="The port your container listens on (default 8080). Cloud Run sends requests there, and a container that listens on another port fails to start.">
+              <Input type="number" inputMode="numeric" min={1} max={65535} value={sizing.port}
+                onChange={event => setField('port', event.target.value)} className={cn(MONO, 'sm:max-w-[10rem]')} />
+            </Field>
+          )}
         </Panel>
       </DeployStep>
 
@@ -357,12 +363,8 @@ export function ContainerImageDeploy({
 
               <details className="rounded-xl border border-border p-3" data-testid="advanced-sizing">
                 <summary className="cursor-pointer font-medium">Advanced</summary>
-                <p className="mt-1 text-xs text-muted-foreground">Port and sizing. The defaults match a new service.</p>
+                <p className="mt-1 text-xs text-muted-foreground">Sizing. The defaults match a new service.</p>
                 <div className="mt-3 grid items-start gap-4 sm:grid-cols-2">
-                  <Field label="Port" hint="The port your container listens on.">
-                    <Input type="number" inputMode="numeric" min={1} max={65535} value={sizing.port}
-                      onChange={event => setField('port', event.target.value)} className={MONO} />
-                  </Field>
                   <Field label="CPU">
                     <NativeSelect value={sizing.cpuPreset} onChange={event => {
                       const cpuPreset = event.target.value;

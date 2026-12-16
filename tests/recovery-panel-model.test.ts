@@ -71,6 +71,23 @@ describe('recovery panel model', () => {
     expect(summary.headline).not.toMatch(ENGINE_WORDS);
   });
 
+  it('blames the signed-in Google account for a missing permission, never Soldeck', () => {
+    const summary = recoverySummary({
+      errorMessage: "googleapi: Error 403: Permission 'run.services.update' denied on resource 'projects/p/locations/r/services/web', forbidden",
+      subject: 'the Service web', verbing: 'updating', lookup: () => undefined,
+    });
+    expect(summary.headline).toBe('Google Cloud refused to change the Service web because your Google account does not have permission.');
+    expect(summary.headline).not.toMatch(/Soldeck does not have/);
+  });
+
+  it('names billing turned off ahead of permission on a 403 billing error', () => {
+    const summary = recoverySummary({
+      errorMessage: 'googleapi: Error 403: The billing account for the owning project is disabled in state closed',
+      subject: 'the Service web', verbing: 'creating', lookup: () => undefined,
+    });
+    expect(summary.headline).toBe('Google Cloud refused to change the Service web because billing is turned off or not linked for this project.');
+  });
+
   it('never shows a raw id for an unknown resource and has a plain sentence without a provider error', () => {
     const unknown = recoverySummary({
       errorMessage: 'googleapi: Error 400: bad, invalid with google_storage_bucket.buckets["11111111-2222-3333-4444-555555555555"]',

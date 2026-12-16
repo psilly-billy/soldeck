@@ -193,7 +193,7 @@ Only your own user account on this computer: the web server listens on `127.0.0.
 |---|---|
 | A button is greyed out | Point at it to read the missing permission. Ask for the role, then click **Check my access again**. |
 | A change stays at **Awaiting approval** | It waits for you. Open the environment and click **Apply change**, or **Discard this change**. |
-| "This Environment already has an active structural change." | Another change is planning, waiting or applying. Finish or discard it first. See [Fix a change that waits or failed](fix-changes.md). |
+| "This environment already has a change in progress. Finish or discard it first." | Another change is planning, waiting or applying. Finish or discard it first. See [Fix a change that waits or failed](fix-changes.md). |
 | A change shows **Needs your decision** | The worker stopped during the apply. See [When the worker stops in the middle of a change](how-it-works.md#when-the-worker-stops-in-the-middle-of-a-change). |
 | A project disappeared from the list | The signed-in account cannot reach it now. Sign in with an account that can. |
 

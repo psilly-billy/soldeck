@@ -216,6 +216,9 @@ describe('the backup before a schema upgrade', () => {
     const worker = readFileSync(join(__dirname, '..', 'apps', 'worker', 'src', 'main.ts'), 'utf8');
     expect(worker.indexOf('await startAutomaticBackups(')).toBeGreaterThan(0);
     expect(worker.indexOf('await startAutomaticBackups(')).toBeLessThan(worker.indexOf('await migrate(pool)'));
+    // Worker tracks the daily backup loop and awaits it during shutdown.
+    expect(worker).toContain('daily: dailyBackups');
+    expect(worker).toContain('await dailyBackups?.catch');
   });
 });
 
@@ -233,6 +236,28 @@ describe('the worker\'s daily backup', () => {
     };
     return { context, logs, failures, recovered: () => recovered, advance: (ms: number) => { now += ms; } };
   }
+
+  test('aborting the daily backup signal cancels an in-flight dump, removes its partial file, and records no fake failure', async () => {
+    const stop = new AbortController();
+    let seenSignal: AbortSignal | undefined;
+    const deps: BackupDeps = {
+      ...fakeDeps(),
+      async runDump(_exe, _dump, out, _root, options) {
+        seenSignal = options?.signal;
+        writeFileSync(out, 'partial-bytes');
+        stop.abort();
+        options?.signal?.throwIfAborted();
+        return '';
+      },
+    };
+    const { context, failures } = clockContext(at(2026, 12, 1, 8), { deps });
+    const outcome = await dailyBackupTick({ ...context, signal: stop.signal });
+    expect(outcome).toBe('cancelled');
+    expect(seenSignal).toBe(stop.signal);
+    expect(failures).toEqual([]);
+    expect(readdirSync(dir).filter(n => n.endsWith('.partial') || n.endsWith('.dump'))).toEqual([]);
+    expect(readLastAttempt(dir, DB)).toBeNull();
+  });
 
   test('due when the newest backup of any kind is a day old, or there is none; not while off', () => {
     const now = at(2026, 12, 10, 12);

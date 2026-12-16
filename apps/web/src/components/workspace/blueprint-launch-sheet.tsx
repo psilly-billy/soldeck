@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { LoaderCircle, Rocket } from 'lucide-react';
-import { blueprintCostResources, databaseTiersIn } from '@soldeck/core';
+import { blueprintCostResources, blueprintMainResourceKey, blueprintPostDeploySteps, databaseTiersIn } from '@soldeck/core';
 import type {
   BlueprintDefinition,
   BlueprintLaunchResponse,
@@ -13,6 +13,7 @@ import type {
 import type { BlueprintTargetOption } from '@/blueprint-targets';
 import { useProjectAccess } from '@/components/project-access';
 import { maskValue, Sensitive, useSensitivePreferences } from '@/components/sensitive';
+import { CopyButton } from '@/components/services/copy-button';
 import { ExposureChoice } from '@/components/services/exposure-choice';
 import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
@@ -186,6 +187,14 @@ export function BlueprintLaunchSheet({
   const accessReason = blueprint && selectedTarget ? gate(blueprintPermissions(blueprint)) : null;
   const publicReason = selectedTarget ? gate('run.services.setIamPolicy') : null;
   const choosesPublic = params.exposure === 'public';
+  // The final steps name the main service and how to open it, for the access chosen above.
+  const mainKey = blueprint ? blueprintMainResourceKey(blueprint.id) : undefined;
+  const prefix = params.stackPrefix.trim();
+  const mainServiceName = (mainKey && preview?.resources.find(res => res.key === mainKey)?.spec.name)
+    || (prefix && mainKey ? `${prefix}-${mainKey}` : undefined);
+  const postDeploySteps = blueprint ? blueprintPostDeploySteps(blueprint.id, {
+    exposure: params.exposure, serviceName: mainServiceName, region: selectedTarget?.region, projectId: selectedTarget?.projectId,
+  }) : [];
 
   const canLaunch =
     blueprint !== null &&
@@ -306,7 +315,7 @@ export function BlueprintLaunchSheet({
                   </label>
 
                   {selectedTarget && selectedTarget.environments.length === 0 ? (
-                    <InlineAlert tone="warning" title="Project workspace Environment not initialized">
+                    <InlineAlert tone="warning" title="This project has no environment yet">
                       This project does not have an Environment yet.{' '}
                       <Link
                         href={workspaceHref(selectedTarget.id)}
@@ -381,6 +390,7 @@ export function BlueprintLaunchSheet({
                       publicReason={publicReason}
                       confirmPublic={publicConfirmed}
                       onConfirmPublicChange={setPublicConfirmed}
+                      publicWarning={blueprint.publicExposureWarning}
                       help="Applies to the main service. Authenticated is the default: the service gets a URL, and callers must sign in with Google Cloud permission to call it. You can change it later on the service page."
                     />
                   );
@@ -391,7 +401,7 @@ export function BlueprintLaunchSheet({
                     <label key={param.key} className="grid gap-1 font-medium text-foreground">
                       <span>{param.label}</span>
                       <select
-                        aria-label="Database machine size"
+                        aria-label="Database tier"
                         value={params.databaseTier ?? param.default}
                         disabled={submitting || !selectedEnv}
                         className="h-8 rounded-md border border-input bg-background px-2 font-mono text-xs"
@@ -497,7 +507,21 @@ export function BlueprintLaunchSheet({
               <h3 className="font-semibold text-foreground">Scope &amp; post-deploy steps</h3>
               <ul className="grid list-disc gap-1 pl-4 text-muted-foreground">
                 {blueprint.limitations.map((item, idx) => <li key={`lim-${idx}`}>{item}</li>)}
-                {blueprint.postDeploySteps.map((step, idx) => <li key={`step-${idx}`}>{step}</li>)}
+                {postDeploySteps.map((step, idx) => (
+                  <li key={`step-${idx}`}>
+                    {step.text}
+                    {step.command && (
+                      <span className="mt-1 flex items-center gap-1 rounded-md border border-border bg-background py-0.5 pl-2 pr-0.5" data-testid="blueprint-proxy-command">
+                        <code className="min-w-0 flex-1 break-all font-mono text-[11px] text-foreground">
+                          {hideProjectIds && selectedTarget
+                            ? step.command.replace(`--project=${selectedTarget.projectId}`, `--project=${maskValue(selectedTarget.projectId)}`)
+                            : step.command}
+                        </code>
+                        <CopyButton value={step.command} label="proxy command" />
+                      </span>
+                    )}
+                  </li>
+                ))}
               </ul>
               <p className="mt-1 text-[11px] text-muted-foreground">{blueprint.costEstimate.notes}</p>
             </section>

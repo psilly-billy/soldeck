@@ -217,6 +217,18 @@ export function tofuInitArgs(config: TofuInitConfig, identity: TofuCommandIdenti
   ];
 }
 
+/** What a command step was doing, in the words the UI uses ("making the change", not "apply"). */
+export function plainTofuStep(step: string): string {
+  if (step === 'plan') return 'preparing the change preview';
+  if (step === 'apply') return 'making the change';
+  if (step === 'init') return 'getting ready for the change';
+  if (step === 'destroy') return 'removing resources';
+  if (step === 'import') return 'taking over the resource';
+  if (step === 'show') return 'reading its records';
+  if (step.startsWith('state')) return 'updating its records';
+  return 'the change';
+}
+
 /** Short step label for error lead-ins (for example `plan`, `apply`, or `state rm`). */
 export function tofuCommandStep(args: readonly string[]): string {
   if (args[0] === 'state' && args[1] && !args[1].startsWith('-')) return `${args[0]} ${args[1]}`;
@@ -523,8 +535,8 @@ export function mapTofuCommandError(args: readonly string[], error: TofuProcessE
   const startFailure = tofuStartFailureCode(error);
   if (startFailure) return new TofuCommandFailure(tofuStartFailureMessage(context.binary ?? { configured: false }, startFailure));
   if (context.stopped === 'timeout') {
-    return new TofuCommandFailure(`OpenTofu ${step} timed out: it ran longer than ${duration(context.timeoutMs ?? TOFU_COMMAND_TIMEOUT_MS)} `
-      + 'and was stopped, together with the programs it started. Check the resource in the Google Cloud console, then try again.');
+    return new TofuCommandFailure(`Soldeck stopped ${plainTofuStep(step)} after ${duration(context.timeoutMs ?? TOFU_COMMAND_TIMEOUT_MS)}: `
+      + 'it took too long. The programs it started were stopped too. Check the resource in the Google Cloud console, then try again.');
   }
   if (context.stopped === 'abort') return new TofuCommandFailure(`OpenTofu ${step} was stopped before it finished.`);
   const output = `${error.stderr ?? ''}\n${error.stdout ?? ''}`;

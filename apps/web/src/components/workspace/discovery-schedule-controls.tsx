@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Clock, LoaderCircle, Pause, Play } from 'lucide-react';
 import type { DiscoverySchedule } from '@soldeck/core';
 import { RelativeTime } from '@/components/relative-time';
+import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { errorMessage, fetchJson, isAbortError, sendJson } from '@/lib/api';
@@ -103,7 +104,8 @@ export function DiscoveryScheduleControls({ disconnected = false }: { disconnect
                 {!schedule?.enabled && schedule?.pausedAt && (
                   <span className="text-muted-foreground" data-testid="schedule-paused-at">
                     since <RelativeTime value={schedule.pausedAt} />
-                    {schedule.pausedBy && schedule.pausedBy !== 'system' ? ` (${schedule.pausedBy})` : ''}
+                    {schedule.pausedBy && schedule.pausedBy !== 'system'
+                      ? <> (<Sensitive value={schedule.pausedBy} what="email address" />)</> : ''}
                   </span>
                 )}
                 <span className="text-muted-foreground">

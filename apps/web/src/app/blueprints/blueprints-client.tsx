@@ -110,7 +110,7 @@ export function BlueprintsClient({
       )}
 
       <InlineAlert tone="info">
-        Blueprints provision infrastructure only. Application software is not installed automatically.
+        Some blueprints deploy a ready-made app; others set up infrastructure for your own code.
       </InlineAlert>
 
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Blueprint categories">

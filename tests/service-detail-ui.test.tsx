@@ -288,7 +288,16 @@ describe('ServiceDetail UI (PR 1)', () => {
     ]);
     expect(screen.getByText('Authentication required')).toBeTruthy();
     expect(screen.getByText('Desired differs from effective')).toBeTruthy();
-    expect(screen.getByText(/Configuration differs from live GCP state/i)).toBeTruthy();
+    // Settings changed outside Soldeck: plain field names and a way to act on it, not a dead end.
+    expect(screen.getByText("Settings in Google Cloud differ from Soldeck's")).toBeTruthy();
+    expect(screen.getByText('CPU', { selector: 'span' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Review outside changes on the project Map' }).getAttribute('href'))
+      .toBe('/projects/tgt-1?tab=map&view=changes&env=env-1');
+    // Authenticated: a plain browser visit gets a 403, so the page gives the proxy command.
+    const proxy = screen.getByTestId('service-proxy');
+    expect(proxy.textContent).toMatch(/403 Forbidden/);
+    expect(proxy.textContent).toMatch(/gcloud run services proxy checkout-api --region=europe-west1 --project=/);
+    expect(within(proxy).getByRole('button', { name: 'Copy proxy command' })).toBeTruthy();
     expect(screen.getByText('NODE_ENV')).toBeTruthy();
     expect(screen.getByText(/db-url@3/)).toBeTruthy();
 
@@ -430,9 +439,11 @@ describe('ServiceDetail UI (PR 1)', () => {
     const configured = await screen.findByTestId('configured-exposure');
     expect(within(configured).getByText('Public')).toBeTruthy();
     expect(configured.textContent).toMatch(/Reachable by anyone on the internet, without signing in/);
-    await waitFor(() => expect(screen.getByText(/Configuration differs from live GCP state/i)).toBeTruthy());
-    const row = screen.getByText(/^Public access:/);
-    expect(row.textContent).toBe('Public access: Soldeck expects Anyone on the internet (allUsers), GCP is running Sign-in required');
+    await waitFor(() => expect(screen.getByText("Settings in Google Cloud differ from Soldeck's")).toBeTruthy());
+    const row = screen.getByText('Public access', { selector: 'span' }).closest('li')!;
+    expect(row.textContent).toBe('Public access: Soldeck has Anyone on the internet (allUsers), Google Cloud is running Sign-in required');
+    // Public by Soldeck's setting and Cloud Run's answer unknown: no proxy command.
+    expect(screen.queryByTestId('service-proxy')).toBeNull();
   });
 
   test('keeps revision pagination independent from a failed log filter', async () => {
@@ -553,6 +564,41 @@ test('shows a healthy submitted Cloud Build as in progress until the worker repo
   errorMessage = 'Cloud Build submission outcome is unknown.';
   fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   expect(await screen.findByText('Cloud Build awaiting recovery')).toBeTruthy();
+});
+
+test('stages an image at 0% in a Standard environment without typing the image again', async () => {
+  const image = 'us-docker.pkg.dev/cloudrun/container/hello@sha256:' + '9'.repeat(64);
+  const submissions: Record<string, unknown>[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (init?.method === 'POST') {
+      submissions.push(JSON.parse(String(init.body)));
+      return Response.json({}, { status: 202 });
+    }
+    if (url.includes('/traffic-controls')) return Response.json({ control: { autoPromotePaused: false }, activeOperations: [] });
+    if (url.includes('/deployments')) return Response.json({ sources: [{}], deployments: [] });
+    return Response.json({
+      resourceId: 'svc-1', resourceType: 'service', ownership: 'managed', nativeName: 'checkout-api',
+      region: 'europe-west1', liveStatus: 'ready', observedAt: '2026-11-28T10:01:00Z', logs: [], revisionsOrExecutions: [],
+      serviceOverview: { etag: 'live-etag', effectiveTraffic: [], desiredTraffic: [] },
+    });
+  }));
+  render(<ServiceDetail origin="managed" resourceId="svc-1" serviceName="checkout-api" region="europe-west1"
+    lastKnownStatus="healthy" consoleUrl="https://console.cloud.google.com" provisioned disconnected={false}
+    observeBaseUrl="/api/observe" target={{ id: 'target', projectId: 'demo-project', displayName: 'Demo' }}
+    environment={{ id: 'env-1', name: 'default', protectionTier: 'standard', applicationName: 'Checkout' }}
+ />);
+  const stage = await screen.findByRole('button', { name: 'Stage image' });
+  await waitFor(() => expect(stage).toHaveProperty('disabled', false));
+  fireEvent.click(stage);
+  fireEvent.change(screen.getByLabelText('Image to deploy'), { target: { value: image } });
+  expect(screen.queryByLabelText(/Type the image again/)).toBeNull();
+  const confirm = screen.getByRole('button', { name: 'Confirm staging' });
+  await waitFor(() => expect(confirm).toHaveProperty('disabled', false));
+  fireEvent.click(confirm);
+  await waitFor(() => expect(submissions[0]).toEqual({
+    action: 'stage_image', managedResourceId: 'svc-1', image, confirmationText: image,
+  }));
 });
 
 test('confirms a protected image candidate and offers promotion and exact baseline restore', async () => {

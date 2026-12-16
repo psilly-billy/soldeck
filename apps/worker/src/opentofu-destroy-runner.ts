@@ -277,7 +277,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
         const verified = parseTofuPlanView(await run(['show', '-json', verification]));
         const remaining = verified.resource_changes?.filter(resource => resource.mode === 'managed' && resource.change.actions.join(',') !== 'no-op') ?? [];
         if (remaining.length) {
-          throw new RemainingChangesError(remaining, `OpenTofu verification found resources remaining: the teardown has not deleted ${remaining.length === 1 ? 'one resource' : `${remaining.length} resources`} yet. `
+          throw new RemainingChangesError(remaining, `The check after the teardown found resources remaining: the teardown has not deleted ${remaining.length === 1 ? 'one resource' : `${remaining.length} resources`} yet. `
             + 'Choose "Prepare teardown again" to make a new teardown preview of what is left.');
         }
         return { persistedState, refreshedState: verified.prior_state ?? {} };

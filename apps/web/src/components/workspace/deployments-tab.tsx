@@ -20,7 +20,7 @@ import { deploymentWasStaged } from '../services/deployment-outcome';
 import { githubConnectionReason } from '../services/github-source-picker';
 import { initialPushDetection, PushDetectionPicker } from '../services/push-detection-picker';
 import { ElapsedTime, RelativeTime } from '@/components/relative-time';
-import { Sensitive } from '@/components/sensitive';
+import { Sensitive, SensitiveGitHubRepo } from '@/components/sensitive';
 import { StartedByText } from '@/components/started-by';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
@@ -386,7 +386,7 @@ function SourceRow({ resource, config, authorized, githubConnection, protectedNa
             {config ? (
               <>
                 <GitBranch size={12} className="shrink-0" aria-hidden="true" />
-                <span className="break-all font-mono text-[11.5px] text-foreground/85">{config.repo}</span>
+                <SensitiveGitHubRepo repository={config.repo} className="break-all font-mono text-[11.5px] text-foreground/85" />
                 <span>@</span>
                 <span className="break-all font-mono text-[11.5px] text-foreground/85">{config.branch}</span>
                 <Dot />
@@ -490,7 +490,7 @@ function SourceRow({ resource, config, authorized, githubConnection, protectedNa
       )}
       {review && config && (
         <form className="mt-2 grid gap-2 text-xs" onSubmit={event => { event.preventDefault(); void deploy(); }}>
-          <p>Deploy the current branch tip of {config.repo} @ {config.branch}. Pre-deploy migration Job {migrationJob || config.preDeployMigrationJobId || 'none'}.</p>
+          <p>Deploy the current branch tip of <SensitiveGitHubRepo repository={config.repo} /> @ {config.branch}. Pre-deploy migration Job {migrationJob || config.preDeployMigrationJobId || 'none'}.</p>
           <label className="grid gap-1">
             Enter {protectedName} to confirm
             <Input value={confirmationText} onChange={event => setConfirmationText(event.target.value)} required />

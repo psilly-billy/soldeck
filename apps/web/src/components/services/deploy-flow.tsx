@@ -3,8 +3,8 @@
 /**
  * The one Deploy flow of an environment, in four numbered steps:
  *
- * 1. Source: a GitHub repository or a container image. Infrastructure-only templates (Blueprints)
- *    are a quiet footer link; `?source=template` still opens that panel.
+ * 1. Source: a GitHub repository or a container image. Blueprints (ready-made apps, or
+ *    infrastructure for your own code) are a quiet footer link; `?source=template` still opens that panel.
  * 2. Repository or Image: what to deploy.
  * 3. Service: where to deploy it, a new service or a Soldeck-managed service of this environment,
  *    and for a new service who can reach it (`service-exposure.ts`, the same default for both sources).
@@ -22,7 +22,8 @@ import { CHOICE_CARD_TITLE, CHOICE_CARDS_CONTAINER, CHOICE_CARDS_GRID_2 } from '
 import { buttonVariants } from '@/components/ui/button';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import { InlineAlert, Panel } from '@/components/workspace/primitives';
-import { blueprintsHref, deployHref, resourceDetailHref, type DeploySource } from '@/lib/workspace-urls';
+import { billingOffDetail, billingOffTitle, type ProjectBillingOff } from '@/lib/billing-state';
+import { blueprintsHref, deployHref, projectHref, resourceDetailHref, type DeploySource } from '@/lib/workspace-urls';
 import { ContainerImageDeploy } from './container-image-deploy';
 import { DeployStep } from './deploy-step';
 import { NEW_SERVICE_TARGET, NO_TRAFFIC_PARAM, type DeployTargetId, type DeployTargetService } from './deploy-target';
@@ -43,7 +44,7 @@ const SOURCES: { id: DeploySource; title: string; description: string; icon: typ
 
 export function DeployFlow({
   cloudTargetId, region, environmentId, environments, initialSource = 'github', protectedName, reviewChanges = false, canInstall, githubSetup, githubUnavailable,
-  services = [], initialTarget = NEW_SERVICE_TARGET, initialPromote = true, targetNotice,
+  services = [], initialTarget = NEW_SERVICE_TARGET, initialPromote = true, targetNotice, billingOff = null,
 }: {
   cloudTargetId: string;
   /** The project's region: where a new service goes, and the prices its cost estimate uses. */
@@ -70,6 +71,8 @@ export function DeployFlow({
   initialPromote?: boolean;
   /** Why the service in the link was not preselected. */
   targetNotice?: string;
+  /** The project's billing account is missing or turned off, as Cost & Billing last read it. */
+  billingOff?: ProjectBillingOff | null;
 }) {
   const [source, setSource] = useState<DeploySource>(initialSource);
   const [target, setTarget] = useState<DeployTargetId>(initialTarget);
@@ -123,6 +126,17 @@ export function DeployFlow({
       </label>
 
       {targetNotice && <InlineAlert tone="warning">{targetNotice}</InlineAlert>}
+      {billingOff && (
+        <InlineAlert tone="warning" title={billingOffTitle(billingOff)}>
+          <span data-testid="deploy-billing-off">
+            {billingOffDetail(billingOff)}{' '}
+            <Link href={projectHref(cloudTargetId, { tab: 'billing', env: environmentId })}
+              className="font-medium underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground">
+              Open Cost & Billing
+            </Link>
+          </span>
+        </InlineAlert>
+      )}
 
       <fieldset className={cn(CHOICE_CARDS_CONTAINER, 'grid min-w-0 gap-3')}>
         <legend className="mb-3 text-sm font-semibold">1. Source</legend>
@@ -190,8 +204,8 @@ export function DeployFlow({
         <DeployStep number={2} title="Blueprint">
           <Panel className="grid gap-3 p-5 text-sm">
             <p>
-              Blueprints create a set of new resources, for example a service with a database. They set up
-              infrastructure only: your code is not deployed{existing ? `, and ${existing.name} is not changed` : ''}.
+              Blueprints create a set of new resources, for example a service with a database. Some deploy a ready-made
+              app; others set up infrastructure for your own code{existing ? `. ${existing.name} is not changed` : ''}.
               The catalog opens with this project and environment selected; you review everything there before it is created.
               To deploy code instead, choose a source above.
             </p>
@@ -207,7 +221,7 @@ export function DeployFlow({
       {source !== 'template' && (
         <p className="flex flex-wrap items-center gap-1.5 border-t border-border pt-4 text-xs text-muted-foreground" data-testid="blueprint-footer">
           <LayoutTemplate className="size-3.5" aria-hidden="true" />
-          Need infrastructure only?
+          Want a ready-made app, or infrastructure for your own code?
           <Link href={blueprintsHref({ projectId: cloudTargetId, environmentId, from: 'deploy' })}
             className="font-medium text-foreground underline decoration-foreground/30 underline-offset-2 hover:decoration-foreground">
             Start from a blueprint

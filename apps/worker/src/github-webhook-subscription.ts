@@ -1,8 +1,11 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { GitHubProviderAdapter, InvalidDeploymentConfig, WebhookVerificationError } from '@soldeck/core';
 import type { GitHubAppClient } from '@soldeck/core/github-app';
-import { getUserAccessToken, invalidateUserCredentials } from '@soldeck/gcp/gcp-user-credentials';
-import { readGoogleJson } from '@soldeck/gcp/google-json';
+import { isUserProjectDenied } from '@soldeck/gcp/gcp-denied';
+import {
+  getUserAccessToken, invalidateUserCredentials, quotaProjectFor, rememberQuotaProjectRefused,
+} from '@soldeck/gcp/gcp-user-credentials';
+import { readGoogleError, readGoogleJson } from '@soldeck/gcp/google-json';
 
 interface ReceivedMessage {
   ackId: string;
@@ -83,21 +86,40 @@ async function cloudRequest<T>(
   signal: AbortSignal,
   body?: object,
   resource?: { kind: WebhookResourceKind; name: string },
+  projectId?: string,
 ): Promise<T> {
-  for (let attempt = 0; ; attempt++) {
+  let retriedAuth = false;
+  let retriedQuota = false;
+  for (;;) {
     const token = await getUserAccessToken();
+    const quotaProject = quotaProjectFor(projectId);
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      ...(quotaProject ? { 'x-goog-user-project': quotaProject } : {}),
+    };
     const response = await fetch(url, {
       method: body ? 'POST' : 'GET',
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      headers,
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.any([signal, AbortSignal.timeout(95_000)]),
       redirect: 'error',
     });
     if (response.ok) return await readGoogleJson<T>(response);
-    await response.body?.cancel();
-    if (response.status !== 401 || attempt > 0) {
+    if (response.status === 403 && quotaProject && !retriedQuota) {
+      const errorPayload = await readGoogleError(response);
+      if (isUserProjectDenied(errorPayload)) {
+        rememberQuotaProjectRefused(quotaProject);
+        retriedQuota = true;
+        continue;
+      }
       throw new CloudRequestError(response.status, resource?.kind, resource?.name);
     }
+    await response.body?.cancel();
+    if (response.status !== 401 || retriedAuth) {
+      throw new CloudRequestError(response.status, resource?.kind, resource?.name);
+    }
+    retriedAuth = true;
     invalidateUserCredentials();
   }
 }
@@ -143,6 +165,7 @@ export async function consumeGitHubWebhookSubscription(
   options: WebhookSubscriptionOptions = {},
 ) {
   const endpoint = `https://pubsub.googleapis.com/v1/${subscription}`;
+  const projectId = subscription.match(/^projects\/([a-z0-9-]+)\/subscriptions\/[\w.-]+$/)?.[1];
   const mode = options.mode ?? (app ? 'app' : 'repository');
   const envPrefix = mode === 'app' ? 'SOLDECK_GITHUB_APP_WEBHOOK_' : 'SOLDECK_GITHUB_WEBHOOK_';
   const subscriptionEnvVar = `${envPrefix}SUBSCRIPTION`;
@@ -174,6 +197,7 @@ export async function consumeGitHubWebhookSubscription(
           signal,
           undefined,
           { kind: 'secret_version', name: secretVersion },
+          projectId,
         );
         const secret = Buffer.from(payload?.data ?? '', 'base64').toString('utf8');
         if (!secret) throw new Error('The GitHub webhook secret version is empty.');
@@ -186,6 +210,7 @@ export async function consumeGitHubWebhookSubscription(
         signal,
         { maxMessages: 1 },
         { kind: 'subscription', name: subscription },
+        projectId,
       );
       for (const { message, ackId } of receivedMessages ?? []) {
         const accepted = await acceptPubSubWebhook(message, git, accept);
@@ -195,6 +220,7 @@ export async function consumeGitHubWebhookSubscription(
           signal,
           { ackIds: [ackId] },
           { kind: 'subscription', name: subscription },
+          projectId,
         );
         if (accepted) logger.log('Processed GitHub webhook delivery', message.attributes?.delivery);
       }

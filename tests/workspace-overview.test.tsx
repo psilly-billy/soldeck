@@ -8,6 +8,7 @@ import { GCP_CAPABILITIES } from '../packages/core/src/gcp-permissions';
 import { ProjectAccessProvider, resetProjectAccessCache } from '../apps/web/src/components/project-access';
 import { accessAnswer } from './project-access-fixtures';
 import { summarizeArchitecture } from '../apps/web/src/lib/architecture-summary';
+import { projectBillingOff } from '../apps/web/src/lib/billing-state';
 import type { LiveItem, WorkspaceResource } from '../apps/web/src/components/workspace/model';
 import {
   buildAttentionItems, latestFailedDeployments, recentFailedActions, summarizeCostScans,
@@ -265,6 +266,21 @@ describe('Overview tab', () => {
       .toBe('/services/external/api?env=env-1');
   });
 
+  it('lists a project without a billing account in Needs attention, linked to Cost & Billing', async () => {
+    stubFetch({ billing: {
+      cloudTargetId: TARGET_ID, config: null, attemptedAt: null, nextRefreshAt: null,
+      connection: { status: 'unlinked', data: { billingEnabled: false, billingAccountName: null, consoleUrl: 'https://console.cloud.google.com/billing' }, stale: false, observedAt: null },
+      budgets: { status: 'unlinked', data: null, stale: false, observedAt: null },
+      costs: { status: 'unavailable', data: null, stale: false, observedAt: null },
+    } });
+    renderOverview();
+    const list = await screen.findByRole('region', { name: 'Needs attention' });
+    const row = (await within(list).findByText('This project has no billing account')).closest('li')!;
+    expect(within(row as HTMLElement).getByRole('link', { name: /Open Cost & Billing/ }).getAttribute('href'))
+      .toBe(`/projects/${TARGET_ID}?tab=billing&env=env-1`);
+    expect(within(list).queryByText("Soldeck can't read billing data")).toBeNull();
+  });
+
   it('respects a disconnected project: no setup status, no quick actions, no billing check', async () => {
     const fetchMock = stubFetch();
     renderOverview(true);
@@ -349,6 +365,30 @@ describe('overview model', () => {
       disconnected: true, accountAccess: { level: 'none' }, billingIssue: 'denied',
     });
     expect(items).toEqual([]);
+  });
+
+  it('raises a Cost & Billing item when the project has no billing account or billing is turned off', () => {
+    const base = { now: NOW, deployments: [], liveItems: [], resources: [], openDriftCount: 0, projectRecordId: TARGET_ID, environmentId: 'env-1' };
+    const unlinked = buildAttentionItems({ ...base, billingOff: 'unlinked' }).find(i => i.id === 'billing-off');
+    expect(unlinked).toMatchObject({
+      tone: 'danger', title: 'This project has no billing account', action: 'Open Cost & Billing', scopeLabel: 'Project',
+      target: { href: `/projects/${TARGET_ID}?tab=billing&env=env-1` },
+    });
+    expect(unlinked?.detail).toMatch(/Most deploys and new resources fail until you link a billing account/);
+    expect(buildAttentionItems({ ...base, billingOff: 'disabled' }).find(i => i.id === 'billing-off'))
+      .toMatchObject({ title: 'Billing is turned off for this project' });
+    expect(buildAttentionItems({ ...base, billingOff: null }).some(i => i.id === 'billing-off')).toBe(false);
+    expect(buildAttentionItems({ ...base, billingOff: 'unlinked', disconnected: true })).toEqual([]);
+  });
+
+  it('reads billing as off only from the billing connection', () => {
+    const section = (status: 'available' | 'unavailable' | 'unlinked', data: unknown) => ({ connection: { status, data, stale: false, observedAt: null } }) as never;
+    expect(projectBillingOff(section('unlinked', null))).toBe('unlinked');
+    expect(projectBillingOff(section('available', { billingEnabled: false, billingAccountName: 'billingAccounts/x', consoleUrl: '' }))).toBe('disabled');
+    expect(projectBillingOff(section('available', { billingEnabled: true, billingAccountName: 'billingAccounts/x', consoleUrl: '' }))).toBeNull();
+    // Unreadable billing is the other item ("Soldeck can't read billing data"), not "billing is off".
+    expect(projectBillingOff(section('unavailable', null))).toBeNull();
+    expect(projectBillingOff(null)).toBeNull();
   });
 
   it("raises one account-access item from Google's answer: view only, none, or a failed check", () => {

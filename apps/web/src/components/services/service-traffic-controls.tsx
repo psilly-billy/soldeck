@@ -14,6 +14,7 @@ import type {
   ServiceTrafficTarget,
 } from '@soldeck/core';
 import { RelativeTime } from '@/components/relative-time';
+import { Sensitive } from '@/components/sensitive';
 import { GatedButton, gateReason } from '@/components/ui/gated-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -311,7 +312,7 @@ export function ServiceTrafficStatusBanners({
             </p>
             {control.externalWritesUpdatedBy && control.externalWritesUpdatedAt && (
               <p className="mt-1 text-[11px] text-muted-foreground">
-                Updated by <span className="font-mono">{control.externalWritesUpdatedBy}</span> · <RelativeTime value={control.externalWritesUpdatedAt} />
+                Updated by <Sensitive value={control.externalWritesUpdatedBy} what="email address" className="font-mono" /> · <RelativeTime value={control.externalWritesUpdatedAt} />
               </p>
             )}
           </div>

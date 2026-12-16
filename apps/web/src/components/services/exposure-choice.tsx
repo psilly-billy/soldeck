@@ -12,7 +12,7 @@ import { CHOICE_CARD_TITLE, CHOICE_CARDS_CONTAINER, CHOICE_CARDS_GRID_3 } from '
 import { EXPOSURE_HELP, EXPOSURE_OPTIONS, PUBLIC_ACCESS_STATEMENT, type ServiceExposure } from './service-exposure';
 
 export function ExposureChoice({
-  value, onChange, disabled = false, publicReason = null, confirmPublic, onConfirmPublicChange, help = EXPOSURE_HELP,
+  value, onChange, disabled = false, publicReason = null, confirmPublic, onConfirmPublicChange, help = EXPOSURE_HELP, publicWarning,
 }: {
   value: ServiceExposure;
   onChange: (value: ServiceExposure) => void;
@@ -23,6 +23,8 @@ export function ExposureChoice({
   confirmPublic?: boolean;
   onConfirmPublicChange?: (confirmed: boolean) => void;
   help?: string;
+  /** What is at risk for this particular app while it is Public (a blueprint's `publicExposureWarning`). */
+  publicWarning?: string;
 }) {
   const name = useId();
   const helpId = useId();
@@ -82,6 +84,9 @@ export function ExposureChoice({
             <span className="mt-0.5 block text-xs text-muted-foreground">
               Soldeck lets everyone call this service (Google Cloud &quot;allUsers&quot;). Only choose this for something meant to be public, like a website.
             </span>
+            {publicWarning && (
+              <span className="mt-1.5 block text-xs font-medium text-foreground" data-testid="public-app-warning">{publicWarning}</span>
+            )}
           </span>
         </label>
       )}

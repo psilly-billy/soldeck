@@ -573,3 +573,18 @@ describe('Copy button next to a hidden value', () => {
     expect(writeText).toHaveBeenCalledWith(installId);
   });
 });
+
+describe('emails and GitHub repositories that were shown unblurred', () => {
+  // Who changed a setting and which repository a service builds from are hidden like every other
+  // account name; a raw `{...updatedBy}` or `{config.repo}` in these views would show them as text.
+  it.each([
+    ['apps/web/src/components/services/service-traffic-controls.tsx', /<Sensitive value=\{control\.externalWritesUpdatedBy\}/, /\{control\.externalWritesUpdatedBy\}<\//],
+    ['apps/web/src/components/workspace/discovery-schedule-controls.tsx', /<Sensitive value=\{schedule\.pausedBy\}/, /\$\{schedule\.pausedBy\}/],
+    ['apps/web/src/components/workspace/deployments-tab.tsx', /<SensitiveGitHubRepo repository=\{config\.repo\}/, />\{config\.repo\}|of \{config\.repo\}/],
+  ])('%s wraps the value', async (file, wrapped, raw) => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync(file, 'utf8');
+    expect(source).toMatch(wrapped);
+    expect(source).not.toMatch(raw);
+  });
+});

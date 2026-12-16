@@ -198,7 +198,7 @@ setInterval(() => {}, 1000);
     vi.stubEnv('SOLDECK_TOFU_BIN', process.execPath);
     await writeFile(join(folder, 'plan'), parentScript);
     const startedAt = Date.now();
-    await expect(executeTofu(['plan'], { cwd: folder, env: {}, timeout: 2_500 })).rejects.toThrow('OpenTofu plan timed out: it ran longer than 3 seconds and was stopped, together with the programs it started.');
+    await expect(executeTofu(['plan'], { cwd: folder, env: {}, timeout: 2_500 })).rejects.toThrow('Soldeck stopped preparing the change preview after 3 seconds: it took too long. The programs it started were stopped too.');
     expect(Date.now() - startedAt).toBeLessThan(15_000);
     await startedPid();
   }, 30_000);
@@ -206,7 +206,7 @@ setInterval(() => {}, 1000);
   it.runIf(process.platform === 'win32')('is stopped together with what it started (Windows: the provider would keep the token and lock the folder)', async () => {
     vi.stubEnv('SOLDECK_TOFU_BIN', process.execPath);
     await writeFile(join(folder, 'apply'), parentScript);
-    await expect(executeTofu(['apply'], { cwd: folder, env: {}, timeout: 2_500 })).rejects.toThrow('OpenTofu apply timed out: it ran longer than 3 seconds and was stopped');
+    await expect(executeTofu(['apply'], { cwd: folder, env: {}, timeout: 2_500 })).rejects.toThrow('Soldeck stopped making the change after 3 seconds: it took too long.');
     const pid = await startedPid();
     await expect.poll(() => alive(pid), { timeout: 10_000 }).toBe(false);
     // The working folder can be removed at once: nothing holds it any more.

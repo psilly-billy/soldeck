@@ -165,7 +165,7 @@ export function ApiMutationDialog({
           )}
 
           {error && (
-            <InlineAlert tone="danger" title={error.error ?? 'API mutation failed'}>
+            <InlineAlert tone="danger" title={error.error ?? 'Could not change API'}>
               <div className="grid gap-2 text-xs">
                 {error.details?.requiredPermission && (
                   <p>

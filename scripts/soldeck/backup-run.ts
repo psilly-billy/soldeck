@@ -60,7 +60,7 @@ export interface BackupDeps {
     inOwnContainer?(docker: string, rootDir: string, target: DatabaseTarget): Promise<ServerIdentityAnswer>;
   };
   /** Runs the dump into `out`; resolves with the last lines pg_dump printed, rejects with the reason. */
-  runDump(executable: string, dump: DumpCommand, out: string, rootDir: string): Promise<string>;
+  runDump(executable: string, dump: DumpCommand, out: string, rootDir: string, options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<string>;
   privacy?: PrivacyCommands;
 }
 
@@ -206,10 +206,12 @@ export interface WrittenBackup {
  * its name only then. Throws BackupFailed and leaves no partial file.
  */
 export async function writeBackup(input: {
-  rootDir: string; env: Env; naming: BackupNaming; now?: Date; dir?: string; deps?: BackupDeps; plan?: BackupPlan;
+  rootDir: string; env: Env; naming: BackupNaming; now?: Date; dir?: string; deps?: BackupDeps; plan?: BackupPlan; signal?: AbortSignal;
 }): Promise<WrittenBackup> {
+  input.signal?.throwIfAborted();
   const deps = input.deps ?? systemBackupDeps();
   const plan = input.plan ?? await planBackup(input.rootDir, input.env, deps);
+  input.signal?.throwIfAborted();
   const dir = input.dir ?? backupDirectory(input.rootDir);
   let warning: string | undefined;
   try {
@@ -218,6 +220,7 @@ export async function writeBackup(input: {
     if (error instanceof BackupFolderError) throw new BackupFailed(error.message, error.fix);
     throw error;
   }
+  input.signal?.throwIfAborted();
   const file = join(dir, backupFileName(plan.target.database, input.now ?? new Date(), input.naming));
   const partial = partialName(file);
   const command = dumpCommand({
@@ -226,7 +229,10 @@ export async function writeBackup(input: {
   });
   const started = Date.now();
   try {
-    const said = await deps.runDump(plan.program, command, partial, input.rootDir);
+    const said = input.signal
+      ? await deps.runDump(plan.program, command, partial, input.rootDir, { signal: input.signal })
+      : await deps.runDump(plan.program, command, partial, input.rootDir);
+    input.signal?.throwIfAborted();
     let size = 0;
     try {
       size = statSync(partial).size;
@@ -240,6 +246,7 @@ export async function writeBackup(input: {
     return { file, size, seconds: (Date.now() - started) / 1000, plan, ...(warning ? { warning } : {}) };
   } catch (error) {
     rmSync(partial, { force: true });
+    if (input.signal?.aborted) throw error;
     if (error instanceof BackupFailed) throw error;
     throw new BackupFailed((error as Error).message);
   }
@@ -258,7 +265,12 @@ export const DUMP_TIMEOUT_MS = 10 * 60 * 1000;
  * cannot be written (disk full, access denied, a file another program holds) or it runs longer than `timeoutMs`.
  * In the last two cases the dump is stopped.
  */
-export function runDump(executable: string, dump: DumpCommand, out: string, rootDir: string, options: { timeoutMs?: number } = {}): Promise<string> {
+export function runDump(
+  executable: string, dump: DumpCommand, out: string, rootDir: string, options: { timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<string> {
+  if (options.signal?.aborted) {
+    return Promise.reject(options.signal.reason ?? new DOMException('Backup cancelled', 'AbortError'));
+  }
   const viaShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(executable);
   const timeoutMs = options.timeoutMs ?? DUMP_TIMEOUT_MS;
   const label = dump.program === 'docker' ? 'pg_dump in the database container' : 'pg_dump';
@@ -268,6 +280,7 @@ export function runDump(executable: string, dump: DumpCommand, out: string, root
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      options.signal?.removeEventListener('abort', onAbort);
       if (error) reject(error); else resolve(said);
     };
     const child = spawn(viaShell ? `"${executable}"` : executable, dump.args.map(arg => viaShell && /\s/.test(arg) ? `"${arg}"` : arg), {
@@ -281,6 +294,12 @@ export function runDump(executable: string, dump: DumpCommand, out: string, root
         // Already gone.
       }
     };
+    const onAbort = () => {
+      stop();
+      const reason = options.signal?.reason;
+      settle(reason instanceof Error ? reason : new DOMException('Backup cancelled', 'AbortError'));
+    };
+    options.signal?.addEventListener('abort', onAbort, { once: true });
     const timer = setTimeout(() => {
       stop();
       settle(new Error(`${label} did not finish within ${formatAge(timeoutMs)}, so it was stopped. Docker or the database may not be answering, `

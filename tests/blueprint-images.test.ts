@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { BLUEPRINT_CATALOG, blueprintLaunchImage, expandBlueprint } from '../packages/core/src/blueprints';
+import {
+  BLUEPRINT_CATALOG, blueprintLaunchImage, blueprintPostDeploySteps, expandBlueprint, serviceProxyCommand,
+} from '../packages/core/src/blueprints';
 import { parseImageReference } from '../packages/core/src/image-reference';
 
 const params = { stackPrefix: 'demo' };
@@ -69,6 +71,53 @@ describe('Blueprint application images', () => {
     expect(definition.image?.deployOnLaunch).toBe(true);
     expect(definition.setup?.secrets.map(secret => secret.variable)).toEqual(['DATABASE_URL', 'APP_SECRET']);
     expect(definition.postDeploySteps.join(' ')).toMatch(/admin \/ umami/);
+  });
+
+  it('final steps follow who can reach the app: the proxy command when Authenticated, the risk when Public', () => {
+    const where = { serviceName: 'demo-n8n', region: 'europe-west1', projectId: 'alpha-prod' };
+    const authenticated = blueprintPostDeploySteps('n8n-automation', { ...where, exposure: 'authenticated' });
+    const proxy = authenticated.find(step => step.command);
+    expect(proxy?.command).toBe('gcloud run services proxy demo-n8n --region=europe-west1 --project=alpha-prod');
+    expect(proxy?.text).toMatch(/403 Forbidden/);
+    expect(proxy?.text).toMatch(/http:\/\/localhost:8080/);
+    // Never "open the service address" while the service is Authenticated: the browser would get a 403.
+    const authText = authenticated.map(step => step.text).join(' ');
+    expect(authText).not.toMatch(/Open the service address/);
+    expect(authText).toMatch(/Through the proxy, open n8n and create its owner account/);
+
+    const publicSteps = blueprintPostDeploySteps('n8n-automation', { ...where, exposure: 'public' });
+    expect(publicSteps.some(step => step.command)).toBe(false);
+    expect(publicSteps.map(step => step.text).join(' ')).toMatch(/anyone who finds the address can create it/);
+
+    const internal = blueprintPostDeploySteps('self-hosted-analytics', { exposure: 'internal' });
+    expect(internal.some(step => step.command)).toBe(false);
+    expect(internal.map(step => step.text).join(' ')).toMatch(/change Who can reach it to Authenticated/);
+
+    const umami = blueprintPostDeploySteps('self-hosted-analytics', { ...where, serviceName: 'demo-analytics', exposure: 'authenticated' });
+    expect(umami.find(step => step.command)?.command).toBe(serviceProxyCommand('demo-analytics', 'europe-west1', 'alpha-prod'));
+    expect(umami.map(step => step.text).join(' ')).toMatch(/Through the proxy, open Umami, sign in with its first account, admin \/ umami/);
+    expect(blueprintPostDeploySteps('self-hosted-analytics', { exposure: 'public' }).map(step => step.text).join(' '))
+      .toMatch(/anyone can sign in with these published credentials/);
+  });
+
+  it('gives every Authenticated service the proxy command, with placeholders until the names are known', () => {
+    for (const blueprint of BLUEPRINT_CATALOG) {
+      const steps = blueprintPostDeploySteps(blueprint.id);
+      const exposure = blueprint.parameters.find(param => param.key === 'exposure');
+      if (blueprint.id === 'scheduled-etl') expect(steps.some(step => step.command)).toBe(false);
+      else if (!exposure || exposure.default === 'authenticated') {
+        expect(steps.find(step => step.command)?.command).toMatch(/^gcloud run services proxy <prefix>-\w+ --region=<region> --project=<project>$/);
+      }
+      // The catalog's own list reads the same, the command inline.
+      expect(blueprint.postDeploySteps).toEqual(steps.map(step => step.command ? `${step.text} ${step.command}` : step.text));
+    }
+  });
+
+  it('warns about the app itself when n8n or Umami is made Public', () => {
+    const warning = (id: string) => BLUEPRINT_CATALOG.find(blueprint => blueprint.id === id)?.publicExposureWarning;
+    expect(warning('n8n-automation')).toMatch(/owner account is created by the first person who opens it/);
+    expect(warning('self-hosted-analytics')).toMatch(/admin \/ umami/);
+    expect(warning('web-app-postgres')).toBeUndefined();
   });
 
   it('the other services keep the shared defaults', () => {

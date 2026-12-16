@@ -54,7 +54,7 @@ Every `SOLDECK_` variable you can set is listed below; the last table names the 
 |---|---|---|
 | `GOOGLE_APPLICATION_CREDENTIALS` | unset | Path to a credential file to use instead of gcloud's sign-in. When set, Soldeck uses that file and ignores your gcloud sign-in. It must be a Google sign-in file or a service account key. |
 | `CLOUDSDK_CONFIG` | gcloud's own folder | gcloud's configuration folder. Soldeck looks for `application_default_credentials.json` there. |
-| `GCE_METADATA_HOST` | `metadata.google.internal` | Address of the metadata server, used only on a Google Cloud VM when no credential file exists. |
+| `GCE_METADATA_HOST` | `169.254.169.254` | Address of the metadata server, used only on a Google Cloud VM when no credential file exists. Only Linux VMs are detected automatically; on a Windows Google Cloud VM, set `GCE_METADATA_HOST=169.254.169.254`. |
 
 See [Signing in](signing-in.md#how-soldeck-uses-your-google-login) for the order Soldeck checks.
 
@@ -84,7 +84,7 @@ The webhook secret itself is never in `.env`: the worker reads it from the Secre
 | `SOLDECK_LOCAL_BIND_ADDRESS` | `127.0.0.1` | The address the web app listens on, as the web app sees it. `pnpm start` and `pnpm dev` set it themselves to the address they listen on, so a value in `.env` has no effect there. Only `127.0.0.1`, `::1` or `localhost` are accepted; any other value makes Soldeck answer every request with HTTP 503. It does not open Soldeck to another machine. |
 | `SOLDECK_OPEN_BROWSER` | on | Set to `0` and Soldeck never opens a browser: `pnpm start` only prints the one-time link, and the "Link this browser" page offers only the field to paste a link into. Without it, `pnpm start` opens the link the first time, and the page's button opens one on request. Soldeck opens no browser over SSH, in CI or on Linux without a display, whatever this says. |
 | `SOLDECK_DEV_TOOLS` | off | Only for work on Soldeck's own code. The web server behind Soldeck can start the Node debugger and open a file in a code editor when one of its own addresses is asked. Soldeck refuses both (HTTP 403) unless this is `1`; then they answer scripts of Soldeck's own pages only. Leave it off otherwise: once the debugger runs, any user of the computer can connect to it and run code as you. |
-| `SOLDECK_ACCESS_DIR` | your user account's settings folder | Folder that holds Soldeck's access key, unused one-time links and a mark that a browser has been linked. Set it only to keep the key somewhere else; the folder must be readable by you alone. On Linux and macOS Soldeck makes it so or refuses to work; on Windows it relies on the folder's own permissions. See [Link your browser once](signing-in.md#link-your-browser-once). |
+| `SOLDECK_ACCESS_DIR` | your user account's settings folder | Folder that holds Soldeck's access key, unused one-time links and a mark that a browser has been linked. Set it only to keep the key somewhere else; the folder must be readable by you alone. On Linux and macOS Soldeck makes it so or refuses to work; on Windows `pnpm setup:local` and `pnpm start` tighten the folder's access list and `pnpm doctor` warns if it stays open. See [Link your browser once](signing-in.md#link-your-browser-once). |
 
 Resources listed as "Soldeck system" belong to Soldeck itself. Soldeck asks you to confirm before deleting, emptying, adopting or revoking them. This always includes every records bucket, the GitHub source bucket, and the service account that earlier versions acted through.
 

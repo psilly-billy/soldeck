@@ -66,6 +66,11 @@ import { runProjectCreationWorker } from '../../../packages/db/src/project-creat
 import { FakeProjectCreationAdapter } from '../../../packages/core/src/fakes/project-creation';
 import { GcpProjectCreationAdapter } from '@soldeck/gcp/gcp-project-creation';
 
+if (process.env.VITEST?.trim()) {
+  console.error('Refusing to start the Soldeck worker while VITEST is set in the environment. Unset VITEST and run again.');
+  process.exit(2);
+}
+
 const connectionString = databaseUrlFromEnv();
 logWorkerStartupSummary(process.env, connectionString);
 const pool = createDatabase(connectionString);
@@ -147,9 +152,10 @@ const requestShutdown = () => shutdown.abort();
 process.once('SIGINT', requestShutdown);
 process.once('SIGTERM', requestShutdown);
 
+let dailyBackups: Promise<void> | undefined;
 try {
   // Automatic backups of the database: before a schema upgrade, and daily (automatic-backups.ts).
-  await startAutomaticBackups({ signal: shutdown.signal });
+  ({ daily: dailyBackups } = await startAutomaticBackups({ signal: shutdown.signal }));
   await migrate(pool);
   {
     const install = await getInstallIdentity(pool);
@@ -355,6 +361,8 @@ try {
     await boss.stop({ close: true });
   }
 } finally {
+  shutdown.abort();
+  await dailyBackups?.catch(() => undefined);
   process.removeListener('SIGINT', requestShutdown);
   process.removeListener('SIGTERM', requestShutdown);
   await pool.end();

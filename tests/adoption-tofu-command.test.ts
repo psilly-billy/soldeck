@@ -425,7 +425,7 @@ describe('what a failed OpenTofu command says', () => {
       await vi.advanceTimersByTimeAsync(5 * 60_000 - 1);
       expect(children[0].kill).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      expect((await outcome)?.message).toBe('OpenTofu plan timed out: it ran longer than 5 minutes and was stopped, together with the programs it started. Check the resource in the Google Cloud console, then try again.');
+      expect((await outcome)?.message).toBe('Soldeck stopped preparing the change preview after 5 minutes: it took too long. The programs it started were stopped too. Check the resource in the Google Cloud console, then try again.');
       expect(children[0].kill).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();

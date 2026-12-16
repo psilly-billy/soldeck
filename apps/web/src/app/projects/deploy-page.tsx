@@ -24,7 +24,8 @@ import { InlineAlert } from '@/components/workspace/primitives';
 import { getExternalResourcesService } from '@/external-resources-api';
 import { githubAppSetupAvailable } from '@/github-app-api';
 import { getManagedResources } from '@/managed-resources-api';
-import { getApplicationsRuntime } from '@/runtime';
+import { projectBillingOff } from '@/lib/billing-state';
+import { getApplicationsRuntime, getBillingRuntime } from '@/runtime';
 import {
   parseDeploySource, resourceDetailHref, withSearchParams, workspaceHref, type DeploySource, type PageSearchParams,
 } from '@/lib/workspace-urls';
@@ -70,12 +71,25 @@ export async function renderDeployPage({ params, searchParams, canonicalHref, de
   const blocked = cloudTarget.disconnectedAt !== null
     ? 'Reconnect this GCP project from Projects to deploy a Service.'
     : undefined;
-  const [environments, services] = blocked ? [[], [] as DeployTargetService[]] : await Promise.all([
+  const [environments, services, billingOff] = blocked ? [[], [] as DeployTargetService[], null] : await Promise.all([
     (await getApplicationsRuntime(auth.actor))
       .listProjectEnvironments(cloudTarget.id)
       .then(list => list.map(item => ({ id: item.id, name: item.name, protectionTier: item.protectionTier })))
       .catch(() => []),
     loadTargetServices(auth.actor, environment.id, cloudTarget.id, cloudTarget.defaultRegion),
+    // The same read-only answer Cost & Billing shows: a missing or turned-off billing account is said up front.
+    // Cap the wait so a slow Google Cloud billing/budgets response never stalls rendering the Deploy page.
+    (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          getBillingRuntime(auth.actor).then(runtime => runtime.get(cloudTarget.id)).then(projectBillingOff),
+          new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 1_500); }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    })().catch(() => null),
   ]);
 
   const requested = requestedService ? services.find(item => item.id === requestedService && item.origin === 'managed') : undefined;
@@ -114,7 +128,7 @@ export async function renderDeployPage({ params, searchParams, canonicalHref, de
               initialSource={source} protectedName={protectedName} reviewChanges={reviewChanges} canInstall
               githubSetup={githubSetup} githubUnavailable={githubUnavailable} services={services}
               initialTarget={initialTarget} initialPromote={firstParam(query?.traffic) !== NO_TRAFFIC_PARAM}
-              targetNotice={targetNotice} />}
+              targetNotice={targetNotice} billingOff={billingOff} />}
       </div>
     </main>
   );

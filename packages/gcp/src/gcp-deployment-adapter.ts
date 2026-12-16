@@ -790,7 +790,7 @@ export class GcpDeploymentExecutionAdapter implements DeploymentExecutionPort {
         } else {
           if (live.reconciling || live.etag !== step.etag) {
             if (!step.submitted) throw new InvalidOperationError('Cloud Run changed during staging. Refresh before trying again.');
-            throw new ServiceRolloutPending('Cloud Run changed after submission. The rollout must be reconciled before it can continue.');
+            throw new ServiceRolloutPending('Cloud Run changed after Soldeck sent this rollout. Choose "Recheck rollout" to check the service before the rollout continues.');
           }
           if (!await canSubmit()) throw new ServiceRolloutPending('Automatic promotion changed after submission. Recheck the live traffic before releasing the rollout lock.');
           await hooks.beforeMutation?.();

@@ -17,7 +17,7 @@ const mono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' });
 export const metadata: Metadata = {
   title: {
     default: 'Soldeck',
-    template: '%s — Soldeck',
+    template: '%s · Soldeck',
   },
   description: 'Deploy, observe, and operate your applications in your own Google Cloud projects.',
 };

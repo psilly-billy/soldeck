@@ -394,6 +394,31 @@ describe('DangerZone post-teardown leftovers display', () => {
     expect(screen.getByText(failedArchive).closest('li')?.textContent).toContain('Bucket');
   });
 
+  it('never calls a discarded teardown or one without a scan a clean cost scan', async () => {
+    stubSettingsFetch();
+    const base = {
+      organizationId: 'org-1', environmentId: 'env-1', destroyPreview: 'Destroy preview text', postAuditItems: [],
+      errorMessage: null, createdAt: '2026-12-03T10:00:00.000Z', completedAt: '2026-12-03T10:01:00.000Z',
+    };
+    mockWorkspace.teardowns = [
+      { ...base, id: 'td-discarded', status: 'discarded', remainingBillableCount: null },
+      { ...base, id: 'td-unverified', status: 'destroyed', remainingBillableCount: null, createdAt: '2026-12-03T09:00:00.000Z' },
+    ];
+    focusSection('danger');
+    renderWithProviders(<SettingsTab googleEmail="admin@example.com" />);
+    await screen.findByText('Teardown history');
+
+    fireEvent.click(screen.getByRole('button', { name: /Discarded: nothing was destroyed/ }));
+    const results = () => screen.getAllByTestId('teardown-scan-result').map(node => node.textContent);
+    expect(results()).toEqual(['No scan ran. Discarding changed nothing.']);
+    fireEvent.click(screen.getByRole('button', { name: /Remaining resources not verified/ }));
+    expect(results()).toEqual([
+      'No scan ran. Discarding changed nothing.',
+      'The cost scan did not run, so what is left is not known. Run a cost scan from Cost & Billing to check.',
+    ]);
+    expect(screen.queryByText('The cost scan found nothing left behind.')).toBeNull();
+  });
+
   it('labels post-teardown artifact leftovers as Image, Package, Source archive, and State object when artifactKind is set', async () => {
     stubSettingsFetch();
     const imgRef = 'us-central1-docker.pkg.dev/example-project/soldeck/api@sha256:' + 'b'.repeat(64);
@@ -585,7 +610,10 @@ describe('DiscoveryScheduleControls', () => {
     }))));
     render(<DiscoveryScheduleControls />);
     expect(await screen.findByText('Paused')).toBeTruthy();
-    expect(screen.getByTestId('schedule-paused-at').textContent).toMatch(/^since .+\(ada@example\.com\)$/);
+    const pausedAt = screen.getByTestId('schedule-paused-at');
+    expect(pausedAt.textContent).toMatch(/^since .+\(/);
+    // The account that paused it is blurred like every other email address.
+    expect(pausedAt.querySelector('[data-sensitive-state="hidden"]')?.textContent).toContain('ada@example.com');
     expect(screen.getByText(/Last scheduled sync/)).toBeTruthy();
   });
 

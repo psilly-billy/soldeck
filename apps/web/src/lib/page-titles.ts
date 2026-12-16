@@ -1,6 +1,6 @@
 /**
  * Shared dynamic page title formatters used by Next.js `generateMetadata` functions.
- * The root layout (`app/layout.tsx`) supplies the `%s — Soldeck` template and plain `Soldeck`
+ * The root layout (`app/layout.tsx`) supplies the `%s · Soldeck` template and plain `Soldeck`
  * fallback, so formatters return the page-specific prefix (e.g. `Resources · default · my-proj`).
  */
 import type { Metadata } from 'next';
@@ -37,10 +37,10 @@ function joinTitleParts(parts: readonly (string | null | undefined)[]): string {
   return parts.map(part => part?.trim() ?? '').filter(Boolean).join(' · ');
 }
 
-/** Root layout title template suffix (`app/layout.tsx`: `%s — Soldeck`). */
-export const TITLE_SUFFIX = ' — Soldeck';
+/** Root layout title template suffix (`app/layout.tsx`: `%s · Soldeck`). */
+export const TITLE_SUFFIX = ' · Soldeck';
 
-/** Applies the root layout's `%s — Soldeck` template so client `document.title` matches server metadata. */
+/** Applies the root layout's `%s · Soldeck` template so client `document.title` matches server metadata. */
 export function formatDocumentTitle(pageTitle: string): string {
   const trimmed = pageTitle.trim();
   return trimmed ? `${trimmed}${TITLE_SUFFIX}` : 'Soldeck';

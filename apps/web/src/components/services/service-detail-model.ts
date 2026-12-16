@@ -217,6 +217,22 @@ export function servingSettingsNote(overview: (Pick<ObservedServiceOverview,
     + `${earlier} Send it traffic in Traffic controls when you are ready, or deploy again.` };
 }
 
+/**
+ * True when the service answers only signed-in callers from the internet (Authenticated): a plain
+ * browser visit gets 403 Forbidden, and `gcloud run services proxy` opens it as your Google account.
+ * Reads what Cloud Run reports; before it has answered, Soldeck's own setting.
+ */
+export function isAuthenticatedService(
+  configured: 'internal' | 'authenticated' | 'public' | null,
+  overview: Pick<ObservedServiceOverview, 'ingress' | 'authentication'> | undefined,
+): boolean {
+  const state = overview?.authentication?.state;
+  if (overview?.ingress && state && state !== 'unknown') {
+    return overview.ingress === 'INGRESS_TRAFFIC_ALL' && state === 'authentication_required';
+  }
+  return configured === 'authenticated';
+}
+
 export function failingConditions(conditions: readonly ObservedCondition[] | undefined): ObservedCondition[] {
   if (!conditions?.length) return [];
   return conditions.filter(condition => {

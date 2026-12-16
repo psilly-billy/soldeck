@@ -252,6 +252,7 @@ export async function setUpBlueprintLaunch(pool: Pool, boss: PgBoss, port: Datab
     const confirmation = target.protectionTier === 'protected' ? target.environmentName : undefined;
     // Under the per-secret locks every write to a secret's value takes (`assertNoSecretCleanup`).
     const locks = await pool.connect();
+    let rollbackFailed = false;
     try {
       await locks.query('BEGIN');
       await assertNoSecretCleanup(locks, target.projectId, fill.map(({ secret }) => secret.name));
@@ -269,10 +270,14 @@ export async function setUpBlueprintLaunch(pool: Pool, boss: PgBoss, port: Datab
       }
       await locks.query('COMMIT');
     } catch (error) {
-      await locks.query('ROLLBACK');
+      try {
+        await locks.query('ROLLBACK');
+      } catch {
+        rollbackFailed = true;
+      }
       throw error;
     } finally {
-      locks.release();
+      locks.release(rollbackFailed);
     }
     const env = description.variables.map(variable => ({
       name: variable.name, value: typeof variable.value === 'string' ? variable.value : details.privateIp!,

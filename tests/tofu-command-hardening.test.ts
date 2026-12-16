@@ -270,8 +270,8 @@ describe('a command that runs too long', () => {
     const outcome = executeTofu(['apply'], { cwd: folder, env: {} }).then(() => null, error => error as Error);
     await vi.advanceTimersByTimeAsync(TOFU_COMMAND_TIMEOUT_MS);
     vi.useRealTimers();
-    expect((await outcome)?.message).toBe('OpenTofu apply timed out: it ran longer than 90 minutes and was stopped, '
-      + 'together with the programs it started. Check the resource in the Google Cloud console, then try again.');
+    expect((await outcome)?.message).toBe('Soldeck stopped making the change after 90 minutes: it took too long. '
+      + 'The programs it started were stopped too. Check the resource in the Google Cloud console, then try again.');
   }, 30_000);
 
   it.runIf(process.platform === 'win32')('is stopped with everything it started also when taskkill cannot run (Windows)', async () => {

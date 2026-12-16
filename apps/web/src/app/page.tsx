@@ -15,7 +15,7 @@ import { DisconnectedProjects } from './disconnected-projects';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: { absolute: 'Projects — Soldeck' },
+  title: { absolute: 'Projects · Soldeck' },
 };
 
 /**

@@ -87,6 +87,27 @@ describe('Google refusals in plain words', () => {
     expect(explainProviderRefusal('Error: some local failure')).toBeNull();
   });
 
+  it('reads a project without an open billing account as billing, ahead of permission and not found', () => {
+    const errorInfo = explainGoogleRefusal(403, { error: { code: 403, status: 'PERMISSION_DENIED',
+      message: 'This API method requires billing to be enabled. Please enable billing on project #123 by visiting https://console.developers.google.com/billing/enable?project=123 then retry.',
+      details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'BILLING_DISABLED', domain: 'googleapis.com',
+        metadata: { consumer: 'projects/alpha-prod', service: 'run.googleapis.com' } }] } });
+    expect(errorInfo).toMatchObject({ kind: 'billing_disabled', reason: 'BILLING_DISABLED', project: 'alpha-prod' });
+    expect(errorInfo?.message).toMatch(/^Billing is turned off for alpha-prod, or it has no billing account\. Link an open billing account/);
+    // A 403 that only says so in words, with no ErrorInfo, is still billing and not a missing permission.
+    expect(explainGoogleRefusal(403, { error: { code: 403, message: 'The billing account for the owning project is disabled in state closed' } }))
+      .toMatchObject({ kind: 'billing_disabled' });
+    // A 400 "not found" about the billing account is billing too.
+    expect(explainGoogleRefusal(400, { error: { code: 400, status: 'FAILED_PRECONDITION',
+      message: "Billing account for project '123456789' is not found. Billing must be enabled for activation of service(s) 'run.googleapis.com' to proceed." } }))
+      .toMatchObject({ kind: 'billing_disabled' });
+    // A missing permission on a billing account is a permission.
+    expect(explainGoogleRefusal(403, { error: { code: 403, message: "Permission 'billing.resourceAssociate' denied on resource 'billingAccounts/0X0X0X' (or resource may not exist)." } }))
+      .toMatchObject({ kind: 'permission', permission: 'billing.resourceAssociate' });
+    expect(explainProviderRefusal("Error: Error creating Service: googleapi: Error 400: Billing account for project '123456789' is not found. Billing must be enabled for activation of service(s) 'run.googleapis.com' to proceed., failedPrecondition"))
+      .toMatch(/^Billing is turned off for this project, or it has no billing account\./);
+  });
+
   it('names the quota project of the sign-in file when Google refuses it for the records', () => {
     // What OpenTofu prints when the backend sends an unusable `quota_project_id` (measured shape).
     const project = 'example-unusable-quota';

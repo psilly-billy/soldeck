@@ -49,17 +49,20 @@ export interface DailyBackupContext {
   readInstallId: () => Promise<string | null>;
   log: (line: string) => void;
   failures: { failed(error: unknown): void; succeeded(): void };
+  signal?: AbortSignal;
 }
 
 /**
  * One look: takes the daily backup when it is due. Returns what happened. Never throws: a failure is logged
  * (through `failures`) and recorded next to the backups.
  */
-export async function dailyBackupTick(context: DailyBackupContext): Promise<'off' | 'not_due' | 'taken' | 'failed'> {
+export async function dailyBackupTick(context: DailyBackupContext): Promise<'off' | 'not_due' | 'taken' | 'failed' | 'cancelled'> {
+  if (context.signal?.aborted) return 'cancelled';
   const enabled = autoBackupEnabled(context.env);
   if (!enabled) return 'off';
   const now = context.now();
   const installId = await context.readInstallId().catch(() => null);
+  if (context.signal?.aborted) return 'cancelled';
   // Kept current for pnpm doctor and the Status page, which tell this install's backups apart by it.
   writeInstallNote(context.dir, context.database, installId);
   let newestAt: Date | null;
@@ -72,6 +75,7 @@ export async function dailyBackupTick(context: DailyBackupContext): Promise<'off
   try {
     const backup = await writeBackup({
       rootDir: context.rootDir, env: context.env, naming: { kind: 'daily', installId }, now, dir: context.dir, deps: context.deps,
+      ...(context.signal ? { signal: context.signal } : {}),
     });
     const name = backup.file.replace(/^.*[\\/]/, '');
     // Through another Soldeck folder's database container (docs/multiple-installs.md): said in the record and the log.
@@ -87,6 +91,7 @@ export async function dailyBackupTick(context: DailyBackupContext): Promise<'off
     if (backup.warning) context.log(`Warning: ${backup.warning}`);
     return 'taken';
   } catch (error) {
+    if (context.signal?.aborted) return 'cancelled';
     const failed = error instanceof BackupFailed ? error : new BackupFailed(error instanceof Error ? error.message : String(error));
     record(context, { kind: 'daily', at: context.now().toISOString(), ok: false, reason: failed.message, fix: failed.fix });
     context.failures.failed(failed);

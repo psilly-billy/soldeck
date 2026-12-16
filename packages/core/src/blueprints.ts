@@ -79,7 +79,41 @@ export interface BlueprintDefinition {
   image?: BlueprintImage;
   /** What the launch sets up in the database once it exists, for Blueprints with a database. */
   setup?: BlueprintSetupDescription;
+  /**
+   * What is at risk when this app is Public before its first sign-in (an owner account anyone can
+   * claim, or published default credentials). Shown with the Public confirmation.
+   */
+  publicExposureWarning?: string;
 }
+
+/** One step to take once the launch is done. `command` is a command to copy and run on your computer. */
+export interface BlueprintStep {
+  text: string;
+  command?: string;
+}
+
+/** What the steps can name: who can reach the main service, and where it is. */
+export interface BlueprintStepContext {
+  exposure?: ServiceExposure;
+  /** The main service's name (`<prefix>-<primary>`). */
+  serviceName?: string;
+  region?: string;
+  /** The Google Cloud project ID. */
+  projectId?: string;
+}
+
+/**
+ * Opens an Authenticated Cloud Run service on this computer as the signed-in gcloud account
+ * (http://localhost:8080), which a plain browser visit cannot: it gets 403 Forbidden.
+ */
+export function serviceProxyCommand(serviceName: string, region: string, projectId: string): string {
+  return `gcloud run services proxy ${serviceName} --region=${region} --project=${projectId}`;
+}
+
+/** Why an Authenticated service needs the proxy, in one sentence. */
+export const AUTHENTICATED_PROXY_NOTE = 'An Authenticated service answers 403 Forbidden to a plain browser visit. '
+  + 'To open it from this computer as your Google account, run this command, then open http://localhost:8080 '
+  + '(run gcloud auth login first if gcloud asks you to sign in).';
 
 /**
  * A value the launch makes on your computer once the database exists, and stores only as a new
@@ -291,7 +325,9 @@ const blueprintImages: Partial<Record<BlueprintId, BlueprintImage & {
     cpuAlwaysAllocated?: boolean;
   };
   limitations: string[];
-  postDeploySteps: string[];
+  /** The app's first visit (owner account, first sign-in), as it reads for each choice of who can reach it. */
+  firstVisit: Record<ServiceExposure, string>;
+  publicWarning: string;
 }>> = {
   'n8n-automation': {
     resourceKey: 'n8n',
@@ -312,9 +348,13 @@ const blueprintImages: Partial<Record<BlueprintId, BlueprintImage & {
       'n8n keeps workflows and credentials in the PostgreSQL database the launch creates, encrypted with a key the launch generates. Deleting <prefix>-encryption-key makes the stored credentials unreadable.',
       'The service runs at most one instance: n8n without queue mode does not run as several. Its CPU stays allocated while the instance runs, as n8n needs, so the instance is charged for all the time it runs, not only while it handles requests. With no minimum instance Cloud Run stops it within about 15 minutes of the last request, and schedules and polling triggers run only while it runs.',
     ],
-    postDeploySteps: [
-      'Open the service address and create n8n\'s owner account.',
-    ],
+    firstVisit: {
+      authenticated: 'Through the proxy, open n8n and create its owner account. Until you do, the first person who opens n8n can create it, so do this before you make the service Public.',
+      public: 'Open the service address at once and create n8n\'s owner account: until you do, anyone who finds the address can create it and take over n8n.',
+      internal: 'Internal: only the project\'s own network can reach n8n, so you cannot open it from your browser. To create n8n\'s owner account, change Who can reach it to Authenticated on the service page and open it with gcloud run services proxy.',
+    },
+    publicWarning: 'n8n\'s owner account is created by the first person who opens it. If n8n is Public before you create it, anyone who finds the address can claim it. '
+      + 'Safer: launch as Authenticated, create the owner account through gcloud run services proxy, then make the service Public.',
   },
   'self-hosted-analytics': {
     resourceKey: 'analytics',
@@ -325,9 +365,13 @@ const blueprintImages: Partial<Record<BlueprintId, BlueprintImage & {
     limitations: [
       'Runs Umami (docker.io/umamisoftware/umami:3.5.1), an open-source web analytics app that stores its data in PostgreSQL. It deploys once the database is connected. Soldeck pins the tag to its digest at launch.',
     ],
-    postDeploySteps: [
-      'Sign in with Umami\'s first account, admin / umami, and change its password at once.',
-    ],
+    firstVisit: {
+      authenticated: 'Through the proxy, open Umami, sign in with its first account, admin / umami, and change the password at once. Do this before you make the service Public.',
+      public: 'Open the service address at once, sign in with Umami\'s first account, admin / umami, and change the password: until you do, anyone can sign in with these published credentials.',
+      internal: 'Internal: only the project\'s own network can reach Umami, so you cannot open it from your browser. To sign in with its first account (admin / umami) and change the password, change Who can reach it to Authenticated on the service page and open it with gcloud run services proxy.',
+    },
+    publicWarning: 'Umami starts with the published sign-in admin / umami. If Umami is Public before you change that password, anyone can sign in. '
+      + 'Safer: launch as Authenticated, sign in and change the password through gcloud run services proxy, then make the service Public.',
   },
 };
 
@@ -462,7 +506,59 @@ const fixedExposure: Partial<Record<BlueprintId, ServiceExposure>> = {
   'internal-admin-tool': 'authenticated',
 };
 
-export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([id, name, category, primary, db, bucket, secret, secondary]) => {
+/** The resource key of a blueprint's main service or job (`<prefix>-<key>` is its name). */
+export function blueprintMainResourceKey(id: BlueprintId): string | undefined {
+  return entries.find(item => item[0] === id)?.[3];
+}
+
+/** A step as one line of text, its command after it. */
+function stepText(step: BlueprintStep): string {
+  return step.command ? `${step.text} ${step.command}` : step.text;
+}
+
+/** Who can reach the main service of a blueprint: its fixed setting, the chosen one, or none for a job. */
+function stepExposure(id: BlueprintId, chosen: ServiceExposure | undefined): ServiceExposure | null {
+  if (id === 'scheduled-etl') return null;
+  return fixedExposure[id] ?? chosen ?? DEFAULT_SERVICE_EXPOSURE;
+}
+
+/**
+ * What to do once a launch is done, for the access chosen for the main service. An Authenticated
+ * service cannot be opened by a plain browser visit (403), so it gets the `gcloud run services proxy`
+ * command; an app's first visit (n8n's owner account, Umami's default sign-in) says what is at risk
+ * while the service is Public. Names not known yet read as `<prefix>-<service>`, `<region>`, `<project>`.
+ */
+export function blueprintPostDeploySteps(id: BlueprintId, context: BlueprintStepContext = {}): BlueprintStep[] {
+  const entry = entries.find(item => item[0] === id);
+  if (!entry) return [];
+  const [, , , primary, , , secret, secondary] = entry as readonly string[];
+  const app = blueprintImages[id];
+  const setup = blueprintSetups[id];
+  const generated = new Set(setup?.secrets.map(item => item.key));
+  const exposure = stepExposure(id, context.exposure);
+  const proxy = exposure === 'authenticated'
+    ? [{ text: AUTHENTICATED_PROXY_NOTE, command: serviceProxyCommand(
+      context.serviceName || `<prefix>-${primary}`, context.region || '<region>', context.projectId || '<project>') }]
+    : [];
+  return [
+    { text: 'In a Protected Environment, review the preview of changes and confirm it.' },
+    ...(setup ? [{ text: `Once the database exists, the launch creates the logical database ${setup.logicalDatabase} and the user ${setup.user}, `
+      + `fills ${setup.secrets.map(item => `<prefix>-${item.key}`).join(' and ')} and connects <prefix>-${primary} to the database `
+      + `(${setup.secrets.map(item => item.variable).join(', ')}${setup.variables.length ? ', and the DB_ variables' : ''}). Nothing to do by hand.` }] : []),
+    ...(secret && !app && !generated.has(secret) ? [{ text: `Set the value of <prefix>-${secret} from its Secret page (Set value) if your app needs it.` }] : []),
+    ...proxy,
+    ...(app ? [{ text: app.firstVisit[exposure ?? DEFAULT_SERVICE_EXPOSURE] }] : [{ text: 'Deploy and configure your application or workload.' }]),
+    ...(secondary ? [{ text: `The main service calls the ${secondary} service at the address in ${serviceUrlEnvVarName('<prefix>-' + secondary)}, ` +
+      'with a Google ID token for that address in the Authorization header (Bearer). On Cloud Run the token comes from the ' +
+      'metadata server: http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=<the address>, ' +
+      'with the header Metadata-Flavor: Google.' }] : []),
+    ...(fixedExposure[id] === 'authenticated'
+      ? [{ text: 'Callers sign in with a Google account allowed to invoke the service.' }]
+      : []),
+  ];
+}
+
+export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([id, name, category, , db, bucket, secret, secondary]) => {
   const parameters: BlueprintParameter[] = [{ key: 'stackPrefix', label: 'Stack prefix', required: true, maxLength: 32 }];
   const job = id === 'scheduled-etl';
   if (!job && !fixedExposure[id]) {
@@ -487,7 +583,6 @@ export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([i
   const setup = blueprintSetups[id];
   // The database setup: the logical database, the user and its password, and the secrets' new versions.
   if (setup) requiredPermissions.push(...setupPermissions);
-  const generated = new Set(setup?.secrets.map(entry => entry.key));
   return {
     id, name, category, parameters, requiredPermissions, provisioningScope: 'infrastructure', version: 1,
     ...(app ? { image: {
@@ -504,21 +599,8 @@ export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([i
         'No queue or topic is created between them.'] : []),
       ...(bucket ? ['The bucket name ends in five characters chosen for this launch, because bucket names are unique across all of Google Cloud.'] : []),
     ],
-    postDeploySteps: [
-      'In a Protected Environment, review the preview of changes and confirm it.',
-      ...(setup ? [`Once the database exists, the launch creates the logical database ${setup.logicalDatabase} and the user ${setup.user}, `
-        + `fills ${setup.secrets.map(entry => `<prefix>-${entry.key}`).join(' and ')} and connects <prefix>-${primary} to the database `
-        + `(${setup.secrets.map(entry => entry.variable).join(', ')}${setup.variables.length ? ', and the DB_ variables' : ''}). Nothing to do by hand.`] : []),
-      ...(secret && !app && !generated.has(secret) ? [`Set the value of <prefix>-${secret} from its Secret page (Set value) if your app needs it.`] : []),
-      ...(app ? app.postDeploySteps : ['Deploy and configure your application or workload.']),
-      ...(secondary ? [`The main service calls the ${secondary} service at the address in ${serviceUrlEnvVarName('<prefix>-' + secondary)}, ` +
-        'with a Google ID token for that address in the Authorization header (Bearer). On Cloud Run the token comes from the ' +
-        'metadata server: http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=<the address>, ' +
-        'with the header Metadata-Flavor: Google.'] : []),
-      ...(fixedExposure[id] === 'authenticated'
-        ? ['Callers sign in with a Google account allowed to invoke the service. From your computer, open it with gcloud run services proxy.']
-        : []),
-    ],
+    postDeploySteps: blueprintPostDeploySteps(id).map(stepText),
+    ...(app ? { publicExposureWarning: app.publicWarning } : {}),
     costEstimate: { currency: 'USD', period: 'month', notes: db
       ? `The Cloud SQL database is charged all month, from ${aboutUsd(cheapestDatabase)} a month (micro, 10 GB) depending on the region. `
         + 'The launch form shows the estimate for the project\'s region. Services, buckets and traffic are charged by use.'

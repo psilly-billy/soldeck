@@ -82,7 +82,10 @@ function refusalReason(message: string): string | null {
   if (/Error 409|cannot be queued|operation (?:is )?(?:already )?in progress|another operation/i.test(message)) {
     return 'because Google Cloud was still busy with another change to it';
   }
-  if (/Error 403|permission|PERMISSION_DENIED/i.test(message)) return 'because Soldeck does not have permission';
+  if (/BILLING_DISABLED|billing account[^.\n]{0,80}(?:not found|disabled|closed|is not open)|billing (?:must|needs to) be enabled|requires billing|billing (?:to be|is not|has not been|isn't) enabled|billing is (?:disabled|turned off)|has no billing account|enable billing on project/i.test(message)) {
+    return 'because billing is turned off or not linked for this project';
+  }
+  if (/Error 403|permission|PERMISSION_DENIED/i.test(message)) return 'because your Google account does not have permission';
   if (/Error 429|quota|rate limit|RESOURCE_EXHAUSTED/i.test(message)) return 'because a Google Cloud quota or limit was reached';
   if (/Error 404|notFound|was not found/i.test(message)) return 'because Google Cloud could not find it';
   if (/already exists|alreadyExists/i.test(message)) return 'because something with that name already exists';

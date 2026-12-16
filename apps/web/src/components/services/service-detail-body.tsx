@@ -18,7 +18,9 @@ import { RelativeTime } from '@/components/relative-time';
 import { Sensitive } from '@/components/sensitive';
 import { ORIGIN_LABELS } from '@/lib/ui-labels';
 import { Button } from '@/components/ui/button';
-import { deployHref, workspaceHref } from '@/lib/workspace-urls';
+import { deployHref, projectHref, workspaceHref } from '@/lib/workspace-urls';
+import { serviceProxyCommand } from '@soldeck/core';
+import { exposureFromSpec } from './service-exposure';
 import { ADOPTED_SERVICE_REASON, EXTERNAL_SERVICE_REASON } from './deploy-target';
 import { InlineAlert, KindIcon, Panel } from '@/components/workspace/primitives';
 import { statusFromCloudRunConditions } from '@/components/workspace/resource-status';
@@ -34,6 +36,7 @@ import {
   includeServingRevisions,
   failingConditions,
   computeDriftItems,
+  isAuthenticatedService,
 } from './service-detail-model';
 import { CopyButton } from './copy-button';
 import { useServiceDeployments } from './use-service-deployments';
@@ -108,6 +111,7 @@ export function ServiceDetailBody({
 
   const overview = data?.serviceOverview;
   const serviceUrl = data?.serviceUrl || overview?.uri;
+  const authenticated = isAuthenticatedService(origin === 'managed' && !isAdopted ? exposureFromSpec(managedSpec) : null, overview);
   const consoleUrl = data?.consoleUrl || initialConsoleUrl;
   const serviceStatus = statusFromCloudRunConditions({
     conditions: overview?.conditions,
@@ -332,15 +336,22 @@ export function ServiceDetailBody({
       )}
 
       {data && driftItems.length > 0 && (
-        <InlineAlert tone="warning" title="Configuration differs from live GCP state">
-          <p>Changes may have been made in GCP Console since Soldeck last applied this Service.</p>
-          <ul className="mt-1.5 grid gap-1 font-mono text-xs">
+        <InlineAlert tone="warning" title="Settings in Google Cloud differ from Soldeck's">
+          <p>Someone may have changed this service outside Soldeck, for example in the Google Cloud console, since Soldeck last applied it.</p>
+          <ul className="mt-1.5 grid gap-1 text-xs">
             {driftItems.map(item => (
               <li key={item.field}>
-                {item.field}: Soldeck expects <strong>{item.configured}</strong>, GCP is running <strong>{item.observed}</strong>
+                <span className="font-medium">{item.field}</span>: Soldeck has <strong className="font-mono">{item.configured}</strong>,
+                {' '}Google Cloud is running <strong className="font-mono">{item.observed}</strong>
               </li>
             ))}
           </ul>
+          <p className="mt-1.5 text-xs">
+            <Link href={projectHref(target.id, { tab: 'map', view: 'changes', env: environment?.id })} className="font-medium underline">
+              Review outside changes on the project Map
+            </Link>{' '}
+            to keep Google Cloud&apos;s settings or put Soldeck&apos;s back.
+          </p>
         </InlineAlert>
       )}
     </div>
@@ -365,6 +376,20 @@ export function ServiceDetailBody({
             </a>
             <CopyButton value={serviceUrl} label="Service URL" />
           </div>
+          {authenticated && (
+            <div className="mt-3 grid gap-1.5" data-testid="service-proxy">
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                This service is Authenticated, so a plain browser visit gets 403 Forbidden. To open it from this computer as your
+                Google account, run this command, then open http://localhost:8080 (run gcloud auth login first if gcloud asks you to sign in).
+              </p>
+              <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/40 py-1.5 pl-3 pr-1.5">
+                <code className="min-w-0 flex-1 break-all font-mono text-xs text-foreground">
+                  gcloud run services proxy {serviceName} --region={region} --project=<Sensitive value={target.projectId} what="project ID" kind="project-id" interactive={false} />
+                </code>
+                <CopyButton value={serviceProxyCommand(serviceName, region, target.projectId)} label="proxy command" />
+              </div>
+            </div>
+          )}
         </Panel>
       )}
 

@@ -10,6 +10,7 @@ import {
 } from './checks';
 import { databaseUrlFromEnv } from '../../packages/db/src/local-database-url';
 import { checkEnvFilePrivacy } from './env-privacy';
+import { checkPrivateFolders } from './folder-privacy';
 import { unknownSoldeckSettings, unknownSettingLines } from './known-settings';
 import { BackupFailed, planBackup, systemBackupDeps } from './backup-run';
 
@@ -107,6 +108,7 @@ if (database.status !== 'fail' && !urlSetting && (!composeDb || docker.running))
 heading('Web app and worker');
 const port = webPort(env);
 show(checkAccessKey(env));
+show(await checkPrivateFolders(rootDir, env));
 const health = await fetchHealth(port, 3_000, env);
 if (health) {
   for (const result of checkRunningApp(port, health)) show(result);

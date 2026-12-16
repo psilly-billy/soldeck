@@ -86,6 +86,10 @@ function main() {
 
   let nextArgs = rest;
   if (SERVER_COMMANDS.has(command)) {
+    if (env.VITEST?.trim()) {
+      console.error('Refusing to start Soldeck while VITEST is set in the environment. Unset VITEST and run again.');
+      process.exit(2);
+    }
     const settled = serverArguments(rest);
     if (settled.error) {
       console.error(settled.error);

@@ -646,7 +646,7 @@ ${describeServiceRollout(rollout)}`).join('');
           running = { ...started, executorStatus: 'running', ...leaseTimestamps(this.executorLeaseDurationMs) };
           await record(running);
         } catch (error) {
-          const reason = error instanceof ArtifactConflictError ? 'Another executor acquired this saved plan.' :
+          const reason = error instanceof ArtifactConflictError ? 'Another run took over this change.' :
             'The durable apply start could not be acknowledged. ' + (error instanceof Error ? error.message : '');
           throw unknownApply(planRef, reason.trim());
         }

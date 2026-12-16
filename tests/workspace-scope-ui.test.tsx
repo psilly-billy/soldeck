@@ -234,7 +234,7 @@ describe('A6: document.title follows client-side tab switches with the server fo
       tab: tab as never, environmentName: environment.name, projectId: target.projectId,
     }));
     expect(document.title).toBe(expected('overview'));
-    expect(document.title).toBe('Overview · staging · example-project — Soldeck');
+    expect(document.title).toBe('Overview · staging · example-project · Soldeck');
     for (const tab of ['resources', 'deployments', 'activity', 'settings'] as const) {
       fireEvent.click(screen.getByRole('button', { name: `Go ${tab}` }));
       await settle();
@@ -259,17 +259,17 @@ describe('A6: document.title follows client-side tab switches with the server fo
     await settle();
     const expected = (tab: string) => formatDocumentTitle(formatProjectTitle({ tab: tab as never, projectId: target.projectId }));
     expect(document.title).toBe(expected('map'));
-    expect(document.title).toBe('Map · example-project — Soldeck');
+    expect(document.title).toBe('Map · example-project · Soldeck');
     for (const tab of ['billing', 'access', 'apis', 'settings'] as const) {
       fireEvent.click(screen.getByRole('button', { name: `Go ${tab}` }));
       await settle();
       expect(document.title).toBe(expected(tab));
     }
-    expect(document.title).toBe('Settings · example-project — Soldeck');
+    expect(document.title).toBe('Settings · example-project · Soldeck');
   });
 
   it('leaves the title alone on standalone (detail) pages', async () => {
-    document.title = 'orders · staging · example-project — Soldeck';
+    document.title = 'orders · staging · example-project · Soldeck';
     render(
       <WorkspaceProvider target={target} environment={environment} initialExternalResources={[]} initialAuditEntries={[]} standalone>
         <TabSwitcher tabs={['resources']} />
@@ -278,7 +278,7 @@ describe('A6: document.title follows client-side tab switches with the server fo
     await settle();
     fireEvent.click(screen.getByRole('button', { name: 'Go resources' }));
     await settle();
-    expect(document.title).toBe('orders · staging · example-project — Soldeck');
+    expect(document.title).toBe('orders · staging · example-project · Soldeck');
   });
 });
 

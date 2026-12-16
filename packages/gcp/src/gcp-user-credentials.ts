@@ -86,6 +86,8 @@ export interface UserCredentialsOptions {
   metadataTimeoutMs?: number;
   /** The shared retry of a token refresh (tests pass one that does not wait). */
   readRetry?: Pick<TransientReadOptions, 'sleep' | 'delaysMs' | 'now'>;
+  /** Detects whether this machine is a GCE VM before probing the metadata server (tests inject a stub). */
+  detectGce?: () => Promise<boolean>;
 }
 
 interface AdcFile {
@@ -148,6 +150,7 @@ export class UserCredentials {
   private account: { fingerprint: string; email: string | null } | null = null;
   private metadataPresent = false;
   private metadataCheckedUntilMs = 0;
+  private gceDetected: boolean | null = null;
   private generation = 0;
 
   constructor(private readonly options: UserCredentialsOptions = {}) {}
@@ -198,8 +201,35 @@ export class UserCredentials {
   }
 
   private metadataBase() {
-    const host = this.env.GCE_METADATA_HOST?.trim() || 'metadata.google.internal';
+    // Use the link-local IP directly rather than plain-HTTP DNS (`metadata.google.internal`),
+    // so a hostile network cannot answer for the metadata server by spoofing DNS.
+    const host = this.env.GCE_METADATA_HOST?.trim() || '169.254.169.254';
     return `http://${host}/computeMetadata/v1/instance/service-accounts/default`;
+  }
+
+  private async isGceEnvironment(): Promise<boolean> {
+    if (this.gceDetected !== null) return this.gceDetected;
+    if (this.options.detectGce) {
+      this.gceDetected = await this.options.detectGce().catch(() => false);
+      return this.gceDetected;
+    }
+    const platform = this.options.platform ?? process.platform;
+    if (platform !== 'linux') {
+      this.gceDetected = false;
+      return false;
+    }
+    try {
+      const product = (await readFile('/sys/class/dmi/id/product_name', 'utf8')).trim();
+      this.gceDetected = product.includes('Google');
+    } catch {
+      this.gceDetected = false;
+    }
+    return this.gceDetected;
+  }
+
+  private async metadataAllowed(): Promise<boolean> {
+    if (this.env.GCE_METADATA_HOST?.trim()) return true;
+    return this.isGceEnvironment();
   }
 
   private async metadataFetch(path: string, signal?: AbortSignal): Promise<Response> {
@@ -211,6 +241,7 @@ export class UserCredentials {
   }
 
   private async metadataAvailable(signal?: AbortSignal): Promise<boolean> {
+    if (!(await this.metadataAllowed())) return false;
     if (this.now() < this.metadataCheckedUntilMs) return this.metadataPresent;
     let present = false;
     try {
