@@ -711,7 +711,7 @@ export async function processAdminMutation(
           `UPDATE structural_changes
            SET status='failed',
                error_message='Cancelled because database password rotation failed before rollout release.',
-               completed_at=clock_timestamp()
+               completed_at=clock_timestamp(), worker_lease_token=NULL, worker_lease_expires_at=NULL
            WHERE organization_id=$1 AND id=$2 AND held_for_admin_mutation_id=$3
              AND status IN ('planning','awaiting_confirmation')`,
           [row.organization_id, row.cutover_plan_change_id, row.id],

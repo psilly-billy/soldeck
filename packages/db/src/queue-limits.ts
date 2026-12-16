@@ -26,7 +26,7 @@
  * - structural-change, run-deployment: `LONG_JOB_EXPIRE_SECONDS` with the heartbeat. A structural
  *   change runs plan, recheck, apply, up to four retries and a check, each OpenTofu command up to 90
  *   minutes; a deployment runs a build, its migrations and a rollout, each waited on for up to 450
- *   polls. Each run is held by its own lock (the change's row lock, the service's lock).
+ *   polls. Each run is held by its own lease or lock (the change's lease, the service's lock).
  * - application-deletion: 30 minutes with the heartbeat. A step deletes at most one resource in
  *   Google Cloud (Cloud Run is waited on for up to 10 minutes) and then hands its job back.
  * - cloud-target-audit (30 min), resource-ownership-change (30 min, four OpenTofu commands of up to

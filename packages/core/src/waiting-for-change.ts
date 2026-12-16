@@ -2,8 +2,8 @@
  * "Waiting for <change> to finish in <project>."
  *
  * One change at a time per project is a data-integrity guard: a running change keeps the project
- * row locked in the database, and a second action on the same project has to wait for it. The
- * server never waits silently. When the row is busy it answers HTTP 409 with
+ * row locked or holds a lease in the database, and a second action on the same project has to wait
+ * for it. The server never waits silently. When the row is busy it answers HTTP 409 with
  * `code: waiting_for_change`, having changed nothing, and the page shows the sentence, links to
  * the running change and sends the same request again until it gets through or the user stops.
  *

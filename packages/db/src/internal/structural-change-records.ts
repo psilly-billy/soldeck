@@ -218,10 +218,16 @@ export async function forgetAttemptedApplies(client: PoolClient, organizationId:
     WHERE organization_id = $1 AND environment_id = $2 AND attempted_specs <> '[]'::jsonb`, [organizationId, environmentId]);
 }
 
+/**
+ * A run of the structural worker holds its change with a lease (migration 064) that it renews while
+ * OpenTofu runs: a change whose lease has not run out is never taken from it here.
+ */
+const noLiveLease = '(worker_lease_expires_at IS NULL OR worker_lease_expires_at <= clock_timestamp())';
+
 export async function reconcileStuckChanges(pool: Pool, organizationId: string, environmentId: string) {
   const { rows: active } = await pool.query<StructuralChange & { stale: boolean }>(
     `SELECT ${changeColumns}, greatest(created_at, confirmed_at, setup_approved_at) < clock_timestamp() - interval '5 minutes' AS stale FROM structural_changes
-     WHERE organization_id = $1 AND environment_id = $2 AND status IN ('planning', 'applying')`,
+     WHERE organization_id = $1 AND environment_id = $2 AND status IN ('planning', 'applying') AND ${noLiveLease}`,
     [organizationId, environmentId],
   );
   for (const change of active) {
@@ -240,8 +246,9 @@ export async function reconcileStuckChanges(pool: Pool, organizationId: string, 
                error_message = $3,
                recovery_reason = $4,
                recovery_plan_ref = COALESCE(recovery_plan_ref, plan_ref),
-               completed_at = NULL
-           WHERE organization_id = $1 AND id = $2 AND status = 'applying'
+               completed_at = NULL,
+               worker_lease_token = NULL, worker_lease_expires_at = NULL
+           WHERE organization_id = $1 AND id = $2 AND status = 'applying' AND ${noLiveLease}
              AND NOT ${liveJobCondition('$5', { changeId: '$2::text' })}
            RETURNING ${changeColumns}`,
           [organizationId, change.id, errorMessage, recoveryReason, STRUCTURAL_CHANGE_QUEUE],
@@ -263,8 +270,9 @@ export async function reconcileStuckChanges(pool: Pool, organizationId: string, 
     await transaction(pool, async client => {
       const environment = await findEnvironment(client, organizationId, environmentId);
       const { rows: [failed] } = await client.query<StructuralChange>(
-        `UPDATE structural_changes SET status = 'failed', error_message = $3, completed_at = clock_timestamp()
-         WHERE organization_id = $1 AND id = $2 AND status = 'planning'
+        `UPDATE structural_changes SET status = 'failed', error_message = $3, completed_at = clock_timestamp(),
+           worker_lease_token = NULL, worker_lease_expires_at = NULL
+         WHERE organization_id = $1 AND id = $2 AND status = 'planning' AND ${noLiveLease}
            AND NOT ${liveJobCondition('$4', { changeId: '$2::text' })}
          RETURNING ${changeColumns}`,
         [organizationId, change.id, errorMessage, STRUCTURAL_CHANGE_QUEUE],

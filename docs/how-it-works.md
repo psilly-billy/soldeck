@@ -83,6 +83,8 @@ This is the path of a change that adds, edits or removes a managed resource, suc
 5. **Apply.** The worker turns on the APIs the preview named, then runs `tofu apply` on the saved preview, so what is applied is what you saw. It first makes the checks in the table below. OpenTofu calls Google Cloud as you. Afterwards a follow-up step checks the Cloud SQL access of each service and job.
 6. **Result.** The worker marks the change **Succeeded** or **Failed**, records Google's reason if it failed, and adds an Activity entry.
 
+While OpenTofu runs (steps 3 and 5 can take many minutes), the worker keeps no database transaction open. It notes on the change that it is working on it, for 5 minutes at a time, renewed every 30 seconds, and records the result only if no other run has taken the change over. A worker that stopped is taken over once its note runs out. Meanwhile, changes to the same project's settings, access, APIs or billing, or to the environment, answer "Waiting for <that change> to finish" as before.
+
 The checks before an apply:
 
 | Situation | What the worker does |

@@ -136,8 +136,9 @@ const LOCK_NOT_AVAILABLE = '55P03';
  * Runs `write` on its own connection and gives up (answers `null`) when the project row stays
  * locked for `lockTimeoutMs`.
  *
- * Why: a running change keeps the project row locked (`FOR SHARE OF ct`) for its whole
- * transaction, and the state location is first needed inside that same change. A plain UPDATE of
+ * Why: a running change of some workers keeps the project row locked (`FOR SHARE OF ct`) for its
+ * whole transaction, and the state location is first needed inside that same change. (The
+ * structural worker holds the row only while it claims its change and records its outcome.) A plain UPDATE of
  * the row from another connection would wait for a transaction that is itself waiting for the
  * UPDATE, forever. PostgreSQL cannot see that deadlock (the first connection is idle, not waiting).
  */

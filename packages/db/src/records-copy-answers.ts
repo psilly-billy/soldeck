@@ -6,6 +6,7 @@
 import type { Pool } from 'pg';
 import type { ActorContext } from '../../core/src/actor';
 import { OTHER_COPY_STOPPED_LABEL, RECORDS_COPY_REPLACE_LABEL, type RecordsCopyHold } from '../../core/src/install-identity';
+import { requestTransaction } from './change-queue';
 import { clickTime, installIdentitySummary, InstallTakeOverError, isUuidLike, recordsCopyHolds } from './install-identity';
 import { hiddenTargetsOf } from './project-reach';
 
@@ -26,9 +27,7 @@ export async function replaceRecordsCopyWithDatabase(pool: Pool, actor: ActorCon
   const hidden = hiddenTargetsOf(actor);
   const missing = () => new InstallTakeOverError('Environment not found.', 404);
   if (!isUuidLike(environmentId)) throw missing();
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
+  await requestTransaction(pool, { organizationId: actor.organizationId, environmentId, hiddenCloudTargetIds: hidden }, async client => {
     const { rows: [environment] } = await client.query<{ name: string; cloudTargetId: string }>(`SELECT e.name,
         e.cloud_target_id::text AS "cloudTargetId" FROM environments e
       WHERE e.organization_id = $1 AND e.id = $2 AND NOT (e.cloud_target_id = ANY ($3::uuid[])) FOR UPDATE`,
@@ -55,13 +54,7 @@ export async function replaceRecordsCopyWithDatabase(pool: Pool, actor: ActorCon
       label: RECORDS_COPY_REPLACE_LABEL, bucketGeneration: generation, bucketWrittenAt: hold.bucketWrittenAt ?? null,
       environmentName: environment.name,
     })]);
-    await client.query('COMMIT');
-  } catch (error) {
-    await client.query('ROLLBACK').catch(() => {});
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
   return installIdentitySummary(pool, actor.organizationId, hidden, actor.actor);
 }
 

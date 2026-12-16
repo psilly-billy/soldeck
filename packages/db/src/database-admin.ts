@@ -474,7 +474,9 @@ export function databaseAdministration(
                 `UPDATE structural_changes
                  SET status='failed',
                      error_message='Cancelled because database password rotation was verified unsubmitted.',
-                     completed_at=clock_timestamp()
+                     completed_at=clock_timestamp(),
+                     worker_lease_token=NULL,
+                     worker_lease_expires_at=NULL
                  WHERE organization_id=$1 AND id=$2 AND held_for_admin_mutation_id=$3
                    AND status IN ('planning','awaiting_confirmation')`,
                 [organizationId, row.cutover_plan_change_id, row.id],
@@ -574,7 +576,8 @@ export function databaseAdministration(
           if (row.cutover_plan_change_id) {
             await client.query(
               `UPDATE structural_changes
-               SET status='failed', error_message='Cancelled before the switch-over was approved.', completed_at=clock_timestamp()
+               SET status='failed', error_message='Cancelled before the switch-over was approved.',
+                   completed_at=clock_timestamp(), worker_lease_token=NULL, worker_lease_expires_at=NULL
                WHERE organization_id=$1 AND id=$2 AND held_for_admin_mutation_id=$3
                  AND status IN ('planning','awaiting_confirmation')`,
               [organizationId, row.cutover_plan_change_id, row.id],

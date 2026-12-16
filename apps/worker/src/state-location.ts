@@ -79,9 +79,10 @@ export interface StateLocationResolverOptions {
  * A preview that waits for approval, a claim check and a teardown preview pass `create: false`:
  * they reuse a bucket that is already there and never create one (`RecordsBucketMissingError`).
  *
- * Recording the location never waits for the change that asked for it. That change keeps the
- * project row locked until it finishes (`FOR SHARE OF ct` in the structural, teardown, adoption,
- * deployment and operation workers), and it is waiting for this resolver, so an UPDATE that waited
+ * Recording the location never waits for the change that asked for it. That change may keep the
+ * project row locked until it finishes (`FOR SHARE OF ct` in the adoption, deployment and operation
+ * workers; the structural and teardown workers hold it only while they claim their work and record
+ * its outcome), and it is waiting for this resolver, so an UPDATE that waited
  * for the row would hang the first change in every project forever (found live). When
  * the row is locked, the bucket is used at once, remembered here, and written as soon as the row
  * is free.

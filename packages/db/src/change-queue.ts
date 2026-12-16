@@ -2,10 +2,18 @@
  * The one server helper for "this request would have to wait for a running change".
  *
  * A running change keeps its project row locked (`FOR SHARE OF ct`, and its environment row) for
- * its whole transaction: the structural, teardown, adoption, deployment and operation workers do
- * this on purpose, so the project cannot be renamed, disconnected or changed under them. A request
- * that needs the same row (`FOR UPDATE`, or an UPDATE of it) used to block inside PostgreSQL until
- * the change finished, with nothing shown to the user.
+ * its whole transaction where a worker holds a transaction (such as adoption, deployment and
+ * operation workers), so the project cannot be renamed, disconnected or changed under them. A
+ * request that needs the same row (`FOR UPDATE`, or an UPDATE of it) used to block inside
+ * PostgreSQL until the change finished, with nothing shown to the user.
+ *
+ * The structural worker (and the teardown worker) hold no transaction while OpenTofu runs
+ * (minutes): the structural worker holds its change with a lease instead
+ * (`structural_changes.worker_lease_expires_at`, migration 064). Inside `queuedBehindChanges`,
+ * `waitBrieflyForLocks` also locks the active structural changes in the request's scope and
+ * answers `waiting_for_change` while one of them is leased (`refuseWhileStructuralRunHolds`), so a
+ * request still waits for that run as it waited for the rows it used to lock. Taking the same rows
+ * the worker's claim updates serializes the check against an existing change's claim.
  *
  * Use, in every transaction started by an HTTP request that locks a project or environment row:
  *
@@ -23,6 +31,7 @@
  * before. Only the waiting moved from inside PostgreSQL to the page, where it can be explained.
  * Never call `waitBrieflyForLocks` in a worker transaction: a worker is meant to wait.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Pool, PoolClient } from 'pg';
 import { isUuid } from '../../core/src/applications';
 import {
@@ -44,9 +53,59 @@ export function isLockNotAvailable(error: unknown): boolean {
 /**
  * Limits every lock wait of the current transaction. Transaction-local (`set_config(..., true)`),
  * so the setting never leaks to the next user of a pooled connection. Call it right after BEGIN.
+ * Inside `queuedBehindChanges`, it then answers `waiting_for_change` while the structural worker
+ * holds a change in the request's scope (`refuseWhileStructuralRunHolds`).
  */
 export async function waitBrieflyForLocks(client: Pick<PoolClient, 'query'>, lockWaitMs = REQUEST_LOCK_WAIT_MS): Promise<void> {
   await client.query(`SELECT set_config('lock_timeout', $1, true)`, [`${Math.max(1, Math.floor(lockWaitMs))}ms`]);
+  const scope = requestScopes.getStore();
+  if (scope) await refuseWhileStructuralRunHolds(client, typeof scope === 'function' ? scope() : scope);
+}
+
+/** The scope of the `queuedBehindChanges` call a request transaction runs in. */
+const requestScopes = new AsyncLocalStorage<ChangeQueueScope | (() => ChangeQueueScope)>();
+
+/** A structural run holds a change in the request's scope: answered like a busy row (`LOCK_NOT_AVAILABLE`). */
+class StructuralRunHoldsScope extends Error {
+  readonly code = LOCK_NOT_AVAILABLE;
+  constructor() {
+    super('A structural change is running in this project.');
+  }
+}
+
+/**
+ * The structural worker holds no row locks while OpenTofu runs, only its lease on the change. This
+ * locks the active structural changes in `scope` (the rows the worker's claim, renewal and outcome
+ * update) and refuses while one of them is leased. Locked until the request ends, so a claim waits
+ * for the request, and a request waits (briefly, then `waiting_for_change`) for a claim in progress.
+ * Scope: changes in the environment; in any environment of the project; or of the application.
+ */
+async function refuseWhileStructuralRunHolds(client: Pick<PoolClient, 'query'>, scope: ChangeQueueScope): Promise<void> {
+  const cloudTargetId = uuidOrNull(scope.cloudTargetId);
+  const environmentId = uuidOrNull(scope.environmentId);
+  const applicationId = uuidOrNull(scope.applicationId);
+  const projectId = scope.projectId?.trim() || null;
+  if (!cloudTargetId && !environmentId && !applicationId && !projectId) return;
+  const { rows } = await client.query<{ leased: boolean }>(`
+    SELECT sc.worker_lease_expires_at > clock_timestamp() AS leased
+    FROM structural_changes sc
+    JOIN environments e ON (e.organization_id, e.id) = (sc.organization_id, sc.environment_id)
+    JOIN cloud_targets ct ON (ct.organization_id, ct.id) = (e.organization_id, e.cloud_target_id)
+    WHERE ($1::uuid IS NULL OR sc.organization_id = $1::uuid)
+      AND sc.status IN ('planning', 'applying', 'recovery_required')
+      AND (
+        e.id = $3::uuid
+        OR ct.id = $2::uuid
+        OR e.application_id = $4::uuid
+        OR ct.project_id = $5::text
+        OR ($2::uuid IS NOT NULL AND ct.project_id IN (
+          SELECT alias.project_id FROM cloud_targets alias
+          WHERE ($1::uuid IS NULL OR alias.organization_id = $1::uuid) AND alias.id = $2::uuid
+        ))
+      )
+    ORDER BY sc.organization_id, sc.id
+    FOR NO KEY UPDATE OF sc`, [uuidOrNull(scope.organizationId), cloudTargetId, environmentId, applicationId, projectId]);
+  if (rows.some(row => row.leased)) throw new StructuralRunHoldsScope();
 }
 
 /** Where the request waits. Any one of the ids is enough; unknown or malformed ids are ignored. */
@@ -122,6 +181,7 @@ Promise<{ project: WaitingProject | null; running: RunningChange | null }> {
       JOIN targets t ON (t.organization_id, t.id) = (e.organization_id, e.cloud_target_id)
       LEFT JOIN managed_resources mr ON (mr.organization_id, mr.id) = (sc.organization_id, sc.resource_id)
       WHERE sc.status IN ('planning', 'applying')
+        OR (sc.status = 'recovery_required' AND sc.worker_lease_expires_at > clock_timestamp())
       UNION ALL
       SELECT 'teardown', et.id::text, et.organization_id, t.id, t.project_id, t.display_name, e.id, e.name,
         NULL, NULL, NULL, NULL, 'teardownId', et.created_at, 1
@@ -207,7 +267,7 @@ export async function waitingForChange(pool: Queryable, scope: ChangeQueueScope)
 export async function queuedBehindChanges<T>(pool: Queryable, scope: ChangeQueueScope | (() => ChangeQueueScope),
   run: () => Promise<T>): Promise<T> {
   try {
-    return await run();
+    return await requestScopes.run(scope, run);
   } catch (error) {
     if (isWaitingForChangeError(error) || !isLockNotAvailable(error)) throw error;
     throw await waitingForChange(pool, typeof scope === 'function' ? scope() : scope);

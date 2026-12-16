@@ -18,6 +18,7 @@ import { migrateEnvironmentRecordsCopies } from './migrations/060-environment-re
 import { migrateProjectCreations } from './migrations/061-project-creations';
 import { migrateAttemptedSpecs } from './migrations/062-attempted-specs';
 import { migrateInstallSettings } from './migrations/063-install-settings';
+import { migrateStructuralChangeLeases } from './migrations/064-structural-change-leases';
 import { ensureImageCleanupQueue } from './image-cleanup';
 import type { BackgroundWorkGate } from './background-work';
 import { ensureInstallIdentity } from './install-identity';
@@ -30,7 +31,7 @@ import { migrateBlueprints } from './migrations/039-blueprints';
 import { migrateIamCapabilities } from './migrations/038-iam-capabilities';
 import { migrateBillingCost } from './migrations/037-billing-cost';
 import { lockBucketProject } from './buckets';
-import { requestTransaction } from './change-queue';
+import { queuedBehindChanges, requestTransaction, waitBrieflyForLocks } from './change-queue';
 import { CONNECTION_CHECK_QUEUE, markDeletedOutside, projectManagedSummary } from './project-deletion';
 import {
   DisconnectConfirmationRequired, disconnectMessage, InvalidDisconnectRequest,
@@ -260,6 +261,7 @@ export async function migrate(pool: Pool) {
   await migrateProjectCreations(pool);
   await migrateAttemptedSpecs(pool);
   await migrateInstallSettings(pool);
+  await migrateStructuralChangeLeases(pool);
   // Every start (web and worker): create the install id once, and take a new one when this
   // database turns out to be a copy or restore of another install's (see ensureInstallIdentity).
   await ensureInstallIdentity(pool);
@@ -600,9 +602,9 @@ export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorCont
       }
       if (reachable) throw new UnreachableProjectReachableAgain(typed);
 
-      return transaction(pool, async client => {
-        // A change that holds the project row ends in `waiting_for_change` (55P03) instead of a wait.
-        await client.query(`SET LOCAL lock_timeout = '5s'`);
+      return queuedBehindChanges(pool, { organizationId, projectId: typed, hiddenCloudTargetIds: hidden }, () => transaction(pool, async client => {
+        // A change that holds the project (row lock or structural lease) ends in `waiting_for_change` (55P03) instead of a wait.
+        await waitBrieflyForLocks(client, 5_000);
         const locked = await eligible(client, true);
         if (!locked) throw new UnreachableProjectNotFound();
         const { rows: [stillUsed] } = await client.query(
@@ -623,7 +625,7 @@ export function cloudTargets(pool: Pool, boss: PgBoss, scope: string | ActorCont
           confirmedByProjectId: true,
         });
         return 'disconnected';
-      });
+      }));
     },
 
     /** Queues a read-only connection check (no-op while one is running). */
@@ -933,5 +935,6 @@ export { migrateEnvironmentRecordsCopies } from './migrations/060-environment-re
 export { migrateProjectCreations } from './migrations/061-project-creations';
 export { migrateAttemptedSpecs } from './migrations/062-attempted-specs';
 export { migrateInstallSettings } from './migrations/063-install-settings';
+export { migrateStructuralChangeLeases } from './migrations/064-structural-change-leases';
 export * from './environment-records';
 export * from './soldeck-session';
