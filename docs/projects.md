@@ -216,7 +216,9 @@ Projects added by an older version may still show **Not checked yet**. When the 
 
 ### Teardown recovery
 
-A teardown (or application deletion, or cost scan) is carried by the worker. If the worker stops halfway, it carries on when it starts again: within about ten minutes, or at once after you stop Soldeck with Ctrl+C. A computer that sleeps does not stop it.
+A teardown (or application deletion, or cost scan) is carried by the worker. If the worker stops halfway, it carries on when it starts again: within about ten minutes, or at once after you stop Soldeck with Ctrl+C.
+
+Keep your computer awake while applying a change or tearing down an environment. While OpenTofu runs, the worker renews a 2-minute lease on the run; if your computer sleeps for more than about 2 minutes, renewal fails when it wakes and Soldeck stops OpenTofu. A change then waits with **Needs your decision** (choose **Check again and continue** or **Discard this change and start over**), and a teardown stops with **Teardown recovery required** (choose **Check again and continue** or **Prepare teardown again**). See [Fix a change that waits or failed](fix-changes.md#a-change-that-stopped-in-the-middle).
 
 - Work whose background job failed several times in a row is picked up again within a minute or two, three times. After 12 failures in a row (about an hour) it stops, also across restarts: a teardown shows **Teardown recovery required** with the reason; a cost scan shows as failed in **Cost & Billing**. A recovery action or a new scan starts again.
 - A teardown still running after 12 hours is stopped with **Teardown recovery required**.

@@ -80,7 +80,7 @@ describe('the settings a Service update changes', () => {
     const created = change(SERVICE, 'google_cloud_run_v2_service', 'svc-1', 'services', ['create'], null, after,
       { after_unknown: { ...serviceUnknown, uri: true, uid: true } });
     expect(describePlannedSettings(created)).toEqual([
-      '  Memory: 512 MiB, CPU: 1 vCPU, Min instances: 0, Max instances: 2, Port: 8080, Ingress: all traffic (public)',
+      '  Memory: 512 MiB, CPU: 1 vCPU, Min instances: 0, Max instances: 2, Port: 8080, Ingress: all traffic (reachable from the internet)',
     ]);
   });
 
@@ -308,7 +308,7 @@ describe('the fake cloud preview', () => {
     const created = await applied(adapter, 'c1', [web(), db()]);
     expect(created.planOutput.split('\n').slice(0, 4)).toEqual([
       '+ Create Service web',
-      '  Memory: 512 MiB, CPU: 1 vCPU, Min instances: 0, Max instances: 1, Port: 8080, Ingress: all traffic (public)',
+      '  Memory: 512 MiB, CPU: 1 vCPU, Min instances: 0, Max instances: 1, Port: 8080, Ingress: all traffic (reachable from the internet)',
       '+ Create Database bigdb',
       '  PostgreSQL version: 16, Database tier: db-custom-1-3840, Storage: 65536 GB, Deletion protection: on',
     ]);
@@ -372,7 +372,7 @@ describe('the shared words', () => {
     expect(settingChangeLine('cpu', '1000m', '2')).toBe('  CPU: 1 vCPU → 2 vCPU');
     expect(settingChangeLine('requestTimeout', 300, '300s')).toBe('');
     expect(settingChangeLine('diskAutoresizeLimit', 0, 200)).toBe('  Storage increase limit: no limit → 200 GB');
-    expect(settingChangeLine('ingress', 'private', 'INGRESS_TRAFFIC_ALL')).toBe('  Ingress: internal only → all traffic (public)');
+    expect(settingChangeLine('ingress', 'private', 'INGRESS_TRAFFIC_ALL')).toBe('  Ingress: internal only → all traffic (reachable from the internet)');
     expect(settingChangeLine('availability', 'ZONAL', 'REGIONAL')).toBe('  Availability: one zone → two zones (high availability)');
   });
 });

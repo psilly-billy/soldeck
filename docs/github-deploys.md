@@ -68,7 +68,7 @@ The first GitHub deploy in a project sets up what builds need, as your signed-in
 |---|---|
 | APIs turned on | Artifact Registry, Cloud Build, Cloud Resource Manager, IAM, Cloud Run, Cloud Storage |
 | A Docker repository | `soldeck` in Artifact Registry, in the project's region, created if missing, with the [image cleanup](image-cleanup.md) rules of the environments there |
-| A role for Cloud Build | `roles/artifactregistry.writer` on that repository for the project's default Cloud Build service account, if it cannot push yet |
+| A role for Cloud Build | `roles/artifactregistry.writer` on that repository for the project's default Cloud Build service account (`<number>@cloudbuild.gserviceaccount.com` or `<number>-compute@developer.gserviceaccount.com`), if it cannot push yet. That default account may already hold broad roles such as Editor, so builds run with those permissions; check and narrow its roles in IAM if you do not want builds to have them. |
 | A source bucket | `<project-id>-github-app-source`, private, with public access prevention. Files are deleted after 3 days. |
 | A build | Runs `docker build`, or `pack build` with Google's Buildpacks builder |
 | An image | `REGION-docker.pkg.dev/PROJECT/soldeck/SERVICE:DEPLOYMENT_ID` |

@@ -272,7 +272,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Link href="/" className="brand" aria-label="Soldeck home">
         <span className="brand-mark"><Sun size={22} strokeWidth={1.8} aria-hidden="true" /></span>
         {/* On small screens only the mark shows, so the navigation fits in one row. */}
-        <span className="brand-text">Soldeck</span><span className="brand-beta ml-auto rounded border px-1.5 py-0.5 text-[9px] font-medium tracking-wide text-muted-foreground">BETA</span>
+        <span className="brand-text">Soldeck</span><span className="brand-alpha ml-auto rounded border px-1.5 py-0.5 text-[9px] font-medium tracking-wide text-muted-foreground">ALPHA</span>
       </Link>
       <nav aria-label="Primary">
         {navigation.map(({ href, label, icon: Icon }) => <Link key={href} href={href} className="nav-link" aria-current={active === href ? 'page' : undefined}>

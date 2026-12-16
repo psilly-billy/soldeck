@@ -96,7 +96,7 @@ If you already have the tools, run the setup steps yourself: `pnpm install --fro
 
 If no tab appears (over SSH, or on a computer without a desktop), open the printed link in a browser on the same computer. In any other browser you see "Link this browser to Soldeck": press **Link this browser**, or paste a link from `pnpm access-link` (see [Link your browser once](signing-in.md#link-your-browser-once)).
 
-Press Ctrl-C to stop both processes. To use another port, or to stop Soldeck from opening a browser (`SOLDECK_OPEN_BROWSER=0`), see [Settings](settings.md).
+Press Ctrl-C to stop both processes. If a change in Google Cloud is still running, Soldeck warns you first. On macOS and Linux it waits for the change to be done; on Windows it can only let an apply stop at a safe point, and a teardown stops at once and carries on at the next start (see [Settings](settings.md#what-pnpm-start-does)). Press Ctrl-C again to stop at once. To use another port, or to stop Soldeck from opening a browser (`SOLDECK_OPEN_BROWSER=0`), see [Settings](settings.md).
 
 ## Sign in
 

@@ -149,6 +149,7 @@ Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm sta
 - Then runs the web app's production build and the worker in one terminal, with lines prefixed `[web]` and `[worker]`.
 - Prints "Soldeck is ready" when up, with a one-time link that opens Soldeck and links your browser to it. While no browser is linked yet, it also opens that link in your default browser.
 - Press Ctrl-C to stop both and wait until they exit; press Ctrl-C again to force it. If one exits, the other stops too.
+- If Soldeck is changing something in Google Cloud when you press Ctrl-C (a change being applied, a teardown, a deployment, a deletion), it warns you first, because stopping halfway can leave that change needing recovery. On macOS and Linux it keeps running, prints a line about once a minute while it waits, and stops by itself once the change is done. On Windows, Ctrl-C reaches the running work directly: a teardown stops at once and carries on the next time you start Soldeck, and an apply is left to stop at a safe point (Soldeck waits for it without forcing it, and it may still need recovery). Either way, press Ctrl-C again to stop at once.
 
 ## Settings in the app
 

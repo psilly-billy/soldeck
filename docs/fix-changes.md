@@ -58,7 +58,7 @@ A teardown deletes every managed resource in an environment. The worker carries 
 
 | What you see | Cause and fix |
 |---|---|
-| **Teardown recovery required** with a reason | The teardown failed 12 times in a row (about an hour), Google stayed busy after three tries a minute apart, or it ran longer than 12 hours. Activity names the last error. Check what is left in Google Cloud, then choose **Prepare teardown again**, or **Check again and continue** if it had finished. A Protected environment asks for its name. |
+| **Teardown recovery required** with a reason | The teardown failed 12 times in a row (about an hour), Google stayed busy after three tries a minute apart, it ran longer than 12 hours, or the computer slept for more than about 2 minutes while OpenTofu was running. Activity names the last error. Check what is left in Google Cloud, then choose **Prepare teardown again**, or **Check again and continue** if it had finished. A Protected environment asks for its name. |
 | **Teardown recovery required** with **Release the lock and check again** | OpenTofu's lock on the records is held. See [OpenTofu's lock on the records is held](fix-opentofu.md#opentofus-lock-on-the-records-is-held). |
 | "Remaining resources not verified" | The check after the teardown did not run or failed, so Soldeck does not claim nothing is left. Run a cost scan from **Cost & Billing**. |
 

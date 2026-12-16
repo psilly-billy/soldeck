@@ -246,7 +246,7 @@
   /* One compact top row: brand mark, scrolling navigation, System health. */
   .sidebar { position: static; width: 100%; flex-direction: row; align-items: center; gap: 8px; padding: 8px 16px; border-right: 0; border-bottom: 1px solid var(--border); }
   .brand { padding: 0; font-size: 18px; flex-shrink: 0; }
-  .brand-text, .brand-beta { display: none; }
+  .brand-text, .brand-alpha { display: none; }
   .sidebar nav { display: flex; flex: 1 1 auto; min-width: 0; gap: 2px; overflow-x: auto; margin-top: 0; scrollbar-width: none; }
   .sidebar nav::-webkit-scrollbar { display: none; }
   .nav-link { flex-shrink: 0; padding: 7px 10px; }

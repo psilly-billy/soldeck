@@ -24,7 +24,7 @@ flowchart TD
   restore --> takeover["pnpm start, answer<br/>the take-over question"]
 ```
 
-Coming from a version that acted through a `soldeck-operator` service account, also read [Upgrading from the service-account model](#upgrading-from-the-service-account-model). What changed in each version is in the [changelog](../CHANGELOG.md).
+Coming from a version that acted through a `soldeck-operator` service account, also read [Upgrading from the service-account model](#upgrading-from-the-service-account-model). What changed in each version, with any upgrade notes, is in the [changelog](../CHANGELOG.md) from 0.1.0-alpha.1 on; changes from before the first alpha are in the [pre-release changelog](history/pre-release-changelog.md).
 
 ## Before you start
 
@@ -219,4 +219,4 @@ To do it by hand, replace `PROJECT_ID` and run:
 - [Backup and restore](backup-and-restore.md): taking, finding and restoring backups.
 - [Multiple installs](multiple-installs.md): the take-over question after a restore.
 - [Fix problems starting Soldeck](fix-starting.md): when `pnpm start` or `pnpm doctor` reports a problem.
-- [Changelog](../CHANGELOG.md): what changed in each version, with notes for upgrades.
+- [Changelog](../CHANGELOG.md): what changed in each version from 0.1.0-alpha.1 on, with notes for upgrades. Changes from before the first alpha: [pre-release changelog](history/pre-release-changelog.md).

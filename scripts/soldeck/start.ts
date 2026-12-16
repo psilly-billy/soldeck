@@ -1,5 +1,5 @@
 // pnpm start — builds the web app when needed, then runs its production server and the worker together with
-// prefixed output. Ctrl-C stops both (a second Ctrl-C forces it).
+// prefixed output. Ctrl-C stops both (a second Ctrl-C forces it; while a change in Google Cloud runs, the first one warns first).
 // Before that, when the web app and worker would upgrade the database's schema, it backs the database up
 // (backup-run.ts) and does not start when that backup fails (SOLDECK_SKIP_BACKUP=1 starts without it).
 // The build: when there is no production build yet, or it was made from other files than the ones in this
@@ -17,6 +17,9 @@
 // - Windows: the children share this console, so Ctrl-C reaches them directly and they shut down by themselves.
 //   We wait for them, then `taskkill /T /F` whatever is left. When a child exits on its own, the other one's
 //   tree is killed with `taskkill /T /F` straight away.
+// - The first Ctrl-C while the worker is changing something in Google Cloud (an apply, a teardown, ...) warns
+//   first (stop-warning.ts): macOS/Linux wait for that change to be done, Windows waits for the children
+//   without forcing them. Ctrl-C again stops (or forces) as before.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createWriteStream, mkdirSync, readFileSync, type WriteStream } from 'node:fs';
 import { dirname, relative } from 'node:path';
@@ -33,6 +36,7 @@ import { autoBackupEnabled, MIGRATION_BACKUP_CHECKED_SETTING, SKIP_BACKUP_SETTIN
 import { secureEnvFile } from './env-privacy';
 import { securePrivateFolders } from './folder-privacy';
 import { openChoiceFromArgs, readyLines, repeatUntilDone, shouldOpenBrowser } from './start-open';
+import { firstStopDecision, isRepeatSignal, readActiveWorkViaUrl, waitingLine, type ActiveWork } from './stop-warning';
 import { accessDirectory, browserWasLinked } from '../../packages/core/src/local-access-key';
 import { browserOpeningUnavailable, openInBrowser } from '../../packages/core/src/local-access-open';
 import { databaseUrlFromEnv, localDatabasePort, parsePort } from '../../packages/db/src/local-database-url';
@@ -90,6 +94,12 @@ let stopping = false;
 let stopAnnouncing: () => void = () => undefined;
 let forced = false;
 let exitCode = 0;
+/** The timer that forces the children to stop after GRACE_MS. */
+let forceTimer: NodeJS.Timeout | undefined;
+/** The first Ctrl-C is being looked at (checking) or Soldeck waits for a change to be done (waiting): stop-warning.ts. */
+let ctrlC: 'none' | 'checking' | 'waiting' = 'none';
+/** When the last stop signal that counted arrived (isRepeatSignal). */
+let lastSignalAt: number | undefined;
 
 interface RunOptions {
   /** Where the output goes instead of this terminal. */
@@ -212,7 +222,8 @@ function stopAll(reason: StopReason) {
   } else {
     for (const proc of procs) signalGroup(proc, 'SIGINT');
   }
-  setTimeout(forceAll, GRACE_MS).unref();
+  forceTimer = setTimeout(forceAll, GRACE_MS);
+  forceTimer.unref();
   const wait = setInterval(() => {
     if (procs.every(finished)) {
       clearInterval(wait);
@@ -221,8 +232,77 @@ function stopAll(reason: StopReason) {
   }, 100);
 }
 
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) {
-  process.on(signal, () => stopAll('signal'));
+/**
+ * Is this stop signal a new press? One Ctrl-C can arrive twice: on macOS (and Linux where /bin/sh is bash)
+ * pnpm forwards the SIGINT it gets to us, and the terminal sends us one too. The second, within
+ * SIGNAL_REPEAT_MS, is the same press: counted, it would skip the warning below or force the stop. Every
+ * signal handler asks this first, so stopAll's "second Ctrl-C forces it" only sees new presses.
+ */
+function newPress(): boolean {
+  const now = Date.now();
+  if (isRepeatSignal(now, lastSignalAt)) return false;
+  lastSignalAt = now;
+  return true;
+}
+
+const lookForActiveWork = (): Promise<ActiveWork> => readActiveWorkViaUrl(databaseUrlFromEnv(env), rootDir);
+const workerRunning = () => procs.some(p => p.name === 'worker' && !finished(p));
+
+/**
+ * Ctrl-C. While the worker runs, the first one looks for a change in Google Cloud in progress and warns about
+ * it (stop-warning.ts). Ctrl-C again, or any Ctrl-C while stopping, goes straight to stopAll.
+ */
+function onCtrlC() {
+  if (!newPress()) return;
+  if (stopping || ctrlC !== 'none' || !workerRunning()) {
+    if (!stopping && ctrlC !== 'none') console.log('Stopping now, as asked.');
+    ctrlC = 'none';
+    stopAll('signal');
+    return;
+  }
+  ctrlC = 'checking';
+  // Windows: this Ctrl-C reached the children too, and they are stopping already.
+  if (isWindows) stopAll('signal');
+  else console.log('Checking for running changes...');
+  void lookForActiveWork().then(work => {
+    if (ctrlC !== 'checking') return; // Ctrl-C again while looking
+    const decision = firstStopDecision(work, isWindows);
+    for (const line of decision.lines) console.log(line);
+    if (decision.action === 'stop-patiently') clearTimeout(forceTimer);
+    if (decision.action !== 'wait') {
+      ctrlC = 'none';
+      // Windows is stopping already (above): a second stopAll('signal') would force it.
+      if (!stopping) stopAll('signal');
+      return;
+    }
+    ctrlC = 'waiting';
+    let lastProgress = Date.now();
+    const waitForChange = async () => {
+      if (ctrlC !== 'waiting' || stopping) return;
+      const now = await lookForActiveWork();
+      if (ctrlC !== 'waiting' || stopping) return;
+      // A look that fails keeps waiting: the change may well still run. Ctrl-C stops at any time.
+      if (now.ok && !now.labels.length) {
+        console.log('The change in Google Cloud is done.');
+        ctrlC = 'none';
+        stopAll('signal');
+        return;
+      }
+      if (Date.now() - lastProgress >= 60_000) {
+        lastProgress = Date.now();
+        console.log(waitingLine(now));
+      }
+      setTimeout(() => void waitForChange(), 5_000);
+    };
+    setTimeout(() => void waitForChange(), 5_000);
+  });
+}
+
+process.on('SIGINT', onCtrlC);
+for (const signal of ['SIGTERM', 'SIGHUP', 'SIGBREAK'] as const) {
+  process.on(signal, () => {
+    if (newPress()) stopAll('signal');
+  });
 }
 
 // If whatever started us goes away without telling us (e.g. `kill <pid of pnpm>` with no terminal involved),

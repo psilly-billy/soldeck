@@ -83,11 +83,13 @@ const unitOf = (unit: string): Format => value => {
 const gigabytes: Format = value => number(value) === null ? plainValue(value) : `${number(value)} GB`;
 const growthLimit: Format = value => number(value) === 0 ? 'no limit' : gigabytes(value);
 
+// Ingress says where requests may come from, not who may call: a Service open to all traffic can still
+// require sign-in (that is publicAccess), so it is "reachable", never "public".
 const INGRESS: Record<string, string> = {
-  INGRESS_TRAFFIC_ALL: 'all traffic (public)',
+  INGRESS_TRAFFIC_ALL: 'all traffic (reachable from the internet)',
   INGRESS_TRAFFIC_INTERNAL_ONLY: 'internal only',
   INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER: 'internal and load balancer',
-  public: 'all traffic (public)',
+  public: 'all traffic (reachable from the internet)',
   private: 'internal only',
 };
 const ingress: Format = value => typeof value === 'string' && INGRESS[value] ? INGRESS[value] : plainValue(value);
