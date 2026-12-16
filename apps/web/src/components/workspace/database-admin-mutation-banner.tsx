@@ -12,6 +12,7 @@ export function AdminMutationBanner({
   reconcilingId,
   onReconcile,
   projectId,
+  instanceName,
   environmentName,
   protectionTier,
   structuralChanges = [],
@@ -21,6 +22,7 @@ export function AdminMutationBanner({
   reconcilingId: string | null;
   onReconcile: (mutationId: string, body?: Record<string, unknown>) => void;
   projectId?: string;
+  instanceName?: string;
   environmentName?: string;
   protectionTier?: 'standard' | 'protected' | null;
   structuralChanges?: readonly StructuralChange[];
@@ -99,6 +101,7 @@ export function AdminMutationBanner({
                     item={item}
                     display={display}
                     projectId={projectId}
+                    instanceName={instanceName}
                     environmentName={environmentName}
                     protectionTier={protectionTier}
                     reconciling={reconcilingId === item.id}

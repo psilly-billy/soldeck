@@ -27,7 +27,10 @@
  *   prints, and answers `/api/access?proof=` so `pnpm start` and `pnpm doctor` can tell this
  *   server from another listener (local-access-key.ts);
  * - a request a command-line tool signed instead of sending the key is accepted only on the
- *   connection the signature names.
+ *   connection the signature names;
+ * - a connection that is proven to come from a program of another operating-system user is
+ *   refused, whatever it carries (loopback-peer.ts). The lookup runs once per connection, before
+ *   anything else is checked.
  *
  * Soldeck refuses to serve anything when this check is not in place (`frontCheckInPlace`,
  * local-access.ts), so a way of starting the server that leaves it out fails closed.
@@ -44,6 +47,7 @@ import {
   ACCESS_KEY_UNAVAILABLE_MESSAGE, ACCESS_LINK_REQUIRED_MESSAGE, checkThisComputerAndUser, devServerRequestRefusal, isDocumentNavigation,
   localRefusalResponse, rememberServerAddress, signedRequestConnection,
 } from './local-access';
+import { type PeerLookup, type PeerVerdict, lookUpLoopbackPeer, peerOfConnection } from './loopback-peer';
 import { applySecurityHeaders } from './security-headers';
 
 /** Server events that hand over a request and a response. */
@@ -252,27 +256,45 @@ function sendOnSocket(answer: Response, socket: Duplex): void {
   socket.end(lines.join('\r\n'), () => socket.destroy());
 }
 
+/** The answer to a request from a program of another operating-system user. It names no user: that is for the terminal. */
+export const OTHER_USER_MESSAGE = 'Soldeck serves only the user of this computer who runs it, so this request was refused.';
+
+let peerLookup: PeerLookup = lookUpLoopbackPeer;
+
+/** Tests: who the other end of a connection belongs to, instead of asking the system. Null puts the real lookup back. */
+export function setPeerLookupForTests(lookup: PeerLookup | null): void {
+  peerLookup = lookup ?? lookUpLoopbackPeer;
+}
+
+const peerNotes = globalThis as typeof globalThis & { __soldeckPeerRefusedAt?: number; __soldeckPeerUnavailableSaid?: boolean };
+
+/** Tests: forget what was written to the terminal about the other end of connections. */
+export function forgetReportedPeers(): void {
+  peerNotes.__soldeckPeerRefusedAt = undefined;
+  peerNotes.__soldeckPeerUnavailableSaid = undefined;
+}
+
 /**
- * Called for every event in `CHECKED_SERVER_EVENTS` before the server's own listeners. True when
- * the request was refused and answered here: Next.js must not see it. Never throws: when the check
- * itself fails, the request is refused.
+ * Writes to the terminal what the caller is not told: that a program of another user was refused,
+ * and which user (at most once a minute); or, once per process, that the lookup does not work
+ * here, so Soldeck relies on the access key alone.
  */
-export function refuseBeforeTheServer(event: string, args: readonly unknown[]): boolean {
-  const message = args[0] as IncomingMessage;
-  const failed = (error: unknown): Response => {
-    // Only what the error says and where it arose, never its other fields: Node puts the whole
-    // address on an "Invalid URL" error, and an address can hold a one-time link.
-    console.error('Soldeck could not check a request, so it was refused.', error instanceof Error ? error.stack ?? error.message : String(error));
-    return plainAnswer(500, 'Soldeck could not check this request, so it was refused.');
-  };
-  let answer: Response | Promise<Response> | null;
-  try {
-    rememberServerAddress(message.socket?.localAddress, message.socket?.localPort);
-    answer = frontCheck(message, process.env, event);
-  } catch (error) {
-    answer = failed(error);
+function notePeer(verdict: PeerVerdict): void {
+  if (verdict.status === 'other_user') {
+    const last = peerNotes.__soldeckPeerRefusedAt;
+    if (last !== undefined && Date.now() - last < 60_000) return;
+    peerNotes.__soldeckPeerRefusedAt = Date.now();
+    console.error(`Soldeck refused a connection from a program that runs as another user of this computer (${verdict.detail}), `
+      + 'whatever it carried. Somebody else on this computer may hold your access key: run pnpm access-link --reset.');
+  } else if (verdict.status === 'unavailable' && verdict.kind === 'failed' && !peerNotes.__soldeckPeerUnavailableSaid) {
+    peerNotes.__soldeckPeerUnavailableSaid = true;
+    console.error(`Soldeck cannot tell which user of this computer its connections come from: ${verdict.reason} `
+      + 'It relies on the access key alone.');
   }
-  if (!answer) return false;
+}
+
+function send(answer: Response | Promise<Response>, event: string, args: readonly unknown[], failed: (error: unknown) => Response): void {
+  const message = args[0] as IncomingMessage;
   if (SOCKET_EVENTS.has(event)) {
     // Only a plain request is ever answered later, so this one is at hand.
     sendOnSocket(answer as Response, args[1] as Duplex);
@@ -280,5 +302,72 @@ export function refuseBeforeTheServer(event: string, args: readonly unknown[]): 
     const response = args[1] as ServerResponse;
     Promise.resolve(answer).catch(failed).then(ready => sendOnResponse(ready, message, response)).catch(() => response.destroy());
   }
+}
+
+function failedCheck(error: unknown): Response {
+  // Only what the error says and where it arose, never its other fields: Node puts the whole
+  // address on an "Invalid URL" error, and an address can hold a one-time link.
+  console.error('Soldeck could not check a request, so it was refused.', error instanceof Error ? error.stack ?? error.message : String(error));
+  return plainAnswer(500, 'Soldeck could not check this request, so it was refused.');
+}
+
+/** The check once it is known who holds the other end of the connection. */
+function checkWithPeer(verdict: PeerVerdict, event: string, args: readonly unknown[]): boolean {
+  const message = args[0] as IncomingMessage;
+  notePeer(verdict);
+  let answer: Response | Promise<Response> | null;
+  try {
+    // Before everything else, the access address included: a program of another user gets nothing
+    // here, not even a proof or a tab opened on the owner's desktop. A reset/closed socket or a
+    // resource-exhausted lookup is also refused so it can never bypass the check and reach Next.js.
+    if (verdict.status === 'other_user') {
+      answer = plainAnswer(403, OTHER_USER_MESSAGE);
+    } else if (verdict.status === 'refused') {
+      answer = plainAnswer(verdict.statusCode, verdict.statusCode === 503
+        ? 'Soldeck could not check who opened this connection, so it was refused.'
+        : 'The connection closed before Soldeck could check who opened it.');
+    } else if (message.socket && (message.socket.destroyed || (!message.socket.remoteAddress && verdict.status !== 'same_user'))) {
+      try {
+        (args[1] as { destroy?: () => void } | undefined)?.destroy?.();
+      } catch {
+        // The connection is gone already.
+      }
+      return true;
+    } else {
+      rememberServerAddress(message.socket?.localAddress, message.socket?.localPort);
+      answer = frontCheck(message, process.env, event);
+    }
+  } catch (error) {
+    answer = failedCheck(error);
+  }
+  if (!answer) return false;
+  send(answer, event, args, failedCheck);
   return true;
+}
+
+/**
+ * Called for every event in `CHECKED_SERVER_EVENTS` before the server's own listeners. True when
+ * the request was refused and answered here: Next.js must not see it. Never throws, and a promise
+ * it gives never rejects: when the check itself fails, the request is refused.
+ *
+ * A promise when the connection is new and the system takes a moment to say who holds its other
+ * end (loopback-peer.ts); every later request over the same connection is answered at once. The
+ * caller hands the request on to Next.js only when the promise gives false.
+ */
+export function refuseBeforeTheServer(event: string, args: readonly unknown[]): boolean | Promise<boolean> {
+  let peer: PeerVerdict | Promise<PeerVerdict>;
+  try {
+    peer = peerOfConnection((args[0] as IncomingMessage | undefined)?.socket, peerLookup);
+  } catch (error) {
+    peer = { status: 'unavailable', reason: `The lookup failed (${error instanceof Error ? error.message : String(error)}).`, kind: 'failed' };
+  }
+  if (!(peer instanceof Promise)) return checkWithPeer(peer, event, args);
+  return peer.then(verdict => checkWithPeer(verdict, event, args)).catch(() => {
+    try {
+      (args[1] as { destroy?: () => void } | undefined)?.destroy?.();
+    } catch {
+      // The connection is gone already.
+    }
+    return true;
+  });
 }

@@ -190,6 +190,7 @@ export function useDatabaseManage(resource: WorkspaceResource, tab: string): Dat
       reconcilingId={reconcilingId}
       onReconcile={(id, body) => void reconcileMutation(id, body)}
       projectId={details?.data?.projectId}
+      instanceName={details?.data?.connectionName?.split(':').at(-1) ?? resource.name}
       environmentName={actualEnvironmentName}
       protectionTier={protectionTier}
       structuralChanges={changes}

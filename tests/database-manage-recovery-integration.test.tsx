@@ -23,22 +23,27 @@ function makeMutation(overrides: Partial<AdminMutationRecord> = {}): AdminMutati
   };
 }
 
-test('recovery controls are usable by anyone signed in: there is no Soldeck role', () => {
+test('recovery controls are usable by anyone signed in and link directly to Google Cloud Console', () => {
   render(
     <AdminMutationBanner
       mutations={[makeMutation()]}
       reconcilingId={null}
       onReconcile={vi.fn()}
       projectId="proj-1"
+      instanceName="primary-db"
       environmentName="prod"
       protectionTier="protected"
     />,
   );
   expect(screen.queryByRole('note')).toBeNull();
   expect(document.body.textContent).not.toMatch(/\(Admin\)|administrator/i);
-  expect(screen.getByRole('button', { name: /Attach Cloud SQL operation/i }).getAttribute('aria-disabled')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /Attach Cloud SQL operation/i }));
-  expect(screen.getByLabelText('Cloud SQL operation name')).toBeTruthy();
+  const opsLink = screen.getByRole('link', { name: /Open Cloud SQL operations/i });
+  expect(opsLink.getAttribute('href')).toBe('https://console.cloud.google.com/sql/instances/primary-db/operations?project=proj-1');
+  const logsLink = screen.getByRole('link', { name: /Open Cloud SQL audit logs/i });
+  expect(logsLink.getAttribute('href')).toBe('https://console.cloud.google.com/logs/query;query=resource.type%3D%22cloudsql_database%22%0AlogName%3A%22cloudaudit.googleapis.com%22?project=proj-1');
+  expect(screen.getByRole('button', { name: /Link Cloud SQL operation/i }).getAttribute('aria-disabled')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Link Cloud SQL operation/i }));
+  expect(screen.getByLabelText('Cloud SQL operation ID')).toBeTruthy();
 });
 
 test('attach_provider_operation form validates inputs and requires audit evidence for rotations', () => {
@@ -51,15 +56,15 @@ test('attach_provider_operation form validates inputs and requires audit evidenc
       projectId="proj-1"
     />,
   );
-  fireEvent.click(screen.getByRole('button', { name: /Attach Cloud SQL operation/i }));
-  fireEvent.change(screen.getByLabelText('Cloud SQL operation name'), { target: { value: 'op-123' } });
-  fireEvent.click(screen.getByRole('button', { name: /Submit operation handle/i }));
-  expect(screen.getByRole('alert').textContent).toMatch(/Audit Log entry ID and summary/i);
+  fireEvent.click(screen.getByRole('button', { name: /Link Cloud SQL operation/i }));
+  fireEvent.change(screen.getByLabelText('Cloud SQL operation ID'), { target: { value: 'op-123' } });
+  fireEvent.click(screen.getByRole('button', { name: /Link operation and check/i }));
+  expect(screen.getByRole('alert').textContent).toMatch(/audit log entry ID/i);
   expect(onReconcile).not.toHaveBeenCalled();
 
-  fireEvent.change(screen.getByLabelText('Cloud Audit Log entry ID'), { target: { value: 'log-entry-42' } });
-  fireEvent.change(screen.getByLabelText('Audit evidence summary'), { target: { value: 'Verified UPDATE_USER for app_user' } });
-  fireEvent.click(screen.getByRole('button', { name: /Submit operation handle/i }));
+  fireEvent.change(screen.getByLabelText('Audit log entry ID'), { target: { value: 'log-entry-42' } });
+  fireEvent.change(screen.getByLabelText('What the log entry shows'), { target: { value: 'Verified UPDATE_USER for app_user' } });
+  fireEvent.click(screen.getByRole('button', { name: /Link operation and check/i }));
   expect(onReconcile).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', {
     action: 'attach_provider_operation',
     providerOperation: { projectId: 'proj-1', operationName: 'op-123' },
@@ -67,7 +72,7 @@ test('attach_provider_operation form validates inputs and requires audit evidenc
   });
 });
 
-test('release_unsubmitted form validates mutation ID, evidence, checkboxes, and Protected confirmation', () => {
+test('release_unsubmitted form preserves safety gates: mutation ID, note, checkboxes, and Protected confirmation', () => {
   const onReconcile = vi.fn();
   const mutation = makeMutation();
   render(
@@ -80,21 +85,21 @@ test('release_unsubmitted form validates mutation ID, evidence, checkboxes, and 
       protectionTier="protected"
     />,
   );
-  fireEvent.click(screen.getByRole('button', { name: /Release unsubmitted/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Unblock without sending/i }));
   fireEvent.change(screen.getByLabelText('Change ID confirmation'), { target: { value: mutation.id } });
-  fireEvent.change(screen.getByLabelText('Audit evidence reference'), { target: { value: 'audit-query-99' } });
-  fireEvent.change(screen.getByLabelText('Non-submission explanation'), {
+  fireEvent.change(screen.getByLabelText('Where you checked (for your Activity log)'), { target: { value: 'audit-query-99' } });
+  fireEvent.change(screen.getByLabelText('Why you are sure Cloud SQL never got it'), {
     target: { value: 'Worker crashed prior to HTTP send; audit logs confirmed zero calls.' },
   });
   for (const box of screen.getAllByRole('checkbox')) {
     fireEvent.click(box);
   }
-  fireEvent.click(screen.getByRole('button', { name: /Confirm unsubmitted release/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Confirm and unblock database/i }));
   expect(screen.getByRole('alert').textContent).toMatch(/Type "prod"/i);
   expect(onReconcile).not.toHaveBeenCalled();
 
   fireEvent.change(screen.getByLabelText('Protected environment confirmation'), { target: { value: 'prod' } });
-  fireEvent.click(screen.getByRole('button', { name: /Confirm unsubmitted release/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Confirm and unblock database/i }));
   expect(onReconcile).toHaveBeenCalledWith(mutation.id, {
     action: 'release_unsubmitted',
     mutationConfirmation: mutation.id,
@@ -106,7 +111,7 @@ test('release_unsubmitted form validates mutation ID, evidence, checkboxes, and 
   });
 });
 
-test('adopt_destination_version validates numeric version and submits exact payload', () => {
+test('adopt_destination_version links to Secret Manager, validates numeric version, and submits exact payload', () => {
   const onReconcile = vi.fn();
   const mutation = makeMutation({
     kind: 'rotate_password',
@@ -115,15 +120,17 @@ test('adopt_destination_version validates numeric version and submits exact payl
     recoveryCode: ADMIN_RECOVERY_CODES.SECRET_PUBLICATION_AMBIGUOUS,
     secretId: 'db-password',
   });
-  render(<AdminMutationBanner mutations={[mutation]} reconcilingId={null} onReconcile={onReconcile} />);
-  fireEvent.click(screen.getByRole('button', { name: /Adopt secret version/i }));
-  fireEvent.change(screen.getByLabelText('Destination secret version'), { target: { value: 'latest' } });
-  fireEvent.click(screen.getByRole('button', { name: /Verify & adopt version/i }));
-  expect(screen.getByRole('alert').textContent).toMatch(/positive numeric/i);
+  render(<AdminMutationBanner mutations={[mutation]} reconcilingId={null} onReconcile={onReconcile} projectId="proj-1" />);
+  const secretLink = screen.getByRole('link', { name: /Open Secret Manager/i });
+  expect(secretLink.getAttribute('href')).toBe('https://console.cloud.google.com/security/secret-manager/secret/db-password/versions?project=proj-1');
+  fireEvent.click(screen.getByRole('button', { name: /Use saved secret version/i }));
+  fireEvent.change(screen.getByLabelText('Secret version number'), { target: { value: 'latest' } });
+  fireEvent.click(screen.getByRole('button', { name: /Check and use version/i }));
+  expect(screen.getByRole('alert').textContent).toMatch(/positive whole number/i);
   expect(onReconcile).not.toHaveBeenCalled();
 
-  fireEvent.change(screen.getByLabelText('Destination secret version'), { target: { value: '4' } });
-  fireEvent.click(screen.getByRole('button', { name: /Verify & adopt version/i }));
+  fireEvent.change(screen.getByLabelText('Secret version number'), { target: { value: '4' } });
+  fireEvent.click(screen.getByRole('button', { name: /Check and use version/i }));
   expect(onReconcile).toHaveBeenCalledWith(mutation.id, { action: 'adopt_destination_version', secretVersion: '4' });
 });
 
@@ -144,11 +151,11 @@ test('retry_with_password validates password, submits payload, clears password i
   fireEvent.click(screen.getByRole('button', { name: /Retry with password/i }));
   const input = screen.getByLabelText('Retry password') as HTMLInputElement;
   fireEvent.change(input, { target: { value: 'short' } });
-  fireEvent.click(screen.getByRole('button', { name: /Submit password retry/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Try again with this password/i }));
   expect(screen.getByRole('alert').textContent).toMatch(/8 and 1024/i);
 
   fireEvent.change(input, { target: { value: 'Strong-Password-2026!' } });
-  fireEvent.click(screen.getByRole('button', { name: /Submit password retry/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Try again with this password/i }));
   expect(onReconcile).toHaveBeenCalledWith(mutation.id, {
     action: 'retry_with_password',
     password: 'Strong-Password-2026!',

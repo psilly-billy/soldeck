@@ -15,7 +15,7 @@
  */
 import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
-import { LoaderCircle, Undo2 } from 'lucide-react';
+import { ExternalLink, LoaderCircle, Undo2 } from 'lucide-react';
 import type { Deployment, ObservedServiceOverview, OperationRecord } from '@soldeck/core';
 import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
@@ -211,13 +211,19 @@ function RolloutRecovery({ deployment, protectedName }: { deployment: Deployment
 }
 
 function CloudBuildRecovery({ deployment, protectedName }: { deployment: Deployment; protectedName?: string }) {
-  const { resourceName, refresh } = useWorkspace();
+  const { resourceName, refresh, target } = useWorkspace();
   const [buildId, setBuildId] = useState(deployment.buildId ?? '');
   const [confirmationText, setConfirmationText] = useState('');
   const [closing, setClosing] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const confirmationName = protectedName ?? resourceName(deployment.managedResourceId)?.name;
+  const project = target?.projectId ? encodeURIComponent(target.projectId) : null;
+  const buildConsoleUrl = project
+    ? deployment.buildId
+      ? `https://console.cloud.google.com/cloud-build/builds/${encodeURIComponent(deployment.buildId)}?project=${project}`
+      : `https://console.cloud.google.com/cloud-build/builds?project=${project}`
+    : null;
 
   async function recover(resolution: 'attach' | 'resume' | 'mark_failed') {
     setPending(true);
@@ -239,19 +245,30 @@ function CloudBuildRecovery({ deployment, protectedName }: { deployment: Deploym
 
   return (
     <div className="grid gap-2 rounded-lg border border-border p-3 text-xs">
-      <p>Find this deployment in Google Cloud Build using tag <code>soldeck-deploy-{deployment.id}</code>.</p>
+      <p>
+        Soldeck lost track of this Cloud Build before it finished. Look for tag <code>soldeck-deploy-{deployment.id}</code> in Google Cloud Build, then paste the build ID to keep watching it or mark the build failed.
+        {buildConsoleUrl && (
+          <>
+            {' '}
+            <a href={buildConsoleUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2">
+              Open Cloud Build
+              <ExternalLink className="size-3" aria-hidden="true" />
+            </a>
+          </>
+        )}
+      </p>
       <label className="grid gap-1">
         Cloud Build ID
-        <Input value={buildId} onChange={event => setBuildId(event.target.value)}  />
+        <Input value={buildId} onChange={event => setBuildId(event.target.value)} />
       </label>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" type="button" disabled={pending || !buildId.trim()} onClick={() => void recover('attach')}>Attach build and resume</Button>
-        {deployment.buildId && <Button size="sm" type="button" variant="outline" disabled={pending} onClick={() => void recover('resume')}>Resume polling</Button>}
+        <Button size="sm" type="button" disabled={pending || !buildId.trim()} onClick={() => void recover('attach')}>Watch this build</Button>
+        {deployment.buildId && <Button size="sm" type="button" variant="outline" disabled={pending} onClick={() => void recover('resume')}>Check build again</Button>}
         <Button size="sm" type="button" variant="ghost" disabled={pending} onClick={() => setClosing(!closing)}>Mark build failed</Button>
       </div>
       {closing && (
         <form className="grid gap-2" onSubmit={event => { event.preventDefault(); void recover('mark_failed'); }}>
-          <p>Verify the build outcome in Google Cloud Build before closing recovery.</p>
+          <p>Check that the build is not still running in Google Cloud Build before ending this deployment.</p>
           <label className="grid gap-1">Enter {confirmationName} to confirm
             <Input value={confirmationText} onChange={event => setConfirmationText(event.target.value)} required />
           </label>
@@ -264,7 +281,7 @@ function CloudBuildRecovery({ deployment, protectedName }: { deployment: Deploym
 }
 
 function MigrationRecovery({ deployment, protectedName }: { deployment: Deployment; protectedName?: string }) {
-  const { resourceName, refresh } = useWorkspace();
+  const { resourceName, refresh, target } = useWorkspace();
   const [resolution, setResolution] = useState<'attach' | 'mark_failed'>();
   const [operationName, setOperationName] = useState('');
   const [evidence, setEvidence] = useState('');
@@ -273,6 +290,13 @@ function MigrationRecovery({ deployment, protectedName }: { deployment: Deployme
   const [error, setError] = useState('');
   const jobName = deployment.migrationJobId ? resourceName(deployment.migrationJobId)?.name : undefined;
   const confirmationName = protectedName ?? jobName;
+  const project = target?.projectId ? encodeURIComponent(target.projectId) : null;
+  const region = target?.defaultRegion ? encodeURIComponent(target.defaultRegion) : null;
+  const jobConsoleUrl = project
+    ? jobName && region
+      ? `https://console.cloud.google.com/run/jobs/details/${region}/${encodeURIComponent(jobName)}/executions?project=${project}`
+      : `https://console.cloud.google.com/run/jobs?project=${project}`
+    : null;
 
   async function recover(action: 'recheck' | 'attach' | 'mark_failed') {
     setPending(true);
@@ -294,24 +318,47 @@ function MigrationRecovery({ deployment, protectedName }: { deployment: Deployme
 
   return (
     <div className="grid gap-2 rounded-lg border border-border p-3 text-xs">
-      <p>Review the Cloud Run migration Job {jobName && <code>{jobName}</code>} before releasing the deployment.</p>
+      <p>
+        Soldeck lost track of the pre-deploy migration Job {jobName && <code>{jobName}</code>}. Check its executions in Google Cloud before continuing or marking it failed.
+        {jobConsoleUrl && (
+          <>
+            {' '}
+            <a href={jobConsoleUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2">
+              Open Cloud Run Job
+              <ExternalLink className="size-3" aria-hidden="true" />
+            </a>
+          </>
+        )}
+      </p>
       <div className="flex flex-wrap gap-2">
         {deployment.migrationOperationKnown
           ? <Button size="sm" type="button" disabled={pending} onClick={() => void recover('recheck')}>Recheck migration</Button>
-          : <Button size="sm" type="button" disabled={pending} onClick={() => setResolution('attach')}>Attach Cloud Run operation</Button>}
+          : <Button size="sm" type="button" disabled={pending} onClick={() => setResolution('attach')}>Link Cloud Run operation</Button>}
         <Button size="sm" type="button" variant="outline" disabled={pending} onClick={() => setResolution('mark_failed')}>
-          End migration recovery
+          Mark migration failed
         </Button>
       </div>
       {resolution && (
         <form className="grid gap-2" onSubmit={event => { event.preventDefault(); void recover(resolution); }}>
           {resolution === 'attach' ? (
             <label className="grid gap-1">Full Cloud Run operation name
-              <Input value={operationName} onChange={event => setOperationName(event.target.value)} required />
+              <Input
+                value={operationName}
+                onChange={event => setOperationName(event.target.value)}
+                placeholder="projects/my-project/locations/europe-west1/operations/..."
+                required
+              />
             </label>
           ) : (
-            <label className="grid gap-1">Provider evidence that the migration has ended or cannot be verified
-              <Input value={evidence} onChange={event => setEvidence(event.target.value)} minLength={8} maxLength={512} required />
+            <label className="grid gap-1">How you checked that the migration stopped (at least 8 characters, saved in Activity)
+              <Input
+                value={evidence}
+                onChange={event => setEvidence(event.target.value)}
+                placeholder="Checked Cloud Run Job executions; no run is active."
+                minLength={8}
+                maxLength={512}
+                required
+              />
             </label>
           )}
           <label className="grid gap-1">Enter {confirmationName} to confirm
@@ -319,7 +366,7 @@ function MigrationRecovery({ deployment, protectedName }: { deployment: Deployme
           </label>
           <div className="flex gap-2">
             <Button size="sm" type="submit" disabled={pending || !confirmationName || confirmationText !== confirmationName}>
-              {resolution === 'attach' ? 'Verify and recheck' : 'Confirm failure'}
+              {resolution === 'attach' ? 'Link and check again' : 'Confirm failure'}
             </Button>
             <Button size="sm" type="button" variant="ghost" onClick={() => setResolution(undefined)}>Cancel</Button>
           </div>

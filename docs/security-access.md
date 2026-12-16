@@ -5,6 +5,7 @@ What keeps other computers, other websites and other users of this computer out 
 > **In short**
 > - A request Soldeck accepts acts as your Google account. So Soldeck serves only this computer, and on it only your operating-system user.
 > - Every request carries an access key that only your user can read. No setting opens Soldeck to another machine.
+> - Where the system says who holds a connection (Linux, and macOS with the rights to see it), Soldeck also refuses every program of another operating-system user, even one that holds your key.
 > - The key does not protect against software that runs as you, or against other local web servers you open in the same browser.
 > - Another Google account signed in on the same install sees only the projects it can reach. This keeps Soldeck in line with Google; it does not make a shared computer safe.
 
@@ -18,6 +19,7 @@ A request Soldeck accepts acts as you. So Soldeck serves only the computer it ru
 |---|---|
 | This computer only | Soldeck listens on 127.0.0.1 and refuses to start on an address other than `127.0.0.1`, `::1` or `localhost`. It closes unanswered any connection that reaches another address of this computer. It answers every request with HTTP 503 when `SOLDECK_LOCAL_BIND_ADDRESS` is not a loopback address, or when it was started without its request check (for example `next start` by hand). `pnpm start` and `pnpm dev` pass the same checks. |
 | Your user only: the access key | Every request must carry 32 random bytes kept in a file only your operating-system user can read: `%LOCALAPPDATA%\Soldeck` on Windows, `~/Library/Application Support/Soldeck` on macOS, `~/.config/soldeck` elsewhere, or `SOLDECK_ACCESS_DIR`. See the next table for how a browser gets it and what happens without it. |
+| Your user only: the other end of the connection | Soldeck asks the system which operating-system user holds the other end of each connection, once per connection. A program proven to run as another non-root user gets `403` and one plain sentence, even with the key; the terminal says which user, at most once a minute. On Linux this checks `/proc/net/tcp` and `/proc/net/tcp6` (user id 0, such as WSL2 localhost forwarding, falls back to the access key; connections that reset before being checked or hit descriptor limits are refused). On macOS Soldeck runs `lsof` only when running as root. Windows is not asked (its tools take about a third of a second per connection and cannot name another user's process without administrator rights). Where the system does not say, the key alone decides, as before. |
 | Only its own name | The `Host` must be exactly `127.0.0.1`, `localhost` or `[::1]`, with or without a port; anything else gets HTTP 403, and no `Host` gets HTTP 400. |
 | Only its own pages | A request started by any other page, including one on another port of this computer, is refused even with the key, reads included. Browsers report the starting page in `Sec-Fetch-Site` and `Origin`, which a page cannot change. A page view gets a "Continue to Soldeck" page whose link follows nothing by itself; anything else gets `403 Cross-site request rejected.` |
 | Links from other programs | A link opened from a mail or chat program arrives like a typed address. That is safe because no `GET` address of Soldeck changes anything, the web server's own addresses cannot be opened as a page, and a one-time link links only the browser it is opened in. |
@@ -58,9 +60,11 @@ A request Soldeck accepts acts as you. So Soldeck serves only the computer it ru
 - **Software running as you.** It can read the key file, exactly as it can read gcloud's sign-in file. The boundary is your user account.
 - **Someone who can read Soldeck's terminal** can use a link you have not opened yet. On Linux and macOS a link you click in a terminal reaches the browser as a program argument, which other users can read for a moment; on a shared computer paste it into the field instead.
 - **Other local web servers.** The cookie is the key, and browsers send cookies to every server on `127.0.0.1`, whatever its port.
-  - A linked browser that opens a page another user or program serves on a local port hands that server the key. That server can then act as you against Soldeck.
+  - A linked browser that opens a page another user or program serves on a local port hands that server the key.
+  - On Linux, a server that runs as another operating-system user gains nothing by it: Soldeck refuses its connections (see the table above). The same holds on macOS only when Soldeck may see other users' programs.
+  - What stays open: a server of another user on Windows, and usually on macOS; and a server run by a program of your own user, on every system. Either can then act as you against Soldeck.
   - That includes Soldeck's own port while Soldeck is stopped, if something else takes it.
-  - This gap is known and not closed (see [ADR 0008](adr/0008-access-key-for-the-local-port.md) and [Known limits](known-limits.md#local-access)).
+  - See [ADR 0008](adr/0008-access-key-for-the-local-port.md) and [Known limits](known-limits.md#local-access).
   - Do not open local addresses you did not start in the browser you use for Soldeck. `pnpm access-link --reset` replaces a key that may have been seen.
 - **The cookie name is not a protection.** The cookie is named for the port (`soldeck_access_<port>`), and every Soldeck holding your key accepts it under any port's name, so you link once. The name only keeps two installs from overwriting each other's cookie. The "hide sensitive details" choice is kept per port; an older shared cookie can only make a page hide more.
 - **A folder others can read.** If you set `SOLDECK_ACCESS_DIR`, choose a folder other users cannot read: on Windows Soldeck relies on the folder's own permissions.

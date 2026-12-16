@@ -9,6 +9,10 @@
 // Plain JavaScript: it runs before any TypeScript loader. The checks themselves are the app's TypeScript
 // code, loaded on the first request with tsx's scoped import (it does not change how Next.js loads files).
 // If they cannot be loaded, every request is refused.
+//
+// The checks first ask the system which user holds the other end of the connection (once per
+// connection: apps/web/src/loopback-peer.ts). Where that takes a moment, the check gives a promise,
+// and the request reaches Next.js only once the promise says it was not refused.
 import http from 'node:http';
 import https from 'node:https';
 
@@ -98,20 +102,73 @@ function refuseEverything(event, args, error) {
   }
 }
 
+/**
+ * Node removes its own socket error listener right before emitting `upgrade` and `connect`. While
+ * an async check runs, attach a temporary error listener so a peer reset (`ECONNRESET`) does not
+ * surface as an uncaught exception before the server's own listener runs.
+ */
+function guardSocketWhileWaiting(event, args) {
+  if (event !== 'upgrade' && event !== 'connect') return () => {};
+  const socket = args[1];
+  if (!socket || typeof socket.on !== 'function' || typeof socket.off !== 'function') return () => {};
+  const ignore = () => {};
+  socket.on('error', ignore);
+  return () => socket.off('error', ignore);
+}
+
+/**
+ * Hands the request on to the server's own listeners once the check says it was not refused. The
+ * check answers true (refused and answered), false (go on), or a promise of either.
+ */
+function afterTheCheck(server, emit, event, args, refused) {
+  if (refused === true) return true;
+  if (refused === false) return emit.call(server, event, ...args);
+  const releaseErrorGuard = guardSocketWhileWaiting(event, args);
+  Promise.resolve(refused).then(answered => answered !== false, () => {
+    try {
+      args[1]?.destroy();
+    } catch {
+      // The connection is gone already.
+    }
+    return true;
+  }).then(answered => {
+    // Outside the promise, so an error in a listener of the server is reported as it always is.
+    if (!answered) {
+      setImmediate(() => {
+        releaseErrorGuard();
+        emit.call(server, event, ...args);
+      });
+    }
+  });
+  return true;
+}
+
 for (const Server of [http.Server, https.Server]) {
   const emit = Server.prototype.emit;
   Server.prototype.emit = function checkedEmit(event, ...args) {
     if (event === 'listening') noteListening(this);
     if (!CHECKED_SERVER_EVENTS.has(event)) return emit.call(this, event, ...args);
     if (arrivedFromOutside(args)) return true;
-    if (refuse)return refuse(event, args) ? true : emit.call(this, event, ...args);
+    if (refuse) return afterTheCheck(this, emit, event, args, refuse(event, args));
     // The first requests wait for the checks to load; none is handed to Next.js unchecked.
+    const releaseErrorGuard = guardSocketWhileWaiting(event, args);
     load().then(() => true, error => {
       refuseEverything(event, args, error);
       return false;
     }).then(loaded => {
       // Outside the promise, so an error in a listener of the server is reported as it always is.
-      if (loaded && !refuse(event, args)) setImmediate(() => emit.call(this, event, ...args));
+      if (loaded) {
+        setImmediate(() => {
+          const refused = refuse(event, args);
+          if (refused === false) {
+            releaseErrorGuard();
+            emit.call(this, event, ...args);
+          } else {
+            afterTheCheck(this, emit, event, args, refused);
+            if (refused !== true) releaseErrorGuard();
+          }
+        });
+      }
     });
     return true;
   };

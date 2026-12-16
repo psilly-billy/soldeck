@@ -1,11 +1,12 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import { ExternalLink } from 'lucide-react';
 import type { AdminMutationRecord } from '../../../../../packages/core/src/database-admin';
 import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { describeAdminMutation } from './database-manage-model';
+import { databaseRecoveryConsoleLinks, type describeAdminMutation } from './database-manage-model';
 import { Field } from './primitives';
 
 type RecoveryPanelMode =
@@ -17,10 +18,25 @@ type RecoveryPanelMode =
   | 'confirm_cutover'
   | 'complete_manual';
 
+function ConsoleLink({ href, label }: { href: string; label: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2"
+    >
+      {label}
+      <ExternalLink className="size-3" aria-hidden="true" />
+    </a>
+  );
+}
+
 export function MutationRecoveryControls({
   item,
   display,
   projectId,
+  instanceName,
   environmentName,
   protectionTier,
   reconciling,
@@ -29,6 +45,7 @@ export function MutationRecoveryControls({
   item: AdminMutationRecord;
   display: ReturnType<typeof describeAdminMutation>;
   projectId?: string;
+  instanceName?: string;
   environmentName?: string;
   protectionTier?: 'standard' | 'protected' | null;
   reconciling: boolean;
@@ -51,13 +68,14 @@ export function MutationRecoveryControls({
 
   const requiresProtectedConfirmation = protectionTier === 'protected';
   const needsAuditForAttach = item.kind === 'rotate_password';
+  const consoleLinks = databaseRecoveryConsoleLinks({ projectId, instanceName, secretId: item.secretId });
 
   function submitAttach(event: FormEvent) {
     event.preventDefault();
     const op = operationName.trim();
     const pid = projectId?.trim() ?? '';
     if (!op || !/^[a-zA-Z0-9._-]{1,256}$/.test(op)) {
-      setLocalError('Enter a valid Cloud SQL operation name.');
+      setLocalError('Enter a valid Cloud SQL operation ID.');
       return;
     }
     if (!pid) {
@@ -67,11 +85,11 @@ export function MutationRecoveryControls({
     const logId = auditLogEntryId.trim();
     const summary = auditSummary.trim();
     if (needsAuditForAttach && (!logId || !summary)) {
-      setLocalError('Password rotation attachment requires both Audit Log entry ID and summary.');
+      setLocalError('Linking a password change requires both the audit log entry ID and a short note of what it shows.');
       return;
     }
     if ((logId && !summary) || (!logId && summary)) {
-      setLocalError('Provide both Audit Log entry ID and summary when supplying audit evidence.');
+      setLocalError('Enter both the audit log entry ID and what it shows, or leave both blank.');
       return;
     }
     setLocalError('');
@@ -85,23 +103,23 @@ export function MutationRecoveryControls({
   function submitRelease(event: FormEvent) {
     event.preventDefault();
     if (mutationConfirmation.trim() !== item.id) {
-      setLocalError(`Type this change's ID (${item.id}) to confirm the release.`);
+      setLocalError(`Type this change's ID (${item.id}) to confirm.`);
       return;
     }
     if (!evidenceRef.trim()) {
-      setLocalError('Enter an audit or incident evidence reference.');
+      setLocalError('Enter where you checked in Google Cloud (saved in Activity).');
       return;
     }
     if (explanation.trim().length < 10) {
-      setLocalError('Provide an explanation of at least 10 characters.');
+      setLocalError('Enter a short explanation (at least 10 characters) of why Cloud SQL never received this change.');
       return;
     }
     if (!auditCoverageVerified || !executorStoppedVerified) {
-      setLocalError('Confirm both the audit log coverage and that the original Soldeck worker has stopped.');
+      setLocalError('Tick both checks confirming you checked Google Cloud and that the earlier Soldeck worker has stopped.');
       return;
     }
     if (requiresProtectedConfirmation && (!environmentName || confirmation !== environmentName)) {
-      setLocalError(`Type "${environmentName ?? ''}" to confirm Protected Environment release.`);
+      setLocalError(`Type "${environmentName ?? ''}" to confirm unblocking this Protected Environment.`);
       return;
     }
     setLocalError('');
@@ -120,7 +138,7 @@ export function MutationRecoveryControls({
     event.preventDefault();
     const ver = secretVersion.trim();
     if (!/^[1-9][0-9]*$/.test(ver)) {
-      setLocalError('Enter a positive numeric Secret Manager version (for example 2).');
+      setLocalError('Enter a positive whole number for the Secret Manager version (for example 2).');
       return;
     }
     setLocalError('');
@@ -211,6 +229,20 @@ export function MutationRecoveryControls({
           </pre>
         </details>
       )}
+      {consoleLinks && (display.canAttachProviderOperation || display.canReleaseUnsubmitted || display.canAdoptDestinationVersion) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+          <span>Check in Google Cloud:</span>
+          {(display.canAttachProviderOperation || display.canReleaseUnsubmitted) && (
+            <>
+              <ConsoleLink href={consoleLinks.sqlOperations} label="Open Cloud SQL operations" />
+              <ConsoleLink href={consoleLinks.sqlAuditLogs} label="Open Cloud SQL audit logs" />
+            </>
+          )}
+          {display.canAdoptDestinationVersion && (
+            <ConsoleLink href={consoleLinks.secretVersions} label="Open Secret Manager" />
+          )}
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         {display.canConfirmCutover && (
           <Button
@@ -253,7 +285,7 @@ export function MutationRecoveryControls({
             disabled={reconciling}
             onClick={() => { setLocalError(''); setMode(current => current === 'attach' ? null : 'attach'); }}
           >
-            Attach Cloud SQL operation
+            Link Cloud SQL operation
           </Button>
         )}
         {display.canReleaseUnsubmitted && (
@@ -264,7 +296,7 @@ export function MutationRecoveryControls({
             disabled={reconciling}
             onClick={() => { setLocalError(''); setMode(current => current === 'release' ? null : 'release'); }}
           >
-            Release unsubmitted
+            Unblock without sending
           </Button>
         )}
         {display.canAdoptDestinationVersion && (
@@ -275,7 +307,7 @@ export function MutationRecoveryControls({
             disabled={reconciling}
             onClick={() => { setLocalError(''); setMode(current => current === 'adopt' ? null : 'adopt'); }}
           >
-            Adopt secret version
+            Use saved secret version
           </Button>
         )}
         {display.canRetryWithPassword && (
@@ -315,9 +347,15 @@ export function MutationRecoveryControls({
 
       {mode === 'attach' && (
         <form className="grid gap-2 rounded-md border border-border bg-background/80 p-2.5" onSubmit={submitAttach}>
-          <Field label="Cloud SQL operation name">
+          <p className="text-[11px] text-muted-foreground">
+            Use this if Cloud SQL already ran the change. Paste its operation ID so Soldeck can finish tracking it.
+          </p>
+          <Field
+            label="Cloud SQL operation ID"
+            hint="Find this in the Operations tab of the Cloud SQL instance in Google Cloud."
+          >
             <Input
-              aria-label="Cloud SQL operation name"
+              aria-label="Cloud SQL operation ID"
               value={operationName}
               onChange={e => setOperationName(e.target.value)}
               placeholder="operation-12345"
@@ -325,29 +363,31 @@ export function MutationRecoveryControls({
             />
           </Field>
           <Field
-            label="Cloud Audit Log entry ID"
+            label="Audit log entry ID"
             optional={!needsAuditForAttach}
-            hint={needsAuditForAttach ? 'Required for password rotations to identify the target SQL user.' : 'Required if multiple operations match this window.'}
+            hint={needsAuditForAttach
+              ? 'Required for password changes: copy insertId from the matching Cloud SQL audit log entry.'
+              : 'Only needed if more than one Cloud SQL operation ran around the same time.'}
           >
             <Input
-              aria-label="Cloud Audit Log entry ID"
+              aria-label="Audit log entry ID"
               value={auditLogEntryId}
               onChange={e => setAuditLogEntryId(e.target.value)}
               placeholder="audit-entry-id"
               autoComplete="off"
             />
           </Field>
-          <Field label="Audit evidence summary" optional={!needsAuditForAttach}>
+          <Field label="What the log entry shows" optional={!needsAuditForAttach}>
             <Input
-              aria-label="Audit evidence summary"
+              aria-label="What the log entry shows"
               value={auditSummary}
               onChange={e => setAuditSummary(e.target.value)}
-              placeholder="Verified UPDATE_USER for app_user"
+              placeholder="Confirmed password update for app_user"
               autoComplete="off"
             />
           </Field>
           <div className="flex gap-2">
-            <Button type="submit" size="xs" disabled={reconciling}>Submit operation handle</Button>
+            <Button type="submit" size="xs" disabled={reconciling}>Link operation and check</Button>
             <Button type="button" size="xs" variant="ghost" onClick={() => setMode(null)}>Close</Button>
           </div>
         </form>
@@ -355,6 +395,9 @@ export function MutationRecoveryControls({
 
       {mode === 'release' && (
         <form className="grid gap-2 rounded-md border border-destructive/30 bg-background/80 p-2.5" onSubmit={submitRelease}>
+          <p className="text-[11px] text-muted-foreground">
+            Only unblock this database after checking Google Cloud to be sure Cloud SQL never received the change. Otherwise a second change could run alongside it.
+          </p>
           <Field label={`Type this change's ID to confirm (${item.id})`}>
             <Input
               aria-label="Change ID confirmation"
@@ -364,31 +407,37 @@ export function MutationRecoveryControls({
               autoComplete="off"
             />
           </Field>
-          <Field label="Audit evidence reference">
+          <Field
+            label="Where you checked (for your Activity log)"
+            hint="A short note of what you looked at in Google Cloud, such as the time window or query."
+          >
             <Input
-              aria-label="Audit evidence reference"
+              aria-label="Where you checked (for your Activity log)"
               value={evidenceRef}
               onChange={e => setEvidenceRef(e.target.value)}
-              placeholder="gcp-audit-query-2026-11-27"
+              placeholder="Checked Cloud SQL operations and logs at 14:20 UTC"
               autoComplete="off"
             />
           </Field>
-          <Field label="Non-submission explanation">
+          <Field
+            label="Why you are sure Cloud SQL never got it"
+            hint="At least 10 characters, saved in Activity."
+          >
             <Input
-              aria-label="Non-submission explanation"
+              aria-label="Why you are sure Cloud SQL never got it"
               value={explanation}
               onChange={e => setExplanation(e.target.value)}
-              placeholder="Worker crashed before sending request; audit logs show no Cloud SQL call."
+              placeholder="Soldeck stopped before sending; Cloud SQL shows no operation at that time."
               autoComplete="off"
             />
           </Field>
           <label className="flex items-center gap-2 text-xs">
             <input type="checkbox" checked={auditCoverageVerified} onChange={e => setAuditCoverageVerified(e.target.checked)} />
-            Verified complete Cloud Audit Log coverage for the submission window
+            I checked Cloud SQL operations and audit logs for this time window and saw no matching change
           </label>
           <label className="flex items-center gap-2 text-xs">
             <input type="checkbox" checked={executorStoppedVerified} onChange={e => setExecutorStoppedVerified(e.target.checked)} />
-            Verified that the Soldeck worker that started this change has stopped, and the time it could still have sent the request has passed
+            I confirmed the earlier Soldeck worker stopped and the time it could still have sent this change has passed
           </label>
           {requiresProtectedConfirmation && environmentName && (
             <Field label={`Type ${environmentName} to confirm`}>
@@ -401,7 +450,7 @@ export function MutationRecoveryControls({
             </Field>
           )}
           <div className="flex gap-2">
-            <Button type="submit" size="xs" variant="destructive" disabled={reconciling}>Confirm unsubmitted release</Button>
+            <Button type="submit" size="xs" variant="destructive" disabled={reconciling}>Confirm and unblock database</Button>
             <Button type="button" size="xs" variant="ghost" onClick={() => setMode(null)}>Close</Button>
           </div>
         </form>
@@ -409,9 +458,15 @@ export function MutationRecoveryControls({
 
       {mode === 'adopt' && (
         <form className="grid gap-2 rounded-md border border-border bg-background/80 p-2.5" onSubmit={submitAdopt}>
-          <Field label="Destination Secret Manager version (numeric)">
+          <p className="text-[11px] text-muted-foreground">
+            Enter the numbered version Secret Manager created for this password. Soldeck checks that its value matches before continuing.
+          </p>
+          <Field
+            label="Secret version number"
+            hint='Enter the number shown in Secret Manager (for example 2), not "latest".'
+          >
             <Input
-              aria-label="Destination secret version"
+              aria-label="Secret version number"
               value={secretVersion}
               onChange={e => setSecretVersion(e.target.value)}
               placeholder="2"
@@ -419,7 +474,7 @@ export function MutationRecoveryControls({
             />
           </Field>
           <div className="flex gap-2">
-            <Button type="submit" size="xs" disabled={reconciling}>Verify & adopt version</Button>
+            <Button type="submit" size="xs" disabled={reconciling}>Check and use version</Button>
             <Button type="button" size="xs" variant="ghost" onClick={() => setMode(null)}>Close</Button>
           </div>
         </form>
@@ -437,7 +492,7 @@ export function MutationRecoveryControls({
             />
           </Field>
           <div className="flex gap-2">
-            <Button type="submit" size="xs" disabled={reconciling}>Submit password retry</Button>
+            <Button type="submit" size="xs" disabled={reconciling}>Try again with this password</Button>
             <Button type="button" size="xs" variant="ghost" onClick={() => { setPassword(''); setMode(null); }}>Close</Button>
           </div>
         </form>

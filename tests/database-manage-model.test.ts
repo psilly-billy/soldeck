@@ -11,6 +11,7 @@ import {
   buildBackupDeleteRequestPayload,
   buildRestoreRequestPayload,
   classifyAdminMutationResult,
+  databaseRecoveryConsoleLinks,
   formatBackupTypeLabel,
   isDeletableBackup,
   describeAdminMutation,
@@ -504,7 +505,8 @@ test('classifyAdminMutationResult and describeAdminMutation keep pending mutatio
     stage: 'submission_unknown',
     recoveryCode: ADMIN_RECOVERY_CODES.SQL_SUBMISSION_UNKNOWN,
   });
-  expect(sqlUnknownDisplay.recoveryNote).toContain('verified operation handle');
+  expect(sqlUnknownDisplay.recoveryNote).toContain('Link Cloud SQL operation');
+  expect(sqlUnknownDisplay.recoveryNote).toContain('Unblock without sending');
   expect(sqlUnknownDisplay.canCancelPreSubmission).toBe(false);
   expect(sqlUnknownDisplay.canAttachProviderOperation).toBe(true);
   expect(sqlUnknownDisplay.canReleaseUnsubmitted).toBe(true);
@@ -515,7 +517,7 @@ test('classifyAdminMutationResult and describeAdminMutation keep pending mutatio
     stage: 'recovery_required',
     recoveryCode: ADMIN_RECOVERY_CODES.SECRET_PUBLICATION_AMBIGUOUS,
   });
-  expect(pubAmbiguousDisplay.recoveryNote).toContain('staged password');
+  expect(pubAmbiguousDisplay.recoveryNote).toContain('Use saved secret version');
   expect(pubAmbiguousDisplay.canCancelPreSubmission).toBe(false);
   expect(pubAmbiguousDisplay.canAdoptDestinationVersion).toBe(true);
 
@@ -574,7 +576,7 @@ test('classifyAdminMutationResult and describeAdminMutation keep pending mutatio
   });
   expect(recoveryFeedback.recoveryRequired).toBe(true);
   expect(recoveryFeedback.tone).toBe('warning');
-  expect(recoveryFeedback.description).toContain('verified operation handle');
+  expect(recoveryFeedback.description).toContain('Link Cloud SQL operation');
 });
 
 test('describeTransferIamCleanup and liveItemFromOperation surface cleanup warnings without overwriting terminal operation outcome', () => {
@@ -771,4 +773,18 @@ test('database recovery guidance uses plain words and never shows an API route',
   expect(recovery.description).not.toMatch(jargon);
   const awaiting = describeAdminMutation({ ...base, status: 'succeeded', stage: 'complete', secretRollout: 'awaiting_confirmation' });
   expect(awaiting.rolloutNote).not.toMatch(/pending plan/);
+});
+
+test('databaseRecoveryConsoleLinks builds direct Cloud SQL, audit log, and Secret Manager URLs', () => {
+  expect(databaseRecoveryConsoleLinks({})).toBeNull();
+  expect(databaseRecoveryConsoleLinks({ projectId: 'my-proj', instanceName: 'primary-db', secretId: 'projects/my-proj/secrets/db-pass' })).toEqual({
+    sqlOperations: 'https://console.cloud.google.com/sql/instances/primary-db/operations?project=my-proj',
+    sqlAuditLogs: 'https://console.cloud.google.com/logs/query;query=resource.type%3D%22cloudsql_database%22%0AlogName%3A%22cloudaudit.googleapis.com%22?project=my-proj',
+    secretVersions: 'https://console.cloud.google.com/security/secret-manager/secret/db-pass/versions?project=my-proj',
+  });
+  expect(databaseRecoveryConsoleLinks({ projectId: 'my-proj' })).toEqual({
+    sqlOperations: 'https://console.cloud.google.com/sql/instances?project=my-proj',
+    sqlAuditLogs: 'https://console.cloud.google.com/logs/query;query=resource.type%3D%22cloudsql_database%22%0AlogName%3A%22cloudaudit.googleapis.com%22?project=my-proj',
+    secretVersions: 'https://console.cloud.google.com/security/secret-manager?project=my-proj',
+  });
 });

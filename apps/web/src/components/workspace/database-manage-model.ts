@@ -430,14 +430,42 @@ export function describeSecretRollout(
   return 'Manual rollout required: Cloud SQL and Secret Manager were updated, but automatic rollout could not be queued. Re-apply or update the Secret once the Environment is free.';
 }
 
+export interface DatabaseRecoveryConsoleLinks {
+  sqlOperations: string;
+  sqlAuditLogs: string;
+  secretVersions: string;
+}
+
+/** Direct Google Cloud Console links for checking an interrupted database change. */
+export function databaseRecoveryConsoleLinks(input: {
+  projectId?: string | null;
+  instanceName?: string | null;
+  secretId?: string | null;
+}): DatabaseRecoveryConsoleLinks | null {
+  const project = input.projectId?.trim();
+  if (!project) return null;
+  const encodedProject = encodeURIComponent(project);
+  const instance = input.instanceName?.trim();
+  const secret = input.secretId?.trim().split('/').at(-1);
+  return {
+    sqlOperations: instance
+      ? `https://console.cloud.google.com/sql/instances/${encodeURIComponent(instance)}/operations?project=${encodedProject}`
+      : `https://console.cloud.google.com/sql/instances?project=${encodedProject}`,
+    sqlAuditLogs: `https://console.cloud.google.com/logs/query;query=resource.type%3D%22cloudsql_database%22%0AlogName%3A%22cloudaudit.googleapis.com%22?project=${encodedProject}`,
+    secretVersions: secret
+      ? `https://console.cloud.google.com/security/secret-manager/secret/${encodeURIComponent(secret)}/versions?project=${encodedProject}`
+      : `https://console.cloud.google.com/security/secret-manager?project=${encodedProject}`,
+  };
+}
+
 export function recoveryInstructionsForCode(recoveryCode?: string): string {
   switch (recoveryCode) {
     case ADMIN_RECOVERY_CODES.PASSWORD_REENTRY_REQUIRED:
       return 'Soldeck stopped before it sent this change to Cloud SQL, and it did not keep the password. You can stop this change, which unblocks the database, or enter the password again to retry.';
     case ADMIN_RECOVERY_CODES.SQL_SUBMISSION_UNKNOWN:
-      return 'Soldeck was interrupted while sending this change to Cloud SQL, before it saved the Cloud SQL operation name, so it does not know whether Cloud SQL received it. Check the Cloud SQL operations list and Cloud Audit Logs in Google Cloud. If Cloud SQL ran the change, attach the verified operation handle. Release it only if you have evidence that it was never sent.';
+      return 'Soldeck stopped while sending this change to Cloud SQL, so it does not know whether Cloud SQL received it. Check the instance Operations tab and Cloud SQL audit logs in Google Cloud. If Cloud SQL ran it, use "Link Cloud SQL operation" with the operation ID. If you confirmed Cloud SQL never received it, use "Unblock without sending".';
     case ADMIN_RECOVERY_CODES.SECRET_PUBLICATION_AMBIGUOUS:
-      return 'Soldeck was interrupted while saving the new password to Secret Manager. Find the enabled, numbered version of the secret in Google Cloud, then adopt it. Soldeck checks that it holds the staged password before it continues.';
+      return 'Soldeck stopped while saving the new password to Secret Manager. Open the secret in Google Cloud, find the enabled version number for the new password, and enter it under "Use saved secret version". Soldeck verifies the version matches before continuing.';
     case ADMIN_RECOVERY_CODES.STAGING_SECRET_AMBIGUOUS:
       return 'The staging secret had unexpected extra versions, so Soldeck stopped before it sent anything to Cloud SQL. You can stop this change. That removes the staging versions and unblocks the database.';
     case ADMIN_RECOVERY_CODES.CUTOVER_APPROVAL_REQUIRED:

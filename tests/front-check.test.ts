@@ -16,7 +16,7 @@ import { pathToFileURL } from 'node:url';
 import { inspect } from 'node:util';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { ACCESS_FORM_LIMIT_BYTES } from '../apps/web/src/access-address';
-import { CHECKED_SERVER_EVENTS, frontCheck, refuseBeforeTheServer } from '../apps/web/src/front-check';
+import { CHECKED_SERVER_EVENTS, frontCheck, refuseBeforeTheServer, setPeerLookupForTests } from '../apps/web/src/front-check';
 import {
   AuthConfigurationError, assertLocalOnlyConfiguration, forgetPrintedAccessLink, FRONT_CHECK_MARKER, frontCheckInPlace, ownOrigin,
 } from '../apps/web/src/local-access';
@@ -770,6 +770,10 @@ describe('a server process that cannot read the access key', () => {
 describe('the front check, called as a function', () => {
   const PORT = 4321;
   const CALLER = 50_123;
+  // The connections below are stand-ins, which no system lists: the check is told so at once
+  // (tests/front-check-peer.test.ts covers the lookup itself).
+  beforeAll(() => setPeerLookupForTests(() => ({ status: 'unavailable', reason: 'A stand-in connection.', kind: 'quiet' })));
+  afterAll(() => setPeerLookupForTests(null));
   const message = (url: string, options: { method?: string; headers?: Record<string, string>; port?: number; address?: string; callerPort?: number } = {}) => ({
     url, method: options.method ?? 'GET', headers: { host: `127.0.0.1:${PORT}`, ...options.headers },
     socket: {
@@ -842,9 +846,9 @@ describe('the front check, called as a function', () => {
     expect(ownOrigin()).toBeNull();
     const response = { statusCode: 0, setHeader: () => undefined, end: () => undefined, destroy: () => undefined };
     // The caller names another port in its Host; the connection says where it really arrived.
-    refuseBeforeTheServer('request', [message('/', { headers: { host: '127.0.0.1:9' }, port: 3120 }), response]);
+    void refuseBeforeTheServer('request', [message('/', { headers: { host: '127.0.0.1:9' }, port: 3120 }), response]);
     expect(ownOrigin()).toBe('http://127.0.0.1:3120');
-    refuseBeforeTheServer('upgrade', [message('/_next/hmr', { port: 3121 }), { on: () => undefined, end: () => undefined, destroy: () => undefined }]);
+    void refuseBeforeTheServer('upgrade', [message('/_next/hmr', { port: 3121 }), { on: () => undefined, end: () => undefined, destroy: () => undefined }]);
     expect(ownOrigin()).toBe('http://127.0.0.1:3121');
     forgetPrintedAccessLink();
   });

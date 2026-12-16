@@ -55,8 +55,10 @@ const json = (response: ServerResponse, status: number, body: unknown, headers: 
 
 /** This user's Soldeck: the real check in front, and health behind it. */
 const soldeckHandler = (request: IncomingMessage, response: ServerResponse) => {
-  if (refuseBeforeTheServer('request', [request, response])) return;
-  json(response, 200, HEALTH);
+  // A promise while the system is asked who holds the other end of a new connection (loopback-peer.ts).
+  void Promise.resolve(refuseBeforeTheServer('request', [request, response])).then(refused => {
+    if (!refused) json(response, 200, HEALTH);
+  });
 };
 const soldeck = (host = '127.0.0.1', port = 0) => listen(soldeckHandler, host, port);
 
