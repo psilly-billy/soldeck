@@ -1,13 +1,13 @@
-# Known limits
+# Known limits: what Soldeck does not do
 
-This page lists what Soldeck does not do today, so you can decide whether it fits before you rely on it. The last section lists planned work.
+Check what Soldeck does not do today, so you can decide whether it fits before you rely on it. The last section lists planned work.
 
-## In short
-
-- Soldeck works only with Google Cloud and manages a small set of serverless and storage resources for one person at a time.
-- It runs locally from a clone of the repository, with no hosted version and no team roles. Its automatic backups stay on your computer.
-- You cannot edit the configuration of existing resources Soldeck did not create.
-- Prices shown before you create something are approximate list prices bundled with Soldeck, and viewing real spend requires setting up a Cloud Billing export.
+> **In short**
+> - Soldeck works only with Google Cloud and manages a small set of serverless and storage resources, for one person.
+> - It runs locally from a clone of the repository, with no hosted version and no team roles. Its automatic backups stay on your computer: copy them elsewhere yourself.
+> - You cannot edit the configuration of existing resources Soldeck did not create. Some settings made outside Soldeck are set back by the next change, and the preview names each one first.
+> - Prices shown before you create something are approximate list prices bundled with Soldeck. Real spend needs a Cloud Billing export.
+> - It must be running, and you must be signed in, for changes, deploys from pushes and other background work.
 
 ## Scope
 
@@ -20,7 +20,7 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 
 ## Services, jobs, databases and buckets
 
-- **Some service settings made outside Soldeck are not kept.** Environment variables set in the Google Cloud console are kept. Extra containers (sidecars), volumes, a VPC connector, a liveness probe and revision labels added there are removed by the next change Soldeck applies to the environment; the change preview names each one first. Settings Soldeck shows, such as scaling or memory, are set back to the value saved in Soldeck, and so are settings it does not show, such as the runtime service account or CPU allocation. The preview names each one, and such a change waits for your approval. See [Services](services.md#changes-made-outside-soldeck).
+- **Some service settings made outside Soldeck are not kept.** Environment variables set in the Google Cloud console are kept. Extra containers (sidecars), volumes, a VPC connector, a liveness probe and revision labels added there are removed by the next change Soldeck applies to the environment. Other settings, shown or not (scaling, memory, the runtime service account, CPU allocation), are set back to the value saved in Soldeck. The preview names each one, and such a change waits for your approval. See [Changes made outside Soldeck](service-operations.md#changes-made-outside-soldeck).
 - **Some job, database and bucket settings made outside Soldeck are set back.** Environment variables added to a job, database flags added to a database or read replica, and lifecycle rules added to a bucket in the Google Cloud console are kept (see [Jobs](jobs-and-schedules.md#changes-made-outside-soldeck), [Databases](databases.md#changes-made-outside-soldeck), [Buckets](buckets.md#changes-made-outside-soldeck)), except a lifecycle rule whose only condition is zero when a change writes that bucket's rules: the preview says it is removed. Other settings changed there, such as a maintenance window, a network setting, a CORS rule or a retention policy, are set back by the next change to the environment. The preview names each one first, and the change waits for your approval.
 - **After an upgrade of the Google provider, a setting may be named once.** A setting the new provider version reads for the first time can look changed outside Soldeck in the first preview after the upgrade.
 - **Only services Soldeck created in the same environment can be allowed to call a service.** A job, an existing (adopted) service, or a service in another environment cannot be chosen; grant them the Cloud Run invoker role in Google Cloud yourself. An Internal service cannot be called this way at all, because Soldeck gives services no route through the project's network.
@@ -29,8 +29,29 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 - **Three database sizes.** `micro`, `small` and `medium`. Read replicas are `small` or `medium`.
 - **Three storage classes for buckets.** Standard, Nearline and Archive.
 - **A database created before Soldeck set a storage growth limit by default has none.** Soldeck keeps it that way until you set one; each change preview and the database page say so. New databases get a limit of twice their size, at least 100 GB. When the disk reaches the limit it stops growing, and a database whose disk is full can go offline. See [Databases](databases.md#storage-growth-limit).
-- **Images from Artifact Registry, and public images from Docker Hub, ghcr.io and quay.io only.** You can deploy an image by tag or digest from Artifact Registry (any region, any project your account can read), or a public image from Docker Hub, ghcr.io or quay.io. A ghcr.io or quay.io image is pulled through a small Artifact Registry repository in your project (`soldeck-ghcr`, `soldeck-quay`), which Soldeck asks before creating, once per region, and which costs storage beyond the free 0.5 GB a month; see [ADR 0020](adr/0020-pull-public-registries-through-a-remote-repository.md). Other registries (gcr.io and others) and private images are refused; copy such an image into Artifact Registry to deploy it. A tag is looked up when you deploy and the digest it names then is what runs; a tag that moves later changes nothing until you deploy it again. Docker Hub limits how often a computer may ask without an account; when it says to wait, Soldeck says so. See [ADR 0019](adr/0019-deploy-images-by-tag-pinned-to-a-digest.md).
-- **Image cleanup sees only Cloud Run in the same project.** A deploy from GitHub stores each image in the `soldeck` Artifact Registry repository. Image cleanup keeps the newest images of each service or job (10 by default) and every image a Cloud Run revision or job of the project uses, and deletes the other images once they are old enough (30 days by default). It cannot see images used by other projects, by GKE or by Cloud Run worker pools. Applying image cleanup also deletes old revisions of the environment's own services that have no traffic and no tag, at most 50 per apply, so rollback reaches only the newest ready revisions (10 by default). When the repository has cleanup rules of your own, applying leaves its dry run as it is. A preview reads every Cloud Run region of the project and can take up to a minute. When an organisation policy limits the project's locations, image cleanup marks nothing, because a region the policy closes may still hold an older service. A revision created outside Soldeck from an image Soldeck had already marked as unused can lose its image if Artifact Registry's daily run comes before Soldeck's next check (every hour while someone is signed in, and after each deploy). A repository that existed before image cleanup keeps every image and revision until you apply its preview. See [Services](services.md#image-cleanup).
+
+### Images
+
+| Limit | Details |
+|---|---|
+| Registries | Artifact Registry (any region, any project your account can read), and public images from Docker Hub, ghcr.io and quay.io. Other registries (gcr.io and others) and private images are refused; copy such an image into Artifact Registry to deploy it. See [Choose an image to deploy](images-and-registries.md). |
+| ghcr.io and quay.io | Pulled through a small Artifact Registry repository in your project (`soldeck-ghcr`, `soldeck-quay`). Soldeck asks before creating it, once per region; it costs storage beyond the free 0.5 GB a month. See [ADR 0020](adr/0020-pull-public-registries-through-a-remote-repository.md). |
+| Tags | A tag is looked up when you deploy, and the digest it names then is what runs. A tag that moves later changes nothing until you deploy it again. See [ADR 0019](adr/0019-deploy-images-by-tag-pinned-to-a-digest.md). |
+| Docker Hub | Docker Hub limits how often a computer may ask without an account; when it says to wait, Soldeck says so. |
+
+### Image cleanup
+
+Image cleanup sees only Cloud Run in the same project. How it works: [Keep old images and revisions from piling up](image-cleanup.md).
+
+| Limit | Details |
+|---|---|
+| What it keeps | The newest images of each service or job (10 by default) and every image a Cloud Run revision or job of the project uses. It deletes the other images in the `soldeck` repository once they are old enough (30 days by default). |
+| What it cannot see | Images used by other projects, by GKE or by Cloud Run worker pools. |
+| Revisions | Applying also deletes old revisions of the environment's own services that have no traffic and no tag, at most 50 per apply. Rollback then reaches only the newest ready revisions (10 by default). |
+| Your own rules | When the repository has cleanup rules of your own, applying leaves its dry run as it is. |
+| Previews | A preview reads every Cloud Run region of the project and can take up to a minute. When an organisation policy limits the project's locations, image cleanup marks nothing, because a region the policy closes may still hold an older service. |
+| A revision made outside Soldeck | One created from an image Soldeck had already marked as unused can lose its image if Artifact Registry's daily run comes before Soldeck's next check (every hour while someone is signed in, and after each deploy). |
+| Existing repositories | A repository that existed before image cleanup keeps every image and revision until you apply its preview. |
 
 ## Running it
 
@@ -39,9 +60,18 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 - **One `pnpm start` per folder while files change.** Two `pnpm start` from the same folder on two ports work. But when the files changed in between, the second one has to build, and it refuses while the first one still runs, because the build would replace the files the first one serves: stop the first one, then start again. A `pnpm build` by hand is not held back this way; do not run one while Soldeck runs from the same folder.
 - **No container image of Soldeck.** You run it from a clone of the repository. Only the optional webhook receiver has a Dockerfile.
 - **OpenTofu reaches the records bucket with your sign-in file's quota project.** gcloud writes a `quota_project_id` into its application sign-in file. Soldeck's own Google calls and the Google provider do not send it, but OpenTofu sends it with every read and write of a project's records bucket. If your account may not use that project for quota, or the project is gone, changes fail at the records bucket. The message names the quota project and the `quota_project_id` setting of your sign-in file. `gcloud auth application-default set-quota-project <project>` picks another one.
-- **A worker stopped in the middle of an OpenTofu command can leave the lock on the records.** The next worker of the same install on the same computer removes it by itself once it can prove that nothing of that command still runs (the computer was started again, by the system's boot ID, or neither the worker nor its OpenTofu runs). The lock stays while the OpenTofu that worker started still runs (up to its 90-minute limit), when the worker ran on another computer or in another install, and when Windows does not report a new boot ID after a start from Fast Startup; then the change or teardown offers **Release the lock and check again**. A stopped preview or "This is mine" claim has no such button: release the lock by hand as [Troubleshooting](troubleshooting.md#opentofus-lock-on-the-records-is-held) says.
-- **A resource Google made that OpenTofu lost is taken in only with proof.** After an apply that failed or timed out, Soldeck takes a resource of the same name into the records only when it carries this environment's and this install's labels and Google says it was created during that apply. A service account or Cloud Scheduler job has no creation time, so Soldeck never takes one in: such a leftover blocks the retry with "already exists" until you delete it in Google Cloud. The time check trusts this computer's clock and the database's to within the apply's own length.
-- **Every change sets OpenTofu up in a new working directory.** Each preview and each apply runs `tofu init` in a new, empty directory. The Google provider is downloaded only once, into `.local/opentofu-providers`, and later changes link to that copy, so this takes under a second and needs no network connection once the provider is there. The first change on a new install, or after that folder is deleted, downloads it (about 38 MB). See [The Google provider](how-it-works.md#the-google-provider).
+- **A worker stopped in the middle of an OpenTofu command can leave the lock on the records.** The next worker of the same install on the same computer removes it by itself once it can prove that nothing of that command still runs. How to release it otherwise: [Fix OpenTofu problems](fix-opentofu.md#opentofus-lock-on-the-records-is-held).
+
+  | Case | What happens |
+  |---|---|
+  | The computer was started again (a new boot ID), or neither the worker nor its OpenTofu runs | The lock is removed by itself. |
+  | The OpenTofu that worker started still runs (up to its 90-minute limit) | The lock stays. The change or teardown offers **Release the lock and check again**. |
+  | The worker ran on another computer or in another install | The lock stays, with the same button. |
+  | Windows reports no new boot ID after a start from Fast Startup | The lock stays, with the same button. |
+  | A stopped preview or "This is mine" claim | There is no such button: release the lock by hand. |
+
+- **A resource Google made that OpenTofu lost is taken in only with proof.** After an apply that failed or timed out, Soldeck takes such a resource into the records only when its labels and creation time prove the apply made it. A leftover service account or Cloud Scheduler job has no creation time, so it blocks the retry with "already exists" until you delete it in Google Cloud. The time check trusts this computer's clock and the database's to within the apply's own length. See [Resources Google made that OpenTofu did not record](internals.md#resources-google-made-that-opentofu-did-not-record).
+- **The first change downloads the Google provider (about 38 MB).** Each preview and each apply sets OpenTofu up in a new, empty directory; later changes reuse the copy in `.local/opentofu-providers` and need no network connection for it, so this takes under a second. See [The Google provider and its cache](internals.md#the-google-provider-and-its-cache).
 - **Soldeck must be running.** Changes, deploys from pushes and other background work run only while the web app and worker are running on your computer. You must also be signed in.
 
 ## Your data
@@ -49,8 +79,8 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 - **The local database is the record of what belongs to what.** Soldeck's PostgreSQL database holds your projects, environments, resources and history. If you lose it, your Google Cloud resources keep running, but a new install does not treat them as its own.
 - **Automatic backups are local.** Soldeck backs its database up once a day while the worker runs, and before a schema upgrade, into `backups/` in the Soldeck folder. A lost or broken disk takes those backups with it: copy them somewhere else yourself. See [Backup and restore](backup-and-restore.md).
 - **No restore command.** The backup command prints the steps to restore by hand.
-- **A restored or copied database counts as a copy.** After a restore, you confirm that this install replaces the original. See [Two installs on one project](multiple-installs.md).
-- **Claiming resources of a lost install one by one works for Cloud Run services only.** Databases, buckets, secrets and jobs come back with their whole environment through **Rebuild this environment here**, which needs the environment's records copy. See [Rebuilding an environment](rebuild-from-records.md).
+- **A restored or copied database counts as a copy.** After a restore, you confirm that this install replaces the original. See [After a restore or copy: one question](copied-database.md#after-a-restore-or-copy-one-question).
+- **Claiming resources of a lost install one by one works for Cloud Run services only.** Databases, buckets, secrets and jobs come back with their whole environment through **Rebuild this environment here**, which needs the environment's records copy. See [Rebuild an environment from its records copy](rebuild-from-records.md).
 
 ## Cost
 
@@ -63,7 +93,7 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 
 - **Turning reviewing off skips approval.** A Standard environment with **Review changes to resources before they are applied** off applies each change as soon as its preview is ready, unless the change would undo something changed outside Soldeck. While preparing that preview, Soldeck turns on the APIs the change needs and, on a project's first change, creates the records bucket. Environments that review changes, and Protected ones, change nothing before you approve.
 - **Operations wait only in Protected environments.** Deploys, rollbacks, traffic moves and other Operations show what they do before you send them, so the review setting does not hold them a second time. An automatic deploy after a GitHub push moves traffic only while the service's auto-promotion is on; pause it on the service page to keep new revisions at 0% until you promote them.
-- **A settings change moves traffic like a deploy.** Once a service's new revision is ready, it gets the traffic of the revisions that run the same image, in an environment without review as soon as the change is applied. Pause auto-promotion to keep the traffic where it is. A service whose traffic follows the latest revision is moved by Cloud Run itself. Traffic stays where it is when the image is a tag rather than a digest, or when the move would need more than 10 traffic entries. A revision that fails once it gets traffic has its traffic put back; for a service that followed the latest revision, that pins it to the revision that served. See [Services](services.md#settings-changes-and-traffic).
+- **A settings change moves traffic like a deploy.** Once a service's new revision is ready, it gets the traffic of the revisions that run the same image. Pause auto-promotion to keep the traffic where it is. The exceptions (an image by tag, more than 10 traffic entries, a service that follows the latest revision) are in [Settings changes and traffic](service-operations.md#settings-changes-and-traffic).
 - **A failed new revision ends the change as failed with its settings applied.** Traffic stays on the earlier revisions, which keep the earlier settings. Applying the same settings again makes no new revision; correct the settings or deploy again.
 - **One change at a time.** Each environment runs one change to resources at a time. Any request that touches a project waits for a running change there.
 - **Access shows direct project bindings only.** Soldeck does not evaluate roles inherited from a folder or organisation, or group membership. Bindings with a condition are read-only. See [Access](access.md).
@@ -71,27 +101,26 @@ This page lists what Soldeck does not do today, so you can decide whether it fit
 
 ## Local access
 
-- **No password, one access key.** Soldeck has no login of its own. A request must carry an access key that only your user account on this computer can read; a browser gets it once, through a one-time link that `pnpm start` opens the first time and prints every time. It keeps out other users of the computer. It does not keep out software running as you.
-- **The key is a cookie for `127.0.0.1`, whatever the port.** Browsers send cookies to every port of a host, and the cookie is the key itself. A web server that another user or program of this computer runs on a local port receives the key if you open its address in the same browser, and can then act as you against Soldeck. That includes Soldeck's own port while Soldeck is stopped. This is not closed yet. Do not open local addresses you did not start yourself in the browser you use for Soldeck; `pnpm access-link --reset` replaces the key.
-- **Every browser is linked once.** Another browser, a private window, or `localhost` when you linked `127.0.0.1`, needs its own link. The **Link this browser** button opens the link in the default browser of the user account that runs Soldeck, at `127.0.0.1`. For any other browser, another profile, a private window or the name `localhost`, paste a link from the terminal into the page.
-- **A one-time link is the key for 10 minutes.** Whoever opens it first is linked. On Linux and macOS a link that you click in a terminal is handed to the browser as a program argument, which other users of the computer can read while that program starts. Pasting the link into the page avoids this, and so does the link Soldeck opens by itself: it goes through a private file.
-- **Opening a browser needs a desktop.** Over SSH, in CI or on a Linux system without a display, Soldeck opens nothing and the page offers only the field. When Soldeck runs under another user account than the one at the screen, the tab opens for that account, where you may not see it: use the field. A browser installed as a snap or flatpak may not be able to read Soldeck's private file; it then shows an error instead of Soldeck, and the link from the terminal works.
-- **`pnpm start`, `pnpm doctor` and a running Soldeck must be the same version.** They recognise each other by a proof that names the connection. After an update, a Soldeck that is still running from before is reported as another program on the port until you restart it.
-- **This computer only.** The web server listens on `127.0.0.1` and accepts only `127.0.0.1`, `localhost` and `[::1]` as host names, written exactly so. There is no hosted version and no supported way to reach it from another machine.
-- **Hiding values on screen is not protection.** The page still loads blurred values.
+The full threat model is in [Security: who can reach Soldeck](security-access.md#who-can-reach-soldeck); the steps are in [Sign in, and link your browser to Soldeck](signing-in.md).
 
-See [Signing in](signing-in.md).
+- **No password, one access key.** Soldeck has no login of its own. Every request must carry an access key that only your user account on this computer can read; a browser gets it once, through a one-time link that `pnpm start` opens the first time and prints every time. It keeps out other users of the computer, not software running as you.
+- **The key is a cookie for `127.0.0.1`, whatever the port.** A web server that another user or program runs on a local port receives the key if you open its address in the same browser, and can then act as you against Soldeck. That includes Soldeck's own port while Soldeck is stopped. This is not closed yet. Do not open local addresses you did not start yourself in the browser you use for Soldeck; `pnpm access-link --reset` replaces the key.
+- **Every browser is linked once.** Another browser, another profile, a private window, or `localhost` when you linked `127.0.0.1`, needs its own link: paste one from the terminal into the page. The **Link this browser** button opens only the default browser of the user account that runs Soldeck.
+- **Opening a browser needs a desktop.** Over SSH, in CI, on Linux without a display, or when Soldeck runs as another user than the one at the screen, use the paste field. A snap or flatpak browser may not read Soldeck's private file; the link from the terminal works.
+- **`pnpm start`, `pnpm doctor` and a running Soldeck must be the same version.** After an update, a Soldeck still running from before is reported as another program on the port until you restart it.
+- **This computer only.** The web server listens on `127.0.0.1` and accepts only `127.0.0.1`, `localhost` and `[::1]` as host names, written exactly so. There is no supported way to reach it from another machine.
+- **Hiding values on screen is not protection.** The page still loads blurred values.
 
 ## More than one Google account on the same computer
 
-- **Hiding projects is not a security boundary.** Each account sees only the projects it can reach, but all accounts share one local database. See [SECURITY.md](../SECURITY.md#what-another-google-account-sees-on-the-same-computer).
-- **Names are unique across accounts.** A grouping name is unique in the whole install, and an Environment name within its grouping. A name taken by something in a project you cannot see is refused with "already exists", without saying where.
-- **A guessed project ID can be confirmed.** A request that names the Google Cloud project ID of a stored project you cannot reach answers `404 Not found.`; an ID Soldeck never stored does not. Soldeck's own ids cannot be guessed.
-- **A hidden id you already hold can be confirmed.** Where an id addresses something (in the path, or as the thing a request acts on) or filters a list, an id in a project you cannot reach is answered exactly like an id that does not exist. Placed anywhere else in a request, such as a free-text field, a field Soldeck does not know, or a body that is not JSON, a hidden id is refused and an unknown id is not. This tells somebody who already holds the id that it still exists, and nothing else. See [SECURITY.md](../SECURITY.md#what-another-google-account-sees-on-the-same-computer).
-- **A link to something deleted answers "Not found" only when it is the thing the page is about.** A page that is filtered to something deleted, for example Activity for an Environment that no longer exists, opens with an empty list or its default view.
-- **A dependency in a project Soldeck cannot match is shown as "unread".** When an account that cannot reach every stored project looks at what an existing service refers to, a secret or database named by project number, or in a project Soldeck does not store, is shown as "Scope unread", also when Google found it for the account that made the preview.
+Each account sees only the projects it can reach. The rules are in [Security: what another account sees](security-access.md#what-another-google-account-sees-on-the-same-computer).
+
+- **Hiding projects is not a security boundary.** All accounts share one local database.
+- **A hidden project can give a little away.** A name taken in a project you cannot see is refused with "already exists", without saying where. A guessed project ID of a stored project, or a Soldeck id you already hold, can be confirmed as existing, and nothing else. The six known cases are listed in [What a hidden project can still give away](security-access.md#what-a-hidden-project-can-still-give-away).
+- **A link to something deleted answers "Not found" only when it is the thing the page is about.** A page filtered to something deleted, for example Activity for an Environment that no longer exists, opens with an empty list or its default view.
+- **A dependency Soldeck cannot match is shown as "Scope unread".** For an account that cannot reach every stored project, a secret or database an existing service refers to by project number, or in a project Soldeck does not store, shows that way, also when Google found it for the account that made the preview.
 - **A deletion in a project you cannot reach can block deleting yours.** Soldeck says so without naming it. Sign in with a Google account that reaches every project of that deletion and finish it there.
-- **A GitHub connection belongs to the Google account that made it.** Another Google account on the same install does not see it and connects GitHub itself. Services that are already set up keep deploying; only an account with its own connection changes their Git source. There is no way yet to remove one account's connection in Soldeck. See [Connect a GitHub App](github-app.md#a-github-connection-belongs-to-your-google-account).
+- **A GitHub connection belongs to the Google account that made it.** Another account does not see it and connects GitHub itself; services already set up keep deploying. There is no way yet to remove one account's connection in Soldeck. See [Connect a GitHub App](github-app.md#a-github-connection-belongs-to-your-google-account).
 
 ## GitHub
 
@@ -105,11 +134,12 @@ See [Deploys from GitHub](github-deploys.md).
 
 ## Blueprints
 
-- **Infrastructure only.** No application is installed. Services run a placeholder image and secrets stay empty until you act.
+- **Most blueprints install no application.** Their services run a placeholder image. "n8n automation" and "Self-hosted analytics" deploy the public n8n and Umami images instead.
+- **Secrets without a value stay empty until you set one.** A blueprint with a database fills the secrets its database setup makes; the others, such as `-config` and `-signing-key`, are created empty.
 - **No WordPress blueprint.** WordPress needs MySQL or MariaDB; Soldeck creates PostgreSQL only.
 - **No queue or topic** in "API with async worker" and "Webhook receiver".
 
-See [Blueprints](blueprints.md).
+See [Launch a blueprint](blueprints.md).
 
 ## Planned
 
@@ -117,3 +147,10 @@ These are intended, with no dates:
 
 - Keeping sidecars, volumes, probes and other service settings made outside Soldeck, and the same for jobs.
 - More resource kinds and sizes.
+
+## Related pages
+
+- [Safety and permissions](safety-and-permissions.md): what Soldeck asks before it acts.
+- [Security: who can reach Soldeck](security-access.md) and [what Soldeck changes](security-changes.md).
+- [Check what your project costs](billing-and-cost.md): what the estimates leave out.
+- [Fix a problem](troubleshooting.md): messages and their fixes.

@@ -1,5 +1,7 @@
 # Show What Goes and What Stays Before a Project Leaves Soldeck
 
+**Status:** Accepted (2026-12-09).
+
 Before a project is deleted, Soldeck reads it again from Google Cloud and lists everything that goes with it, whoever made it. Before a project is disconnected while Soldeck still manages resources in it, the server asks for the project ID (decided 2026-12-09; builds on [ADR 0005](0005-act-as-the-signed-in-google-account.md) and [ADR 0006](0006-show-only-reachable-projects.md)).
 
 Before this decision, the **Delete project** dialog counted what was in the project from this install's own database: the latest sync and this install's records. A second install, a restored backup or a fresh install saw nothing of what another install ran there, and named a records bucket only when it had created it itself. **Disconnect project** asked "Are you sure?" only in the page. A request without the page disconnected a project with running services at once.

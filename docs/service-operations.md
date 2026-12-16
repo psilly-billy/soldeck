@@ -1,6 +1,15 @@
-# Services and Jobs: workload identities and day-2 operations
+# Services and jobs: identities, recovery and traffic
 
-Everything on this page runs using the Google identity Soldeck acts as (your own Google account on a laptop). Every Google Cloud permission listed here is one that identity needs. Soldeck never grants permissions to itself.
+Reference for what Soldeck does behind a service or job: the accounts they run as, the permissions each action needs, how to recover an interrupted deploy, what happens to changes made outside Soldeck, and how traffic moves after a settings change.
+
+> **In short**
+> - Everything here runs as your own Google account. Every permission listed is one your account needs; Soldeck never grants permissions to itself.
+> - Each service and job Soldeck creates runs as its own service account (a Google Cloud account for software), with access only to what it is bound to.
+> - An interrupted deploy is recovered from the environment's **Deployments** tab: attach a lost build, recheck a migration, or recheck the rollout.
+> - Before each change Soldeck reads the live service. Variables set outside Soldeck are kept; other outside changes are named in the preview, and the change waits for your approval.
+> - After a settings change, traffic moves to the new revision only when it runs the same image and Cloud Run reports it ready.
+
+For everyday use, see [Services](services.md) and [Jobs and schedules](jobs-and-schedules.md). For symptoms and fixes, see [Fix a deploy or build](fix-deploys.md).
 
 ## Workload service accounts
 
@@ -14,7 +23,9 @@ Each managed service and managed job (created by Soldeck) runs as its own servic
 
 Creating these accounts and IAM bindings requires deploy permissions on your Google account, such as `iam.serviceAccounts.create`, `iam.serviceAccounts.actAs` and `resourcemanager.projects.setIamPolicy`. If your account lacks them, Google refuses the request and Soldeck shows Google's reason.
 
-## Cloud Run Service operations
+## Cloud Run service operations
+
+### Reads and health checks
 
 Live service reads and candidate checks run as your Google account:
 
@@ -28,13 +39,54 @@ You can test a staged managed service revision before sending it live traffic:
 - Soldeck sends an identity token for its Google identity. That identity needs `run.routes.invoke` on the service, typically through Cloud Run Invoker (Owner includes it).
 - Internal ingress (private-only incoming traffic) also needs a network path that Cloud Run accepts. An IAM or network failure returns a denied or unavailable check ([Cloud Run service authentication](https://docs.cloud.google.com/run/docs/authenticating/service-to-service)).
 
+### Recovering an interrupted deploy
+
 Deploying a Protected service from Git asks you to confirm the repository, branch, migration job and automatic deploy setting first. Manual Protected Git staging resolves the configured branch tip.
 
 Use **Refresh** at the top of the service page to load a deployment started elsewhere. To recover an interrupted deployment, open it in the environment's **Deployments** history:
 
-- **Cloud Build.** Resume polling a recorded build. When Soldeck recorded the submission intent without a build ID, find the build in Cloud Build using the deployment tag shown in history and attach its ID. Soldeck verifies the Git commit, build strategy and image before continuing. Always verify the outcome in Cloud Build before marking a build failed.
+- **Cloud Build.** Choose **Resume polling** for a recorded build. When Soldeck recorded the submission without a build ID, find the build in Cloud Build by its tag (`soldeck-deploy-<deployment id>`), paste it into **Cloud Build ID** and choose **Attach build and resume**. Soldeck verifies the Git commit, build strategy and image before continuing. Always verify the outcome in Cloud Build before marking a build failed.
 - **Pre-deploy migration.** Recheck the recorded Cloud Run operation. If the submission lost its handle, attach the full operation name. Soldeck checks a deployment-specific marker on the linked job execution. It runs the job with ordinary `run.jobs.run` and adds the marker only if your account has `run.jobs.runWithOverrides` on that job. Verification requires `run.jobs.get`, `run.operations.get` and `run.executions.get` ([Cloud Run IAM permissions](https://docs.cloud.google.com/run/docs/reference/iam/permissions)). A legacy execution or one started without overrides has no marker. For an unresolved run, you can finish recovery using provider evidence after checking the job. A running operation confirmed by Google keeps its reservation.
-- **Cloud Run rollout.** Resume rollout recovery against the recorded operation. If the rollout cannot be reconciled, check live Cloud Run routing and follow the confirmation prompt to mark it failed. Use **Review recorded traffic baseline** in history to inspect and restore the saved routing split and tags. Any applied database migrations remain applied.
+- **Cloud Run rollout.** Choose **Recheck rollout** to check the recorded operation again. If the rollout cannot finish, check live Cloud Run routing, then choose **Mark rollout failed** and type the name to confirm. Use **Review recorded traffic baseline** in history to inspect and restore the saved routing split and tags. Any applied database migrations remain applied.
+
+## Changes made outside Soldeck
+
+Before each change Soldeck reads the live service. It changes only the environment variables it set:
+
+- the ones listed on the service in Soldeck;
+- the ones it injects for secrets bound to this service;
+- `SOLDECK_SERVICE_URL_<NAME>` for each service it may call, and the external databases variable;
+- one Soldeck tried to set in an apply that failed, stopped or was abandoned, until the next successful apply.
+
+Every other variable, for example one added with `gcloud run services update --update-env-vars`, is passed back unchanged. A variable named like a secret bound to a *different* service is kept too. To take over such a variable, add it in Soldeck with the same name. A variable Soldeck injects from a bound secret that was changed in Google Cloud is named in the preview, which sets it back to the secret.
+
+The change preview says, in plain words:
+
+- which variables the change adds, changes or removes (names only; values never appear in the preview or Activity);
+- which variables set outside Soldeck it keeps;
+- each setting Soldeck shows (instances, concurrency, timeout, CPU, memory, port, ingress) that differs in Google Cloud, with both values;
+- what it would remove that Soldeck does not show: extra containers (sidecars), volumes, a VPC connector, a liveness probe and revision labels;
+- any other setting it would set back, for example "Service api: the runtime service account is console-made@… in Google Cloud, changed outside Soldeck. This change sets it to sdw-…@…". Settings without a plain name are counted, for example "a setting Soldeck does not show by name". A resource deleted outside Soldeck that the change creates again is named too.
+
+Such a change always waits for your **Apply change**, also in a Standard environment that does not review changes; a Protected environment asks for its name as usual. To keep what was changed outside Soldeck, choose **Discard this change** and make the same edit in Soldeck. Values Google keeps for itself (the etag, timestamps), the revision name and image of Soldeck's own deploys, and variables that only come back in another order do not count. What is not kept yet: [Known limits](known-limits.md#services-jobs-databases-and-buckets).
+
+## Settings changes and traffic
+
+Changing a setting that is part of the revision (memory, CPU, scaling, concurrency, timeout, port, variables, bound secrets and databases, a caller's address, the runtime service account) makes Cloud Run create a new revision with the image of the last deploy. Soldeck rolls it out like a deploy of that image: once Cloud Run reports it ready, it gets the traffic the same image had. The preview says so, for example "Service api gets a new revision with these settings. Once Cloud Run reports it ready, Soldeck sends it the 100% that api-00004 (100%) serves now (same image), like a deploy of the same image." With split traffic only that share moves; tags stay at 0%.
+
+Traffic stays where it is, and the preview says why, when:
+
+- automatic promotion is paused (after a rollback);
+- the serving revisions run another image (after **Stage a revision**, a deploy without traffic, or a rollback). The new revision then has the staged image and the new settings; send it traffic in **Traffic controls** when ready;
+- the image is a tag such as `:latest`, which Cloud Run resolves again (Soldeck's own deploys always use digests; a never-deployed service's placeholder counts as the same image);
+- the move would need more than 10 traffic entries (Cloud Run's limit); remove unused tags first;
+- Soldeck cannot read which image a serving revision runs.
+
+A service whose traffic follows the latest revision is left to Cloud Run; when that would put another image live, Soldeck first pins its traffic (no traffic moves) and previews the change again. **Traffic routing** says why the newest revision has no traffic, and **Activity** records each move as **Send traffic to new settings**. A service whose traffic follows the latest revision but that has no ready revision (nothing serves) can still be changed: Cloud Run sends the new revision all traffic once it is ready. Every step and check: [Traffic after a settings change](#traffic-after-a-settings-change).
+
+## Changes after a deploy
+
+A Soldeck deploy names its revision. The next change keeps that name when nothing else in the revision changes, so Cloud Run makes no new revision. When settings do change, Cloud Run names the new revision, so a name is never used twice. If the service gets a newer revision between the preview and applying it, nothing is applied and the change is previewed again.
 
 ## Traffic after a settings change
 
@@ -45,8 +97,19 @@ A change to a managed service's settings (memory, CPU, scaling, variables, secre
 - **Same image** compares what the template names with the digest Cloud Run reports for each revision (Cloud Run resolves a tag to a digest when it makes a revision). A digest matches the same digest. The module's placeholder image (`us-docker.pkg.dev/cloudrun/container/hello`, for a service never deployed) matches any digest of that repository: it holds no user code. Any other tag never matches, because Cloud Run resolves it again for the new revision.
 - **Before `tofu apply`** it checks that the traffic is still what the preview read; when it changed, nothing is applied. It checks every service of the change before it pins any. A service whose traffic follows the latest revision, where that is no longer safe (automatic promotion paused, or the latest ready revision runs another image or a tag), is first pinned to the revisions serving now (`run.services.update`). That moves no traffic. OpenTofu writes a service's traffic back as it was planned, so nothing else is applied: the change is previewed again with the pinned traffic, and Activity records `structural_preview_outdated` with the reason.
 - **While preparing the preview** it also reads whether each configured revision is ready. Traffic set to a revision that failed, while Cloud Run serves other revisions (`trafficStatuses`), is named in the preview with Cloud Run's reason, and the apply-time check accepts it. Both read the live service through the same reader and map `trafficStatuses` the same way: an entry that names a revision is that revision, also one Cloud Run still types "latest". A revision that fails between preview and apply makes the apply ask for a new preview.
-- **After `tofu apply`** it waits up to 10 minutes for the new revision to become ready, and within the same 10 minutes for Cloud Run to finish updating the service. It then sends the new revision the share of the serving revisions that run the same image, in one traffic update guarded by the service's etag (`run.services.update`). It moves nothing when the traffic changed after the preview, automatic promotion was paused since, or the new revision runs another image than the preview read. A move that would need more than 10 traffic entries (Cloud Run's limit) is not made; the preview says so up front. When the traffic update gets no answer, the worker reads the service again: if the traffic is as intended it counts as moved, if it is as before it says the move was not made, and otherwise it says it could not confirm the move.
-- **After the move** (also when Cloud Run moved it for a service that follows the latest revision) it waits, up to the same limit, until Cloud Run reports the service ready (`terminalCondition`) with the new revision in `trafficStatuses`. A revision that fails once it gets traffic (Cloud Run checks a secret version's access only then) has its traffic put back to what Cloud Run served before, guarded by the etag; a service that followed the latest revision is pinned to that revision, because "latest" would keep pointing at the failed one. The change ends as failed with Cloud Run's reason. A revision that fails before any traffic reaches it is not pinned around: Cloud Run never routed to it and keeps serving the latest ready revision, so a service that follows the latest revision keeps following it.
+- **After `tofu apply`** it waits up to 10 minutes for the new revision to become ready, and within the same 10 minutes for Cloud Run to finish updating the service. It then sends the new revision the share of the serving revisions that run the same image, in one traffic update guarded by the service's etag (`run.services.update`).
+  - It moves nothing when the traffic changed after the preview, automatic promotion was paused since, or the new revision runs another image than the preview read.
+  - A move that would need more than 10 traffic entries (Cloud Run's limit) is not made; the preview says so up front.
+  - When the traffic update gets no answer, the worker reads the service again: if the traffic is as intended it counts as moved, if it is as before it says the move was not made, and otherwise it says it could not confirm the move.
+- **After the move** (also when Cloud Run moved it for a service that follows the latest revision) it waits, up to the same limit, until Cloud Run reports the service ready (`terminalCondition`) with the new revision in `trafficStatuses`.
+  - A revision that fails once it gets traffic (Cloud Run checks a secret version's access only then) has its traffic put back to what Cloud Run served before, guarded by the etag. A service that followed the latest revision is pinned to that revision, because "latest" would keep pointing at the failed one. The change ends as failed with Cloud Run's reason.
+  - A revision that fails before any traffic reaches it is not pinned around: Cloud Run never routed to it and keeps serving the latest ready revision, so a service that follows the latest revision keeps following it.
 - **When the new revision does not become ready**, Cloud Run does not finish updating the service in time, or Cloud Run refuses the move, the change ends as failed. For a service whose traffic follows the latest revision and whose revision is still starting at the time limit, the message says Cloud Run sends it the traffic if it becomes ready. Its message names the revision, Cloud Run's reason and where traffic is. The settings stay applied. It is not retried, because applying the same settings again makes no new revision: correct the settings and apply again, deploy again, or send traffic to the revision in **Traffic controls**.
 
 Activity records one **Send traffic to new settings** entry per service, with the outcome **Traffic moved**, **Traffic kept**, **Revision not ready** or **Traffic not moved** and a sentence that names the revisions.
+
+## Related pages
+
+- [Services](services.md): deploying, traffic controls and rollback in everyday use.
+- [Fix a deploy or build](fix-deploys.md): a deploy, build or rollout that failed.
+- [Safety and permissions](safety-and-permissions.md): what Soldeck asks before it acts.

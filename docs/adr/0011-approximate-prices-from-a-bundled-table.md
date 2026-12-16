@@ -1,5 +1,7 @@
 # Approximate Prices From a Bundled Table, and a Finite Storage Growth Limit
 
+**Status:** Accepted (2026-12-10).
+
 Before something billable is created or made bigger, Soldeck shows about what it costs a month, from a dated table of Google's list prices that ships with Soldeck. New databases get a storage growth limit by default (decided 2026-12-10).
 
 Before this decision, the forms for a database or a service, the blueprint launch and the change preview showed no amount. In a Standard environment a change applies as soon as its preview is ready, so a Regional HA database with two read replicas could be created without the user ever seeing a figure. New databases also grew their disk without a limit, and Cloud SQL storage can never be made smaller.

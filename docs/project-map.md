@@ -1,36 +1,19 @@
-# The project map
+# Read the project map
 
-The **Map** tab of a project shows what is in the project and how the pieces are connected: services, jobs, databases, buckets, networks and the links between them. It covers both managed resources (created by Soldeck) and external resources (found in the project and not created by Soldeck, labelled Existing in GCP). This page explains the four views, how to read the diagram, and what the map cannot tell you.
+This page helps you read the **Map** tab of a project: what is in the project and how the pieces are connected.
 
-## In short
+> **In short**
+> - The map is a read-only snapshot from the last **Sync**: services, jobs, databases, buckets, networks and the links between them.
+> - It shows managed resources (created by Soldeck) and external ones (found in the project, labelled **Existing in GCP**).
+> - It has four views: **Diagram**, **List**, **Not in any environment** and **Outside changes**.
+> - Arrows show configured links, not live traffic.
+> - To change something, open the resource; the map itself only looks.
 
-- The project map is a read-only snapshot of what is in your project and how resources are configured to connect.
-- It shows both managed resources created by Soldeck and external resources found in Google Cloud.
-- It offers four views: an interactive diagram, a filterable list, resources not in any environment, and changes made outside Soldeck.
-- Arrows show configured links from the last sync, not live traffic.
+## Read the diagram
 
-## Where the data comes from
+![The Architecture map: the internet, services, a background job, a database, secrets, a bucket and the private network, with the links between them](images/map.png)
 
-The map is a snapshot. Soldeck reads the configuration of the project from Google Cloud as your signed-in account, stores what it found, and draws that. Reading is all it does: a sync never changes anything in the project.
-
-- Choose **Sync** to read the project again.
-- A notice appears when resources changed in Soldeck after the last sync.
-- Before the first sync, the diagram says "No architecture snapshot yet" and "Sync to load this project's topology and configuration links."
-
-Which Google APIs and permissions the reading needs is listed in [GCP project architecture discovery](gcp-project-architecture.md). The map and the list of existing resources come from the same sync, which asks Google Cloud for each listing once and does not ask APIs that are off in the project.
-
-## The four views
-
-| View | What it shows |
-|---|---|
-| **Diagram** | The architecture map: resources as boxes, grouped, with arrows for configured links |
-| **List** | The **Resource map**: the resources of the project in two columns, **Workloads** and **Data & Secrets**, with the links between them. You can filter by environment and by who created a resource. |
-| **Not in any environment** | Resources found in the project that Soldeck does not manage and that are not linked to an environment |
-| **Outside changes** | Changes that Soldeck detected were made outside Soldeck, for review |
-
-## Reading the diagram
-
-![The Architecture map: the internet, four services, a job, a database, two secrets and two buckets, with the links between them](images/map.png)
+Public endpoint means the internet can reach the address; a service that requires sign-in still shows it.
 
 The diagram is headed **Architecture map**. Under the heading, a line gives the date of the snapshot and says "Configured resources, not live traffic."
 
@@ -49,7 +32,25 @@ The diagram is headed **Architecture map**. Under the heading, a line gives the 
 
 Select a resource to open its details: **Incoming connections**, **Outgoing dependencies**, **Evidence** (the setting that proves each link) and **Technical details**.
 
-## What Soldeck reads
+## Change what you see
+
+The map is for looking. To change something, open the resource:
+
+- Resources in an environment are on that environment's **Resources** tab.
+- Resources that Soldeck did not create are described in [Existing resources](existing-resources.md).
+
+## Reference
+
+### The four views
+
+| View | What it shows |
+|---|---|
+| **Diagram** | The architecture map: resources as boxes, grouped, with arrows for configured links |
+| **List** | The **Resource map**: the resources of the project in two columns, **Workloads** and **Data & Secrets**, with the links between them. You can filter by environment and by who created a resource. |
+| **Not in any environment** | Resources found in the project that Soldeck does not manage and that are not linked to an environment |
+| **Outside changes** | Changes that Soldeck detected were made outside Soldeck, for review |
+
+### What Soldeck reads
 
 | Area | Resource types |
 |---|---|
@@ -61,7 +62,7 @@ Select a resource to open its details: **Incoming connections**, **Outgoing depe
 | Kubernetes | GKE clusters (the cluster itself, not what runs in it) |
 | DNS | Cloud DNS zones and records |
 
-## When part of the map is missing
+## What can go wrong
 
 Soldeck reports each source separately, so one failed read does not hide the rest.
 
@@ -69,24 +70,30 @@ Soldeck reports each source separately, so one failed read does not hide the res
 - A resource from a source that could not be refreshed keeps its last known state, marked "Last known configuration. This source could not refresh."
 - An API that is not enabled in the project is not a gap. There is nothing to read there.
 
-If a missing permission has since been granted, choose **Check my access again** on the **Access & setup** tab (see [Access](access.md)) and run **Sync** again.
+If a missing permission has since been granted, choose **Check my access again** on the **Access & setup** tab (see [Access](access.md)) and run **Sync** again. For other sync problems, see [Google Cloud refused or was busy](fix-changes.md#google-cloud-refused-or-was-busy).
 
-## What the map does not tell you
+## How it works
+
+### Where the data comes from
+
+The map is a snapshot. Soldeck reads the configuration of the project from Google Cloud as your signed-in account, stores what it found, and draws that. Reading is all it does: a sync never changes anything in the project.
+
+- Choose **Sync** to read the project again.
+- A notice appears when resources changed in Soldeck after the last sync.
+- Before the first sync, the diagram says "No architecture snapshot yet" and "Sync to load this project's topology and configuration links."
+
+Which Google APIs and permissions the reading needs is listed in [GCP project architecture discovery](gcp-project-architecture.md). The map and the list of existing resources come from the same sync, which asks Google Cloud for each listing once and does not ask APIs that are off in the project.
+
+### What the map does not tell you
 
 - **No live traffic.** An arrow means "configured to reach", not "is sending requests".
 - **Only the listed resource types.** The diagram states: "Soldeck checks only the resource types listed here. Dynamically learned routes and Kubernetes objects are not checked."
 - **Public Surface is about network exposure.** Its note reads: "Highlights verified internet-facing configurations (not anonymous IAM access). Bucket access policies and custom-domain mappings are not fully assessed." A bucket that is public through its access policy may therefore not be marked.
 - **It can be out of date.** The map shows the last sync, not the present moment.
 
-## Acting on what you see
-
-The map is for looking. To change something, open the resource:
-
-- Resources in an environment are on that environment's **Resources** tab.
-- Resources that Soldeck did not create are described in [Existing resources](existing-resources.md).
-
 ## Related pages
 
+- [Existing resources](existing-resources.md): resources Soldeck did not create, and outside changes.
 - [GCP project architecture discovery](gcp-project-architecture.md): the APIs, permissions and rules behind the map.
 - [Projects](projects.md): the project area and its tabs.
 - [Safety and permissions](safety-and-permissions.md): what a sync is allowed to do.

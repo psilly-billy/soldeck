@@ -1,12 +1,20 @@
-# Soldeck Database Administration Durability, Rotation & Recovery
+# Database changes that stop halfway: recovery reference
 
-Soldeck runs Cloud SQL administration changes (logical databases, users and password rotation) and Cloud Storage transfer IAM grants with short PostgreSQL transactions and durable state machines. State machines save progress in PostgreSQL so work can resume after a restart. This ensures database pool connections and locks are never held while waiting on cloud API calls.
+Reference for how Soldeck carries out Cloud SQL administration (logical databases, users, password rotation, deletion with a final backup) and how to recover one that was interrupted.
 
-## Durable Database Administration (`database_admin_mutations`)
+> **In short**
+> - Database administration is saved step by step in Soldeck's database, so it resumes after a restart. Soldeck never holds a database connection or lock while it waits for Google Cloud.
+> - A password rotation publishes the new secret version first, waits for your approval of the cutover, and only then changes Cloud SQL.
+> - When Soldeck cannot tell whether Cloud SQL received a request, the change stops with a recovery code. The database page offers the actions below; nothing is sent again by itself.
+> - Deleting a database always asks whether to keep a final backup, and the worker checks that choice again before it deletes anything.
 
-Every write to `/api/databases/[id]/logical-databases` or `/api/databases/[id]/users` follows a four-step durable workflow:
+Soldeck runs these changes, and the temporary Cloud Storage grants for imports and exports, with short PostgreSQL transactions and saved states. Everyday use is in [Databases](databases.md); this page is for when something stopped.
 
-1. **Short-transaction admission**: Soldeck validates the organisation scope, Protected environment confirmation and secret ownership. It acquires environment locks in deterministic order plus the physical instance advisory lock (a PostgreSQL lock blocking concurrent changes to the same instance). It checks that no active operation, resource change, teardown or admin reservation conflicts. It then inserts the `database_admin_mutations` row with `status='running', stage='reserved'`, records the `requested` audit entry with the signed-in Google account as actor, and immediately releases the DB connection.
+## How a database administration change runs
+
+Every write to `/api/databases/[id]/logical-databases` or `/api/databases/[id]/users` is saved as a row of `database_admin_mutations` and runs in four steps:
+
+1. **Short-transaction admission**: Soldeck checks that the database is in a project the signed-in account can reach, the Protected environment confirmation and secret ownership. It acquires environment locks in deterministic order plus the physical instance advisory lock (a PostgreSQL lock blocking concurrent changes to the same instance). It checks that no active operation, resource change, teardown or admin reservation conflicts. It then inserts the `database_admin_mutations` row with `status='running', stage='reserved'`, records the `requested` audit entry with the signed-in Google account as actor, and immediately releases the DB connection.
 2. **Protected Environment warning**:
    - Creating a **built-in password user**, rotating passwords, or deleting databases or users on a **Protected Environment** returns `409 confirmation_required` with the `protected_environment` warning until you confirm it.
    - Creating passwordless **Cloud IAM users/service accounts** needs no extra confirmation.
@@ -16,7 +24,7 @@ Every write to `/api/databases/[id]/logical-databases` or `/api/databases/[id]/u
    - In-progress changes return **`202 Accepted`** with `mutation.status === 'running'`.
    - Cutover approval gates and changes needing recovery return `409 Conflict` with sanitised `mutation` metadata and `recoveryCode`.
 
-## Prepared Maintenance Cutover for Password Rotation
+## Password rotation and the cutover
 
 Rotating the password on a single PostgreSQL user can break new connections between the Cloud SQL password update and the moment workloads reload the new secret. Before changing Cloud SQL, Soldeck requires an explicit `cutoverStrategy` (`managed_maintenance` or `manual_maintenance`) and `maintenanceAcknowledged: true`. Cutover (switching workloads to the new password) runs in these stages:
 
@@ -40,20 +48,20 @@ Rotating the password on a single PostgreSQL user can break new connections betw
    - Adopted versions (`adopt_destination_version`), versions with unknown provenance, and actively referenced versions are **never** disabled. Soldeck marks them as `retained`.
    - Eligible destination cleanup can be scheduled after a pre-SQL cancel, pre-SQL plan preparation failure, verified unsubmitted release, definitive SQL rejection, or failed `DONE` SQL operation. In all of these cases, the database reservation stays held until cleanup disables the candidate or records a `retained` decision.
 
-### `secretRollout` Values
+### Secret rollout values
 
-| Value | Meaning |
+| `secretRollout` value | Meaning |
 |---|---|
 | `queued` | A linked resource change (`rolloutChangeId`) is queued or applying to mount the numeric secret version. |
 | `awaiting_confirmation` | A prepared plan (`rolloutChangeId`) is waiting for explicit approval before cutover or Protected rollout confirmation. |
 | `manual_required` | Manual consumer cutover is required (`manual_maintenance` or unmanaged rollout). |
 | `not_applicable` | No Secret Manager rollout applies. |
 
-## Reconciliation (`POST /api/databases/[id]/mutations/[mutationId]/reconcile`)
+## Recovering a change
 
-Any signed-in user can call reconciliation; Google Cloud enforces what that account may do in Cloud SQL. All guided recovery and cutover actions are available both on the database page and through the API.
+Recovery actions are on the database page and at `POST /api/databases/[id]/mutations/[mutationId]/reconcile`. As everywhere in Soldeck there is no role check of its own: Google Cloud decides what your account may do in Cloud SQL.
 
-### GCP Cloud Audit Log Prerequisites (`attach_provider_operation`)
+### Audit logs needed to attach an operation
 
 Google Cloud SQL writes `cloudsql.databases.create`, `cloudsql.databases.delete`, `cloudsql.users.create`, `cloudsql.users.delete` and `cloudsql.users.update` under **`protoPayload.serviceName="cloudsql.googleapis.com"`** as **`DATA_WRITE` Data Access Audit Logs** (`projects/<project>/logs/cloudaudit.googleapis.com%2Fdata_access`).
 
@@ -61,7 +69,7 @@ Google Cloud SQL writes `cloudsql.databases.create`, `cloudsql.databases.delete`
 - **Permissions:** Your Google account needs private audit log read access (`logging.privateLogEntries.list`, included in `roles/logging.privateLogViewer`) to verify `auditEvidence`.
 - **Use the correlated start entry `insertId`:** Cloud SQL operations are long-running, so completion entries may omit request body object fields. Pass the `insertId` of the correlated **start** audit log entry, which holds both the operation correlation (`operation.id` or `protoPayload.response.name`) and the structured target object fields.
 
-### Recovery Codes & Operator Actions
+### Recovery codes and what to do
 
 - **`CUTOVER_APPROVAL_REQUIRED`**: The candidate secret and rollout plan are ready, and Cloud SQL has not been changed yet. Approve with `{"action":"confirm_cutover","planDigest":"<64-char-hex-digest>","confirmation":"<env>"}`, or cancel safely before SQL submission with `{"action":"cancel"}`.
 - **`CUTOVER_ROLLOUT_FAILED`**: Cloud SQL succeeded, but the workload rollout failed. Retry the rollout without re-running Cloud SQL using `{"action":"retry_rollout"}`. This re-verifies the candidate secret and requires normal confirmation on Protected environments.
@@ -74,7 +82,7 @@ Google Cloud SQL writes `cloudsql.databases.create`, `cloudsql.databases.delete`
 - **`STAGING_SECRET_AMBIGUOUS`**: Multiple versions exist on the staging secret before Cloud SQL submission. Cancel with `{"action":"cancel"}` to clean up staged versions and release the lock.
 - **`GOOGLE_READ_BUSY`** (on a `failed` change, not a recovery): a read of Google Cloud the change needed before Cloud SQL (for a password rotation, the destination secret in Secret Manager) was still limited or unavailable (HTTP 429/503) after Soldeck's retries, so the change stopped without changing Cloud SQL. The change's `busyRead` says which read; the request that started it answered HTTP 503 with the same text. Staging secrets are cleaned up as for any failed change. Wait a minute, then start the change again.
 
-## Structural Apply Recovery (`recovery_required`)
+## An interrupted apply
 
 Suppose an OpenTofu apply is interrupted after `apply_started` and before durable receipt verification. If refreshing remote state cannot prove the approved final state with zero remaining diff, the change enters `status='recovery_required'`.
 
@@ -83,16 +91,16 @@ Generic failed-job reconciliation never turns `recovery_required` into an ordina
 - **`reverify_and_resume`**: Verifies the saved plan bundle, backend lock and remote state advancement. It finishes post-apply runtime IAM and SQL-user reconciliation without replaying `tofu apply`, and wakes any linked `CUTOVER_ROLLOUT_FAILED` database mutation.
 - **`abandon_for_replan`**: Allowed when no apply receipt (`applied`, `sql_users_reconciled`, `complete`) exists, the backend is unlocked, and any `running` executor lease has expired (or the launch never moved past `pending`). This works even if saved plan bundle files are missing or corrupt, or if the environment's protection tier changed. It writes a durable `abandoned` tombstone (a permanent marker that the apply was abandoned) and marks the change and target resource `failed`, keeping `applied_spec` without claiming live provider health. You can then create a replacement plan or call `retry_rollout`.
 
-## Temporary Cloud Storage Transfer IAM Grants & PITR Clones
+## Imports, exports and point-in-time clones
 
-- `db_export` and `db_import` require uniform bucket-level access. They create a unique conditional IAM binding per transfer grant UUID and revoke it with retries afterwards.
-- `db_clone` supports point-in-time recovery (PITR) with strict nanosecond-precision UTC RFC3339 `pointInTime` timestamps, provider-reported recovery window bounds (`recoveryWindow`) and durable handle polling across restarts.
+- `db_export` and `db_import` require uniform bucket-level access (one permission setting for the whole bucket, no per-file access lists). They create a unique conditional IAM binding per transfer grant UUID and revoke it with retries afterwards.
+- `db_clone` supports point-in-time recovery (PITR) with strict nanosecond-precision UTC `pointInTime` timestamps (RFC 3339 format, for example `2026-12-05T10:15:00.000000000Z`), provider-reported recovery window bounds (`recoveryWindow`) and durable handle polling across restarts.
 
-## Deleting a Database: Final Backups (schema version 48)
+## Deleting a database: the final backup
 
 When you delete a Cloud SQL instance, Google Cloud also deletes its automated and on-demand backups, including backups taken through Soldeck. For that reason, Soldeck never deletes a Cloud SQL instance without an explicit decision about its backups.
 
-### The choice, and where it is enforced
+### Where the choice is checked
 
 - **`DELETE /api/environments/[id]/databases?resourceId=...`** requires a JSON body: `{ "databaseNameConfirmation": "<instance name>", "backup": <choice> }`. Here `<choice>` is either `{ "mode": "final_backup", "retentionDays": 1-365, "keepExistingBackups": false|true }` or `{ "mode": "none" }`. There is no server default:
   - A missing or wrong name returns `400 database_name_confirmation_required`.
@@ -126,3 +134,9 @@ Under Resources → Databases, Soldeck shows "Backups of deleted databases" for 
 
   The restored instance appears in Soldeck as Existing in GCP (an external resource found in the project that Soldeck did not create).
 - These calls run as your Google account and require `cloudsql.backupRuns.list` and `cloudsql.backupRuns.delete` (both included in `roles/cloudsql.admin`).
+
+## Related pages
+
+- [Databases](databases.md): creating, connecting, backing up and deleting databases.
+- [A change that stopped in the middle](fix-changes.md#a-change-that-stopped-in-the-middle): a change to resources that stopped while it was applied.
+- [Database replicas](database-replicas.md): read replicas and promotion.

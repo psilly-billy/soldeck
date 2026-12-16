@@ -1,5 +1,7 @@
 # A Copy of Soldeck's Records in Each Project's Records Bucket
 
+**Status:** Accepted (2026-12-11). Extended by [ADR 0017](0017-automatic-local-backups.md).
+
 Soldeck writes a copy of what its database knows about each environment into the bucket that holds that environment's OpenTofu state, so a new install can rebuild the environment after the database is lost (decided 2026-12-11; builds on [ADR 0002](0002-hybrid-opentofu-and-gcp-apis.md) and the install marker described in [Multiple installs](../multiple-installs.md)).
 
 Before this decision the local PostgreSQL database was the only record of which applications, environments and resource specs exist. The records bucket held OpenTofu state, saved previews and the install marker, but nothing that names the application, the environment's settings or the specs Soldeck applies. After `docker compose down -v`, a Docker Desktop reset or a dead disk, a new install saw the old resources as "Managed by another Soldeck install" and could take over Cloud Run services only, one by one.

@@ -1,19 +1,22 @@
-# Connect a GitHub App for Service deployments
+# Connect a GitHub App for deploys from GitHub
+
+Set up, once, the GitHub App that lets Soldeck build and deploy a branch of your repository, and choose how pushes are picked up.
+
+> **In short**
+> - Connect your GitHub account from **Deploy** → **GitHub repository**, choose a repository and branch, and deploy.
+> - By default, Soldeck checks the branch every five minutes while you are signed in; you can also use a GitHub App webhook (a web address GitHub notifies on each push).
+> - Background checks pause while you are signed out, and resume when you sign back in.
+> - Soldeck builds and deploys using your Google account's permissions.
+> - Register and connect the GitHub App from a browser on the same computer where Soldeck runs.
+> - A GitHub connection belongs to the Google account that made it. Another Google account on the same install connects GitHub itself.
+
+## Before you deploy from GitHub
 
 To deploy a service from GitHub, open your project workspace, select **Deploy**, and choose **GitHub repository** as the source. The older `/projects/{id}/environments/{envId}/github-deploy` link opens the same form with GitHub already selected.
 
 GitHub deploys need a GitHub App that you register yourself, once, as described in [Register the GitHub App for your installation](#register-the-github-app-for-your-installation). There is no setting for it inside Soldeck: its values go in the `.env` file, and Soldeck reads them when it starts. Until then, the Deploy page opens with **Container image** chosen, and the **GitHub repository** option says "GitHub deploys are not set up on this Soldeck install" with a link to this guide. A container image needs nothing set up.
 
 You can connect a GitHub account before you create your first service. On GitHub, pick the repositories Soldeck may read and finish authorisation. Back in Soldeck, pick a repository and branch, review the suggested service name, and deploy. Connecting your account and browsing repositories use only GitHub and Soldeck. Deploying starts creating resources and can incur Cloud Run, build and storage charges.
-
-## In short
-
-- Connect your GitHub account from **Deploy** → **GitHub repository**, choose a repository and branch, and deploy.
-- By default, Soldeck checks the branch every five minutes while you are signed in; you can also use a GitHub App webhook (a web address GitHub notifies on each push).
-- Background checks pause while you are signed out, and resume when you sign back in.
-- Soldeck builds and deploys using your Google account's permissions.
-- Register and connect the GitHub App from a browser on the same computer where Soldeck runs.
-- A GitHub connection belongs to the Google account that made it. Another Google account on the same install connects GitHub itself.
 
 Before applying your first service, Soldeck sets up the build APIs, regional Docker repository, private source storage and build access. Later builds check those dependencies again so any deleted resource can be recreated. If Google refuses a step, Soldeck names the step and shows Google's reason, which is usually a permission your Google account lacks.
 
@@ -121,3 +124,9 @@ Restart Soldeck. Then choose **Connect a GitHub account** on the Deploy page, or
 ## Connect the GitHub account on this computer
 
 Soldeck only responds to the computer it runs on. Connect your GitHub account in a browser on that computer, using the address set in `SOLDECK_GITHUB_APP_BASE_URL`. Stay on that address in the browser until GitHub sends you back to Soldeck.
+
+## Related pages
+
+- [Deploy from GitHub](github-deploys.md): deploying a branch and what a build creates in your project.
+- [Webhook receiver](../infra/github-webhook/README.md): picking up pushes at once instead of every five minutes.
+- [Settings](settings.md#github): the `.env` settings for the GitHub App.

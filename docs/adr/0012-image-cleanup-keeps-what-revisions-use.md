@@ -1,5 +1,7 @@
 # Image Cleanup Deletes Only Images Soldeck Checked Are Unused
 
+**Status:** Accepted (2026-12-10). Extended by [ADR 0020](0020-pull-public-registries-through-a-remote-repository.md).
+
 Soldeck's Artifact Registry repository keeps the newest images of each service or job and every image a Cloud Run revision or job uses, and deletes the other images once they are old enough. Artifact Registry deletes them on its own schedule, but only images that Soldeck marked after it checked that nothing uses them (decided 2026-12-10; builds on [ADR 0005](0005-act-as-the-signed-in-google-account.md) and [ADR 0009](0009-nothing-changes-before-approval.md)).
 
 Before this decision, nothing deleted old images. Every deploy from GitHub added an image to the `soldeck` repository of the project's region, and Artifact Registry charged for all of them.

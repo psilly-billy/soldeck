@@ -1,5 +1,7 @@
 # Google Cloud Code in Its Own Package, and Boundaries the Linter Keeps
 
+**Status:** Accepted (2026-12-14).
+
 The Google Cloud code that the web app and the worker both use lives in a workspace package, `packages/gcp` (`@soldeck/gcp`). The web app never imports the worker, the worker never imports the web app, the scripts import no app, the packages are layered (`packages/core` uses no other package, `packages/gcp` only `packages/core`, `packages/db` only those two), the parts of a store split into an `internal/` folder are imported only inside their package, and every fake adapter sits in a `fakes/` folder that only a few named files may import. `pnpm lint` refuses anything else (decided 2026-12-14; builds on [ADR 0004](0004-typescript-monorepo-and-postgres-queue.md)).
 
 Before this decision the Google Cloud code lived in `apps/worker/src`, and the web app reached into it with relative paths such as `../../worker/src/gcp-ops-adapter`: about twenty files of the web app, one file of `packages/db` and the start-up checks in `scripts/` did. Nothing stopped this from growing, so which code belonged to the worker could only be told by searching. The fake adapters that the fake cloud mode (`SOLDECK_USE_FAKE_CLOUD=true`) and the tests use sat in the same files as the real ones, and the two largest files had 3,909 and 2,012 lines.

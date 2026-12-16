@@ -1,8 +1,16 @@
-# Soldeck Cloud SQL Read Replicas
+# Database read replicas: how they are managed
 
-Soldeck manages Cloud SQL PostgreSQL read replicas (read-only copies of a primary database) with one clear owner for resource changes. This keeps Terraform/OpenTofu state and day-to-day actions from conflicting with each other.
+Reference for Cloud SQL PostgreSQL read replicas (read-only copies of a primary database): how Soldeck creates them, what it checks, and when it promotes one.
 
-## Managed Read Replicas (OpenTofu)
+> **In short**
+> - Replicas of a database Soldeck created are part of that database's settings and change through a reviewed change, like the database itself.
+> - The primary needs automated backups and point-in-time recovery turned on before it can have replicas.
+> - Replicas have no public address, accept encrypted connections only, and use the primary's private network.
+> - Soldeck promotes only replicas it did not create (labelled Existing in GCP); it never promotes one it manages.
+
+Each replica has one owner for changes, so OpenTofu's records and day-to-day actions never conflict. For the everyday steps, see [Databases](databases.md#read-replicas).
+
+## Replicas of a database Soldeck created
 
 Define read replicas under a managed database's (created by Soldeck) `DatabaseSpec.readReplicas` field:
 
@@ -32,7 +40,7 @@ Define read replicas under a managed database's (created by Soldeck) `DatabaseSp
 }
 ```
 
-### Validation & Infrastructure Guarantees
+### What Soldeck checks and sets
 
 - **Primary prerequisites**: Whenever `readReplicas` is non-empty, the primary database must have automated backups (`backupEnabled: true`) and point-in-time recovery (`pointInTimeRecovery: true`) turned on.
 - **Dedicated tiers & storage**: Replicas need dedicated tiers (`small` or `medium`) and an integer `storageGb >= primary.storageGb`. Existing applied replicas reject smaller storage sizes and in-place region changes. To change a replica's region, remove it and add a new one in a plan.
@@ -42,7 +50,7 @@ Define read replicas under a managed database's (created by Soldeck) `DatabaseSp
 - **Deletion**: Remove the replica from `readReplicas` and apply the reviewed OpenTofu plan. In a Protected environment, Soldeck asks you to confirm first.
 - **IAM & SQL grants**: Bound workloads keep their per-workload runtime service accounts (`sdw-<26hex>`) and `roles/cloudsql.instanceUser`. PostgreSQL `GRANT`s are applied on the primary and replicate through PostgreSQL.
 
-## Inspecting Replicas & Read-Only Connection Templates
+## Reading replicas and their connection details
 
 ```text
 GET /api/databases/[id]/replicas
@@ -50,9 +58,14 @@ GET /api/databases/[id]/replicas
 
 This endpoint returns `{ replicas: DatabaseReplicaSummary[] }` scoped to the authorised primary database. Each summary provides the replica's live `connectionName`, `privateIp`, `readOnly: true`, Direct Private-VPC TLS URL template and Cloud SQL Auth Proxy command.
 
-## External Replica Promotion (`db_promote_replica`)
+## Promoting a replica Soldeck did not create
 
-Promotion (`operationType: "db_promote_replica"`) turns a read replica into a writable standalone Cloud SQL instance using `instances.promoteReplica`.
+Promotion (operation type `db_promote_replica`) turns a read replica into a writable standalone Cloud SQL instance using `instances.promoteReplica`.
 
 - **External replicas only**: Soldeck refuses to promote any instance it manages, including nested replicas discovered as external resources (resources found in the project that Soldeck did not create, labelled Existing in GCP). It checks both database ownership records and live `managed-by=soldeck` labels so OpenTofu state never drifts out of sync with a promoted topology.
 - **Safeguards**: Soldeck verifies that the live instance is a `READ_REPLICA_INSTANCE` with a master, and shows irreversible topology and replication-lag warnings in the preview. It keeps Protected environment confirmation where required, submits the promotion once under a durable `primary` Cloud SQL operation handle, and resumes safely after worker restarts. Workloads are never redirected automatically.
+
+## Related pages
+
+- [Databases](databases.md#read-replicas): adding and removing replicas from the database page.
+- [Database recovery](database-recovery.md): what happens when a database change stops halfway.

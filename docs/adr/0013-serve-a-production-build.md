@@ -1,5 +1,7 @@
 # Serve a Production Build
 
+**Status:** Accepted (2026-12-11).
+
 `pnpm start` serves a production build of the web app, on 127.0.0.1 only, and builds it first when the files it is made from changed. The development server is for work on Soldeck itself, through `pnpm dev` (decided 2026-12-11; builds on [ADR 0008](0008-access-key-for-the-local-port.md)).
 
 Before this decision, `pnpm start` ran the Next.js development server, and the app answered every request with HTTP 503 when `NODE_ENV` was `production`. Every user ran a development tool: each page and API address was compiled on its first request after every start (seconds each, sometimes tens of seconds), the web process held one to two gigabytes, the development tools button covered part of the page, and the development server's own addresses were part of what had to be guarded. The refusal of `NODE_ENV=production` stood for what it was meant to protect, listening only on this computer, without checking it.

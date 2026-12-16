@@ -1,5 +1,7 @@
 # An Access Key for the Local Port
 
+**Status:** Accepted (2026-12-08). Extended by [ADR 0013](0013-serve-a-production-build.md).
+
 Every request to Soldeck must carry a secret that only the operating-system user who runs Soldeck can read. A browser gets it once, as a cookie, by opening a one-time link (decided 2026-12-08; builds on [ADR 0005](0005-act-as-the-signed-in-google-account.md)).
 
 Soldeck listens on 127.0.0.1 and has no login of its own: it acts as the Google account gcloud is signed in as on this computer. Before this decision, anything that could send a request to `127.0.0.1:<port>` was that user. Another user of the same computer, or a program running under another account, could sign Soldeck in with one request and then create, change and delete cloud resources as the owner's Google account. Listening on 127.0.0.1 keeps other computers out; it does not tell the users and programs of this computer apart.

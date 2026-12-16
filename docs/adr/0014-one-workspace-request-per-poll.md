@@ -1,5 +1,7 @@
 # One Workspace Request per Poll
 
+**Status:** Accepted (2026-12-11).
+
 An open workspace asks the server for its live data with one request per poll, and the server sends only what changed since the page's last answer (decided 2026-12-11; builds on [ADR 0006](0006-show-only-reachable-projects.md)).
 
 Before this decision, an open workspace asked ten addresses on every poll: Services, Jobs, Databases, Secrets, Buckets, structural changes, ownership changes, Deployments, teardowns and Operations. It polls every 2 seconds while work runs, so that was 300 requests a minute, each paying the access key, the sign-in, the project-reach check and the account-scope lookup again. Each poll sent the whole of every list, about 210 KB for a project after a few weeks of use, so an open page moved about 6 MB a minute while a change applied and about 1 MB a minute while idle. The Operations came from the newest 100 of every project and were filtered in the browser, so a busy project could push another project's Operations off its own page. The found-resources list, refreshed every minute, also carried the architecture map: about 90 KB of a 90 KB answer for a project with seven found resources.

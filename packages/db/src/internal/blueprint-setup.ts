@@ -291,7 +291,8 @@ export async function setUpBlueprintLaunch(pool: Pool, boss: PgBoss, port: Datab
     // clashes with a secret bound to it. The clash is checked in the change's own transaction, which
     // holds the Environment's lock, so a secret saved at the same moment cannot slip in between.
     let saved: ReturnType<typeof parseServiceSpec> | undefined;
-    await managedResources(pool, boss, launch.organizationId).upsertResource(launch.environmentId, 'service', service.name,
+    // Recorded for the person who launched the Blueprint, as the launch's own change is.
+    await managedResources(pool, boss, launch.organizationId, { actor: launch.actor }).upsertResource(launch.environmentId, 'service', service.name,
       service.computeDriver as ManagedResource['computeDriver'],
       (_environment, existing) => (saved = parseServiceSpec(connectedSpec((existing?.spec ?? service.spec) as Record<string, unknown>, env))),
       async (client: PoolClient, change: StructuralChange) => {

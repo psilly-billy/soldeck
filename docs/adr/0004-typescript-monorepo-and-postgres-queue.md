@@ -1,6 +1,8 @@
 # TypeScript Monorepo with PostgreSQL-Backed Worker Queue
 
-The control plane will be built as a single TypeScript monorepo (Next.js web/API, PostgreSQL database, and a decoupled TypeScript Worker executing OpenTofu and `@google-cloud/*` SDK calls) using a Postgres-backed job queue (`pg-boss`) rather than introducing Redis or a second backend language in v1.
+**Status:** Accepted, with one correction: Soldeck uses no `@google-cloud/*` SDK. Every Google Cloud call is a plain REST request made by the shared code in `packages/gcp`, with the signed-in account's Application Default Credentials ([ADR 0005](0005-act-as-the-signed-in-google-account.md)). Extended by [ADR 0017](0017-automatic-local-backups.md), [ADR 0018](0018-package-boundaries.md).
+
+The control plane will be built as a single TypeScript monorepo (Next.js web/API, PostgreSQL database, and a decoupled TypeScript Worker executing OpenTofu and calls to Google Cloud) using a Postgres-backed job queue (`pg-boss`) rather than introducing Redis or a second backend language in v1.
 
 ## Considered Options
 

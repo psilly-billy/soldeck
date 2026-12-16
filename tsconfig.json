@@ -5,6 +5,6 @@
     "strict": true, "esModuleInterop": true, "skipLibCheck": true, "noEmit": true,
     "paths": { "@/*": ["./apps/web/src/*"] }
   },
-  "include": ["apps/**/*.ts", "apps/**/*.tsx", "packages/**/*.ts", "scripts/soldeck/**/*.ts", "tests/**/*.ts", "tests/**/*.tsx"],
+  "include": ["apps/**/*.ts", "apps/**/*.tsx", "packages/**/*.ts", "scripts/soldeck/**/*.ts", "scripts/docs-screenshots/**/*.ts", "tests/**/*.ts", "tests/**/*.tsx"],
   "exclude": ["**/node_modules", "**/.next", "**/dist"]
 }

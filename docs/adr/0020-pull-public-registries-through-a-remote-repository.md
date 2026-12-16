@@ -1,5 +1,7 @@
 # Pull Public Images from ghcr.io and quay.io Through a Remote Repository
 
+**Status:** Accepted (2026-12-15).
+
 Soldeck deploys public images from ghcr.io and quay.io by pulling them through an Artifact Registry remote repository in the environment's own project and region: `soldeck-ghcr` for ghcr.io and `soldeck-quay` for quay.io. The repository is a project-level system resource that Soldeck creates through the Artifact Registry API after the user approves it, not a resource in any environment's OpenTofu records (decided 2026-12-15; builds on [ADR 0019](0019-deploy-images-by-tag-pinned-to-a-digest.md), [ADR 0005](0005-act-as-the-signed-in-google-account.md) and [ADR 0012](0012-image-cleanup-keeps-what-revisions-use.md)).
 
 Cloud Run pulls images from Artifact Registry and from Docker Hub (through Google's mirror), but not from other registries. Before this decision a ghcr.io or quay.io image was refused, and the user had to copy it into Artifact Registry by hand.

@@ -122,6 +122,12 @@ describe('a Blueprint launch sets up its database user and secrets', () => {
     const followUp = (await changes(env.id))[1]!;
     expect(followUp.confirmed_at).not.toBeNull();
     await expect.poll(() => status(followUp.id), { timeout: WAIT_TIME_MS }).toBe('succeeded');
+    // Activity says the person who launched the Blueprint started the follow-up change ("Started by you"),
+    // not a made-up "local operator".
+    expect((await harness.pool.query<{ actor: string }>(`SELECT actor FROM audit_log WHERE environment_id = $1
+      AND action IN ('structural_plan_requested', 'structural_change_confirmed') AND details->>'changeId' = $2`, [env.id, followUp.id])).rows
+      .map(row => row.actor)).toEqual(expect.arrayContaining(['you@example.com']));
+    expect((await harness.pool.query(`SELECT 1 FROM audit_log WHERE environment_id = $1 AND actor = 'local operator'`, [env.id])).rowCount).toBe(0);
 
     expect(port.mutations.map(m => m.kind)).toEqual(['create_database', 'create_user']);
     expect(port.mutations[0]).toMatchObject({ kind: 'create_database', name: 'n8n' });

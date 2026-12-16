@@ -1,5 +1,7 @@
 # A GitHub Connection Belongs to the Google Account That Made It
 
+**Status:** Accepted (2026-12-08).
+
 A GitHub App installation connected in Soldeck is seen and used only by the Google account that connected it. Another Google account on the same install cannot see or use it (decided 2026-12-08; builds on [ADR 0005](0005-act-as-the-signed-in-google-account.md) and [ADR 0006](0006-show-only-reachable-projects.md)).
 
 Before this decision the table of installations was shared by every Google account on the install. A second account saw the first account's installations in the repository picker, could list its private repositories and branches, and could wire them to a project of its own. That broke the rule of ADR 0005: the signed-in account sees what it was given, and nothing more. GitHub gave the access to the person who connected the installation, not to everybody who signs in on the same computer.

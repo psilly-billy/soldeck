@@ -1,15 +1,14 @@
-# APIs
+# Turn Google Cloud APIs on and off
 
-Most Google Cloud products are switched on per project as an API, for example the Cloud Run Admin API (`run.googleapis.com`). This page covers the **APIs** tab of a project: which APIs are on, how to turn one on or off, and which ones Soldeck turns on by itself.
+This page helps you see which APIs are on in a project, turn one on or off on the **APIs** tab, and know which ones Soldeck turns on by itself.
 
-## In short
+> **In short**
+> - Most Google Cloud products are switched on per project as an API, for example the Cloud Run Admin API (`run.googleapis.com`).
+> - The **APIs** tab lists the APIs that are on. Turn one on by its name or with a button for a common one.
+> - Turning an API off asks you to type its name, and warns you when something still uses it.
+> - When a change needs an API that is off, Soldeck turns it on for you. It never turns one off unless you ask.
 
-- Google Cloud products are switched on per project as APIs, and the APIs tab lists the ones currently enabled.
-- You can turn an API on by service name or from a short list of common APIs, and turn an API off after typing its name.
-- Soldeck warns you before turning off an API that your project or Soldeck's own connection check relies on.
-- When a change needs an API that is off, Soldeck turns it on for you, and never turns an API off unless you ask.
-
-## What the tab shows
+## See which APIs are on
 
 ![The APIs tab of a project](images/apis.png)
 
@@ -22,21 +21,19 @@ Open a project and choose **APIs**. The tab lists the APIs that are enabled in t
 
 To see the list, your account needs `serviceusage.services.list`.
 
-## Turning an API on
+## Turn an API on
 
-Under **Enable an API**, enter the service name (for example `cloudscheduler.googleapis.com`) and choose **Enable API**.
+1. Under **Enable an API**, enter the service name (for example `cloudscheduler.googleapis.com`), or choose one of the buttons under **Common APIs not yet active:**. They cover seven APIs when off: Cloud Billing, Billing Budgets, BigQuery, Cloud Run, Cloud SQL Admin, Secret Manager and Cloud Scheduler.
+2. Choose **Enable API** and confirm.
 
-Below the field, **Common APIs not yet active:** offers a button for each of seven APIs when it is off: Cloud Billing, Billing Budgets, BigQuery, Cloud Run, Cloud SQL Admin, Secret Manager and Cloud Scheduler. Choosing a button opens the same confirmation as typing the name.
+Your account needs `serviceusage.services.enable`. Without it, the field and buttons are disabled; point at a button, or focus it, to see why.
 
-Your account needs `serviceusage.services.enable`. Without it, the field and the button are disabled. Point at the button, or focus it, to see the reason.
+## Turn an API off
 
-## Turning an API off
+1. Choose **Disable** on a row. The dialog is titled **Disable Google Cloud API**.
+2. Type the service name to confirm.
 
-Choose **Disable** on a row. The dialog is titled **Disable Google Cloud API** and asks you to type the service name to confirm.
-
-- Soldeck never asks Google to turn off the APIs that depend on this one. The dialog says "Dependent APIs will not be force-disabled."
-- If other enabled APIs still depend on it, Google refuses. The dialog then lists those APIs and tells you to disable them first.
-- Your account needs `serviceusage.services.disable`.
+Your account needs `serviceusage.services.disable`. Soldeck never asks Google to turn off the APIs that depend on this one ("Dependent APIs will not be force-disabled.").
 
 ### The "in use" warning
 
@@ -51,7 +48,9 @@ The warning names what uses the API and ends with "Turning off `<api>` can stop 
 
 A project that runs a Protected environment adds a second warning of its own, both when you turn an API on and when you turn one off, because the change affects the whole project.
 
-## APIs that Soldeck turns on by itself
+## Reference
+
+### APIs that Soldeck turns on by itself
 
 When a change needs an API that is off, Soldeck turns it on as you and writes one line in the log of that operation:
 
@@ -74,11 +73,20 @@ Three things to know:
 - Soldeck turns an API off only when you ask for it in this tab.
 - Choosing a project and running the connection check turn nothing on.
 
-If your account cannot enable APIs, the change fails with Google's reason. Ask someone who can to turn the API on in this tab, then try again.
+## What can go wrong
 
-## How a change is applied
+| Symptom | Fix |
+|---|---|
+| A change fails because an API could not be turned on | Your account cannot enable APIs; Google's reason is shown. Ask someone who can to turn it on in this tab, then try again. |
+| Google refuses to turn an API off | Other enabled APIs still depend on it. The dialog lists them; turn those off first. |
+| **Only part of the list** | The project has more APIs than Google returns at once. Search by name, or use the console. |
+| Turning an API on or off waits | Another change in the same project is still running. It goes next. |
 
-- Turning an API on or off waits its turn behind a change that is still running in the same project. See [Waiting for a running change](safety-and-permissions.md#waiting-for-a-running-change).
+More: [Google Cloud refused or was busy](fix-changes.md#google-cloud-refused-or-was-busy).
+
+## How it works
+
+- Turning an API on or off waits its turn behind a change still running in the same project (see [Safety and permissions](safety-and-permissions.md)).
 - Each one is recorded in **Activity** with your account as the actor.
 
 ## Related pages

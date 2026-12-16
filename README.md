@@ -2,7 +2,7 @@
 
 Soldeck is a control panel for your own Google Cloud projects, for one person on their own computer. It runs there and acts as your own Google account. From one screen you deploy and look after Cloud Run services and jobs, PostgreSQL databases, storage buckets and secrets.
 
-![One environment in Soldeck: three services, a job, a database, a bucket and two secrets](docs/images/overview.png)
+![One environment in Soldeck: its services, job, database, bucket and secrets](docs/images/overview.png)
 
 ## What Soldeck manages
 
@@ -12,7 +12,7 @@ Soldeck creates, changes and deletes these, as your Google account:
 - Cloud SQL for PostgreSQL instances and read replicas, with their users and logical databases
 - Cloud Storage buckets
 - Secret Manager secrets
-- what those need: a service account for each service and job, the private network a database uses, the image repository and builds for deploys from GitHub, and domain mappings for custom domains
+- what those need: a service account for each service and job, the private network a database uses, the image repository and builds for deploys from GitHub, a pull-through repository for images from ghcr.io and quay.io, and domain mappings for custom domains
 - in a project: who has which role, service accounts, and which APIs are on; also new projects and their billing link
 
 Soldeck does not manage virtual machines, GKE clusters, load balancers, DNS, Pub/Sub topics, MySQL or SQL Server databases, budgets, or anything outside Google Cloud. The project map shows networks, load balancers, virtual machines, GKE clusters and DNS, read-only. Resources in your projects that Soldeck did not create are listed: you can run day-to-day actions on them or delete them, but not change their settings. See [Known limits](docs/known-limits.md).
@@ -20,8 +20,8 @@ Soldeck does not manage virtual machines, GKE clusters, load balancers, DNS, Pub
 ## Who it is for
 
 - **A good fit:** one person with a few projects that use Cloud Run, Cloud SQL for PostgreSQL, Cloud Storage and Secret Manager. It gives you one place to see and change them.
-- **Not a fit:** a team. Soldeck has no user accounts, no roles of its own and no second-person approval. It does not replace Terraform, `gcloud` or the Google Cloud console for resources outside the list below.
-- **Know before you start:** you run it from a clone of this repository, at version 0.1.0. Read the [known limits](docs/known-limits.md) first.
+- **Not a fit:** a team. Soldeck has no user accounts, no roles of its own and no second-person approval. It does not replace Terraform, `gcloud` or the Google Cloud console for resources outside the list above.
+- **Know before you start:** there is no released version yet; you run it from a clone of this repository. Read the [known limits](docs/known-limits.md) first.
 
 ## What it does
 
@@ -31,14 +31,14 @@ Everything in this list works today. Each line links to its guide.
 
 - Lists every Google Cloud project your account can see, and what your account can do in each. [Guide](docs/projects.md)
 - Creates a new project and links a billing account to it. [Guide](docs/projects.md#creating-a-project)
-- Groups resources into environments. In new environments, every change to resources shows a preview first and waits until you click **Apply change** (you can turn this off for an environment; an environment made before this setting existed keeps applying at once until you turn it on); a Protected environment also asks you to type its name. [Guide](docs/safety-and-permissions.md#protected-environments)
+- Groups resources into environments. In a new environment, every change to resources shows a preview first and waits until you click **Apply change**. A Protected environment also asks you to type its name. [Guide](docs/safety-and-permissions.md#reviewing-and-approving-changes)
 - Draws a map of a project: services, jobs, databases, buckets, networks and how they are connected. [Guide](docs/project-map.md)
 
-![The project map: two public services and two internal ones, connected to a database, secrets and a network](docs/images/map.png)
+![The project map: internet-facing services, a background job, a database, secrets, a bucket and the private network, with the links between them](docs/images/map.png)
 
 **Services and jobs (Cloud Run)**
 
-- Deploys a service from a container image, or from a GitHub repository that Cloud Build builds for you. [Guide](docs/services.md)
+- Deploys a service from a container image (Artifact Registry, or a public image from Docker Hub, ghcr.io or quay.io, by tag or digest), or from a GitHub repository that Cloud Build builds for you. [Guide](docs/services.md)
 - Deploys again when you push to a branch. [Guide](docs/github-deploys.md)
 - Splits traffic between revisions (deployed versions of a service), sends all traffic to one, and rolls back. [Guide](docs/services.md#deploy-history-traffic-and-rollback)
 - Maps a custom domain to a service, in the regions where Cloud Run supports it. [Guide](docs/services.md#custom-domains)
@@ -72,15 +72,15 @@ Everything in this list works today. Each line links to its guide.
 
 - Lists the resources Soldeck did not create, without changing them. It can take over a Cloud Run service, rebuild another install's environments from their records copy, and delete a resource after you confirm. [Guide](docs/existing-resources.md)
 - Shows changes that were made outside Soldeck. [Guide](docs/existing-resources.md#outside-changes-drift)
-- Starts a set of resources from one of nine blueprints, for example a web app with PostgreSQL. A blueprint creates infrastructure only. [Guide](docs/blueprints.md)
+- Starts a set of resources from one of nine blueprints, for example a web app with PostgreSQL. A blueprint with a database also creates its database user and fills its secrets. [Guide](docs/blueprints.md)
 - Keeps a history of every change under Activity. [Guide](docs/projects.md#activity)
 
 ## Why you might like it
 
-- **It acts as your own Google account.** Soldeck has no service account and no roles of its own. Google Cloud IAM (Google's permission system) decides what is allowed, and Google's audit logs show your account. Soldeck stores no tokens and no passwords. [More](docs/signing-in.md#how-soldeck-uses-your-google-login)
+- **It acts as your own Google account.** Soldeck has no service account and no roles of its own. Google Cloud IAM (Google's permission system) decides what is allowed, and Google's audit logs show your account. Soldeck keeps Google access tokens in memory only and never writes them to disk. [More](docs/signing-in.md#how-soldeck-uses-your-google-login)
 - **It runs only on your computer, and only for you.** The web app listens on `127.0.0.1`, so another computer cannot connect to it. It refuses requests that another website tries to send to it, and requests from other users of the same computer: your browser is linked to it once, through a link `pnpm start` prints. There is no hosted service. [More](docs/signing-in.md#only-this-computer-and-only-you-can-reach-soldeck)
-- **It backs up its own records.** Soldeck's local database is the only copy of your projects, environments and history. Soldeck backs it up every day while it runs and before each upgrade of its schema, keeps the last few, and shows the newest on the Status page. `pnpm backup` takes one whenever you want. [More](docs/backup-and-restore.md)
-- **It warns before a risky change.** Risky actions include granting Owner, making something public, turning off an API in use, deleting a database without a final backup, deleting a bucket that still holds files, or a change that adds more than an amount you set to the monthly bill. Soldeck explains what could go wrong and asks first. You can still go ahead. [More](docs/safety-and-permissions.md#warnings-you-can-confirm)
+- **It backs up its own records.** Soldeck's local database is the only copy of your projects, environments and history. Soldeck backs it up every day while it runs and before each upgrade of its schema, keeps the last few, and shows the newest on the **System health** page. `pnpm backup` takes one whenever you want. [More](docs/backup-and-restore.md)
+- **It warns before a risky change.** Risky actions include granting Owner, making something public, turning off an API in use, deleting a database without a final backup, deleting a bucket that still holds files, or a change that adds more than an amount you set to the monthly bill. Soldeck explains what could go wrong and asks first. You can still go ahead. [More](docs/warnings-and-refusals.md#warnings-you-can-confirm)
 
   ![The warning before granting Owner: "Are you sure? Owner can do everything in this project, including deleting it and changing who has access."](docs/images/warning-owner.png)
 
@@ -119,15 +119,15 @@ The first start builds Soldeck, which takes one to three minutes; later starts t
 
 | Start here | |
 |---|---|
-| [Getting started](docs/getting-started.md) | Install, sign in, first project, first service |
+| [Get started](docs/getting-started.md) | Install, sign in, first project, first service |
 | [How it works](docs/how-it-works.md) | The parts of Soldeck and how a change reaches Google Cloud |
 | [Safety and permissions](docs/safety-and-permissions.md) | What Soldeck changes, what it asks first, what it refuses |
 | [Known limits](docs/known-limits.md) | What Soldeck does not do |
 | [Settings and commands](docs/settings.md) | The `.env` file, every command, running a second copy |
-| [Troubleshooting](docs/troubleshooting.md) | `pnpm doctor` and the common error messages |
-| [Backup and restore](docs/backup-and-restore.md), [Upgrading](docs/upgrading.md) | Looking after the local database and moving to a newer version |
+| [Fix a problem](docs/troubleshooting.md) | `pnpm doctor`, then find your message and its fix |
+| [Back up and restore](docs/backup-and-restore.md), [Upgrade](docs/upgrading.md) | Looking after the local database and moving to a newer version |
 
-The full list, with a guide for each feature, is in the [documentation index](docs/README.md).
+The [documentation index](docs/README.md) has a reading path for each kind of reader (new user, daily user, fixing a problem, checking security, contributor, AI agent) and a guide for each feature.
 
 ## Not yet
 
@@ -140,6 +140,7 @@ For what Soldeck does not do today, see [Known limits](docs/known-limits.md).
 ## Project
 
 - [Security](SECURITY.md): what Soldeck does in your projects, what it stores, how to sign out and revoke, how to report a vulnerability.
-- [Contributing](CONTRIBUTING.md): development setup, tests and conventions.
+- [Contributing](CONTRIBUTING.md): development setup, tests, conventions, and how to write docs and retake screenshots.
+- [AGENTS.md](AGENTS.md): the rules for AI coding agents working on this repository.
 - [Changelog](CHANGELOG.md)
 - [Licence](LICENSE): Apache 2.0.

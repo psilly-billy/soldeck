@@ -1,106 +1,150 @@
-# Jobs and schedules
+# Run jobs and schedules
 
-This guide explains how you create, configure, run, inspect, schedule, edit and delete Cloud Run jobs in Soldeck. It also explains how Soldeck handles Cloud Scheduler triggers it did not create. For workload service account internals, see [Services and Jobs internals](service-operations.md).
+This page helps you create a Cloud Run job, deploy an image to it, run it now or on a schedule, and read its run history.
 
-## In short
+> **In short**
+> - Create a job with **New resource → Job**, then put your image on it with **Deploy image**, or connect a GitHub repository on the **Deployments** tab.
+> - Choose **Run job** to run it once, with optional one-off overrides.
+> - Enter a five-field cron expression in **Schedule** to run it on a schedule, always in UTC.
+> - Jobs take plain **Environment variables**, and receive secrets, databases and buckets through bindings, like services.
+> - Schedules you made elsewhere can be listed, paused, resumed and deleted, not created or edited.
 
-- A managed job is a Cloud Run job that Soldeck created; an external job was found in the project and is labelled Existing in GCP.
-- You can run a job on demand with one-off overrides, or run a managed job on a UTC cron schedule.
-- Managed jobs, like managed services, support plain environment variables alongside bound secrets, databases and buckets.
-- You can inspect execution history and logs, cancel running executions, and pause or resume Cloud Scheduler triggers.
+A **managed job** is a Cloud Run job Soldeck created. An **external job** was found in the project and is labelled **Existing in GCP** (see [Existing resources](existing-resources.md)). An **execution** is one run of a job.
 
-## Creating a Job
+## Create a job
 
-Inside an environment workspace, choose **New resource → Job**. Your Google account needs `run.jobs.create`. Soldeck creates the Cloud Run job through OpenTofu with a placeholder container image.
+1. In an environment, choose **New resource → Job** (needs `run.jobs.create`).
+2. Fill in the settings (see [Job settings](#job-settings-and-allowed-values)) and save. Soldeck creates the job with a placeholder image.
 
-To deploy your own container image to that managed job:
+## Deploy an image to a job
 
-- Open the job's **Settings** tab and choose **Deploy image** under **Container image**.
-- Enter the image under **Image to deploy**: an Artifact Registry image or a public image from Docker Hub, ghcr.io or quay.io, by tag or digest. A ghcr.io or quay.io image is pulled through a small Artifact Registry repository in your project; the field says so before you deploy, and the first time in a region Soldeck asks "Are you sure?" before the deploy creates it (see [Images from ghcr.io and quay.io](services.md#images-from-ghcrio-and-quayio)). The field lists the repository's tags and shows the digest a tag points to now, as described in [Choosing the image](services.md#choosing-the-image). Soldeck deploys that digest, so the job keeps running the same image when the tag moves later.
-- Type the same image reference again to confirm it. On a Protected environment, type the environment name instead.
-- Choose **Confirm deploy**.
+1. Open the job's **Settings** tab and choose **Deploy image** under **Container image**.
+2. Enter the image under **Image to deploy**: an Artifact Registry image, or a public image from Docker Hub, ghcr.io or quay.io, by tag or digest. The field lists tags and shows the digest a tag points to now (see [Choose an image to deploy](images-and-registries.md)).
+3. Type the same image again to confirm. On a Protected environment, type the environment name instead.
+4. Choose **Confirm deploy**.
 
-New executions run the updated image. Executions that are already running keep their previous image. The **Container image** panel shows the running image with the tag it was deployed from, for example "nginx:1.27 (sha256:ab12cd34ef56…)".
+Soldeck deploys the digest, so the job keeps running the same image when the tag moves later. New executions run the new image; running ones keep the old one. The **Container image** panel shows the image with its tag, for example "nginx:1.27 (sha256:ab12cd34ef56…)".
 
-## Job settings and allowed values
+A ghcr.io or quay.io image is pulled through a small Artifact Registry repository in your project. The first time in a region, Soldeck asks "Are you sure?" before the deploy creates it (see [Images from ghcr.io and quay.io](images-and-registries.md#images-from-ghcrio-and-quayio)).
 
-| Setting | Allowed values | Default |
-|---|---|---|
-| **Name** | 1 to 48 lower-case letters, numbers or hyphens; starts with a letter, ends with a letter or number. Cannot be changed after creation. | None (required) |
-| **Command** | Optional container entrypoint override, one element per line. | Blank (uses image entrypoint) |
-| **Arguments** | Optional container arguments, one per line. | Blank |
-| **Schedule** | Optional five-field cron expression in UTC (`Etc/UTC`), for example `0 2 * * *`. | Blank (on demand only) |
-| **CPU** | `1 vCPU` or `2 vCPU`. | `1 vCPU` |
-| **Memory** | `512Mi`, `1Gi`, `2Gi`, `4Gi`. `4Gi` requires `2 vCPU`. | `512Mi` |
-| **Maximum retries** | Optional integer `0` to `10` retries per failed task. | Blank (not set by Soldeck; see [Cloud Run task retries](https://docs.cloud.google.com/run/docs/configuring/max-retries)) |
-| **Task timeout** | Optional integer `1` to `86400` seconds (24 hours). | Blank (not set by Soldeck; see [Cloud Run task timeout](https://docs.cloud.google.com/run/docs/configuring/task-timeout)) |
-| **Environment variables** | Optional, up to 100 plain key/value pairs (names up to 255 characters starting with a letter or underscore; values up to 32 KiB). Reserved names (`PORT`, `K_*`, `CLOUD_RUN_*`, `SOLDECK_*`, `X_GOOGLE_*`) are not allowed. All variables together are at most 512 KiB (a quote, backslash or line break counts as two bytes, another control character as six), so the request stays under the 1 MiB Soldeck takes. Keep a large value in a Secret. | None |
-| **External databases** | Optional, up to 16 synced external Cloud SQL databases. | None |
+### Deploy a job from GitHub
 
-Like services, managed jobs support plain **Environment variables** (choose **Add variable**). Plain values are visible to anyone who can read the job's configuration, and they are stored in Soldeck's records bucket. For passwords and keys, bind a secret instead (see [Secrets](secrets.md)). To bind managed databases, secrets and buckets to a job, open those resources' forms.
+A job has no Git source control on its own page. Open the environment's **Deployments** tab, find the job under **Sources**, and choose **Connect repository** (or **Configure** once it has one). See [Deploys from GitHub](github-deploys.md) for what a build needs and creates.
 
-### Changes made outside Soldeck
+## Run a job now
 
-Soldeck changes only the environment variables it set on a job: the ones listed on the job in Soldeck now or at its last applied change, the ones it injects for secrets bound to the job, and the external databases variable. A setting Soldeck tried to set in an apply that then failed, stopped or was abandoned counts as Soldeck's too, until the next successful apply: that apply may have written it, so taking it out again in Soldeck removes it. A variable added in the Google Cloud console or with `gcloud run jobs update --update-env-vars` is kept by every later change Soldeck applies, also one that deletes another resource of the environment. The preview of a change that updates the job says so ("Job nightly keeps the variable DEBUG, set outside Soldeck."). Values never appear in the preview. To take over such a variable, add it in Soldeck with the same name; from then on Soldeck manages its value. Other job settings changed in the console, such as memory or the task timeout, are set back by the next change; the preview names each one first, and the change waits for your approval.
+1. Choose **Run job** in the job page header (needs `run.jobs.run`).
+2. Set one-off overrides if you need them; the saved job does not change:
+   - **Target container**: when the job has several containers and you override arguments or variables.
+   - **Container arguments**: **Inherit job defaults**, **Clear arguments (empty)**, or **Custom arguments** (one per line, up to 100).
+   - **Environment variable overrides**: **Add env var** (up to 100).
+   - **Task count override**: `1` to `10000`.
+   - **Timeout override (seconds)**: `1` to `604800`.
+3. For an external job, tick the authorisation checkbox. When the job belongs to a Protected environment (or affects a project hosting one), type the environment names shown.
+4. Choose **Run execution**.
 
-## The Job page
+## Read run history and logs
 
-Select a job in **Resources** to open its detail page. It has four tabs:
+The **Executions** tab lists executions with status (**Succeeded**, **Running**, **Failed**, **Cancelled**, **Unknown**), task counts, duration and start time.
 
-| Tab | What it holds |
-|---|---|
-| **Overview** | **Live job configuration** from Cloud Run: task count, parallelism, max retries, timeout, service account, containers (image, literal env var names and secret references), and secret volumes. |
-| **Executions** | **Execution history** table (25 per page, with **Load more executions**) and **Execution logs** for the selected execution. Jobs do not have a separate Logs & Metrics tab. |
-| **Schedule** | **Cloud Scheduler triggers** pointing to this job, with cron expression, time zone, state, and **Pause** / **Resume**. |
-| **Settings** | **Edit configuration** and **Container image** (**Deploy image**) for managed jobs, and the danger zone (**Delete job…**). |
-
-## Running a Job now
-
-Choose **Run job** in the job page header (requires `run.jobs.run`). The dialog starts a single execution without changing the saved job template. You can optionally set one-off overrides:
-
-- **Target container**: used when a job has multiple containers and you override arguments or environment variables.
-- **Container arguments**: choose **Inherit job defaults**, **Clear arguments (empty)**, or **Custom arguments** (one per line, up to 100).
-- **Environment variable overrides**: choose **Add env var** (up to 100).
-- **Task count override**: integer `1` to `10000`.
-- **Timeout override (seconds)**: integer `1` to `604800`.
-
-For an external job, tick the authorisation checkbox. When the job belongs to a Protected environment (or affects a project hosting one), type the environment name(s) shown. Choose **Run execution** to start it.
-
-## Run history and logs
-
-The **Executions** tab lists past and running executions with their status (**Succeeded**, **Running**, **Failed**, **Cancelled**, **Unknown**), task counts, duration, and start time:
-
-- Choose **Cancel** on a **Running** execution to stop it. Soldeck asks for confirmation if the job is external or the environment is Protected.
-- Choose **Logs** on any execution to read its Cloud Logging entries below. You can filter by **All**, **Warnings+**, or **Errors+**, with 50 entries per page and **Load more logs**, covering up to 7 days. Reading logs requires `logging.logEntries.list`.
+- Choose **Cancel** on a **Running** execution to stop it. Soldeck asks first if the job is external or the environment is Protected.
+- Choose **Logs** on an execution to read its log entries below. Filter by **All**, **Warnings+** or **Errors+**; 50 entries per page with **Load more logs**, up to 7 days back. Needs `logging.logEntries.list`.
 
 ## Adding and managing a schedule
 
-To run a managed job on a schedule, enter a five-field cron expression in **Schedule** when creating or editing the job (for example `0 2 * * *` for 02:00 every day). Each field takes numbers (minute `0`–`59`, hour `0`–`23`, day of month `1`–`31`, month `1`–`12`, day of week `0`–`7`, where `0` and `7` are Sunday), `*`, ranges such as `1-5`, lists such as `1,15` and steps such as `*/15` or `5/10`; names such as `MON` are not accepted (Soldeck takes numbers only). A step can be at most the field's highest value (`*/12` for months, `*/31` for days of the month, `*/7` for days of the week). When you save, Soldeck refuses the schedules Cloud Scheduler was seen to refuse, including a date that never exists such as `0 0 31 4 *` (31 April), also together with a day of week (`0 3 31 4 1`). The check follows Cloud Scheduler's answers on a real project; should Cloud Scheduler still refuse a schedule when the change is applied, the change fails and says what was and was not applied. Soldeck creates a Cloud Scheduler job in the project's default region. Its time zone is fixed to **`Etc/UTC`**, and it triggers the Cloud Run job's `:run` endpoint.
+1. Edit the job and enter a five-field cron expression in **Schedule**, for example `0 2 * * *` for 02:00 every day.
+2. Save. Soldeck creates a Cloud Scheduler job in the project's default region, in time zone **`Etc/UTC`**, that calls the job's `:run` endpoint.
+3. Open the job's **Schedule** tab to see the trigger. Choose **Pause** or **Resume**, then **Confirm pause** or **Confirm resume**.
 
-Open the job's **Schedule** tab to inspect its Cloud Scheduler trigger. The tab looks for triggers in every Cloud Scheduler location of the project, several locations at a time, so the lookup normally finishes in a few seconds; if some locations could not be read in time, it says **Schedule lookup was partial**. You can choose **Pause** or **Resume**, then confirm with **Confirm pause** or **Confirm resume**. If you clear the **Schedule** field while editing a managed job, Soldeck asks you to tick a confirmation under **Confirm these changes** before deleting the Cloud Scheduler trigger.
+To remove the schedule, clear **Schedule**; Soldeck asks you to tick a box under **Confirm these changes** before it deletes the trigger. Adding a schedule turns the Cloud Scheduler API on when the change is applied, as the preview says.
 
-If the Cloud Scheduler API is turned off in the project, **Pause** and **Resume** change nothing and say so: "The Cloud Scheduler API (cloudscheduler.googleapis.com) is turned off in … Turn it on in APIs, then try again." Adding a schedule to a job turns the API on when you apply the change, as the preview says.
+### Cron rules
 
-## Service accounts used
+| Field | Values |
+|---|---|
+| Minute | `0`–`59` |
+| Hour | `0`–`23` |
+| Day of month | `1`–`31` |
+| Month | `1`–`12` |
+| Day of week | `0`–`7` (`0` and `7` are Sunday) |
 
-Each managed job uses dedicated Google Cloud service accounts (identities that run or trigger the job):
+- Each field takes numbers, `*`, ranges (`1-5`), lists (`1,15`) and steps (`*/15`, `5/10`). Names such as `MON` are not accepted.
+- A step is at most the field's highest value (`*/12` for months, `*/31` for days of the month, `*/7` for days of the week).
+- Soldeck refuses the schedules Cloud Scheduler was seen to refuse, including a date that never exists such as `0 0 31 4 *` (31 April), also with a day of week (`0 3 31 4 1`). Should Cloud Scheduler still refuse one when the change is applied, the change fails and says what was and was not applied.
 
-- **Workload runtime service account**: each managed job runs as its own service account (`sdw-<26 hex characters>`). Soldeck grants it only the permissions needed for its bound secrets, buckets and databases.
-- **Scheduler caller service account**: each scheduled managed job gets a dedicated Cloud Scheduler caller service account (`sds-<26 hex characters>`). It is granted `roles/run.invoker` only on that specific Cloud Run job.
+## Edit or delete a job
 
-See [Services and Jobs internals](service-operations.md#workload-service-accounts).
+- **Edit**: open **Settings → Edit configuration** on a managed job, or use the menu in **Resources** (needs `run.jobs.update`). Saving prepares a change preview. On a Protected environment, or one that reviews changes, it waits for your approval on **Activity** (see [Safety and permissions](safety-and-permissions.md)). External jobs are read-only.
+- **Delete**: open **Settings** and choose **Delete job…**, or use the menu (needs `run.jobs.delete`). Soldeck deletes the job, its execution history and its schedule. On a Protected environment, or one that reviews changes, it waits for your approval on **Activity**. For an external job, use **Delete job…** under **Delete job from Google Cloud** (see [Existing resources](existing-resources.md)).
 
-## Schedules Soldeck did not create
+## Reference
 
-A project sync discovers Cloud Scheduler jobs across all locations as external resources (found in the project and not created by Soldeck, labelled **Existing in GCP**). Soldeck never creates or edits a standalone **Schedule**:
+### Job settings and allowed values
 
-- A schedule that starts a job an environment manages (in the same project) appears on that environment's **Resources** tab, where you can filter under **Schedules**. Other schedules appear on the project's **Map** tab under **Not in any environment**.
-- A schedule has no detail page. Its row shows the cron expression, time zone, state (**Enabled**, **Paused**, **Disabled**, or **Last change failed**), and what it calls. For HTTP targets, Soldeck strips query strings, usernames, passwords, headers and request bodies before storing metadata.
-- You can choose **Delete schedule…** (requires `cloudscheduler.jobs.delete`) after confirmation. If an external schedule targets a job you open, you can also **Pause** or **Resume** it from that job's **Schedule** tab.
+| Setting | Allowed values | Default |
+|---|---|---|
+| **Name** | 1 to 48 lower-case letters, numbers or hyphens; starts with a letter, ends with a letter or number. Cannot be changed later. | Required |
+| **Command** | Optional entrypoint override, one element per line. | Image entrypoint |
+| **Arguments** | Optional, one per line. | Blank |
+| **Schedule** | Optional five-field cron expression in UTC (`Etc/UTC`). | On demand only |
+| **CPU** | `1 vCPU` or `2 vCPU`. | `1 vCPU` |
+| **Memory** | `512Mi`, `1Gi`, `2Gi`, `4Gi`. `4Gi` needs `2 vCPU`. | `512Mi` |
+| **Maximum retries** | Optional, `0` to `10` per failed task. | Not set ([Cloud Run task retries](https://docs.cloud.google.com/run/docs/configuring/max-retries)) |
+| **Task timeout** | Optional, `1` to `86400` seconds (24 hours). | Not set ([Cloud Run task timeout](https://docs.cloud.google.com/run/docs/configuring/task-timeout)) |
+| **Environment variables** | Up to 100 pairs (**Add variable**). Names up to 255 characters, starting with a letter or underscore; values up to 32 KiB. `PORT`, `K_*`, `CLOUD_RUN_*`, `SOLDECK_*` and `X_GOOGLE_*` are reserved. All together at most 512 KiB (a quote, backslash or line break counts as two bytes, another control character as six). Keep a large value in a secret. | None |
+| **External databases** | Up to 16 synced external Cloud SQL databases. | None |
 
-See [Existing resources](existing-resources.md) for how Soldeck handles external resources.
+Plain variables are visible to anyone who can read the job's configuration, and are stored in Soldeck's records bucket. For passwords and keys, bind a secret (see [Secrets](secrets.md)). To bind databases, secrets and buckets, open those resources' forms.
 
-## Editing and deleting a Job
+### The job page
 
-- **Editing**: open **Settings → Edit configuration** on a managed job, or use the menu in **Resources** (requires `run.jobs.update`). Saving plans and applies changes through OpenTofu. On a Protected environment, it waits for your typed approval on **Activity**. External jobs are read-only in Soldeck.
-- **Deleting**: open **Settings** and choose **Delete job…** under **Delete job**, or choose **Delete job…** from the menu (requires `run.jobs.delete`). Soldeck destroys the Cloud Run job, its execution history, and its Cloud Scheduler trigger if scheduled. On a Protected environment, it waits for your approval on **Activity**. For an external job, choose **Delete job…** under **Delete job from Google Cloud** on **Settings** (see [Existing resources](existing-resources.md)).
+| Tab | What it holds |
+|---|---|
+| **Overview** | **Live job configuration**: task count, parallelism, retries, timeout, service account, containers (image, variable names, secret references) and secret volumes. |
+| **Executions** | **Execution history** (25 per page, **Load more executions**) and **Execution logs**. Jobs have no separate Logs & Metrics tab. |
+| **Schedule** | **Cloud Scheduler triggers** for this job, with cron expression, time zone, state, and **Pause** / **Resume**. |
+| **Settings** | **Edit configuration**, **Container image** (**Deploy image**) and **Delete job…**. |
+
+### Service accounts
+
+| Account | Name | What it may do |
+|---|---|---|
+| Runtime account (the identity the job runs as) | `sdw-` and 26 hex characters | Only what its bound secrets, buckets and databases need. |
+| Scheduler caller (scheduled jobs only) | `sds-` and 26 hex characters | `roles/run.invoker` on this one job. |
+
+See [Services and jobs: identities, recovery and traffic](service-operations.md#workload-service-accounts).
+
+### Schedules Soldeck did not create
+
+A sync finds Cloud Scheduler jobs in every location as external resources. Soldeck never creates or edits a standalone schedule.
+
+- A schedule that starts a job an environment manages appears on that environment's **Resources** tab (filter **Schedules**). Others appear on the project's **Map** under **Not in any environment**.
+- A schedule has no detail page. Its row shows the cron expression, time zone, state (**Enabled**, **Paused**, **Disabled** or **Last change failed**) and what it calls. For HTTP targets Soldeck strips query strings, user names, passwords, headers and request bodies before storing anything.
+- Choose **Delete schedule…** (needs `cloudscheduler.jobs.delete`). If an external schedule targets a job you open, you can **Pause** or **Resume** it from that job's **Schedule** tab.
+
+## What can go wrong
+
+| Symptom | Fix |
+|---|---|
+| **Pause** or **Resume** says the Cloud Scheduler API is turned off | Turn on `cloudscheduler.googleapis.com` in **APIs**, then try again. |
+| **Schedule lookup was partial** | The tab reads every Cloud Scheduler location of the project, several at a time; some could not be read in time, so the list may miss a trigger. Open the tab again. |
+| The schedule is refused when you save | Check the [cron rules](#cron-rules). |
+| An execution failed | Open **Logs** on it. For deploy and build failures, see [Fix a deploy or build](fix-deploys.md). |
+| A change waits for you on a Standard environment | It would set back a setting changed outside Soldeck. See below. |
+
+## How it works
+
+### Changes made outside Soldeck
+
+Soldeck changes only the environment variables it set on a job: the ones listed on the job in Soldeck now or at its last applied change, the ones it injects for bound secrets, and the external databases variable. A variable Soldeck tried to set in an apply that failed, stopped or was abandoned counts as Soldeck's until the next successful apply.
+
+- A variable added in the console or with `gcloud run jobs update --update-env-vars` is kept by every later change, also one that deletes another resource. The preview says so ("Job nightly keeps the variable DEBUG, set outside Soldeck."). Values never appear.
+- To take over such a variable, add it in Soldeck with the same name.
+- Other settings changed in the console, such as memory or the task timeout, are set back by the next change. The preview names each one first, and the change waits for your approval.
+
+## Related pages
+
+- [Services](services.md): image forms and bindings work the same way.
+- [Deploys from GitHub](github-deploys.md): builds.
+- [Secrets](secrets.md), [Databases](databases.md), [Buckets](buckets.md): what you can bind.
+- [Existing resources](existing-resources.md): jobs and schedules you made elsewhere.

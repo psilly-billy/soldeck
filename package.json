@@ -24,7 +24,8 @@
     "test:ui": "vitest run --project ui",
     "test:db": "vitest run --project database",
     "test:coverage": "vitest run --coverage",
-    "test:browser": "playwright test --config tests/browser/playwright.config.ts"
+    "test:browser": "playwright test --config tests/browser/playwright.config.ts",
+    "docs:screenshots": "node --import tsx scripts/docs-screenshots/run.ts"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

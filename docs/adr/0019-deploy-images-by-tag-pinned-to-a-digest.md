@@ -1,5 +1,7 @@
 # Deploy Images by Tag, Always Pinned to a Digest
 
+**Status:** Accepted (2026-12-15). Extended by [ADR 0020](0020-pull-public-registries-through-a-remote-repository.md), [ADR 0021](0021-blueprint-database-setup.md).
+
 Soldeck deploys a container image given by tag or by digest, from Artifact Registry or from public Docker Hub. A tag is resolved to its digest when the deploy is requested, the deployment runs the digest, and it records both (decided 2026-12-15; builds on [ADR 0005](0005-act-as-the-signed-in-google-account.md) and [ADR 0006](0006-show-only-reachable-projects.md)).
 
 Before this decision, "Deploy image" took only an Artifact Registry image pinned by digest (`REGION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE@sha256:…`). Someone who wanted to run `nginx:1.27` or `n8nio/n8n` had to copy the image into Artifact Registry and look up its digest by hand, and the Blueprints that name an application could not deploy it.

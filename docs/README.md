@@ -1,45 +1,87 @@
 # Soldeck documentation
 
-This is the list of every documentation page. If you are new, read the first three pages in order.
+Find the page you need: start from the path for what you want to do, or look a page up in the lists below.
+
+> **In short**
+> - New here? Read [Get started](getting-started.md), then [Safety and permissions](safety-and-permissions.md).
+> - Something broke? Run `pnpm doctor`, then open [Fix a problem](troubleshooting.md).
+> - Changing Soldeck's code or docs? Start with [AGENTS.md](../AGENTS.md) and [Contributing](../CONTRIBUTING.md).
+> - The words Soldeck uses are in the [Glossary](../CONTEXT.md).
+
+## Pick your path
+
+| You are | Read, in this order |
+|---|---|
+| **New user**: installing and deploying a first service | [Get started](getting-started.md), [Safety and permissions](safety-and-permissions.md), [Known limits](known-limits.md), [How Soldeck works](how-it-works.md) |
+| **Daily user**: looking after services, databases and the rest | [Deploy and run services](services.md), [Create and run databases](databases.md), [Deploy from GitHub](github-deploys.md), [Back up and restore Soldeck's database](backup-and-restore.md) |
+| **Fixing a problem** | [Fix a problem](troubleshooting.md), [Fix a deploy or build](fix-deploys.md), [Fix a change that waits or failed](fix-changes.md), [Database changes that stop halfway](database-recovery.md) |
+| **Checking security** | [SECURITY.md](../SECURITY.md), [Who can reach Soldeck](security-access.md), [What Soldeck changes](security-changes.md) |
+| **Contributor**: changing Soldeck itself | [Contributing](../CONTRIBUTING.md), [How Soldeck works](how-it-works.md), [Soldeck internals](internals.md), [ADR 0018](adr/0018-package-boundaries.md) |
+| **AI agent** working on the repository | [AGENTS.md](../AGENTS.md), [Glossary](../CONTEXT.md), [Contributing](../CONTRIBUTING.md), [How Soldeck works](how-it-works.md) |
+
+## Where is…
+
+| Thing | Where it is | More |
+|---|---|---|
+| Your settings (`.env`) | `.env` in the Soldeck folder, made from `.env.example` by the installer | [Settings](settings.md) |
+| Backups of Soldeck's database | `backups/` in the Soldeck folder; the newest is shown on **System health** | [Back up and restore](backup-and-restore.md) |
+| The records bucket | One private bucket per Google Cloud project, `<project-id>-soldeck-state` | [Where state and records are kept](how-it-works.md#where-state-and-records-are-kept) |
+| The access key | `%LOCALAPPDATA%\Soldeck` on Windows, `~/Library/Application Support/Soldeck` on macOS, `~/.config/soldeck` elsewhere | [Link your browser once](signing-in.md#link-your-browser-once) |
+| Logs of Soldeck | The terminal where `pnpm start` runs (lines start with `[web]` or `[worker]`); the last build's output in `.local/logs/web-build.log` | [Worker startup lines and logs](fix-starting.md#worker-startup-lines-and-logs) |
+| Logs of your services and jobs | The **Logs & Metrics** tab of a service, and the run history of a job | [Logs and metrics](services.md#logs-and-metrics) |
 
 ## Start here
 
 | Page | What it covers |
 |---|---|
-| [Getting started](getting-started.md) | The tools you need, installing, signing in, your first project and your first service |
-| [How it works](how-it-works.md) | The parts of Soldeck, how a change travels from a click to Google Cloud, where records are kept |
-| [Safety and permissions](safety-and-permissions.md) | What Soldeck changes in a project, the warnings you can confirm, what it refuses, which projects you see, hiding values on screen |
-| [Known limits](known-limits.md) | What Soldeck does not do today, and what is planned |
+| [Get started: install Soldeck and deploy your first service](getting-started.md) | The tools you need, installing, signing in, your first project and your first service |
+| [How Soldeck works](how-it-works.md) | The parts of Soldeck, how a change travels from a click to Google Cloud, where records are kept, what runs in the background |
+| [Safety and permissions](safety-and-permissions.md) | Reviewing and approving changes, Protected environments, which projects you see |
+| [Known limits: what Soldeck does not do](known-limits.md) | What Soldeck does not do today, and what is planned |
 
 ## Guides, one per area
 
 | Page | What it covers |
 |---|---|
-| [Projects, applications and environments](projects.md) | The Projects page, creating a project, the tabs of a project and of an environment, Activity, disconnecting and deleting |
-| [Services](services.md) | Cloud Run services: creating, deploying, traffic, rollback, custom domains, logs and metrics |
-| [Jobs and schedules](jobs-and-schedules.md) | Cloud Run jobs: creating, running, run history, cron schedules |
-| [Databases](databases.md) | Cloud SQL for PostgreSQL: creating, connecting, users, backups, restore, clone, replicas, deleting |
-| [Buckets](buckets.md) | Cloud Storage buckets: creating, giving a service access, emptying and deleting |
-| [Secrets](secrets.md) | Secret Manager secrets: creating, setting and rotating a value, how a value reaches a service |
-| [Access](access.md) | Who has access to a project, roles and service accounts |
-| [APIs](apis.md) | The project's Google Cloud APIs, turning one on or off, the APIs Soldeck turns on by itself |
-| [Billing and cost](billing-and-cost.md) | The cost scan estimate, budgets, and actual spend from a billing export |
-| [Deploys from GitHub](github-deploys.md) | Deploying a repository, what a build creates, how Soldeck picks up pushes |
-| [The project map](project-map.md) | The diagram of a project and how to read it |
-| [Blueprints](blueprints.md) | The nine ready-made sets of resources and what each creates |
-| [Existing resources](existing-resources.md) | Resources Soldeck did not create, taking over a service, changes made outside Soldeck |
+| [Work with projects and environments](projects.md) | The Projects page, creating a project, environments, the tabs, Activity, tearing down |
+| [Disconnect, delete or restore a project](project-removal.md) | Disconnect versus delete, what each asks, deleted projects, projects you can no longer reach |
+| [Deploy and run services](services.md) | Cloud Run services: creating, deploying, traffic, rollback, custom domains, logs and metrics |
+| [Choose an image to deploy](images-and-registries.md) | Image names, Artifact Registry, Docker Hub, ghcr.io and quay.io, tags and digests |
+| [Keep old images and revisions from piling up](image-cleanup.md) | Image cleanup: what is kept, what is deleted, permissions |
+| [Run jobs and schedules](jobs-and-schedules.md) | Cloud Run jobs: creating, running, run history, cron schedules |
+| [Create and run databases](databases.md) | Cloud SQL for PostgreSQL: creating, connecting, users, backups, restore, clone, replicas, deleting |
+| [Create and manage buckets](buckets.md) | Cloud Storage buckets: creating, giving a service access, emptying and deleting |
+| [Store and use secrets](secrets.md) | Secret Manager secrets: creating, setting and rotating a value, how a value reaches a service |
+| [See and change who has access to a project](access.md) | Who has access to a project, roles and service accounts |
+| [Turn Google Cloud APIs on and off](apis.md) | The project's Google Cloud APIs, and the ones Soldeck turns on by itself |
+| [Check what your project costs](billing-and-cost.md) | The cost scan estimate, budgets, and actual spend from a billing export |
+| [Deploy from GitHub](github-deploys.md) | Deploying a repository, what a build creates, how Soldeck picks up pushes |
+| [Read the project map](project-map.md) | The diagram of a project and how to read it |
+| [Blueprints: launch a ready-made set of resources](blueprints.md) | The nine ready-made sets of resources and what each creates |
+| [Work with resources Soldeck did not create](existing-resources.md) | External resources, taking over a service, another install's resources, outside changes |
 
 ## Running Soldeck
 
 | Page | What it covers |
 |---|---|
-| [Signing in](signing-in.md) | How sign-in works, how Soldeck uses your Google login, who can reach Soldeck |
+| [Sign in, and link your browser to Soldeck](signing-in.md) | Signing in with Google, linking your browser with the access key, who can reach Soldeck |
 | [Settings, commands and environment variables](settings.md) | The `.env` file, every variable, every command, settings in the app, running a second copy |
-| [Backup and restore](backup-and-restore.md) | What to back up, `pnpm backup`, restoring |
-| [Upgrading](upgrading.md) | Moving to a newer version, rolling back, moving from the service-account model of earlier versions |
-| [Two installs on one project](multiple-installs.md) | Two copies of Soldeck on the same project, copied databases, taking over |
-| [Rebuilding an environment from its records copy](rebuild-from-records.md) | After a lost database: bring environments back from the records bucket |
-| [Troubleshooting](troubleshooting.md) | `pnpm doctor`, the common error messages and their fixes |
+| [Back up and restore Soldeck's database](backup-and-restore.md) | What to back up, `pnpm backup`, restoring |
+| [Upgrade Soldeck to a newer version](upgrading.md) | Moving to a newer version, rolling back, moving from the service-account model of earlier versions |
+| [Run more than one Soldeck install](multiple-installs.md) | Two installs on the same project, two folders, two installs in one browser |
+| [After a restore or copy of Soldeck's database](copied-database.md) | How a copy is detected, the take-over question, what Soldeck refuses until you answer |
+| [Rebuild an environment from its records copy](rebuild-from-records.md) | After a lost database: bring environments back from the records bucket |
+
+## Fixing problems
+
+| Page | What it covers |
+|---|---|
+| [Fix a problem](troubleshooting.md) | Find your message, and what `pnpm doctor` checks |
+| [Fix problems starting Soldeck](fix-starting.md) | Ports, Docker, the database password, Soldeck's own database, startup lines and logs |
+| [Fix sign-in and refused requests](fix-signing-in.md) | Google sign-in, missing projects, the access key, HTTP answers from Soldeck's web server |
+| [Fix a change that waits or failed](fix-changes.md) | The worker, refusals from Google Cloud, a change that stopped in the middle, teardowns |
+| [Fix OpenTofu problems](fix-opentofu.md) | Installing OpenTofu, its provider, its lock on an environment's records |
+| [Fix a deploy or build](fix-deploys.md) | Images, setup of a new service, builds, migrations, revisions, rollouts, blueprints |
 
 ## Reference and internals
 
@@ -47,14 +89,19 @@ These pages go deeper than most people need. They are for anyone debugging or ch
 
 | Page | What it covers |
 |---|---|
-| [Services and jobs internals](service-operations.md) | Service accounts for services and jobs, and how Soldeck records and recovers deploys and traffic changes |
-| [Database recovery](database-recovery.md) | How Soldeck keeps database changes, password rotation and transfers safe to interrupt |
-| [Database replicas](database-replicas.md) | How Soldeck owns and changes read replicas |
-| [Database observability](database-observability.md) | Where the database metrics come from |
-| [Connect a GitHub App](github-app.md) | Registering the GitHub App, push detection, the optional webhook receiver |
-| [The webhook receiver](../infra/github-webhook/README.md) | The optional Cloud Run service that receives GitHub pushes |
-| [Project architecture discovery](gcp-project-architecture.md) | The Google APIs and permissions the project map reads with |
-| [Glossary](../CONTEXT.md) | The words Soldeck uses, and what each means |
+| [Security: who can reach Soldeck, and what another account sees](security-access.md) | The access key and every protection of the local port, what another Google account on the same install sees |
+| [Security: what Soldeck changes and how changes are protected](security-changes.md) | What each action changes in your projects, approval, secrets, images, answers from Google |
+| [Warnings and refusals: reference](warnings-and-refusals.md) | Every warning you can confirm, and every hard refusal |
+| [Soldeck internals: provider cache, locks and recovery](internals.md) | The OpenTofu provider cache, locks and recovery after a stopped worker, how the preview is worded |
+| [Soldeck internals: records copy, reads and which projects you see](internals-records-and-reach.md) | The records copy rules, retries to Google Cloud, the workspace, reach rules, answers for API clients |
+| [Services and jobs: identities, recovery and traffic](service-operations.md) | Service accounts for services and jobs, deploy recovery, changes made outside Soldeck, traffic after a settings change |
+| [Database changes that stop halfway: recovery reference](database-recovery.md) | How Soldeck keeps database changes, password rotation and transfers safe to interrupt |
+| [Database read replicas: how they are managed](database-replicas.md) | How Soldeck owns and changes read replicas |
+| [Database metrics: how Soldeck reads them](database-observability.md) | Where the database metrics come from |
+| [Connect a GitHub App for deploys from GitHub](github-app.md) | Registering the GitHub App, push detection, the optional webhook receiver |
+| [GitHub webhook receiver](../infra/github-webhook/README.md) | The optional Cloud Run service that receives GitHub pushes |
+| [The project map: what a sync reads](gcp-project-architecture.md) | The Google APIs and permissions the project map reads with |
+| [Soldeck glossary](../CONTEXT.md) | The words Soldeck uses, and what each means |
 
 ## Decisions
 
@@ -87,6 +134,7 @@ Short records of why Soldeck is built the way it is.
 ## Project pages
 
 - [README](../README.md): what Soldeck is, at a glance.
-- [Security](../SECURITY.md): what Soldeck does in your projects, what it stores, sign out and revoke, reporting a vulnerability.
-- [Contributing](../CONTRIBUTING.md): development setup, tests and conventions.
+- [Security](../SECURITY.md): the security policy: how Soldeck acts, what it stores, sign out and revoke, reporting a vulnerability.
+- [Contributing](../CONTRIBUTING.md): development setup, tests, conventions, and how to write docs and retake screenshots.
+- [AGENTS.md](../AGENTS.md): the rules for AI coding agents.
 - [Changelog](../CHANGELOG.md)

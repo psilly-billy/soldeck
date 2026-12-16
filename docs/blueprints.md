@@ -1,32 +1,72 @@
-# Blueprints
+# Blueprints: launch a ready-made set of resources
 
-A blueprint is a ready-made set of resources that Soldeck creates together in one change, for example a service, a database and a secret for a web application. This page lists the nine blueprints, shows what each one creates, what the launch sets up in the database, and what you still have to do afterwards.
+This page helps you create a ready-made set of resources in one go, for example a service with a database and secrets, and tells you what is left to do afterwards.
 
-## In short
+> **In short**
+> - Choose **Blueprints**, then **Configure & launch** on one of the nine blueprints. Everything it creates comes in one change.
+> - Most blueprints create infrastructure only: their services run a placeholder image. "n8n automation" and "Self-hosted analytics" also deploy the public n8n and Umami images.
+> - A blueprint with a database sets it up for you: a database user with a long random password, the secrets the app needs, and the connection to the main service.
+> - Afterwards every resource is an ordinary managed resource that you edit, deploy to or delete on its own.
+> - A database is charged all month from the moment it exists. The launch form shows about how much.
 
-- A blueprint creates a ready-made set of managed resources (resources created by Soldeck) in one change.
-- Most blueprints create infrastructure only: their services and jobs run a placeholder image, and no application software is installed. "n8n automation" and "Self-hosted analytics" deploy the public n8n and Umami images (see [Blueprints with an application image](#blueprints-with-an-application-image)).
-- A blueprint with a database also sets it up: once the database exists, the launch creates a logical database and a database user with a long random password, fills the secrets the app needs (the password, a `DATABASE_URL`, n8n's encryption key, Umami's app secret) and connects the main service to the database. Nothing to do by hand (see [The database setup](#the-database-setup)). The other secrets start empty.
-- Everything a blueprint creates becomes an ordinary managed resource that you can edit, deploy to, or delete on its own.
-- Any blueprint with a database is charged for Cloud SQL as soon as the instance exists, before you deploy your own code. The launch form shows about how much a month.
+## Before you start
 
-## What a blueprint is, and is not
+- A connected project with an environment.
+- Permission to create each kind of resource in the blueprint. Soldeck checks these before launch, the same ones as for adding each resource on its own: `run.services.create` (service), `run.jobs.create` (the job of "Scheduled ETL"), `cloudsql.instances.create` (database), `storage.buckets.create` (bucket) and `secretmanager.secrets.create` (secret).
+- A blueprint with a database also needs `cloudsql.users.update` and `secretmanager.versions.add` for its setup. "API with async worker" and "Webhook receiver" also need `run.services.setIamPolicy`, because the main service gets permission to call the second one.
 
-Most blueprints create infrastructure only. The page says so at the top: "Blueprints provision infrastructure only. Application software is not installed automatically." Two blueprints name a public application image; see [Blueprints with an application image](#blueprints-with-an-application-image).
+If one is missing, **Launch blueprint** is disabled with the reason. Google checks the rest (service accounts, the schedule, the database user and logical database) when the change and the setup run.
 
-- The services, and the job of "Scheduled ETL", run a placeholder image from Google until you deploy your own (apart from n8n, which the launch deploys).
-- The secrets the [database setup](#the-database-setup) fills get their value from the launch. The others are created empty, and you set their values afterwards.
-- No application is installed or configured, apart from the n8n and Umami images and their database settings.
+## Launch a blueprint
 
-Everything a blueprint creates is an ordinary managed resource. After the launch, you change, deploy and delete each one as if you had added it by hand.
+1. Choose **Blueprints** in the navigation. Filter by **All**, **Web apps**, **Automation**, **Content**, **Analytics** or **AI** if you like.
+2. Choose **Configure & launch** on a blueprint.
+3. Pick the **Destination GCP project** and the **Destination Environment**. Only connected projects appear.
+4. Fill in the [parameters](#parameters).
+5. Check **Resources to provision**: the exact names the launch creates, and the approximate monthly cost. If a name is taken, **Cannot launch yet** says which.
+6. Choose **Launch blueprint**. You land on the environment's **Activity** tab, where the change runs.
 
-## The nine blueprints
+A launch is one change and follows the rules of any change: one at a time per environment, and the APIs it needs are turned on when it is applied. Whether it waits for your approval depends on the environment, and the launch sheet says which applies (see [Safety and permissions](safety-and-permissions.md)).
+
+### What a launch does
+
+The diagram shows the order of the steps for a blueprint with a database.
+
+```mermaid
+flowchart LR
+  A["Launch blueprint"] --> B["Launch change creates<br/>database, services, secrets"]
+  B --> C["Database setup:<br/>user, password, secret values"]
+  C --> D["Follow-up change connects<br/>the main service"]
+  D --> E["Application image deploys<br/>(n8n and Umami only)"]
+```
+
+Approving the launch approves the follow-up change too, so it applies without asking again, also in a Protected environment. It waits only if it would undo something changed outside Soldeck. A blueprint without a database stops after the launch change.
+
+## After the launch
+
+While a blueprint with a database waits for its launch change, **Resources** shows that database setup will start automatically once the resources are created:
+
+![The Resources tab after launching a blueprint with a database, showing the notice that database setup waits for the launch](images/blueprint-setup.png)
+
+The launch sheet lists these under **Scope & post-deploy steps**:
+
+1. In a Protected environment, review the preview and confirm it. The database setup and the follow-up change come by themselves.
+2. If the blueprint created a `-config` or `-signing-key` secret, give it a value with **Set value** if your app needs it (see [Secrets](secrets.md)).
+3. Deploy your application (see [Services](services.md) and [Deploys from GitHub](github-deploys.md)). For n8n and Umami the image deploys by itself; sign in as described in [Blueprints with an application image](#blueprints-with-an-application-image).
+4. "Internal admin tool" only: callers sign in with a Google account allowed to invoke it. From your computer, open it with `gcloud run services proxy`.
+5. "API with async worker" and "Webhook receiver" only: the main service calls the second one as described in [How the main service calls the second one](#how-the-main-service-calls-the-second-one).
+
+To run another public image later, including one from ghcr.io or quay.io, use **Stage image** on the main service's page ([Choose an image to deploy](images-and-registries.md)).
+
+To remove what a blueprint created, delete the resources one by one on **Resources**, or tear down the environment under **Settings → Danger zone**. There is no "delete blueprint" action, and a teardown removes every resource Soldeck created in the environment, not only the blueprint's.
+
+## Reference
+
+### The nine blueprints
 
 ![The Blueprints page](images/blueprints.png)
 
-Names are built from the prefix you enter. With the prefix `shop`, "Web app with PostgreSQL" creates `shop-web`, `shop-db`, `shop-config` and `shop-database-url`.
-
-A bucket name also ends in five letters and digits chosen for each launch, for example `shop-assets-k3x9q`. Google requires bucket names to be unique across all of Google Cloud, so a name made from the prefix alone is often taken already. The ending makes each launch's bucket name its own, so the same blueprint with the same prefix can be launched in another project. The preview shows the exact name the launch creates. Services, jobs, databases and secrets keep the plain names from the table.
+Names are built from your prefix. With `shop`, "Web app with PostgreSQL" creates `shop-web`, `shop-db`, `shop-config` and `shop-database-url`. A bucket name also ends in five letters and digits chosen per launch (for example `shop-assets-k3x9q`), because bucket names must be unique across all of Google Cloud; the preview shows the exact name.
 
 | Blueprint | Category | Services or job | Database | Bucket | Secrets |
 |---|---|---|---|---|---|
@@ -42,154 +82,122 @@ A bucket name also ends in five letters and digits chosen for each launch, for e
 
 What every blueprint uses:
 
-- **Services**: port 8080, 1 CPU, 512Mi of memory, a minimum of 0 and a maximum of 3 instances. The main service of a blueprint with an application image gets what that image needs instead (see below).
-- **Databases**: PostgreSQL 16 with 10 GB of storage, connected to the main service.
-- **Buckets**: storage class Standard, connected to the main service or job.
-- **Secrets**: `-config`, `-signing-key`: no value, connected to the main service or job, and to the second service if there is one. The secrets the database setup fills are connected to the main service only, under the variable the app reads (below).
-- **Second services** (`-worker`, `-processor`) are Authenticated, with no public access. The main service is the one service allowed to call them: its service account gets the Cloud Run invoker role on the second service only. Anyone else needs a Google account allowed to invoke it.
+| Resource | Settings |
+|---|---|
+| Services | Port 8080, 1 CPU, 512Mi, 0 to 3 instances, placeholder image from Google. The main service of n8n and Umami gets what its image needs instead. |
+| Databases | PostgreSQL 16, 10 GB, connected to the main service. |
+| Buckets | Standard storage class, connected to the main service or job. |
+| `-config`, `-signing-key` | Empty, connected to the main service or job and to the second service if any. |
+| Secrets the setup fills | Connected to the main service only, under the variable the app reads. |
+| Second services (`-worker`, `-processor`) | Authenticated, no public access. Only the main service may call them: its service account gets the Cloud Run invoker role on the second service only. |
 
-Read these before choosing:
+Good to know before choosing:
 
-- There is no WordPress blueprint. WordPress needs a MySQL or MariaDB database, and Soldeck creates PostgreSQL only.
-- "API with async worker" and "Webhook receiver" create two services and a secret. The main service calls the second one directly over HTTPS. It finds the address in the variable `SOLDECK_SERVICE_URL_<PREFIX>_WORKER` (or `_PROCESSOR`), for example `SOLDECK_SERVICE_URL_SHOP_WORKER` for the prefix `shop`, and sends a Google ID token for that address with each request (see below). They create no queue or topic between the two; for work that must survive a restart, add Cloud Tasks or Pub/Sub yourself.
-- "Static site / SPA" creates a Cloud Run service and a bucket, not a static website hosted from the bucket.
-- "Internal admin tool" is always Authenticated: it has a URL, and only callers who sign in with a Google account allowed to invoke it get through. It has no choice of who can reach it. From your computer, open it with `gcloud run services proxy`. An internal service could not be opened from a browser at all.
-- Google does not accept bucket names that start with `goog` or contain `google`. A blueprint with a bucket refuses such a prefix before anything is created.
-
-## Blueprints with an application image
-
-Two blueprints name a public Docker Hub image by a fixed version tag. Soldeck never runs a tag as such: it looks the tag up when the image is deployed and runs the digest the tag points to at that moment, as for any image deploy ([Choosing the image](services.md#choosing-the-image)). The launch form shows the image under **Application image**, with the digest it points to now. The launch deploys that digest once the [database setup](#the-database-setup) has connected the service: the form sends it, and if the tag was moved to another image in the meantime the launch is refused with "The tag now points to another image" and nothing is created; the form then shows the new digest and you launch again.
-
-To run another public image after the launch, including one from ghcr.io or quay.io, deploy it to the main service with **Stage image** on the service page. A ghcr.io or quay.io image is pulled through a small Artifact Registry repository in your project, and the image field says so before you deploy ([Images from ghcr.io and quay.io](services.md#images-from-ghcrio-and-quayio)).
-
-| Blueprint | Image | Deployed at launch | Main service settings |
-|---|---|---|---|
-| n8n automation | `docker.io/n8nio/n8n:3.6.4` | Yes, once the service is connected to the database | Port 5678, 2Gi of memory, CPU always allocated, at most 1 instance, and the variables `N8N_PORT=5678`, `N8N_PROTOCOL=https`, `N8N_ENDPOINT_HEALTH=health` and `GENERIC_TIMEZONE=UTC` |
-| Self-hosted analytics | `docker.io/umamisoftware/umami:3.5.1` | Yes, once the service is connected to the database | Port 3000, 1Gi of memory |
-
-These settings follow each image's own documentation:
-
-- **n8n** ([n8n on Cloud Run](https://docs.n8n.io/hosting/installation/server-setups/google-cloud-run/)) listens on port 5678. Cloud Run keeps the path `/healthz` for itself, so n8n's health check moves to `/health`. n8n without queue mode runs as one instance only. It keeps its workflows and credentials in the database, encrypted with the key in `<prefix>-encryption-key`: deleting that secret makes the stored credentials unreadable. Its CPU stays allocated while the instance runs (**CPU always allocated**, as n8n's own Cloud Run guide does): with CPU only during requests, n8n's start-up work, its task runner and its database connections stall between requests and it never becomes usable. So the instance is charged for all the time it runs, not only while it handles requests; with no minimum instance, Cloud Run stops it within about 15 minutes of the last request, and schedules and polling triggers run only while it runs. The first start creates n8n's tables in the database and takes a few minutes; until then the address answers "n8n is starting up. Please wait". After the launch, open the service address and create n8n's owner account.
-- **Umami** ([Umami documentation](https://docs.umami.is/docs)) is an open-source web analytics app that stores its data in PostgreSQL. It does not start without `DATABASE_URL` and `APP_SECRET`; the database setup fills both before the image is deployed. After the launch, sign in with Umami's first account, `admin` with the password `umami`, and change the password at once.
-
-## The database setup
-
-Each blueprint with a database sets it up after the launch's change has created the instance. The launch form lists what it does under **Database setup**, and the preview of the change says it again; neither ever shows a value.
-
-1. Soldeck creates the logical database and a built-in database user (a user that signs in with a password) in the instance: `n8n` for n8n, `umami` for Umami, `app` for the others. Cloud SQL gives every user it creates the role `cloudsqlsuperuser`, which can do more than the app needs (create databases and roles, for example). To narrow it, connect as that user and grant a smaller role yourself; Soldeck does not.
-2. It makes a long random password for the user on your computer, and sets it.
-3. It writes the values the app needs as new versions of the launch's secrets (below). It makes the random keys on your computer too.
-4. It requests one more change that connects the main service to the database: each secret under its variable name, and the plain variables. Approving the launch approved this change too, so it applies without asking again, also in a Protected environment. It waits only if it would undo something changed outside Soldeck.
-5. The application image, if the blueprint has one, deploys once that change is applied. Until then no change of the main service deploys it: not a setting you change while the setup waits, and not the failed launch saved again. The preview of such a change says "applying this change deploys no image".
-
-| Blueprint | Secret → variable on the main service | Plain variables on the main service |
-|---|---|---|
-| n8n automation | `-encryption-key` → `N8N_ENCRYPTION_KEY` (random), `-db-password` → `DB_POSTGRESDB_PASSWORD` | `DB_TYPE=postgresdb`, `DB_POSTGRESDB_HOST` (the database's private IP address), `DB_POSTGRESDB_PORT=5432`, `DB_POSTGRESDB_DATABASE=n8n`, `DB_POSTGRESDB_USER=n8n`, `DB_POSTGRESDB_SSL_ENABLED=true`, `DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED=false` |
-| Self-hosted analytics | `-database-url` → `DATABASE_URL`, `-app-secret` → `APP_SECRET` (random) | none |
-| Web app with PostgreSQL, Internal admin tool, AI RAG service | `-database-url` → `DATABASE_URL` | none |
-
-`DATABASE_URL` has the form `postgresql://USER:PASSWORD@PRIVATE_IP:5432/DATABASE?sslmode=require` (for Umami `?sslmode=require&uselibpqcompat=true`, which its PostgreSQL driver reads the same way).
-
-**Node apps.** node-postgres (`pg`), and Prisma or Drizzle when they use it (Prisma's `@prisma/adapter-pg`, Drizzle's `node-postgres` driver), read `sslmode=require` as "verify the certificate", and Cloud SQL's certificate names no IP address, so the connection fails with a certificate error. Add `&uselibpqcompat=true` to the URL before you pass it to the driver, for example `new Pool({ connectionString: process.env.DATABASE_URL + '&uselibpqcompat=true' })`. The connection stays encrypted. libpq, psycopg, pgx, postgres.js and Prisma's own engine read `sslmode=require` as libpq does and need nothing. The launch form says this too.
-
-**How the service reaches the database.** As for every database Soldeck connects to a service: over the database's private IP address. The service sends its traffic into the environment's private network, and the database has no public address. Cloud SQL accepts only encrypted connections there, signed by its own certificate authority, so the apps encrypt without checking the certificate (`sslmode=require`, or n8n's `DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED=false`). The traffic never goes over the public internet: it runs in your project's network and through its private connection (peering) to the network where Google runs Cloud SQL. [SECURITY.md](../SECURITY.md) says why the certificate is not checked and what checking it would take.
-
-**Where the values are.** Only in Secret Manager, as versions of the secrets above. Soldeck never shows them, writes them to its database, its logs, Activity, a background job, OpenTofu's state or a preview. Activity records which secret got which version number. To read a value, use the Secret Manager page in the Google Cloud console.
-
-### When the setup cannot finish
-
-While a setup is not done, the environment's **Resources** tab shows it above the list: what it waits for, when it tries again, and whether the image waits.
-
-**A step fails.** Activity says what was made and what is missing, for example "Made: the logical database n8n in demo-db, the database user n8n and its password. Missing: a value in the secret demo-db-password, …". Soldeck tries again by itself, after 1, 2, 4… minutes, at most an hour apart, and at once when any change is applied in the environment. Each try sets the user's password again and writes new versions, so the password and the secrets always match. A try that stops destroys the secret versions it wrote, so failed tries leave no versions to pay for (Activity says so, or names a version it could not destroy). A stopped database is not set up: start it, and the next try finishes.
-
-**After 8 failed tries** (about two hours) Soldeck stops trying by itself, and Activity and the Resources tab say so. Fix the cause, then choose **Try setup again** on the Resources tab.
-
-**The change that connects the service fails, or you discard it.** The Resources tab says so. Choose **Try setup again**: Soldeck requests the change again, with the image. It reuses the values the earlier try wrote, which match the user's password, and Activity says "Reused the values the earlier setup wrote in …". Saving the main service again applies its settings but deploys no image; the image waits for this change. Until the change is applied, the secrets keep their values: a later change of another resource may already mount them into the main service, without the plain variables.
-
-**The change that connects the service waits for your approval.** Approving the launch approved it, but like any change it waits when its preview sets back something changed outside Soldeck (for example a label removed in the console). The Resources tab says so: review the preview and apply it.
-
-**You set one of these secrets yourself** before the setup reached it. Saving the value asks for a change that mounts it into the main service; in an environment that reviews changes, the setup waits until you apply that change. Soldeck keeps your value and writes the others, and Activity says which it kept. If the kept secret carries the password (n8n's `-db-password`, or a `-database-url`), Soldeck does not set the user's password: create the user with that password yourself if it does not have it.
-
-**The environment waits for a decision** (a copied database, or a state marker that names another Soldeck install). The setup of that environment waits, with one Activity line that says why; other environments go on.
-
-**A secret was deleted outside Soldeck.** The setup does not make it again beside OpenTofu: the try stops with "The secret … does not exist in Google Cloud". Apply the environment's changes again so Soldeck makes it.
-
-**Cost.** Secret Manager: the first 6 active secret versions in a billing account are free, then each version costs about $0.06 a month. The launch keeps one version in each secret it fills, and the cost estimate on the launch form counts them. A failed try destroys the versions it wrote; a destroyed version costs nothing.
-
-**Deleting.** Deleting a secret deletes all its versions. The database user and the logical database are inside the instance and go when you delete it.
-
-### Blueprints launched before this version
-
-Blueprints launched with an older version of Soldeck are not changed: their database has no user for the app, and their secrets stay empty. To connect one by hand:
-
-1. On the database (`<prefix>-db`), open **Connections** and create a user and a logical database.
-2. Create a secret with the value the app reads (the user's password, or `postgresql://USER:PASSWORD@PRIVATE_IP:5432/DATABASE?sslmode=require`), bind it to the main service and give the binding the **Variable name** the app reads, for example `DB_POSTGRESDB_PASSWORD` or `DATABASE_URL` ([Secrets](secrets.md)).
-3. n8n: give `<prefix>-encryption-key` a long random value and the variable name `N8N_ENCRYPTION_KEY`, set the plain variables from the table above on `<prefix>-n8n`, and turn on **CPU always allocated** on it ([Services](services.md)). Umami: use `?sslmode=require&uselibpqcompat=true` at the end of its `DATABASE_URL`, create a secret with a long random value under the variable name `APP_SECRET`, then deploy the image with **Stage image**.
-
-## Launching a blueprint
-
-1. Choose **Blueprints** in the navigation. You can filter by category: **All**, **Web apps**, **Automation**, **Content**, **Analytics**, **AI**.
-2. Choose **Configure & launch** on a blueprint.
-3. Pick the **Destination GCP project** and the **Destination Environment**. Only connected projects appear.
-4. Fill in the parameters (below).
-5. Soldeck checks the names and lists **Resources to provision**, with the exact names the launch creates. If a name is already used, **Cannot launch yet** explains which one.
-6. Choose **Launch blueprint**. You land on the environment's **Activity** tab, where the change runs.
+- There is no WordPress blueprint: WordPress needs MySQL or MariaDB, and Soldeck creates PostgreSQL only.
+- "API with async worker" and "Webhook receiver" create no queue or topic. For work that must survive a restart, add Cloud Tasks or Pub/Sub yourself.
+- "Static site / SPA" creates a Cloud Run service and a bucket, not a website hosted from the bucket.
+- "Internal admin tool" is always Authenticated: it has a URL, and only callers signed in with an allowed Google account get through. An internal service could not be opened from a browser at all.
+- A blueprint with a bucket refuses a prefix that starts with `goog` or contains `google`.
 
 ### Parameters
 
 | Parameter | Applies to | Values |
 |---|---|---|
-| **Name prefix** | All blueprints | 1 to 32 lower-case letters, numbers and hyphens. Starts with a letter and ends with a letter or number. |
-| **Who can reach it** | The main service. Not offered for Scheduled ETL (a job) and Internal admin tool (always authenticated). | Internal, authenticated (the default) or public. Public asks for a confirmation. |
-| **Database tier** | Blueprints with a database | `micro` (the default), `small` or `medium`. In asia-southeast4 and us-west8 Cloud SQL offers no `micro`: the form starts on `small` and a launch with `micro` is refused before anything is created |
-| **Point-in-time recovery** | Blueprints with a database | On (the default) or off. Lets you restore the database to any moment of the last days, not only to a nightly backup. Google keeps the recovery logs at no extra charge; a few copies also stay on the database disk, which is charged as it already is. The launch's resource list and the preview say which you chose. |
-| **Schedule (UTC)** | Scheduled ETL | A five-field cron expression, checked by the same rules as a job's **Schedule** ([Jobs and schedules](jobs-and-schedules.md#adding-and-managing-a-schedule)). The default is `0 * * * *`, every hour. |
+| **Name prefix** | All | 1 to 32 lower-case letters, numbers and hyphens; starts with a letter, ends with a letter or number. |
+| **Who can reach it** | The main service; not for Scheduled ETL or Internal admin tool | Internal, authenticated (default) or public. Public asks for a confirmation. "Authenticated" means callers sign in with a Google Cloud permission to call it. Change it later on the service page. |
+| **Database tier** | Blueprints with a database | `micro` (default), `small` or `medium`. No `micro` in asia-southeast4 and us-west8: the form starts on `small` there. |
+| **Point-in-time recovery** | Blueprints with a database | On (default) or off. Restore to any moment of the last days. No extra charge for the logs; a few copies stay on the database disk. The resource list and preview say which you chose. |
+| **Schedule (UTC)** | Scheduled ETL | Five-field cron, same rules as a job's **Schedule** ([cron rules](jobs-and-schedules.md#adding-and-managing-a-schedule)). Default `0 * * * *`, every hour. |
 
-"Authenticated" means the service gets a URL and callers must sign in with a Google Cloud permission to call it. You can change this later on the service page.
+### Blueprints with an application image
 
-### Standard and Protected Environments
+Two blueprints name a public Docker Hub image by a fixed tag. As for any image ([Choose an image to deploy](images-and-registries.md)), Soldeck runs the digest the tag points to when it deploys. The launch form shows it under **Application image**. If the tag moved before the launch, the launch is refused with "The tag now points to another image" and nothing is created; launch again.
 
-The launch sheet tells you which applies:
+| Blueprint | Image | Main service settings |
+|---|---|---|
+| n8n automation | `docker.io/n8nio/n8n:3.6.4` | Port 5678, 2Gi, **CPU always allocated**, at most 1 instance; `N8N_PORT=5678`, `N8N_PROTOCOL=https`, `N8N_ENDPOINT_HEALTH=health`, `GENERIC_TIMEZONE=UTC` |
+| Self-hosted analytics | `docker.io/umamisoftware/umami:3.5.1` | Port 3000, 1Gi |
 
-- "Standard Environment that reviews changes to resources: Soldeck shows a preview of changes and waits for you to apply it in the workspace before creating resources."
-- "Standard Environment: changes apply automatically once the preview is ready." (when the environment does not review changes)
-- "Protected Environment: Soldeck shows a preview of changes and waits for your typed confirmation in Activity before creating resources."
+Both deploy once the follow-up change has connected the service to the database.
 
-A launch is one change. It follows the same rules as any other change: one at a time per environment, and the APIs it needs are turned on for you when it is applied. See [Safety and permissions](safety-and-permissions.md).
+- **n8n** ([n8n on Cloud Run](https://docs.n8n.io/hosting/installation/server-setups/google-cloud-run/)): Cloud Run keeps `/healthz` for itself, so n8n's health check moves to `/health`. Without queue mode n8n runs as one instance. Its credentials are encrypted with the key in `<prefix>-encryption-key`: deleting that secret makes them unreadable. It needs **CPU always allocated** (as n8n's own guide does), so the instance is charged for all the time it runs; with no minimum instance Cloud Run stops it within about 15 minutes of the last request, and schedules and polling triggers run only while it runs. The first start creates its tables and takes a few minutes ("n8n is starting up. Please wait"). Then open the service address and create n8n's owner account.
+- **Umami** ([Umami documentation](https://docs.umami.is/docs)): open-source web analytics on PostgreSQL. It does not start without `DATABASE_URL` and `APP_SECRET`; the setup fills both first. Sign in with `admin` / `umami` and change the password at once.
 
-## After the launch
+### The database setup
 
-The launch sheet lists these steps under **Scope & post-deploy steps**:
+The launch form lists the setup under **Database setup**, and the preview says it again; neither shows a value.
 
-1. In a Protected environment, review the preview of changes and confirm it. The database setup and the change that connects the service follow by themselves.
-2. If the blueprint created a `-config` or `-signing-key` secret, set its value from its secret page (**Set value**) if your app needs it. See [Secrets](secrets.md).
-3. Deploy and configure your application or workload. See [Services](services.md) and [Deploys from GitHub](github-deploys.md). For "n8n automation" and "Self-hosted analytics" the image deploys by itself; the sheet lists the first sign-in instead.
-4. Internal admin tool only: callers sign in with a Google account allowed to invoke the service. From your computer, open it with `gcloud run services proxy`.
-5. "API with async worker" and "Webhook receiver" only: the main service calls the second one as described below.
+1. Soldeck creates a logical database and a built-in database user (one that signs in with a password): `n8n` for n8n, `umami` for Umami, `app` for the others. Cloud SQL gives every user it creates the role `cloudsqlsuperuser`, which can do more than an app needs; to narrow it, grant a smaller role yourself.
+2. It makes a long random password on your computer and sets it.
+3. It writes the values the app needs as new versions of the secrets below. Random keys are made on your computer too.
+4. It requests the follow-up change that connects the main service: each secret under its variable, and the plain variables.
+5. The application image, if any, deploys once that change is applied. No other change of the main service deploys it; such a preview says "applying this change deploys no image".
+
+| Blueprint | Secret → variable on the main service | Plain variables |
+|---|---|---|
+| n8n automation | `-encryption-key` → `N8N_ENCRYPTION_KEY` (random), `-db-password` → `DB_POSTGRESDB_PASSWORD` | `DB_TYPE=postgresdb`, `DB_POSTGRESDB_HOST` (the database's private IP), `DB_POSTGRESDB_PORT=5432`, `DB_POSTGRESDB_DATABASE=n8n`, `DB_POSTGRESDB_USER=n8n`, `DB_POSTGRESDB_SSL_ENABLED=true`, `DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED=false` |
+| Self-hosted analytics | `-database-url` → `DATABASE_URL`, `-app-secret` → `APP_SECRET` (random) | none |
+| Web app with PostgreSQL, Internal admin tool, AI RAG service | `-database-url` → `DATABASE_URL` | none |
+
+`DATABASE_URL` looks like `postgresql://USER:PASSWORD@PRIVATE_IP:5432/DATABASE?sslmode=require` (for Umami `?sslmode=require&uselibpqcompat=true`).
+
+**Node apps.** node-postgres (`pg`), and Prisma or Drizzle when they use it (`@prisma/adapter-pg`, Drizzle's `node-postgres` driver), read `sslmode=require` as "verify the certificate", and Cloud SQL's certificate names no IP address, so the connection fails with a certificate error. Add `&uselibpqcompat=true` first, for example `new Pool({ connectionString: process.env.DATABASE_URL + '&uselibpqcompat=true' })`. The connection stays encrypted. libpq, psycopg, pgx, postgres.js and Prisma's own engine need nothing. The launch form says this too.
+
+**Cost of the secrets.** The first 6 active secret versions in a billing account are free, then about $0.06 a month each. The launch keeps one version per secret it fills, and the cost estimate counts them.
+
+### Blueprints launched before this version
+
+Blueprints launched with an older version of Soldeck are not changed: their database has no app user, and their secrets stay empty. To connect one by hand:
+
+1. On `<prefix>-db`, open **Connections** and create a user and a logical database.
+2. Create a secret with the value the app reads (the password, or a `DATABASE_URL` as above), bind it to the main service and give it the **Variable name** the app reads, for example `DB_POSTGRESDB_PASSWORD` or `DATABASE_URL` ([Secrets](secrets.md)).
+3. n8n: give `<prefix>-encryption-key` a long random value under `N8N_ENCRYPTION_KEY`, set the plain variables from the table above on `<prefix>-n8n`, and turn on **CPU always allocated** ([Services](services.md)). Umami: end its `DATABASE_URL` with `?sslmode=require&uselibpqcompat=true`, create a secret with a long random value under `APP_SECRET`, then deploy the image with **Stage image**.
 
 ### How the main service calls the second one
 
-Soldeck sets the second service's address on the main service as the variable `SOLDECK_SERVICE_URL_<PREFIX>_WORKER` (`_PROCESSOR` for "Webhook receiver"). The address is the service's `run.app` address, `https://<name>-<project number>.<region>.run.app`.
+In "API with async worker" and "Webhook receiver", the main service finds the second one's address in `SOLDECK_SERVICE_URL_<PREFIX>_WORKER` (`_PROCESSOR` for "Webhook receiver"), for example `SOLDECK_SERVICE_URL_SHOP_WORKER` for the prefix `shop`. The value is `https://<name>-<project number>.<region>.run.app`.
 
-Each request needs a Google ID token for that address in the `Authorization: Bearer <token>` header. On Cloud Run the main service gets one from the metadata server:
+Each request needs a Google ID token for that address in the `Authorization: Bearer <token>` header. On Cloud Run, get one from the metadata server:
 
 ```
 GET http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=<the address>
 Metadata-Flavor: Google
 ```
 
-Google's client libraries do the same, for example `google.oauth2.id_token.fetch_id_token` in Python or `GoogleAuth.getIdTokenClient` in Node.js. A request without a token, or with a token for another account, is refused with 401 or 403. This is the general Service setting **Services that may call it**; see [Services](services.md#services-that-may-call-it).
+Google's client libraries do the same, for example `google.oauth2.id_token.fetch_id_token` in Python or `GoogleAuth.getIdTokenClient` in Node.js. A request without a token, or with one for another account, gets 401 or 403. This is the service setting [Services that may call it](services.md#services-that-may-call-it).
 
-## Cost
+### Cost
 
-Once you choose a project and a name prefix, the launch form shows the approximate monthly cost of what the blueprint creates, in that project's region: each resource, and the total. The services start at zero instances and are charged by use, as are buckets. A database is charged all month from the moment it exists, before you deploy anything; it is the main fixed cost, with the storage growth limit and what the disk costs at that size. Each secret the database setup fills counts one stored version. The preview of the change names it again. The figures are approximate; see [Billing and cost](billing-and-cost.md#approximate-cost-before-you-create-something).
+Once you choose a project and a prefix, the launch form shows the approximate monthly cost per resource and in total, for that region. Services start at zero instances and, like buckets, are charged by use. The database is the main fixed cost, charged from the moment it exists, with its storage growth limit and the disk cost at that size. The preview names it again. The blueprint list shows a short note instead: with a database, the lowest monthly price of the smallest database in any region Soldeck has prices for; without one, that everything is charged by use. Afterwards, **Run cost scan** shows what the project holds. See [Billing and cost](billing-and-cost.md#approximate-cost-before-you-create-something).
 
-The blueprint list shows a short note instead: with a database, the lowest monthly price of the smallest database in any region Soldeck has prices for; without one, that everything is charged by use. To see what a project holds afterwards, use **Run cost scan** in [Billing and cost](billing-and-cost.md).
+## What can go wrong
 
-## Permissions
+While a setup is not done, the environment's **Resources** tab shows it above the list: what it waits for, when it tries again, and whether the image waits.
 
-Your account needs permission to create each kind of resource in the blueprint. Soldeck checks these before launch, the same ones it checks when you add each resource on its own: `run.services.create` for a service, `run.jobs.create` for the job of "Scheduled ETL", `cloudsql.instances.create` for a database, `storage.buckets.create` for a bucket and `secretmanager.secrets.create` for a secret. A blueprint with a database also needs `cloudsql.users.update` and `secretmanager.versions.add` for its database setup. "API with async worker" and "Webhook receiver" also need `run.services.setIamPolicy`, because they let the main service call the second one (as choosing **Public** does). If one is missing, **Launch blueprint** is disabled with the reason. Google checks the rest, such as creating the service accounts, the schedule, the database user and the logical database, when the change and the setup run.
+| Symptom | What happens and what to do |
+|---|---|
+| A setup step fails | Activity says what was made and what is missing ("Made: the logical database n8n in demo-db, the database user n8n and its password. Missing: a value in the secret demo-db-password, …"). Soldeck tries again after 1, 2, 4… minutes (at most an hour apart), and at once when any change is applied in the environment. |
+| It stopped trying after 8 failed tries (about two hours) | Fix the cause, then choose **Try setup again** on **Resources**. |
+| The database is stopped | It is not set up. Start it; the next try finishes. |
+| The follow-up change failed, or you discarded it | Choose **Try setup again**. Soldeck requests it again with the image and reuses the values written before ("Reused the values the earlier setup wrote in …"). Saving the main service yourself applies its settings but deploys no image. |
+| The follow-up change waits for approval | Its preview sets back something changed outside Soldeck (for example a label removed in the console). Review it and apply it. |
+| You set one of the secrets yourself first | Soldeck keeps your value and writes the others; Activity says which it kept. If your secret carries the password (`-db-password` or a `-database-url`), Soldeck does not set the user's password: give the user that password yourself. In an environment that reviews changes, the setup waits until you apply the change your value asked for. |
+| The environment waits for a decision (a copied database, or another install's state marker) | That environment's setup waits, with one Activity line saying why. Other environments go on. |
+| "The secret … does not exist in Google Cloud" | It was deleted outside Soldeck. Apply the environment's changes again so Soldeck makes it. |
 
-## Removing what a blueprint created
+More: [Fix a deploy or build: blueprints](fix-deploys.md#blueprints).
 
-There is no "delete blueprint" action. Delete the resources one by one from the environment's **Resources** tab, or tear the whole environment down from its **Settings** tab under **Danger zone**. A teardown removes every resource Soldeck created in that environment, not only those of the blueprint.
+## How it works
+
+- **Retries keep things consistent.** Each try sets the user's password again and writes new secret versions, so password and secrets always match. A try that stops destroys the versions it wrote, so failed tries leave nothing to pay for (Activity says so, or names a version it could not destroy).
+- **Until the follow-up change is applied**, the secrets keep their values: a later change of another resource may already mount them into the main service, without the plain variables.
+- **Where the values are.** Only in Secret Manager. Soldeck never shows them or writes them to its database, logs, Activity, a background job, OpenTofu's state or a preview. Activity records which secret got which version number. To read a value, use Secret Manager in the console.
+- **How the service reaches the database.** Over the database's private IP address, through the environment's private network and its private connection (peering) to Google's Cloud SQL network; never over the public internet. Cloud SQL accepts only encrypted connections there, signed by its own certificate authority, so the apps encrypt without checking the certificate (`sslmode=require`, or n8n's `DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED=false`). [Security: what Soldeck changes](security-changes.md#secrets-variables-and-database-connections) says why and what checking would take.
+- **Deleting.** Deleting a secret deletes all its versions. The database user and logical database live inside the instance and go with it.
+
+## Related pages
+
+- [Databases](databases.md): the database after the launch.
+- [Secrets](secrets.md): values and variable names.
+- [Services](services.md): deploying your own image.
+- [Billing and cost](billing-and-cost.md): estimates.

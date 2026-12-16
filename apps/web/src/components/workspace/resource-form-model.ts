@@ -451,7 +451,7 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
 /* ------------------------------------------------------------------ */
 
 export const CREATE_DESCRIPTION: Record<ResourceKind, string> = {
-  service: 'Creates an empty Cloud Run Service that runs a placeholder container. To put your code on it, open the Service and use Deploy: stage an image digest or set up a Git source. To deploy a new app in one step, use Deploy in the header instead.',
+  service: 'Creates an empty Cloud Run Service that runs a placeholder container. To put your code on it, open the Service and use Deploy: an image by tag or digest, or a Git source. To deploy a new app in one step, use Deploy in the header instead.',
   job: 'A task that runs to completion on Cloud Run, on demand or on a schedule.',
   database: 'Managed PostgreSQL on Cloud SQL, reachable only over private networking.',
   secret: 'A versioned, sensitive value in Secret Manager for your Services and Jobs.',

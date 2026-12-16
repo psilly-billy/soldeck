@@ -1,5 +1,7 @@
 # Pinned OpenTofu Provider and a Shared Provider Cache
 
+**Status:** Accepted (2026-12-11).
+
 Every OpenTofu run of the worker installs the Google provider only if its checksum is one the repository names, and the provider is downloaded once per Soldeck folder instead of once per run (decided 2026-12-11; builds on [ADR 0002](0002-hybrid-opentofu-and-gcp-apis.md)).
 
 Before this decision, the provider version was pinned (`hashicorp/google` 7.21.0) but its checksums were not: the lock file was ignored by git, so the first `tofu init` of each preview trusted whatever the registry served and wrote the lock file from it. That provider then runs with an access token of the signed-in account. Each preview and each apply also ran in a new working folder with no provider cache, and the worker removes every `TF_*` variable from OpenTofu's environment, so even a cache a user set up was not used: every change downloaded about 38 MB at least twice and unpacked it to about 137 MB each time.

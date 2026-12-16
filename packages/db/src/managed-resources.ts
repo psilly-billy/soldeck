@@ -89,11 +89,16 @@ export interface ManagedResourcesOptions {
   bucketsPort?: Pick<BucketsPort, 'listObjectVersions'>;
   /** Resolves the first image of a new service given by tag (`upsertService`); see `DeploymentsOptions`. */
   imageResolver?: ImageResolverPort;
+  /**
+   * For a worker (a `scope` of an organization id): the person a change it queues is recorded for, in
+   * Activity's "Started by". A Blueprint's database setup records the person who launched it.
+   */
+  actor?: string;
 }
 
 export function managedResources(pool: Pool, boss: PgBoss, scope: string | ActorContext, options: ManagedResourcesOptions = {}) {
   const organizationId = typeof scope === 'string' ? scope : scope.organizationId;
-  const actorName = typeof scope === 'string' ? 'local operator' : scope.actor;
+  const actorName = typeof scope === 'string' ? (options.actor?.trim() || 'local operator') : scope.actor;
   /** Requests (a signed-in actor) answer `waiting_for_change`; internal callers (the workers) wait as before. */
   const requestQueue = (environmentId: string): ChangeQueueScope | undefined =>
     typeof scope === 'string' ? undefined : { organizationId, environmentId, hiddenCloudTargetIds: hiddenTargetsOf(scope) };

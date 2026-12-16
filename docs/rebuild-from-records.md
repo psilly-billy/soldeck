@@ -1,6 +1,13 @@
-# Rebuilding an environment from its records copy
+# Rebuild an environment from its records copy
 
-Soldeck keeps a copy of each environment's records next to its OpenTofu state, in the project's records bucket: `soldeck/<organisation id>/<environment id>/records.json` (see [How it works](how-it-works.md)). If an install loses its database, or another install is gone for good, a new install can rebuild those environments from the copies. Every kind of resource is then managed again: Cloud Run services and jobs, databases, buckets and secrets.
+Bring a lost install's environments back under Soldeck's management, from the copy of their records kept in the project.
+
+> **In short**
+> - Soldeck keeps a copy of each environment's records in the project's records bucket, next to its OpenTofu state: `soldeck/<organisation id>/<environment id>/records.json` (see [How it works](how-it-works.md)).
+> - Use it when your database is lost with no backup, or another install is gone for good. With a backup, restore it instead.
+> - **Settings → Connection → Read records bucket**, then **Rebuild this environment here**. Nothing changes in Google Cloud.
+> - Afterwards every change asks first, until **Settings → Install → This install replaces the original**. The first change always waits for your approval.
+> - Every kind of resource is then managed again: Cloud Run services and jobs, databases, buckets and secrets.
 
 ## When to use it
 
@@ -15,7 +22,7 @@ Do not use it while the install that wrote the records is still running. Two ins
 2. Open the project's **Settings → Connection**. Under **Records from another install**, choose **Read records bucket**. Soldeck reads the records bucket only when you ask; it never reads it on page load.
 3. The list shows each records copy for an environment this install does not have: application, environment, region, the install that wrote it (short id), when it was written, and whether that install was seen running. When a copy of one environment is in more than one bucket, only the newest is offered and the list names the other buckets. Copies of other projects (in a legacy bucket shared by several projects) are counted, not listed.
 4. Choose **Rebuild this environment here** on one copy and confirm. When the OpenTofu state changed after the copy was written, the dialog says so and you tick a box to go on (see "The state next to the copy" below).
-5. The environment appears in the project. It still names the install that wrote the records, so every change asks you first, as for a copied database. When that install is gone for good, open **Settings → Install** and choose **This install replaces the original** (see [Two installs on one project](multiple-installs.md#after-a-restore-or-copy-one-question)). From then on, the environment is this install's own, and the next sync shows all its resources as managed by this install.
+5. The environment appears in the project. It still names the install that wrote the records, so every change asks you first, as for a copied database. When that install is gone for good, open **Settings → Install** and choose **This install replaces the original** (see [After a restore or copy](copied-database.md#after-a-restore-or-copy-one-question)). From then on, the environment is this install's own, and the next sync shows all its resources as managed by this install.
 
 ## What Soldeck reads
 
@@ -57,7 +64,7 @@ Whatever the check found, **the first change after a rebuild always waits for yo
 - **GitHub App.** A deployment source that used a GitHub App installation this install has not connected loses that link. Set up the GitHub App for this install (see [GitHub App](github-app.md)), then choose the repository again on that service.
 - **Databases added from Google Cloud.** Add the database from Google Cloud in this install before you rebuild, and the connection comes back with it. A connection to a database this install has not added is left out, and the notes name it: add the database, then choose it again on the service or job.
 
-## When Soldeck refuses
+## What can go wrong: when Soldeck refuses
 
 Each refusal is one sentence, and nothing is rebuilt:
 
@@ -82,3 +89,9 @@ A rebuild of a copy whose install was seen running records that time, so the tak
 ## "This is mine" and rebuilding
 
 **This is mine** takes over a single Cloud Run service. When the records bucket has a copy of the service's environment that can be rebuilt here, the claim is refused and points to **Rebuild this environment here**: a claim would leave the service owned by two OpenTofu states, while a rebuild brings back the whole environment. When the copy cannot be rebuilt here (a newer Soldeck, another region or bucket), the claim goes ahead and its preview says why the rebuild is not possible. Databases, buckets, secrets and jobs cannot be claimed one by one; they come back only with a rebuild of their environment. Without a records copy, manage them in the Google Cloud console.
+
+## Related pages
+
+- [Multiple installs](multiple-installs.md): the take-over question and how installs are told apart.
+- [Backup and restore](backup-and-restore.md): when you have a backup, restore it instead.
+- [ADR 0016](adr/0016-records-copy-in-project.md): why the records copy exists and what it holds.

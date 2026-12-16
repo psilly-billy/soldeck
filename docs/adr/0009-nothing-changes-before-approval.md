@@ -1,5 +1,7 @@
 # Nothing Changes in Google Cloud Before Approval
 
+**Status:** Accepted (2026-12-09). Extended by [ADR 0012](0012-image-cleanup-keeps-what-revisions-use.md), [ADR 0021](0021-blueprint-database-setup.md).
+
 A change that waits for the user's approval changes nothing in Google Cloud until the user approves it. Its preview names every change Soldeck will make, including the setup Soldeck does around OpenTofu. Each environment chooses whether its changes wait (decided 2026-12-09; builds on [ADR 0002](0002-hybrid-opentofu-and-gcp-apis.md) and [ADR 0005](0005-act-as-the-signed-in-google-account.md)).
 
 Before this decision, the worker prepared every preview the same way. It turned on the Google Cloud APIs the change needed and created the project's records bucket, then ran `tofu plan`. In a Protected environment the user approved the change after those things had already happened. Only Protected environments waited at all, and the protection tier was easy to miss when an environment was created.

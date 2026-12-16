@@ -1,56 +1,45 @@
-# Billing and cost
+# Check what your project costs
 
-This page covers the approximate cost Soldeck shows before you create or change something, and the **Cost & Billing** tab of a project. The tab has two separate views: an approximate estimate that Soldeck works out by scanning the project, and your actual spend as Google reports it through a billing export. It also explains what Soldeck does not tell you about cost.
+This page helps you see about what a resource costs before you create it, scan a project for billable resources, and read your actual spend from Google.
 
-## In short
-
-- Soldeck offers two read-only views: an approximate monthly estimate from a project scan, and actual spend read from a BigQuery billing export.
-- The scan prices what it finds from the same bundled list prices as the forms. It helps you spot billable items; it does not forecast your invoice.
-- To see actual spend, you enable Cloud Billing export to BigQuery in Google Cloud and point Soldeck at the table.
-- Before you create or change something, the forms, the blueprint launch and the change preview show an approximate monthly cost from Google's list prices, bundled with Soldeck and dated.
-- A change that adds more than $100 a month to that estimate, or lets a database's storage grow with no limit, asks "Are you sure?" first. You can change the amount in **Settings**.
-- Soldeck does not set budgets or spending limits.
-- Old deployment images, and old revisions with no traffic, are deleted by image cleanup, so Artifact Registry storage does not grow without end. Rollback then reaches only the newest ready revisions. See [Services](services.md#image-cleanup).
-- ghcr.io and quay.io images are pulled through a remote repository in your project (`soldeck-ghcr`, `soldeck-quay`). It stores copies at Artifact Registry's storage price, about $0.10 per GB a month, and the first 0.5 GB a month of each billing account is free. Copies cached more than 30 days ago are deleted, except the 3 most recent of each image. Soldeck creates it with vulnerability scanning off, so it adds no scanning charge (Artifact Analysis charges about $0.26 for each image it scans when the Container Scanning API is on). Soldeck's own image repository `soldeck`, which holds images it builds from GitHub, follows the project's scanning setting.
+> **In short**
+> - Forms, the blueprint launch and every change preview show an approximate monthly cost, from Google's list prices bundled with Soldeck and dated.
+> - A change that adds more than $100 a month, or lets a database's storage grow with no limit, asks "Are you sure?" first. Change the amount in **Settings → Expensive changes**.
+> - **Run cost scan** on **Cost & Billing** prices what the project holds. It spots billable items; it does not forecast your invoice.
+> - For actual spend, turn on Cloud Billing export to BigQuery in Google Cloud and point Soldeck at the table.
+> - Soldeck reads billing data only. It sets no budgets or spending limits.
 
 ## Approximate cost before you create something
 
-The forms for a database, a service and a deploy from an image, the blueprint launch form, and the preview of every change show about what a month costs, in US dollars, for the project's region:
+The forms for a database, a service and a deploy from an image, the blueprint launch form, and every change preview show about what a month costs, in US dollars, for the project's region:
 
-- **Cloud SQL database**: the machine size, the storage, Regional HA (about twice the price of zonal), and each read replica in its own region. With automatic storage increases, also the growth limit and what the disk costs at that size, or that it has no limit. Point-in-time recovery adds no fixed charge: Google keeps its logs at no extra cost, and the estimate says so when it is on.
-- **Cloud Run service**: each minimum instance above 0, kept warm all month at Google's idle price. A service with 0 minimum instances says "charged by use".
-- **Job with a schedule**: the Cloud Scheduler job, $0.10 a month (the first 3 in a billing account are free). **Secret** with a stored value: about $0.06 a month per version (the first 6 are free). **Bucket** and a job without a schedule: "charged by use".
+| Resource | What the estimate counts |
+|---|---|
+| Cloud SQL database | Machine size, storage, Regional HA (about twice zonal), and each read replica in its own region. With automatic storage increases, also the growth limit and what the disk costs at that size, or that it has no limit. Point-in-time recovery adds no fixed charge, and the estimate says so. |
+| Cloud Run service | Each minimum instance above 0, kept warm all month at Google's idle price. With 0 minimum instances: "charged by use". |
+| Job with a schedule | The Cloud Scheduler job, $0.10 a month (the first 3 in a billing account are free). |
+| Secret with a value | About $0.06 a month per version (the first 6 are free). |
+| Bucket, job without a schedule | "charged by use". |
 
-When you edit something, the form shows the cost now and after the change. The change preview lists each resource whose fixed charge the change makes different, before and after, the total of the environment before and after, and every database whose storage grows without a limit.
+When you edit something, the form shows the cost now and after. The change preview lists each resource whose fixed charge changes, before and after, the environment's total before and after, and every database whose storage grows without a limit.
 
 ## Asking before an expensive change
 
-When a change adds more than a set amount to the estimated fixed charges, Soldeck asks "Are you sure?" before it records the change. The question shows the estimate of each resource that costs more, before and after, how much the change adds a month, and the amount it compares with. Nothing is sent to Google Cloud until you confirm.
+When one change adds more than a set amount to the estimated fixed charges, Soldeck asks "Are you sure?" before it records the change. The question shows each resource that costs more, before and after, how much the change adds a month, and the amount it compares with. Nothing is sent to Google until you confirm.
 
-- The amount is $100 a month unless you change it in **Settings → Expensive changes**. It is one setting for the whole install. At $100, a micro or small database, a few warm service instances, jobs, secrets and buckets are not asked about. A medium database, a Regional (HA) database or many warm instances are. Set 0 to be asked about every change that adds a fixed charge.
-- The amount is what one change adds. Several changes that each add less are not asked about, even when together they add more; and raising the amount in **Settings** is not asked about.
-- A change that lets a database's storage grow with no limit is always asked about, because Cloud SQL storage can never be made smaller. This covers a new database with a growth limit of 0, removing the limit of an existing one, and a clone with no limit.
-- Soldeck asks in every environment, also one that does not review its changes, where the change would otherwise apply as soon as its preview is ready. It asks on every path that adds cost: the forms, a deploy that creates a service, a blueprint launch, a database clone and a bare API request.
-- The comparison is with what is in Google Cloud now (the last applied settings). A change that lowers the cost is never asked about.
-- A resource with a fixed monthly charge that Soldeck has no price for (a region missing from its table, for example) is asked about too: "Soldeck has no price for this region, so it can't estimate the cost." Check Google's pricing calculator before you go on. A change that leaves such a resource's size as it is does not ask again.
-- The answer is recorded with the change in **Activity**. Changing the amount is recorded in **Activity** too.
+- The amount is $100 a month unless you change it in **Settings → Expensive changes** (one setting for the install). At $100, a micro or small database, a few warm instances, jobs, secrets and buckets are not asked about; a medium database, a Regional (HA) database or many warm instances are. Set 0 to be asked about every change that adds a fixed charge.
+- The amount is per change. Several smaller changes are not added up, and raising the amount is not asked about.
+- A change that lets a database's storage grow with no limit is always asked about, because Cloud SQL storage never shrinks: a new database with a growth limit of 0, removing a limit, or a clone with no limit.
+- It asks in every environment, also one that does not review changes, and on every path: the forms, a deploy that creates a service, a blueprint launch, a database clone and a bare API request.
+- It compares with what is in Google Cloud now. A change that lowers the cost is never asked about.
+- A resource with a fixed charge but no price (a region missing from the table) is asked about too: "Soldeck has no price for this region, so it can't estimate the cost." Check Google's pricing calculator. A change that leaves its size as it is does not ask again.
+- The answer, and any change of the amount, is recorded in **Activity**.
 
-For API clients this is the `high_cost` warning: the server answers HTTP `409` with code `confirmation_required`. Send the same request again with `"confirmOverrides": ["high_cost"]`. Read or change the amount with `GET` and `PATCH /api/install/settings` and the body `{ "costConfirmationUsd": 100 }` (a whole number of US dollars from 0 to 100,000).
+For API clients this is the `high_cost` warning: HTTP `409` with code `confirmation_required`. Send the request again with `"confirmOverrides": ["high_cost"]`. Read or change the amount with `GET` and `PATCH /api/install/settings` and `{ "costConfirmationUsd": 100 }` (a whole number from 0 to 100,000).
 
-The figures come from a price table inside Soldeck (`packages/core/src/gcp-prices.ts`), copied from Google's public pricing pages on the date shown under each estimate. They are list prices: no discounts, no committed use, no free allowances, no taxes. They leave out what you pay by use: requests, CPU and memory while handling them, network traffic, backups, and storage a bucket uses. Prices differ by region. For a region Soldeck has no prices for, it says so and shows no figure. Check a plan with [Google's pricing calculator](https://cloud.google.com/products/calculator). Why a bundled table and not Google's price API: [the decision record](adr/0011-approximate-prices-from-a-bundled-table.md).
+## Run a cost scan
 
-## Two views, two sources
-
-| View | Where the numbers come from | How exact |
-|---|---|---|
-| **Estimated monthly cost** | A scan of the resources in the project, priced from Google's list prices bundled with Soldeck | Approximate. Fixed charges only, no usage. |
-| **Billing export** | Cloud Billing, your budgets, and a BigQuery table that Google fills with your charges | Google's own figures, hours behind |
-
-Neither view changes anything in Google Cloud. Soldeck reads billing data and never changes it.
-
-## Estimated monthly cost
-
-![The result of a cost scan: a total of about 85 dollars a month and one line per resource](images/cost.png)
+![The result of a cost scan: the monthly total and one line per resource](images/cost.png)
 
 Choose **Run cost scan** to scan the project for billable resources, estimate monthly spend, and flag anything Soldeck does not track or that was changed outside Soldeck.
 
@@ -63,7 +52,7 @@ The result shows four figures:
 
 **Earlier reports** keeps the previous scans.
 
-### How the estimate is worked out
+### How the scan estimate is worked out
 
 The scan uses the same price table as the forms, for the region each resource is in. It counts the fixed charges only. It ignores usage, traffic and discounts.
 
@@ -79,7 +68,7 @@ A secret and a suspended resource do not count as billable. Use the estimate to 
 
 Tearing down an environment also runs a cost scan afterwards and reports anything billable that is left.
 
-## Billing export: your actual spend
+## Read your actual spend
 
 The **Billing export** section shows the project's billing link, the budgets that apply to it, and, once set up, your actual charges.
 
@@ -91,15 +80,14 @@ The **Billing export** section shows the project's billing link, the budgets tha
 
 **Configured budgets** lists the Cloud Billing budgets that apply to this project. If there are none, you see "No Cloud Billing budgets apply to this project." Soldeck shows budgets, and does not create or change them.
 
-### Actual spend
+### Set up the billing export
 
-Google can write every charge to a BigQuery table (Cloud Billing export), and Soldeck can read that table. Turn the export on in the Google Cloud console, then tell Soldeck where the table is under **BigQuery billing export table**:
+Google can write every charge to a BigQuery table (Cloud Billing export), and Soldeck can read that table.
 
-- **Billing export project ID**: the project that holds the dataset.
-- **BigQuery dataset ID**
-- **Export table name**
-
-Choose **Save export config** to store the reference. No query runs at that point. Choose **Refresh actual costs** to read the data.
+1. Turn the export on in the Google Cloud console.
+2. Under **BigQuery billing export table**, enter the **Billing export project ID** (the project that holds the dataset), the **BigQuery dataset ID** and the **Export table name**.
+3. Choose **Save export config**. No query runs yet.
+4. Choose **Refresh actual costs** to read the data.
 
 **Actual spend (BigQuery Billing Export)** then shows:
 
@@ -117,6 +105,28 @@ Things to keep in mind:
 - Soldeck reads the billing link and the budgets again after 15 minutes. A manual refresh is accepted once every 5 minutes.
 - A pill reading **May be out of date** marks data that could not be refreshed.
 
+## Reference
+
+### Two views, two sources
+
+| View | Where the numbers come from | How exact |
+|---|---|---|
+| **Estimated monthly cost** | A scan of the resources in the project, priced from Google's list prices bundled with Soldeck | Approximate. Fixed charges only, no usage. |
+| **Billing export** | Cloud Billing, your budgets, and a BigQuery table that Google fills with your charges | Google's own figures, hours behind |
+
+Neither view changes anything in Google Cloud. Soldeck reads billing data and never changes it.
+
+### Where the prices come from
+
+The figures come from a price table inside Soldeck (`packages/core/src/gcp-prices.ts`), copied from Google's public pricing pages on the date shown under each estimate. They are list prices: no discounts, no committed use, no free allowances, no taxes. They leave out what you pay by use: requests, CPU and memory while handling them, network traffic, backups, and bucket storage. For a region Soldeck has no prices for, it says so and shows no figure. Check a plan with [Google's pricing calculator](https://cloud.google.com/products/calculator). Why a bundled table: [ADR 0011](adr/0011-approximate-prices-from-a-bundled-table.md).
+
+### Image storage
+
+| Repository | Cost |
+|---|---|
+| `soldeck` (images built from GitHub) | Artifact Registry storage. [Image cleanup](image-cleanup.md) deletes old images and old revisions with no traffic, so it does not grow without end. Follows the project's scanning setting. |
+| `soldeck-ghcr`, `soldeck-quay` (ghcr.io and quay.io images) | About $0.10 per GB a month; the first 0.5 GB a month per billing account is free. Copies cached more than 30 days ago are deleted, except the 3 most recent of each image. Created with vulnerability scanning off, so no scanning charge (Artifact Analysis charges about $0.26 per image it scans when the Container Scanning API is on). |
+
 ## What your account needs
 
 | To see | APIs that must be on | Access your account needs |
@@ -129,6 +139,18 @@ Budgets belong to the billing account, but Google counts every budgets request a
 
 The **Billing** capability on the **Access & setup** tab (see [Access](access.md)) shows **Full** when your account holds `billing.resourceCosts.get`, and **None** when it does not. Turn APIs on in the [APIs](apis.md) tab.
 
+## What can go wrong
+
+| Symptom | Fix |
+|---|---|
+| "The billingbudgets.googleapis.com API is turned off in `<project>`" | Turn it on when offered, or in [APIs](apis.md). |
+| The page says your account may not use the project for budgets | Ask for the role it names. |
+| **May be out of date** | The data could not be refreshed. Try **Refresh actual costs** again (once every 5 minutes). |
+| An estimate shows **Billable** with no amount | Soldeck has no list price for that machine type or region. |
+| Actual spend looks empty | The export lags by hours; an empty result is not proof of a zero bill. |
+
+More: [Google Cloud refused or was busy](fix-changes.md#google-cloud-refused-or-was-busy).
+
 ## What Soldeck does not tell you
 
 - The price shown before you create something is approximate: list prices of the date shown, for the fixed charges only.
@@ -137,3 +159,10 @@ The **Billing** capability on the **Access & setup** tab (see [Access](access.md
 - A new service starts with a minimum of 0 instances. A database has no such setting: Cloud SQL charges while the instance runs.
 
 See [Known limits](known-limits.md) for the full list.
+
+## Related pages
+
+- [Databases](databases.md): the main fixed cost.
+- [Image cleanup](image-cleanup.md): storage of old images.
+- [Settings](settings.md): the expensive-change amount.
+- [Known limits](known-limits.md#cost): cost limits.

@@ -1,13 +1,12 @@
 # Settings, commands and environment variables
 
-This page lists what you can configure in Soldeck. It covers the `.env` file, every environment variable the code reads, the terminal commands, the Settings page in the app, and what a second copy needs.
+This page lists what you can configure in Soldeck: the `.env` file, the environment variables, the terminal commands, the Settings page in the app, and what a second copy needs.
 
-## In short
-
-- Local settings live in `.env` in the repository root, and nothing in it needs a value for your first run.
-- Restart Soldeck after changing any environment variable.
-- Everyday tasks use a small set of terminal commands for setup, starting, checks and backups.
-- To run a second copy on the same computer, give it its own Compose project name, database port and web port.
+> **In short**
+> - Local settings live in `.env` in the repository root. Nothing in it needs a value for your first run.
+> - Restart Soldeck after changing any environment variable.
+> - Everyday tasks use a few terminal commands: `pnpm setup:local`, `pnpm start`, `pnpm doctor`, `pnpm backup`.
+> - To run a second copy on the same computer, give it its own Compose project name, database port and web port.
 
 ## The `.env` file
 
@@ -26,14 +25,14 @@ Because of this, a value in `apps/web/.env.local` wins over the root `.env` for 
 
 ## Environment variables
 
-Every `SOLDECK_` variable Soldeck reads is listed below. When a `SOLDECK_` variable is set that Soldeck does not read (a typo, a made-up name, or one an earlier version read), `pnpm start`, `pnpm doctor` and a worker started on its own print a warning that it has no effect, with the setting you probably meant. For example, there is no setting that only skips the daily backup: `SOLDECK_AUTO_BACKUP=off` turns off the automatic backups.
+Every `SOLDECK_` variable you can set is listed below; the last table names the few that Soldeck sets for itself or that only its tests read. When a `SOLDECK_` variable is set that Soldeck does not read (a typo, a made-up name, or one an earlier version read), `pnpm start`, `pnpm doctor` and a worker started on its own print a warning that it has no effect, with the setting you probably meant. For example, there is no setting that only skips the daily backup: `SOLDECK_AUTO_BACKUP=off` turns off the automatic backups.
 
 ### Everyday
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `SOLDECK_DB_PORT` | `5439` | Host port for the bundled PostgreSQL container. After changing it, run `pnpm setup:local` again to recreate the container on the new port. |
-| `SOLDECK_DB_PASSWORD` | written by `pnpm setup:local` | Password of the bundled PostgreSQL container: 32 random characters that `pnpm setup:local` adds to `.env`. Compose and Soldeck both read it. Do not change it by hand: PostgreSQL reads it only when it creates its data, so the database keeps the password it has and Soldeck could no longer sign in. Installs from before this setting keep the old shared password (`soldeck`) until you run `pnpm setup:local` with Soldeck stopped. It changes the database's password to a new random one and keeps your data, and writes the password to `.env` only once the database has it; `pnpm doctor` warns until then. A value set only in your shell is written to `.env` too. When the database belongs to another Soldeck folder's Compose project, change it from that folder and copy the line. Not used when `DATABASE_URL` is set. |
+| `SOLDECK_DB_PASSWORD` | written by `pnpm setup:local` | Password of the bundled PostgreSQL container: 32 random characters that `pnpm setup:local` adds to `.env`. Compose and Soldeck both read it. Do not change it by hand; see [The database password](#the-database-password). Not used when `DATABASE_URL` is set. |
 | `SOLDECK_AUTO_BACKUP` | on | `off` turns off the automatic backups of Soldeck's database (daily while the worker runs, and before a start that upgrades the database schema). See [Backup and restore](backup-and-restore.md#automatic-backups). |
 | `SOLDECK_SKIP_BACKUP` | not set | Set it to `1` for one start only, in the shell, to start without the backup before a schema upgrade when that backup fails. Do not put it in `.env`. |
 | `DATABASE_URL` | the bundled database: `postgres://soldeck:<SOLDECK_DB_PASSWORD>@127.0.0.1:<SOLDECK_DB_PORT>/soldeck` | Connect to your own PostgreSQL: `postgres://user:password@host:port/db`. That user must be able to create tables. When set, `pnpm setup:local` does not start Docker and ignores `SOLDECK_DB_PORT`. |
@@ -41,6 +40,13 @@ Every `SOLDECK_` variable Soldeck reads is listed below. When a `SOLDECK_` varia
 | `SOLDECK_TOFU_BIN` | `tofu` on `PATH` | Full path to the OpenTofu program when `tofu` is not on `PATH`. Quotes around the value are fine. A relative path is read from the Soldeck folder. It must be the program itself (`tofu.exe` on Windows): a `.cmd` or `.bat` file is refused, because Soldeck starts OpenTofu directly, without a shell. On Windows, a path that starts with a slash and names no drive is read on the drive of the Soldeck folder, and a drive without a folder (`C:tofu.exe`) is refused. `pnpm doctor` and the worker read it the same way. |
 | `COMPOSE_PROJECT_NAME` | the folder name | Docker Compose project name, which names the database container and its volume. Set it for a second copy, or when you move Soldeck to a folder with another name. |
 | `NO_COLOR` | unset | Any non-empty value turns off terminal colours in `pnpm start`, `pnpm setup:local` and `pnpm doctor`. |
+
+#### The database password
+
+- PostgreSQL reads `SOLDECK_DB_PASSWORD` only when it creates its data. Changed by hand, the database keeps the password it has and Soldeck could no longer sign in.
+- Installs from before this setting keep the old shared password (`soldeck`) until you run `pnpm setup:local` with Soldeck stopped. That changes the database's password to a new random one and keeps your data, and writes the password to `.env` only once the database has it; `pnpm doctor` warns until then.
+- A value set only in your shell is written to `.env` too.
+- When the database belongs to another Soldeck folder's Compose project, change it from that folder and copy the line.
 
 ### Google sign-in
 
@@ -59,7 +65,9 @@ You only need these for deploys from GitHub. See [GitHub App](github-app.md) and
 - The GitHub App: `SOLDECK_GITHUB_APP_CREDENTIALS_FILE`, or `SOLDECK_GITHUB_APP_CLIENT_ID`, `SOLDECK_GITHUB_APP_CLIENT_SECRET`, `SOLDECK_GITHUB_APP_SLUG` and `SOLDECK_GITHUB_APP_PRIVATE_KEY`; and `SOLDECK_GITHUB_APP_BASE_URL`.
 - The source bucket: `SOLDECK_GITHUB_APP_SOURCE_BUCKET`, `SOLDECK_GITHUB_APP_SOURCE_BUCKET_PROJECT`.
 - Pushes through a webhook receiver for the App: `SOLDECK_GITHUB_APP_WEBHOOK_SUBSCRIPTION`, `SOLDECK_GITHUB_APP_WEBHOOK_SECRET_VERSION`.
-- Pushes through a webhook receiver for one repository: `SOLDECK_GITHUB_WEBHOOK_SUBSCRIPTION`, `SOLDECK_GITHUB_WEBHOOK_SECRET_VERSION`, `SOLDECK_GITHUB_WEBHOOK_URL`, `SOLDECK_GITHUB_WEBHOOK_REPOSITORY`, `SOLDECK_GITHUB_WEBHOOK_SECRET`, `SOLDECK_GITHUB_TOKEN`.
+- Pushes through a webhook receiver for one repository: `SOLDECK_GITHUB_WEBHOOK_SUBSCRIPTION`, `SOLDECK_GITHUB_WEBHOOK_SECRET_VERSION`, `SOLDECK_GITHUB_WEBHOOK_URL`, `SOLDECK_GITHUB_WEBHOOK_REPOSITORY`, `SOLDECK_GITHUB_TOKEN`.
+
+The webhook secret itself is never in `.env`: the worker reads it from the Secret Manager version that `SOLDECK_GITHUB_WEBHOOK_SECRET_VERSION` (or `SOLDECK_GITHUB_APP_WEBHOOK_SECRET_VERSION`) names, and the receiver gets it as `GITHUB_WEBHOOK_SECRET` from Secret Manager.
 
 ### Advanced and legacy
 
@@ -91,6 +99,20 @@ For settings from earlier versions that are now ignored, see [Signing in](signin
 | `TEST_DATABASE_URL` | the bundled database | The PostgreSQL server where the test suite creates throw-away databases. See [CONTRIBUTING.md](../CONTRIBUTING.md). |
 | `SOLDECK_USE_FAKE_CLOUD` | unset | Set to `true` to make the web app and worker use built-in fakes without calling Google Cloud. Every screen that reads Google Cloud answers from the fakes then, even when this computer has a real gcloud sign-in. For development only. |
 | `SOLDECK_LIVE_SMOKE_PROJECT_ID` | unset | Throw-away project for the opt-in live tests. See [CONTRIBUTING.md](../CONTRIBUTING.md). Live tests read more `SOLDECK_LIVE_*` variables (such as region, image and switches that turn single tests on); each test file under `tests/smoke/` names the ones it reads. |
+| `SOLDECK_BROWSER_*` | see the file | The browser smoke test (`pnpm test:browser`) reads its port, database name and server kind from these. `tests/browser/settings.ts` lists them; it refuses port 3000 and the database `soldeck`. |
+
+### Set by Soldeck itself, or read only by its tests
+
+You do not set these. They are listed so that every name the code reads appears on this page.
+
+| Variable | Who sets it | What it does |
+|---|---|---|
+| `SOLDECK_BUILD_SKIP_TYPE_CHECK` | `pnpm start`, for the build it runs | Builds the web app without the type check, which `pnpm typecheck` and CI already ran. `pnpm build` keeps the check. |
+| `SOLDECK_MIGRATION_BACKUP_CHECKED` | `pnpm start`, for the web app and worker it starts | Tells them the backup before a schema upgrade was already decided, so they do not take it again. |
+| `SOLDECK_MIGRATION_CORRELATION_ID` | Soldeck, on a pre-deploy migration job run in Google Cloud | A marker on the job execution that ties it to one deployment, so Soldeck can find that run again. |
+| `SOLDECK_PROVIDER_CACHE_DIR` | the test suite | Moves the OpenTofu provider cache (default `.local/opentofu-providers`). |
+| `SOLDECK_LOCK_HOLDER_DIR` | the test suite | Moves the notes of the records locks this computer holds (default `.local/tofu-lock-holders`). |
+| `SOLDECK_ROOT_ENV` | the browser smoke test | `off` leaves the root `.env` out, so the test server uses only its own settings. |
 
 ## Commands
 
@@ -98,8 +120,8 @@ Run these commands in the repository root.
 
 | Command | What it does |
 |---|---|
-| `pnpm setup:local` | Checks your tools and prints the fix for anything missing. Creates `.env` from `.env.example` when there is none, and keeps `.env` readable by you only (mode `600`; on Windows an access list with only you, the file's owner, SYSTEM and Administrators), because it holds the database password. `pnpm start` does the same for an existing `.env`. Starts PostgreSQL in Docker (`docker compose up -d --wait`) unless `DATABASE_URL` points to your own database, and gives it a random password kept in `.env` (`SOLDECK_DB_PASSWORD`). An existing `.env` gets only that one line added, and only when it is missing; no other byte changes. It leaves a database that belongs to another folder's Compose project alone, and does not change the password while Soldeck runs. Safe to run again. It is not called `pnpm setup` because pnpm already has a command with that name. |
-| `pnpm start` | Builds the web app first when its files changed since the last build (after installing, updating or `pnpm install`; one to three minutes, output in `.local/logs/web-build.log`). Then runs the web app's production build and the worker in one terminal, with lines prefixed `[web]` and `[worker]`. Prints "Soldeck is ready" when up, with a one-time link that opens Soldeck and links your browser to it. While no browser is linked yet, it also opens that link in your default browser. Press Ctrl-C to stop both and wait until they exit; press Ctrl-C again to force it. If one exits, the other stops too. |
+| `pnpm setup:local` | Checks your tools and prints the fix for anything missing, creates or completes `.env`, and starts PostgreSQL in Docker with a random password. Safe to run again. Details in [What pnpm setup:local does](#what-pnpm-setuplocal-does). |
+| `pnpm start` | Builds the web app when its files changed, then runs the web app's production build and the worker in one terminal. Details in [What pnpm start does](#what-pnpm-start-does). |
 | `pnpm start --port <port>` | Starts Soldeck on another web port. Overrides `SOLDECK_WEB_PORT`. |
 | `pnpm start --open`, `pnpm start --no-open` | `--open` opens the one-time link in your default browser also when a browser is already linked. `--no-open` opens none, also the first time. `SOLDECK_OPEN_BROWSER=0` wins over `--open`. |
 | `pnpm doctor` | Checks tools, Google sign-in, database, its password and schema version, install id, and whether the web app and worker are running. Changes nothing, and exits with an error if a check fails. A Docker that does not answer within 90 seconds is reported as such (not as stopped); while the database already answers, that is only a warning. |
@@ -112,11 +134,28 @@ Run these commands in the repository root.
 
 Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm start`, with the development server instead of the production build. Contributor checks (`pnpm typecheck`, `pnpm build`, `pnpm test`) are in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
+### What pnpm setup:local does
+
+- Checks your tools and prints the fix for anything missing.
+- Creates `.env` from `.env.example` when there is none, and keeps `.env` readable by you only (mode `600`; on Windows an access list with only you, the file's owner, SYSTEM and Administrators), because it holds the database password. `pnpm start` does the same for an existing `.env`.
+- Starts PostgreSQL in Docker (`docker compose up -d --wait`) unless `DATABASE_URL` points to your own database, and gives it a random password kept in `.env` (`SOLDECK_DB_PASSWORD`).
+- An existing `.env` gets only that one line added, and only when it is missing; no other byte changes.
+- It leaves a database that belongs to another folder's Compose project alone, and does not change the password while Soldeck runs.
+- It is not called `pnpm setup` because pnpm already has a command with that name.
+
+### What pnpm start does
+
+- Builds the web app first when its files changed since the last build (after installing, updating or `pnpm install`; one to three minutes, output in `.local/logs/web-build.log`).
+- Then runs the web app's production build and the worker in one terminal, with lines prefixed `[web]` and `[worker]`.
+- Prints "Soldeck is ready" when up, with a one-time link that opens Soldeck and links your browser to it. While no browser is linked yet, it also opens that link in your default browser.
+- Press Ctrl-C to stop both and wait until they exit; press Ctrl-C again to force it. If one exits, the other stops too.
+
 ## Settings in the app
 
-**Settings** in the sidebar has four sections. Settings for a single project live on that project's own **Settings** tab.
+**Settings** in the sidebar has four sections, and a fifth when it applies. Settings for a single project live on that project's own **Settings** tab.
 
 - **Google account.** Shows the account Soldeck is signed in as, since when, and where the sign-in is kept. You can click **Sign out**, **Switch account** or **Sign out and revoke Google access on this computer…**. See [Signing in](signing-in.md).
+- **Projects you can no longer reach (N).** Shown only while Soldeck stores projects that Google Cloud no longer shows to this account. See [Projects](project-removal.md#projects-you-can-no-longer-reach).
 - **Privacy on screen.** Has two switches:
   - **Hide sensitive details** is on by default. It blurs email addresses, account and organisation IDs, local file paths, database addresses and GitHub account names. Click a blurred value, or press Enter or Space on it, to show it. The account menu has the same switch as **Hide sensitive details** / **Show sensitive details**.
   - **Also hide project IDs** is off by default. It blurs GCP project IDs and removes them from page titles in the browser tab.
@@ -125,7 +164,7 @@ Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm sta
 - **Expensive changes.** The amount, in US dollars a month, above which Soldeck asks "Are you sure?" before a change that adds to the estimated fixed charges. The default is $100; 0 asks about every change that adds a fixed charge. Choose **Save amount**. It is saved in Soldeck's database for this whole install and recorded in **Activity**. See [Billing and cost](billing-and-cost.md#asking-before-an-expensive-change).
 - **Install.** Shows this install's id with **Copy**, and what to do after restoring or copying a database. See [Multiple installs](multiple-installs.md).
 
-**System health** at the bottom of the sidebar shows whether Soldeck is ready: the database, schema version, worker, local-only configuration and Google sign-in.
+**System health** at the bottom of the sidebar shows whether Soldeck is ready: the database, schema version, worker, local-only configuration, Google sign-in and the newest local backup. See [Back up and restore](backup-and-restore.md).
 
 ## Running a second copy
 
@@ -142,3 +181,10 @@ SOLDECK_WEB_PORT=3001
 If the Compose project name already belongs to another checkout, `pnpm setup:local` refuses to start the database and tells you to set these three.
 
 Both copies share the same Google sign-in on this computer. Two copies can manage the same project: each manages only what it deployed and shows the other copy's resources read-only. Never run two copies from copies of the same database. See [Multiple installs](multiple-installs.md).
+
+## Related pages
+
+- [Getting started](getting-started.md): the first setup, which writes `.env`.
+- [Fix a problem](troubleshooting.md): what to do when a setting is wrong or missing.
+- [Multiple installs](multiple-installs.md): running more than one copy.
+- [Back up and restore](backup-and-restore.md): the backup settings in use.

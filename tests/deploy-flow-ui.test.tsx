@@ -25,6 +25,7 @@ import {
   DEFAULT_SERVICE_SIZING, isApprovedImageDigest, serviceNameFromImage,
 } from '../apps/web/src/components/services/container-image-deploy-model';
 import { DeployFlow } from '../apps/web/src/components/services/deploy-flow';
+import { CREATE_DESCRIPTION } from '../apps/web/src/components/workspace/resource-form-model';
 import {
   ADOPTED_SERVICE_REASON, EXTERNAL_SERVICE_REASON, deployTargetServices, type DeployTargetService,
 } from '../apps/web/src/components/services/deploy-target';
@@ -143,6 +144,8 @@ describe('Deploy flow: source step', () => {
     expect(within(screen.getByTestId('blueprint-footer')).getByRole('link', { name: 'Start from a blueprint' }).getAttribute('href'))
       .toBe('/blueprints?projectId=t-1&environmentId=env-1&from=deploy');
 
+    // The image card names every registry Soldeck deploys from (docs/images-and-registries.md).
+    expect(screen.getByText('An image from Artifact Registry, or a public one from Docker Hub, ghcr.io or quay.io, by tag or digest.')).toBeTruthy();
     fireEvent.click(screen.getByRole('radio', { name: /Container image/ }));
     expect(screen.queryByTestId('github-form')).toBeNull();
     expect(screen.getByLabelText(/^Image to deploy$/)).toBeTruthy();
@@ -866,5 +869,12 @@ describe('/blueprints preselection', () => {
   it('drops an environment that is not in the selected project', async () => {
     render(await BlueprintsPage({ searchParams: Promise.resolve({ targetId: 't-1', environmentId: 'env-9' }) }));
     expect(pageClientMock).toHaveBeenCalledWith(expect.objectContaining({ initialTargetId: 't-1', initialEnvironmentId: null }));
+  });
+});
+
+describe('the New Service form', () => {
+  it('says a new service takes an image by tag or digest, or a Git source, from Deploy', () => {
+    expect(CREATE_DESCRIPTION.service).toContain('use Deploy: an image by tag or digest, or a Git source.');
+    expect(CREATE_DESCRIPTION.service).not.toContain('stage an image digest');
   });
 });
