@@ -81,6 +81,10 @@ const ACTION_LABELS: Record<string, string> = {
 
   // Structural changes & blueprints
   blueprint_launch: 'Launch blueprint',
+  blueprint_setup_completed: 'Set up blueprint database',
+  blueprint_setup_failed: 'Blueprint database setup stopped',
+  blueprint_setup_waiting: 'Blueprint database setup waits',
+  blueprint_setup_retry: 'Try blueprint database setup again',
   structural_plan_requested: 'Preview resource change',
   structural_change_confirmed: 'Confirm resource change',
   structural_setup_required: 'Wait for records bucket approval',
@@ -319,6 +323,10 @@ const ACTION_CATEGORIES: Record<string, ActivityEventCategory> = {
   environment_teardown_recovery_requested: 'infrastructure',
   environment_teardown_recovery_required: 'infrastructure',
   blueprint_launch: 'infrastructure',
+  blueprint_setup_completed: 'infrastructure',
+  blueprint_setup_failed: 'infrastructure',
+  blueprint_setup_waiting: 'infrastructure',
+  blueprint_setup_retry: 'infrastructure',
   structural_plan_requested: 'infrastructure',
   structural_change_confirmed: 'infrastructure',
   structural_setup_required: 'infrastructure',

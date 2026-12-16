@@ -49,20 +49,26 @@ describe('Blueprint application images', () => {
       resourceKey: 'n8n', serviceName: 'demo-n8n', reference: 'docker.io/n8nio/n8n:3.6.4',
     });
     const definition = BLUEPRINT_CATALOG.find(blueprint => blueprint.id === 'n8n-automation')!;
-    expect(definition.limitations.join(' ')).toMatch(/discards that disk/);
-    expect(definition.postDeploySteps.join(' ')).toMatch(/DB_TYPE=postgresdb/);
+    // Its data is in the database the launch connects: no manual steps for the database or the key.
+    expect(definition.limitations.join(' ')).toMatch(/keeps workflows and credentials in the PostgreSQL database the launch creates/);
+    expect(definition.postDeploySteps.join(' ')).toMatch(/Nothing to do by hand/);
+    expect(definition.postDeploySteps.join(' ')).not.toMatch(/create a secret/i);
+    expect(definition.setup?.secrets.map(secret => secret.variable)).toEqual(['N8N_ENCRYPTION_KEY', 'DB_POSTGRESDB_PASSWORD']);
   });
 
-  it('Umami listens on 3000 and is not deployed at launch, because it does not start without DATABASE_URL and APP_SECRET', () => {
+  it('Umami listens on 3000 and deploys at launch once the setup gave it DATABASE_URL and APP_SECRET', () => {
     const resources = expandBlueprint('self-hosted-analytics', { stackPrefix: 'demo' }, randomUUID());
     const service = resources.find(resource => resource.key === 'analytics');
     if (service?.resourceType !== 'service') throw new Error('no analytics service');
     expect(service.spec).toMatchObject({ port: 3000, memoryPreset: '1Gi' });
     expect(service.spec.env).toBeUndefined();
-    expect(blueprintLaunchImage('self-hosted-analytics', resources)).toBeNull();
+    expect(blueprintLaunchImage('self-hosted-analytics', resources)).toEqual({
+      resourceKey: 'analytics', serviceName: 'demo-analytics', reference: 'docker.io/umamisoftware/umami:3.5.1',
+    });
     const definition = BLUEPRINT_CATALOG.find(blueprint => blueprint.id === 'self-hosted-analytics')!;
-    expect(definition.image?.deployOnLaunch).toBe(false);
-    expect(definition.postDeploySteps.join(' ')).toMatch(/DATABASE_URL and APP_SECRET/);
+    expect(definition.image?.deployOnLaunch).toBe(true);
+    expect(definition.setup?.secrets.map(secret => secret.variable)).toEqual(['DATABASE_URL', 'APP_SECRET']);
+    expect(definition.postDeploySteps.join(' ')).toMatch(/admin \/ umami/);
   });
 
   it('the other services keep the shared defaults', () => {

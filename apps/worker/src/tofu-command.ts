@@ -237,6 +237,23 @@ function networkCleanupDelays(detail: string): { messages: string[]; retryAfterS
   return { messages, retryAfterSeconds };
 }
 
+/**
+ * A failed teardown step that only waits for Google Cloud to release network pieces (a Cloud Run
+ * Direct VPC egress address still in the subnet, a private service connection Cloud SQL still uses),
+ * said as such; null for any other failure. A teardown runs `tofu destroy`, or `tofu apply` of its
+ * saved destroy plan (opentofu-destroy-runner.ts), so both use it.
+ */
+export function teardownNetworkDelay(failure: unknown): TeardownNetworkDelayError | null {
+  if (!(failure instanceof OpenTofuCommandError)) return null;
+  const delays = networkCleanupDelays(failure.detail);
+  if (!delays.messages.length) return null;
+  return new TeardownNetworkDelayError([
+    'Environment teardown is incomplete. Billable workloads may already have been deleted, but Google Cloud still reports networking resources in use.',
+    ...delays.messages,
+    'Verify that the workloads using the network have been removed. Retry teardown after Google Cloud releases the network resources.',
+  ].join(' '), delays.retryAfterSeconds, { cause: failure });
+}
+
 const REDACTED = '[redacted]';
 const LOCAL_PATH = '[local path]';
 const EMAIL = '[email address]';
@@ -530,15 +547,7 @@ export function mapTofuCommandError(args: readonly string[], error: TofuProcessE
       ? 'Google Cloud refused to make the service Public: an organization policy (domain restricted sharing) does not allow access for anyone on the internet. Choose Authenticated instead, or ask your organization administrator. '
       : refusal ? `${/^Google Cloud refused/.test(refusal) ? '' : 'Google Cloud refused this change: '}${refusal} ` : '';
     const failure = new OpenTofuCommandError(limitMessage(`${lead}OpenTofu ${step} failed: ${detail}`), detail);
-    const delays = args[0] === 'destroy' ? networkCleanupDelays(detail) : { messages: [], retryAfterSeconds: 20 * 60 };
-    if (delays.messages.length > 0) {
-      return new TeardownNetworkDelayError([
-        'Environment teardown is incomplete. Billable workloads may already have been deleted, but Google Cloud still reports networking resources in use.',
-        ...delays.messages,
-        'Verify that the workloads using the network have been removed. Retry teardown after Google Cloud releases the network resources.',
-      ].join(' '), delays.retryAfterSeconds, { cause: failure });
-    }
-    return failure;
+    return (args[0] === 'destroy' && teardownNetworkDelay(failure)) || failure;
   }
   return new TofuCommandFailure(`OpenTofu ${step} failed. Check what your Google account can do in this project, the APIs that are on, and the resource configuration.`);
 }

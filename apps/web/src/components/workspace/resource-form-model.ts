@@ -11,6 +11,7 @@ import {
 } from '../../../../../packages/core/src/managed-extras';
 import type { JobBucketValues, KeyValueRow } from './job-bucket-fields';
 import { cronScheduleProblem } from '../../../../../packages/core/src/cron-schedule';
+import { databaseTierProblem } from '../../../../../packages/core/src/cloud-sql-tiers';
 import { errorMessage } from '@/lib/api';
 import {
   RESOURCE_KINDS, bucketStorageClasses, cpuPresets, databaseTiers, memoryPresets,
@@ -20,6 +21,7 @@ import { NEW_SERVICE_DEFAULTS } from './service-defaults';
 import { serviceEnvFromRows, serviceEnvProblem } from './service-env-fields';
 import { DEFAULT_EXPOSURE, exposureFromSpec, exposureSpec, type ServiceExposure } from '@/components/services/service-exposure';
 import { specList, specNumber, specText } from './resource-list';
+import { secretVariablesForRequest } from '@/components/secrets/secret-variables-model';
 
 /* ------------------------------------------------------------------ */
 /* Form values                                                         */
@@ -59,6 +61,8 @@ export interface FormValues extends JobBucketValues {
   memoryPreset: typeof memoryPresets[number];
   maxConcurrency: string;
   requestTimeoutSeconds: string;
+  /** Service only: CPU stays allocated between requests (`cpuAlwaysAllocated`). */
+  cpuAlwaysAllocated: boolean;
   minInstances: string;
   maxInstances: string;
   command: string;
@@ -88,6 +92,8 @@ export interface FormValues extends JobBucketValues {
   externalDatabaseIds: string[];
   /** Services of this Environment that may call this service (`invokers`). */
   invokers: string[];
+  /** Secret only: the variable name chosen for each bound workload; empty or missing means the default. */
+  variables: Record<string, string>;
 }
 
 export function pick<T extends string>(value: unknown, options: readonly T[], fallback: T): T {
@@ -185,6 +191,11 @@ export function initialValues(resource?: WorkspaceResource): FormValues {
     boundWorkloads: [...new Set(specList(spec.boundWorkloads))],
     externalDatabaseIds: [...new Set(specList(spec.externalDatabaseIds))],
     invokers: [...new Set(specList(spec.invokers))],
+    cpuAlwaysAllocated: spec.cpuAlwaysAllocated === true,
+    variables: spec.variables && typeof spec.variables === 'object' && !Array.isArray(spec.variables)
+      ? Object.fromEntries(Object.entries(spec.variables as Record<string, unknown>).flatMap(([workload, name]) =>
+        typeof name === 'string' ? [[workload, name] as const] : []))
+      : {},
     env: Array.isArray(spec.env)
       ? spec.env.flatMap(item => item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string'
         ? [{ key: (item as { name: string }).name, value: String((item as { value?: unknown }).value ?? '') }] : [])
@@ -249,6 +260,8 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
         env: serviceEnvFromRows(values.env),
         // Always sent, so clearing the last one removes its permission too. Internal allows none.
         invokers: values.exposure === 'internal' ? [] : values.invokers,
+        // Sent when on, so saving the form keeps it (an n8n Blueprint's service needs it); off is the default.
+        ...(values.cpuAlwaysAllocated ? { cpuAlwaysAllocated: true } : {}),
       };
     case 'job': {
       const schedule = values.schedule.trim();
@@ -303,7 +316,8 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
       };
     }
     case 'secret':
-      return { name, boundWorkloads };
+      // Always sent, so the names the form shows are the names saved (a name left empty is the default).
+      return { name, boundWorkloads, variables: secretVariablesForRequest(boundWorkloads, values.variables) };
     case 'bucket': {
       const deleteAfterDays = optionalWholeNumber(values.deleteAfterDays);
       const noncurrentVersionsToKeep = values.versioning ? optionalWholeNumber(values.noncurrentVersionsToKeep) : undefined;
@@ -349,6 +363,8 @@ interface DatabaseValidationContext {
   region: string;
   minStorageGb?: number;
   minPostgresMajor?: number;
+  /** An applied database: its tier, which it keeps even where this table says Cloud SQL does not offer it. */
+  appliedTier?: string;
   knownExternalDatabaseIds?: ReadonlySet<string>;
 }
 
@@ -413,6 +429,9 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
       if (databaseContext?.region && parsed.preferredZone && !parsed.preferredZone.startsWith(databaseContext.region + '-')) {
         return `Choose a zone in ${databaseContext.region}.`;
       }
+      const tierProblem = databaseContext?.region && parsed.tierPreset !== databaseContext.appliedTier
+        ? databaseTierProblem(parsed.tierPreset, databaseContext.region) : null;
+      if (tierProblem) return tierProblem;
       if (databaseContext?.minStorageGb !== undefined && parsed.storageGb < databaseContext.minStorageGb) {
         return 'Cloud SQL storage cannot be reduced.';
       }

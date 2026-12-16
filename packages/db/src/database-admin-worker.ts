@@ -2,10 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import {
-  ADMIN_RECOVERY_CODES,
-  unavailableReadMessage,
-  DatabaseAdminError,
-  DatabaseAdminProviderError,
+  ADMIN_RECOVERY_CODES, unavailableReadMessage, DatabaseAdminError, DatabaseAdminProviderError,
   type AdminMutationRecord,
   type CutoverConsumerSnapshot,
   type CutoverStrategy,
@@ -20,6 +17,7 @@ import { withoutPlainEnv, type StructuralChangeDiff } from '../../core/src/manag
 import type { CloudSqlOperationHandle } from '../../core/src/operations';
 import { managedResources } from './managed-resources';
 import { backgroundHiddenTargets, runBackgroundSweep } from './background-work';
+import { runBlueprintSetupWorker } from './internal/blueprint-setup';
 
 export interface MutationRow {
   organization_id: string; id: string; database_id: string; cloud_target_id: string;
@@ -1488,4 +1486,6 @@ export async function runDatabaseAdminWorker(
   await boss.createQueue(queue);
   await boss.schedule(queue, '* * * * *');
   await runBackgroundSweep(boss, queue, () => reconcileDatabaseAdminMutations(pool, port, boss, dependencies));
+  // A Blueprint launch's database user, logical database and generated secret values (docs/blueprints.md).
+  await runBlueprintSetupWorker(pool, boss, port);
 }

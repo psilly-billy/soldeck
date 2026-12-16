@@ -6,6 +6,8 @@ import type { EnvironmentDestroyContext } from '../packages/core/src/audit-teard
 import { GcpOpenTofuStructuralAdapter } from '../apps/worker/src/opentofu-runner';
 import { artifactJson, readArtifact, structuralPlanKey } from '../packages/gcp/src/structural-artifact-store';
 import { InMemoryStructuralArtifactStore } from '../packages/gcp/src/fakes/structural-artifact-store';
+import { IamPolicyBusyError } from '../packages/gcp/src/runtime-iam-reconciler';
+import { TEARDOWN_GOOGLE_BUSY_RETRIES, TEARDOWN_GOOGLE_BUSY_WAIT_MS } from '../packages/core/src/audit-teardown';
 
 const context: EnvironmentDestroyContext = {
   teardownId: 'teardown-1', organizationId: 'org-1', environmentId: 'env-1', environmentName: 'production',
@@ -20,16 +22,17 @@ const subnet = { address: 'google_compute_subnetwork.private', type: 'google_com
 async function withDestroyPlan(
   run: (fixture: Awaited<ReturnType<typeof fixtureFor>>) => Promise<void>,
   hasInitialState = true,
+  sleep?: (ms: number) => Promise<void>,
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'soldeck-destroy-plan-'));
   try {
-    await run(await fixtureFor(directory, hasInitialState));
+    await run(await fixtureFor(directory, hasInitialState, sleep));
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
 }
 
-async function fixtureFor(workDirectory: string, hasInitialState: boolean) {
+async function fixtureFor(workDirectory: string, hasInitialState: boolean, sleep?: (ms: number) => Promise<void>) {
   const store = new InMemoryStructuralArtifactStore();
   const setState = async (serial: number) => {
     const current = await readArtifact(store, backendState);
@@ -77,7 +80,7 @@ async function fixtureFor(workDirectory: string, hasInitialState: boolean) {
   });
   const runner = new GcpOpenTofuStructuralAdapter({
     artifactStore: store, stateBucket: 'soldeck-state', workDirectory, execute,
-    accessToken: async () => 'test-token', reconcileRuntimeIam,
+    accessToken: async () => 'test-token', reconcileRuntimeIam, ...(sleep ? { sleep } : {}),
   });
   const plan = await runner.planEnvironmentDestroy(context);
   const prefix = structuralPlanKey(context, plan.planRef);
@@ -185,4 +188,44 @@ test('the runner takes the records lock itself for each locking command and leav
     // The apply failed (its connection was lost); its lock is still removed once the command has ended.
     expect(await readArtifact(store, lockKey)).toBeNull();
   });
+});
+
+// Live: a teardown stopped on a 429 from the project IAM policy read ("Could not inspect project IAM policy … (HTTP 429)")
+// after the read's own short retries, before anything was deleted. Inside a started destroy the job cannot run again,
+// so the runner waits a minute and runs the IAM step again, a few times, before it stops.
+const iamBusy = () => new IamPolicyBusyError('Could not inspect project IAM policy for "project-1" to reconcile '
+  + 'roles/cloudsql.instanceUser (HTTP 429). Google Cloud is limiting requests from your account right now (HTTP 429, a per-minute quota), '
+  + 'also after trying again for a while. Wait a minute, then try again.');
+
+test('a teardown IAM step Google was too busy for waits a minute and runs again, then the destroy goes on', async () => {
+  const sleep = vi.fn(async () => {});
+  await withDestroyPlan(async ({ runner, plan, execute, reconcileRuntimeIam }) => {
+    reconcileRuntimeIam.mockRejectedValueOnce(iamBusy()).mockRejectedValueOnce(iamBusy());
+    await runner.destroyEnvironment(context, plan);
+    expect(sleep.mock.calls).toEqual([[TEARDOWN_GOOGLE_BUSY_WAIT_MS, expect.anything()], [TEARDOWN_GOOGLE_BUSY_WAIT_MS, expect.anything()]]);
+    // Two busy tries, the pre-apply revoke that worked, and the cleanup after the apply.
+    expect(reconcileRuntimeIam).toHaveBeenCalledTimes(4);
+    expect(execute.mock.calls.filter(([args]) => args[0] === 'apply')).toHaveLength(1);
+  }, true, sleep);
+});
+
+test('a teardown IAM step Google stays too busy for stops after the last try, with the message from Google', async () => {
+  const sleep = vi.fn(async () => {});
+  await withDestroyPlan(async ({ runner, plan, execute, reconcileRuntimeIam }) => {
+    reconcileRuntimeIam.mockRejectedValue(iamBusy());
+    await expect(runner.destroyEnvironment(context, plan)).rejects.toThrow('(HTTP 429)');
+    expect(reconcileRuntimeIam).toHaveBeenCalledTimes(TEARDOWN_GOOGLE_BUSY_RETRIES + 1);
+    expect(sleep).toHaveBeenCalledTimes(TEARDOWN_GOOGLE_BUSY_RETRIES);
+    expect(execute.mock.calls.some(([args]) => args[0] === 'apply')).toBe(false);
+  }, true, sleep);
+});
+
+test('a teardown IAM step Google refused is not tried again', async () => {
+  const sleep = vi.fn(async () => {});
+  await withDestroyPlan(async ({ runner, plan, reconcileRuntimeIam }) => {
+    reconcileRuntimeIam.mockRejectedValue(new Error('Could not inspect project IAM policy for "project-1" (HTTP 403).'));
+    await expect(runner.destroyEnvironment(context, plan)).rejects.toThrow('(HTTP 403)');
+    expect(reconcileRuntimeIam).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  }, true, sleep);
 });

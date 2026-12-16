@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { LoaderCircle, Rocket } from 'lucide-react';
+import { blueprintCostResources, databaseTiersIn } from '@soldeck/core';
 import type {
   BlueprintDefinition,
   BlueprintLaunchResponse,
@@ -20,11 +21,12 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { errorMessage, isAbortError, isOverrideCancelled, sendJson, sendWithOverrides } from '@/lib/api';
 import { workspaceHref } from '@/lib/workspace-urls';
 import {
-  blueprintPermissions, blueprintResourceSummary, defaultBlueprintParams, newBlueprintRequestId,
+  blueprintPermissions, blueprintResourceSummary, blueprintTierIn, defaultBlueprintParams, newBlueprintRequestId,
 } from './blueprints-model';
 import { InlineAlert, StatusPill } from './primitives';
 import { CostEstimatePanel } from './cost-estimate-panel';
 import { BlueprintImageNote } from './blueprint-image';
+import { BlueprintSetupNote } from './blueprint-setup';
 import { isTagMovedRefusal, withExpectedDigest, type ResolvedImage } from '@/lib/image-api';
 
 const PREVIEW_DEBOUNCE_MS = 220;
@@ -112,7 +114,7 @@ export function BlueprintLaunchSheet({
     const nextEnvId = requestedEnv?.id ?? preferredTarget?.defaultEnvironmentId ?? preferredTarget?.environments[0]?.id ?? '';
     setSelectedTargetId(nextTargetId);
     setSelectedEnvId(nextEnvId);
-    setParams(defaultBlueprintParams(blueprint));
+    setParams(defaultBlueprintParams(blueprint, preferredTarget?.region));
     setPublicConfirmed(false);
     setRequestId(newBlueprintRequestId());
   }, [blueprint, initialEnvironmentId, initialTargetId, targets]);
@@ -215,6 +217,8 @@ export function BlueprintLaunchSheet({
     setSelectedTargetId(nextTargetId);
     const target = targets.find(item => item.id === nextTargetId) ?? null;
     setSelectedEnvId(target?.defaultEnvironmentId ?? target?.environments[0]?.id ?? '');
+    // A tier Cloud SQL does not offer in the new project's region moves to the smallest one it offers.
+    setParams(prev => prev.databaseTier ? { ...prev, databaseTier: blueprintTierIn(prev.databaseTier, target?.region) } : prev);
   }
 
   function handleSelectEnvironment(nextEnvId: string) {
@@ -382,6 +386,7 @@ export function BlueprintLaunchSheet({
                   );
                 }
                 if (param.key === 'databaseTier') {
+                  const offered = selectedTarget?.region ? databaseTiersIn(selectedTarget.region) : param.options;
                   return (
                     <label key={param.key} className="grid gap-1 font-medium text-foreground">
                       <span>{param.label}</span>
@@ -392,8 +397,30 @@ export function BlueprintLaunchSheet({
                         className="h-8 rounded-md border border-input bg-background px-2 font-mono text-xs"
                         onChange={event => updateParams({ databaseTier: event.target.value as 'micro' | 'small' | 'medium' })}
                       >
-                        {param.options.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                        {param.options.map(opt => <option key={opt} value={opt} disabled={!offered.includes(opt)}>{opt}</option>)}
                       </select>
+                      {offered.length < param.options.length && (
+                        <span className="text-[11px] font-normal text-muted-foreground">
+                          Cloud SQL offers only {offered.join(' and ')} in {selectedTarget?.region}.
+                        </span>
+                      )}
+                    </label>
+                  );
+                }
+                if (param.key === 'pointInTimeRecovery') {
+                  return (
+                    <label key={param.key} className="flex items-start gap-2 text-foreground">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 shrink-0"
+                        checked={params.pointInTimeRecovery ?? param.default}
+                        disabled={submitting || !selectedEnv}
+                        onChange={event => updateParams({ pointInTimeRecovery: event.target.checked })}
+                      />
+                      <span className="grid gap-0.5">
+                        <span className="font-medium">{param.label}</span>
+                        <span className="text-[11px] text-muted-foreground">{param.help}</span>
+                      </span>
                     </label>
                   );
                 }
@@ -439,7 +466,7 @@ export function BlueprintLaunchSheet({
                 <h3 className="font-semibold text-foreground">Resources to provision ({preview.resources.length})</h3>
                 <ul className="grid gap-1.5">
                   {preview.resources.map(res => {
-                    const summary = blueprintResourceSummary(res);
+                    const summary = blueprintResourceSummary(res, new Set(preview.setup?.secrets.map(secret => secret.name)));
                     return (
                       <li key={res.key} className="grid gap-0.5 rounded-lg border border-border bg-muted/20 px-3 py-2">
                         <div className="flex items-center justify-between gap-2">
@@ -454,14 +481,16 @@ export function BlueprintLaunchSheet({
               </section>
             )}
 
+            {preview?.setup && <BlueprintSetupNote setup={preview.setup} />}
+
             {blueprint.image && (
               <BlueprintImageNote image={blueprint.image} projectId={selectedTarget?.id ?? null}
                 serviceName={preview?.resources.find(res => res.key === blueprint.image?.resourceKey)?.spec.name}
-                onResolved={setImageResolved} recheck={imageRecheck} />
+                onResolved={setImageResolved} recheck={imageRecheck} afterDatabase={Boolean(blueprint.setup)} />
             )}
 
             {preview && preview.resources.length > 0 && preview.cost && (
-              <CostEstimatePanel region={preview.cost.region} resources={preview.resources} />
+              <CostEstimatePanel region={preview.cost.region} resources={blueprintCostResources(blueprint.id, preview.resources)} />
             )}
 
             <section className="grid gap-1.5 rounded-lg border border-border bg-muted/20 p-3 text-xs">

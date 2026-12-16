@@ -852,7 +852,6 @@ interface TeardownState {
   errorMessage: string | null;
   recoveryReason: string | null;
   leased: boolean;
-  remainingBillableCount: number;
 }
 
 class EnvironmentChanged extends Error {}
@@ -901,7 +900,7 @@ export async function advanceApplicationDeletion(pool: Pool, boss: PgBoss, audit
 
   async function teardownState(teardownId: string): Promise<TeardownState | null> {
     const { rows: [state] } = await pool.query<TeardownState>(`SELECT status, error_message AS "errorMessage",
-        recovery_reason AS "recoveryReason", remaining_billable_count AS "remainingBillableCount",
+        recovery_reason AS "recoveryReason",
         coalesce(worker_lease_expires_at > clock_timestamp(), false) AS leased
       FROM environment_teardowns WHERE organization_id = $1 AND id = $2`, [organizationId, teardownId]);
     return state ?? null;

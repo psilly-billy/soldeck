@@ -7,6 +7,7 @@
  */
 import { DATABASE_MACHINES } from '../cost-estimate';
 import type { PlannedResource, WorkloadEnvVar } from '../managed-resources';
+import { secretVariableName } from '../managed-extras';
 import {
   createSummaryLine, databaseFlagLine, envChangeLine, labelLine, lifecycleRuleLines, lifecycleRuleWords, otherSettingsLine,
   settingChangeLine, settingValue, SETTING_LINE_INDENT, SETTING_WORDS, type SettingName,
@@ -28,6 +29,8 @@ const FIELDS: Record<Kind, Record<string, SettingName | readonly [SettingName, (
     port: 'port', cpuPreset: 'cpu', memoryPreset: 'memory', maxConcurrency: 'maxConcurrency', requestTimeoutSeconds: 'requestTimeout',
     minInstances: 'minInstances', maxInstances: 'maxInstances', ingress: 'ingress', allowUnauthenticated: 'publicAccess',
     invokers: ['callers', sorted], externalDatabaseIds: 'externalDatabases',
+    // As Cloud Run's `cpu_idle`: true while CPU is allocated only while handling requests.
+    cpuAlwaysAllocated: ['cpuAllocation', value => value !== true],
   },
   job: {
     command: 'command', args: 'args', cpuPreset: 'cpu', memoryPreset: 'memory', maxRetries: 'maxRetries',
@@ -69,6 +72,20 @@ function lifecycleRules(spec: Spec): string[] {
   ];
 }
 
+/**
+ * "  Variable name on web: DB_PASSWORD → DB_PASS", for each workload bound before and after whose
+ * variable name changes. A workload bound or unbound is on the "Used by" line instead.
+ */
+function secretVariableLines(before: Spec, after: Spec): string[] {
+  const name = String(after.name ?? before.name ?? '');
+  const bound = (spec: Spec) => Array.isArray(spec.boundWorkloads) ? spec.boundWorkloads as string[] : [];
+  return bound(after).filter(workload => bound(before).includes(workload)).sort().flatMap(workload => {
+    const was = secretVariableName({ name, variables: before.variables }, workload);
+    const now = secretVariableName({ name, variables: after.variables }, workload);
+    return was === now ? [] : [`${SETTING_LINE_INDENT}Variable name on ${workload}: ${was} → ${now}`];
+  });
+}
+
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** Settings that apply only while another is on; once it is off they read "not used" (as in the real preview). */
@@ -91,7 +108,7 @@ export function fakeSettingLines(kind: Kind, before: Spec, after: Spec): string[
   let other = 0;
   for (const field of new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (NOT_SETTINGS.has(field) || same(before[field], after[field])) continue;
-    if (field === 'env' || FLAG_FIELDS.has(field) || field === 'labels' || field === 'lifecycle') continue;
+    if (field === 'env' || FLAG_FIELDS.has(field) || field === 'labels' || field === 'lifecycle' || field === 'variables') continue;
     const mapped = FIELDS[kind][field];
     if (!mapped) { other += 1; continue; }
     const [setting, read] = typeof mapped === 'string' ? [mapped, (value: unknown) => value] as const : mapped;
@@ -117,6 +134,7 @@ export function fakeSettingLines(kind: Kind, before: Spec, after: Spec): string[
     const now = databaseFlags(after);
     for (const flag of new Set([...was.keys(), ...now.keys()])) lines.push(databaseFlagLine(flag, was.get(flag), now.get(flag)));
   }
+  if (kind === 'secret') lines.push(...secretVariableLines(before, after));
   if (kind === 'bucket') {
     const was = (before.labels ?? {}) as Record<string, string>;
     const now = (after.labels ?? {}) as Record<string, string>;
@@ -130,9 +148,9 @@ export function fakeSettingLines(kind: Kind, before: Spec, after: Spec): string[
 }
 
 const CREATE_SUMMARY: Record<Kind, string[]> = {
-  service: ['memoryPreset', 'cpuPreset', 'minInstances', 'maxInstances', 'port', 'ingress'],
+  service: ['memoryPreset', 'cpuPreset', 'cpuAlwaysAllocated', 'minInstances', 'maxInstances', 'port', 'ingress'],
   job: ['memoryPreset', 'cpuPreset', 'maxRetries', 'taskTimeoutSeconds'],
-  database: ['postgresVersion', 'tierPreset', 'storageGb', 'availabilityType', 'backupEnabled', 'deletionProtection'],
+  database: ['postgresVersion', 'tierPreset', 'storageGb', 'availabilityType', 'backupEnabled', 'pointInTimeRecovery', 'deletionProtection'],
   bucket: ['storageClass', 'versioning', 'publicAccessPrevention'],
   secret: [],
 };
@@ -143,6 +161,8 @@ export function fakeCreateLines(kind: Kind, spec: Spec): string[] {
     const mapped = FIELDS[kind][field];
     if (!mapped) return [];
     const [setting, read] = typeof mapped === 'string' ? [mapped, (value: unknown) => value] as const : mapped;
+    // Named only when CPU is always allocated, as in the real preview.
+    if (field === 'cpuAlwaysAllocated' && spec[field] !== true) return [];
     return [[setting, read(spec[field])] as const];
   }));
   return line ? [line] : [];

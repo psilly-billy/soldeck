@@ -81,6 +81,7 @@ You choose these settings when creating or editing a managed service. In the Dep
 | **Name** (**Service name** in the Deploy flow) | 1 to 48 lower-case letters, numbers or hyphens; starts with a letter, ends with a letter or number. Cannot be changed after creation. | Suggested from image or repo |
 | **Port** | Integer `1` to `65535`. | `8080` |
 | **CPU** | `1 vCPU` or `2 vCPU` (request-based CPU billing: CPU is allocated while handling requests). | `1 vCPU` |
+| **CPU always allocated** | In the service form of the **Resources** tab (not in the Deploy flow). On: CPU stays allocated while an instance runs, also between requests, for apps that work in the background (n8n does not start without it). Each instance is then charged for all the time it runs (Cloud Run's instance-based billing); with minimum instances `0` Cloud Run stops it within about 15 minutes of its last request. | Off |
 | **Memory** | `512Mi`, `1Gi`, `2Gi`, `4Gi`. `4Gi` requires `2 vCPU`. | `512Mi` |
 | **Minimum instances** | Integer `0` to `1000` (`0` scales to zero when idle). Must not exceed maximum instances. Each instance above `0` is kept warm and charged all month; the form shows about how much. | `0` |
 | **Maximum instances** | Integer `1` to `1000`. | `3` |

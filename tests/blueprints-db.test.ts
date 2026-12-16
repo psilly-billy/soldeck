@@ -23,7 +23,10 @@ test('preview is read-only and concurrent replay creates one complete launch', a
     // The approximate monthly cost of what it creates, in the project's region: the database is the fixed charge.
     const { cost } = await service.previewBlueprint(env.id, preview);
     expect(cost).toMatchObject({ region: 'us-central1', incomplete: false });
-    expect(cost.totalMonthlyUsd).toBeCloseTo(7.665 + 10 * 0.17, 2);
+    // With the one value the launch stores (DATABASE_URL, about $0.06 a month), rounded to cents.
+    expect(cost.totalMonthlyUsd).toBeCloseTo(7.665 + 10 * 0.17 + 0.06, 1);
+    expect(cost.resources.filter(item => item.resourceType === 'secret').map(item => [item.name, 'monthlyUsd' in item ? item.monthlyUsd : null]))
+      .toEqual([['demo-config', 0], ['demo-database-url', 0.06]]);
     expect(cost.resources.find(item => item.resourceType === 'database')).toMatchObject({
       name: 'demo-db', storageGrowth: { limitGb: 100, maxStorageMonthlyUsd: 17 },
     });
@@ -56,7 +59,7 @@ test('preview is read-only and concurrent replay creates one complete launch', a
     const [launch, replay] = launches;
     expect(launch.launchId).toBe(replay.launchId);
     expect(launch.change.resourceId).toBe(launch.resources[0].id);
-    expect(launch.resources.map(resource => resource.name)).toEqual(['demo-web', 'demo-db', 'demo-config']);
+    expect(launch.resources.map(resource => resource.name)).toEqual(['demo-web', 'demo-db', 'demo-config', 'demo-database-url']);
     expect((await rows('blueprint_launches')).rowCount).toBe(1);
     expect((await rows('structural_changes')).rowCount).toBe(1);
     expect((await rows('audit_log')).rows.filter(row => row.action === 'blueprint_launch')).toHaveLength(1);

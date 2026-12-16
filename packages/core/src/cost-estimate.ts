@@ -165,7 +165,12 @@ function estimateDatabase(spec: Record<string, unknown>, region: string): Resour
 function estimateService(spec: Record<string, unknown>, region: string): ResourceCost | UnpricedResource {
   const name = String(spec.name ?? '');
   const minInstances = wholeNumber(spec.minInstances, 0);
-  const byUse = 'Requests, and CPU and memory while instances handle them, are charged by use.';
+  // CPU always allocated: Cloud Run's instance-based billing charges CPU and memory for all the time an
+  // instance runs, also between requests (https://cloud.google.com/run/docs/configuring/billing-settings).
+  const byUse = spec.cpuAlwaysAllocated === true
+    ? 'CPU and memory are charged by use for all the time an instance runs, also between requests, because its CPU stays allocated.'
+      + ' Cloud Run stops an instance within about 15 minutes of its last request.'
+    : 'Requests, and CPU and memory while instances handle them, are charged by use.';
   if (minInstances === 0) {
     return { resourceType: 'service', name, monthlyUsd: 0, lines: [], byUse: `${byUse} It scales to zero when idle.` };
   }
@@ -181,7 +186,11 @@ function estimateService(spec: Record<string, unknown>, region: string): Resourc
       label: `${minInstances} minimum instance${minInstances === 1 ? '' : 's'} kept warm (${cpu} vCPU, ${String(spec.memoryPreset ?? '512Mi')}), while idle`,
       monthlyUsd,
     }],
-    byUse,
+    // The price list has the idle price of a minimum instance only; with CPU always allocated Google
+    // charges the instance-based price for that time, which is higher. Said, not hidden.
+    byUse: spec.cpuAlwaysAllocated === true
+      ? `${byUse} The minimum instances cost more than shown: with CPU always allocated Google charges them its instance-based price, not the idle price.`
+      : byUse,
   };
 }
 

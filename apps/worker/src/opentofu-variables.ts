@@ -1,5 +1,5 @@
 // The OpenTofu variables of an environment, built from its planned resources.
-import type { OpenTofuEnvironment, PlannedResource } from '@soldeck/core';
+import { storedSecretVariables, type OpenTofuEnvironment, type PlannedResource } from '@soldeck/core';
 import { keptEnvVariables } from './service-env';
 import { keptDatabaseFlagVariables, keptJobEnvVariables, keptLifecycleRuleVariables } from './outside-settings';
 import { type RuntimeSqlBinding, workloadRuntimeServiceAccountEmail } from '@soldeck/gcp/runtime-iam-reconciler';
@@ -112,6 +112,8 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           ...(keptEnvVariables(spec).length ? { kept_env: keptEnvVariables(spec) } : {}),
           // Services that may call this one (each gets the invoker role on it). Left out when none.
           ...(spec.invokers?.length ? { invokers: [...spec.invokers] } : {}),
+          // CPU between requests too. Left out when off, so every other Service plans exactly as before.
+          ...(spec.cpuAlwaysAllocated === true ? { cpu_always_allocated: true } : {}),
         };
         break;
       case 'job':
@@ -155,11 +157,15 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
         break;
       case 'secret': {
         const version = typeof spec.version === 'string' && spec.version.trim() ? spec.version.trim() : null;
+        // Chosen variable names (workload name to variable name), only for bound workloads and only
+        // when there are any, so a Secret that keeps the default names plans exactly as before.
+        const variables = storedSecretVariables(spec.name, spec.boundWorkloads, spec.variables);
         secrets[id] = {
           name: spec.name,
           bound_workloads: spec.boundWorkloads,
           has_value: spec.hasValue === true || version !== null,
           ...(version ? { version } : {}),
+          ...(variables ? { variables } : {}),
         };
         break;
       }

@@ -31,6 +31,7 @@ import {
 import { backupInstallTag } from '../../../scripts/soldeck/backup-commands';
 import { databaseUrlFromEnv } from '../../../packages/db/src/local-database-url';
 import { repeatedFailureLog } from './heartbeat';
+import { unknownSettingLines } from '../../../scripts/soldeck/known-settings';
 
 type Env = Record<string, string | undefined>;
 
@@ -146,6 +147,9 @@ export async function startAutomaticBackups(input: {
   const env = input.env ?? loadRootEnv(rootDir);
   const log = input.log ?? (line => console.log(line));
   const error = input.error ?? (line => console.error(line));
+  // Started on its own, not by pnpm start (which already warned): a SOLDECK_* name Soldeck does not read has no
+  // effect, such as a made-up name meant to stop the daily backup (the real one is SOLDECK_AUTO_BACKUP=off).
+  if (env[MIGRATION_BACKUP_CHECKED_SETTING] !== '1') for (const line of unknownSettingLines(env)) error(line);
   if (env[MIGRATION_BACKUP_CHECKED_SETTING] !== '1') {
     const outcome = await backupBeforeMigration({ rootDir, env, deps: input.deps, readSchema: input.readSchema, announce: log });
     if (outcome.outcome === 'failed') {

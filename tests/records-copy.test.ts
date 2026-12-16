@@ -148,7 +148,7 @@ const ALLOWED_PATHS = new Set([
       // service
       'externalDatabaseIds', 'externalDatabaseIds[]', 'name', 'port', 'cpuPreset', 'memoryPreset', 'maxConcurrency',
       'requestTimeoutSeconds', 'minInstances', 'maxInstances', 'ingress', 'allowUnauthenticated', 'env', 'env[]',
-      'env[].name', 'env[].value', 'invokers', 'invokers[]', 'computeDriver',
+      'env[].name', 'env[].value', 'invokers', 'invokers[]', 'cpuAlwaysAllocated', 'computeDriver',
       // job
       'command', 'command[]', 'args', 'args[]', 'schedule', 'maxRetries', 'taskTimeoutSeconds',
       // database
@@ -159,7 +159,7 @@ const ALLOWED_PATHS = new Set([
       'pointInTimeRecovery', 'diskAutoresize', 'diskAutoresizeLimitGb', 'iamAuthEnabled', 'maxConnections',
       'logMinDurationMs', 'pgStatStatements',
       // secret (never its value)
-      'hasValue', 'version',
+      'variables', 'variables.*', 'hasValue', 'version',
       // bucket
       'storageClass', 'labels', 'labels.*', 'versioning', 'publicAccessPrevention', 'lifecycle',
       'lifecycle.deleteAfterDays', 'lifecycle.noncurrentVersionsToKeep',
@@ -177,7 +177,7 @@ const ALLOWED_PATHS = new Set([
     .map(field => `resources[].deploymentSource.${field}`),
 ]);
 
-const USER_MAPS = /\.(databaseFlags|labels)$/;
+const USER_MAPS = /\.(databaseFlags|labels|variables)$/;
 
 function paths(value: unknown, at = ''): string[] {
   if (Array.isArray(value)) return [at, ...value.flatMap(item => paths(item, `${at}[]`))];
@@ -226,7 +226,7 @@ function fullyPopulatedSource(): EnvironmentRecordsSource {
         spec: {
           externalDatabaseIds: [EXT_DB], name: 'api', port: 8080, cpuPreset: '1', memoryPreset: '512Mi', maxConcurrency: 80,
           requestTimeoutSeconds: 300, minInstances: 0, maxInstances: 3, ingress: 'public', allowUnauthenticated: true,
-          env, invokers: ['worker'], computeDriver: 'cloud_run', ...junk,
+          env, invokers: ['worker'], cpuAlwaysAllocated: true, computeDriver: 'cloud_run', ...junk,
         },
         appliedSpec: { name: 'api', port: 8080, env, ...junk },
         adoption: {
@@ -266,7 +266,7 @@ function fullyPopulatedSource(): EnvironmentRecordsSource {
       },
       {
         id: '88888888-8888-4888-8888-888888888888', resourceType: 'secret', name: 'db-password', computeDriver: null, status: 'healthy',
-        spec: { name: 'db-password', boundWorkloads: ['api'], hasValue: true, version: '3', value: SECRET, ...junk },
+        spec: { name: 'db-password', boundWorkloads: ['api'], variables: { api: 'DB_PASS' }, hasValue: true, version: '3', value: SECRET, ...junk },
         appliedSpec: { name: 'db-password', boundWorkloads: ['api'], hasValue: true, version: '3', value: SECRET },
         adoption: null, deploymentSource: null,
       },
@@ -320,7 +320,7 @@ describe('the records copy format', () => {
     // Only a service can be adopted.
     expect(records.resources.find(resource => resource.type === 'database')!.adoption).toBeNull();
     expect(records.resources.find(resource => resource.type === 'secret')!.spec).toEqual(
-      { name: 'db-password', boundWorkloads: ['api'], hasValue: true, version: '3' });
+      { name: 'db-password', boundWorkloads: ['api'], variables: { api: 'DB_PASS' }, hasValue: true, version: '3' });
     // Who wrote it, against which state, and what a rebuild elsewhere needs to map and keep.
     expect(records).toMatchObject({
       instanceId: INSTANCE, stateGeneration: '1700000000000123',
@@ -351,6 +351,8 @@ describe('the records copy format', () => {
     // dropping the new field without a word.
     const pinned: Record<number, string> = {
       1: '13a6ea2a59a07819e7ec1d374c35ad17d9a45eaede0c4a32117add1b27687ffc',
+      // A Secret's chosen variable names (`variables`) and a Service's CPU always allocated (`cpuAlwaysAllocated`).
+      2: '7922f8209f8ee40d140d6588eae57922fd60189d4f2e6f1b8c99f7d1c7857190',
     };
     const digest = createHash('sha256').update(JSON.stringify({
       fields: environmentRecordsFieldPaths(), copy: [...ALLOWED_PATHS].sort(),

@@ -169,3 +169,25 @@ export function retainedBackupRestoreCommand(projectId: string, backupName: stri
   return `gcloud sql backups restore ${backupName} --restore-instance=${newInstanceName} --project=${projectId}`;
 }
 
+
+/** "flow-db", "a and b", "a, b and c". */
+function listNames(names: readonly string[]): string {
+  return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+/**
+ * Why a teardown is refused while a database has deletion protection on, naming each such database
+ * and what to do (deletion protection stops every delete, Soldeck's included, until it is turned off).
+ */
+export function deletionProtectionTeardownRefusal(databaseNames: readonly string[]): string {
+  const one = databaseNames.length === 1;
+  return `Deletion protection is on for the ${one ? 'database' : 'databases'} ${listNames(databaseNames)}, so ${one ? 'it' : 'they'} `
+    + `cannot be deleted. Turn it off first: edit ${one ? 'the database' : 'each database'}, untick Deletion protection and apply. `
+    + 'Then tear down the Environment again.';
+}
+
+/** The data of the databases a teardown deletes, in words that agree with how many there are. */
+export function teardownDatabaseWords(databaseNames: readonly string[]) {
+  const one = databaseNames.length === 1;
+  return { names: listNames(databaseNames), their: one ? 'its' : 'their', Their: one ? 'Its' : 'Their' };
+}

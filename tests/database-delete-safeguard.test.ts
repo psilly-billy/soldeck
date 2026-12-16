@@ -192,7 +192,7 @@ describe('database delete safeguard', () => {
     const db = await provisionedDatabase(env.id, 'teardown-db');
     const service = cloudAuditsAndTeardown(harness.pool, harness.boss, org);
     const teardownService = async (actor: ActorContext) => cloudAuditsAndTeardown(harness.pool, harness.boss, actor);
-    await expect(service.requestTeardown(env.id, undefined, new Set(['permanent_delete']))).rejects.toThrow(/Tearing down deletes teardown-db\. Choose what happens to their data/);
+    await expect(service.requestTeardown(env.id, undefined, new Set(['permanent_delete']))).rejects.toThrow(/Tearing down deletes teardown-db\. Choose what happens to its data/);
     const refused = await requestEnvironmentTeardown(env.id, teardownService, request('POST', { databaseBackup: { mode: 'final_backup' } }));
     expect(refused.status).toBe(400);
     // A bare request is asked about both: the teardown itself and deleting without a backup.

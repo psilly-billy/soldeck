@@ -37,6 +37,8 @@ export interface TeardownJob {
   releaseLockId?: string;
   /** Only on a job the lost-work check sent: its recoveries in a row (`LOST_WORK_RECOVERY_LIMIT`). */
   recoveries?: number;
+  /** Times this teardown already waited because Google was too busy to answer (`TEARDOWN_GOOGLE_BUSY_RETRIES`). */
+  waitedForGoogle?: number;
 }
 
 export interface TargetEnvironment extends Environment {
@@ -62,6 +64,15 @@ export const auditColumns = `
   completed_at::text AS "completedAt"
 `;
 
+/**
+ * What the check after a teardown counted, or null when no such check ran. The column defaults to 0,
+ * so a teardown that stopped before the check (a refusal, a Google rate limit, a recovery) or whose
+ * check failed would otherwise read as "0 billable resources left" while everything may still run.
+ * Only the check writes the count: 0 with status `destroyed`, at least 1 with status `failed`.
+ */
+const remainingBillableCountColumn =
+  `CASE WHEN status = 'destroyed' OR remaining_billable_count > 0 THEN remaining_billable_count END`;
+
 export const teardownColumns = `
   id,
   organization_id AS "organizationId",
@@ -73,7 +84,7 @@ export const teardownColumns = `
   confirmed_plan_digest AS "confirmedPlanDigest",
   recovery_reason AS "recoveryReason",
   post_audit_items AS "postAuditItems",
-  remaining_billable_count AS "remainingBillableCount",
+  ${remainingBillableCountColumn} AS "remainingBillableCount",
   error_message AS "errorMessage",
   created_at::text AS "createdAt",
   completed_at::text AS "completedAt"

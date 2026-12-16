@@ -2,6 +2,8 @@
 // runtime roles and Cloud SQL deletions that go with it.
 import { OpenTofuRunnerBase, type TeardownPlan } from './opentofu-runner-base';
 import { releaseStateLockByHand } from '@soldeck/gcp/tofu-state-lock';
+import { teardownNetworkDelay } from './tofu-command';
+import { deletionProtectionTeardownRefusal } from '../../../packages/core/src/database-deletion';
 import {
   type ApplyCheckpoint,
   assertBackendUnlocked,
@@ -17,7 +19,10 @@ import {
   type EnvironmentDestroyContext,
   type OpenTofuEnvironment,
   PreviewOutdatedError,
+  TEARDOWN_GOOGLE_BUSY_RETRIES,
+  TEARDOWN_GOOGLE_BUSY_WAIT_MS,
   type TeardownSavedPlan,
+  unavailableReadMessage,
 } from '@soldeck/core';
 import {
   type PlanMetadata,
@@ -68,8 +73,29 @@ import {
   stateConnectionNetworks,
 } from './service-networking-peering';
 import { structuralPlanKey } from '@soldeck/gcp/structural-artifact-store';
+import { sleepWithSignal } from './structural-transient-retry';
 
 export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
+
+  /**
+   * Runs one IAM step of a teardown (revoking roles, reading the project policy). When Google was too
+   * busy to answer, also after the request's own short retries (a per-minute quota, HTTP 429), the step
+   * waits a minute and runs again, `TEARDOWN_GOOGLE_BUSY_RETRIES` times, before the teardown stops. Each
+   * step reads the policy afresh and writes with its etag, so running it again is safe. The step runs
+   * inside a started destroy, where running the whole job again is refused, so it waits here.
+   */
+  private async whileGoogleBusy(step: () => Promise<unknown>, signal?: AbortSignal) {
+    for (let waited = 0; ; waited += 1) {
+      try {
+        await step();
+        return;
+      } catch (error) {
+        if (!unavailableReadMessage(error) || waited >= TEARDOWN_GOOGLE_BUSY_RETRIES) throw error;
+        signal?.throwIfAborted();
+        await (this.options.sleep ?? sleepWithSignal)(TEARDOWN_GOOGLE_BUSY_WAIT_MS, signal);
+      }
+    }
+  }
 
   private destroyPlanScope(context: Readonly<EnvironmentDestroyContext>): OpenTofuEnvironment {
     return { ...context, changeId: context.teardownId, resourceId: context.teardownId, action: 'destroy' };
@@ -83,9 +109,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
 
   async planEnvironmentDestroy(context: Readonly<EnvironmentDestroyContext>): Promise<TeardownSavedPlan> {
     context.signal?.throwIfAborted();
-    if (context.managedResources.some(resource => resource.resourceType === 'database' && resource.spec.deletionProtection === true)) {
-      throw new Error('Apply database settings with deletion protection disabled before tearing down the Environment.');
-    }
+    refuseDeletionProtected(context);
     const environment = this.destroyPlanScope(context);
     // A destroy preview that waits for approval never creates the records bucket.
     const { store, bucket } = await this.location(context, { create: context.mayCreateRecordsBucket !== false }).catch(error => {
@@ -188,12 +212,13 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
       try {
         await assertSavedPlanStateCurrent(store, backend, preApplyState, { installId: context.installId });
         signal.throwIfAborted();
-        await this.reconcileRoles(context, [], true);
+        await this.whileGoogleBusy(() => this.reconcileRoles(context, [], true), signal);
         signal.throwIfAborted();
         if (this.reconcileIamUser && saved.scope.iamMembers.length) {
+          const reconcileIamUser = this.reconcileIamUser;
           await writeOwnedCloudSqlIamMembers(store, context, saved.scope.iamMembers, this.options.planDirectory);
           signal.throwIfAborted();
-          await this.reconcileIamUser(context, [], saved.scope.iamMembers, { revokeOnly: true });
+          await this.whileGoogleBusy(() => reconcileIamUser(context, [], saved.scope.iamMembers, { revokeOnly: true }), signal);
         }
         await assertSavedPlanStateCurrent(store, backend, preApplyState, { installId: context.installId });
         const launch = await heartbeat.renew();
@@ -205,7 +230,9 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
           await run(['apply', '-input=false', '-lock-timeout=60s', planFile], signal);
         }
         signal.throwIfAborted();
-      } catch (error) {
+      } catch (caught) {
+        // Applying the saved destroy plan fails like `tofu destroy` when Google still holds network pieces: said plainly.
+        const error = teardownNetworkDelay(caught) ?? caught;
         await heartbeat.stop();
         await saved.write({ ...finished, phase: 'apply_outcome_unknown',
           recoveryReason: error instanceof Error ? error.message : 'OpenTofu destroy apply did not complete.' });
@@ -278,9 +305,10 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
 
   private async finishDestroyIam(context: Readonly<EnvironmentDestroyContext>, ownedToRevoke: string[]) {
     context.signal?.throwIfAborted();
-    await this.reconcileRoles(context, [], false);
-    if (this.reconcileIamUser) {
-      await this.reconcileIamUser(context, [], ownedToRevoke);
+    await this.whileGoogleBusy(() => this.reconcileRoles(context, [], false), context.signal);
+    const reconcileIamUser = this.reconcileIamUser;
+    if (reconcileIamUser) {
+      await this.whileGoogleBusy(() => reconcileIamUser(context, [], ownedToRevoke), context.signal);
       await writeOwnedCloudSqlIamMembers(await this.store(context), context, [], this.options.planDirectory);
     }
   }
@@ -310,9 +338,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
   async destroyEnvironment(context: Readonly<EnvironmentDestroyContext>, plan?: TeardownPlan) {
     if (plan) return this.applyDestroyPlan(context, plan);
     context.signal?.throwIfAborted();
-    if (context.managedResources.some(resource => resource.resourceType === 'database' && resource.spec.deletionProtection === true)) {
-      throw new Error('Apply database settings with deletion protection disabled before tearing down the Environment.');
-    }
+    refuseDeletionProtected(context);
     const store = await this.store(context);
     await assertInstallMarkerAllows(store, context, context.confirmedOverrides);
     const ownedToRevoke = await this.destroyIamMembers(context);
@@ -327,10 +353,11 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
       const sqlInstances = state.trim() ? stateSqlInstances(JSON.parse(state)) : { primaries: [], replicas: [] };
       const sqlChoices = sqlInstances.primaries.length
         ? requireDeletionChoices(sqlInstances.primaries, context.databaseDeletions) : null;
-      await this.reconcileRoles(context, [], true);
-      if (this.reconcileIamUser && ownedToRevoke.length > 0) {
+      await this.whileGoogleBusy(() => this.reconcileRoles(context, [], true), context.signal);
+      const reconcileIamUser = this.reconcileIamUser;
+      if (reconcileIamUser && ownedToRevoke.length > 0) {
         await writeOwnedCloudSqlIamMembers(store, context, ownedToRevoke, this.options.planDirectory);
-        await this.reconcileIamUser(context, [], ownedToRevoke, { revokeOnly: true });
+        await this.whileGoogleBusy(() => reconcileIamUser(context, [], ownedToRevoke, { revokeOnly: true }), context.signal);
       }
       context.signal?.throwIfAborted();
       if (sqlChoices) {
@@ -352,11 +379,20 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
       await run(['destroy', '-auto-approve', '-input=false', '-lock-timeout=60s']);
     }, context.signal);
     context.signal?.throwIfAborted();
-    if (this.reconcileIamUser) {
+    const reconcileIamUser = this.reconcileIamUser;
+    if (reconcileIamUser) {
       // Verify and revoke any remaining active or deleted-principal bindings before clearing the ledger.
-      await this.reconcileIamUser(context, [], ownedToRevoke);
+      await this.whileGoogleBusy(() => reconcileIamUser(context, [], ownedToRevoke), context.signal);
       await writeOwnedCloudSqlIamMembers(store, context, [], this.options.planDirectory);
     }
     return this.destroyResult(context);
   }
+}
+
+/** A database with deletion protection on cannot be deleted: the teardown says which and what to do. */
+function refuseDeletionProtected(context: Readonly<EnvironmentDestroyContext>) {
+  const names = context.managedResources
+    .filter(resource => resource.resourceType === 'database' && resource.spec.deletionProtection === true)
+    .map(resource => String(resource.spec.name));
+  if (names.length) throw new Error(deletionProtectionTeardownRefusal(names));
 }

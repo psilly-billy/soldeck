@@ -14,7 +14,7 @@
 import {
   serviceInvokers, serviceUrlEnvVarName, type PlannedResource, type ServiceSpec, type WorkloadEnvVar,
 } from '../../../packages/core/src/managed-resources';
-import { secretEnvVarName } from '../../../packages/core/src/managed-extras';
+import { secretVariableName } from '../../../packages/core/src/managed-extras';
 import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 import { googleFetch, isTransientAnswer, transientReadReason, type TransientReadOptions } from '@soldeck/gcp/transient-read';
 import { explainGoogleRefusal } from '@soldeck/gcp/gcp-denied';
@@ -103,15 +103,17 @@ function appliedService(applied: readonly PlannedResource[], id: string): Servic
 /**
  * Names under which Soldeck injects its Secrets into one Service or Job: every Soldeck Secret of the
  * Environment that is bound to this workload, in the plan or at its last apply (so a Secret being
- * unbound or deleted in this change still counts), by injected name. A variable of any other name,
- * or named like a Secret that is not bound to this Service, was set outside Soldeck.
+ * unbound or deleted in this change still counts), by injected name: the name chosen for this
+ * workload, or the default (`secretVariableName`), so a variable being renamed counts under both
+ * names. A variable of any other name, or named like a Secret that is not bound to this Service, was
+ * set outside Soldeck.
  */
 export function secretEnvNamesFor(serviceName: string, ...lists: readonly (readonly PlannedResource[])[]) {
   const names = new Map<string, string>();
   for (const resource of lists.flat()) {
     if (resource.resourceType !== 'secret') continue;
     const bound = (resource.spec as { boundWorkloads?: unknown }).boundWorkloads;
-    if (Array.isArray(bound) && bound.includes(serviceName)) names.set(secretEnvVarName(resource.spec.name), resource.spec.name);
+    if (Array.isArray(bound) && bound.includes(serviceName)) names.set(secretVariableName(resource.spec, serviceName), resource.spec.name);
   }
   return names;
 }

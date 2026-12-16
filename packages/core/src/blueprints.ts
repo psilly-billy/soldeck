@@ -1,13 +1,13 @@
 import { isUuid } from './applications';
 import { cronScheduleProblem } from './cron-schedule';
 import { aboutUsd, estimateCosts, type CostEstimate } from './cost-estimate';
-import { PRICED_REGIONS, regionPrices } from './gcp-prices';
+import { POINT_IN_TIME_RECOVERY_COST, PRICED_REGIONS, regionPrices } from './gcp-prices';
 import {
   DEFAULT_SERVICE_EXPOSURE, exposureServiceFields, parseServiceSpec, serviceUrlEnvVarName,
   type ManagedResource, type ServiceExposure, type ServiceSpec, type StructuralChange,
 } from './managed-resources';
 import {
-  googleRefusesBucketName, parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretMetadata, secretNameProblem,
+  databaseDefaults, googleRefusesBucketName, parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretMetadata, secretNameProblem,
   type BucketSpec, type DatabaseSpec, type JobSpec, type SecretMetadata,
 } from './managed-extras';
 
@@ -17,7 +17,7 @@ const entries = [
   ['scheduled-etl', 'Scheduled ETL', 'automation', 'etl', '', 'data', 'config'],
   ['internal-admin-tool', 'Internal admin tool', 'applications', 'admin', 'db', '', 'config'],
   ['n8n-automation', 'n8n automation', 'automation', 'n8n', 'db', '', 'encryption-key'],
-  ['self-hosted-analytics', 'Self-hosted analytics', 'analytics', 'analytics', 'db', '', 'config'],
+  ['self-hosted-analytics', 'Self-hosted analytics', 'analytics', 'analytics', 'db', '', 'app-secret'],
   ['static-site-spa', 'Static site / SPA', 'content', 'site', '', 'assets', ''],
   ['webhook-receiver', 'Webhook receiver', 'automation', 'webhook', '', '', 'signing-key', 'processor'],
   ['ai-rag-service', 'AI RAG service', 'ai', 'api', 'db', 'documents', 'config'],
@@ -38,6 +38,8 @@ export type BlueprintParameter =
   /** "Who can reach it" of the primary service, as for a Deploy. Public needs `confirmPublicAccess`. */
   | { key: 'exposure'; label: string; options: readonly ServiceExposure[]; default: ServiceExposure }
   | { key: 'databaseTier'; label: string; options: readonly ['micro', 'small', 'medium']; default: 'micro' }
+  /** Point-in-time recovery of the database: on by default, as for any new database (`databaseDefaults`). */
+  | { key: 'pointInTimeRecovery'; label: string; default: boolean; help: string }
   | { key: 'schedule'; label: string; default: string };
 
 /**
@@ -75,6 +77,96 @@ export interface BlueprintDefinition {
   requiredPermissions: string[];
   /** The application image of the main service, for Blueprints that name one. The others run Google's placeholder. */
   image?: BlueprintImage;
+  /** What the launch sets up in the database once it exists, for Blueprints with a database. */
+  setup?: BlueprintSetupDescription;
+}
+
+/**
+ * A value the launch makes on your computer once the database exists, and stores only as a new
+ * version of one of the launch's secrets. It is never shown, logged, audited or kept by Soldeck.
+ *
+ * - `database-password`: the password of the database user.
+ * - `database-url`: `postgresql://USER:PASSWORD@PRIVATE_IP:5432/DATABASE?…`, with that password.
+ * - `random-key`: a long random value (an encryption key or an app secret).
+ */
+export type BlueprintGeneratedValue = 'database-password' | 'database-url' | 'random-key';
+
+/** A secret the launch fills, and the variable the main service reads it as. */
+export interface BlueprintSetupSecret {
+  /** The secret's resource key (its name is `<prefix>-<key>`). */
+  key: string;
+  /** The variable the main service reads it as (the binding's chosen variable name). */
+  variable: string;
+  value: BlueprintGeneratedValue;
+}
+
+/** A plain variable the launch sets on the main service once the database exists. */
+export interface BlueprintSetupVariable {
+  name: string;
+  /** The value, or `private-ip`: the database's private IP address, known once it exists. */
+  value: string | { from: 'private-ip' };
+}
+
+/**
+ * The database part of a launch, after the database instance exists: a logical database and a
+ * built-in user with a long random password in it, the generated values written as new versions of
+ * the launch's secrets, then one follow-up change that connects the main service (the secrets under
+ * their variable names, and the plain variables). Approving the launch approves that change too.
+ */
+export interface BlueprintSetupDescription {
+  /** The logical database created in the instance. */
+  logicalDatabase: string;
+  /** The built-in database user, the owner of the app's tables. */
+  user: string;
+  secrets: BlueprintSetupSecret[];
+  variables: BlueprintSetupVariable[];
+}
+
+/** The setup of one launch with its resource names, as the preview shows it. Never holds a value it generates. */
+export interface BlueprintSetupPreview {
+  /** The database instance and the main service the setup connects. */
+  database: string;
+  service: string;
+  logicalDatabase: string;
+  user: string;
+  secrets: { name: string; variable: string; value: string }[];
+  variables: { name: string; value: string }[];
+  /** Plain sentences: when it runs, what approving the launch approves, what it costs. */
+  notes: string[];
+}
+
+export type BlueprintSetupState =
+  /** The launch's resources are not all set up yet (its change waits, runs or failed). */
+  | 'waiting_for_launch'
+  /** Ready: the next sweep (within a minute) runs it. */
+  | 'pending'
+  /** A try failed; the next one comes by itself. */
+  | 'retrying'
+  /** It waits for your decision about this environment (a copied database, a records copy). */
+  | 'held'
+  /** It stopped after its last allowed try. */
+  | 'stopped'
+  /** Its follow-up change is in progress. */
+  | 'connecting'
+  /** Its follow-up change failed or was discarded. */
+  | 'follow_up_stopped'
+  | 'done';
+
+/** A launch's setup as the page and the API show it. Never holds a value. */
+export interface BlueprintSetupStatus {
+  launchId: string;
+  blueprintId: BlueprintId;
+  service: string;
+  database: string;
+  state: BlueprintSetupState;
+  /** What happens next, in plain words. */
+  message: string;
+  /** When the next try comes by itself (state `retrying`). */
+  nextAttemptAt: string | null;
+  /** "Try setup again" may be chosen now. */
+  canRetry: boolean;
+  /** The launch's image waits for the setup (it deploys once the follow-up change is applied). */
+  imageWaiting: boolean;
 }
 
 export type BlueprintResource = { key: string } & (
@@ -89,6 +181,7 @@ export interface BlueprintParams {
   stackPrefix: string;
   exposure?: ServiceExposure;
   databaseTier?: 'micro' | 'small' | 'medium';
+  pointInTimeRecovery?: boolean;
   schedule?: string;
 }
 
@@ -118,8 +211,10 @@ export interface BlueprintPreviewResponse {
   resources: BlueprintResource[];
   canLaunch: boolean;
   blockers: BlueprintErrorBody[];
-  /** The approximate monthly cost of `resources` in the project's region (cost-estimate.ts). */
+  /** The approximate monthly cost of `resources` in the project's region (cost-estimate.ts), with the values the launch stores. */
   cost: CostEstimate;
+  /** What the launch sets up in the database once it exists, for Blueprints with a database. */
+  setup?: BlueprintSetupPreview;
 }
 export interface BlueprintLaunchResponse {
   launchId: string;
@@ -163,6 +258,14 @@ const createPermission = {
   secret: 'secretmanager.secrets.create',
 } as const;
 
+/**
+ * What the database setup of a launch asks Google for, as the signed-in account, among the
+ * permissions Soldeck checks (gcp-permissions.ts): setting a database user's password (the
+ * Connections feature's check; Google decides on creating the user and the logical database), and
+ * adding a version to each secret it fills.
+ */
+const setupPermissions = ['cloudsql.users.update', 'secretmanager.versions.add'];
+
 /** The permission to grant access to a Cloud Run service (Public, or another service allowed to call it). */
 export const INVOKER_GRANT_PERMISSION = 'run.services.setIamPolicy';
 
@@ -172,13 +275,21 @@ export const INVOKER_GRANT_PERMISSION = 'run.services.setIamPolicy';
  * - n8n (https://docs.n8n.io/hosting/installation/server-setups/google-cloud-run/): listens on 5678;
  *   Cloud Run reserves `/healthz`, so n8n's health check moves to `/health`
  *   (`N8N_ENDPOINT_HEALTH=health`); reached over https (`N8N_PROTOCOL=https`); 2Gi of memory; a
- *   single instance, because n8n without queue mode is not built to run as several.
+ *   single instance, because n8n without queue mode is not built to run as several; CPU always
+ *   allocated (`--no-cpu-throttling` in n8n's guide): with CPU only during requests, n8n's start-up
+ *   work, task runner and database connections stall between requests, and it never becomes usable
+ *   (seen in a real project: database connection time-outs and an expired task runner token). Its database
+ *   settings (https://docs.n8n.io/hosting/configuration/environment-variables/database/) are set by
+ *   the launch's database setup (`blueprintSetups`).
  * - Umami (https://docs.umami.is/docs): the PostgreSQL build listens on `PORT` (Cloud Run sets it to the
- *   container port, 3000) and needs `DATABASE_URL` and `APP_SECRET` before it starts, so the launch
- *   does not deploy it: you set both first.
+ *   container port, 3000) and needs `DATABASE_URL` and `APP_SECRET` before it starts; the launch's
+ *   database setup fills both, so it deploys once they are set.
  */
 const blueprintImages: Partial<Record<BlueprintId, BlueprintImage & {
-  service: { port: number; memoryPreset: ServiceSpec['memoryPreset']; maxInstances: number; env?: { name: string; value: string }[] };
+  service: {
+    port: number; memoryPreset: ServiceSpec['memoryPreset']; maxInstances: number; env?: { name: string; value: string }[];
+    cpuAlwaysAllocated?: boolean;
+  };
   limitations: string[];
   postDeploySteps: string[];
 }>> = {
@@ -188,7 +299,7 @@ const blueprintImages: Partial<Record<BlueprintId, BlueprintImage & {
     deployOnLaunch: true,
     documentation: 'https://docs.n8n.io/hosting/installation/server-setups/google-cloud-run/',
     service: {
-      port: 5678, memoryPreset: '2Gi', maxInstances: 1,
+      port: 5678, memoryPreset: '2Gi', maxInstances: 1, cpuAlwaysAllocated: true,
       env: [
         { name: 'N8N_PORT', value: '5678' },
         { name: 'N8N_PROTOCOL', value: 'https' },
@@ -197,31 +308,151 @@ const blueprintImages: Partial<Record<BlueprintId, BlueprintImage & {
       ],
     },
     limitations: [
-      'Deploys the n8n image docker.io/n8nio/n8n:3.6.4 once the service is set up. Soldeck pins the tag to its digest at launch, so what runs never changes on its own.',
-      'Until you connect the database, n8n keeps workflows and credentials on the instance\'s own disk. Cloud Run discards that disk when the instance stops or a new revision starts, so connect the database before you build anything you want to keep.',
-      'The service runs at most one instance: n8n without queue mode does not run as several. CPU is only allocated while a request is handled, so schedules and polling triggers run only while the service is handling requests.',
+      'Deploys the n8n image docker.io/n8nio/n8n:3.6.4 once the database is connected. Soldeck pins the tag to its digest at launch, so what runs never changes on its own.',
+      'n8n keeps workflows and credentials in the PostgreSQL database the launch creates, encrypted with a key the launch generates. Deleting <prefix>-encryption-key makes the stored credentials unreadable.',
+      'The service runs at most one instance: n8n without queue mode does not run as several. Its CPU stays allocated while the instance runs, as n8n needs, so the instance is charged for all the time it runs, not only while it handles requests. With no minimum instance Cloud Run stops it within about 15 minutes of the last request, and schedules and polling triggers run only while it runs.',
     ],
     postDeploySteps: [
-      'To keep workflows, connect n8n to the database: on <prefix>-db create a user and a logical database (Connections), then set these variables on <prefix>-n8n: DB_TYPE=postgresdb, DB_POSTGRESDB_HOST (the database\'s private IP address), DB_POSTGRESDB_DATABASE and DB_POSTGRESDB_USER. Create a secret named db-postgresdb-password with the password and bind it to <prefix>-n8n: Soldeck passes it as DB_POSTGRESDB_PASSWORD.',
-      'n8n reads its encryption key from N8N_ENCRYPTION_KEY. Soldeck passes a secret under its own name in capitals, so <prefix>-encryption-key arrives as <PREFIX>_ENCRYPTION_KEY, which n8n does not read. To set the key, create a secret named n8n-encryption-key with a long random value and bind it to <prefix>-n8n.',
+      'Open the service address and create n8n\'s owner account.',
     ],
   },
   'self-hosted-analytics': {
     resourceKey: 'analytics',
     reference: 'docker.io/umamisoftware/umami:3.5.1',
-    deployOnLaunch: false,
+    deployOnLaunch: true,
     documentation: 'https://docs.umami.is/docs',
     service: { port: 3000, memoryPreset: '1Gi', maxInstances: 3 },
     limitations: [
-      'Runs Umami (docker.io/umamisoftware/umami:3.5.1), an open-source web analytics app that stores its data in PostgreSQL. The launch does not deploy it yet: Umami does not start without DATABASE_URL and APP_SECRET, which only you can set.',
+      'Runs Umami (docker.io/umamisoftware/umami:3.5.1), an open-source web analytics app that stores its data in PostgreSQL. It deploys once the database is connected. Soldeck pins the tag to its digest at launch.',
     ],
     postDeploySteps: [
-      'On <prefix>-db create a user and a logical database for Umami (Connections).',
-      'Create a secret named database-url with postgresql://USER:PASSWORD@PRIVATE_IP:5432/DATABASE, and a secret named app-secret with a long random value. Bind both to <prefix>-analytics: Soldeck passes them as DATABASE_URL and APP_SECRET.',
-      'Deploy docker.io/umamisoftware/umami:3.5.1 to <prefix>-analytics (Deploy image on the service page). Soldeck pins the tag to its digest. Then sign in with Umami\'s first account, admin / umami, and change its password at once.',
+      'Sign in with Umami\'s first account, admin / umami, and change its password at once.',
     ],
   },
 };
+
+const appDatabase = (secret: BlueprintSetupSecret): BlueprintSetupDescription => ({
+  logicalDatabase: 'app', user: 'app', secrets: [secret], variables: [],
+});
+
+/**
+ * The database setup of each Blueprint with a database (`BlueprintSetupDescription`). Every secret
+ * here is a resource of the launch, bound to the main service under `variable`.
+ *
+ * Soldeck connects a database to a service over the database's private IP address: the service
+ * sends its traffic into the environment's private network (Direct VPC egress), and the database
+ * has no public address. Cloud SQL accepts only encrypted connections there (`ENCRYPTED_ONLY`) with
+ * its own certificate authority, so clients encrypt without checking the certificate against a public one:
+ *
+ * - n8n: `DB_POSTGRESDB_SSL_ENABLED=true` with `DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED=false`.
+ * - Umami (Prisma with node-postgres): `sslmode=require&uselibpqcompat=true`, which node-postgres reads
+ *   as libpq does (encrypted, certificate not checked); without `uselibpqcompat` it would check it.
+ * - The others: `sslmode=require`, the libpq meaning most PostgreSQL clients follow.
+ */
+export const blueprintSetups: Partial<Record<BlueprintId, BlueprintSetupDescription & { urlOptions?: string }>> = {
+  'web-app-postgres': appDatabase({ key: 'database-url', variable: 'DATABASE_URL', value: 'database-url' }),
+  'internal-admin-tool': appDatabase({ key: 'database-url', variable: 'DATABASE_URL', value: 'database-url' }),
+  'ai-rag-service': appDatabase({ key: 'database-url', variable: 'DATABASE_URL', value: 'database-url' }),
+  'n8n-automation': {
+    logicalDatabase: 'n8n', user: 'n8n',
+    secrets: [
+      { key: 'encryption-key', variable: 'N8N_ENCRYPTION_KEY', value: 'random-key' },
+      { key: 'db-password', variable: 'DB_POSTGRESDB_PASSWORD', value: 'database-password' },
+    ],
+    variables: [
+      { name: 'DB_TYPE', value: 'postgresdb' },
+      { name: 'DB_POSTGRESDB_HOST', value: { from: 'private-ip' } },
+      { name: 'DB_POSTGRESDB_PORT', value: '5432' },
+      { name: 'DB_POSTGRESDB_DATABASE', value: 'n8n' },
+      { name: 'DB_POSTGRESDB_USER', value: 'n8n' },
+      { name: 'DB_POSTGRESDB_SSL_ENABLED', value: 'true' },
+      { name: 'DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED', value: 'false' },
+    ],
+  },
+  'self-hosted-analytics': {
+    logicalDatabase: 'umami', user: 'umami', urlOptions: 'sslmode=require&uselibpqcompat=true',
+    secrets: [
+      { key: 'database-url', variable: 'DATABASE_URL', value: 'database-url' },
+      { key: 'app-secret', variable: 'APP_SECRET', value: 'random-key' },
+    ],
+    variables: [],
+  },
+};
+
+/** Failed tries of a launch's database setup after which Soldeck stops trying by itself (about two hours of waits: 1, 2, 4… 60 minutes). */
+export const BLUEPRINT_SETUP_MAX_TRIES = 8;
+
+/** Secret Manager's price in plain words, for the launch form and the docs. */
+export const SECRET_MANAGER_COST_NOTE = 'Secret Manager: the first 6 active secret versions in a billing account are free, '
+  + 'then each version costs about $0.06 a month. The launch keeps one version in each secret it fills: '
+  + 'a try that fails destroys the versions it wrote, and a destroyed version costs nothing.';
+
+/**
+ * What a Node app must do with a `DATABASE_URL` that ends in `sslmode=require`: node-postgres (`pg`),
+ * and Prisma or Drizzle on top of it, read `require` as "verify the certificate", and Cloud SQL's
+ * certificate names no IP address. libpq, psycopg, pgx, postgres.js and Prisma's own engine read it
+ * as libpq does (encrypt, do not verify).
+ */
+export const NODE_POSTGRES_URL_NOTE = 'Node apps on node-postgres (pg), or Prisma or Drizzle using it: add &uselibpqcompat=true '
+  + 'to DATABASE_URL before connecting, or the connection fails with a certificate error. The connection stays encrypted; '
+  + 'the certificate is not verified (SECURITY.md says why). Other PostgreSQL clients need nothing.';
+
+/** How the setup describes a generated value: never the value itself. */
+const generatedValueLabel: Record<BlueprintGeneratedValue, string> = {
+  'database-password': 'the database user\'s password, generated at launch',
+  'database-url': 'postgresql://USER:PASSWORD@PRIVATE_IP:5432/DATABASE with the generated password',
+  'random-key': 'a long random value, generated at launch',
+};
+
+/** What a plain variable of the setup is set to, in words for the preview. */
+export function setupVariableLabel(variable: BlueprintSetupVariable): string {
+  return typeof variable.value === 'string' ? variable.value : 'the database\'s private IP address, read once the database exists';
+}
+
+/**
+ * The setup of one launch with its resource names, or null for a Blueprint without one. `resources`
+ * are the launch's (`expandBlueprint`); a launch made before Blueprints set up their database lacks
+ * the secrets, and has none.
+ */
+export function blueprintSetup(id: BlueprintId, resources: readonly BlueprintResource[]): BlueprintSetupPreview | null {
+  const setup = blueprintSetups[id];
+  const [, , , primary, database] = entries.find(entry => entry[0] === id)!;
+  const byKey = (key: string) => resources.find(resource => resource.key === key);
+  const db = byKey(database);
+  const service = byKey(primary);
+  if (!setup || !db || !service) return null;
+  const secrets = setup.secrets.map(secret => ({ resource: byKey(secret.key), secret }));
+  if (secrets.some(({ resource }) => resource?.resourceType !== 'secret')) return null;
+  return {
+    database: db.spec.name, service: service.spec.name, logicalDatabase: setup.logicalDatabase, user: setup.user,
+    secrets: secrets.map(({ resource, secret }) => ({
+      name: resource!.spec.name, variable: secret.variable, value: generatedValueLabel[secret.value],
+    })),
+    variables: setup.variables.map(variable => ({ name: variable.name, value: setupVariableLabel(variable) })),
+    notes: [
+      `Once ${db.spec.name} exists, the launch creates the logical database ${setup.logicalDatabase} and the database user `
+        + `${setup.user} with a long random password, writes the generated values to the secrets below, and connects `
+        + `${service.spec.name} to the database in one more change. Approving the launch approves that change too.`,
+      'The generated values are made on your computer and stored only in Secret Manager: Soldeck never shows, logs or keeps them.',
+      `If a step fails, Soldeck tries again (after 1, 2, 4… minutes, at most an hour, and at once when a change is applied in the Environment), `
+        + `sets the user's password again and writes new versions, so the password and the secret always match. After ${BLUEPRINT_SETUP_MAX_TRIES} `
+        + 'failed tries it stops; Try setup again on the Resources tab starts it again. Activity says what was made and what is missing.',
+      'A value you set by hand in one of these secrets before the setup reaches it is kept: the setup writes the others.',
+      ...(setup.urlOptions === undefined && setup.secrets.some(secret => secret.value === 'database-url') ? [NODE_POSTGRES_URL_NOTE] : []),
+      SECRET_MANAGER_COST_NOTE,
+    ],
+  };
+}
+
+/**
+ * The resources as they are once the launch has filled its secrets, for the cost estimate: a secret
+ * the setup fills holds one stored version.
+ */
+export function blueprintCostResources(id: BlueprintId, resources: readonly BlueprintResource[]): BlueprintResource[] {
+  const filled = new Set((blueprintSetup(id, resources)?.secrets ?? []).map(secret => secret.name));
+  return resources.map(resource => resource.resourceType === 'secret' && filled.has(resource.spec.name)
+    ? { ...resource, spec: { ...resource.spec, hasValue: true } } : resource);
+}
 
 /** The main service of these is fixed; the others offer "Who can reach it". */
 const fixedExposure: Partial<Record<BlueprintId, ServiceExposure>> = {
@@ -231,7 +462,7 @@ const fixedExposure: Partial<Record<BlueprintId, ServiceExposure>> = {
   'internal-admin-tool': 'authenticated',
 };
 
-export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([id, name, category, , db, bucket, secret, secondary]) => {
+export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([id, name, category, primary, db, bucket, secret, secondary]) => {
   const parameters: BlueprintParameter[] = [{ key: 'stackPrefix', label: 'Stack prefix', required: true, maxLength: 32 }];
   const job = id === 'scheduled-etl';
   if (!job && !fixedExposure[id]) {
@@ -239,7 +470,11 @@ export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([i
       key: 'exposure', label: 'Who can reach it', options: ['internal', 'authenticated', 'public'], default: DEFAULT_SERVICE_EXPOSURE,
     });
   }
-  if (db) parameters.push({ key: 'databaseTier', label: 'Database tier', options: ['micro', 'small', 'medium'], default: 'micro' });
+  if (db) {
+    parameters.push({ key: 'databaseTier', label: 'Database tier', options: ['micro', 'small', 'medium'], default: 'micro' });
+    parameters.push({ key: 'pointInTimeRecovery', label: 'Point-in-time recovery', default: databaseDefaults.pointInTimeRecovery,
+      help: `Lets you restore the database to any moment of the last days, not only to a nightly backup. ${POINT_IN_TIME_RECOVERY_COST.note}` });
+  }
   if (job) parameters.push({ key: 'schedule', label: 'Schedule (UTC)', default: defaultSchedule });
   // What the blueprint creates decides the permissions, as when each resource is added on its own.
   const requiredPermissions: string[] = [job ? createPermission.job : createPermission.service];
@@ -249,10 +484,18 @@ export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([i
   // The main service may call the second one: a Cloud Run invoker grant on it, which Public needs too.
   if (secondary) requiredPermissions.push(INVOKER_GRANT_PERMISSION);
   const app = blueprintImages[id];
+  const setup = blueprintSetups[id];
+  // The database setup: the logical database, the user and its password, and the secrets' new versions.
+  if (setup) requiredPermissions.push(...setupPermissions);
+  const generated = new Set(setup?.secrets.map(entry => entry.key));
   return {
     id, name, category, parameters, requiredPermissions, provisioningScope: 'infrastructure', version: 1,
     ...(app ? { image: {
       resourceKey: app.resourceKey, reference: app.reference, deployOnLaunch: app.deployOnLaunch, documentation: app.documentation,
+    } } : {}),
+    ...(setup ? { setup: {
+      logicalDatabase: setup.logicalDatabase, user: setup.user,
+      secrets: setup.secrets.map(entry => ({ ...entry })), variables: setup.variables.map(entry => ({ ...entry })),
     } } : {}),
     limitations: [
       ...(app ? app.limitations : ['Provisions infrastructure only. Application software is not installed.']),
@@ -263,7 +506,10 @@ export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([i
     ],
     postDeploySteps: [
       'In a Protected Environment, review the preview of changes and confirm it.',
-      ...(secret && !app ? ['Set each secret value from its Secret page (Set value).'] : []),
+      ...(setup ? [`Once the database exists, the launch creates the logical database ${setup.logicalDatabase} and the user ${setup.user}, `
+        + `fills ${setup.secrets.map(entry => `<prefix>-${entry.key}`).join(' and ')} and connects <prefix>-${primary} to the database `
+        + `(${setup.secrets.map(entry => entry.variable).join(', ')}${setup.variables.length ? ', and the DB_ variables' : ''}). Nothing to do by hand.`] : []),
+      ...(secret && !app && !generated.has(secret) ? [`Set the value of <prefix>-${secret} from its Secret page (Set value) if your app needs it.`] : []),
       ...(app ? app.postDeploySteps : ['Deploy and configure your application or workload.']),
       ...(secondary ? [`The main service calls the ${secondary} service at the address in ${serviceUrlEnvVarName('<prefix>-' + secondary)}, ` +
         'with a Google ID token for that address in the Authorization header (Bearer). On Cloud Run the token comes from the ' +
@@ -316,13 +562,16 @@ function requestedExposure(fields: Record<string, unknown>): ServiceExposure | u
 function parseParams(blueprint: BlueprintDefinition, input: unknown): BlueprintParams {
   const hasExposure = blueprint.parameters.some(parameter => parameter.key === 'exposure');
   const fields = object(input, [...blueprint.parameters.map(parameter => parameter.key), ...(hasExposure ? ['ingress'] : [])]);
-  const { stackPrefix, databaseTier, schedule } = fields;
+  const { stackPrefix, databaseTier, schedule, pointInTimeRecovery } = fields;
   if (typeof stackPrefix !== 'string' || !/^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(stackPrefix) || stackPrefix.trim() !== stackPrefix) {
     throw new BlueprintError('invalid_blueprint_params', 'Use 1 to 32 lowercase letters, numbers or hyphens for the stack prefix. Start with a letter and end with a letter or number.');
   }
   const exposure = hasExposure ? requestedExposure(fields) : undefined;
   if (databaseTier !== undefined && databaseTier !== 'micro' && databaseTier !== 'small' && databaseTier !== 'medium') {
     throw new BlueprintError('invalid_blueprint_params', 'Choose a micro, small or medium database tier.');
+  }
+  if (pointInTimeRecovery !== undefined && typeof pointInTimeRecovery !== 'boolean') {
+    throw new BlueprintError('invalid_blueprint_params', 'Set point-in-time recovery to true or false.');
   }
   if (schedule !== undefined && (typeof schedule !== 'string' || !validSchedule(schedule))) {
     throw new BlueprintError('invalid_blueprint_params', 'Enter a valid five-field cron schedule.');
@@ -331,6 +580,8 @@ function parseParams(blueprint: BlueprintDefinition, input: unknown): BlueprintP
     stackPrefix,
     ...(hasExposure ? { exposure: exposure ?? DEFAULT_SERVICE_EXPOSURE } : {}),
     ...(blueprint.parameters.some(parameter => parameter.key === 'databaseTier') ? { databaseTier: databaseTier ?? 'micro' } : {}),
+    ...(blueprint.parameters.some(parameter => parameter.key === 'pointInTimeRecovery')
+      ? { pointInTimeRecovery: pointInTimeRecovery ?? databaseDefaults.pointInTimeRecovery } : {}),
     ...(blueprint.id === 'scheduled-etl' ? { schedule: (schedule ?? defaultSchedule).trim().replace(/[ \t]+/g, ' ') } : {}),
   };
 }
@@ -403,7 +654,7 @@ function assertGoogleAcceptsBucketName(bucketName: string) {
  */
 export function expandBlueprint(id: BlueprintId, input: unknown, requestId: string): BlueprintResource[] {
   const blueprint = requireBlueprint(id);
-  const { stackPrefix, exposure, databaseTier, schedule } = parseParams(blueprint, input);
+  const { stackPrefix, exposure, databaseTier, schedule, pointInTimeRecovery } = parseParams(blueprint, input);
   const [, , , primary, database, bucket, secret, secondary] = entries.find(entry => entry[0] === blueprint.id)!;
   const name = (key: string) => stackPrefix + '-' + key;
   const workload = { cpuPreset: '1', memoryPreset: '512Mi' };
@@ -424,7 +675,7 @@ export function expandBlueprint(id: BlueprintId, input: unknown, requestId: stri
   if (secondary) resources.push(service(secondary, 'authenticated', [name(primary)]));
   if (database) resources.push({ key: database, resourceType: 'database', spec: parseDatabaseSpec({
     name: name(database), postgresVersion: 'POSTGRES_16', tierPreset: databaseTier, storageGb: 10,
-    boundWorkloads: [name(primary)],
+    boundWorkloads: [name(primary)], pointInTimeRecovery,
   }) });
   if (bucket) {
     const bucketName = name(bucket) + '-' + blueprintBucketSuffix(requestId);
@@ -433,14 +684,25 @@ export function expandBlueprint(id: BlueprintId, input: unknown, requestId: stri
       name: bucketName, storageClass: 'STANDARD', boundWorkloads: [name(primary)],
     }) });
   }
-  if (secret) {
+  // The secrets the database setup fills reach the main service under the variable the app reads
+  // (the binding's chosen name, `variables`); the others under the secret's own name in capitals.
+  const setup = blueprintSetups[blueprint.id];
+  const secretKeys = [...new Set([...(secret ? [secret] : []), ...(setup?.secrets.map(entry => entry.key) ?? [])])];
+  for (const key of secretKeys) {
     // Injected as an ordinary variable (`<PREFIX>_CONFIG`): the prefix must not make it a reserved name.
-    const problem = secretNameProblem(name(secret));
+    // A secret the setup fills reaches the app only under its chosen variable, so its own name does not matter.
+    if (setup?.secrets.some(entry => entry.key === key)) continue;
+    const problem = secretNameProblem(name(key));
     if (problem) throw new BlueprintError('invalid_blueprint_params', problem.replace('Choose another name.', 'Choose another stack prefix.'));
   }
-  if (secret) resources.push({ key: secret, resourceType: 'secret', spec: parseSecretMetadata({
-    name: name(secret), hasValue: false, boundWorkloads: secondary ? [name(primary), name(secondary)] : [name(primary)],
-  }) });
+  for (const key of secretKeys) {
+    const filled = setup?.secrets.find(entry => entry.key === key);
+    resources.push({ key, resourceType: 'secret', spec: parseSecretMetadata({
+      name: name(key), hasValue: false,
+      boundWorkloads: secondary && !filled ? [name(primary), name(secondary)] : [name(primary)],
+      ...(filled ? { variables: { [name(primary)]: filled.variable } } : {}),
+    }) });
+  }
   return resources;
 }
 

@@ -22,6 +22,7 @@ import { createWriteStream, mkdirSync, readFileSync, type WriteStream } from 'no
 import { dirname, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import { loadRootEnv } from './env.mjs';
+import { unknownSettingLines } from './known-settings';
 import { describeDatabaseUrl, fetchHealth, newAccessLink, portInUse, rootDirFrom, usesComposeDatabase, webPort } from './checks';
 import {
   buildState, buildLogPath, lastLines, noteRunningStart, otherRunningStarts, sourceFingerprint, startsDir, writeBuildStamp,
@@ -303,6 +304,9 @@ async function buildIfNeeded(): Promise<void> {
     for (const step of privacy.fix ?? []) console.error(`  Fix: ${step}`);
   }
 }
+
+// A SOLDECK_* name Soldeck does not read (misspelt, made up or removed) has no effect: say so, once, here.
+for (const line of unknownSettingLines(env)) console.error(line);
 
 // The web app and the worker upgrade the database's schema when they start. When that will change the schema,
 // back the database up first, and do not start when that fails (docs/backup-and-restore.md). The worker is

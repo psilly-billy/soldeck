@@ -131,3 +131,21 @@ describe('what the reader says when Google refuses', () => {
     });
   });
 });
+
+describe('how the reader reads CPU allocation', () => {
+  // As Cloud Run v2 answers: `cpuIdle: true` for CPU only during requests; with `resources` set, a missing
+  // value is false (CPU always allocated), the same rule a deploy keeps (gcp-ops-adapter.test.ts).
+  const withCpu = (resources: Record<string, unknown>) => ({
+    ...live, template: { ...live.template, volumes: [], containers: [{ ...live.template.containers[0], env: [], resources }] },
+  });
+
+  it('reads CPU always allocated, so the adopted service plans no change to it', async () => {
+    answer = () => json(200, withCpu({ limits: { cpu: '1', memory: '512Mi' } }));
+    expect((await readCloudRunService(identity)).spec).toMatchObject({ cpuAlwaysAllocated: true });
+  });
+
+  it('reads CPU only during requests as the default, stored as nothing', async () => {
+    answer = () => json(200, withCpu({ limits: { cpu: '1', memory: '512Mi' }, cpuIdle: true }));
+    expect((await readCloudRunService(identity)).spec).not.toHaveProperty('cpuAlwaysAllocated');
+  });
+});

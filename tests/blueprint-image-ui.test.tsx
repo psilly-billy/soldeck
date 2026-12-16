@@ -30,7 +30,7 @@ describe('Blueprint launch: application image', () => {
   it('says the launch does not deploy an image that needs your settings first, and shows a failed check as the server says it', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(
       { error: 'rate_limited', message: 'Docker Hub is limiting requests from this computer. Wait a few minutes and try again.' }, { status: 429 })));
-    render(<BlueprintImageNote image={umami} projectId="target-1" />);
+    render(<BlueprintImageNote image={{ ...umami, deployOnLaunch: false }} projectId="target-1" />);
     expect(await screen.findByText('Docker Hub is limiting requests from this computer. Wait a few minutes and try again.')).toBeTruthy();
     expect(screen.getByText(/The launch does not deploy it/)).toBeTruthy();
   });

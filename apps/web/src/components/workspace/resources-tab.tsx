@@ -13,6 +13,7 @@ import { EnvironmentEmptyState, ResourceSection, ResourceToolbar, SyncLink, type
 import { useWorkspace } from './workspace-context';
 import { DeletedDatabaseBackups } from './deleted-database-backups';
 import { InventoryCoverageNotice } from './inventory-coverage-notice';
+import { BlueprintSetupStatusList } from './blueprint-setup-status';
 
 const ALL_KINDS: readonly ResourceKind[] = ['service', 'job', 'database', 'bucket', 'secret', 'schedule'];
 const WORKLOAD_KINDS: readonly ResourceKind[] = ['service', 'job'];
@@ -276,6 +277,10 @@ export function ResourcesTab() {
       )}
 
       <InventoryCoverageNotice kinds={visibleKinds} />
+
+      {/* A Blueprint launch whose database setup has not finished: what happens next, and "Try setup again". */}
+      <BlueprintSetupStatusList environmentId={environment.id}
+        refreshKey={(workspace.changes ?? []).map(change => `${change.id}:${change.status}`).join(',')} />
 
       {environmentEmpty ? (
         <EnvironmentEmptyState />

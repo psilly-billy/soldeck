@@ -11,10 +11,11 @@ import { FakeDeploymentExecutionAdapter } from '../packages/core/src/fakes/deplo
 import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import { InvalidManagedResource } from '../packages/core/src/managed-resources';
 import { FakeImageRegistry } from '../packages/gcp/src/fakes/image-registry';
+import { FakeDatabaseAdminAdapter } from '../packages/gcp/src/fakes/gcp-database-admin';
 import { postDeployment } from '../apps/web/src/deployments-api';
 import { loadServicePageDeployments } from '../apps/web/src/service-page-deployments';
 import {
-  applications, DEFAULT_ORGANIZATION_ID, deployments, managedResources, runDeploymentWorker, runStructuralWorker,
+  applications, DEFAULT_ORGANIZATION_ID, deployments, managedResources, runDatabaseAdminWorker, runDeploymentWorker, runStructuralWorker,
 } from '../packages/db/src/index';
 import { collectEnvironmentDeploymentArtifacts, findOtherEnvironmentImageDigests } from '../packages/db/src/internal/teardown-artifacts';
 import { createHarness } from './harness';
@@ -42,6 +43,8 @@ describe('deploying an image by tag and from Docker Hub', () => {
     harness = await createHarness();
     await runStructuralWorker(harness.pool, harness.boss, new FakeOpenTofuExecutionAdapter(), async () => {});
     await runDeploymentWorker(harness.pool, harness.boss, cloud);
+    // A Blueprint's image deploys once its database setup connected the service (docs/blueprints.md).
+    await runDatabaseAdminWorker(harness.pool, harness.boss, new FakeDatabaseAdminAdapter());
   });
 
   afterAll(async () => { await harness?.close(); });

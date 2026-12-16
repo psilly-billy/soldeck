@@ -12,7 +12,7 @@
 import type { Pool, PoolClient } from 'pg';
 import type { ActorContext } from '../../core/src/actor';
 import { changesWaitForReview } from '../../core/src/applications';
-import type { SecretSpec, SecretValuePort } from '../../core/src/managed-extras';
+import { sameSecretVariables, type SecretSpec, type SecretValuePort } from '../../core/src/managed-extras';
 import {
   EnvironmentLockedError, InvalidManagedResource, type ManagedResource,
 } from '../../core/src/managed-resources';
@@ -94,7 +94,8 @@ export function secretValueWrites(pool: Pool, scope: string | ActorContext, secr
 
   /**
    * The Secret, when a new value of it needs no structural change: it is applied and healthy, the
-   * request keeps its bindings, and no Service or Job that OpenTofu manages (one applied at least
+   * request keeps its bindings and their variable names (a request without names keeps the stored
+   * ones), and no Service or Job that OpenTofu manages (one applied at least
    * once) is bound to it. Such a workload mounts the Secret by version, so a new value changes it;
    * a bound name that is not one yet gets the recorded value when it is created. Otherwise null.
    */
@@ -107,6 +108,9 @@ export function secretValueWrites(pool: Pool, scope: string | ActorContext, secr
     if (!secret || secret.status !== 'healthy' || !secret.appliedSpec) return null;
     const applied = secret.appliedSpec.boundWorkloads as string[] | undefined;
     if (!sameNames(spec.boundWorkloads, applied) || !sameNames(secret.spec.boundWorkloads as string[] | undefined, applied)) return null;
+    const bound = applied ?? [];
+    if (!sameSecretVariables(secret.spec.variables, secret.appliedSpec.variables, spec.name, bound)
+        || (spec.variables !== undefined && !sameSecretVariables(spec.variables, secret.appliedSpec.variables, spec.name, bound))) return null;
     if (!applied?.length) return secret;
     const { rowCount } = await db.query(`SELECT 1 FROM managed_resources
       WHERE organization_id = $1 AND environment_id = $2 AND resource_type IN ('service', 'job')

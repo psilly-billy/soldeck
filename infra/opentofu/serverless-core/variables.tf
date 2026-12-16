@@ -53,6 +53,9 @@ variable "services" {
     ingress                = string
     # Public: grant allUsers roles/run.invoker on the service. Requires public ingress.
     allow_unauthenticated = optional(bool, false)
+    # CPU stays allocated between requests (instance-based billing). False: CPU only while a request
+    # is handled (request-based billing).
+    cpu_always_allocated = optional(bool, false)
     # Names of other services of this Environment that may call this one. Each one's runtime
     # service account gets roles/run.invoker on this service only, and the address of this service
     # in SOLDECK_SERVICE_URL_<NAME>. Requires public ingress: internal ingress refuses calls from
@@ -277,8 +280,25 @@ variable "secrets" {
     bound_workloads = set(string)
     has_value       = optional(bool, false)
     version         = optional(string)
+    # The variable name a bound service or job sees the secret under, by workload name, when it is
+    # not the default named after the secret. A workload without an entry gets the default.
+    variables = optional(map(string), {})
   }))
   default = {}
+
+  validation {
+    condition = alltrue([
+      for secret in values(var.secrets) : alltrue([
+        for workload, variable in secret.variables : (
+          contains(secret.bound_workloads, workload)
+          && can(regex("^[A-Za-z_][A-Za-z0-9_]*$", variable))
+          && upper(variable) != "PORT" && !startswith(upper(variable), "SOLDECK_") && !startswith(upper(variable), "CLOUD_RUN_")
+          && !startswith(upper(variable), "K_") && !startswith(upper(variable), "X_GOOGLE_")
+        )
+      ])
+    ])
+    error_message = "A secret's variable names must be for workloads it is bound to, and valid names that Cloud Run and Soldeck do not reserve."
+  }
 }
 
 variable "buckets" {

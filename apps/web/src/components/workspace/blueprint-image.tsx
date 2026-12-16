@@ -16,8 +16,10 @@ import { parseImageReference, pullThroughRegistry } from '@/lib/image-reference'
 
 type State = { state: 'loading' } | { state: 'done'; value: ResolvedImage } | { state: 'failed'; message: string };
 
-export function BlueprintImageNote({ image, projectId, serviceName, onResolved, recheck = 0 }: {
+export function BlueprintImageNote({ image, projectId, serviceName, onResolved, recheck = 0, afterDatabase = false }: {
   image: BlueprintImage;
+  /** The launch sets up the database first, and the image deploys once the service is connected to it. */
+  afterDatabase?: boolean;
   /** Soldeck's id of the chosen project, or null before one is chosen. */
   projectId: string | null;
   /** The main service's name from the preview, when known. */
@@ -75,7 +77,8 @@ export function BlueprintImageNote({ image, projectId, serviceName, onResolved, 
       {pullThrough && <p className="text-destructive" data-testid="image-pull-through">{pullThrough}</p>}
       <p className="text-muted-foreground">
         {image.deployOnLaunch
-          ? `Soldeck pins this tag to its digest when you launch, and deploys it to ${target} once the service is set up.`
+          ? `Soldeck pins this tag to its digest when you launch, and deploys it to ${target} once `
+            + (afterDatabase ? 'the service is connected to the database.' : 'the service is set up.')
           : `The launch does not deploy it: the image needs settings only you can give first (see the steps below). Then deploy it to ${target} from the service page; Soldeck pins the tag to its digest.`}
       </p>
     </section>

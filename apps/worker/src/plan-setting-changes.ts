@@ -315,11 +315,12 @@ export interface ServiceSentences {
 /** The main settings of something created, by resource kind. */
 const CREATE_SUMMARY: Record<string, string[]> = {
   google_cloud_run_v2_service: ['template.containers.resources.limits.memory', 'template.containers.resources.limits.cpu',
+    'template.containers.resources.cpu_idle',
     'template.scaling.min_instance_count', 'template.scaling.max_instance_count', 'template.containers.ports.container_port', 'ingress'],
   google_cloud_run_v2_job: ['template.template.containers.resources.limits.memory', 'template.template.containers.resources.limits.cpu',
     'template.template.max_retries', 'template.template.timeout'],
   google_sql_database_instance: ['database_version', 'settings.tier', 'settings.disk_size', 'settings.availability_type',
-    'settings.backup_configuration.enabled', 'deletion_protection'],
+    'settings.backup_configuration.enabled', 'settings.backup_configuration.point_in_time_recovery_enabled', 'deletion_protection'],
   google_storage_bucket: ['location', 'storage_class', 'versioning.enabled', 'public_access_prevention'],
   google_cloud_scheduler_job: ['schedule', 'time_zone'],
   google_compute_subnetwork: ['ip_cidr_range'],
@@ -508,9 +509,28 @@ function envLine(change: PlanResourceChange, path: string, options: { drift?: Pl
   const namedElsewhere = (name: string) => named?.has(name) === true ||
     (drift !== undefined && key(driftBefore.get(name)) !== key(driftAfter.get(name)));
   const words = (name: string) => envWords(name, was.get(name), now.get(name));
-  const adds = [...now.keys()].filter(name => !was.has(name) && !namedElsewhere(name)).map(words);
-  const changes = [...now.keys()].filter(name => was.has(name) && key(was.get(name)) !== key(now.get(name)) && !namedElsewhere(name)).map(words);
-  const removes = [...was.keys()].filter(name => !now.has(name) && !namedElsewhere(name)).map(words);
+  const added = [...now.keys()].filter(name => !was.has(name) && !namedElsewhere(name));
+  const removed = [...was.keys()].filter(name => !now.has(name) && !namedElsewhere(name));
+  // A Secret given under another variable name (its chosen name changed): one "before → after" entry.
+  const renamed = new Map<string, string>();
+  for (const name of added) {
+    const to = secretOf(now.get(name));
+    const from = to && removed.find(old => !renamed.has(old) && secretOf(was.get(old))?.secret === to.secret);
+    if (from) renamed.set(from, name);
+  }
+  const renamedTo = new Set(renamed.values());
+  const adds = added.filter(name => !renamedTo.has(name)).map(words);
+  const changes = [
+    ...[...now.keys()].filter(name => was.has(name) && key(was.get(name)) !== key(now.get(name)) && !namedElsewhere(name)).map(words),
+    // A rename that also moves to another version says both.
+    ...[...renamed].map(([from, to]) => {
+      const before = secretOf(was.get(from))!;
+      const after = secretOf(now.get(to))!;
+      return `${from} → ${to} (from the Secret ${after.secret}`
+        + `${before.version !== after.version ? `, version ${before.version} → ${after.version}` : ''})`;
+    }),
+  ];
+  const removes = removed.filter(name => !renamed.has(name)).map(words);
   const line = envChangeLine(adds, changes, removes);
   if (line) return line;
   const list = (value: Value) => listOf(pick(value, path)).map(entry => key(entry) ?? '');
@@ -709,7 +729,10 @@ function createLines(change: PlanResourceChange): string[] {
     // leaves out: Google picks its default. Only a value set but not yet known reads "known after the change".
     const parent = path.includes('.') ? path.slice(0, path.lastIndexOf('.')) : null;
     if (parent && maskAt(unknown, parent) === true && pick(after, parent) === undefined) return [];
-    return [[field.setting, field.read(pick(after, path)), { unknown: maskAt(unknown, path) === true }] as const];
+    const value = field.read(pick(after, path));
+    // CPU allocation is named only when it is not Cloud Run's default (CPU only while handling requests).
+    if (field.setting === 'cpuAllocation' && value !== false) return [];
+    return [[field.setting, value, { unknown: maskAt(unknown, path) === true }] as const];
   });
   const line = createSummaryLine(settings);
   return line ? [line] : [];

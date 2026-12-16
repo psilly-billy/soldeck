@@ -1,6 +1,7 @@
 /** The structural worker: plans and applies structural changes with OpenTofu and records their outcome. */
 import { installInstanceScope } from '../environment-records';
 import { isBlueprintMember } from '../blueprints';
+import { BLUEPRINT_SETUP_QUEUE, blueprintSetupHoldsImage, blueprintSetupPlanNote, queueBlueprintSetupAfterApply } from './blueprint-setup-records';
 import { backgroundHiddenTargets, runBackgroundSweep } from '../background-work';
 import { getInstallIdentity, recordInstallConflict, unconfirmedInstallConflict } from '../install-identity';
 import { isInstallConflictError } from '../../../core/src/install-identity';
@@ -214,7 +215,7 @@ async function reconcileStructuralApply(
     const consoleUrl = await applyConsoleUrl(client, execution, change, result.nativeName);
     await finish(client, environment, change, { consoleUrl }, 'apply');
     await recordServiceTraffic(client, environment, change, result.serviceRollouts ?? []);
-    if (change.hasFirstDeploy) await queueProvisionedFirstDeployment(client, boss, change.organizationId, environment, change.id, change.resourceId);
+    await firstDeployOrBlueprintSetup(client, boss, environment, change);
     // Invalidate a polling lease that may have read the old, interrupted rollout status.
     await client.query(`UPDATE database_admin_mutations
       SET status = 'running', stage = 'rolling_out', recovery_code = NULL,
@@ -249,6 +250,8 @@ async function reconcileStructuralApply(
 export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTofuExecutionPort,
   prepareFirstDeployment?: (target: OpenTofuEnvironment) => Promise<void>) {
   await ensureStructuralQueue(boss);
+  // A Blueprint launch's database setup is queued when its change is applied (it runs in the database admin worker).
+  await boss.createQueue(BLUEPRINT_SETUP_QUEUE);
   await boss.createQueue(STRUCTURAL_RECONCILIATION_QUEUE);
   await boss.schedule(STRUCTURAL_RECONCILIATION_QUEUE, '* * * * *');
   await runBackgroundSweep(boss, STRUCTURAL_RECONCILIATION_QUEUE,
@@ -354,8 +357,17 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
           const { rows: [carried] } = await client.query<{ intent: FirstImageDeployIntent }>(`SELECT github_deploy AS intent
             FROM structural_changes WHERE organization_id = $1 AND id = $2 AND github_deploy->>'kind' = 'image'
               AND NOT (github_deploy ? 'firstDeploymentId') AND NOT (github_deploy ? 'ended')`, keys);
-          if (carried) plan.planOutput += `\n${await firstImagePreviewNote(client, organizationId, environment, change.resourceId, carried.intent)}`;
+          if (carried) {
+            // A Blueprint launch's image waits for its database setup: the launch's own change does not deploy it.
+            const waitsForSetup = await blueprintSetupHoldsImage(client, organizationId, environment.id, change.resourceId, changeId);
+            plan.planOutput += `\n${await firstImagePreviewNote(client, organizationId, environment, change.resourceId, carried.intent,
+              { waitsForSetup })}`;
+          }
         }
+        // A Blueprint launch: what its database setup does once the database exists (names only).
+        const setupNote = await blueprintSetupPlanNote(client, organizationId, changeId);
+        if (setupNote) plan.planOutput += `
+${setupNote}`;
         // Previewed again because Google Cloud changed after the earlier preview (or it was too old): say so.
         if (change.errorMessage) plan.planOutput = `${PREVIEWED_AGAIN_NOTE} ${change.errorMessage}\n${plan.planOutput}`;
         // A change that sets back or removes something changed outside Soldeck waits in every
@@ -426,7 +438,7 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
       const consoleUrl = await applyConsoleUrl(client, execution, change, nativeName);
       await finish(client, environment, change, { consoleUrl }, phase);
       await recordServiceTraffic(client, environment, change, serviceRollouts ?? []);
-      if (change.hasFirstDeploy) await queueProvisionedFirstDeployment(client, boss, change.organizationId, environment, change.id, change.resourceId);
+      await firstDeployOrBlueprintSetup(client, boss, environment, change);
     });
   }
 
@@ -442,6 +454,19 @@ export async function runStructuralWorker(pool: Pool, boss: PgBoss, tofu: OpenTo
       }
     }
   });
+}
+
+/**
+ * After a successful change: a Blueprint launch that waits for its database setup gets it queued,
+ * and a first image of its main service waits until the setup has connected the service: only the
+ * setup's follow-up change deploys it (blueprint-setup-records.ts), also when the launch's change
+ * failed and the service was saved again. Any other first image is deployed now.
+ */
+async function firstDeployOrBlueprintSetup(client: PoolClient, boss: PgBoss, environment: TargetEnvironment, change: ChangeRow) {
+  const imageWaits = await queueBlueprintSetupAfterApply(client, boss, change.organizationId, environment.id, change.resourceId, change.id);
+  if (change.hasFirstDeploy && !imageWaits) {
+    await queueProvisionedFirstDeployment(client, boss, change.organizationId, environment, change.id, change.resourceId);
+  }
 }
 
 /** The services of a project and region whose automatic promotion is paused. */

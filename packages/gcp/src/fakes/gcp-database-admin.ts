@@ -45,14 +45,29 @@ export class FakeDatabaseAdminAdapter implements DatabaseAdminPort {
     principal: string;
   }> = [];
 
+  /**
+   * As Cloud SQL answered in a real project: `databases.insert` of a database that exists is refused
+   * at once (HTTP 400 "invalid": "failed to create database n8n. Detail: pq: database "n8n" already
+   * exists (42P04)", which the real adapter turns into a definitive DatabaseAdminProviderError);
+   * `users.insert` of a built-in user that exists is accepted, its operation ends DONE without an
+   * error, and the user's password is replaced by the new one; `users.update` of a user that does not
+   * exist is refused at once (404). Every operation that is accepted ends DONE without error.
+   */
   async submitMutation(t: DatabaseTarget, mutation: DatabaseAdminMutationInput): Promise<CloudSqlOperationHandle> {
     const objectName = mutation.kind === 'create_user' ? mutation.user.name : mutation.name;
     switch (mutation.kind) {
-      case 'create_database': await this.createDatabase(t, mutation.name, mutation.charset, mutation.collation); break;
+      case 'create_database':
+        if ((await this.listDatabases(t)).some(database => database.name === mutation.name)) throw new DatabaseAdminProviderError(true);
+        await this.createDatabase(t, mutation.name, mutation.charset, mutation.collation); break;
       case 'delete_database': await this.deleteDatabase(t, mutation.name); break;
-      case 'create_user': await this.createUser(t, mutation.user); break;
+      case 'create_user':
+        if ((await this.listUsers(t)).some(user => user.name === mutation.user.name)) await this.updatePassword();
+        else await this.createUser(t, mutation.user);
+        break;
       case 'delete_user': await this.deleteUser(t, mutation.name); break;
-      case 'rotate_password': await this.updatePassword(); break;
+      case 'rotate_password':
+        if (!(await this.listUsers(t)).some(user => user.name === mutation.name)) throw new DatabaseAdminProviderError(true);
+        await this.updatePassword(); break;
     }
     const operationName = randomUUID();
     this.recordedOperations.push({
@@ -136,6 +151,27 @@ export class FakeDatabaseAdminAdapter implements DatabaseAdminPort {
     }
     this.disabledSecretVersions.add(`${t.projectId}/${ref.secretId}/${ref.secretVersion}`);
   }
+  private readonly deletedOutside = new Set<string>();
+  private readonly destroyedSecretVersions = new Set<string>();
+  /** As deleting the secret in the Cloud Console. */
+  deleteSecretOutside(projectId: string, secretId: string) {
+    this.deletedOutside.add(`${projectId}/${secretId}`);
+    this.secrets.delete(`${projectId}/${secretId}`);
+  }
+  isSecretVersionDestroyed(projectId: string, secretId: string, secretVersion: string) {
+    return this.destroyedSecretVersions.has(`${projectId}/${secretId}/${secretVersion}`);
+  }
+  /** As Secret Manager's `versions.destroy`: the payload is gone; destroying it again changes nothing. */
+  async destroyDestinationSecretVersion(t: DatabaseTarget, ref: SecretVersionReference): Promise<void> {
+    const existing = this.secrets.get(`${t.projectId}/${ref.secretId}`);
+    if (!existing || !hasExpectedSecretLabels(existing.labels, expectedSecretLabels(t)) ||
+        !/^[1-9][0-9]*$/.test(ref.secretVersion) || Number(ref.secretVersion) > existing.version) {
+      throw new DatabaseAdminProviderError(true);
+    }
+    const key = `${t.projectId}/${ref.secretId}/${ref.secretVersion}`;
+    this.destroyedSecretVersions.add(key);
+    this.secretVersionPayloads.delete(key);
+  }
   seedSecretVersion(projectId: string, secretId: string, secretVersion: string, payload: string) {
     this.secretVersionPayloads.set(`${projectId}/${secretId}/${secretVersion}`, payload);
   }
@@ -154,7 +190,16 @@ export class FakeDatabaseAdminAdapter implements DatabaseAdminPort {
       }
     }
   }
-  async publishDestinationPassword(t: DatabaseTarget, secretId: string, password: string, confirmation?: unknown) {
+  /**
+   * `createMissing: false` refuses a secret deleted outside Soldeck (`deleteSecretOutside`), as the
+   * real adapter refuses one Secret Manager answers 404 for. Any other secret counts as made by
+   * OpenTofu, which this fake does not see.
+   */
+  async publishDestinationPassword(t: DatabaseTarget, secretId: string, password: string, confirmation?: unknown,
+    options: { createMissing?: boolean } = {}) {
+    if (options.createMissing === false && this.deletedOutside.has(`${t.projectId}/${secretId}`)) {
+      throw new DatabaseAdminError(`The secret ${secretId} does not exist in Google Cloud. Apply the environment's changes again so Soldeck makes it.`, 404);
+    }
     const secretVersion = await this.savePassword(t, secretId, password, confirmation);
     this.secretVersionPayloads.set(`${t.projectId}/${secretId}/${secretVersion}`, password);
     return { secretId, secretVersion };

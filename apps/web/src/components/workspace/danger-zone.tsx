@@ -125,18 +125,20 @@ function TeardownRow({ run }: { run: EnvironmentTeardownRun }) {
   const live = liveItems?.find(item => item.id === 'teardown:' + run.id);
   const settled = SETTLED.has(run.status);
   const postAuditItems = run.postAuditItems ?? [];
-  const retainedCount = Math.max(0, postAuditItems.length - run.remainingBillableCount);
+  // Null: the check after the teardown did not run, so nothing is known about what is left.
+  const remainingBillable = run.remainingBillableCount ?? 0;
+  const retainedCount = Math.max(0, postAuditItems.length - remainingBillable);
   const summary = run.status === 'discarded' ? 'Discarded: nothing was destroyed'
-    : run.remainingBillableCount > 0
+    : remainingBillable > 0
     ? retainedCount > 0
-      ? `${plural(run.remainingBillableCount, 'billable resource')} remaining · ${plural(retainedCount, 'item')} retained`
-      : `${plural(run.remainingBillableCount, 'billable resource')} remaining`
+      ? `${plural(remainingBillable, 'billable resource')} remaining · ${plural(retainedCount, 'item')} retained`
+      : `${plural(remainingBillable, 'billable resource')} remaining`
     : postAuditItems.length > 0
       ? (run.status === 'failed'
         ? `${plural(postAuditItems.length, 'item')} remaining`
         : `${plural(postAuditItems.length, 'item')} retained`)
-      : run.status === 'failed' ? 'Remaining resources not verified' : 'No billable resources remaining';
-  const summaryTone = run.remainingBillableCount > 0 || (run.status === 'failed' && postAuditItems.length > 0)
+      : run.status === 'destroyed' && run.remainingBillableCount === 0 ? 'No billable resources remaining' : 'Remaining resources not verified';
+  const summaryTone = remainingBillable > 0 || (run.status === 'failed' && postAuditItems.length > 0)
     ? 'font-medium text-warning'
     : postAuditItems.length > 0
       ? 'font-medium text-foreground'

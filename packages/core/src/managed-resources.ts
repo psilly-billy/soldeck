@@ -39,6 +39,13 @@ export interface ServiceSpec {
    * or Public: an Internal service does not accept calls from another Cloud Run service.
    */
   invokers?: string[];
+  /**
+   * CPU stays allocated while an instance runs, also between requests (Cloud Run instance-based
+   * billing). Missing means false: CPU only while a request is handled (request-based billing), as
+   * every service had before this field existed. Apps that work in the background, such as n8n,
+   * need it: without it their timers and database connections stall between requests.
+   */
+  cpuAlwaysAllocated?: boolean;
   computeDriver: ComputeDriver;
 }
 
@@ -211,6 +218,8 @@ export interface AppliedResourceTopology {
   externalDatabaseIds?: string[];
   hasValue?: boolean;
   version?: string;
+  /** A Secret's chosen variable names as applied: bound workload name to variable name. */
+  variables?: Record<string, string>;
   schedule?: string;
   readReplicas?: { name: string; region?: string }[];
 }
@@ -651,6 +660,10 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
     throw new InvalidManagedResource('A Public service must accept traffic from the internet. Choose public ingress, or turn off access without sign-in.');
   }
   const invokers = parseServiceInvokers((input as { invokers?: unknown }).invokers, name, ingress);
+  const { cpuAlwaysAllocated } = input as Partial<ServiceSpec>;
+  if (cpuAlwaysAllocated !== undefined && typeof cpuAlwaysAllocated !== 'boolean') {
+    throw new InvalidManagedResource('Set cpuAlwaysAllocated to true or false.');
+  }
   return {
     ...(externalDatabaseIds === undefined ? {} : { externalDatabaseIds }),
     ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
@@ -662,6 +675,8 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
     ...(env ? { env } : {}),
     // Stored only when there are some, so specs stored before this field existed compare equal.
     ...(invokers ? { invokers } : {}),
+    // Stored only when true, so specs stored before this field existed compare equal.
+    ...(cpuAlwaysAllocated === true ? { cpuAlwaysAllocated: true } : {}),
     computeDriver,
   };
 }

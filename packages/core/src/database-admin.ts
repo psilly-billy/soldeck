@@ -179,11 +179,18 @@ export interface DatabaseAdminPort {
   stagePassword(target: DatabaseTarget, mutationId: string, password: string): Promise<SecretVersionReference>;
   inspectStagingSecret(target: DatabaseTarget, mutationId: string, includeDisabled?: boolean): Promise<{ versions: SecretVersionReference[] }>;
   readStagedPassword(target: DatabaseTarget, ref: SecretVersionReference): Promise<string>;
-  publishDestinationPassword(target: DatabaseTarget, secretId: string, password: string, confirmation?: unknown): Promise<SecretVersionReference>;
+  /**
+   * Adds a version to a secret of the environment. `createMissing: false` refuses a secret that does not exist
+   * (a Blueprint setup writes only to secrets OpenTofu made, never makes one beside it).
+   */
+  publishDestinationPassword(target: DatabaseTarget, secretId: string, password: string, confirmation?: unknown,
+    options?: { createMissing?: boolean }): Promise<SecretVersionReference>;
   cleanupStagingSecret(target: DatabaseTarget, ref: SecretVersionReference): Promise<void>;
   validateDestinationSecret?(target: DatabaseTarget, secretId: string, confirmation?: unknown): Promise<void>;
   verifyDestinationSecretVersion?(target: DatabaseTarget, ref: SecretVersionReference, expectedPassword?: string): Promise<void>;
   disableDestinationSecretVersion?(target: DatabaseTarget, ref: SecretVersionReference): Promise<void>;
+  /** Destroys a version of a secret of the environment (a destroyed version is no longer billed; a disabled one is). */
+  destroyDestinationSecretVersion?(target: DatabaseTarget, ref: SecretVersionReference): Promise<void>;
   verifyMutationOperation?(target: DatabaseTarget, kind: AdminMutationKind, handle: CloudSqlOperationHandle, startedAt: Date, context?: OperationVerificationContext): Promise<void>;
   verifyNoMatchingOperation?(target: DatabaseTarget, kind: AdminMutationKind, context: OperationVerificationContext): Promise<UnsubmittedVerificationResult>;
 }

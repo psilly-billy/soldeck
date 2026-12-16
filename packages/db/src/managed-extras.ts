@@ -4,9 +4,10 @@ import type { PgBoss } from 'pg-boss';
 import { BucketError, parseManagedBucketDeleteRequest, RETENTION_LOCKED_DELETE_MESSAGE, type BucketsPort } from '../../core/src/buckets';
 import { parseDatabaseDeleteRequest } from '../../core/src/database-deletion';
 import { isUuid } from '../../core/src/applications';
+import { databaseTierProblem } from '../../core/src/cloud-sql-tiers';
 import {
-  keptSafetySettings, parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretInput, postgresMajorVersion, secretEnvClash, secretEnvVarName, secretNameProblem,
-  type BucketSpec, type DatabaseSpec, type JobSpec, type ManagedExtraType, type SecretMetadata, type SecretValuePort,
+  keptSafetySettings, parseBucketSpec, parseDatabaseSpec, parseJobSpec, parseSecretInput, postgresMajorVersion, secretNameProblem,
+  secretVariableName, storedSecretVariables, workloadEnvClash, type BucketSpec, type DatabaseSpec, type JobSpec, type ManagedExtraType, type SecretMetadata, type SecretValuePort,
 } from '../../core/src/managed-extras';
 import {
   assertEditRisksConfirmed, bucketEditRisks, jobEditRisks, parseConfirmedRisks, sameManagedSpec,
@@ -123,37 +124,45 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
   /** A plain variable must not take the name a bound Secret is injected under. */
   async function assertNoSecretEnvCollision(environmentId: string, spec: JobSpec) {
     if (!spec.env?.length) return;
-    const { rows } = await pool.query<{ name: string }>(
-      `SELECT name FROM managed_resources WHERE organization_id = $1 AND environment_id = $2
-        AND resource_type = 'secret' AND released_at IS NULL AND spec->'boundWorkloads' ? $3`,
+    const { rows } = await pool.query<{ name: string; boundWorkloads: unknown; variables: unknown }>(
+      `SELECT name, spec->'boundWorkloads' AS "boundWorkloads", spec->'variables' AS variables FROM managed_resources
+        WHERE organization_id = $1 AND environment_id = $2
+        AND resource_type = 'secret' AND released_at IS NULL AND spec->'boundWorkloads' ? $3 ORDER BY name`,
       [organizationId, environmentId, spec.name]);
-    const injected = new Map(rows.map(row => [secretEnvVarName(row.name), row.name]));
-    const clash = spec.env.find(variable => injected.has(variable.name));
-    if (clash) {
-      throw new InvalidManagedResource(secretEnvClash.variable(clash.name, injected.get(clash.name)!));
-    }
+    const clash = workloadEnvClash({ kind: 'Job', name: spec.name, env: spec.env }, rows);
+    if (clash) throw new InvalidManagedResource(clash);
   }
 
   /**
-   * The reverse: a Secret may not be bound to a Service or Job that already has a plain variable
-   * under the name the Secret is injected as. Only new bindings are checked, so a Secret whose
-   * bindings do not change (a new value, say) is never refused for them.
+   * The reverse: a Secret may not give a Service or Job a variable name it already has, as a plain
+   * variable or from another bound Secret. Only bindings that are new or whose variable name changes
+   * are checked, so a Secret whose bindings stay as they are (a new value, say) is never refused for them.
    */
-  async function assertNoPlainEnvCollision(environmentId: string, secretName: string, bound: readonly string[],
-    previouslyBound: readonly string[]) {
-    const added = bound.filter(workload => !previouslyBound.includes(workload));
-    if (!added.length) return;
-    const variable = secretEnvVarName(secretName);
-    const { rows: [clash] } = await pool.query<{ resourceType: 'service' | 'job'; name: string }>(
-      `SELECT resource_type AS "resourceType", name FROM managed_resources
+  async function assertNoPlainEnvCollision(environmentId: string, spec: { name: string; boundWorkloads: string[]; variables?: Record<string, string> },
+    previous: { boundWorkloads?: unknown; variables?: unknown } | undefined) {
+    const previouslyBound = Array.isArray(previous?.boundWorkloads) ? previous.boundWorkloads as string[] : [];
+    const changed = spec.boundWorkloads.filter(workload => !previouslyBound.includes(workload)
+      || secretVariableName(spec, workload) !== secretVariableName({ name: spec.name, variables: previous?.variables }, workload));
+    if (!changed.length) return;
+    const { rows: workloads } = await pool.query<{ resourceType: 'service' | 'job'; name: string; env: unknown }>(
+      `SELECT resource_type AS "resourceType", name, spec->'env' AS env FROM managed_resources
         WHERE organization_id = $1 AND environment_id = $2 AND resource_type IN ('service', 'job')
           AND released_at IS NULL AND status <> 'destroyed' AND name = ANY($3::text[])
-          AND jsonb_typeof(spec->'env') = 'array'
-          AND EXISTS (SELECT 1 FROM jsonb_array_elements(spec->'env') variable WHERE variable->>'name' = $4)
-        ORDER BY resource_type DESC, name LIMIT 1`,
-      [organizationId, environmentId, added, variable]);
-    if (clash) {
-      throw new InvalidManagedResource(secretEnvClash.binding(variable, clash.resourceType === 'service' ? 'Service' : 'Job', clash.name));
+        ORDER BY resource_type DESC, name`,
+      [organizationId, environmentId, changed]);
+    const { rows: others } = await pool.query<{ name: string; boundWorkloads: unknown; variables: unknown }>(
+      `SELECT name, spec->'boundWorkloads' AS "boundWorkloads", spec->'variables' AS variables FROM managed_resources
+        WHERE organization_id = $1 AND environment_id = $2 AND resource_type = 'secret' AND released_at IS NULL
+          AND name <> $3 AND spec->'boundWorkloads' ?| $4::text[] ORDER BY name`,
+      [organizationId, environmentId, spec.name, changed]);
+    const byName = new Map(workloads.map(workload => [workload.name, workload]));
+    for (const name of changed) {
+      const workload = byName.get(name);
+      const env = Array.isArray(workload?.env) ? (workload.env as unknown[]).flatMap(item =>
+        item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string' ? [{ name: (item as { name: string }).name }] : []) : [];
+      // This Secret last, so a clash with another Secret names the other one.
+      const clash = workloadEnvClash({ kind: workload?.resourceType === 'job' ? 'Job' : 'Service', name, env }, [...others, spec], 'secret');
+      if (clash) throw new InvalidManagedResource(clash);
     }
   }
 
@@ -183,6 +192,11 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
         if (spec.preferredZone && !spec.preferredZone.startsWith(environment.region + '-')) {
           throw new InvalidManagedResource(`Choose a zone in ${environment.region}.`);
         }
+        // Refused before anything is created: Google would refuse only when asked to create the instance.
+        // A stored database keeps its tier (Google may offer one later where this table says not).
+        const tierProblem = spec.tierPreset === (existing?.appliedSpec as Partial<DatabaseSpec> | undefined)?.tierPreset
+          ? null : databaseTierProblem(spec.tierPreset, environment.region);
+        if (tierProblem) throw new InvalidManagedResource(tierProblem);
         const previousSize = existing?.appliedSpec?.storageGb;
         if (typeof previousSize === 'number' && spec.storageGb < previousSize) {
           throw new InvalidManagedResource('Cloud SQL storage cannot be reduced.');
@@ -226,9 +240,12 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
         // A new Secret only: one that exists keeps its name and the variable it is injected as.
         const nameProblem = existing ? null : secretNameProblem(spec.name);
         if (nameProblem) throw new InvalidManagedResource(nameProblem);
-        await assertNoPlainEnvCollision(environment.id, spec.name, spec.boundWorkloads, previous?.boundWorkloads ?? []);
+        // A request without variable names keeps the stored ones for the workloads that stay bound.
+        const variables = storedSecretVariables(spec.name, spec.boundWorkloads, spec.variables ?? previous?.variables);
+        const named = { name: spec.name, boundWorkloads: spec.boundWorkloads, ...(variables ? { variables } : {}) };
+        await assertNoPlainEnvCollision(environment.id, named, previous);
         if (value === undefined) {
-          return { ...spec, hasValue: previous?.hasValue === true, version: previous?.version };
+          return { ...named, hasValue: previous?.hasValue === true, version: previous?.version };
         }
         if (!existing?.appliedSpec) {
           throw new InvalidManagedResource('A Secret gets its first value once it is provisioned. Create it without a value, then use Set value on it.');
@@ -236,7 +253,7 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
         // A value is written to Secret Manager when it is sent, before the change that waits for review
         // is applied (a workload reading the latest version gets it at its next start), so it is asked first.
         confirm(secretValues.warnings(environment, spec.name, true));
-        return { ...spec, hasValue: true };
+        return { ...named, hasValue: true };
       }, undefined, {
         confirmOverrides,
         // Written only once every check that can still refuse the request (adopted workloads, a

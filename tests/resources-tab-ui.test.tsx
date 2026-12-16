@@ -416,6 +416,19 @@ describe('Secret without a value', () => {
     expect(within(setRow).queryByText('Live')).toBeNull();
     expect(within(setRow).getByRole('button', { name: 'Rotate db-url' })).toBeTruthy();
   });
+
+  it('shows the variable name each bound workload reads: the default, a chosen one, or each one when they differ', () => {
+    const plain = { ...makeResource('secret', 'api-key'), managed: { spec: { boundWorkloads: ['web'], version: '2' } } as never };
+    const chosen = { ...makeResource('secret', 'db-url'), managed: { spec: { boundWorkloads: ['web'], variables: { web: 'DATABASE_URL' }, version: '2' } } as never };
+    const split = { ...makeResource('secret', 'app-key'), managed: { spec: { boundWorkloads: ['web', 'jobs'], variables: { web: 'WEB_KEY' }, version: '2' } } as never };
+    setupWorkspace({ resources: [plain, chosen, split], resourceKind: 'secret' });
+    render(<ResourcesTab />);
+    const row = (name: string) => screen.getByRole('link', { name }).closest('li')!;
+    expect(within(row('api-key')).getByText('API_KEY')).toBeTruthy();
+    expect(within(row('db-url')).getByText('DATABASE_URL')).toBeTruthy();
+    const both = within(row('app-key')).getByText('APP_KEY, WEB_KEY');
+    expect(both.closest('[title]')?.getAttribute('title')).toBe('APP_KEY on jobs, WEB_KEY on web');
+  });
 });
 
 describe('ResourcesTab row actions menu, buckets, and jobs', () => {

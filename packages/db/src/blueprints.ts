@@ -1,6 +1,8 @@
 import type { Pool, PoolClient } from 'pg';
 import { BlueprintError, type BlueprintResource } from '../../core/src/blueprints';
 import type { OverridableWarning } from '../../core/src/overrides';
+import { databaseTierProblem } from '../../core/src/cloud-sql-tiers';
+import type { DatabaseSpec } from '../../core/src/managed-extras';
 import { bucketLockKey, hasActiveBucketOperation } from './buckets';
 import { hasPhysicalCollision, isWebhookServiceName, physicalJobLockKey, webhookServiceNameWarning } from './physical-ownership';
 import { activeOwnershipStatuses } from './ownership-reservations';
@@ -36,7 +38,11 @@ export async function lockBlueprintResources(client: PoolClient, target: Bluepri
 export async function checkBlueprintResources(db: Pool | PoolClient, target: BlueprintTarget, resources: BlueprintResource[]) {
   const blockers: BlueprintError[] = [];
   const warnings: OverridableWarning[] = [];
-  for (const { resourceType, spec: { name } } of resources) {
+  for (const { resourceType, spec } of resources) {
+    const { name } = spec;
+    // A tier Cloud SQL does not offer in the region: refused before anything is created (cloud-sql-tiers.ts).
+    const tierProblem = resourceType === 'database' ? databaseTierProblem((spec as DatabaseSpec).tierPreset, target.region) : null;
+    if (tierProblem) blockers.push(new BlueprintError('database_tier_unavailable', tierProblem, 422));
     const existing = await db.query(`SELECT 1 FROM managed_resources
       WHERE organization_id = $1 AND environment_id = $2 AND resource_type = $3 AND name = $4`,
     [target.organizationId, target.id, resourceType, name]);

@@ -143,6 +143,13 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
 
     expect(screen.getByText('demo-web')).toBeTruthy();
+    // A blueprint with a database offers point-in-time recovery, checked, with what it costs; the choice reaches the preview and the launch.
+    const pitr = screen.getByRole('checkbox', { name: /Point-in-time recovery/ }) as HTMLInputElement;
+    expect(pitr.checked).toBe(true);
+    expect(screen.getByText(/Google keeps the recovery logs at no extra charge/)).toBeTruthy();
+    fireEvent.click(pitr);
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect((previewBodies.at(-1) as { params?: { pointInTimeRecovery?: boolean } }).params?.pointInTimeRecovery).toBe(false);
     // Before launching: what it costs a month (a service at zero instances is charged by use).
     const cost = screen.getByRole('region', { name: 'Approximate monthly cost' });
     expect(cost.textContent).toContain('charged by use');
@@ -159,6 +166,7 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
     // The preview was made for the launch's requestId, so it named exactly what the launch creates (bucket names end in it).
     expect(previewBodies.at(-1)?.requestId).toMatch(/^[0-9a-f-]{36}$/);
     expect(launchBodies[0]?.requestId).toBe(previewBodies.at(-1)?.requestId);
+    expect((launchBodies[0] as { params?: { pointInTimeRecovery?: boolean } }).params?.pointInTimeRecovery).toBe(false);
     expect(pushMock).toHaveBeenCalledWith('/projects/target-1/environments/env-alpha-default?tab=activity');
   });
 

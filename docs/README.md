@@ -82,6 +82,7 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0018](adr/0018-package-boundaries.md) | The Google Cloud code the web app and the worker share lives in `packages/gcp`; the web app, the worker, the scripts, the layered packages, the parts of a split store and the fakes stay apart, and `pnpm lint` refuses an import across those lines |
 | [ADR 0019](adr/0019-deploy-images-by-tag-pinned-to-a-digest.md) | An image is deployed by tag or digest, from Artifact Registry or public Docker Hub; a tag is resolved to its digest when the deploy is requested, and both are recorded |
 | [ADR 0020](adr/0020-pull-public-registries-through-a-remote-repository.md) | Public images from ghcr.io and quay.io are pulled through a remote repository per project and region (`soldeck-ghcr`, `soldeck-quay`), created as a Soldeck system resource after the user approves it, and kept when an environment is deleted |
+| [ADR 0021](adr/0021-blueprint-database-setup.md) | A Blueprint with a database creates its database user and fills its secrets once the instance exists, then connects the main service in one follow-up change the launch's approval covers; the image waits for that change, failed tries are retried with an end and leave no billed versions, and "Try setup again" restarts the setup |
 
 ## Project pages
 

@@ -480,7 +480,7 @@ describe('rebuilding an environment', () => {
 
     // A newer records format.
     const newerFormat = recordsSource(target.projectId);
-    await refusedWith(newerFormat, expect.stringContaining('newer version of Soldeck (records format 2') as unknown as string,
+    await refusedWith(newerFormat, expect.stringContaining(`newer version of Soldeck (records format ${ENVIRONMENT_RECORDS_FORMAT_VERSION + 1}`) as unknown as string,
       { ...buildEnvironmentRecords(newerFormat), formatVersion: ENVIRONMENT_RECORDS_FORMAT_VERSION + 1 });
     // A schema newer than this install.
     await refusedWith(recordsSource(target.projectId, { schemaVersion: DATABASE_SCHEMA_VERSION + 1 }),

@@ -8,11 +8,12 @@ import type { PgBoss } from 'pg-boss';
 import { backgroundHiddenTargets, runBackgroundSweep } from '../background-work';
 import { changesWaitForReview } from '../../../core/src/applications';
 import { parseStoredDeletionChoice } from '../../../core/src/database-deletion';
+import { unavailableReadMessage } from '../../../core/src/database-admin';
 import { PREVIEWED_AGAIN_NOTE, PreviewOutdatedError } from '../../../core/src/managed-resources';
 import {
   buildTeardownStateObjectsTarget, type CloudAuditExternalResourceInput, type CloudAuditItem,
   type CloudAuditManagedResourceInput, type CloudAuditPort, type CloudAuditReport, type EnvironmentDestroyPort,
-  type EnvironmentDestroyResourceInput,
+  type EnvironmentDestroyResourceInput, TEARDOWN_GOOGLE_BUSY_RETRIES, TEARDOWN_GOOGLE_BUSY_WAIT_MS,
 } from '../../../core/src/audit-teardown';
 import { queueLostAuditTeardownWork } from './audit-teardown-lost-work';
 import {
@@ -296,7 +297,7 @@ export async function runAuditTeardownWorker(
     ENVIRONMENT_TEARDOWN_QUEUE,
     { pollingIntervalSeconds: 1 },
     async ([job]) => {
-      const { organizationId, teardownId, reconcilePlanRef, releaseLockId } = job.data;
+      const { organizationId, teardownId, reconcilePlanRef, releaseLockId, waitedForGoogle = 0 } = job.data;
       // What a job this run sends on carries: never the recovery count (a run that got this far moved on).
       const ownJob: TeardownJob = { organizationId, teardownId, ...(reconcilePlanRef ? { reconcilePlanRef } : {}) };
       // A job picked up while the worker stops is left for the next start (pg-boss tries it again).
@@ -438,6 +439,8 @@ export async function runAuditTeardownWorker(
         let status = loadedTeardown.status;
         let { planRef, planDigest, confirmedPlanDigest } = loadedTeardown;
         let destroyOutput = '';
+        // Steps before anything is deleted: a step Google was too busy for can simply run again.
+        let beforeAnyDeletion = true;
         try {
           // The user confirmed nothing else works on these records and asked to release exactly this lock.
           if (releaseLockId && (status === 'planning' || status === 'recovery_required')) {
@@ -481,8 +484,12 @@ export async function runAuditTeardownWorker(
             if (status === 'destroying') {
               await destroyPort.verifyEnvironmentDestroyPlan(context, plan);
               signal.throwIfAborted();
+              // From here the saved plan is being applied: running it again is refused, so a step Google was
+              // too busy for waits inside the destroy (OpenTofuDestroyRunner), not by running the job again.
+              beforeAnyDeletion = false;
               destroyOutput = (await destroyPort.destroyEnvironment(context, plan)).output;
             } else {
+              beforeAnyDeletion = false;
               const result = await destroyPort.reconcileEnvironmentDestroy?.(context, plan);
               if (result?.outcome !== 'applied') {
                 throw new Error(result?.reason ?? 'This adapter cannot verify destruction. Create a fresh plan.');
@@ -507,6 +514,26 @@ export async function runAuditTeardownWorker(
               await enqueueTeardown(client, boss, { organizationId, teardownId });
               await appendTeardownAuditLog(client, environment, 'teardown worker', 'environment_teardown_preview_outdated',
                 'planning', { teardownId, planDigest, reason: error.message });
+            });
+            return;
+          }
+          if (beforeAnyDeletion && !releaseLockId && unavailableReadMessage(error) && waitedForGoogle < TEARDOWN_GOOGLE_BUSY_RETRIES) {
+            // Google was busy or limiting requests (a per-minute quota) also after the read's own retries,
+            // before anything was deleted: the same step runs again a minute later, a few times, before the
+            // teardown stops with that message. The status stays as it is, so the step is repeated.
+            await transaction(pool, async client => {
+              const released = await client.query(
+                `UPDATE environment_teardowns SET worker_lease_token = NULL, worker_lease_expires_at = NULL
+                 WHERE organization_id = $1 AND id = $2 AND worker_lease_token = $3
+                   AND worker_lease_expires_at > clock_timestamp()`,
+                [organizationId, teardownId, token],
+              );
+              if (!released.rowCount) throw new Error('Teardown worker lease lost.');
+              const again = await boss.send(ENVIRONMENT_TEARDOWN_QUEUE, { ...ownJob, waitedForGoogle: waitedForGoogle + 1 }, {
+                startAfter: TEARDOWN_GOOGLE_BUSY_WAIT_MS / 1_000, retryDelay: 300,
+                db: { executeSql: (sql, values) => client.query(sql, values) },
+              });
+              if (!again) throw new Error('Environment teardown Operation could not be queued.');
             });
             return;
           }

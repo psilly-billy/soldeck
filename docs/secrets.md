@@ -15,6 +15,7 @@ Open an environment, go to the **Resources** tab and choose **New resource**, th
 
 - **Name**: up to 48 lower-case letters, numbers or hyphens, starting with a letter and ending with a letter or number (for example `stripe-key`). Cannot be changed after creation.
 - **Bound workloads**: optional list of managed services and jobs in the same environment that should receive this secret at runtime.
+- **Variable name on each bound workload**: optional. The name that service or job reads the secret under. Leave it empty for the default, which is named after the secret (see [Choosing the variable name](#choosing-the-variable-name)).
 
 Soldeck creates the secret in Secret Manager with automatic replication and Soldeck's management labels.
 
@@ -57,7 +58,19 @@ Soldeck derives the environment variable name from the secret name by replacing 
 
 A new secret cannot have a name whose variable is one Cloud Run or Soldeck sets, the same rule as for plain variables: `PORT`, or a name starting with `K_`, `CLOUD_RUN_`, `SOLDECK_` or `X_GOOGLE_` after the change to upper case. For example `k-config` (`K_CONFIG`) and `x-google-key` (`X_GOOGLE_KEY`) are refused when you create the secret; Cloud Run refuses variables starting with `X_GOOGLE_`, from a secret or not. A blueprint refuses a prefix that would give its secret such a name. A secret created before this rule keeps its name and its variable; the escaped rows of the table above apply only to such secrets.
 
-A plain environment variable of a managed service or job cannot use the same name as a bound secret's injected variable. Soldeck refuses it whichever you save second: a variable named like a secret already bound to the workload, or binding a secret to a service or job that already has a plain variable of that name. Rename the variable or unbind the secret (see [Services](services.md) and [Jobs and schedules](jobs-and-schedules.md)). A secret that was already bound keeps its binding when you save it again, for example to set a new value.
+### Choosing the variable name
+
+Many apps expect a secret under a fixed name, such as `N8N_ENCRYPTION_KEY` or `DATABASE_URL`. You can choose the variable name for each bound service or job: open **Edit configuration** on the secret and fill in **Variable name on** that workload. Each workload can have its own name; a workload whose field is empty gets the default from the table above.
+
+- The name follows the same rule as a plain variable: letters, numbers and underscores, not starting with a number, and not `PORT` or a name starting with `K_`, `CLOUD_RUN_`, `SOLDECK_` or `X_GOOGLE_`.
+- You can only choose a name for a workload the secret is bound to. Unbinding a workload also drops its chosen name.
+- Changing a name is an ordinary change. The preview shows the variable before and after (for example `DB_PASSWORD → DB_PASS (from the Secret db-password)`), and an environment that reviews its changes holds it for you. Once applied, the service or job gets a new revision that reads the secret under the new name only.
+- A secret saved before variable names could be chosen keeps exactly the variable it had. Nothing changes until you choose a name.
+- Through the API, send `variables` with the secret: an object of workload name to variable name, for example `{"name": "shop-key", "boundWorkloads": ["web"], "variables": {"web": "APP_KEY"}}`. A request without `variables` keeps the names already chosen for the workloads that stay bound; `{}` sets every workload back to the default.
+
+The secret page, its row on the **Resources** tab and the secret's **Overview** show the name each workload reads. When the workloads read it under different names, the **Overview** lists each one.
+
+A plain environment variable of a managed service or job cannot use the same name as a bound secret's injected variable. Soldeck refuses it whichever you save second: a variable named like a secret already bound to the workload, or binding a secret to a service or job that already has a plain variable of that name. Rename the variable or unbind the secret (see [Services](services.md) and [Jobs and schedules](jobs-and-schedules.md)). Two secrets bound to the same service or job cannot give it the same variable name either. These checks use the chosen name where there is one. A secret that was already bound keeps its binding when you save it again, for example to set a new value.
 
 ## What the Secret page shows
 
@@ -67,12 +80,12 @@ Click any secret to open its detail page. The header shows **Set value** or **Ro
 
 The secret page has three tabs: **Overview**, **Versions** and **Settings**. Secrets do not have a Logs & Metrics tab; recent changes recorded by Google Cloud appear under **Versions**.
 
-- **Overview**: shows **Name**, **Environment** (for managed secrets), and **Environment variable**, the name a managed secret is injected under. An external secret shows the same kind of name, but Soldeck does not inject external secrets into anything. It also shows **Current version** and **Version in use** (for managed secrets) or **Latest version** (for external secrets), plus the list of bound services and jobs.
+- **Overview**: shows **Name**, **Environment** (for managed secrets), and **Environment variable**, the name a managed secret is injected under (**Differs per workload** when its bound workloads read it under different names; the line under the bound workloads then names each one). An external secret shows the same kind of name, but Soldeck does not inject external secrets into anything. It also shows **Current version** and **Version in use** (for managed secrets) or **Latest version** (for external secrets), plus the list of bound services and jobs.
 - **Versions**: lists Secret Manager versions newest first with creation time and status (never values), followed by **Recent changes in GCP**.
-- **Settings**: for a managed secret, holds **Edit configuration** (to change **Bound workloads**) and **Delete secret**. For an external secret, holds **Delete secret from Google Cloud**.
+- **Settings**: for a managed secret, holds **Edit configuration** (to change **Bound workloads** and the variable name on each) and **Delete secret**. For an external secret, holds **Delete secret from Google Cloud**.
 
 ## Editing and deleting a Secret
 
-- **Editing a Managed Secret**: click **Edit configuration** on the **Settings** tab or in the header menu to add or remove **Bound workloads**. Soldeck previews and applies the IAM and workload changes. External secrets cannot be edited in Soldeck beyond adding a new version with **Rotate**.
+- **Editing a Managed Secret**: click **Edit configuration** on the **Settings** tab or in the header menu to add or remove **Bound workloads** or change the variable name on each. Soldeck previews and applies the IAM and workload changes. External secrets cannot be edited in Soldeck beyond adding a new version with **Rotate**.
 - **Deleting a Managed Secret**: requires `secretmanager.secrets.delete`. Open **Settings** and click **Delete secret…**, or choose **Delete secret…** in the page's menu or the secret's row menu on the **Resources** tab. Soldeck previews the removal and, once applied, destroys the Secret Manager secret and every version of it.
 - **Deleting an External Secret**: requires `secretmanager.secrets.delete`. Use **Delete secret…** on **Settings**, in the secret page's menu, or in its row menu (on an environment's **Resources** tab when the secret is linked to that environment, otherwise under **Map → Not in any environment**), type the exact secret name and confirm. Soldeck deletes the Secret Manager secret and its versions directly in Google Cloud (see [Existing resources](existing-resources.md)).

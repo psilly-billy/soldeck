@@ -54,7 +54,12 @@ export interface EnvironmentTeardownRun {
   recoveryReason?: string | null;
   destroyPreview: string | null;
   postAuditItems: CloudAuditItem[];
-  remainingBillableCount: number;
+  /**
+   * Billable resources the check after the teardown found still there. Null while no such check ran
+   * (the teardown has not reached it, stopped before it, or the check itself failed): then nothing is
+   * known about what is left, which is never the same as 0.
+   */
+  remainingBillableCount: number | null;
   errorMessage: string | null;
   createdAt: string;
   completedAt: string | null;
@@ -350,6 +355,14 @@ export class CloudAuditNotFound extends Error {}
 export class TeardownNotFound extends Error {}
 export class TeardownInvalidStateError extends Error {}
 export class TeardownInvalidPlanConfirmationError extends InvalidConfirmationError {}
+
+/**
+ * A teardown step Google was too busy to answer (a per-minute quota, HTTP 429, or a brief 5xx), also after
+ * the request's own short retries, waits this long and tries the step again, this many times, before the
+ * teardown stops and asks the user. The same budget as a plan Google was too busy for.
+ */
+export const TEARDOWN_GOOGLE_BUSY_RETRIES = 3;
+export const TEARDOWN_GOOGLE_BUSY_WAIT_MS = 60_000;
 
 export class TeardownNetworkDelayError extends Error {
   readonly retryAfterSeconds: number;

@@ -10,6 +10,7 @@ import {
 } from './checks';
 import { databaseUrlFromEnv } from '../../packages/db/src/local-database-url';
 import { checkEnvFilePrivacy } from './env-privacy';
+import { unknownSoldeckSettings, unknownSettingLines } from './known-settings';
 import { BackupFailed, planBackup, systemBackupDeps } from './backup-run';
 
 const USAGE = [
@@ -77,6 +78,13 @@ if (composeDb && database.status === 'fail') show(await checkDatabasePort(env, d
 const password = checkDatabasePassword(env);
 if (password) show(password);
 show(await checkEnvFilePrivacy(rootDir));
+{
+  const unknown = unknownSoldeckSettings(env);
+  show(unknown.length
+    ? { title: 'Settings', status: 'warn', need: 'now', detail: `${unknown.join(', ')}: not read by Soldeck, so ${unknown.length === 1 ? 'it has' : 'they have'} no effect`,
+      fix: unknownSettingLines(env).map(line => line.replace(/^Warning: /, '')) }
+    : { title: 'Settings', status: 'pass', detail: 'every SOLDECK_ setting that is set is one Soldeck reads' });
+}
 if (composeDb && docker.docker && docker.running) {
   const address = checkContainerAddress(await composeContainerState(docker.docker, rootDir));
   if (address) show(address);

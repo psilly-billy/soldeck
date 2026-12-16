@@ -345,7 +345,9 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
       VALUES ($1, $2, 'database', 'protected-db', $3, $4, 'healthy')`,
     [DEFAULT_ORGANIZATION_ID, env.id, { deletionProtection: false }, { deletionProtection: true }]);
     const service = cloudAuditsAndTeardown(harness.pool, harness.boss, DEFAULT_ORGANIZATION_ID);
-    await expect(service.requestTeardown(env.id, undefined, new Set(['permanent_delete']))).rejects.toThrow('deletion protection disabled');
+    await expect(service.requestTeardown(env.id, undefined, new Set(['permanent_delete']))).rejects.toThrow(
+      'Deletion protection is on for the database protected-db, so it cannot be deleted. Turn it off first: edit the database, '
+      + 'untick Deletion protection and apply. Then tear down the Environment again.');
   });
 
   it('executes 1-click Standard Environment teardown through destroying -> auditing -> destroyed without touching External Resources or other Environments', async () => {
@@ -1056,5 +1058,15 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
         notes: expect.stringMatching(/OpenTofu state object/),
       }),
     ]);
+  });
+});
+
+describe('the deletion protection refusal of a teardown', () => {
+  it('names every protected database, with grammar that agrees with how many', async () => {
+    const { deletionProtectionTeardownRefusal, teardownDatabaseWords } = await import('../packages/core/src/database-deletion');
+    expect(deletionProtectionTeardownRefusal(['a-db', 'b-db', 'c-db'])).toBe('Deletion protection is on for the databases a-db, b-db and c-db, '
+      + 'so they cannot be deleted. Turn it off first: edit each database, untick Deletion protection and apply. Then tear down the Environment again.');
+    expect(teardownDatabaseWords(['one'])).toEqual({ names: 'one', their: 'its', Their: 'Its' });
+    expect(teardownDatabaseWords(['one', 'two'])).toEqual({ names: 'one and two', their: 'their', Their: 'Their' });
   });
 });

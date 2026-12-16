@@ -6,6 +6,8 @@ export interface BlueprintTargetOption {
   id: string;
   projectId: string;
   displayName: string;
+  /** The project's region, where a launch creates its resources (decides which database tiers Cloud SQL offers). */
+  region?: string;
   defaultEnvironmentId: string | null;
   environments: Array<{
     id: string;
@@ -49,8 +51,8 @@ export async function loadBlueprintTargetOptions(actor: ActorContext): Promise<B
   const connected = (target: { status: string; disconnectedAt?: unknown }) =>
     target.status !== 'disconnected' && target.disconnectedAt == null;
   return {
-    targets: targets.filter(connected).map(({ id, projectId, displayName }) => ({
-      id, projectId, displayName,
+    targets: targets.filter(connected).map(({ id, projectId, displayName, defaultRegion }) => ({
+      id, projectId, displayName, region: defaultRegion,
       defaultEnvironmentId: selectDefaultEnvironment(projectId, apps, envsByApp, id),
       environments: byTarget.get(id) ?? [],
     })),

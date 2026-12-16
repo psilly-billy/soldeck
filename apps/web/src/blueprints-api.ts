@@ -13,6 +13,9 @@ import { getManagedResources } from './managed-resources-api';
 type GetBlueprints = (actor: ActorContext) => Promise<
   Pick<Awaited<ReturnType<typeof getManagedResources>>, 'previewBlueprint' | 'launchBlueprint'>
 >;
+type GetBlueprintSetups = (actor: ActorContext) => Promise<
+  Pick<Awaited<ReturnType<typeof getManagedResources>>, 'blueprintSetups' | 'retryBlueprintSetup'>
+>;
 
 async function withAuthCode(response: Response): Promise<Response> {
   if (response.status !== 401 && response.status !== 403 && response.status !== 503) return response;
@@ -72,3 +75,19 @@ export function launchBlueprint(environmentId: string, request: Request, get: Ge
   }, 202);
 }
 
+/** `GET /api/environments/{id}/blueprints/setup`: where the database setup of each Blueprint launch stands. Reads only. */
+export function getBlueprintSetups(environmentId: string, request: Request, get: GetBlueprintSetups = getManagedResources) {
+  return answer(async () => {
+    const actor = await authorizeRequest(request);
+    return (await get(actor)).blueprintSetups(environmentId);
+  }, 200);
+}
+
+/** `POST /api/environments/{id}/blueprints/setup` with `{ launchId }`: "Try setup again". */
+export function retryBlueprintSetup(environmentId: string, request: Request, get: GetBlueprintSetups = getManagedResources) {
+  return answer(async () => {
+    const actor = await authorizeRequest(request);
+    const input = await jsonInput(request);
+    return (await get(actor)).retryBlueprintSetup(environmentId, input);
+  }, 202);
+}

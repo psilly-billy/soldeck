@@ -12,7 +12,6 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { RotateCw } from 'lucide-react';
-import { secretEnvVarName } from '@soldeck/core';
 import { RelativeTime } from '@/components/relative-time';
 import { Sensitive } from '@/components/sensitive';
 import {
@@ -48,6 +47,7 @@ import { useProjectAccess } from '@/components/project-access';
 import { SECRET_VERSION_PERMISSION } from '@/components/workspace/resource-permissions';
 import { workspaceHref } from '@/lib/workspace-urls';
 import { SecretVersionList } from './secret-versions';
+import { secretVariablesByWorkload, sharedSecretVariable } from './secret-variables-model';
 
 export { SECRET_VERSIONS_TAB } from '@/components/resource-detail/detail-tabs';
 /** Old tab ids that still open the right tab. */
@@ -133,7 +133,10 @@ function SecretOverview({ resource, environment, observation, live }: {
   const state = secretVersionState(resource);
   const bound = specList(resource.managed?.spec?.boundWorkloads);
   const latest = observation.data?.revisionsOrExecutions[0];
-  const envName = secretEnvVarName(resource.name);
+  const secretSpec = { ...resource.managed?.spec, name: resource.name };
+  // The variable every bound workload reads, or null when they read it under different names.
+  const envName = sharedSecretVariable(secretSpec);
+  const perWorkload = secretVariablesByWorkload(secretSpec);
   // With a change in progress the newest value arrives with it; otherwise (that change was discarded)
   // it arrives with the secret's next change.
   const reachesWorkloads = resource.busy
@@ -153,7 +156,7 @@ function SecretOverview({ resource, environment, observation, live }: {
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
         <Fact label="Name">{resource.name}</Fact>
         {environment && <Fact label="Environment">{environment.name}</Fact>}
-        <Fact label="Environment variable">{envName}</Fact>
+        <Fact label="Environment variable">{envName ?? 'Differs per workload'}</Fact>
         {state ? (
           <>
             <Fact label="Current version">
@@ -189,7 +192,14 @@ function SecretOverview({ resource, environment, observation, live }: {
         />
         {bound.length > 0 && state && (
           <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-            Injected as <code className="font-mono text-foreground/80">{envName}</code>
+            {envName !== null
+              ? <>Injected as <code className="font-mono text-foreground/80">{envName}</code></>
+              : <>Injected as {perWorkload.map((entry, index) => (
+                <span key={entry.workload}>
+                  {index > 0 && ', '}
+                  <code className="font-mono text-foreground/80">{entry.variable}</code> on {entry.workload}
+                </span>
+              ))}</>}
             {!state.hasValue ? '. Set a value to mount it.' : state.pendingApply ? `. ${reachesWorkloads}` : '.'}
           </p>
         )}
@@ -335,7 +345,7 @@ function SecretDetailBody({
       <ResourceConfigurationSettings
         resource={resource}
         disconnected={disconnected}
-        description="The Services and Jobs this Secret is bound to. Bound workloads receive it as an environment variable."
+        description="The Services and Jobs this Secret is bound to, and the variable name each one reads it under. Bound workloads receive it as an environment variable."
       />
     ) : undefined,
     dangerZone: canDeleteResource(resource) ? <ResourceDeleteAction resource={resource} disconnected={disconnected} /> : undefined,

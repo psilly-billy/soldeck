@@ -253,14 +253,18 @@ export async function backgroundHiddenTargets(boss: PgBoss): Promise<string[]> {
 /**
  * Registers a recurring sweep (a queue fed by a schedule) and runs it once now. While work is
  * paused the sweep is skipped, not kept: the next tick comes anyway, so nothing piles up.
+ * `firstRun: 'queued'` sends that first run to the queue instead of awaiting it, for a sweep that
+ * may wait minutes for Google Cloud: the worker's start does not wait for it.
  */
-export async function runBackgroundSweep(boss: PgBoss, queue: string, sweep: () => Promise<void>): Promise<void> {
+export async function runBackgroundSweep(boss: PgBoss, queue: string, sweep: () => Promise<void>,
+  options: { firstRun?: 'now' | 'queued' } = {}): Promise<void> {
   const run = async () => {
     if (await backgroundWorkAllowed(boss)) await sweep();
   };
   const work = gated.get(boss)?.work ?? (boss.work.bind(boss) as unknown as Work);
   await work(queue, run);
-  await run();
+  if (options.firstRun === 'queued') await boss.send(queue, {});
+  else await run();
 }
 
 /**

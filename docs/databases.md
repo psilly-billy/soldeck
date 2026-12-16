@@ -19,7 +19,7 @@ The form shows an approximate monthly cost while you choose: the instance, its s
 |---|---|---|
 | **Name** | 1 to 48 lower-case letters, numbers or hyphens; starts with a letter, ends with a letter or number. Cannot be changed after creation. | None (required) |
 | **PostgreSQL version** | `PostgreSQL 13` through `PostgreSQL 18` (`POSTGRES_13`–`POSTGRES_18`). Cannot be downgraded after creation. | `PostgreSQL 16` |
-| **Machine size** | `micro` (`db-f1-micro`, shared vCPU), `small` (`db-custom-1-3840`, 1 vCPU, 3.75 GB), `medium` (`db-custom-2-7680`, 2 vCPU, 7.5 GB). | `micro` |
+| **Machine size** | `micro` (`db-f1-micro`, shared vCPU), `small` (`db-custom-1-3840`, 1 vCPU, 3.75 GB), `medium` (`db-custom-2-7680`, 2 vCPU, 7.5 GB). Cloud SQL offers no shared vCPU machines in asia-southeast4 or us-west8, so `micro` is refused there before anything is created, and a new database starts on `small`. | `micro` (`small` where micro is not offered) |
 | **Storage (GB)** | Integer `10` to `65536` GB. Cannot be reduced after creation. | `10` |
 | **Networking** | Always **Private** (no public IP address; TLS required through `ENCRYPTED_ONLY`). | **Private** |
 | **Deployment** | **Zonal (single zone)** (`ZONAL`) or **Regional HA (multi-zone)** (`REGIONAL`). Regional HA requires `small` or `medium`, automated backups, and point-in-time recovery. | **Zonal (single zone)** |
@@ -134,12 +134,14 @@ Cloud SQL deletes an instance's automated and on-demand backups along with the i
 - **Keep a final backup (recommended)**: Cloud SQL takes a final backup kept for `1` to `365` days (default `30`), billed as Cloud SQL backup storage (roughly $0.08 per GB per month). You can also tick **Also keep the existing automated and on-demand backups**, which works only while the database is running.
 - **Delete without a final backup**: Soldeck asks you once more to confirm. All data and backups are deleted permanently.
 
-If deletion protection is on (new databases have it on), switch the environment to Standard (if it is Protected), turn off **Deletion protection**, and apply that change before deleting. The same applies before tearing down the environment or deleting the application.
+If deletion protection is on (new databases have it on), switch the environment to Standard (if it is Protected), turn off **Deletion protection**, and apply that change before deleting. The same applies before tearing down the environment or deleting the application. A teardown that meets such a database stops and names it, for example "Deletion protection is on for the database demo-db, so it cannot be deleted. Turn it off first: edit the database, untick Deletion protection and apply. Then tear down the Environment again."
 
 Backups kept after deletion appear at project scope under **Resources → Databases → Backups of deleted databases**. Expand **How to restore** for the `gcloud sql backups restore` command. Soldeck does not restore deleted-instance backups directly, and a restored instance appears as **Existing in GCP**. To remove a kept backup, choose **Delete** and type the deleted instance name (requires `cloudsql.backupRuns.delete`).
 
 ### Private network cleanup
 
 When you delete the last managed database in an environment, Soldeck removes the `servicenetworking-googleapis-com` peering from the environment's private network through Compute Engine (`compute.networks.removePeering`). The same cleanup runs when you tear down an environment or delete an application that has a managed database. For hours, sometimes days, after a Cloud SQL instance is deleted, Google's Service Networking API refuses to delete that connection, so the change would stop half way and leave the network behind. Removing the peering from the network's side is accepted at once, and the change then deletes the address range and the network. This step is best effort: if Google refuses it, the change goes on and reports what is still in the way.
+
+A service connected to a database sends its traffic into the private network through an address Cloud Run takes in the environment's subnet. After the service is deleted, Google keeps that address for one to two hours, and refuses to delete the subnet and the network until it lets it go. A teardown that reaches the network in that time stops with "Environment teardown is incomplete … Google advises waiting one to two hours for Cloud Run to release Direct VPC egress IP addresses": the service, the database and the secrets are already gone, and only the network pieces are left. They cost nothing. Wait, then choose **Prepare teardown again** under **Danger zone** in the environment's **Settings** tab to finish it.
 
 Your Google account must hold `compute.networks.removePeering`; without it, those delete controls are disabled. Deleting an external database does not touch any network and does not need this permission.

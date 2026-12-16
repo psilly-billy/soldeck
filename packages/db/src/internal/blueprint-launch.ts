@@ -8,7 +8,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import type { PgBoss } from 'pg-boss';
 import {
-  BlueprintError, blueprintCost, blueprintHasPublicService, blueprintLaunchImage, expandBlueprint, getBlueprintDefinition,
+  BlueprintError, blueprintCost, blueprintCostResources, blueprintHasPublicService, blueprintLaunchImage, blueprintSetup, expandBlueprint,
+  getBlueprintDefinition,
   parseBlueprintLaunchRequest, parseBlueprintPreviewRequest, type BlueprintLaunchResponse, type BlueprintPreviewResponse,
 } from '../../../core/src/blueprints';
 import { AuthorizationError, type ActorContext } from '../../../core/src/actor';
@@ -24,6 +25,11 @@ import { readInstallSettings } from '../install-settings';
 import { carryBlueprintImage, resolveBlueprintImage } from './image-deploy';
 import { assertUnlocked } from './structural-change-checks';
 import { appendAudit, enqueue, findChange, findEnvironment, transaction, type TargetEnvironment } from './structural-change-records';
+import { isUuid } from '../../../core/src/applications';
+import { hiddenTargetsOf } from '../project-reach';
+import {
+  BLUEPRINT_SETUP_QUEUE, blueprintSetupStatus, blueprintSetupStatuses, type BlueprintSetupStatus,
+} from './blueprint-setup-records';
 
 /** What the Blueprint methods use of the store that holds them. */
 export interface BlueprintLaunchStore {
@@ -72,6 +78,45 @@ export function blueprintLaunchMethods(store: BlueprintLaunchStore) {
   }
 
   return {
+    /** Where the database setup of each Blueprint launch in the environment stands (`GET …/blueprints/setup`). Reads only. */
+    async blueprintSetups(environmentId: string): Promise<{ setups: BlueprintSetupStatus[] }> {
+      const environment = await findEnvironment(pool, scope, environmentId);
+      return { setups: await blueprintSetupStatuses(pool, organizationId, environment.id, typeof scope === 'string' ? [] : hiddenTargetsOf(scope)) };
+    },
+
+    /**
+     * "Try setup again" (`POST …/blueprints/setup`, `{ launchId }`): after a failed try (at once, not
+     * after the wait), after Soldeck stopped trying, or after the follow-up change failed or was
+     * discarded (it is requested again, with the launch's image). The sweep runs it within seconds.
+     */
+    async retryBlueprintSetup(environmentId: string, input: unknown): Promise<BlueprintSetupStatus> {
+      assertActor();
+      // The environment first: one the account cannot reach ends as one that does not exist, whatever the input.
+      const environment = await findEnvironment(pool, scope, environmentId);
+      const launchId = input && typeof input === 'object' && !Array.isArray(input) ? (input as { launchId?: unknown }).launchId : undefined;
+      if (!input || typeof input !== 'object' || Object.keys(input).some(key => key !== 'launchId') || !isUuid(launchId)) {
+        throw new BlueprintError('invalid_blueprint_request', 'Send the launchId of the Blueprint launch whose setup to try again.');
+      }
+      if (environment.disconnected) throw new BlueprintError('target_disconnected', 'Connect the project before trying the setup again.', 409);
+      return transaction(pool, async client => {
+        // One "Try setup again" at a time per launch.
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`blueprint-setup-retry/${launchId}`]);
+        const status = await blueprintSetupStatus(client, organizationId, environment.id, launchId);
+        if (!status) throw new BlueprintError('launch_not_found', 'This environment has no Blueprint launch with a database setup under that id.', 404);
+        if (!status.canRetry) {
+          throw new BlueprintError('setup_not_retryable', status.state === 'done'
+            ? `${status.service} is connected to its database already: there is nothing to try again.`
+            : `There is nothing to try again yet: ${status.message}`, 409);
+        }
+        await client.query(`INSERT INTO audit_log (organization_id, application_id, environment_id, cloud_target_id, actor, action, outcome, details)
+          SELECT e.organization_id, e.application_id, e.id, e.cloud_target_id, $3, 'blueprint_setup_retry', 'queued', $4
+          FROM environments e WHERE e.organization_id = $1 AND e.id = $2`,
+        [organizationId, environment.id, actorName, { launchId, blueprintId: status.blueprintId, service: status.service, previousState: status.state }]);
+        await boss.send(BLUEPRINT_SETUP_QUEUE, {}, { db: { executeSql: (sql, values) => client.query(sql, values) } });
+        return (await blueprintSetupStatus(client, organizationId, environment.id, launchId))!;
+      });
+    },
+
     async previewBlueprint(environmentId: string, input: unknown): Promise<BlueprintPreviewResponse> {
       const { blueprintId, params, requestId = randomUUID() } = parseBlueprintPreviewRequest(input);
       const blueprint = getBlueprintDefinition(blueprintId)!;
@@ -99,7 +144,13 @@ export function blueprintLaunchMethods(store: BlueprintLaunchStore) {
       for (const { message, code } of (await checkBlueprintResources(pool, environment, resources)).blockers) {
         blockers.push({ error: message, code });
       }
-      return { blueprint, requestId, resources, canLaunch: blockers.length === 0, blockers, cost: blueprintCost(resources, environment.region) };
+      const setup = blueprintSetup(blueprintId, resources);
+      return {
+        blueprint, requestId, resources, canLaunch: blockers.length === 0, blockers,
+        // With the values the launch stores in its secrets once the database exists.
+        cost: blueprintCost(blueprintCostResources(blueprintId, resources), environment.region),
+        ...(setup ? { setup } : {}),
+      };
     },
 
     async launchBlueprint(environmentId: string, input: unknown): Promise<BlueprintLaunchResponse> {
@@ -136,7 +187,8 @@ export function blueprintLaunchMethods(store: BlueprintLaunchStore) {
         if (blocker) throw blocker;
         const { costConfirmationUsd } = await readInstallSettings(client);
         const acceptedOverrides = requireOverrides(confirmed, [...warnings, costConfirmationWarning(
-          expanded.map(({ resourceType, spec }) => ({ before: null, after: { resourceType, spec } })), environment.region, costConfirmationUsd,
+          blueprintCostResources(blueprintId, expanded).map(({ resourceType, spec }) => ({ before: null, after: { resourceType, spec } })),
+          environment.region, costConfirmationUsd,
         )]).map(warning => warning.code);
 
         const resources: ManagedResource[] = [];

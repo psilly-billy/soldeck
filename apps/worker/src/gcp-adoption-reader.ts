@@ -22,7 +22,11 @@ interface LiveService {
     scaling?: { minInstanceCount?: number; maxInstanceCount?: number };
     containers?: {
       image?: string;
-      resources?: { limits?: { cpu?: string; memory?: string } };
+      /**
+       * `cpuIdle`: true while CPU is allocated only during requests. Cloud Run answers it as true for
+       * such a service; with `resources` set, a missing value is false: CPU always allocated.
+       */
+      resources?: { limits?: { cpu?: string; memory?: string }; cpuIdle?: boolean };
       ports?: { containerPort?: number }[];
       env?: { valueSource?: { secretKeyRef?: { secret?: string } } }[];
     }[];
@@ -168,6 +172,8 @@ export function describeLiveService(identity: ServiceNativeIdentity, service: Li
         maxInstances: service.template?.scaling?.maxInstanceCount,
         ingress,
         computeDriver: 'cloud_run',
+        // Read as it is, so an adopted service with CPU always allocated plans no change to it.
+        cpuAlwaysAllocated: container?.resources?.cpuIdle !== true,
       });
     } catch {
       block('template', 'Cloud Run did not provide supported port, concurrency, timeout and scaling settings.');

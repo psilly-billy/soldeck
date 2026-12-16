@@ -8,8 +8,8 @@ import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
 import {
   postgresMajorVersion,
-  secretEnvVarName,
   secretNameProblem,
+  secretVariableName,
   type BucketSpec,
   type JobSpec,
 } from '../../../../../packages/core/src/managed-extras';
@@ -17,6 +17,7 @@ import {
   bucketEditRisks, jobEditRisks, sameManagedSpec, type EditRisk,
 } from '../../../../../packages/core/src/managed-edits';
 import { serviceUrlEnvVarName } from '../../../../../packages/core/src/managed-resources';
+import { databaseTiersIn } from '../../../../../packages/core/src/cloud-sql-tiers';
 import { useProjectAccess } from '@/components/project-access';
 import { BucketSettingsFields, EditRiskConfirmations, JobRunSettingsFields, type SetField } from './job-bucket-fields';
 import { Textarea } from '@/components/ui/textarea';
@@ -46,8 +47,10 @@ import {
   type WorkloadOption, type ExternalDatabaseOption, ExternalDatabaseBindings, BoundWorkloads,
 } from './resource-form-bindings';
 import { SheetHeading } from './sheet-heading';
-import { MONO_INPUT } from './resource-form-controls';
+import { MONO_INPUT, ToggleRow } from './resource-form-controls';
 import { DatabaseSettingsFields } from './database-settings-fields';
+import { SecretVariableFields } from '@/components/secrets/secret-variable-fields';
+import { secretVariablesProblem } from '@/components/secrets/secret-variables-model';
 
 export function ResourceForm({ state, submitting, setSubmitting }: {
   state: ResourceFormState;
@@ -65,6 +68,10 @@ export function ResourceForm({ state, submitting, setSubmitting }: {
 
   const [values, setValues] = useState(() => {
     const initial = initialValues(resource);
+    // A new database where Cloud SQL offers no micro tier starts on the smallest tier it offers there.
+    if (kind === 'database' && !resource && !databaseTiersIn(target.defaultRegion).includes(initial.tierPreset)) {
+      initial.tierPreset = databaseTiersIn(target.defaultRegion)[0]!;
+    }
     // "Remove binding": the removed workloads start unticked; saving is the normal reviewed edit.
     return state.unbind?.length
       ? { ...initial, boundWorkloads: initial.boundWorkloads.filter(name => !state.unbind?.includes(name)) }
@@ -151,9 +158,9 @@ export function ResourceForm({ state, submitting, setSubmitting }: {
   const externalDatabaseOptions = [...externalDatabasesMap.values()].sort((a, b) => a.name.localeCompare(b.name));
 
   const name = values.name;
-  // Variable names this Service's bound Secrets are injected under; a plain variable may not take one.
+  // Variable names this Service's bound Secrets are injected under (the chosen one or the default); a plain variable may not take one.
   const boundSecretEnvNames = new Map(managed.flatMap(item => item.resourceType === 'secret' && !item.releasedAt &&
-    specList(item.spec.boundWorkloads).includes(name) ? [[secretEnvVarName(item.name), item.name] as const] : []));
+    specList(item.spec.boundWorkloads).includes(name) ? [[secretVariableName({ ...item.spec, name: item.name }, name), item.name] as const] : []));
   const managedTwin = !editing && managed.some(item => item.resourceType === kind && item.name === name);
   const externalTwin = !editing && !managedTwin && external.some(item => item.resourceType === kind && item.nativeName === name);
   const minInstances = wholeNumber(values.minInstances);
@@ -164,6 +171,9 @@ export function ResourceForm({ state, submitting, setSubmitting }: {
   const minStorageGb = editingProvisionedDatabase
     ? Math.max(specNumber(appliedDatabase?.storageGb) ?? 10, liveDatabaseStates[resource.id]?.diskSizeGb ?? 10) : undefined;
   const minPostgresMajor = editingProvisionedDatabase ? postgresMajorVersion(appliedDatabase?.postgresVersion) ?? undefined : undefined;
+  // Tiers Cloud SQL offers in the region (a stored database keeps its own tier).
+  const appliedTier = editingProvisionedDatabase && typeof appliedDatabase?.tierPreset === 'string' ? appliedDatabase.tierPreset : undefined;
+  const offeredTiers = databaseTiersIn(target.defaultRegion);
 
   function fail(message: string) {
     setError(message);
@@ -181,7 +191,7 @@ export function ResourceForm({ state, submitting, setSubmitting }: {
       kind,
       values,
       kind === 'database'
-        ? { region: target.defaultRegion, minStorageGb, minPostgresMajor }
+        ? { region: target.defaultRegion, minStorageGb, minPostgresMajor, appliedTier }
         : kind === 'service' || kind === 'job'
           ? { region: target.defaultRegion, knownExternalDatabaseIds, secretEnvNames: kind === 'service' ? boundSecretEnvNames : undefined }
           : undefined,
@@ -194,6 +204,19 @@ export function ResourceForm({ state, submitting, setSubmitting }: {
     const secretProblem = kind === 'secret' && !editing ? secretNameProblem(name) : null;
     if (secretProblem) {
       fail(secretProblem);
+      return;
+    }
+    // The chosen variable names: the plain-variable rule, and no name the workload already has.
+    const variablesProblem = kind === 'secret' ? secretVariablesProblem(name, values.boundWorkloads, values.variables,
+      managed.flatMap(item => (item.resourceType === 'service' || item.resourceType === 'job') && !item.releasedAt
+        ? [{ kind: item.resourceType === 'service' ? 'Service' as const : 'Job' as const, name: item.name,
+          env: Array.isArray(item.spec.env) ? (item.spec.env as { name?: unknown }[]).flatMap(variable =>
+            typeof variable?.name === 'string' ? [{ name: variable.name }] : []) : [] }]
+        : []),
+      managed.flatMap(item => item.resourceType === 'secret' && !item.releasedAt ? [{ ...item.spec, name: item.name }] : []),
+      editing ? storedSpec : undefined) : null;
+    if (variablesProblem) {
+      fail(variablesProblem);
       return;
     }
     if (confirmsPublic && !values.publicConfirmed) {
@@ -348,6 +371,16 @@ export function ResourceForm({ state, submitting, setSubmitting }: {
                     value={values.requestTimeoutSeconds} onChange={event => set('requestTimeoutSeconds', event.target.value)}
                     className={MONO_INPUT} />
                 </Field>
+                <div className="sm:col-span-2" data-testid="cpu-always-allocated">
+                  <ToggleRow
+                    label="CPU always allocated"
+                    description={'Keeps CPU on between requests, for apps that work in the background (n8n needs it). '
+                      + 'Each instance is then charged for all the time it runs, not only while it handles requests. '
+                      + 'Off: CPU only while a request is handled.'}
+                    checked={values.cpuAlwaysAllocated}
+                    onChange={checked => set('cpuAlwaysAllocated', checked)}
+                  />
+                </div>
                 <Field label="Minimum instances" hint="0 scales to zero when idle. Each instance above 0 is kept warm and charged all month.">
                   <Input
                     type="number" inputMode="numeric" min={0} max={1000} step={1} required
@@ -485,10 +518,14 @@ export function ResourceForm({ state, submitting, setSubmitting }: {
                     })}
                   </NativeSelect>
                 </Field>
-                <Field label="Machine size">
+                <Field label="Machine size"
+                  hint={offeredTiers.length < databaseTiers.length ? `Cloud SQL offers only ${offeredTiers.join(' and ')} in ${target.defaultRegion}.` : undefined}>
                   <NativeSelect value={values.tierPreset} onChange={event => set('tierPreset', pick(event.target.value, databaseTiers, 'micro'))}>
                     {databaseTiers.map(tier => (
-                      <NativeSelectOption key={tier} value={tier} disabled={tier === 'micro' && values.availabilityType === 'REGIONAL'}>{tier} · {TIER_DETAIL[tier]}</NativeSelectOption>
+                      <NativeSelectOption key={tier} value={tier}
+                        disabled={(tier === 'micro' && values.availabilityType === 'REGIONAL') || (!offeredTiers.includes(tier) && tier !== appliedTier)}>
+                        {tier} · {TIER_DETAIL[tier]}
+                      </NativeSelectOption>
                     ))}
                   </NativeSelect>
                 </Field>
@@ -534,6 +571,15 @@ export function ResourceForm({ state, submitting, setSubmitting }: {
                 selected={values.boundWorkloads}
                 onChange={names => set('boundWorkloads', names)}
                 hint={BINDING_HINT[kind]}
+                disabled={submitting}
+              />
+            )}
+            {kind === 'secret' && (
+              <SecretVariableFields
+                secretName={name}
+                boundWorkloads={values.boundWorkloads}
+                variables={values.variables}
+                onChange={variables => set('variables', variables)}
                 disabled={submitting}
               />
             )}

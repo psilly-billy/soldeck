@@ -10,7 +10,8 @@ import type { ManageableResourceType } from '../../core/src/external-resources';
 import type { BucketsPort } from '../../core/src/buckets';
 import { bucketCountsForAudit, countBuckets, teardownBucketsWarning, type CountedBucket } from './bucket-deletion-contents';
 import {
-  DatabaseDeleteRequestError, parseDatabaseDeletionBackup, type DatabaseDeletionBackup, type DatabaseDeletionChoice,
+  DatabaseDeleteRequestError, deletionProtectionTeardownRefusal, parseDatabaseDeletionBackup, teardownDatabaseWords,
+  type DatabaseDeletionBackup, type DatabaseDeletionChoice,
 } from '../../core/src/database-deletion';
 import {
   EnvironmentLockedError, InvalidConfirmationError, ManagedResourceNotFound, StalePreviewError,
@@ -182,10 +183,12 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
           [organizationId, environmentId],
         );
 
-        if (resources.some(resource => resource.resourceType === 'database' && resource.deletionProtected)) {
-          throw new TeardownInvalidStateError('Apply database settings with deletion protection disabled before tearing down the Environment.');
+        const protectedDatabases = resources.filter(resource => resource.resourceType === 'database' && resource.deletionProtected);
+        if (protectedDatabases.length) {
+          throw new TeardownInvalidStateError(deletionProtectionTeardownRefusal(protectedDatabases.map(database => database.name)));
         }
         const databases = resources.filter(resource => resource.resourceType === 'database');
+        const words = teardownDatabaseWords(databases.map(database => database.name));
         let databaseBackup: DatabaseDeletionBackup | undefined;
         // Nothing is torn down by a bare request: the flag must be explicit.
         const permanentDelete: OverridableWarning = {
@@ -206,15 +209,15 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
           } catch (error) {
             if (!(error instanceof DatabaseDeleteRequestError)) throw error;
             throw new TeardownInvalidStateError(error.code === 'backup_choice_required'
-              ? `Tearing down deletes ${databases.map(database => database.name).join(', ')}. ` +
-                'Choose what happens to their data: keep a final backup (and for how many days), or delete without a final backup.'
+              ? `Tearing down deletes ${words.names}. ` +
+                `Choose what happens to ${words.their} data: keep a final backup (and for how many days), or delete without a final backup.`
               : error.message);
           }
           // Deleting without a final backup is the user's choice, asked once more as a warning.
           acceptedOverrides = [...acceptedWarnings, ...requireOverrides(confirmOverrides, [permanentDelete, bucketFiles, databaseBackup.mode === 'none' && {
             code: 'skip_safety_step',
-            message: `Tearing down deletes ${databases.map(database => database.name).join(', ')} without a final backup. `
-              + 'Their data and all of their backups are gone for good.',
+            message: `Tearing down deletes ${words.names} without a final backup. `
+              + `${words.Their} data and all of ${words.their} backups are gone for good.`,
           }]).map(warning => warning.code)];
           const choice: DatabaseDeletionChoice = { backup: databaseBackup, confirmedBy: actorName, confirmedAt: new Date().toISOString() };
           await client.query(`UPDATE managed_resources SET deletion_choice = $3

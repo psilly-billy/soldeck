@@ -26,7 +26,8 @@ import { Menu as MenuPrimitive } from '@base-ui/react/menu';
 import { Input } from '@/components/ui/input';
 import { ORIGIN_LABELS } from '@/lib/ui-labels';
 import { resourceDetailHref, resourceDetailHrefIfAny } from '@/lib/workspace-urls';
-import { secretEnvVarName, serviceExposure as exposureFromSpec, type ServiceExposure } from '@soldeck/core';
+import { serviceExposure as exposureFromSpec, type ServiceExposure } from '@soldeck/core';
+import { secretVariablesByWorkload, sharedSecretVariable } from '@/components/secrets/secret-variables-model';
 // Leaf module: the `@soldeck/core` barrel pulls in node:crypto.
 import { scheduleTargetSummary } from '../../../../../packages/core/src/external-resources';
 import { errorMessage, isOverrideCancelled } from '@/lib/api';
@@ -169,11 +170,14 @@ function summaryParts(resource: WorkspaceResource, liveDiskSizeGb: number | unde
     add('version', version ? `Version ${version}` : hasValue ? 'Value set' : 'No value yet');
     const bound = specList(spec.boundWorkloads);
     if (bound.length > 0) {
-      const envName = secretEnvVarName(resource.name);
+      // The chosen variable name of each bound workload, or the default: one name when they all agree.
+      const named = { ...spec, name: resource.name };
+      const envName = sharedSecretVariable(named);
+      const perWorkload = secretVariablesByWorkload(named);
       const needsSync = hasValue && (!mountedInWorkloads || (version && appliedVersion && version !== appliedVersion));
       add('env', (
-        <span>
-          env <span className="font-mono text-[11px] text-foreground/80">{envName}</span>
+        <span title={envName === null ? perWorkload.map(entry => `${entry.variable} on ${entry.workload}`).join(', ') : undefined}>
+          env <span className="font-mono text-[11px] text-foreground/80">{envName ?? perWorkload.map(entry => entry.variable).join(', ')}</span>
           {!hasValue ? ' (set a value to mount it)' : needsSync ? ' (pending apply)' : ''}
         </span>
       ));

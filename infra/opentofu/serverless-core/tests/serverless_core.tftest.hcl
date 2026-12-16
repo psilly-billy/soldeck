@@ -223,6 +223,42 @@ run "public_service_grants_all_users_invoker" {
   }
 }
 
+run "cpu_always_allocated_only_when_asked" {
+  command = plan
+
+  variables {
+    services = {
+      worker = {
+        name                 = "worker"
+        port                 = 5678
+        cpu                  = "1"
+        memory               = "2Gi"
+        min_instances        = 0
+        max_instances        = 1
+        ingress              = "public"
+        cpu_always_allocated = true
+      }
+      api = {
+        name          = "api"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "public"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.services["worker"].template[0].containers[0].resources[0].cpu_idle == false &&
+      google_cloud_run_v2_service.services["api"].template[0].containers[0].resources[0].cpu_idle == true
+    )
+    error_message = "Only a service that asks for CPU between requests gets it (cpu_idle = false); every other keeps request-based CPU."
+  }
+}
+
 run "deployed_revision_name_kept_only_when_set" {
   command = plan
 
@@ -1563,6 +1599,83 @@ run "reject_service_env_named_like_bound_secret" {
     }
     secrets = {
       db_pass = { name = "db-password", bound_workloads = ["api"], has_value = true, version = "3" }
+    }
+  }
+
+  expect_failures = [google_cloud_run_v2_service.services]
+}
+
+run "secret_chosen_variable_name_per_workload" {
+  command = plan
+
+  variables {
+    services = {
+      api = {
+        name = "api", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "private"
+      }
+    }
+    jobs = {
+      migrate = { name = "migrate", cpu = "1", memory = "512Mi", command = [], args = [] }
+    }
+    secrets = {
+      key = {
+        name      = "app-encryption-key", bound_workloads = ["api", "migrate"], has_value = true, version = "2"
+        variables = { api = "N8N_ENCRYPTION_KEY" }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      [for e in google_cloud_run_v2_service.services["api"].template[0].containers[0].env : e.name] == ["N8N_ENCRYPTION_KEY"] &&
+      one([for e in google_cloud_run_v2_service.services["api"].template[0].containers[0].env : e.value_source[0].secret_key_ref[0].version if e.name == "N8N_ENCRYPTION_KEY"]) == "2" &&
+      [for e in google_cloud_run_v2_job.jobs["migrate"].template[0].template[0].containers[0].env : e.name] == ["APP_ENCRYPTION_KEY"]
+    )
+    error_message = "A chosen variable name applies to its own workload only; another bound workload keeps the default name."
+  }
+}
+
+run "reject_secret_variable_name_reserved" {
+  command = plan
+
+  variables {
+    services = {
+      api = {
+        name = "api", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "private"
+      }
+    }
+    secrets = {
+      key = { name = "app-key", bound_workloads = ["api"], has_value = true, version = "1", variables = { api = "K_SERVICE" } }
+    }
+  }
+
+  expect_failures = [var.secrets]
+}
+
+run "reject_secret_variable_name_for_unbound_workload" {
+  command = plan
+
+  variables {
+    secrets = {
+      key = { name = "app-key", bound_workloads = ["api"], has_value = true, version = "1", variables = { web = "APP_KEY" } }
+    }
+  }
+
+  expect_failures = [var.secrets]
+}
+
+run "reject_service_env_named_like_chosen_secret_variable" {
+  command = plan
+
+  variables {
+    services = {
+      api = {
+        name = "api", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "private"
+        env  = [{ name = "DATABASE_URL", value = "plain" }]
+      }
+    }
+    secrets = {
+      url = { name = "shop-database-url", bound_workloads = ["api"], has_value = true, version = "1", variables = { api = "DATABASE_URL" } }
     }
   }
 

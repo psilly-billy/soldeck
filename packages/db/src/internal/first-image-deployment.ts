@@ -54,7 +54,7 @@ export type FirstDeployEnd = 'handed_on' | 'replaced' | 'superseded' | 'setup_in
  * the decision `queueFirstImageDeployment` will make against the environment as it is now.
  */
 export async function firstImagePreviewNote(client: PoolClient, organizationId: string, environment: EnvironmentTarget,
-  resourceId: string, intent: FirstImageDeployIntent): Promise<string> {
+  resourceId: string, intent: FirstImageDeployIntent, options: { waitsForSetup?: boolean } = {}): Promise<string> {
   const resource = await findResource(client, organizationId, resourceId, environment.id);
   const image = describeDeployedImage(intent.image, intent.imageReference);
   const currentProtectedName = environment.protectionTier === 'protected' ? environment.name
@@ -63,9 +63,14 @@ export async function firstImagePreviewNote(client: PoolClient, organizationId: 
     return `The image ${image} was asked for with this service, but a deploy to it now needs the Protected environment name `
       + `${currentProtectedName} typed, so applying this change does not deploy the image. Deploy it to ${resource.name} from Deploy afterwards.`;
   }
+  // A Blueprint launch's image waits for its database setup (`blueprintSetupHoldsImage`): the
+  // launch's own change does not deploy it, the setup's follow-up change does.
+  const when = options.waitsForSetup
+    ? `Once the database setup has connected ${resource.name} to its database, Soldeck deploys the image ${image} to ${resource.name}`
+    : `Applying this change also deploys the image ${image} to ${resource.name}`;
   const deploy = intent.promote && !currentProtectedName
-    ? `Applying this change also deploys the image ${image} to ${resource.name} and sends it all traffic.`
-    : `Applying this change also deploys the image ${image} to ${resource.name}, without traffic. `
+    ? `${when} and sends it all traffic.`
+    : `${when}, without traffic. `
       + `Move traffic to it from the service's Deployments tab when it is ready.`;
   const repository = intent.createPullThroughRepository ? pullThroughRepositoryOfImage(intent.image) : null;
   return repository ? `${deploy} ${pullThroughCreationNotice(repository, { later: true })}` : deploy;

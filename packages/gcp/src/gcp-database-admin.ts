@@ -676,9 +676,10 @@ export class GcpDatabaseAdminAdapter implements DatabaseAdminPort {
     }
   }
 
-  async publishDestinationPassword(t: DatabaseTarget, secretId: string, password: string, confirmation?: unknown) {
+  async publishDestinationPassword(t: DatabaseTarget, secretId: string, password: string, confirmation?: unknown,
+    options: { createMissing?: boolean } = {}) {
     try {
-      await this.ensureDestinationSecret(t, secretId, confirmation);
+      await this.ensureDestinationSecret(t, secretId, confirmation, options.createMissing === false ? 'refuse' : true);
     } catch (error) {
       if (error instanceof DatabaseAdminError) throw error;
       throw new DatabaseAdminProviderError(true, error);
@@ -737,7 +738,26 @@ export class GcpDatabaseAdminAdapter implements DatabaseAdminPort {
     }
   }
 
-  private async ensureDestinationSecret(t: DatabaseTarget, secretId: string, confirmation: unknown, create = true) {
+  async destroyDestinationSecretVersion(t: DatabaseTarget, ref: SecretVersionReference): Promise<void> {
+    if (!/^[1-9][0-9]*$/.test(ref.secretVersion)) throw new DatabaseAdminProviderError(true);
+    const url = `${this.secretBase(t)}/${encodeURIComponent(ref.secretId)}`;
+    try {
+      const metadata = await this.tokens.requestJson<SecretMetadata>(t.projectId, url);
+      if (!hasExpectedSecretLabels(metadata.labels, expectedSecretLabels(t))) {
+        throw new DatabaseAdminProviderError(true);
+      }
+      const versionUrl = `${url}/versions/${ref.secretVersion}`;
+      const version = await this.tokens.requestJson<{ state?: string }>(t.projectId, versionUrl);
+      if (version.state === 'DESTROYED') return;
+      await this.tokens.requestJson(t.projectId, `${versionUrl}:destroy`, { method: 'POST' });
+    } catch (error) {
+      if (error instanceof GcpApiError && error.status === 404) return;
+      throw error;
+    }
+  }
+
+  /** `create`: true makes a missing secret, false accepts it missing, `refuse` refuses it (a plain message). */
+  private async ensureDestinationSecret(t: DatabaseTarget, secretId: string, confirmation: unknown, create: boolean | 'refuse' = true) {
     const expected = expectedSecretLabels(t);
     requireDatabaseConfirmation(t, confirmation);
     const base = `https://secretmanager.googleapis.com/v1/projects/${encodeURIComponent(t.projectId)}/secrets`;
@@ -760,6 +780,9 @@ export class GcpDatabaseAdminAdapter implements DatabaseAdminPort {
         );
       }
       if (!(error instanceof GcpApiError) || error.status !== 404) throw error;
+      if (create === 'refuse') {
+        throw new DatabaseAdminError(`The secret ${secretId} does not exist in Google Cloud. Apply the environment's changes again so Soldeck makes it.`, 404);
+      }
       if (!create) return;
       try {
         await this.tokens.requestJson(t.projectId, `${base}?secretId=${encodeURIComponent(secretId)}`, {

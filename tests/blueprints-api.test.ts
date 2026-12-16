@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, expect, test, vi } from 'vitest';
-import { launchBlueprint, listBlueprints, previewBlueprint } from '../apps/web/src/blueprints-api';
+import { getBlueprintSetups, launchBlueprint, listBlueprints, previewBlueprint, retryBlueprintSetup } from '../apps/web/src/blueprints-api';
 import {
   BlueprintError, InvalidConfirmationError, type BlueprintLaunchResponse, type BlueprintPreviewResponse,
 } from '../packages/core/src';
@@ -52,4 +52,23 @@ test('launch passes the Public confirmation through and reports a missing one as
   expect(response.status).toBe(400);
   expect(await response.json()).toMatchObject({ code: 'public_access_confirmation_required' });
   expect(launch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ confirmPublicAccess: false, params: expect.objectContaining({ exposure: 'public' }) }));
+});
+
+test('the setup list reads; "Try setup again" takes a JSON body and answers 202, or the plain refusal', async () => {
+  const request = (body?: string) => new Request('http://127.0.0.1:3000', body === undefined ? {} : {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body,
+  });
+  const retry = vi.fn(async () => ({ state: 'pending' }) as never);
+  const get = vi.fn(async () => ({ blueprintSetups: vi.fn(async () => ({ setups: [] })), retryBlueprintSetup: retry }));
+  const listed = await getBlueprintSetups(randomUUID(), request(), get);
+  expect(listed.status).toBe(200);
+  expect(await listed.json()).toEqual({ setups: [] });
+  const launchId = randomUUID();
+  expect((await retryBlueprintSetup(randomUUID(), request(JSON.stringify({ launchId })), get)).status).toBe(202);
+  expect(retry).toHaveBeenCalledWith(expect.any(String), { launchId });
+  expect(await (await retryBlueprintSetup(randomUUID(), request('{'), get)).json()).toMatchObject({ code: 'invalid_json' });
+  retry.mockRejectedValueOnce(new BlueprintError('setup_not_retryable', 'There is nothing to try again yet.', 409));
+  const refused = await retryBlueprintSetup(randomUUID(), request(JSON.stringify({ launchId })), get);
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toEqual({ error: 'There is nothing to try again yet.', code: 'setup_not_retryable' });
 });

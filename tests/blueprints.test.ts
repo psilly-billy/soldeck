@@ -11,10 +11,10 @@ const suffix = blueprintBucketSuffix(launchId);
 
 test('version 1 catalog expands all stacks in order', () => {
   const layouts = [
-    ['web', 'db', 'config'], ['api', 'worker', 'config'], ['etl', 'data', 'config'],
-    ['admin', 'db', 'config'], ['n8n', 'db', 'encryption-key'],
-    ['analytics', 'db', 'config'], ['site', 'assets'], ['webhook', 'processor', 'signing-key'],
-    ['api', 'db', 'documents', 'config'],
+    ['web', 'db', 'config', 'database-url'], ['api', 'worker', 'config'], ['etl', 'data', 'config'],
+    ['admin', 'db', 'config', 'database-url'], ['n8n', 'db', 'encryption-key', 'db-password'],
+    ['analytics', 'db', 'app-secret', 'database-url'], ['site', 'assets'], ['webhook', 'processor', 'signing-key'],
+    ['api', 'db', 'documents', 'config', 'database-url'],
   ];
   expect(BLUEPRINT_CATALOG).toHaveLength(layouts.length);
   for (const [index, blueprint] of BLUEPRINT_CATALOG.entries()) {
@@ -118,7 +118,7 @@ test('bucket names are unique per launch, stable for one launch, and valid in Go
   expect(bucketName('ai-rag-service', first, 'x'.repeat(32))).toHaveLength(48);
   // Only the bucket gets an ending: services, databases and secrets keep the names shown in the docs.
   expect(expandFor('ai-rag-service', { stackPrefix: 'wp' }, first).filter(r => r.resourceType !== 'bucket').map(r => r.spec.name))
-    .toEqual(['wp-api', 'wp-db', 'wp-config']);
+    .toEqual(['wp-api', 'wp-db', 'wp-config', 'wp-database-url']);
   // Google refuses names starting with "goog" or containing "google": refused before anything is created.
   for (const stackPrefix of ['goog', 'googly', 'my-google', 'g00gle-app']) {
     expect(() => expandFor('static-site-spa', { stackPrefix }, first)).toThrow(expect.objectContaining({ code: 'invalid_blueprint_params' }));
@@ -140,8 +140,10 @@ test('each blueprint asks for the permission to create what it creates, and to g
     const resources = expandBlueprint(blueprint.id, { stackPrefix: 'p' });
     const kinds = new Set(resources.map(resource => resource.resourceType));
     const grants = resources.some(resource => resource.resourceType === 'service' && (resource.spec as { invokers?: string[] }).invokers?.length);
+    // A database setup also sets the user's password and adds the secrets' versions.
+    const setup = blueprint.setup ? ['cloudsql.users.update', 'secretmanager.versions.add'] : [];
     expect([...new Set(blueprint.requiredPermissions)].sort())
-      .toEqual([...[...kinds].map(kind => kindPermission[kind]), ...(grants ? ['run.services.setIamPolicy'] : [])].sort());
+      .toEqual([...[...kinds].map(kind => kindPermission[kind]), ...(grants ? ['run.services.setIamPolicy'] : []), ...setup].sort());
   }
   for (const id of ['api-async-worker', 'webhook-receiver'] as const) {
     expect(BLUEPRINT_CATALOG.find(blueprint => blueprint.id === id)!.requiredPermissions).toContain('run.services.setIamPolicy');

@@ -68,13 +68,16 @@ describe('the project IAM policy read in the follow-up step', () => {
         + 'Google Cloud is limiting requests from your account right now (HTTP 429, a per-minute quota), also after trying again for a while. '
         + 'Wait a minute, then try again.');
     expect(reads(fetchImpl)).toBe(TRANSIENT_READ_DELAYS_MS.length + 1);
+    // Marked "try again in a minute", so a teardown step waits and runs again (OpenTofuDestroyRunner).
+    await expect(reconcileRuntimeCloudSqlIamMembers(env, [member], [], { fetchImpl: iamFetch([429, 429, 429, 429]), resolveToken: async () => 'token', readRetry: { sleep } }))
+      .rejects.toMatchObject({ unavailableRead: true });
   });
 
   it('answers a refusal at once', async () => {
     const fetchImpl = iamFetch([403]);
     const sleep = vi.fn(async () => {});
     await expect(reconcileRuntimeCloudSqlIamMembers(env, [member], [], { fetchImpl, resolveToken: async () => 'token', readRetry: { sleep } }))
-      .rejects.toThrow('(HTTP 403)');
+      .rejects.toSatisfy((error: Error) => error.message.includes('(HTTP 403)') && !('unavailableRead' in error));
     expect(reads(fetchImpl)).toBe(1);
     expect(sleep).not.toHaveBeenCalled();
   });

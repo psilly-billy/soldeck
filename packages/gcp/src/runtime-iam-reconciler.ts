@@ -12,6 +12,20 @@ export type WorkloadType = 'service' | 'job';
 export type RuntimeIamTarget = Pick<OpenTofuEnvironment, 'organizationId' | 'environmentId' | 'projectId'>;
 
 const CLOUDSQL_INSTANCE_USER_ROLE = 'roles/cloudsql.instanceUser';
+
+/**
+ * The project IAM policy could not be read or written because Google was busy or limiting requests
+ * (429, 5xx), also after the request's own retries. Marked `unavailableRead` (read by
+ * `unavailableReadMessage` in packages/core), so the step can wait a minute and try the whole
+ * reconcile again: it reads the policy afresh and writes with its etag, so trying again is safe.
+ */
+export class IamPolicyBusyError extends Error {
+  readonly unavailableRead = true;
+  constructor(message: string) {
+    super(message);
+    this.name = 'IamPolicyBusyError';
+  }
+}
 const DELETED_SERVICE_ACCOUNT_PATTERN = /^deleted:(serviceAccount:[^?]+)\?uid=[0-9]+$/;
 
 /**
@@ -393,10 +407,10 @@ export async function reconcileRuntimeCloudSqlIamMembers(
       // Still failing after the shared retries: why, and what to do; or Google's own reason for a refusal.
       const payload = await readGoogleError(getRes);
       const explained = explainGoogleRefusal(getRes.status, payload);
-      const why = isTransientAnswer(getRes.status, payload) ? ` ${transientReadReason(getRes.status)}` : explained ? ` ${explained.message}` : '';
-      throw new Error(
-        `Could not inspect project IAM policy for "${target.projectId}" to reconcile ${role} (HTTP ${getRes.status}).${why}`,
-      );
+      const busy = isTransientAnswer(getRes.status, payload);
+      const why = busy ? ` ${transientReadReason(getRes.status)}` : explained ? ` ${explained.message}` : '';
+      const message = `Could not inspect project IAM policy for "${target.projectId}" to reconcile ${role} (HTTP ${getRes.status}).${why}`;
+      throw busy ? new IamPolicyBusyError(message) : new Error(message);
     }
 
     const policy = await readGoogleJson<ProjectIamPolicy>(getRes);
@@ -465,8 +479,10 @@ export async function reconcileRuntimeCloudSqlIamMembers(
     }
 
     const manual = formatManualIamCommands(role, target.projectId, toGrant, toRevoke);
-    const refusal = explainGoogleRefusal(setRes.status, await readGoogleError(setRes));
-    throw new Error(
+    const setPayload = await readGoogleError(setRes);
+    const refusal = explainGoogleRefusal(setRes.status, setPayload);
+    // Busy (429, 5xx) also after the etag-guarded write's own retries: a later try reads the policy again.
+    throw new (isTransientAnswer(setRes.status, setPayload) ? IamPolicyBusyError : Error)(
       `Could not reconcile ${role} on project "${target.projectId}" (HTTP ${setRes.status}).${refusal ? ` ${refusal.message}` : ''} Retry or run:\n${manual}`,
     );
   }

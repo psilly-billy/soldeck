@@ -83,6 +83,17 @@ describe('the settings a Service update changes', () => {
       '  Memory: 512 MiB, CPU: 1 vCPU, Min instances: 0, Max instances: 2, Port: 8080, Ingress: all traffic (public)',
     ]);
   });
+
+  it('names CPU always allocated on a Service being created, and only then', () => {
+    const after = withoutUnknown(service({ max: 1 }), { ...serviceUnknown, uri: true, uid: true }) as Record<string, unknown>;
+    const template = (after.template as Record<string, unknown>[])[0]!;
+    const containers = (template.containers as Record<string, unknown>[]).map(container => ({
+      ...container, resources: [{ ...((container.resources as Record<string, unknown>[] | undefined)?.[0] ?? {}), cpu_idle: false }],
+    }));
+    const always = { ...after, template: [{ ...template, containers }] };
+    expect(describePlannedSettings(change(SERVICE, 'google_cloud_run_v2_service', 'svc-1', 'services', ['create'], null, always,
+      { after_unknown: { ...serviceUnknown, uri: true, uid: true } }))[0]).toContain('CPU: 1 vCPU, CPU allocated: always, Min instances: 0');
+  });
 });
 
 describe('the settings a Job, Database, Bucket and Scheduler job update changes', () => {
@@ -143,7 +154,7 @@ describe('the settings a Job, Database, Bucket and Scheduler job update changes'
     const after = database({ tier: 'db-custom-2-7680', disk: 65536 });
     expect(describePlannedSettings(change(DATABASE, 'google_sql_database_instance', 'db-1', 'databases', ['create'], null, after,
       { after_unknown: { connection_name: true, self_link: true } }))).toEqual([
-      '  PostgreSQL version: 16, Database tier: db-custom-2-7680, Storage: 65536 GB, Availability: one zone, Automatic backups: on, Deletion protection: on',
+      '  PostgreSQL version: 16, Database tier: db-custom-2-7680, Storage: 65536 GB, Availability: one zone, Automatic backups: on, Point-in-time recovery: off, Deletion protection: on',
     ]);
   });
 

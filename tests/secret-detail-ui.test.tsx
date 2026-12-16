@@ -118,6 +118,18 @@ describe('Secret detail page skeleton', () => {
     await waitFor(() => expect(screen.getByRole('tab', { name: /Versions/ }).textContent).toBe('Versions2'));
   });
 
+  test('shows the variable name each bound workload reads: the chosen one, or the default', async () => {
+    stubObserve();
+    renderPage(makeSecretResource('sec-1', 'api-key', 'managed', {}, { variables: { 'web-api': 'APP_KEY' } }));
+    expect(screen.getByText('Environment variable').nextSibling?.textContent).toBe('APP_KEY');
+    expect(screen.getByText(/^Injected as/).textContent).toMatch(/^Injected as APP_KEY\. /);
+    cleanup();
+    renderPage(makeSecretResource('sec-1', 'api-key', 'managed', {}, { boundWorkloads: ['web-api', 'migrate'], variables: { 'web-api': 'APP_KEY' } }));
+    expect(screen.getByText('Environment variable').nextSibling?.textContent).toBe('Differs per workload');
+    expect(screen.getByText(/^Injected as/).textContent).toMatch(/^Injected as API_KEY on migrate, APP_KEY on web-api\. /);
+    await waitFor(() => expect(screen.getByRole('tab', { name: /Versions/ })).toBeTruthy());
+  });
+
   test('a Secret with no value reads "Needs value" and offers "Set value" instead of "Rotate"', async () => {
     stubObserve();
     const rotate = vi.fn();

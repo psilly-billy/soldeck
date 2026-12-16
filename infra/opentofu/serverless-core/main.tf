@@ -57,6 +57,7 @@ locals {
     for id, secret in var.secrets : id => merge(secret, {
       id             = id
       secret_version = secret.version != null && secret.version != "" ? secret.version : "latest"
+      # The default variable name; a workload may have another in `variables`.
       env_name = (
         contains(local.reserved_cloud_run_env_vars, upper(replace(secret.name, "-", "_"))) ||
         startswith(upper(replace(secret.name, "-", "_")), "CLOUD_RUN_") ||
@@ -97,7 +98,7 @@ locals {
     for id, service in var.services : id => concat(
       [for variable in service.env : variable.name],
       [for variable in service.kept_env : variable.name],
-      [for secret in values(local.injectable_secrets) : secret.env_name if contains(secret.bound_workloads, service.name)],
+      [for secret in values(local.injectable_secrets) : lookup(secret.variables, service.name, secret.env_name) if contains(secret.bound_workloads, service.name)],
       keys(local.service_url_env[id]),
     )
   }
@@ -231,14 +232,15 @@ resource "google_cloud_run_v2_service" "services" {
       }
       resources {
         limits = { cpu = each.value.cpu, memory = each.value.memory }
-        # Request-based billing: CPU is only allocated while a request is handled. The provider
-        # leaves CPU always allocated when `resources` is set without `cpu_idle`, so it must be
-        # explicit. Cloud Run Jobs have no equivalent setting.
-        cpu_idle = true
+        # Request-based billing: CPU is only allocated while a request is handled, unless the
+        # service asks for CPU between requests too (`cpu_always_allocated`, instance-based billing).
+        # The provider leaves CPU always allocated when `resources` is set without `cpu_idle`, so it
+        # must be explicit. Cloud Run Jobs have no equivalent setting.
+        cpu_idle = !each.value.cpu_always_allocated
       }
       dynamic "env" {
         for_each = {
-          for id, secret in local.injectable_secrets : secret.env_name => secret
+          for id, secret in local.injectable_secrets : lookup(secret.variables, each.value.name, secret.env_name) => secret
           if contains(secret.bound_workloads, each.value.name)
         }
         content {
@@ -386,7 +388,7 @@ resource "google_cloud_run_v2_job" "jobs" {
         }
         dynamic "env" {
           for_each = {
-            for id, secret in local.injectable_secrets : secret.env_name => secret
+            for id, secret in local.injectable_secrets : lookup(secret.variables, each.value.name, secret.env_name) => secret
             if contains(secret.bound_workloads, each.value.name)
           }
           content {

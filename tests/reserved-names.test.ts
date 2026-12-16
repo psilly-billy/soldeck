@@ -36,9 +36,12 @@ test('a blueprint prefix that would give its secret a reserved variable name is 
     expect(() => expandBlueprint('web-app-postgres', { stackPrefix }, randomUUID())).toThrow(/Choose another stack prefix/);
   }
   expect(expandBlueprint('web-app-postgres', { stackPrefix: 'kx' }, randomUUID()).map(resource => resource.spec.name))
-    .toEqual(['kx-web', 'kx-db', 'kx-config']);
+    .toEqual(['kx-web', 'kx-db', 'kx-config', 'kx-database-url']);
   // A blueprint without a secret has no such limit.
   expect(() => expandBlueprint('static-site-spa', { stackPrefix: 'k' }, randomUUID())).not.toThrow();
+  // Nor one whose every secret is filled by its database setup: those reach the app only under their chosen variable.
+  expect(expandBlueprint('n8n-automation', { stackPrefix: 'k' }, randomUUID()).map(resource => resource.spec.name))
+    .toEqual(['k-n8n', 'k-db', 'k-encryption-key', 'k-db-password']);
 });
 
 test('the store refuses a new secret with a reserved variable name, and keeps serving an existing one', async () => {

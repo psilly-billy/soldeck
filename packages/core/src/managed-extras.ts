@@ -108,6 +108,13 @@ export interface DatabaseSpec {
 export interface SecretSpec {
   name: string;
   boundWorkloads: string[];
+  /**
+   * The variable name a bound Service or Job sees the Secret under, by workload name, when it is not
+   * the default (`secretEnvVarName`). A bound workload without an entry gets the default, so a Secret
+   * stored before this field existed keeps exactly the variable it had. Every key is a bound workload.
+   * Left out when empty.
+   */
+  variables?: Record<string, string>;
 }
 
 export const CLOUD_RUN_RESERVED_ENV_VARS = new Set([
@@ -135,6 +142,9 @@ export const secretEnvClash = {
   /** Binding a Secret to a Service or Job that already has a plain variable of that name. */
   binding: (variable: string, workloadKind: 'Service' | 'Job', workloadName: string) =>
     `${variable} is already a plain variable of the ${workloadKind} ${workloadName}. Rename the variable or unbind the Secret.`,
+  /** Two Secrets bound to one Service or Job under the same variable name. */
+  secrets: (variable: string, workloadKind: 'Service' | 'Job', workloadName: string, otherSecret: string) =>
+    `The ${workloadKind} ${workloadName} already gets ${variable} from the Secret ${otherSecret}. Choose another variable name.`,
 };
 
 export function secretEnvVarName(secretName: string): string {
@@ -144,6 +154,70 @@ export function secretEnvVarName(secretName: string): string {
     base.startsWith('CLOUD_RUN_') ||
     base.startsWith('SOLDECK_SECRET_');
   return needsEscape ? `SOLDECK_SECRET_${base}` : base;
+}
+
+/**
+ * The variable name one Service or Job sees a bound Secret under: the name chosen for that workload,
+ * or the default named after the Secret. The only place that decides it, so the stored spec, the
+ * OpenTofu input, the clash checks, the preview and the pages always agree.
+ */
+export function secretVariableName(secret: { name: string; variables?: unknown }, workloadName: string): string {
+  const chosen = secret.variables && typeof secret.variables === 'object' && !Array.isArray(secret.variables)
+    ? (secret.variables as Record<string, unknown>)[workloadName] : undefined;
+  return typeof chosen === 'string' && chosen ? chosen : secretEnvVarName(secret.name);
+}
+
+/**
+ * The chosen variable names as stored: only bound workloads, without the names that equal the
+ * default (a workload without an entry gets the default anyway), keys in order. Undefined when none
+ * is left, so a Secret whose names are all the default stores exactly what it stored before.
+ */
+export function storedSecretVariables(secretName: string, boundWorkloads: readonly string[], variables: unknown):
+  Record<string, string> | undefined {
+  if (!variables || typeof variables !== 'object' || Array.isArray(variables)) return undefined;
+  const fallback = secretEnvVarName(secretName);
+  const entries = Object.entries(variables as Record<string, unknown>)
+    .filter((entry): entry is [string, string] => boundWorkloads.includes(entry[0]) && typeof entry[1] === 'string'
+      && entry[1] !== '' && entry[1] !== fallback)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return entries.length ? Object.fromEntries(entries) : undefined;
+}
+
+/** True when two stored specs give every workload the same variable names. */
+export function sameSecretVariables(a: unknown, b: unknown, secretName: string, boundWorkloads: readonly string[]): boolean {
+  const left = storedSecretVariables(secretName, boundWorkloads, a) ?? {};
+  const right = storedSecretVariables(secretName, boundWorkloads, b) ?? {};
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+/** A Service or Job as the clash check reads it: its kind, name and plain variables. */
+export interface SecretEnvWorkload {
+  kind: 'Service' | 'Job';
+  name: string;
+  env?: readonly { name: string }[];
+}
+
+/**
+ * The first variable name one workload would get twice, as a plain message, or null: a plain
+ * variable named like a bound Secret's variable, or two bound Secrets under one name. `secrets` are
+ * every Secret of the environment (those not bound to the workload are skipped). `saving` says which
+ * side is being saved, so the message names the remedy from that side.
+ */
+export function workloadEnvClash(workload: SecretEnvWorkload,
+  secrets: readonly { name: string; boundWorkloads?: unknown; variables?: unknown }[], saving: 'workload' | 'secret' = 'workload'): string | null {
+  const plain = new Set((workload.env ?? []).map(variable => variable.name));
+  const taken = new Map<string, string>();
+  for (const secret of secrets) {
+    if (!Array.isArray(secret.boundWorkloads) || !secret.boundWorkloads.includes(workload.name)) continue;
+    const variable = secretVariableName(secret, workload.name);
+    if (plain.has(variable)) {
+      return saving === 'workload' ? secretEnvClash.variable(variable, secret.name) : secretEnvClash.binding(variable, workload.kind, workload.name);
+    }
+    const other = taken.get(variable);
+    if (other !== undefined) return secretEnvClash.secrets(variable, workload.kind, workload.name, other);
+    taken.set(variable, secret.name);
+  }
+  return null;
 }
 
 export interface SecretInput extends SecretSpec {
@@ -406,19 +480,59 @@ export function secretNameProblem(secretName: string): string | null {
     : `A secret named ${secretName} would be injected as ${variable}, a name Cloud Run or Soldeck sets. Choose another name.`;
 }
 
+/**
+ * The chosen variable names of a request: an object of bound workload name to variable name. A name
+ * left empty, or equal to the default, means the default. A name for a workload the Secret is not
+ * bound to is refused, and every name passes the plain-variable rule (`workloadEnvVarNameProblem`).
+ */
+function parseSecretVariables(input: unknown, secretName: string, bound: readonly string[]): Record<string, string> {
+  if (input === null || typeof input !== 'object' || Array.isArray(input) ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(input))) {
+    throw new InvalidManagedResource('Variable names must be pairs of a Service or Job name and a variable name.');
+  }
+  const fallback = secretEnvVarName(secretName);
+  const chosen: Record<string, string> = {};
+  for (const [workload, variable] of Object.entries(input as Record<string, unknown>)) {
+    if (typeof variable !== 'string') throw new InvalidManagedResource(`Enter the variable name for ${workload} as text.`);
+    if (!bound.includes(workload)) {
+      throw new InvalidManagedResource(`A variable name is set for ${workload}, but the Secret is not bound to it. Bind it, or remove the name.`);
+    }
+    const name = variable.trim();
+    if (name === '' || name === fallback) continue;
+    const problem = workloadEnvVarNameProblem(name);
+    if (problem) throw new InvalidManagedResource(problem);
+    chosen[workload] = name;
+  }
+  return storedSecretVariables(secretName, bound, chosen) ?? {};
+}
+
+/**
+ * A Secret's name, bindings and chosen variable names. `variables` is in the answer only when the
+ * request has it (an empty object when every name is the default): a request without it keeps the
+ * names stored for the workloads that stay bound (`upsertSecret`).
+ */
 export function parseSecretSpec(input: unknown): SecretSpec {
-  const { name, boundWorkloads } = fields(input);
-  return { name: nameOf(name), boundWorkloads: bindings(boundWorkloads) };
+  const { name, boundWorkloads, variables } = fields(input);
+  const secretName = nameOf(name);
+  const bound = bindings(boundWorkloads);
+  return {
+    name: secretName, boundWorkloads: bound,
+    ...(variables === undefined ? {} : { variables: parseSecretVariables(variables, secretName, bound) }),
+  };
 }
 
 export function parseSecretMetadata(input: unknown): SecretMetadata {
-  const spec = parseSecretSpec(input);
+  const { variables, ...spec } = parseSecretSpec(input);
   const { hasValue, version } = fields(input);
   if (typeof hasValue !== 'boolean' || (version !== undefined &&
       (!hasValue || typeof version !== 'string' || !/^[1-9][0-9]{0,19}$/.test(version)))) {
     throw new InvalidManagedResource('Provide valid Secret metadata.');
   }
-  return { ...spec, hasValue, ...(version === undefined ? {} : { version }) };
+  // As stored: chosen names only when there are any.
+  return {
+    ...spec, ...(variables && Object.keys(variables).length ? { variables } : {}),
+    hasValue, ...(version === undefined ? {} : { version }),
+  };
 }
 
 export function parseSecretInput(input: unknown): SecretInput {

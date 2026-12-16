@@ -1240,10 +1240,12 @@ describe('OpenTofu structural adapter', () => {
     expect(files[2]).toMatch(/managed-by\s*=\s*"soldeck"/);
     expect(files[2]).toMatch(/soldeck-org\s*=\s*var\.organization_id/);
     expect(files[2]).toMatch(/soldeck-env\s*=\s*var\.environment_id/);
-    // Services bill per request: CPU is throttled outside requests. Jobs have no such setting.
+    // Services bill per request: CPU is throttled outside requests, unless a service asks for CPU
+    // between requests too (cpu_always_allocated, off by default). Jobs have no such setting.
     const service = files[2].slice(files[2].indexOf('resource "google_cloud_run_v2_service" "services"'),
       files[2].indexOf('resource "google_cloud_run_v2_job" "jobs"'));
-    expect(service.replace(/#.*$/gm, '')).toMatch(/resources\s*\{\s*limits\s*=\s*\{[^}]*\}\s*cpu_idle\s*=\s*true\s*\}/);
+    expect(service.replace(/#.*$/gm, '')).toMatch(/resources\s*\{\s*limits\s*=\s*\{[^}]*\}\s*cpu_idle\s*=\s*!each\.value\.cpu_always_allocated\s*\}/);
+    expect(files[1]).toMatch(/cpu_always_allocated\s*=\s*optional\(bool,\s*false\)/);
     expect(files[2].slice(files[2].indexOf('resource "google_cloud_run_v2_job" "jobs"'))).not.toContain('cpu_idle');
   });
 

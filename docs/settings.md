@@ -26,6 +26,8 @@ Because of this, a value in `apps/web/.env.local` wins over the root `.env` for 
 
 ## Environment variables
 
+Every `SOLDECK_` variable Soldeck reads is listed below. When a `SOLDECK_` variable is set that Soldeck does not read (a typo, a made-up name, or one an earlier version read), `pnpm start`, `pnpm doctor` and a worker started on its own print a warning that it has no effect, with the setting you probably meant. For example, there is no setting that only skips the daily backup: `SOLDECK_AUTO_BACKUP=off` turns off the automatic backups.
+
 ### Everyday
 
 | Variable | Default | Purpose |

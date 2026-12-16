@@ -4,6 +4,7 @@ import {
 import { createHash } from 'node:crypto';
 import { isBlueprintMember } from './blueprints';
 import { blueprintLaunchMethods } from './internal/blueprint-launch';
+import { blueprintSetupHoldsImage } from './internal/blueprint-setup-records';
 import { classifySystemResource, systemResourceWarning } from '../../core/src/system-resources';
 import { requireOverrides, splitConfirmOverrides, type OverridableWarning } from '../../core/src/overrides';
 import { costConfirmationWarning } from '../../core/src/cost-confirmation';
@@ -129,7 +130,14 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
     // service that is not set up carries it: once the service is set up (also by a setup that failed
     // after it reached Google Cloud), a later change is an ordinary settings change and deploys nothing.
     let end: FirstDeployEnd = 'superseded';
-    if (firstImage) {
+    // The main service of a Blueprint launch whose database setup has not connected it: its first
+    // image belongs to the setup, which hands it to its follow-up change. A change of the service
+    // meanwhile (a setting, or the failed launch saved again) neither takes it over nor ends it.
+    const heldForSetup = !firstImage && resource.resourceType === 'service'
+      && await blueprintSetupHoldsImage(client, organizationId, environment.id, resource.id, change.id);
+    if (heldForSetup) {
+      // Kept where it is: the setup's follow-up change carries it (blueprint-setup.ts).
+    } else if (firstImage) {
       // A new request with its own image replaces one carried over from an earlier failed setup.
       await client.query(`UPDATE structural_changes SET github_deploy = $3 WHERE organization_id = $1 AND id = $2`,
         [organizationId, change.id, firstImage]);
@@ -147,10 +155,12 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       if (inherited.rowCount) end = 'handed_on';
     }
     // Earlier changes of the resource never deploy what they kept.
-    await client.query(`UPDATE structural_changes SET github_deploy = github_deploy || jsonb_build_object('ended', $4::text)
-      WHERE organization_id = $1 AND resource_id = $2 AND id <> $3 AND github_deploy IS NOT NULL
-        AND NOT (github_deploy ? 'firstDeploymentId') AND NOT (github_deploy ? 'ended')`,
-    [organizationId, resource.id, change.id, end]);
+    if (!heldForSetup) {
+      await client.query(`UPDATE structural_changes SET github_deploy = github_deploy || jsonb_build_object('ended', $4::text)
+        WHERE organization_id = $1 AND resource_id = $2 AND id <> $3 AND github_deploy IS NOT NULL
+          AND NOT (github_deploy ? 'firstDeploymentId') AND NOT (github_deploy ? 'ended')`,
+      [organizationId, resource.id, change.id, end]);
+    }
     const { rows: [carried] } = await client.query<{ firstImage: StructuralChange['firstImage'] }>(
       `SELECT ${firstImageColumn} FROM structural_changes WHERE organization_id = $1 AND id = $2`, [organizationId, change.id]);
     await enqueue(client, boss, change, 'plan');
@@ -699,6 +709,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
           'externalDatabaseIds', applied_spec->'externalDatabaseIds',
           'hasValue', applied_spec->'hasValue',
           'version', applied_spec->'version',
+          'variables', CASE WHEN resource_type='secret' THEN applied_spec->'variables' END,
           'schedule', applied_spec->'schedule',
           'readReplicas', CASE WHEN resource_type='database' THEN applied_spec->'readReplicas' END
         )) END AS "appliedTopology" FROM managed_resources
