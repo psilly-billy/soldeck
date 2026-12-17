@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Added an unobtrusive **Update available** chip in the sidebar when a newer Soldeck release is published on GitHub, linking to **Settings → Updates**.
+- Added an unobtrusive **Update available** chip in the sidebar when a newer Soldeck release is published on GitHub (switching to **Updating…** while an in-app update runs), linking to **Settings → Updates**.
 - Added a **Settings → Updates** section showing the installed version, release channel, last-checked time, latest release notes, a **Check now** button, and instructions for updating by hand or turning checks off (`SOLDECK_UPDATE_CHECK=off`).
+- Added an in-app **Update** button in **Settings → Updates** with a confirmation dialog, live step-by-step progress, a **Cancel** action before Soldeck stops, a self-contained **Soldeck is updating** status page during restart, result banners for completion, rollback, and guided repair, and updated [upgrading](docs/upgrading.md) and [startup troubleshooting](docs/fix-starting.md) guides.
 
 ## 0.1.0-alpha.1 — 2026-12-17
 

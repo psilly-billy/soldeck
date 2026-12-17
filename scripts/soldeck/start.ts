@@ -8,6 +8,11 @@
 // When Soldeck is ready it prints a one-time link, and opens it in your default browser while no browser has
 // been linked yet (`--open` always, `--no-open` or SOLDECK_OPEN_BROWSER=0 never): see start-open.ts.
 // Then it looks once for a newer release of Soldeck and prints one line when there is one (update-check.ts).
+// pnpm start runs this file under its supervisor (launch.mjs), which carries out an update from the app: here the
+// update is prepared while the app runs (update-request.ts), the web app and worker are stopped for it (gently, as
+// Ctrl-C does; on Windows the worker is asked through parent-guard.mjs), the database is backed up, and this
+// process exits with code 75. The new version's start.ts tells the supervisor right before it starts the web app
+// and worker (`committed`, which may upgrade the schema; with no answer it does not start them) and once it is ready.
 // `pnpm dev` (the development server, for changing Soldeck itself) and `pnpm worker` still work on their own in
 // separate terminals.
 //
@@ -22,8 +27,8 @@
 //   first (stop-warning.ts): macOS/Linux wait for that change to be done, Windows waits for the children
 //   without forcing them. Ctrl-C again stops (or forces) as before.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { createWriteStream, mkdirSync, readFileSync, type WriteStream } from 'node:fs';
-import { dirname, relative } from 'node:path';
+import { createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync, type WriteStream } from 'node:fs';
+import { basename, dirname, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import { loadRootEnv } from './env.mjs';
 import { unknownSettingLines } from './known-settings';
@@ -36,7 +41,11 @@ import { backupBeforeMigration, failedMigrationBackupLines, migrationBackupLines
 import { autoBackupEnabled, MIGRATION_BACKUP_CHECKED_SETTING, SKIP_BACKUP_SETTING, skipBackupRequested } from './backup-policy';
 import { secureEnvFile } from './env-privacy';
 import { securePrivateFolders } from './folder-privacy';
-import { getUpdateStatus, updateCheckEnabled, updateNoticeLines } from './update-check';
+import { getUpdateStatus, readCurrentVersion, updateCheckEnabled, updateNoticeLines } from './update-check';
+import { connectLauncher, watchUpdateRequests, willMigrateAfter } from './update-request';
+import {
+  LAUNCHER_PROTOCOL_SETTING, readState, START_PID_SETTING, stopRequestFile, UPDATE_EXIT_CODE, UPDATE_TARGET_SETTING, UPDATER_SETTING,
+} from './updater/state.mjs';
 import { openChoiceFromArgs, readyLines, repeatUntilDone, shouldOpenBrowser } from './start-open';
 import { firstStopDecision, isRepeatSignal, readActiveWorkViaUrl, waitingLine, type ActiveWork } from './stop-warning';
 import { accessDirectory, browserWasLinked } from '../../packages/core/src/local-access-key';
@@ -66,9 +75,12 @@ if (!port) {
 }
 const openChoice = openChoiceFromArgs(args);
 const url = `http://127.0.0.1:${port}`;
+/** The supervisor that started this process (launch.mjs), when it did. Its settings come from it, never from .env. */
+const launcher = connectLauncher(process.env);
 
-// Fail fast with a fix instead of two screens of connection errors.
-if (await portInUse(port)) {
+// Fail fast with a fix instead of two screens of connection errors. After an update the supervisor's progress page
+// holds the port until this start frees it (launcher.commit below).
+if (!launcher?.target && await portInUse(port)) {
   console.error((await fetchHealth(port, 3_000, env))
     ? `Soldeck is already running at ${url}.`
     : `Port ${port} is already in use. Set SOLDECK_WEB_PORT to a free port in .env, or run pnpm start --port <free port>.`);
@@ -87,6 +99,13 @@ const GRACE_MS = 10_000;
 // Colour only when we print to a terminal. (FORCE_COLOR=0 would turn colour ON in Next's logger, so leave it unset.)
 const childEnv: NodeJS.ProcessEnv = { ...process.env };
 if (color && childEnv.FORCE_COLOR === undefined) childEnv.FORCE_COLOR = '1';
+// The web app offers the Update button only under the supervisor, through this start (update-check.ts).
+delete childEnv[UPDATE_TARGET_SETTING];
+if (launcher) {
+  childEnv[START_PID_SETTING] = String(process.pid);
+} else {
+  for (const name of [UPDATER_SETTING, LAUNCHER_PROTOCOL_SETTING, START_PID_SETTING]) delete childEnv[name];
+}
 
 interface Proc { name: string; prefix: string; child: ChildProcess; pid: number | undefined; exited: boolean }
 const procs: Proc[] = [];
@@ -102,6 +121,18 @@ let forceTimer: NodeJS.Timeout | undefined;
 let ctrlC: 'none' | 'checking' | 'waiting' = 'none';
 /** When the last stop signal that counted arrived (isRepeatSignal). */
 let lastSignalAt: number | undefined;
+/** The web app and worker are stopping for an update (update-request.ts), and this process goes on after that. */
+let updateStop = false;
+/** A stop signal came while stopping for an update: the update is given up. */
+let updateInterrupted = false;
+/** What happens once every child has stopped: this process ends; for an update, the update goes on (once). */
+let afterStopped: () => void = () => process.exit(exitCode);
+let stoppedOnce = false;
+const allStopped = () => {
+  if (stoppedOnce) return;
+  stoppedOnce = true;
+  afterStopped();
+};
 
 interface RunOptions {
   /** Where the output goes instead of this terminal. */
@@ -202,25 +233,53 @@ function forceAll() {
     if (isWindows) killTreeWindows(proc);
     else signalGroup(proc, 'SIGKILL');
   }
-  // SIGKILL / TerminateProcess take effect at once; give the OS a moment to reap, then leave regardless.
-  setTimeout(() => process.exit(exitCode), 2_000).unref();
+  // SIGKILL / TerminateProcess take effect at once; give the OS a moment to reap, then leave (or go on) regardless.
+  setTimeout(allStopped, 2_000).unref();
 }
 
-type StopReason = 'signal' | 'child-exit' | 'parent-gone';
+/**
+ * Windows, for an update: there is no console Ctrl-C to stop the children by. The worker is asked to stop through
+ * the file its parent guard looks for (parent-guard.mjs), and stops as after Ctrl-C, finishing what it does. The
+ * web app holds no work of its own: its tree is ended at once.
+ */
+function askChildrenToStop() {
+  const file = stopRequestFile(rootDir, process.pid);
+  try {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, '', { mode: 0o600 });
+    process.on('exit', () => rmSync(file, { force: true }));
+  } catch {
+    // Without it the worker is ended after GRACE_MS, as a child that does not stop is.
+  }
+  for (const proc of procs) if (proc.name !== 'worker') killTreeWindows(proc);
+}
+
+/** `update`: an update from the app stops the web app and worker; this process then exits with code 75. */
+type StopReason = 'signal' | 'child-exit' | 'parent-gone' | 'update';
 
 function stopAll(reason: StopReason) {
   if (stopping) {
-    if (reason === 'signal') forceAll(); // second Ctrl-C
+    if (reason === 'signal') {
+      // Ctrl-C while stopping for an update: give the update up (update-request.ts ends it), and force the stop.
+      if (updateStop) {
+        updateInterrupted = true;
+        exitCode = 130;
+      }
+      forceAll(); // second Ctrl-C
+    }
     return;
   }
   stopping = true;
   stopAnnouncing();
+  if (reason === 'update') exitCode = UPDATE_EXIT_CODE;
   const running = procs.filter(p => !finished(p)).map(p => p.name === 'build' ? 'the build' : p.name);
-  console.log(`Stopping ${running.join(' and ') || 'Soldeck'}...${reason === 'signal' ? ' (Ctrl-C again to force)' : ''}`);
+  console.log(`Stopping ${running.join(' and ') || 'Soldeck'}${reason === 'update' ? ' for the update' : ''}...${reason === 'signal' ? ' (Ctrl-C again to force)' : ''}`);
   if (isWindows) {
-    // After a console Ctrl-C the children are already stopping by themselves. Otherwise they got no signal,
-    // and Windows has no gentle way to stop a console process from outside: end the trees now.
-    if (reason !== 'signal') for (const proc of procs) killTreeWindows(proc);
+    // After a console Ctrl-C the children are already stopping by themselves. For an update they are asked to.
+    // Otherwise they got no signal, and Windows has no gentle way to stop a console process from outside: end the
+    // trees now.
+    if (reason === 'update') askChildrenToStop();
+    else if (reason !== 'signal') for (const proc of procs) killTreeWindows(proc);
   } else {
     for (const proc of procs) signalGroup(proc, 'SIGINT');
   }
@@ -229,9 +288,19 @@ function stopAll(reason: StopReason) {
   const wait = setInterval(() => {
     if (procs.every(finished)) {
       clearInterval(wait);
-      process.exit(exitCode);
+      clearTimeout(forceTimer);
+      allStopped();
     }
   }, 100);
+}
+
+/** For an update: stops the web app and worker as stopAll does, and resolves once they have stopped (no exit). */
+function stopForUpdate(): Promise<void> {
+  return new Promise(resolve => {
+    updateStop = true;
+    afterStopped = resolve;
+    stopAll('update');
+  });
 }
 
 /**
@@ -336,6 +405,7 @@ async function buildIfNeeded(): Promise<void> {
     console.error(`If no other Soldeck runs from this folder, delete the folder ${startsDir(rootDir)} and start again.`);
     process.exit(1);
   }
+  void launcher?.send({ type: 'phase', phase: 'building' });
   const logPath = buildLogPath(rootDir);
   mkdirSync(dirname(logPath), { recursive: true });
   const log = createWriteStream(logPath);
@@ -405,9 +475,17 @@ for (const line of unknownSettingLines(env)) console.error(line);
 
 // The web app and the worker upgrade the database's schema when they start. When that will change the schema,
 // back the database up first, and do not start when that fails (docs/backup-and-restore.md). The worker is
-// told this was decided here, so it does not take a second backup.
+// told this was decided here, so it does not take a second backup. The same decision says whether the schema will be
+// upgraded (willMigrate), which an update needs to know before the web app and worker start.
+let willMigrate: boolean;
 {
-  const outcome = await backupBeforeMigration({ rootDir, env, announce: line => console.log(line) });
+  // After an update, the backup the update took (once the old web app and worker had stopped) is the one before
+  // this schema upgrade, and only it: an older backup taken minutes before does not count.
+  const updateBackup = launcher?.target ? readState(rootDir)?.backupFile ?? null : undefined;
+  const outcome = await backupBeforeMigration({
+    rootDir, env, announce: line => console.log(line), ...(updateBackup !== undefined ? { updateBackup: updateBackup && basename(updateBackup) } : {}),
+  });
+  willMigrate = willMigrateAfter(outcome);
   if (outcome.outcome === 'failed') {
     for (const line of failedMigrationBackupLines(outcome, 'pnpm start')) console.error(line);
     process.exit(1);
@@ -431,8 +509,35 @@ process.on('exit', forgetThisStart);
 await buildIfNeeded();
 if (stopping) await new Promise(() => undefined);
 
+// The start of a new version after an update: it must be the version asked for, and the supervisor writes
+// `committed` (the schema may be upgraded from here on) and frees the port before the web app and worker start.
+if (launcher?.target) {
+  const version = readCurrentVersion(rootDir);
+  if (version !== launcher.target) {
+    console.error(`This folder holds Soldeck ${version ?? 'of an unknown version'}, not ${launcher.target} as the update expected.`);
+    process.exit(1);
+  }
+  // Without the supervisor's answer, its progress page may still hold the port, and the update is not recorded as
+  // committed: starting now could upgrade the schema of a database the supervisor would then roll back onto.
+  if (!await launcher.commit(willMigrate)) {
+    console.error('The supervisor that runs the update did not answer, so Soldeck does not start the new version. It puts the previous one back.');
+    // Nothing was started, so nothing was upgraded: the supervisor may put the previous version back.
+    await launcher.send({ type: 'not-started' });
+    process.exit(1);
+  }
+  if (stopping) await new Promise(() => undefined);
+}
+
 const colors = { web: '36', worker: '35' } as const;
 for (const command of startCommands(rootDir, port)) run(command, colors[command.name as keyof typeof colors]);
+
+// Updates from the app: the web app writes the request, this process prepares it while the app runs (update-request.ts).
+if (launcher) {
+  watchUpdateRequests({
+    rootDir, env, port, link: launcher, isStopping: () => stopping, stopForUpdate, interrupted: () => updateInterrupted,
+    exit: code => process.exit(code), say: line => console.log(line),
+  });
+}
 
 /**
  * Where to open Soldeck: a one-time link that also links the browser (packages/core/src/local-access-key.ts).
@@ -473,19 +578,25 @@ function announceUpdate(): void {
 // between looks.
 const started = Date.now();
 let firstAnswer = 0;
+let saidNotReady = false;
 stopAnnouncing = repeatUntilDone(3_000, async () => {
   if (stopping) return true;
   const health = await fetchHealth(port, 2_000, env);
   if (stopping) return true;
   if (health) firstAnswer ||= Date.now();
   if (health?.status === 'ready') {
+    launcher?.ready(readCurrentVersion(rootDir));
     console.log(`\nSoldeck is ready: ${await openLines()}\n`);
     announceUpdate();
     return true;
   }
-  if (health && Date.now() - firstAnswer > 60_000) {
+  if (health && Date.now() - firstAnswer > 60_000 && !saidNotReady) {
+    saidNotReady = true;
     console.log(`\nSoldeck is up but reports "${health.status}". Run pnpm doctor to see why. To look at it: ${await openLines()}\n`);
-    return true;
+    // After an update the supervisor waits for ready: keep looking.
+    if (!launcher?.target) return true;
   }
-  return Date.now() - started > 240_000;
+  // After an update the supervisor decides how long to wait (it never stops a version that may be upgrading the
+  // database): keep looking until ready.
+  return !launcher?.target && Date.now() - started > 240_000;
 });

@@ -280,10 +280,10 @@ describe('what is shown', () => {
       .toEqual(['Update available: Soldeck 0.1.0-alpha.2 (this copy is 0.1.0-alpha.1). See Settings → Updates in Soldeck, or docs/upgrading.md.']);
   });
 
-  test('updating from the app is never offered yet, with a sentence for each kind of copy', async () => {
+  test('updating from the app is offered only to a clean official clone run by pnpm start, with a sentence for each other case', async () => {
     const fetch = fakeFetch([json([])]).fetch;
     const official0 = await getUpdateStatus({ rootDir, env: {}, fetch, now, install: official });
-    expect(official0.canUpdate).toEqual({ ok: false, reason: expect.stringMatching(/not available yet.*docs\/upgrading\.md/) });
+    expect(official0.canUpdate).toEqual({ ok: false, reason: expect.stringMatching(/started with pnpm start.*docs\/upgrading\.md/) });
     const archive = await getUpdateStatus({ rootDir, env: {}, now, install: { kind: 'archive', dirty: false, branch: null, head: null, origin: null } });
     expect(archive.canUpdate.reason).toMatch(/not cloned with git/);
     const fork = await getUpdateStatus({ rootDir, env: {}, now, install: { ...official, kind: 'git-fork', origin: 'https://github.com/someone/soldeck' } });

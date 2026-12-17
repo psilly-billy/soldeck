@@ -25,6 +25,8 @@ export const SOLDECK_SETTINGS: readonly string[] = [
   // Set by Soldeck itself for the processes it starts, or by its own tests (not documented as settings)
   'SOLDECK_MIGRATION_BACKUP_CHECKED', 'SOLDECK_MIGRATION_CORRELATION_ID', 'SOLDECK_BUILD_SKIP_TYPE_CHECK', 'SOLDECK_PROVIDER_CACHE_DIR',
   'SOLDECK_LOCK_HOLDER_DIR', 'SOLDECK_ROOT_ENV',
+  // Set by pnpm start's supervisor (scripts/soldeck/launch.mjs) and start.ts for an update from the app
+  'SOLDECK_UPDATER', 'SOLDECK_LAUNCHER_PROTOCOL', 'SOLDECK_UPDATE_TARGET', 'SOLDECK_START_PID',
 ];
 
 /** Families of names: the opt-in live tests read more `SOLDECK_LIVE_*` variables (each test file names its own). */

@@ -14,12 +14,16 @@
 // tags left out, notes cut at 20 KB), so a change of channel or an update of this folder is reflected at
 // once, without asking GitHub again.
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   compareReleaseVersions, isPrerelease, parseReleaseVersion, tagToVersion,
 } from '../../packages/core/src/release-version';
 import { inspectInstall, updateRefusalReason, type InstallInfo } from './install-kind';
+import { otherRunningStarts, processAlive, startsDir } from './start-build';
+import {
+  isActivePhase, LAUNCHER_PROTOCOL, LAUNCHER_PROTOCOL_SETTING, publicState, readState, START_PID_SETTING, UPDATER_SETTING,
+} from './updater/state.mjs';
 
 type Env = Record<string, string | undefined>;
 type Fetch = typeof globalThis.fetch;
@@ -28,12 +32,25 @@ type Fetch = typeof globalThis.fetch;
 // The contract with the web app's pages (apps/web/src/components/update-notice.tsx and Settings).
 // ---------------------------------------------------------------------------
 
+/** The steps of an update from the app (scripts/soldeck/updater/state.mjs has the rules). */
+export type UpdatePhase = 'requested' | 'preparing' | 'waiting_for_work' | 'stopping' | 'backing_up' | 'swapping' | 'installing'
+  | 'starting_new' | 'committed' | 'verifying'
+  | 'done' | 'cancelled' | 'failed_before_stop' | 'rolling_back' | 'rolled_back' | 'failed_after_migration' | 'needs_manual_repair';
+
+/** The update from the app that runs, or ran last (`.local/update/state.json`). */
+export interface UpdateState {
+  id: string; phase: UpdatePhase; from: string; to: string; startedAt: string; updatedAt: string;
+  message?: string; waitingFor?: string[]; backupFile?: string; repair?: string[]; finishedAt?: string;
+}
+
 export interface UpdateStatus {
   enabled: boolean; current: string; channel: 'stable' | 'prerelease';
   latest?: { version: string; tag: string; publishedAt: string; notes: string; url: string }; // only when newer than current
   checkedAt?: string; error?: string;
-  canUpdate: { ok: boolean; reason?: string }; // for now always ok:false; reason a plain sentence, e.g. updating from the app is not available yet, follow docs/upgrading.md; for archive/fork installs explain accordingly
-  state?: unknown;
+  /** Whether the Update button can start an update now; when not, `reason` is a plain sentence (canUpdateFrom). */
+  canUpdate: { ok: boolean; reason?: string };
+  /** The update that runs, or the one that ended within the last day. */
+  state?: UpdateState;
   /** Set on the answer to "Check now" pressed again within a minute: GitHub was not asked again, this is the last answer. */
   throttled?: boolean;
 }
@@ -398,6 +415,10 @@ export interface StatusInput {
   timeoutMs?: number;
   /** Where `.local/update/` is, when not in `rootDir` (tests of the web app). */
   cacheDir?: string;
+  /** Whether this Soldeck was started by pnpm start's supervisor (supervisorFromEnv when not given). */
+  supervisor?: SupervisorCheck;
+  /** `skip`: leave the update in progress out of `canUpdate` (the update itself re-checks the rest). */
+  state?: 'skip';
   /**
    * This copy's kind (install-kind.ts), for `canUpdate.reason`; looked up with git when not given. `skip` for a
    * caller that does not show that reason (pnpm doctor, pnpm start): git is then not run.
@@ -406,22 +427,100 @@ export interface StatusInput {
   url?: string;
 }
 
+/** Whether Soldeck runs under pnpm start's supervisor, which is what carries an update out. */
+export interface SupervisorCheck { ok: boolean; reason?: string }
+
+const NOT_SUPERVISED = 'Soldeck can update itself only when it was started with pnpm start. This one runs another way '
+  + '(pnpm dev or pnpm worker), so follow docs/upgrading.md, or stop it and start it with pnpm start.';
+
+/**
+ * The web app's view: started by the supervisor (SOLDECK_UPDATER and the protocol it speaks, set by launch.mjs),
+ * through a start.ts that still runs and is noted in .local/starts, and no other pnpm start of this folder runs.
+ */
+export function supervisorFromEnv(env: Env, rootDir: string, alive: (pid: number) => boolean = processAlive): SupervisorCheck {
+  if (env[UPDATER_SETTING] !== '1' || env[LAUNCHER_PROTOCOL_SETTING] !== LAUNCHER_PROTOCOL) return { ok: false, reason: NOT_SUPERVISED };
+  const pid = Number(env[START_PID_SETTING]);
+  let noted: string[] = [];
+  try {
+    noted = readdirSync(startsDir(rootDir));
+  } catch {
+    // None noted.
+  }
+  if (!Number.isInteger(pid) || pid <= 0 || !alive(pid) || !noted.includes(String(pid))) return { ok: false, reason: NOT_SUPERVISED };
+  if (otherRunningStarts(rootDir, pid, alive).length) {
+    return { ok: false, reason: 'Another pnpm start of this folder is running. Stop it first: an update would change the files it runs from.' };
+  }
+  return { ok: true };
+}
+
+/** `soldeck.minAutoUpdateFrom: X` in a release's notes: the oldest version that may update to it from the app. */
+export function minAutoUpdateFrom(notes: string): string | null {
+  const match = /\bsoldeck\.minAutoUpdateFrom\s*[:=]\s*`?v?([0-9][0-9A-Za-z.-]*[0-9A-Za-z])/.exec(notes);
+  return match && parseReleaseVersion(match[1]) ? match[1]! : null;
+}
+
+/**
+ * Whether the Update button can start an update, and why not in one plain sentence: an update runs already; this
+ * copy is not a clean clone of the official repository; it was not started by pnpm start (or another start of
+ * this folder runs); there is nothing newer; or the release must be installed by hand from this version. That the
+ * commit checked out is an ancestor of the release is checked when the update starts (git-release.mjs).
+ */
+export function canUpdateFrom(input: {
+  install: InstallInfo | null; supervisor: SupervisorCheck; current: string | null; latest: ReleaseInfo | null; state: UpdateState | null;
+}): UpdateStatus['canUpdate'] {
+  if (input.state && isActivePhase(input.state.phase)) return { ok: false, reason: 'An update is running already.' };
+  if (!input.install) return { ok: false };
+  const refusal = updateRefusalReason(input.install);
+  if (refusal) return { ok: false, reason: refusal };
+  if (!input.supervisor.ok) return { ok: false, reason: input.supervisor.reason ?? NOT_SUPERVISED };
+  if (!input.current || !input.latest) return { ok: false, reason: 'There is no newer release to update to.' };
+  const minimum = minAutoUpdateFrom(input.latest.notes);
+  if (minimum && compareReleaseVersions(input.current, minimum) < 0) {
+    return {
+      ok: false,
+      reason: `Soldeck ${input.latest.version} cannot be installed from the app on ${input.current}: it needs ${minimum} or later first. Follow docs/upgrading.md.`,
+    };
+  }
+  return { ok: true };
+}
+
+/** How long a finished update is still shown. */
+const FINISHED_SHOWN_MS = 24 * 60 * 60 * 1000;
+
+/** The update in `dir`: one that runs, or one that ended within the last day. */
+export function readUpdateState(dir: string, now: Date = new Date()): UpdateState | null {
+  const record = readState(dir);
+  if (!record) return null;
+  if (!isActivePhase(record.phase)) {
+    const ended = Date.parse(record.finishedAt ?? record.updatedAt);
+    if (Number.isNaN(ended) || now.getTime() - ended > FINISHED_SHOWN_MS) return null;
+  }
+  return (publicState(record) as UpdateState | undefined) ?? null;
+}
+
 /** The status from a kept answer, without asking anyone. */
-export function statusFrom(cache: UpdateCheckCache | null, input: { current: string | null; env: Env; install: InstallInfo | null }): UpdateStatus {
+export function statusFrom(cache: UpdateCheckCache | null, input: {
+  current: string | null; env: Env; install: InstallInfo | null; supervisor?: SupervisorCheck; state?: UpdateState | null;
+}): UpdateStatus {
   const current = input.current ?? 'unknown';
   const channel = updateChannel(input.env, current);
   const enabled = updateCheckEnabled(input.env);
-  const canUpdate = input.install ? { ok: false, reason: updateRefusalReason(input.install) } : { ok: false };
+  const state = input.state ?? null;
+  const shownState = state ? { state } : {};
+  const latest = input.current && enabled && cache ? pickLatestRelease(cache.releases, input.current, channel) : null;
+  const canUpdate = canUpdateFrom({
+    install: input.install, supervisor: input.supervisor ?? { ok: false, reason: NOT_SUPERVISED }, current: input.current, latest, state,
+  });
   if (!input.current) {
-    return { enabled, current, channel, canUpdate, error: 'Soldeck could not read its own version from package.json, so it cannot tell whether a release is newer.' };
+    return { enabled, current, channel, canUpdate, ...shownState, error: 'Soldeck could not read its own version from package.json, so it cannot tell whether a release is newer.' };
   }
-  if (!enabled) return { enabled, current, channel, canUpdate };
-  const latest = cache ? pickLatestRelease(cache.releases, input.current, channel) : null;
+  if (!enabled) return { enabled, current, channel, canUpdate, ...shownState };
   return {
     enabled, current, channel, canUpdate,
     ...(latest ? { latest: { version: latest.version, tag: latest.tag, publishedAt: latest.publishedAt, notes: latest.notes, url: latest.url } } : {}),
     ...(cache?.checkedAt ? { checkedAt: cache.checkedAt } : {}),
     ...(cache?.error ? { error: cache.error } : {}),
+    ...shownState,
   };
 }
 
@@ -448,7 +547,10 @@ export async function getUpdateStatus(input: StatusInput): Promise<UpdateStatus>
   } catch (error) {
     install = { kind: 'git-fork', dirty: false, branch: null, head: null, origin: null, gitError: error instanceof Error ? error.message : String(error) };
   }
-  return statusFrom(loadUpdateCheck(cacheRoot), { current, env: input.env, install });
+  const now = (input.now ?? (() => new Date()))();
+  const state = readUpdateState(cacheRoot, now);
+  const supervisor = install ? input.supervisor ?? supervisorFromEnv(input.env, input.rootDir) : { ok: false };
+  return statusFrom(loadUpdateCheck(cacheRoot), { current, env: input.env, install, supervisor, state: input.state === 'skip' ? null : state });
 }
 
 /** The line `pnpm start` and `pnpm doctor` print when a newer release is out; none otherwise. */

@@ -154,6 +154,28 @@ describe('the backup before a schema upgrade', () => {
     expect(readLastAttempt(dir, DB)).toMatchObject({ kind: 'pre-migration', ok: true, file: name });
   });
 
+  test('after an update, the backup the update took counts whatever its age, and an older recent one does not', async () => {
+    const now = at(2026, 12, 1, 4);
+    const schema = async () => ({ state: 'version' as const, version: older, installId: INSTALL_ID });
+    const naming = { kind: 'pre-migration' as const, schemaVersion: older, installId: INSTALL_ID };
+    const updates = backupFileName(DB, new Date(now.getTime() - 30 * 60_000), naming);
+    const recent = backupFileName(DB, new Date(now.getTime() - 2 * 60_000), naming);
+    put(updates);
+    put(recent);
+    const calls: string[] = [];
+    const run = (updateBackup?: string | null) => backupBeforeMigration({
+      rootDir: root, env: ENV, deps: fakeDeps({ calls }), readSchema: schema, now: () => now, ...(updateBackup !== undefined ? { updateBackup } : {}),
+    });
+    // The update's own backup, 30 minutes old (a slow install): counted, no second dump.
+    expect(await run(updates)).toMatchObject({ outcome: 'not_needed', decision: { why: 'recent', detail: expect.stringContaining(updates) } });
+    expect(calls).toEqual([]);
+    // The update took none: the backup of 2 minutes ago is not the update's, so a backup is taken now.
+    expect((await run(null)).outcome).toBe('taken');
+    expect(calls).toHaveLength(1);
+    // An ordinary start retried within minutes still counts the recent one.
+    expect(await run()).toMatchObject({ outcome: 'not_needed', decision: { why: 'recent' } });
+  });
+
   test('a new empty database or a current schema: no backup, no pg_dump', async () => {
     for (const schema of [{ state: 'empty' as const }, { state: 'version' as const, version: DATABASE_SCHEMA_VERSION }]) {
       const calls: string[] = [];

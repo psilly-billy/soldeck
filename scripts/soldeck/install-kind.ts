@@ -14,6 +14,8 @@ export interface InstallInfo {
   kind: InstallKind;
   /** Tracked files have changes (untracked files do not count). False for an archive. */
   dirty: boolean;
+  /** The tracked files with changes, at most the first 20 (absent when there are none or they were not listed). */
+  changed?: string[];
   /** The branch checked out; null when HEAD is detached, or for an archive. */
   branch: string | null;
   /** The commit checked out; null for an archive. */
@@ -77,17 +79,22 @@ export async function inspectInstall(rootDir: string, git: GitRunner = systemGit
       optional(git, ['config', '--get', 'remote.origin.url'], rootDir),
       git(['status', '--porcelain', '--untracked-files=no'], rootDir),
     ]);
-    return { kind: isOfficialOrigin(origin) ? 'git-official' : 'git-fork', dirty: status.trim().length > 0, branch, head, origin };
+    const changed = status.split(/\r?\n/).map(line => line.slice(3).trim()).filter(Boolean).slice(0, 20);
+    return {
+      kind: isOfficialOrigin(origin) ? 'git-official' : 'git-fork', dirty: status.trim().length > 0, branch, head, origin,
+      ...(changed.length ? { changed } : {}),
+    };
   } catch (error) {
     return { kind: 'git-fork', dirty: false, branch: null, head: null, origin: null, gitError: firstLine(error) };
   }
 }
 
 /**
- * Why this copy cannot be updated from the app, in one plain sentence. For now no copy can: updating
- * from the app is not built yet, so every answer points at the manual steps.
+ * Why this copy itself cannot be updated from the app, in one plain sentence; null when it can (an official clone
+ * with no change to a tracked file). How Soldeck was started, and the release, are checked elsewhere
+ * (update-check.ts `canUpdateFrom`).
  */
-export function updateRefusalReason(install: InstallInfo): string {
+export function updateRefusalReason(install: InstallInfo): string | null {
   if (install.kind === 'archive') {
     return 'This copy of Soldeck was not cloned with git (it has no .git folder), so it cannot be updated in place. '
       + 'Download the new release and follow docs/upgrading.md.';
@@ -99,5 +106,9 @@ export function updateRefusalReason(install: InstallInfo): string {
     return 'This copy was cloned from somewhere other than github.com/psilly-billy/soldeck (a fork or a mirror), '
       + 'so Soldeck does not update it. Bring the new release into that repository, or follow docs/upgrading.md.';
   }
-  return 'Updating from the app is not available yet. Follow docs/upgrading.md to update this copy with git.';
+  if (install.dirty) {
+    const files = install.changed?.length ? ` (${install.changed.slice(0, 10).join(', ')}${install.changed.length > 10 ? ', ...' : ''})` : '';
+    return `Files of Soldeck in this folder were changed${files}. Undo or commit those changes to update from the app, or follow docs/upgrading.md.`;
+  }
+  return null;
 }

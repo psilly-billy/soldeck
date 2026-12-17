@@ -49,6 +49,16 @@ Maintainer guide for cutting a Soldeck release, verifying the draft release, and
    - Review the draft release notes on GitHub and click **Publish release**.
    - Once published, the tag is permanent and Soldeck installs will see it on their next update check.
 
+## Releases that must be installed by hand
+
+When a release cannot be reached by the **Update** button from older versions (for example, it needs a manual step between versions), set the oldest version that may update to it from the app in the release's `package.json`:
+
+```json
+"soldeck": { "minAutoUpdateFrom": "0.3.0" }
+```
+
+That one setting is enough. The release workflow copies it into the top of the draft release notes as a hidden line, `<!-- soldeck.minAutoUpdateFrom: 0.3.0 -->`, which installs read before they offer the button; installs older than that version show **Update by hand** instead. Do not remove the line when you edit the draft. The updater checks `package.json` again at the signed tag before it changes anything, so an install that missed the line still refuses.
+
 ## Version and changelog rules
 
 | Rule | Details |
