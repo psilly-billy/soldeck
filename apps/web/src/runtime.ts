@@ -92,9 +92,12 @@ const accountAccessPort: AccountAccessPort = process.env.SOLDECK_USE_FAKE_CLOUD 
   ? new FakeAccountAccessAdapter()
   : new GcpAccountAccessAdapter();
 
-/** "Create project": Resource Manager and Cloud Billing, as the signed-in Google account. */
+/**
+ * "Create project": Resource Manager and Cloud Billing, as the signed-in Google account. In the fake
+ * cloud, SOLDECK_FAKE_NEW_ACCOUNT=true plays a brand-new Google Cloud user (fakes/project-creation.ts).
+ */
 const projectCreationPort: ProjectCreationPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
-  ? new FakeProjectCreationAdapter()
+  ? new FakeProjectCreationAdapter({ newAccount: process.env.SOLDECK_FAKE_NEW_ACCOUNT === 'true' })
   : new GcpProjectCreationAdapter();
 
 export function getProjectCreationPort(): ProjectCreationPort {

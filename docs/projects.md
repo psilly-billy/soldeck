@@ -32,6 +32,28 @@ What happens:
 - Otherwise it saves the project in its local database, creates its `default` environment, and starts a read-only check of your permissions. The project shows **Checking…**.
 - A read-only project can be added too. Soldeck shows its data and disables controls that need permissions you lack.
 
+### First time on Google Cloud
+
+If your Google account has never used Google Cloud, the project chooser shows **Set up Google Cloud for me**. (With projects, the same setup is the small **Guided setup** button next to **Create project**.) It creates your first project with as few clicks as Google allows:
+
+![The start page when your Google account has no projects yet, showing the New to Google Cloud panel and the Set up Google Cloud for me button](images/first-time-setup.png)
+
+1. **Billing.** One open billing account is chosen for you; with several you pick one. With none, Soldeck explains that deploying needs billing and that Google makes billing accounts only on its own page, and opens Google's free trial page in a new tab (new accounts get free credit; Google asks for a card). Soldeck looks for the new billing account by itself (every few seconds for about 12 minutes, and as soon as you come back to the tab) and moves on when it appears. **Skip for now** creates the project without billing.
+
+   ![The Set up billing first step: link to Google's free trial page, automatic check status, Skip for now, and Check now](images/first-time-setup-billing.png)
+
+2. **Project.** Soldeck proposes **Soldeck project** with a generated project ID, no organisation (unless your account has one it may create projects in) and your usual region. **Edit details** opens the **Create project** form filled in; **Create my project** creates it the same way **Create project** does, billing included.
+
+   ![The Ready to create your project summary after Soldeck found a billing account, showing the generated project name, ID, region, Edit details, and Create my project](images/first-time-setup-summary.png)
+
+3. **Google Cloud's terms.** Google refuses every project until the account accepted the Google Cloud Terms of Service once, in the Cloud console, and offers no way to do it for you. If Google says so, click **Open the Google Cloud console**, accept the terms there and come back: Soldeck tries again by itself when you return to the tab (up to 5 times, at least 10 seconds apart), and after that asks you to click **I've accepted them, continue**. A refused try creates nothing. When Soldeck cannot tell whether Google created the project, or your account already has a project with that ID, it does not offer a plain retry: **Check my projects** shows what your account has, so you never end up with two.
+
+   ![The Accept Google Cloud's terms step: link to open the Google Cloud console and the I've accepted them, continue button](images/first-time-setup-terms.png)
+
+4. **Done.** The new project opens in Soldeck.
+
+Google's free trial sign-up often makes a project of its own, called **My First Project**. When your account can see such a project and Soldeck manages none yet, the setup offers **Use My First Project** next to creating a new one. On the summary, **Create it without billing** skips billing even when a billing account was found. If you close the window while the project is being created, the start page shows how it is going, with **Show** to open the window again on the result.
+
 ### Creating a project
 
 1. On the project chooser, choose **Create project**.
@@ -48,6 +70,7 @@ Every creation ends with one of these, on the chooser and in Activity (**Create 
 | **Project created, billing not linked** | The project, without billing; Google's reason is shown. | Link billing in the console under **Billing**, then **Check again** on the project. |
 | **Project created** with a note to choose it from the list | The project; Soldeck could not add it (for example Google still did not show it after 30 minutes). | Choose it on the project chooser. |
 | **The project was not created** | Nothing; Google's reason is shown next to the field it is about. | Change what Google refused and try again. |
+| **The project was not created**: your account has not accepted the Google Cloud Terms of Service | Nothing. | Open the Google Cloud console (the link is shown), accept the terms, then try again. |
 | **Project created** with a note that it is being deleted | The project, deleted by someone before Soldeck added it. Billing not linked. | Nothing, or restore it in the console and choose it. |
 | **The project was not created** after you cancelled, or 24 hours without starting | Nothing; Soldeck never asked Google. | Try again if you still want it. |
 | **Soldeck does not know whether the project was created** | Perhaps the project: no answer from Google for 30 minutes. | Look for the ID on the chooser. Choose it if it is there, otherwise try again. |
@@ -193,6 +216,7 @@ The teardown API answers `remainingBillableCount: null` when the remaining resou
 |---|---|
 | A project is not in the chooser | Add it by ID. If Soldeck says Google does not show it, check the ID and your role. |
 | **Project created, billing not linked** | Link billing in the console, then **Check again**. |
+| "Your Google account has not accepted the Google Cloud Terms of Service yet" | Open [the Google Cloud console](https://console.cloud.google.com/) once, accept the terms, then try again. **Set up Google Cloud for me** walks you through it. |
 | A teardown stops with "Deletion protection is on for the database …" | Turn deletion protection off, apply, then tear down again. |
 | **Teardown recovery required** | The teardown stopped (see below). Read the reason in Activity, check Google Cloud, and choose a recovery action or **Prepare teardown again**. See [Fix a change that waits or failed: teardown](fix-changes.md#teardown). |
 | "Environment teardown is incomplete … Google advises waiting one to two hours…" | Only network pieces are left. Wait, then **Prepare teardown again**. See [Databases](databases.md#private-network-cleanup). |

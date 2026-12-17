@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type {
   InvalidProjectCreation} from '../packages/core/src/project-creation';
 import { newProjectIdProblem, newProjectNameProblem, parseProjectCreationRequest, PROJECT_ID_TAKEN_MESSAGE,
-  ProjectCreationRefused, randomProjectIdSuffix, soldeckNameForNewProject, suggestProjectId,
+  ProjectCreationRefused, randomProjectIdSuffix, soldeckNameForNewProject, suggestProjectId, TERMS_NOT_ACCEPTED_MESSAGE,
 } from '../packages/core/src/project-creation';
 import { ALL_CHECKED_PERMISSIONS } from '../packages/core/src/gcp-permissions';
-import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { GcpApiError, gcpErrorMessage, gcpErrorReason, TERMS_OF_SERVICE_REASON } from '../packages/gcp/src/gcp-api-error';
 import { GcpProjectCreationAdapter } from '../packages/gcp/src/gcp-project-creation';
 import { SignInRequiredError } from '../packages/gcp/src/gcp-user-credentials';
 
@@ -159,6 +159,9 @@ describe('where a project can go and which billing accounts can be linked (read-
     expect(await denied.adapter.listBillingAccounts()).toEqual({
       accounts: [], note: "Soldeck could not list your billing accounts: Your Google account doesn't have billing.accounts.list.",
     });
+    // A brand-new account: the plain sentence about the terms, not Google's bare words.
+    const newAccount = fakeGoogle(() => { throw refused(400, 'Callers must accept Terms of Service'); });
+    expect((await newAccount.adapter.listBillingAccounts()).note).toBe(`Soldeck could not list your billing accounts: ${TERMS_NOT_ACCEPTED_MESSAGE}`);
     const signedOut = fakeGoogle(() => { throw new SignInRequiredError(); });
     await expect(signedOut.adapter.listBillingAccounts()).rejects.toBeInstanceOf(SignInRequiredError);
     await expect(signedOut.adapter.canCreateProjectsIn(['organizations/1'])).rejects.toBeInstanceOf(SignInRequiredError);
@@ -256,6 +259,32 @@ describe('creating the project', () => {
     });
   });
 
+  it('the Terms of Service not accepted (a brand-new Google Cloud user): its own kind, a plain message and no field', async () => {
+    for (const message of [
+      'Callers must accept Terms of Service',
+      'You must accept the Terms of Service.',
+      'The caller has not accepted the Terms of Service for Google Cloud Platform.',
+      'Terms of Service have not been accepted.',
+    ]) {
+      expect(await firstCallRefusal(refused(400, message)), message).toMatchObject({
+        kind: 'terms', field: undefined, status: 400, message: TERMS_NOT_ACCEPTED_MESSAGE,
+      });
+    }
+    // As the token provider builds it from Google's answer: the reason comes from the details.
+    const payload = { error: { code: 400, status: 'FAILED_PRECONDITION', message: 'Precondition check failed.',
+      details: [{ '@type': 'type.googleapis.com/google.rpc.PreconditionFailure', violations: [{ type: 'TOS', subject: 'cloudresourcemanager.googleapis.com' }] }] } };
+    expect(gcpErrorReason(payload)).toBe(TERMS_OF_SERVICE_REASON);
+    // The shared message stays Google's own words: only the creation reads them as the terms.
+    expect(gcpErrorMessage(400, payload)).toBe('Precondition check failed.');
+    // An IAM refusal is never read as the terms, whatever its resource is called.
+    const iamDenied = { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'IAM_PERMISSION_DENIED',
+      metadata: { resource: 'projects/p/secrets/TERMS_OF_SERVICE_URL' } };
+    expect(gcpErrorReason({ error: { code: 403, message: 'Permission denied.', details: [iamDenied] } })).toBe('IAM_PERMISSION_DENIED');
+    expect(await firstCallRefusal(new GcpApiError('Precondition check failed.', 400, 'x', TERMS_OF_SERVICE_REASON))).toMatchObject({ kind: 'terms' });
+    // A message that only names the terms is not this refusal.
+    expect(await firstCallRefusal(refused(400, 'display_name breaks the Terms of Service naming rules'))).toMatchObject({ kind: 'invalid' });
+  });
+
   it('a lost sign-in is passed on unchanged', async () => {
     const { adapter } = fakeGoogle(() => { throw new SignInRequiredError(); });
     await expect(adapter.requestProject(input)).rejects.toBeInstanceOf(SignInRequiredError);
@@ -290,6 +319,22 @@ describe('creating the project', () => {
     expect(await operationRefusal({ code: 6, message: 'Requested entity already exists' })).toMatchObject({
       kind: 'id_taken', field: 'projectId', message: PROJECT_ID_TAKEN_MESSAGE,
     });
+  });
+
+  it("the Terms of Service refusal in the operation's error: by its words, a TOS violation or an ErrorInfo reason", async () => {
+    for (const error of [
+      { code: 9, message: 'Callers must accept Terms of Service' },
+      { code: 9, message: 'Precondition check failed.',
+        details: [{ '@type': 'type.googleapis.com/google.rpc.PreconditionFailure', violations: [{ type: 'TOS', description: 'Terms of Service not accepted' }] }] },
+      { code: 9, message: 'Precondition check failed.',
+        details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'TOS_NOT_ACCEPTED', domain: 'cloudresourcemanager.googleapis.com' }] },
+      { code: 9, message: 'Precondition check failed.',
+        details: [{ '@type': 'type.googleapis.com/google.rpc.Help', links: [{ url: 'https://console.cloud.google.com/termsOfService' }] }] },
+    ]) {
+      expect(await operationRefusal(error), JSON.stringify(error)).toMatchObject({ kind: 'terms', message: TERMS_NOT_ACCEPTED_MESSAGE });
+    }
+    // A precondition that is not about the terms keeps its own reading.
+    expect(await operationRefusal({ code: 9, message: 'Precondition check failed.' })).toMatchObject({ kind: 'invalid' });
   });
 
   it('an operation that is already done with an error on the first answer is a refusal too', async () => {

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  explainGoogleRefusal, explainProviderRefusal, googleErrorReason, googleRefusalMessage, isUserProjectDenied,
+  explainGoogleRefusal, explainProviderRefusal, googleErrorReason, googleRefusalMessage, isTermsOfServiceRefusal, isUserProjectDenied,
 } from '../packages/gcp/src/gcp-denied';
+import { TERMS_NOT_ACCEPTED_MESSAGE } from '../packages/core/src/project-creation';
 
 // Payloads as Google returned them (read-only calls against a project the account cannot use; email redacted).
 const live = {
@@ -69,6 +70,61 @@ describe('Google refusals in plain words', () => {
       .toMatchObject({ kind: 'deny_policy', permission: 'iam.serviceAccounts.create' });
     expect(explainGoogleRefusal(403, { error: { code: 403, message: 'Access denied: the IAM condition was not met for this request.' } })?.kind)
       .toBe('iam_condition');
+  });
+
+  it('the Google Cloud Terms of Service not accepted yet: read by its words and exact codes', () => {
+    expect(TERMS_NOT_ACCEPTED_MESSAGE).toContain('https://console.cloud.google.com/');
+    expect(isTermsOfServiceRefusal(TERMS_NOT_ACCEPTED_MESSAGE)).toBe(true);
+    for (const message of [
+      'Callers must accept Terms of Service',
+      'You must accept the Terms of Service.',
+      'The caller has not accepted the Terms of Service for Google Cloud Platform.',
+      'Terms of Service have not been accepted.',
+      // Wider than 40 characters between the verb and the terms.
+      'You must accept the latest version of the Google Cloud Platform Terms of Service before continuing.',
+      'Please agree to the Google Cloud terms to continue.',
+      'The Terms of Service must be agreed to before a project can be created.',
+      "You haven't accepted Google Cloud's Terms of Service yet.",
+    ]) expect(isTermsOfServiceRefusal(message), message).toBe(true);
+    expect(isTermsOfServiceRefusal('Read our Terms of Service at https://cloud.google.com/terms.')).toBe(false);
+    expect(isTermsOfServiceRefusal('Precondition check failed.', [{ violations: [{ type: 'TOS' }] }])).toBe(true);
+    expect(isTermsOfServiceRefusal(undefined, [{ reason: 'TOS_NOT_ACCEPTED' }])).toBe(true);
+    expect(isTermsOfServiceRefusal('Precondition check failed.', [{ '@type': 'type.googleapis.com/google.rpc.Help',
+      links: [{ description: 'Accept the terms', url: 'https://console.cloud.google.com/termsOfService' }] }])).toBe(true);
+    expect(isTermsOfServiceRefusal('Precondition check failed.', [{ violations: [{ type: 'constraints/gcp.resourceLocations' }] }])).toBe(false);
+  });
+
+  it('not the terms: names, permissions, policies, suspensions and other products\' terms', () => {
+    // A resource path that happens to name the terms, in an IAM refusal.
+    expect(isTermsOfServiceRefusal("Permission 'secretmanager.versions.access' denied on resource 'projects/p/secrets/TERMS_OF_SERVICE_URL'.", [
+      { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'IAM_PERMISSION_DENIED',
+        metadata: { permission: 'secretmanager.versions.access', resource: 'projects/p/secrets/TERMS_OF_SERVICE_URL' } },
+    ])).toBe(false);
+    expect(isTermsOfServiceRefusal('Permission denied.', [
+      { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'IAM_PERMISSION_DENIED', metadata: { resource: 'projects/p/termsOfService' } },
+    ])).toBe(false);
+    // A service named accept-tos.
+    expect(isTermsOfServiceRefusal('The caller does not have permission on service accept-tos.')).toBe(false);
+    expect(isTermsOfServiceRefusal("Permission denied on service 'accept-tos'.")).toBe(false);
+    // An organisation policy constraint that names the terms.
+    expect(isTermsOfServiceRefusal('Constraint constraints/custom.terms_of_service violated.', [
+      { '@type': 'type.googleapis.com/google.rpc.PreconditionFailure', violations: [{ type: 'constraints/custom.terms_of_service', description: 'Accept the terms of service of the org.' }] },
+    ])).toBe(false);
+    // A suspension for breaking the terms: accepting them would not help.
+    expect(isTermsOfServiceRefusal('Project suspended.', [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'TOS_VIOLATION' }])).toBe(false);
+    expect(isTermsOfServiceRefusal('This project was suspended for a Terms of Service violation; you accepted the Terms of Service.')).toBe(false);
+    // Another product's terms.
+    expect(isTermsOfServiceRefusal('You must accept the Terms of Service for Firebase.')).toBe(false);
+    // A Help link to another site's terms.
+    expect(isTermsOfServiceRefusal('Precondition check failed.', [{ '@type': 'type.googleapis.com/google.rpc.Help',
+      links: [{ url: 'https://firebase.google.com/terms' }] }])).toBe(false);
+  });
+
+  it('the shared explanation never rewords a refusal as the terms (only creation and account listing read them)', () => {
+    const payload = { error: { code: 400, status: 'FAILED_PRECONDITION', message: 'Callers must accept Terms of Service' } };
+    expect(explainGoogleRefusal(400, payload)).toBeNull();
+    expect(googleRefusalMessage(400, payload)).toBe('Callers must accept Terms of Service');
+    expect(explainGoogleRefusal(403, { error: { code: 403, message: 'You must accept the Terms of Service.' } })?.kind).toBe('permission');
   });
 
   it('not a refusal: null, and the message falls back to Google words', () => {

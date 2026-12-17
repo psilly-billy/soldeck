@@ -1,7 +1,8 @@
 // One walk through Soldeck in a real browser, in the fake cloud mode: link the browser with a one-time
-// access link, sign in, add a project, open it, and open the main screens. Any error in the browser
-// console, any uncaught error in a page, and any failed request to Soldeck fails the test, before the
-// sign-in too: the start page asks only for what it may read before anyone has signed in.
+// access link, sign in, look at the guided setup, add a project, open it, and open the main screens.
+// Any error in the browser console, any uncaught error in a page, and any failed request to Soldeck
+// fails the test, before the sign-in too: the start page asks only for what it may read before anyone
+// has signed in.
 import { expect, test, type Page } from '@playwright/test';
 import { accessCookieName, accessLinkUrl, createAccessLinkTicket } from '../../packages/core/src/local-access-key';
 import { browserSmokeSettings } from './settings';
@@ -70,6 +71,20 @@ test('link the browser, sign in, add a project and open the main screens', async
     // "Continue as <email>", or without the address when the page hides personal details.
     await page.getByRole('button', { name: /^Continue (as|with your Google account)/ }).click();
     await expect(page.getByRole('heading', { name: 'Choose your projects' })).toBeVisible();
+  });
+
+  await test.step('the guided setup for a new Google Cloud user opens, explains billing, and closes without creating anything', async () => {
+    // The fake account has no project and no billing account, as a brand-new Google Cloud user.
+    await page.getByRole('button', { name: 'Set up Google Cloud for me' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { name: 'Set up billing first' })).toBeVisible();
+    await expect(dialog.getByRole('link', { name: /Open Google's free trial page/ }))
+      .toHaveAttribute('href', 'https://console.cloud.google.com/freetrial');
+    await dialog.getByRole('button', { name: 'Skip for now: create the project without billing' }).click();
+    await expect(dialog.getByTestId('setup-summary')).toContainText('Soldeck project');
+    await expect(dialog.getByRole('button', { name: 'Create my project' })).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
   });
 
   await test.step('add a project by its ID', async () => {

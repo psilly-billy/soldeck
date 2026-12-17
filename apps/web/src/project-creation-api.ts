@@ -96,6 +96,11 @@ export interface ProjectCreationOptions {
   billingAccounts: ProjectBillingOption[];
   /** Plain sentences about parts that could not be listed. */
   notes: string[];
+  /**
+   * The sentence of `notes` about billing accounts that could not be listed, or null when they
+   * were. An empty `billingAccounts` with no note means the account really has none.
+   */
+  billingNote: string | null;
 }
 
 interface CreationMemory {
@@ -228,6 +233,7 @@ export async function readProjectCreationOptions(actor: ActorContext, deps: Proj
     noOrganization: hierarchy.organizations.length === 0,
     billingAccounts,
     notes: [...hierarchy.notes, ...(billing.note ? [billing.note] : [])],
+    billingNote: billing.note,
   };
 }
 

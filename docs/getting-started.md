@@ -35,7 +35,7 @@ flowchart TD
 | [Docker](https://docs.docker.com/get-docker/) with Compose v2 | any current version | Runs the local PostgreSQL database. Docker must be running. On Linux, your user must be in the `docker` group. Not needed if you set `DATABASE_URL` to your own PostgreSQL (see [Settings](settings.md)). |
 | [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) (`gcloud`) | any current version | Signs you in with Google. You do not need to sign in before you start. |
 | [OpenTofu](https://opentofu.org/docs/intro/install/) (`tofu`) | 1.10 or later in the 1.x line | Creates and changes your Google Cloud resources. Needed only when you deploy. |
-| A Google account | | Access to at least one Google Cloud project, or permission to create one. To deploy, the project needs billing and your account needs the right permissions. Owner covers everything; Editor covers most actions, except changing access. |
+| A Google account | | Any Google account works. You do not need a Google Cloud project before you start: Soldeck can set up your first one (see [If you have never used Google Cloud](#if-you-have-never-used-google-cloud)). To deploy, the project needs a billing account. If you join an existing project instead, your account needs the right permissions: Owner covers everything; Editor covers most actions, except changing access. |
 
 You do not need to create a service account (a Google Cloud identity for apps or tools), grant roles or fill in any setting before the first start.
 
@@ -113,6 +113,26 @@ From then on, Soldeck acts as that Google account. See [Signing in](signing-in.m
 ## Your first project
 
 After you sign in, you see **Choose your projects**. Choose an existing project or create a new one.
+
+### If you have never used Google Cloud
+
+If your Google account has no Google Cloud projects yet, the start page shows a **New to Google Cloud?** panel with **Set up Google Cloud for me**. Clicking it walks you through creating your first project with nothing to type: Soldeck picks a name (**Soldeck project**), a project ID and a default region, links a billing account, creates the project as your Google account and opens it. Click **Edit details** on the summary if you want to change any of those first.
+
+![The start page when your Google account has no projects yet, showing the New to Google Cloud panel and the Set up Google Cloud for me button](images/first-time-setup.png)
+
+Google keeps two steps on its own pages, so Soldeck cannot do them for you:
+
+1. **Create a billing account.** Deploying services or databases to Google Cloud needs a billing account. If your account does not have one yet, click **Open Google's free trial page** (Google's free trial gives new accounts free credit and asks for a card). Soldeck checks by itself until the new billing account appears and moves on to the summary. You can click **Skip for now: create the project without billing** to look around first, though deploying needs billing linked later.
+
+   ![The Set up billing first step: link to Google's free trial page, automatic check status, Skip for now, and Check now](images/first-time-setup-billing.png)
+
+   ![The Ready to create your project summary after Soldeck found a billing account, showing the generated project name, ID, region, Edit details, and Create my project](images/first-time-setup-summary.png)
+
+2. **Accept Google Cloud's terms.** Google asks every new account to accept the Google Cloud Terms of Service once in the Google Cloud console before any project can be created. If Google asks for this when you click **Create my project**, click **Open the Google Cloud console**, accept the terms and come back: Soldeck tries again by itself, a few times, when you return to the tab. If it has stopped trying, click **I've accepted them, continue**.
+
+   ![The Accept Google Cloud's terms step: link to open the Google Cloud console and the I've accepted them, continue button](images/first-time-setup-terms.png)
+
+If Google's free trial already made a project for you (often called **My First Project**), the setup offers to use it instead of creating another. See [First time on Google Cloud](projects.md#first-time-on-google-cloud) for details.
 
 ### Choose an existing project
 

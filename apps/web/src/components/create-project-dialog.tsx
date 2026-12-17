@@ -15,9 +15,10 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Building2, CheckCircle2, Circle, Folder, LoaderCircle, Plus, TriangleAlert, XCircle } from 'lucide-react';
+import { Building2, CheckCircle2, Circle, ExternalLink, Folder, LoaderCircle, Plus, TriangleAlert, XCircle } from 'lucide-react';
 import {
-  newProjectIdProblem, newProjectNameProblem, PROJECT_ID_MAX, PROJECT_NAME_MAX, randomProjectIdSuffix, suggestProjectId,
+  GOOGLE_CLOUD_CONSOLE_URL, newProjectIdProblem, newProjectNameProblem, PROJECT_ID_MAX, PROJECT_NAME_MAX, randomProjectIdSuffix,
+  suggestProjectId,
 } from '../../../../packages/core/src/project-creation';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -25,6 +26,7 @@ import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
 import { Sensitive } from '@/components/sensitive';
 import { ApiError, errorMessage, fetchJson, sendJson } from '@/lib/api';
+import { defaultParent } from '@/lib/first-time-setup';
 import { workspaceHref } from '@/lib/workspace-urls';
 import { GCP_REGIONS, rememberedRegion, rememberRegion } from '../app/gcp-regions';
 
@@ -51,6 +53,19 @@ export interface CreationOptions {
   noOrganization: boolean;
   billingAccounts: BillingOption[];
   notes: string[];
+  /** The sentence about billing accounts that could not be listed (null: they were listed). */
+  billingNote?: string | null;
+}
+
+/** Values to open the form with (the guided setup's "Edit details"). */
+export interface CreateProjectPreset {
+  /** A new key opens the dialog again with these values. */
+  key: number;
+  displayName: string;
+  projectId: string;
+  parent: string | null;
+  billingAccount: string | null;
+  defaultRegion: string;
 }
 
 type Field = 'displayName' | 'projectId' | 'parent' | 'billingAccount' | 'defaultRegion';
@@ -86,7 +101,21 @@ const DISMISSED_KEY = 'soldeck-project-creation-dismissed';
 export const BILLING_WARNING =
   'Most resources need billing. Without a billing account you can create the project, but most things you deploy into it will fail until you link one.';
 const LINK_LATER = 'You can link a billing account to this project later.';
-const LOST_TRACK = 'Soldeck no longer shows this creation to your account. Check your list of projects before you try again.';
+export const LOST_TRACK = 'Soldeck no longer shows this creation to your account. Check your list of projects before you try again.';
+
+/**
+ * A creation Soldeck no longer shows to the account (404 while following it, for example after it
+ * lost access to the project): over, and Soldeck does not know whether Google created the project.
+ */
+export function lostTrack(creation: Creation): Creation {
+  return { ...creation, status: 'failed', project: 'unknown', error: { message: LOST_TRACK, kind: 'unknown', field: null } };
+}
+
+/** Cancels a creation while Soldeck has not asked Google yet; answers the creation as it now is. */
+export async function cancelCreationRequest(id: string): Promise<Creation> {
+  const body = await fetchJson<{ creation: Creation }>(`${ENDPOINT}?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return body.creation;
+}
 
 function dismissedId(): string {
   try {
@@ -96,7 +125,8 @@ function dismissedId(): string {
   }
 }
 
-function rememberDismissed(id: string) {
+/** The status line under "Create project" no longer shows this creation (it was shown elsewhere). */
+export function rememberDismissed(id: string) {
   try {
     window.localStorage.setItem(DISMISSED_KEY, id);
   } catch {
@@ -105,18 +135,30 @@ function rememberDismissed(id: string) {
 }
 
 /** `billingAccounts/012345-6789AB-CDEF01` → `012345-6789AB-CDEF01`. */
-function billingId(name: string) {
+export function billingId(name: string) {
   return name.replace(/^billingAccounts\//, '');
 }
 
 type Stage = 'form' | 'review' | 'progress';
 
-export function CreateProject({ account, onCreated, buttonClassName }: {
+/** The Google Cloud console, opened in a new tab, to accept the Terms of Service. */
+export function TermsLink({ className = '' }: { className?: string }) {
+  return (
+    <a href={GOOGLE_CLOUD_CONSOLE_URL} target="_blank" rel="noopener noreferrer"
+      className={`inline-flex items-center gap-1 font-medium underline ${className}`}>
+      Open the Google Cloud console<ExternalLink size={12} aria-hidden="true" />
+    </a>
+  );
+}
+
+export function CreateProject({ account, onCreated, buttonClassName, preset }: {
   /** The signed-in Google account, shown in the summary. */
   account?: string | null;
   /** Called when a creation finished and the list of projects should be read again. */
   onCreated?: () => void;
   buttonClassName?: string;
+  /** Opens the form with these values when its key changes. */
+  preset?: CreateProjectPreset | null;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -130,6 +172,7 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
   const [options, setOptions] = useState<CreationOptions | null>(null);
   const [optionsError, setOptionsError] = useState('');
   const [loadingOptions, setLoadingOptions] = useState(false);
+  const loadedOptions = useRef(false);
 
   const [name, setName] = useState('');
   const [projectId, setProjectId] = useState('');
@@ -142,6 +185,8 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
   const [showProblems, setShowProblems] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<Field, string>>>({});
   const [formError, setFormError] = useState('');
+  /** The form error is Google's "accept the Terms of Service first": a link to the console goes with it. */
+  const [formErrorTerms, setFormErrorTerms] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState('');
@@ -175,9 +220,7 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
         .catch(failure => {
           if (stopped || !(failure instanceof ApiError) || failure.status !== 404) return;
           // The creation is no longer shown to this account (for example, it lost access to the project).
-          setCreation(current => current && current.id === creationId
-            ? { ...current, status: 'failed', error: { message: LOST_TRACK, kind: 'failed', field: null } }
-            : current);
+          setCreation(current => (current && current.id === creationId ? lostTrack(current) : current));
         });
     }, POLL_MS);
     return () => {
@@ -197,6 +240,7 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
       const failure = creation.error;
       if (failure?.field) setFieldErrors({ [failure.field]: failure.message });
       else setFormError(failure?.message ?? 'Google Cloud refused to create the project.');
+      setFormErrorTerms(failure?.kind === 'terms');
       setStage('form');
       rememberDismissed(creation.id);
       setDismissed(creation.id);
@@ -215,6 +259,7 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
     setOptionsError('');
     try {
       const body = await fetchJson<CreationOptions>(`${ENDPOINT}/options`);
+      loadedOptions.current = true;
       setOptions(body);
     } catch (failure) {
       setOptionsError(errorMessage(failure, 'Soldeck could not ask Google Cloud where a project can be created.'));
@@ -226,9 +271,33 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
   // The first organisation the account may create projects in, else "No organisation".
   useEffect(() => {
     if (!options || parentChosen) return;
-    const first = options.parents.find(option => option.kind === 'organization' && option.selectable);
-    setParent(first?.name ?? '');
+    setParent(defaultParent(options) ?? '');
   }, [options, parentChosen]);
+
+  // The guided setup's "Edit details": the form, filled in with what the setup chose.
+  const presetShown = useRef<number | null>(null);
+  useEffect(() => {
+    const values = preset;
+    if (!values || presetShown.current === values.key) return;
+    presetShown.current = values.key;
+    const digits = /-([0-9]{1,12})$/.exec(values.projectId)?.[1] ?? '';
+    const generated = Boolean(digits) && suggestProjectId(values.displayName, digits) === values.projectId;
+    setName(values.displayName);
+    setProjectId(values.projectId);
+    setSuffix(generated ? digits : randomProjectIdSuffix());
+    setIdEdited(!generated);
+    setParent(values.parent ?? '');
+    setParentChosen(true);
+    setBilling(values.billingAccount ?? '');
+    setRegion(values.defaultRegion);
+    setShowProblems(false);
+    setFieldErrors({});
+    setFormError('');
+    setFormErrorTerms(false);
+    setStage('form');
+    setOpen(true);
+    if (!loadedOptions.current) void loadOptions();
+  }, [preset, loadOptions]);
 
   function openDialog() {
     if (running) {
@@ -279,6 +348,7 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
     if (submitting) return;
     setSubmitting(true);
     setFormError('');
+    setFormErrorTerms(false);
     setFieldErrors({});
     rememberRegion(region);
     try {
@@ -316,8 +386,7 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
     setCancelling(true);
     setCancelError('');
     try {
-      const body = await fetchJson<{ creation: Creation }>(`${ENDPOINT}?id=${encodeURIComponent(creation.id)}`, { method: 'DELETE' });
-      setCreation(body.creation);
+      setCreation(await cancelCreationRequest(creation.id));
     } catch (failure) {
       setCancelError(errorMessage(failure, 'Soldeck could not cancel the creation. Try again.'));
     } finally {
@@ -342,6 +411,7 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
     setShowProblems(false);
     setFieldErrors({});
     setFormError('');
+    setFormErrorTerms(false);
     setStage('form');
   }
 
@@ -430,9 +500,10 @@ export function CreateProject({ account, onCreated, buttonClassName }: {
               </DialogHeader>
 
               {formError && (
-                <p role="alert" className="rounded-xl border border-destructive/25 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
-                  {formError}
-                </p>
+                <div role="alert" className="grid gap-1.5 rounded-xl border border-destructive/25 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
+                  <p>{formError}</p>
+                  {formErrorTerms && <p><TermsLink /></p>}
+                </div>
               )}
 
               <div className="grid gap-1">
@@ -591,9 +662,9 @@ function ChoiceRow({ name, value, checked, disabled = false, reason = null, hint
   );
 }
 
-type StepState = 'done' | 'running' | 'waiting' | 'failed' | 'skipped';
+export type StepState = 'done' | 'running' | 'waiting' | 'failed' | 'skipped';
 
-function StepLine({ state, children, detail }: { state: StepState; children: ReactNode; detail?: ReactNode }) {
+export function StepLine({ state, children, detail }: { state: StepState; children: ReactNode; detail?: ReactNode }) {
   return (
     <li className="grid gap-0.5">
       <span className="flex items-start gap-2 text-[13px] text-foreground">
@@ -609,7 +680,7 @@ function StepLine({ state, children, detail }: { state: StepState; children: Rea
   );
 }
 
-function stepStates(creation: Creation): { creating: StepState; billing: StepState; adding: StepState } {
+export function stepStates(creation: Creation): { creating: StepState; billing: StepState; adding: StepState } {
   const order = { queued: 0, creating: 0, linking_billing: 1, adding: 2 } as const;
   const at = order[creation.step];
   if (creation.step === 'queued' && creation.status === 'running') return { creating: 'waiting', billing: 'waiting', adding: 'waiting' };
@@ -669,20 +740,13 @@ function CreationProgress({ creation, onClose, onAnother, onDismiss, onCancel, c
         </StepLine>
       </ol>
 
-      {creation.status === 'running' && creation.waiting && (
-        <p role="status" className="text-[13px] text-foreground" data-testid="creation-waiting">{creation.waiting}</p>
-      )}
-      {creation.status === 'running' && (
-        <p className="text-xs text-muted-foreground">
-          This usually takes under a minute. You can close this window or the browser. Soldeck carries on, and this page shows the result.
-          {creation.cancellable && ' Until Soldeck asks Google, you can cancel it; if it has not started within 24 hours, Soldeck drops it.'}
-        </p>
-      )}
+      {creation.status === 'running' && <CreationRunningNote creation={creation} />}
       {cancelError && <p role="alert" className="text-[13px] text-destructive">{cancelError}</p>}
       {failed && creation.error && (
-        <p role="alert" className="rounded-xl border border-destructive/25 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
-          {creation.error.message}
-        </p>
+        <div role="alert" className="grid gap-1.5 rounded-xl border border-destructive/25 bg-destructive/[0.06] px-3 py-2 text-[13px] text-destructive">
+          <p>{creation.error.message}</p>
+          {creation.error.kind === 'terms' && <p><TermsLink /></p>}
+        </div>
       )}
       {succeeded && creation.billing === 'not_linked' && (
         <div role="alert" className="grid gap-1 rounded-xl border border-border bg-muted/30 px-3 py-2 text-[13px] text-foreground">
@@ -721,6 +785,22 @@ function CreationProgress({ creation, onClose, onAnother, onDismiss, onCancel, c
           </>
         )}
       </DialogFooter>
+    </>
+  );
+}
+
+/**
+ * Under a running creation: why it waits, when it does (Google sign-in ended, the worker is stopped,
+ * Google is slow), and what to expect. Also in the guided setup.
+ */
+export function CreationRunningNote({ creation }: { creation: Creation }) {
+  return (
+    <>
+      {creation.waiting && <p role="status" className="text-[13px] text-foreground" data-testid="creation-waiting">{creation.waiting}</p>}
+      <p className="text-xs text-muted-foreground">
+        This usually takes under a minute. You can close this window or the browser. Soldeck carries on, and this page shows the result.
+        {creation.cancellable && ' Until Soldeck asks Google, you can cancel it; if it has not started within 24 hours, Soldeck drops it.'}
+      </p>
     </>
   );
 }

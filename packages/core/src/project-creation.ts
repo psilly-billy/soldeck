@@ -146,8 +146,30 @@ export function missingPermissionReason(permission: string, where: string): stri
   return `Your Google account doesn't have ${permission} in ${where}.`;
 }
 
+/**
+ * - `id_taken`: someone else's project has the ID (PROJECT_ID_TAKEN_MESSAGE): another ID is the fix.
+ * - `id_owned`: the account's own project has the ID (PROJECT_ID_OWNED_MESSAGE), not made by this
+ *   creation: it may be the project the user wanted (a lost answer, a second click), so it is chosen
+ *   from the list rather than replaced by a new project with another ID.
+ * - `terms`: the account has not accepted the Google Cloud Terms of Service yet. Google asks for
+ *   that once, in the Cloud console; no API accepts them (TERMS_NOT_ACCEPTED_MESSAGE).
+ */
 export type ProjectCreationRefusalKind =
-  | 'id_taken' | 'invalid' | 'quota' | 'org_policy' | 'permission' | 'billing' | 'unavailable' | 'timeout' | 'other';
+  | 'id_taken' | 'id_owned' | 'invalid' | 'quota' | 'org_policy' | 'permission' | 'billing' | 'terms' | 'unavailable' | 'timeout' | 'other';
+
+/**
+ * The Google Cloud console. A Google account that never used Google Cloud is asked to accept the
+ * Terms of Service when it first opens it, and only there: Google offers no API for it.
+ */
+export const GOOGLE_CLOUD_CONSOLE_URL = 'https://console.cloud.google.com/';
+/** Google's free trial sign-up: accepts the terms and makes a billing account (a card is needed). */
+export const GOOGLE_CLOUD_FREE_TRIAL_URL = 'https://console.cloud.google.com/freetrial';
+/** Google's page to make a billing account, for an account that already accepted the terms. */
+export const GOOGLE_CLOUD_BILLING_CREATE_URL = 'https://console.cloud.google.com/billing/create';
+
+/** Google refused because the account has not accepted the Google Cloud Terms of Service yet. */
+export const TERMS_NOT_ACCEPTED_MESSAGE =
+  `Your Google account has not accepted the Google Cloud Terms of Service yet. Google asks for this once, on its own page: open the Google Cloud console (${GOOGLE_CLOUD_CONSOLE_URL}), accept the terms, then try again.`;
 
 /** Google refused (or could not be asked). `message` is Google's own reason in plain words. */
 export class ProjectCreationRefused extends Error {

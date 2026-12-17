@@ -5,6 +5,7 @@
  * Google's reason: the permission and resource when Google names them, or the organisation policy,
  * deny policy or IAM condition that blocked it. Pure: it only reads the error payload.
  */
+import { TERMS_NOT_ACCEPTED_MESSAGE } from '@soldeck/core';
 
 interface ErrorDetail {
   '@type'?: string;
@@ -82,6 +83,80 @@ function billingDisabled(project: string | undefined, said: string): GoogleRefus
     message: `Billing is turned off for ${project ?? 'this project'}, or it has no billing account. `
       + `Link an open billing account to it (Cost & Billing links to the Google Cloud billing page), then try again.${said}`,
   };
+}
+
+/**
+ * Google's wording when the account has not accepted the Google Cloud Terms of Service: seen as
+ * "Callers must accept Terms of Service" (FAILED_PRECONDITION, HTTP 400) on `projects.create`, and
+ * as "You must accept the (latest version of the Google Cloud Platform) Terms of Service", "agree to
+ * the Google Cloud terms" or "Terms of Service must be agreed to". Only sentences that tie accepting
+ * to the terms match, so a message that merely names the terms does not.
+ */
+const TERMS_NOUN = String.raw`(?:terms of service|\btos\b|google cloud(?: platform)? terms)`;
+const TERMS_TEXT = new RegExp(
+  String.raw`\b(?:accept(?:ed|ing|s)?|agree(?:d|s|ing)?)\b[^.\n]{0,80}?${TERMS_NOUN}`
+  + String.raw`|${TERMS_NOUN}[^.\n]{0,80}?\b(?:(?:not|never)(?: yet)?(?: been)? (?:accepted|agreed)|(?:must|needs? to|has to|have to) be (?:accepted|agreed)|acceptance (?:is )?required)`,
+  'i',
+);
+/** Other products' terms: accepting Google Cloud's would not help. */
+const OTHER_PRODUCT = /\b(?:firebase|google play|play console|youtube|maps platform|google workspace|gemini|google ads|android|apps script|google analytics)\b/i;
+const GOOGLE_CLOUD = /\b(?:google cloud|cloud platform|gcp)\b/i;
+/** The exact codes Google uses for "accept the terms first". Not `TOS_VIOLATION` (a suspension: accepting would not help). */
+const TERMS_CODES = new Set(['TOS', 'TOS_NOT_ACCEPTED', 'TERMS_OF_SERVICE_NOT_ACCEPTED']);
+/** A Help link to Google Cloud's terms page. */
+const TERMS_LINK = /^https:\/\/(?:console\.cloud\.google\.com|cloud\.google\.com)\/(?:[\w/-]*\/)?(?:terms(?:of-?service)?|termsofservice|tos)(?:[/?#]|$)/i;
+const HELP = 'type.googleapis.com/google.rpc.Help';
+
+/**
+ * The words of a message with what Google merely quotes taken out: quoted text, and names such as
+ * resource paths, permissions, services and URLs (`projects/p/secrets/TERMS_OF_SERVICE_URL`,
+ * `accept-tos`, `constraints/custom.terms_of_service`), so a name never reads as a sentence.
+ */
+function plainWords(text: string): string {
+  return text
+    .replace(/(?<!\w)'[^'\n]*'(?!\w)|"[^"\n]*"|`[^`\n]*`|\u2018[^\u2019\n]*\u2019|\u201c[^\u201d\n]*\u201d/g, ' ')
+    .replace(/\S*\w[/_.:@-]\w\S*/g, ' ');
+}
+
+/** True when a sentence of Google's asks the account to accept Google Cloud's terms (not another product's). */
+function termsSentence(text: string): boolean {
+  const words = plainWords(text);
+  // A suspension for breaking the terms: accepting them would not help.
+  if (!TERMS_TEXT.test(words) || /\b(?:violat\w*|suspend\w*)\b/i.test(words)) return false;
+  return !OTHER_PRODUCT.test(words) || GOOGLE_CLOUD.test(words);
+}
+
+/**
+ * True when Google refused because the signed-in account has not accepted the Google Cloud Terms of
+ * Service. Used only where that refusal is expected: creating a project and listing the account's
+ * projects and billing accounts (gcp-project-creation.ts, gcp-account-access.ts, and the reason tag
+ * `gcpErrorReason` those read), never to reword every refusal (explainGoogleRefusal does not use it).
+ *
+ * Reads Google's message (also the sentence Soldeck already wrote for it) and the details: an
+ * ErrorInfo reason or PreconditionFailure violation of exactly `TOS` / `TOS_NOT_ACCEPTED`, a
+ * violation description that says so, or a Help link to Google Cloud's terms page. A permission
+ * refusal (IAM_PERMISSION_DENIED) or an organisation policy (`constraints/...`) is never this.
+ */
+export function isTermsOfServiceRefusal(message: string | undefined, details: unknown = undefined): boolean {
+  if (message === TERMS_NOT_ACCEPTED_MESSAGE) return true;
+  const list = (Array.isArray(details) ? details : []).filter((detail): detail is ErrorDetail => Boolean(detail) && typeof detail === 'object');
+  const violations = list.flatMap(detail => (Array.isArray(detail.violations) ? detail.violations : []));
+  if (list.some(detail => detail.reason === 'IAM_PERMISSION_DENIED')) return false;
+  if (violations.some(violation => typeof violation?.type === 'string' && violation.type.startsWith('constraints/'))) return false;
+  if (message && /\bconstraints\/[\w.]+/.test(message)) return false;
+  if (list.some(detail => typeof detail.reason === 'string' && TERMS_CODES.has(detail.reason.toUpperCase()))) return true;
+  for (const violation of violations) {
+    if (typeof violation?.type === 'string' && TERMS_CODES.has(violation.type.toUpperCase())) return true;
+    if (typeof violation?.description === 'string' && termsSentence(violation.description)) return true;
+  }
+  for (const detail of list) {
+    if (detail['@type'] !== HELP) continue;
+    const links = (detail as { links?: Array<{ url?: unknown; description?: unknown }> }).links;
+    for (const link of Array.isArray(links) ? links : []) {
+      if (typeof link?.url === 'string' && TERMS_LINK.test(link.url)) return true;
+    }
+  }
+  return Boolean(message) && termsSentence(message!);
 }
 
 /** Pulls the permission and resource out of Google's message when ErrorInfo does not carry them. */

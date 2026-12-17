@@ -23,13 +23,25 @@ import { ROOT_DIR, type ShotServerSettings } from './server';
 
 const LONG = { timeout: 120_000 };
 
-/** Every picture, in the order they are taken (the names `--only` accepts). */
-export const PICTURES = [
+/** Pictures taken from the main demo (three projects, services, blueprints, cost scan). */
+export const MAIN_PICTURES = [
   'link-browser', 'sign-in', 'projects', 'new-service', 'change-awaiting-approval', 'blueprint-setup', 'blueprints', 'deploy',
   'image-tag-digest', 'image-ghcr', 'map', 'cost', 'access', 'warning-owner', 'apis', 'overview', 'resources', 'secret', 'database',
   'database-delete', 'activity', 'privacy', 'update-settings', 'update-notice', 'system-health', 'access-read-only',
   'update-maintenance', 'update-rolled-back',
 ];
+
+/**
+ * Pictures taken from a separate Soldeck with `SOLDECK_FAKE_NEW_ACCOUNT=true` (no projects, no billing
+ * at first, and the first project creation refused for the Terms of Service), so the creation attempts
+ * never appear in the main demo's Activity or Projects pages.
+ */
+export const NEW_ACCOUNT_PICTURES = [
+  'first-time-setup', 'first-time-setup-billing', 'first-time-setup-summary', 'first-time-setup-terms',
+];
+
+/** Every picture, in the order they are taken (the names `--only` accepts). */
+export const PICTURES = [...MAIN_PICTURES, ...NEW_ACCOUNT_PICTURES];
 
 /** The made-up versions shown in the update screenshots (no real GitHub lookup). */
 const DEMO_CURRENT_VERSION = '0.1.0-alpha.2';
@@ -104,6 +116,66 @@ export async function runScenario({ newContext, settings, shots }: ScenarioInput
 
   // The maintenance page shown while an update installs, and when a failed update rolls back (docs/upgrading.md).
   await shootMaintenancePages(newContext, base, shots);
+}
+
+/**
+ * The "Set up Google Cloud for me" flow for a brand-new Google Cloud account (docs/getting-started.md,
+ * docs/projects.md). Runs against its own Soldeck started with `SOLDECK_FAKE_NEW_ACCOUNT=true`.
+ */
+export async function runNewAccountScenario({ newContext, settings, shots }: ScenarioInput): Promise<void> {
+  const base = settings.baseUrl;
+  const context = await newContext();
+  const page = await context.newPage();
+  page.setDefaultTimeout(60_000);
+  try {
+    await page.goto(accessLinkUrl(base, createAccessLinkTicket(settings.accessDir).ticket));
+    await expect(page.getByRole('heading', { name: 'Sign in with Google' })).toBeVisible(LONG);
+    await signIn(page);
+
+    // 1. The start page with no projects: the "New to Google Cloud?" panel and its button.
+    await expect(page.getByTestId('first-time-setup')).toBeVisible(LONG);
+    await expect(page.getByRole('button', { name: 'Set up Google Cloud for me' })).toBeVisible();
+    await shots.take(page, 'first-time-setup');
+
+    // Fix the 6-digit project ID suffix (`my-first-project-482917`) so the summary picture does not change on every run.
+    await page.evaluate(() => {
+      const digits = [0.4, 0.8, 0.2, 0.9, 0.1, 0.7];
+      let index = 0;
+      Math.random = () => digits[index++ % digits.length]!;
+    });
+
+    // 2. Click the button: no billing account yet ("Set up billing first"), captured before the fake account appears at 20 s.
+    await page.getByRole('button', { name: 'Set up Google Cloud for me' }).click();
+    const dialog = page.getByTestId('setup-dialog');
+    await expect(dialog.getByRole('heading', { name: 'Set up billing first' })).toBeVisible(LONG);
+    await expect(dialog.getByTestId('billing-wait')).toBeVisible();
+    await shots.take(page, 'first-time-setup-billing');
+
+    // 3. After ~20 s the fake billing account appears and the setup moves on to the summary by itself.
+    await expect(dialog.getByRole('heading', { name: 'Ready to create your project' })).toBeVisible({ timeout: 45_000 });
+    await expect(dialog.getByText(/Soldeck found your billing account/)).toBeVisible();
+    await expect(dialog.getByTestId('setup-summary')).toBeVisible();
+    await shots.take(page, 'first-time-setup-summary');
+
+    // 4. "Create my project": the fake worker refuses the first try with the Terms of Service error.
+    await dialog.getByRole('button', { name: 'Create my project' }).click();
+    await expect(dialog.getByRole('heading', { name: "Accept Google Cloud's terms" })).toBeVisible(LONG);
+    await expect(dialog.getByTestId('terms-text')).toBeVisible();
+    await shots.take(page, 'first-time-setup-terms');
+
+    // 5. Confirm the flow finishes: "I've accepted them, continue" creates the project and opens it.
+    await dialog.getByRole('button', { name: "I've accepted them, continue" }).click();
+    await page.waitForURL(/\/projects\/[0-9a-f-]{36}\/environments\/[0-9a-f-]{36}/, LONG);
+  } catch (error) {
+    fs.mkdirSync(path.dirname(FAILURE_PICTURE), { recursive: true });
+    await page.screenshot({ path: FAILURE_PICTURE }).catch(() => undefined);
+    const text = await page.locator('body').innerText().catch(() => '');
+    fs.writeFileSync(FAILURE_PICTURE.replace(/\.png$/, '.txt'), text);
+    console.error(`Stopped on ${page.url()}`);
+    throw error;
+  } finally {
+    await context.close();
+  }
 }
 
 async function buildAndShoot(page: Page, settings: ShotServerSettings, shots: Screenshots) {

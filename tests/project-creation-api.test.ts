@@ -2,7 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { DEFAULT_ORGANIZATION_ID } from '../packages/db/src/index';
 import { type GcpAccountHierarchy } from '../packages/core/src/gcp-permissions';
 import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
-import { PROJECT_ID_OWNED_MESSAGE, PROJECT_ID_TAKEN_MESSAGE } from '../packages/core/src/project-creation';
+import { FAKE_NEW_BILLING_ACCOUNT, FakeProjectCreationAdapter } from '../packages/core/src/fakes/project-creation';
+import { PROJECT_ID_OWNED_MESSAGE, PROJECT_ID_TAKEN_MESSAGE, TERMS_NOT_ACCEPTED_MESSAGE } from '../packages/core/src/project-creation';
 import { startedByLabel } from '../packages/core/src/started-by';
 import { readCachedProjectAccess } from '../packages/db/src/account-access';
 import { auditLogExplorer } from '../packages/db/src/audit-log';
@@ -174,7 +175,7 @@ describe('GET /api/account/project-creation/options', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toContain('no-store');
     const body = await response.json() as ProjectCreationOptions;
-    expect(body).toEqual({ account: ACCOUNT, parents: [], noOrganization: true, billingAccounts: [], notes: [] });
+    expect(body).toEqual({ account: ACCOUNT, parents: [], noOrganization: true, billingAccounts: [], notes: [], billingNote: null });
     expect(calls.map(call => `${call.method} ${call.url.pathname}`)).toEqual(['GET /v1/billingAccounts']);
   });
 
@@ -248,6 +249,8 @@ describe('GET /api/account/project-creation/options', () => {
     const body = await (await denied.routes.OPTIONS_GET(options())).json() as ProjectCreationOptions;
     expect(body.billingAccounts).toEqual([]);
     expect(body.notes).toEqual(["Soldeck could not list your billing accounts: Your Google account doesn't have billing.accounts.list."]);
+    // Said on its own too: an empty list then does not mean "no billing account".
+    expect(body.billingNote).toBe("Soldeck could not list your billing accounts: Your Google account doesn't have billing.accounts.list.");
 
     const signedOut = setup({ billingListError: new SignInRequiredError() });
     const response = await signedOut.routes.OPTIONS_GET(options());
@@ -581,7 +584,7 @@ describe('when Google refuses', () => {
     expect((await routes.POST(post(request(projectId)))).status).toBe(202);
     await waitForProjectCreation(ACCOUNT, projectId);
     const creation = (await (await routes.GET(get())).json() as { creation: ProjectCreationRun }).creation;
-    expect(creation).toMatchObject({ status: 'failed', error: { message: PROJECT_ID_OWNED_MESSAGE, kind: 'id_taken', field: 'projectId' } });
+    expect(creation).toMatchObject({ status: 'failed', error: { message: PROJECT_ID_OWNED_MESSAGE, kind: 'id_owned', field: 'projectId' } });
     expect(await targetFor(projectId)).toBeNull();
   });
 
@@ -832,5 +835,91 @@ describe('with billing, under a folder, and refusals for quota and organisation 
       expect(calls.filter(call => call.method !== 'GET' && !call.url.pathname.endsWith(':testIamPermissions'))).toEqual([]);
       expect(await targetFor(projectId)).toBeNull();
     }
+  });
+});
+
+describe('a brand-new Google Cloud user: the Terms of Service not accepted yet', () => {
+  const latest = async (routes: ReturnType<typeof setup>['routes']) =>
+    (await (await routes.GET(get())).json() as { creation: ProjectCreationRun }).creation;
+  const created = async (projectId: string) => (await entriesFor(projectId)).filter(entry => entry.action === 'project_created');
+
+  test('refused on the call: a plain message and no field; nothing is left that blocks trying the same ID again', async () => {
+    const projectId = freshId('terms-now');
+    const refusing = setup({ createError: new GcpApiError('Callers must accept Terms of Service', 400, 'x') });
+    expect((await refusing.routes.POST(post(request(projectId, { billingAccount: BILLING })))).status).toBe(202);
+    await waitForProjectCreation(ACCOUNT, projectId);
+    const refused = await latest(refusing.routes);
+    expect(refused).toMatchObject({
+      status: 'failed', project: 'not_created', cloudTargetId: null,
+      error: { kind: 'terms', field: null, message: TERMS_NOT_ACCEPTED_MESSAGE },
+    });
+    // Billing is never linked to a project that does not exist.
+    expect(refusing.calls.some(call => call.method === 'PUT')).toBe(false);
+
+    // The terms are accepted in the console: the same request starts one new creation, which succeeds.
+    const accepted = setup({ billingAccounts: [{ name: BILLING, displayName: 'My billing account', open: true }] });
+    const again = await accepted.routes.POST(post(request(projectId, { billingAccount: BILLING })));
+    expect(again.status).toBe(202);
+    const retried = (await again.json() as { creation: ProjectCreationRun }).creation;
+    expect(retried.id).not.toBe(refused.id);
+    // A double click on "I've accepted them, continue" answers that same creation and queues nothing.
+    const doubled = await accepted.routes.POST(post(request(projectId, { billingAccount: BILLING })));
+    expect(doubled.status).toBe(200);
+    expect((await doubled.json() as { creation: ProjectCreationRun }).creation.id).toBe(retried.id);
+    await waitForProjectCreation(ACCOUNT, projectId);
+    expect(await latest(accepted.routes)).toMatchObject({ id: retried.id, status: 'succeeded', billing: 'linked' });
+    expect(accepted.calls.filter(call => call.method === 'POST' && call.url.pathname === '/v3/projects')).toHaveLength(1);
+    expect(await targetFor(projectId)).not.toBeNull();
+    expect((await created(projectId)).map(entry => entry.outcome).sort()).toEqual(['refused', 'succeeded']);
+  });
+
+  test("refused in the operation's error (FAILED_PRECONDITION with a TOS violation): the same plain message", async () => {
+    const projectId = freshId('terms-op');
+    const { routes } = setup({
+      operationError: {
+        code: 9, message: 'Callers must accept Terms of Service',
+        details: [{ '@type': 'type.googleapis.com/google.rpc.PreconditionFailure', violations: [{ type: 'TOS', subject: 'cloudresourcemanager.googleapis.com' }] }],
+      },
+    });
+    expect((await routes.POST(post(request(projectId)))).status).toBe(202);
+    await waitForProjectCreation(ACCOUNT, projectId);
+    expect(await latest(routes)).toMatchObject({ status: 'failed', error: { kind: 'terms', message: TERMS_NOT_ACCEPTED_MESSAGE } });
+  });
+
+  test('billing accounts that cannot be listed for the same reason: the options say so in plain words', async () => {
+    const { routes } = setup({ billingListError: new GcpApiError('You must accept the Terms of Service.', 400, 'x') });
+    const body = await (await routes.OPTIONS_GET(options())).json() as ProjectCreationOptions;
+    expect(body.billingAccounts).toEqual([]);
+    expect(body.billingNote).toBe(`Soldeck could not list your billing accounts: ${TERMS_NOT_ACCEPTED_MESSAGE}`);
+  });
+
+  test('the fake new account (SOLDECK_FAKE_NEW_ACCOUNT): no billing at first, one appears later; the first creation is refused for the terms', async () => {
+    let now = 1_000_000;
+    const creator = new FakeProjectCreationAdapter({ newAccount: { billingAppearsAfterMs: 20_000, now: () => now } });
+    const context = setup();
+    const deps: ProjectCreationDependencies = { ...context.deps, creator };
+    const routes = projectCreationRoutes(async () => deps);
+
+    const first = await (await routes.OPTIONS_GET(options())).json() as ProjectCreationOptions;
+    expect(first).toMatchObject({ billingAccounts: [], billingNote: null, parents: [], noOrganization: true });
+    now += 19_000;
+    expect((await (await routes.OPTIONS_GET(options())).json() as ProjectCreationOptions).billingAccounts).toEqual([]);
+    now += 1_000;
+    expect((await (await routes.OPTIONS_GET(options())).json() as ProjectCreationOptions).billingAccounts).toEqual([
+      { name: FAKE_NEW_BILLING_ACCOUNT.name, displayName: 'My Billing Account', open: true, selectable: true, reason: null },
+    ]);
+
+    const projectId = freshId('new-account');
+    const body = request(projectId, { billingAccount: FAKE_NEW_BILLING_ACCOUNT.name });
+    expect((await routes.POST(post(body))).status).toBe(202);
+    await waitForProjectCreation(ACCOUNT, projectId);
+    expect(await latest(routes)).toMatchObject({ status: 'failed', project: 'not_created', error: { kind: 'terms' } });
+    expect(creator.created).toEqual([]);
+
+    expect((await routes.POST(post(body))).status).toBe(202);
+    await waitForProjectCreation(ACCOUNT, projectId);
+    expect(await latest(routes)).toMatchObject({ status: 'succeeded', billing: 'linked' });
+    expect(creator.created.map(project => project.projectId)).toEqual([projectId]);
+    expect(creator.linked).toEqual([{ projectId, billingAccount: FAKE_NEW_BILLING_ACCOUNT.name }]);
   });
 });

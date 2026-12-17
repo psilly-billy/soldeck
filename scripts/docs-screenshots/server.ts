@@ -31,6 +31,8 @@ export interface ShotServerSettings {
   adminUrl: string;
   /** `dev` (default) or `start` (the production build: run `pnpm build` first). */
   server: 'dev' | 'start';
+  /** Play a brand-new Google Cloud user (`SOLDECK_FAKE_NEW_ACCOUNT=true`): no billing at first, terms refused once. */
+  fakeNewAccount: boolean;
   /** Empty folders of this run: Soldeck's access key, and gcloud (the fake cloud needs no sign-in). */
   accessDir: string;
   gcloudDir: string;
@@ -41,7 +43,13 @@ export interface ShotServerSettings {
  * the production build), and the PostgreSQL server as for the tests (TEST_DATABASE_URL, else the bundled
  * one with SOLDECK_DB_PORT and SOLDECK_DB_PASSWORD from the environment or .env).
  */
-export function shotServerSettings(port: number, database: string, server: string = 'dev', env: NodeJS.ProcessEnv = process.env): ShotServerSettings {
+export function shotServerSettings(
+  port: number,
+  database: string,
+  server: string = 'dev',
+  env: NodeJS.ProcessEnv = process.env,
+  options: { fakeNewAccount?: boolean } = {},
+): ShotServerSettings {
   if (port === EVERYDAY_PORT) throw new Error(`Port ${EVERYDAY_PORT} is where Soldeck runs day to day: the screenshots use another.`);
   if (database === EVERYDAY_DATABASE || database === 'postgres' || !/^[a-z_][a-z0-9_]{0,62}$/.test(database)) {
     throw new Error(`The screenshots create and drop their own database; "${database}" is not one they may use.`);
@@ -59,6 +67,7 @@ export function shotServerSettings(port: number, database: string, server: strin
   const scratch = path.join(os.tmpdir(), `soldeck-docs-screenshots-${port}`);
   return {
     port, baseUrl: `http://127.0.0.1:${port}`, database, databaseUrl: databaseUrl.href, adminUrl: adminUrl.href, server,
+    fakeNewAccount: options.fakeNewAccount ?? false,
     accessDir: path.join(scratch, 'access'), gcloudDir: path.join(scratch, 'gcloud'),
   };
 }
@@ -133,6 +142,7 @@ export class ShotServer {
       ...passedEnvironment(process.env),
       NODE_ENV: settings.server === 'start' ? 'production' : 'development',
       SOLDECK_USE_FAKE_CLOUD: 'true',
+      ...(settings.fakeNewAccount ? { SOLDECK_FAKE_NEW_ACCOUNT: 'true' } : {}),
       DATABASE_URL: settings.databaseUrl,
       SOLDECK_ACCESS_DIR: settings.accessDir,
       // SOLDECK_OPEN_BROWSER is left unset, so the "Link this browser" page shows its button as a desktop

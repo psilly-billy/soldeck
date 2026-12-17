@@ -282,7 +282,7 @@ describe('each failure ends in a clear state', () => {
     const run = await request(projectId);
     await runToEnd(w, run.id);
     expect(await read(run.id)).toMatchObject({
-      status: 'failed', project: 'not_created', error: { kind: 'id_taken', field: 'projectId', message: PROJECT_ID_OWNED_MESSAGE },
+      status: 'failed', project: 'not_created', error: { kind: 'id_owned', field: 'projectId', message: PROJECT_ID_OWNED_MESSAGE },
     });
     expect(await targetsFor(projectId)).toEqual([]);
   });

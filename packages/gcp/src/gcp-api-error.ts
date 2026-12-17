@@ -1,6 +1,6 @@
 // Google's error answers, as the errors Soldeck throws: a refusal, a read that stayed unavailable after
 // its retries, an API that is off. Every Google call turns its failure into one of these here.
-import { googleErrorReason, googleRefusalMessage } from './gcp-denied';
+import { googleErrorReason, googleRefusalMessage, isTermsOfServiceRefusal } from './gcp-denied';
 
 export class GcpApiError extends Error {
   readonly status: number;
@@ -52,6 +52,9 @@ export interface GcpErrorPayload {
   };
 }
 
+/** The reason Soldeck gives a refusal because the account has not accepted the Google Cloud Terms of Service. */
+export const TERMS_OF_SERVICE_REASON = 'TERMS_OF_SERVICE';
+
 /** Google answers this for regions that an organization policy or regional restriction closes to the project. */
 const LOCATION_POLICY_VIOLATED = 'LOCATION_POLICY_VIOLATED';
 
@@ -62,6 +65,8 @@ export function gcpErrorReason(payload: GcpErrorPayload | undefined): string | u
     (payload?.error?.errors?.some(entry => entry?.reason === 'accessNotConfigured') ? 'SERVICE_DISABLED' : undefined);
   if (reason === 'SERVICE_DISABLED' || reason === LOCATION_POLICY_VIOLATED || reason === 'USER_PROJECT_DENIED' ||
       reason === 'IAM_PERMISSION_DENIED') return reason;
+  // The account has not accepted the Google Cloud Terms of Service (no single ErrorInfo reason for it).
+  if (isTermsOfServiceRefusal(payload?.error?.message, payload?.error?.details)) return TERMS_OF_SERVICE_REASON;
   return undefined;
 }
 
