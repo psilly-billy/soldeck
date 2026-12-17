@@ -443,9 +443,10 @@ describe('which notes of other starts count', () => {
     expect(existsSync(join(supervisorsDir(root), '4242.json'))).toBe(false);
   });
 
-  test.runIf(process.platform === 'win32')('Windows: a process that runs but hides its start time reads as unreadable; one that does not run, as unknown', () => {
-    // The System process (id 4) runs on every Windows, and does not show its start time to a user.
-    expect(processStartTime(4)).toBe('unreadable');
+  test.runIf(process.platform === 'win32')('Windows: a running process reads as its start time or unreadable; one that does not run, as unknown', () => {
+    // The System process (id 4) runs on every Windows. A normal user cannot see its start time (`unreadable`); an
+    // administrator, as on CI runners, can. Either way the lookup answers, so it is never counted as unknown.
+    expect(processStartTime(4)).toMatch(/^(unreadable|\d+)$/);
     expect(processStartTime(process.pid)).toMatch(/^\d+$/);
     expect(processStartTime(2_000_000_000)).toBeNull();
   });
