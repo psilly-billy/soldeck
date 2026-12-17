@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.2 — 2026-12-17
+
+This release lets Soldeck update itself. From now on you update from **Settings → Updates**; this one time, coming from 0.1.0-alpha.1, update by hand as described in [Upgrade Soldeck](https://github.com/psilly-billy/soldeck/blob/main/docs/upgrading.md#update-by-hand). Release tags are now signed by the release workflow, and only signed releases can be installed from the app.
+
 - Added an unobtrusive **Update available** chip in the sidebar when a newer Soldeck release is published on GitHub (switching to **Updating…** while an in-app update runs), linking to **Settings → Updates**.
 - Added a **Settings → Updates** section showing the installed version, release channel, last-checked time, latest release notes, a **Check now** button, and instructions for updating by hand or turning checks off (`SOLDECK_UPDATE_CHECK=off`).
 - Added an in-app **Update** button in **Settings → Updates** with a confirmation dialog, live step-by-step progress, a **Cancel** action before Soldeck stops, a self-contained **Soldeck is updating** status page during restart, result banners for completion, rollback, and guided repair, and updated [upgrading](docs/upgrading.md) and [startup troubleshooting](docs/fix-starting.md) guides.
