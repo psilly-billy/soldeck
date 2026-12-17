@@ -58,6 +58,16 @@ export function CloudTargets({ disconnectedProjects = [] }: { disconnectedProjec
   const [targets, setTargets] = useState<CloudTarget[] | null>(null);
   const [error, setError] = useState('');
   const [pending, setPending] = useState('');
+  /** Projects whose "Turn on the APIs Soldeck needs" run is in progress: their "Check again" waits for it. */
+  const [apisActive, setApisActive] = useState<ReadonlySet<string>>(() => new Set());
+  const apisActiveChange = useCallback((targetId: string, active: boolean) => {
+    setApisActive(current => {
+      if (current.has(targetId) === active) return current;
+      const next = new Set(current);
+      if (active) next.add(targetId); else next.delete(targetId);
+      return next;
+    });
+  }, []);
   const hasVerifying = targets?.some(target => target.status === 'verifying');
   const disconnectedKey = disconnectedProjects.map(project => project.id).join(',');
 
@@ -147,18 +157,19 @@ export function CloudTargets({ disconnectedProjects = [] }: { disconnectedProjec
             </CardHeader>
             <CardContent className="grid gap-3 px-5 pb-5">
               <VerificationNotes notes={target.diagnostics} />
-              {target.status === 'healthy' && (
-                <div className="relative z-10">
-                  <TurnOnNeededApis cloudTargetId={target.id} project={target.displayName || target.projectId} notes={target.diagnostics}
-                    onChecked={() => void refresh().catch(() => {})} />
-                </div>
-              )}
+              {/* Mounted while a check runs (notes empty), so a run's lines and outcome stay; it offers only when healthy. */}
+              <div className="relative z-10 empty:hidden">
+                <TurnOnNeededApis cloudTargetId={target.id} project={target.displayName || target.projectId} notes={target.diagnostics}
+                  healthy={target.status === 'healthy'}
+                  onChecked={() => refresh().catch(() => {})}
+                  onActiveChange={active => apisActiveChange(target.id, active)} />
+              </div>
               <div className="relative z-10">
                 <ProjectAccessSummary target={target} />
               </div>
               <div className="relative z-10 flex flex-wrap items-center gap-2 border-t border-border pt-4">
                 <Button variant="outline" className="secondary" type="button"
-                  disabled={pending === target.id || target.status === 'verifying'}
+                  disabled={pending === target.id || target.status === 'verifying' || apisActive.has(target.id)}
                   onClick={() => void checkAgain(target.id)}>
                   <RefreshCw size={13} aria-hidden="true" />{target.status === 'failed' ? 'Try again' : 'Check again'}
                 </Button>

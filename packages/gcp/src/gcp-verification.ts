@@ -90,8 +90,19 @@ export class GcpVerificationAdapter implements CloudExecutionPort {
       return requiredGcpApis.filter(api => states.get(api) !== 'ENABLED').map(api => API_PURPOSE[api]);
     } catch (error) {
       if (error instanceof GcpCredentialsError) return [error.message];
+      // The Service Usage API itself is off: its own note, so the card offers to turn it on. Any
+      // other failure (429, 5xx, no network) is only "could not see", with Google's reason.
+      if (isServiceUsageOff(error)) return [API_OFF_NOTES['serviceusage.googleapis.com']];
       const detail = error instanceof GcpApiError ? ` ${error.message}` : '';
       return [`${APIS_UNREADABLE_NOTE}${detail}`];
     }
   }
+}
+
+/** Google's answer when the Service Usage API is off: 403 with reason SERVICE_DISABLED (or, with no reason, its sentence). */
+function isServiceUsageOff(error: unknown): boolean {
+  if (!(error instanceof GcpApiError) || error.status !== 403) return false;
+  if (error.service && error.service !== 'serviceusage.googleapis.com') return false;
+  if (error.reason !== undefined) return error.reason === 'SERVICE_DISABLED';
+  return /\bhas not been used in project \S+ before or it is disabled\b/i.test(error.message);
 }

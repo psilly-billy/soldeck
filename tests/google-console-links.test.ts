@@ -58,15 +58,24 @@ describe('withGoogleAccount: console links open as the signed-in account', () =>
 describe('neededApisOff: what the connection check says about the APIs Soldeck needs', () => {
   it('lists the APIs it reported off, and nothing when none is', () => {
     expect(neededApisOff(['Your Google account has full control in p.', API_OFF_NOTES['run.googleapis.com'], API_OFF_NOTES['sqladmin.googleapis.com']]))
-      .toEqual({ off: ['run.googleapis.com', 'sqladmin.googleapis.com'], unknown: false });
+      .toEqual({ off: ['run.googleapis.com', 'sqladmin.googleapis.com'], unknown: false, unreadable: false });
     expect(neededApisOff(['Your Google account has full control in p.'])).toBeNull();
   });
 
-  it('an unreadable list (Service Usage off) is reported; a list the account may not read is not', () => {
-    const serviceUsageOff = `${APIS_UNREADABLE_NOTE} The Service Usage API has not been used in project p before or it is disabled.`;
-    expect(neededApisOff([serviceUsageOff])).toEqual({ off: [], unknown: true });
+  it('Service Usage off is reported (its own note, or a stored note with Google\'s SERVICE_DISABLED words); a list the account may not read is not', () => {
+    const stored = `${APIS_UNREADABLE_NOTE} The Service Usage API has not been used in project p before or it is disabled.`;
+    const serviceUsageOff = { off: ['serviceusage.googleapis.com'], unknown: true, unreadable: false };
+    expect(neededApisOff([stored])).toEqual(serviceUsageOff);
+    expect(neededApisOff([API_OFF_NOTES['serviceusage.googleapis.com']])).toEqual(serviceUsageOff);
+    expect(neededApisOff([`${APIS_UNREADABLE_NOTE} Reason: SERVICE_DISABLED.`])).toEqual(serviceUsageOff);
     expect(neededApisOff(["Soldeck could not see which Google Cloud APIs are on in this project (your Google account doesn't have serviceusage.services.list)."]))
       .toBeNull();
+  });
+
+  it('a list Google did not give (429, 5xx, no network) is "could not read", not an offer to turn Service Usage on', () => {
+    expect(neededApisOff([`${APIS_UNREADABLE_NOTE} Google did not answer in time. Try again in a minute.`]))
+      .toEqual({ off: [], unknown: false, unreadable: true });
+    expect(neededApisOff([APIS_UNREADABLE_NOTE])).toEqual({ off: [], unknown: false, unreadable: true });
   });
 
   it('names what the button turns on, Service Usage first when the list cannot be read', () => {

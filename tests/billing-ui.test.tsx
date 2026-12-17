@@ -18,6 +18,7 @@ vi.mock('@/components/workspace/iam-context', () => ({
 
 import { BillingTab } from '../apps/web/src/components/workspace/billing-tab';
 import { BillingConfigForm } from '../apps/web/src/components/workspace/billing-config-form';
+import { ViewerContext } from '../apps/web/src/components/started-by';
 
 afterEach(() => {
   cleanup();
@@ -109,6 +110,22 @@ describe('BillingTab', () => {
     expect(calls[0].method).toBeUndefined();
     // No Soldeck change finished after the scan: no stale notice.
     expect(screen.queryByText(/changed since this scan/)).toBeNull();
+  });
+
+  it('the GCP Billing and Budgets Console links open as the signed-in account and say which account Google should show', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(unconfiguredBilling)));
+    useIamMock.mockReturnValue({ iam: null, reload: vi.fn(() => Promise.resolve()) });
+    useWorkspaceMock.mockReturnValue({
+      target: { id: 'target-1', projectId: 'example-project' }, audits: [], auditing: false, runAudit: vi.fn(), setTab: vi.fn(),
+    });
+    render(<ViewerContext.Provider value="new.user@example.com"><BillingTab /></ViewerContext.Provider>);
+    const billing = await screen.findByRole('link', { name: /GCP Billing/ });
+    expect(billing.getAttribute('href')).toBe('https://console.cloud.google.com/billing?authuser=new.user%40example.com');
+    expect(screen.getByRole('link', { name: /Budgets Console/ }).getAttribute('href'))
+      .toBe('https://console.cloud.google.com/billing/0123-4567/budgets?authuser=new.user%40example.com');
+    const notes = screen.getAllByTestId('google-account-note').map(note => note.textContent);
+    expect(notes).toHaveLength(2);
+    for (const note of notes) expect(note).toMatch(/^Make sure Google shows you signed in as \S+ on that page\.$/);
   });
 
   it('says how many resources changed since the last cost scan and offers Rescan', async () => {

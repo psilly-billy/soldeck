@@ -3,7 +3,8 @@ import {
   ALL_CHECKED_PERMISSIONS, isVerificationInfo, requiredGcpApis, splitVerificationNotes, summarizeProjectAccess, type CloudTarget,
 } from '../packages/core/src/index';
 import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
-import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
+import { GcpApiError, GcpReadUnavailableError } from '../packages/gcp/src/gcp-api-error';
+import { API_OFF_NOTES, APIS_UNREADABLE_NOTE, neededApisOff } from '../packages/core/src/verification-notes';
 import { GcpVerificationAdapter, projectAccessSummary } from '../packages/gcp/src/gcp-verification';
 import { SignInRequiredError } from '../packages/gcp/src/gcp-user-credentials';
 
@@ -102,6 +103,26 @@ describe('connection check (read-only)', () => {
         .verifyCloudTarget(target);
       expect(result.status).toBe('healthy');
       expect(result.diagnostics[1]).toContain(error.message);
+    }
+  });
+
+  it('Service Usage off (SERVICE_DISABLED) gets its own note; Google not answering is only "could not see", never "turn it on"', async () => {
+    const off = new GcpApiError('Service Usage API has not been used in project p before or it is disabled.', 403, 'x', 'SERVICE_DISABLED');
+    off.service = 'serviceusage.googleapis.com';
+    const noReason = new GcpApiError('Service Usage API has not been used in project p before or it is disabled.', 403, 'x');
+    for (const error of [off, noReason]) {
+      const result = await new GcpVerificationAdapter({ access: new FakeAccountAccessAdapter(), tokens: serviceUsage(error).tokens }).verifyCloudTarget(target);
+      expect(result.diagnostics.slice(1)).toEqual([API_OFF_NOTES['serviceusage.googleapis.com']]);
+      expect(neededApisOff(result.diagnostics)).toEqual({ off: ['serviceusage.googleapis.com'], unknown: true, unreadable: false });
+    }
+    for (const error of [
+      new GcpReadUnavailableError('Google did not answer in time. Try again in a minute.', 503, 'x'),
+      new GcpApiError('Quota exceeded.', 429, 'x', 'RATE_LIMIT_EXCEEDED'),
+      new Error('fetch failed'),
+    ]) {
+      const result = await new GcpVerificationAdapter({ access: new FakeAccountAccessAdapter(), tokens: serviceUsage(error).tokens }).verifyCloudTarget(target);
+      expect(result.diagnostics[1]!.startsWith(APIS_UNREADABLE_NOTE)).toBe(true);
+      expect(neededApisOff(result.diagnostics)).toEqual({ off: [], unknown: false, unreadable: true });
     }
   });
 

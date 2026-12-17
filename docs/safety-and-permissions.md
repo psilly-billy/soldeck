@@ -181,7 +181,7 @@ This keeps one person's projects out of another person's view on a shared comput
 - A blurred value inside a button, link or menu item cannot be clicked on its own. Hold Alt while you point at it, or while its button has keyboard focus.
 - The copy button next to a blurred value copies the real value.
 
-Find both switches on the Settings page under **Privacy on screen**. The account menu also has **Show sensitive details** or **Hide sensitive details** for the first switch. Your choice is saved in this browser only. This is for screenshots and people looking at your screen, not a security boundary: the page still loads the values.
+Find both switches on the Settings page under **Privacy on screen**. The account menu also has **Show sensitive details** or **Hide sensitive details** for the first switch. Your choice is saved in this browser only. This is for screenshots and people looking at your screen, not a security boundary: the page still loads the values. Links that open Google's console (such as **Open in Google Cloud**, Google's terms page and billing) carry your Google account's email in the address (`authuser=…`), so Google opens them as the account Soldeck uses. **Hide sensitive details** does not remove it: the email can show in the link preview at the bottom of the browser window when you point at a link, and in the address bar of the Google page it opens.
 
 ## Who can reach Soldeck
 

@@ -410,22 +410,43 @@ describe('Project card: "Turn on the APIs Soldeck needs"', () => {
   const SERVICE_USAGE_OFF = `${APIS_UNREADABLE_NOTE} Service Usage API has not been used in project acme-prod before or it is disabled.`;
   const TERMS = 'https://console.developers.google.com/terms/cloud';
 
-  /** The card's requests: the project list, its access, its APIs (`on`), turning one on and the connection check. */
-  function stubCard({ notes, access = full('acme-prod'), on, refuse }: {
+  /** The notes a connection check gives for the APIs on (`on`): Service Usage off hides the others. */
+  function notesFor(on: ReadonlySet<string>): string[] {
+    if (!on.has('serviceusage.googleapis.com')) return [SUMMARY, API_OFF_NOTES['serviceusage.googleapis.com']];
+    return [SUMMARY, ...Object.entries(API_OFF_NOTES).filter(([name]) => !on.has(name)).map(([, note]) => note)];
+  }
+
+  /**
+   * The card's requests: the project list, its access, its APIs (`on`), turning one on and the
+   * connection check. Like Soldeck, the check makes the project `verifying` with no notes at once;
+   * the third read after it (the card's first poll) shows it healthy again with the notes for the APIs on then.
+   */
+  function stubCard({ notes, access = full('acme-prod'), on, refuse, listFails, hold }: {
     notes: string[];
     access?: ReturnType<typeof full>;
-    /** APIs on; null: the list cannot be read while Service Usage is off. */
+    /** APIs on; without Service Usage the list cannot be read. */
     on: Set<string>;
     refuse?: (serviceName: string) => Response | null;
+    /** The list of APIs is not given (503), even with Service Usage on. */
+    listFails?: boolean;
+    /** Waits before answering a request (the APIs list, an API turned on). */
+    hold?: (url: string) => Promise<void> | undefined;
   }) {
     const enables: string[] = [];
-    const calls = stubFetch(({ url, method, body }) => {
-      if (url === '/api/cloud-targets') return Response.json([{ ...connectedTarget, diagnostics: notes }]);
+    let card: { status: 'healthy' | 'verifying'; diagnostics: string[] } = { status: 'healthy', diagnostics: notes };
+    let verifyingReads = 0;
+    const calls = stubFetch(async ({ url, method, body }) => {
+      await hold?.(url);
+      if (url === '/api/cloud-targets') {
+        if (card.status === 'verifying' && ++verifyingReads > 2) card = { status: 'healthy', diagnostics: notesFor(on) };
+        return Response.json([{ ...connectedTarget, ...card }]);
+      }
       if (url.endsWith('/access')) return Response.json({ project: { cloudTargetId: ID, projectId: 'acme-prod', name: 'Acme Production' }, access });
       if (url === `/api/cloud-targets/${ID}/apis`) {
         if (!on.has('serviceusage.googleapis.com')) {
           return Response.json({ error: 'Service Usage API has not been used in project acme-prod before or it is disabled.' }, { status: 403 });
         }
+        if (listFails) return Response.json({ error: 'Google did not answer in time.' }, { status: 503 });
         return Response.json({ cloudTargetId: ID, projectId: 'acme-prod', complete: true,
           services: [...on].map(serviceName => ({ serviceName, title: serviceName, state: 'ENABLED' })) });
       }
@@ -437,11 +458,22 @@ describe('Project card: "Turn on the APIs Soldeck needs"', () => {
         on.add(serviceName);
         return Response.json({ status: 'enabled', serviceName });
       }
-      if (url === `/api/cloud-targets/${ID}` && method === 'POST') return new Response(null, { status: 202 });
+      if (url === `/api/cloud-targets/${ID}` && method === 'POST') {
+        card = { status: 'verifying', diagnostics: [] };
+        verifyingReads = 0;
+        return new Response(null, { status: 202 });
+      }
       return Response.json({});
     });
     return { calls, enables, checks: () => calls.filter(call => call.url === `/api/cloud-targets/${ID}` && call.method === 'POST').length };
   }
+
+  const BUTTON = 'Turn on the APIs Soldeck needs';
+  const billingRefusal = (serviceName: string) => Response.json({
+    error: 'Google turns this API on once the project has billing.', code: 'billing_required', details: { serviceName, projectId: 'acme-prod' },
+  }, { status: 400 });
+  /** The card's check ends: healthy again (the stub answers verifying until the card's first poll, 1.8 s later). */
+  const checkEnded = { timeout: 5000 };
 
   function renderCard(viewer: string | null = null) {
     return renderWithRouter(<ViewerContext.Provider value={viewer}><CloudTargets /></ViewerContext.Provider>);
@@ -527,5 +559,135 @@ describe('Project card: "Turn on the APIs Soldeck needs"', () => {
     // Asked once before the terms and once after: focus and visibility on the way back are one retry.
     expect(api.enables).toEqual(['run.googleapis.com', 'run.googleapis.com']);
     expect(screen.queryByTestId('needed-apis-terms')).toBeNull();
+  });
+  it('billing refused: the run\'s lines and "waits for billing" stay through the check it starts, and the button is offered again', async () => {
+    const api = stubCard({
+      notes: [SUMMARY, API_OFF_NOTES['storage.googleapis.com'], API_OFF_NOTES['run.googleapis.com']],
+      on: new Set(ALL.filter(name => !['storage.googleapis.com', 'run.googleapis.com'].includes(name))),
+      refuse: serviceName => (serviceName === 'run.googleapis.com' ? billingRefusal(serviceName) : null),
+    });
+    renderCard();
+    const button = await screen.findByRole('button', { name: BUTTON });
+    await act(async () => { fireEvent.click(button); });
+    await waitFor(() => expect(api.checks()).toBe(1));
+    expect(api.enables).toEqual(['storage.googleapis.com', 'run.googleapis.com']);
+    // The check is running: the card's notes are gone, the run's outcome is not.
+    await waitFor(() => expect(screen.getByText('Checking…')).toBeTruthy());
+    expect(screen.getByTestId('setup-billing-wait').textContent).toContain('Cloud Run turns on once the project has billing.');
+    // The check ended: the new notes, the run's outcome still there, the button offered for what is still off.
+    await waitFor(() => expect(screen.getByText('Connected')).toBeTruthy(), checkEnded);
+    expect(screen.getByTestId('verification-problems').textContent).toBe(API_OFF_NOTES['run.googleapis.com']);
+    expect(screen.getByTestId('setup-billing-wait').textContent).toContain('Cloud Run turns on once the project has billing.');
+    expect(screen.getByRole('link', { name: 'Open Cost & Billing' })).toBeTruthy();
+    expect(screen.getByTestId('setup-apis').textContent).toContain('Cloud Storage turned on');
+    expect(screen.getByTestId('needed-apis-line').textContent).toBe('This turns on Cloud Run in this project.');
+    expect(screen.getByRole('button', { name: BUTTON })).toBeTruthy();
+    expect(api.checks()).toBe(1);
+  });
+
+  it('nothing turned on (all wait for billing): no check runs, the outcome stays and the button stays', async () => {
+    const api = stubCard({
+      notes: [SUMMARY, API_OFF_NOTES['run.googleapis.com'], API_OFF_NOTES['sqladmin.googleapis.com']],
+      on: new Set(ALL.filter(name => !['run.googleapis.com', 'sqladmin.googleapis.com'].includes(name))),
+      refuse: billingRefusal,
+    });
+    renderCard();
+    const button = await screen.findByRole('button', { name: BUTTON });
+    await act(async () => { fireEvent.click(button); });
+    expect((await screen.findByTestId('setup-billing-wait')).textContent).toContain('Cloud Run and Cloud SQL turn on once the project has billing.');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    expect(api.checks()).toBe(0);
+    expect(screen.getByRole('button', { name: BUTTON })).toBeTruthy();
+  });
+
+  it('"Check again" waits while APIs are being turned on; the first read shows "Checking which APIs are on…"', async () => {
+    let releaseList!: () => void;
+    let releaseEnable!: () => void;
+    const listed = new Promise<void>(resolve => { releaseList = resolve; });
+    const enabled = new Promise<void>(resolve => { releaseEnable = resolve; });
+    const api = stubCard({
+      notes: [SUMMARY, API_OFF_NOTES['run.googleapis.com']],
+      on: new Set(ALL.filter(name => name !== 'run.googleapis.com')),
+      hold: url => (url.endsWith('/apis') ? listed : url.endsWith('/apis/enable') ? enabled : undefined),
+    });
+    renderCard();
+    const button = await screen.findByRole('button', { name: BUTTON });
+    await act(async () => { fireEvent.click(button); });
+    const busy = screen.getByRole<HTMLButtonElement>('button', { name: 'Checking which APIs are on…' });
+    expect(busy.disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Check again' }).disabled).toBe(true);
+    await act(async () => { releaseList(); });
+    await waitFor(() => expect(api.calls.filter(call => call.url.endsWith('/apis/enable')).map(call => call.body)).toEqual([{ serviceName: 'run.googleapis.com' }]));
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Turning on APIs…' }).disabled).toBe(true);
+    const checkAgain = screen.getByRole<HTMLButtonElement>('button', { name: 'Check again' });
+    expect(checkAgain.disabled).toBe(true);
+    fireEvent.click(checkAgain);
+    expect(api.checks()).toBe(0);
+    await act(async () => { releaseEnable(); });
+    await waitFor(() => expect(api.checks()).toBe(1));
+    await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Check again' }).disabled).toBe(false), checkEnded);
+    expect(screen.queryByTestId('turn-on-needed-apis')).toBeNull();
+  });
+
+  it('asks only for the APIs the sentence named, even when the live list shows more off; the next check offers the rest', async () => {
+    const api = stubCard({
+      notes: [SUMMARY, API_OFF_NOTES['run.googleapis.com']],
+      on: new Set(ALL.filter(name => !['run.googleapis.com', 'sqladmin.googleapis.com'].includes(name))),
+    });
+    renderCard();
+    expect((await screen.findByTestId('needed-apis-line')).textContent).toBe('This turns on Cloud Run in this project.');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: BUTTON })); });
+    await waitFor(() => expect(api.checks()).toBe(1));
+    expect(api.enables).toEqual(['run.googleapis.com']);
+    await waitFor(() => expect(screen.getByTestId('needed-apis-line').textContent).toBe('This turns on Cloud SQL in this project.'), checkEnded);
+    expect(api.enables).toEqual(['run.googleapis.com']);
+  });
+
+  it('a list that cannot be read is not "turn them all on": only what the sentence named is asked', async () => {
+    const api = stubCard({ notes: [SUMMARY, API_OFF_NOTES['secretmanager.googleapis.com']], on: new Set(ALL.filter(name => name !== 'secretmanager.googleapis.com')), listFails: true });
+    renderCard();
+    const button = await screen.findByRole('button', { name: BUTTON });
+    await act(async () => { fireEvent.click(button); });
+    await waitFor(() => expect(api.checks()).toBe(1));
+    expect(api.enables).toEqual(['secretmanager.googleapis.com']);
+  });
+
+  it('Service Usage turned on but the list still not given: it stops there and says so, instead of asking for every API', async () => {
+    const api = stubCard({ notes: [SUMMARY, API_OFF_NOTES['serviceusage.googleapis.com']], on: new Set(), listFails: true });
+    renderCard();
+    expect((await screen.findByTestId('needed-apis-line')).textContent).toMatch(/^This turns on Service Usage first/);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: BUTTON })); });
+    expect((await screen.findByTestId('setup-apis-list-unread')).textContent).toMatch(/^Service Usage is on, but Google did not say yet/);
+    expect(api.enables).toEqual(['serviceusage.googleapis.com']);
+    expect(screen.getByTestId('setup-apis').textContent).toBe('Service Usage turned on');
+    await waitFor(() => expect(api.checks()).toBe(1));
+  });
+
+  it('after "needs your confirmation" the button is not offered again: the APIs tab is', async () => {
+    const api = stubCard({
+      notes: [SUMMARY, API_OFF_NOTES['run.googleapis.com'], API_OFF_NOTES['sqladmin.googleapis.com']],
+      on: new Set(ALL.filter(name => !['run.googleapis.com', 'sqladmin.googleapis.com'].includes(name))),
+      refuse: () => Response.json({ error: 'Confirm first.', code: 'confirmation_required' }, { status: 409 }),
+    });
+    renderCard();
+    const button = await screen.findByRole('button', { name: BUTTON });
+    await act(async () => { fireEvent.click(button); });
+    expect(await screen.findByTestId('setup-apis-confirm')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open the APIs tab' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: BUTTON })).toBeNull();
+    expect(api.enables).toEqual(['run.googleapis.com']);
+    expect(api.checks()).toBe(0);
+  });
+
+  it('Google did not say which APIs are on (not Service Usage off): no button to turn anything on, only Check again', async () => {
+    const api = stubCard({ notes: [SUMMARY, `${APIS_UNREADABLE_NOTE} Google did not answer in time. Try again in a minute.`], on: new Set(ALL) });
+    renderCard();
+    const unreadable = await screen.findByTestId('needed-apis-unreadable');
+    expect(unreadable.textContent).toContain('Google did not say which APIs are on in this project');
+    expect(screen.queryByRole('button', { name: BUTTON })).toBeNull();
+    await act(async () => { fireEvent.click(within(unreadable).getByRole('button', { name: 'Check again' })); });
+    await waitFor(() => expect(api.checks()).toBe(1));
+    expect(api.enables).toEqual([]);
+    await waitFor(() => expect(screen.queryByTestId('needed-apis-unreadable')).toBeNull(), checkEnded);
   });
 });

@@ -316,3 +316,23 @@ export function neededApisLine(needed: { off: readonly string[]; unknown: boolea
   const labels = SETUP_APIS.filter(api => needed.off.includes(api.serviceName)).map(api => api.label);
   return labels.length === 1 ? `This turns on ${labels[0]} in this project.` : `This turns on ${apiList(labels)} in this project, one at a time.`;
 }
+
+/** The button while Soldeck reads which APIs are on, before it asks for any. */
+export const CHECKING_APIS_TEXT = 'Checking which APIs are on…';
+
+/** By the "Check again" button when the connection check could not read the list of APIs for another reason than Service Usage being off. */
+export const NEEDED_APIS_UNREADABLE_TEXT =
+  'Google did not say which APIs are on in this project, so Soldeck cannot tell whether the ones it needs are off. Check again in a minute.';
+
+/** The run turned Service Usage on, but the list of APIs still could not be read: it stopped rather than asking for every API. */
+export const APIS_LIST_UNREAD_TEXT =
+  'Service Usage is on, but Google did not say yet which of the other APIs are on, so Soldeck stopped there. Check again in a minute: the project card then names the ones still off.';
+
+/**
+ * Whether the connection check should run again after the button's run: something was turned
+ * on, or everything turned out on already (the notes were old). Not when nothing changed (all
+ * waiting for billing, for the user's confirmation, or refused): the check would say the same.
+ */
+export function recheckAfterApis(results: readonly SetupApiResult[]): boolean {
+  return results.some(result => result.state === 'turned_on') || allApisOn(results);
+}

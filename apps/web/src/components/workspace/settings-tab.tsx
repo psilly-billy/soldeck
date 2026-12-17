@@ -134,6 +134,18 @@ export function SettingsTab({
   const [error, setError] = useState('');
   const [checkingConnection, setCheckingConnection] = useState(false);
   const [connectionError, setConnectionError] = useState('');
+  /** "Turn on the APIs Soldeck needs" is running (or checking after it): "Check connection" waits. */
+  const [apisActive, setApisActive] = useState(false);
+  const showsConnection = scope === 'project' && activeSection === 'project' && !disconnected;
+  const verifying = target.status === 'verifying';
+
+  // The check runs in the background: read the project again until it ends, so "Checking…" turns
+  // into its result (as the project card does) instead of staying until the page is reloaded.
+  useEffect(() => {
+    if (!showsConnection || !verifying) return;
+    const timer = setInterval(() => router.refresh(), 2000);
+    return () => clearInterval(timer);
+  }, [showsConnection, verifying, router]);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(environment.name);
   const [renamePending, setRenamePending] = useState(false);
@@ -310,10 +322,12 @@ export function SettingsTab({
                     {checkConnectionReason && (
                       <p className="mt-2 text-xs text-muted-foreground">{checkConnectionReason}</p>
                     )}
-                    {!disconnected && target.status === 'healthy' && target.diagnostics?.length > 0 && (
-                      <div className="mt-3">
+                    {!disconnected && (
+                      // Mounted while a check runs (notes empty), so a run's lines and outcome stay; it offers only when healthy.
+                      <div className="mt-3 empty:hidden">
                         <TurnOnNeededApis cloudTargetId={target.id} project={target.displayName || target.projectId}
-                          notes={target.diagnostics} onChecked={() => router.refresh()} />
+                          notes={target.diagnostics ?? []} healthy={target.status === 'healthy'}
+                          onChecked={() => router.refresh()} onActiveChange={setApisActive} />
                       </div>
                     )}
                   </div>
@@ -322,7 +336,7 @@ export function SettingsTab({
                     size="sm"
                     variant="outline"
                     reason={checkConnectionReason}
-                    disabled={checkingConnection || target.status === 'verifying'}
+                    disabled={checkingConnection || target.status === 'verifying' || apisActive}
                     aria-busy={checkingConnection || target.status === 'verifying' || undefined}
                     onClick={() => void checkConnection()}
                   >

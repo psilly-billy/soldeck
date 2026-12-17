@@ -31,7 +31,7 @@ import { resourcesChangedSince, StaleScanNotice } from './scan-staleness';
 import { SystemBadge } from './system-resources';
 import { useProjectResources } from './use-project-resources';
 import { useWorkspace, type LiveDatabaseState } from './workspace-context';
-import { useConsoleHref } from '@/components/google-account';
+import { GoogleAccountNote, useConsoleHref } from '@/components/google-account';
 
 /* ------------------------------------------------------------------ */
 /* Estimated monthly cost (cost scans)                                 */
@@ -674,6 +674,7 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
                   <ConsoleLink href={conn.data.consoleUrl} label="GCP Billing" className="h-8 border border-border bg-card px-2.5" />
                 )}
               </div>
+              {conn?.data?.consoleUrl && <GoogleAccountNote />}
 
               {conn?.data && (
                 <p className="text-xs text-muted-foreground">
@@ -932,6 +933,7 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
                       </li>
                     );
                   })}
+                  <li className="list-none"><GoogleAccountNote className="text-[11px] text-muted-foreground" /></li>
                 </ul>
               ) : null}
             </Panel>

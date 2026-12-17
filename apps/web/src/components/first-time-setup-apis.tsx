@@ -16,7 +16,9 @@
  * - Soldeck's own "Are you sure?" for the project (a protected environment runs there): the user
  *   confirms in the project's APIs tab; the APIs after it are not asked.
  * When the list of APIs cannot be read (the Service Usage API itself is off), Service Usage is
- * turned on first and the list is read again, so the APIs already on are not asked.
+ * turned on first and the list is read again, so the APIs already on are not asked. The project
+ * card's button (TurnOnScope) names what it turns on: it asks only those (`only`), and stops after
+ * Service Usage when the list still cannot be read (`stopIfUnread`) rather than asking for all.
  * The run lives in this page: it stops when the page goes away (closing the browser, going back).
  * The same run serves the project card and Settings → Connection ("Turn on the APIs Soldeck
  * needs", turn-on-needed-apis.tsx). Decisions live in lib/first-time-setup.ts.
@@ -31,7 +33,7 @@ import { GoogleAccountNote, GoogleLink } from '@/components/google-account';
 import { Button } from '@/components/ui/button';
 import { ApiError, errorMessage, fetchJson, sendJson } from '@/lib/api';
 import {
-  apiRefusal, APIS_CONFIRM_TEXT, APIS_FAILED_TEXT, APIS_UNCONFIRMED_TEXT, apisUnconfirmed, billingWaitNote, plannedApis, recheckedApis,
+  apiRefusal, APIS_CONFIRM_TEXT, APIS_FAILED_TEXT, APIS_LIST_UNREAD_TEXT, APIS_UNCONFIRMED_TEXT, apisUnconfirmed, billingWaitNote, plannedApis, recheckedApis,
   retryOnReturn, RETURN_RETRY_MAX, termsIdOf, TERMS_RETURN_AUTO, TERMS_RETURN_MANUAL, type SetupApiResult, type SetupApiState,
 } from '@/lib/first-time-setup';
 import { projectHref } from '@/lib/workspace-urls';
@@ -52,6 +54,16 @@ export interface ApisRun extends ApisTarget {
   tosId: string;
   /** The API being asked now. */
   current: string | null;
+  /** Service Usage was turned on but the list still could not be read: the run stopped there (TurnOnScope.stopIfUnread). */
+  listUnread?: boolean;
+}
+
+/** What one run may ask for (the project card's button names it before the click). */
+export interface TurnOnScope {
+  /** Only these APIs (the ones the button's sentence named); the others, even if off, are left for the next check. */
+  only?: readonly string[];
+  /** After turning Service Usage on, stop when the list still cannot be read, instead of asking for every API. */
+  stopIfUnread?: boolean;
 }
 
 /** Only Google's own console pages are linked from a refusal. */
@@ -100,27 +112,36 @@ export async function enabledApis(cloudTargetId: string): Promise<Set<string> | 
 /**
  * The APIs step. `turnOn` reads which APIs are on, then asks for the others one by one; `onEnd`
  * is called when it stops (done, or at the terms). Once the component is gone nothing more is
- * asked and `onEnd` is not called (no late redirect after the user left).
+ * asked and `onEnd` is not called (no late redirect after the user left). `starting` is true
+ * while the list is first read, before any line shows. `checkAfter` (default true): when an API
+ * was turned on, the connection check is started here; a caller that runs the check itself (and
+ * waits for it) passes false, so it is started once.
  */
-export function useSetupApis(onEnd: (run: ApisRun) => void) {
+export function useSetupApis(onEnd: (run: ApisRun) => void, { checkAfter = true }: { checkAfter?: boolean } = {}) {
   const [run, setRun] = useState<ApisRun | null>(null);
+  const [starting, setStarting] = useState(false);
   const busy = useRef(false);
   const mounted = useRef(true);
   const ended = useRef(onEnd);
   ended.current = onEnd;
+  const checks = useRef(checkAfter);
+  checks.current = checkAfter;
 
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
 
-  const turnOn = useCallback(async (target: ApisTarget) => {
+  const turnOn = useCallback(async (target: ApisTarget, scope: TurnOnScope = {}) => {
     if (busy.current) return;
     busy.current = true;
+    setStarting(true);
     try {
       const listed = await enabledApis(target.cloudTargetId);
-      const results = plannedApis(listed);
       if (!mounted.current) return;
+      const only = scope.only ? new Set(scope.only) : null;
+      const results = plannedApis(listed).filter(api => !only || only.has(api.serviceName));
+      setStarting(false);
       let state: ApisRun = {
         cloudTargetId: target.cloudTargetId, displayName: target.displayName,
         status: 'running', results, termsUrl: GOOGLE_CLOUD_TERMS_URL, tosId: 'cloud', current: null,
@@ -151,6 +172,14 @@ export function useSetupApis(onEnd: (run: ApisRun) => void) {
           // APIs already on are shown as on and not asked.
           const enabled = await enabledApis(target.cloudTargetId);
           if (!mounted.current) return;
+          if (enabled === null && scope.stopIfUnread) {
+            // Still unreadable: the others are not asked blind. The next check names the ones off.
+            const asked = results.filter(rest => rest.state !== 'waiting');
+            state = { ...state, results: asked, listUnread: true };
+            results.splice(0, results.length, ...asked);
+            setRun(state);
+            break;
+          }
           for (const [later, rest] of results.entries()) {
             if (rest.state === 'waiting' && enabled?.has(rest.serviceName)) results[later] = { ...rest, state: 'on' };
           }
@@ -167,10 +196,11 @@ export function useSetupApis(onEnd: (run: ApisRun) => void) {
       state = { ...state, results: final, status: 'done', current: null };
       setRun(state);
       // The project card shows the connection check's notes: checked again, so the APIs show as on.
-      if (final.some(result => result.state === 'turned_on')) void startConnectionCheck(target.cloudTargetId).catch(() => {});
+      if (checks.current && final.some(result => result.state === 'turned_on')) void startConnectionCheck(target.cloudTargetId).catch(() => {});
       ended.current(state);
     } finally {
       busy.current = false;
+      if (mounted.current) setStarting(false);
     }
   }, []);
 
@@ -179,7 +209,7 @@ export function useSetupApis(onEnd: (run: ApisRun) => void) {
     if (!busy.current) setRun(null);
   }, []);
 
-  return { run, turnOn, reset, busy };
+  return { run, turnOn, reset, busy, starting };
 }
 
 function lineState(result: SetupApiResult, current: string | null) {
@@ -305,6 +335,9 @@ export function ApisOutcome({ run, cloudTargetId, again }: { run: ApisRun; cloud
       )}
       {run.status === 'done' && run.results.some(result => result.state === 'pending' || result.state === 'unconfirmed') && (
         <p role="status" className="text-[13px] text-foreground" data-testid="setup-apis-unconfirmed">{APIS_UNCONFIRMED_TEXT}</p>
+      )}
+      {run.status === 'done' && run.listUnread && (
+        <p role="status" className="text-[13px] text-foreground" data-testid="setup-apis-list-unread">{APIS_LIST_UNREAD_TEXT}</p>
       )}
       {run.status === 'done' && run.results.some(result => result.state === 'confirm') && (
         <p role="status" className="grid gap-1 rounded-xl border border-border bg-muted/30 px-3 py-2 text-[13px] text-foreground" data-testid="setup-apis-confirm">
