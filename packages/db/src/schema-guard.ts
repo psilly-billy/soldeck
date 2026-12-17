@@ -19,7 +19,7 @@ export class UnsupportedDatabaseError extends Error {
 export function newerDatabaseMessage(databaseVersion: number, codeVersion = DATABASE_SCHEMA_VERSION): string {
   return `This database was last used by a newer version of Soldeck (database schema version ${databaseVersion}; ` +
     `this version of Soldeck knows versions up to ${codeVersion}). An older Soldeck cannot run on a newer database. ` +
-    'Update this copy of Soldeck (git pull, then pnpm install), or restore the backup you took before upgrading ' +
+    'Update this copy of Soldeck to the latest release (docs/upgrading.md), or restore the backup you took before upgrading ' +
     'and run the version that made it. See docs/upgrading.md.';
 }
 

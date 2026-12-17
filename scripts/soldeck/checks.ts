@@ -892,7 +892,7 @@ export async function checkForUpdate(
     };
   }
   if (status.error) return { title, status: 'skip', detail: status.error };
-  return { title, status: 'pass', detail: `${status.current} is the newest release on the ${status.channel} channel` };
+  return { title, status: 'pass', detail: `no newer release on the ${status.channel} channel (this copy is ${status.current})` };
 }
 
 /** Doctor: reads the backups folder (read-only). */
