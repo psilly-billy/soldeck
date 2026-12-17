@@ -18,11 +18,19 @@ If your copy of Soldeck is a clean git clone of the official repository started 
 
 Versions before 0.1.0-alpha.2 have no Update button and no update notice: update to 0.1.0-alpha.2 [by hand](#update-by-hand) once; later releases can be installed from the app.
 
+When a newer release is available, an **Update available** chip appears at the bottom of the sidebar and links straight to **Settings → Updates**:
+
+![The Soldeck sidebar showing the Update available chip above System health](images/update-notice.png)
+
 ### How it works
+
+**Settings → Updates** shows your current version, what changed in the new release, and the button to install it:
+
+![The Updates section of Settings showing the installed version, the newer release with its release notes, Check now, and the Update button](images/update-settings.png)
 
 1. Open **Settings → Updates** (or click the **Update available** chip in the sidebar).
 2. Read the release notes, click **Update to <version>**, and confirm in the dialog.
-3. Soldeck checks the release tag and its signature, and waits for any running Google Cloud change to finish. It looks once more right before it stops: if a change started meanwhile, it waits again.
+3. Soldeck checks the release tag and its signature, and downloads the new version's packages while it keeps running, so it is stopped for less time (if that download fails, the update goes on and the install in step 5 downloads them). It then waits for any running Google Cloud change to finish. It looks once more right before it stops: if a change started meanwhile, it waits again.
 4. Soldeck stops its web app and worker the way Ctrl-C does (the worker finishes what it is doing), then backs up its local database into `backups/`. This backup is always taken, even with `SOLDECK_AUTO_BACKUP=off`, and the new version counts it as its backup before the schema upgrade. If it fails, the update does not start and Soldeck starts again on your current version.
 5. Soldeck switches to the new release, runs `pnpm install --frozen-lockfile`, builds the new web app, starts it, and checks that it comes up healthy.
 
@@ -39,6 +47,10 @@ When the new version does not answer within 10 minutes, Soldeck goes back to the
 - When the new version is ready, the page shows **Soldeck is back, on version <version>** and returns to **Settings → Updates**, where an **Updated to <version>** banner confirms the upgrade.
 - Your Google Cloud resources are never touched during an update.
 
+While Soldeck is stopped to install the new version, any Soldeck tab in your browser shows this progress page until Soldeck is ready again:
+
+![The Soldeck is updating page showing the version change, the current step Installing the new version, and the list of update steps](images/update-maintenance.png)
+
 ### What happens if an update fails
 
 Soldeck keeps a full log of every in-app update in `.local/logs/update.log`. What happens depends on how far the update got:
@@ -47,6 +59,10 @@ Soldeck keeps a full log of every in-app update in `.local/logs/update.log`. Wha
 - **Before the database schema changes (`rolled_back`):** if switching versions, installing packages, building, or starting fails before any database migration runs, Soldeck automatically returns to your previous version, restores its dependencies and build, restarts, and shows **The update did not finish; Soldeck is back on <version>**.
 - **After the database schema changes (`failed_after_migration`):** older code cannot run on a newer schema, so Soldeck does not restore the database automatically. It shows the backup file taken before the update and the exact commands to restore it; see [If something goes wrong: roll back](#if-something-goes-wrong-roll-back).
 - **If automatic rollback fails (`needs_manual_repair`):** Soldeck shows the exact terminal commands to return your folder to a working state. It also stops there, without touching git, when something else moved the folder to another commit during the update.
+
+If an update stops before the database changes, Soldeck returns to your previous version on its own and shows what happened along with the backup it took:
+
+![The update status page after a failed update rolled back, showing Soldeck is back on the previous version, the reason it stopped, the database backup file, and a link to Settings → Updates](images/update-rolled-back.png)
 
 After `failed_after_migration` or `needs_manual_repair`, every `pnpm start` prints the repair steps again until Soldeck starts and answers ready.
 

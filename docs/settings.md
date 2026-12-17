@@ -168,6 +168,10 @@ Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm sta
 - **Install.** Shows this install's id with **Copy**, and what to do after restoring or copying a database. See [Multiple installs](multiple-installs.md).
 - **Updates.** Shows the installed version, release channel, when Soldeck last checked for updates, and any newer release with its date and release notes. Click **Check now** to check immediately, or set `SOLDECK_UPDATE_CHECK=off` in `.env` to turn update checks off. See [Upgrade Soldeck](upgrading.md).
 
+  When a newer release is ready to install, the **Updates** section shows its release notes and the button to update from the app:
+
+  ![The Updates section of Settings showing the installed version, the newer release with its release notes, Check now, and the Update button](images/update-settings.png)
+
 **System health** at the bottom of the sidebar shows whether Soldeck is ready: the database, schema version, worker, local-only configuration, Google sign-in and the newest local backup. See [Back up and restore](backup-and-restore.md).
 
 ## Running a second copy

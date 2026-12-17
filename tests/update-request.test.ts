@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { ActiveWork } from '../scripts/soldeck/stop-warning';
 import type { UpdateStatus } from '../scripts/soldeck/update-check';
-import { runUpdateRequest, type UpdateBackup, type UpdateRequestContext } from '../scripts/soldeck/update-request';
+import { PREFETCH_MESSAGE, runUpdateRequest, type UpdateBackup, type UpdateRequestContext, type UpdateRequestDeps } from '../scripts/soldeck/update-request';
 import { cancelFile, readState, writeJsonAtomic, writeState } from '../scripts/soldeck/updater/state.mjs';
 import { restoreAfterMigrationCommands } from '../scripts/soldeck/updater/rollback.mjs';
 
@@ -42,7 +42,7 @@ const status = {
 
 function context(options: {
   work?: ActiveWork[]; onWork?: (call: number) => void; backup?: () => Promise<UpdateBackup>; onSend?: (message: Record<string, unknown>) => void;
-  env?: Record<string, string>;
+  env?: Record<string, string>; prefetch?: UpdateRequestDeps['prefetch'];
 } = {}): UpdateRequestContext {
   const work = [...(options.work ?? [clear, clear])];
   let calls = 0;
@@ -62,6 +62,10 @@ function context(options: {
     deps: {
       recheck: async () => status,
       prepare: async () => ({ version: TO, tagName: `v${TO}`, ref: `refs/soldeck-update/v${TO}`, commit: 'b'.repeat(40), oldHead: 'a'.repeat(40), oldBranch: 'main' }),
+      prefetch: options.prefetch ?? (async () => {
+        events.push('prefetch');
+        return { ok: true };
+      }),
       activeWork: async () => {
         calls++;
         options.onWork?.(calls);
@@ -84,8 +88,8 @@ const request = { id: 'u1', version: TO };
 describe('an update request in start.ts', () => {
   test('no work twice, then the web app and worker stop, then the backup, then the handoff and exit code 75', async () => {
     expect(await runUpdateRequest(context(), request)).toBe('backing_up');
-    expect(events).toEqual(['look', 'look', 'stop', 'backup', 'exit 75']);
-    expect(phases()).toEqual(['preparing', 'waiting_for_work', 'stopping', 'backing_up', 'backing_up']);
+    expect(events).toEqual(['prefetch', 'look', 'look', 'stop', 'backup', 'exit 75']);
+    expect(phases()).toEqual(['preparing', 'preparing', 'waiting_for_work', 'stopping', 'backing_up', 'backing_up']);
     const handoff = sent.find(message => message.type === 'handoff') as { record: Record<string, unknown> };
     expect(handoff.record).toMatchObject({ phase: 'backing_up', backupFile: 'backups/before.dump', restoreCommands: ['pg_restore backups/before.dump'] });
     expect(readState(root)).toMatchObject({ phase: 'backing_up', backupFile: 'backups/before.dump' });
@@ -93,13 +97,13 @@ describe('an update request in start.ts', () => {
 
   test('work that appears at the last look sends it back to waiting; it goes on once there is none twice', async () => {
     expect(await runUpdateRequest(context({ work: [clear, busy, busy, clear, clear] }), request)).toBe('backing_up');
-    expect(events).toEqual(['look', 'look', 'look', 'look', 'look', 'stop', 'backup', 'exit 75']);
+    expect(events).toEqual(['prefetch', 'look', 'look', 'look', 'look', 'look', 'stop', 'backup', 'exit 75']);
   });
 
   test('a cancel that comes during the last look is honoured: nothing stops', async () => {
     const ctx = context({ onWork: call => { if (call === 2) writeJsonAtomic(cancelFile(root), { id: 'u1' }); } });
     expect(await runUpdateRequest(ctx, request)).toBe('cancelled');
-    expect(events).toEqual(['look', 'look']);
+    expect(events).toEqual(['prefetch', 'look', 'look']);
     expect(exitCode).toBeNull();
   });
 
@@ -130,8 +134,55 @@ describe('an update request in start.ts', () => {
     const ctx = context();
     ctx.stopForUpdate = async () => { events.push('stop'); interrupted = true; };
     expect(await runUpdateRequest(ctx, request)).toBe('failed_before_stop');
-    expect(events).toEqual(['look', 'look', 'stop', 'exit 130']);
+    expect(events).toEqual(['prefetch', 'look', 'look', 'stop', 'exit 130']);
     expect(sent.map(message => message.type)).not.toContain('restart');
+  });
+});
+
+describe('the new version\'s packages, downloaded while the app runs', () => {
+  test('after the release is checked, with the release, while the app says so; then the update goes on', async () => {
+    let during: ReturnType<typeof readState> = null;
+    let given: unknown;
+    const ctx = context({
+      prefetch: async release => {
+        given = release;
+        during = readState(root);
+        events.push('prefetch');
+        return { ok: true, code: 0 };
+      },
+    });
+    expect(await runUpdateRequest(ctx, request)).toBe('backing_up');
+    expect(given).toMatchObject({ commit: 'b'.repeat(40), version: TO });
+    expect(during).toMatchObject({ phase: 'preparing', message: PREFETCH_MESSAGE });
+    expect(PREFETCH_MESSAGE).toMatch(/^Downloading the new version's packages/);
+    // The message belongs to that step only.
+    expect(readState(root)?.message).toBeUndefined();
+    expect(events[0]).toBe('prefetch');
+  });
+
+  test('a download that fails, or throws, does not stop the update', async () => {
+    expect(await runUpdateRequest(context({ prefetch: async () => ({ ok: false, detail: 'exit code 1' }) }), request)).toBe('backing_up');
+    writeState(root, { id: 'u1', phase: 'requested', from: '0.1.0-alpha.1', to: TO, startedAt: AT, updatedAt: AT });
+    expect(await runUpdateRequest(context({ prefetch: async () => { throw new Error('no disk space'); } }), request)).toBe('backing_up');
+    expect(readFileSync(join(root, '.local', 'logs', 'update.log'), 'utf8')).toContain('not downloaded ahead (no disk space)');
+    expect(exitCode).toBe(75);
+  });
+
+  test('a cancel while it downloads stops the download, and the update ends cancelled with nothing stopped', async () => {
+    let aborted = false;
+    const ctx = context({
+      prefetch: (_release, _log, signal) => new Promise(done => {
+        writeJsonAtomic(cancelFile(root), { id: 'u1' });
+        signal.addEventListener('abort', () => {
+          aborted = true;
+          done({ ok: false, code: null, detail: 'it was stopped' });
+        }, { once: true });
+      }),
+    });
+    expect(await runUpdateRequest(ctx, request)).toBe('cancelled');
+    expect(aborted).toBe(true);
+    expect(events).toEqual([]);
+    expect(exitCode).toBeNull();
   });
 });
 

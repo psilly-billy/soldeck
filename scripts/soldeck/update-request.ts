@@ -5,7 +5,9 @@
 // with the code that is installed now (never the release's):
 // - preparing: the release list is asked again (the release must still be the newest), this copy is checked (a clean
 //   clone of the official repository, started by pnpm start, no other start of this folder), and the release tag is
-//   fetched and checked (updater/git-release.mjs: signed by a release key, a fast-forward of this copy, ...);
+//   fetched and checked (updater/git-release.mjs: signed by a release key, a fast-forward of this copy, ...). Then
+//   the new version's packages are downloaded into pnpm's store (updater/prefetch.mjs), so the install after the
+//   stop has less to do. Only a help: when it fails the update goes on, and a cancel stops it;
 // - waiting_for_work: running work in Google Cloud (stop-warning.ts's ACTIVE_WORK_QUERIES) is waited for: none,
 //   twice two seconds apart, looked at again right before anything stops. The user can cancel until here
 //   (`.local/update/cancel.json`), and a cancel is looked for once more after `stopping` is written;
@@ -28,6 +30,8 @@ import { otherRunningStarts } from './start-build';
 import { readActiveWorkViaUrl, type ActiveWork } from './stop-warning';
 import { getUpdateStatus, type UpdateStatus } from './update-check';
 import { prepareRelease, type PreparedRelease } from './updater/git-release.mjs';
+import { pnpmCommand } from './updater/install.mjs';
+import { prefetchPackages, type PrefetchResult } from './updater/prefetch.mjs';
 import { isReleaseVersion } from './updater/version.mjs';
 import {
   cancelRequested, clearRequests, LAUNCHER_PROTOCOL, LAUNCHER_PROTOCOL_SETTING, logLine, nextStep, readState, takeRequest,
@@ -121,6 +125,8 @@ export interface UpdateRequestDeps {
   /** The release list asked again, and this copy checked; without the update that runs. */
   recheck(): Promise<UpdateStatus>;
   prepare(version: string, current: string, log: (line: string) => void): Promise<PreparedRelease>;
+  /** Downloads the release's packages ahead (best effort; never throws). `signal`: the update was cancelled. */
+  prefetch(release: PreparedRelease, log: (line: string) => void, signal: AbortSignal): Promise<PrefetchResult>;
   activeWork(): Promise<ActiveWork>;
   backup(): Promise<UpdateBackup>;
   keyHash(): string;
@@ -143,6 +149,11 @@ export interface UpdateRequestContext {
   say(line: string): void;
   deps?: Partial<UpdateRequestDeps>;
 }
+
+/** What the app shows while the new version's packages download. */
+export const PREFETCH_MESSAGE = 'Downloading the new version\'s packages while Soldeck keeps running, so it is stopped for less time.';
+/** How often a cancel (or a stop of Soldeck) is looked for while the packages download. */
+const PREFETCH_WATCH_MS = 500;
 
 const firstLine = (error: unknown) => (error instanceof Error ? error.message : String(error)).split(/\r?\n/)[0]!.slice(0, 500);
 
@@ -195,6 +206,12 @@ function defaultDeps(ctx: UpdateRequestContext): UpdateRequestDeps {
       });
     },
     prepare: (version, current, log) => prepareRelease({ rootDir: ctx.rootDir, version, current, log }),
+    prefetch: (release, log, signal) => prefetchPackages({
+      rootDir: ctx.rootDir, commit: release.commit, pnpm: pnpmCommand(ctx.env),
+      // The same environment the install after the stop gets (process.env), not .env merged in: nothing in the
+      // download needs Soldeck's settings or its database password.
+      env: process.env, signal, log,
+    }),
     activeWork: () => readActiveWorkViaUrl(databaseUrlFromEnv(ctx.env), ctx.rootDir),
     backup: () => backupBeforeUpdate(ctx.rootDir, ctx.env),
     keyHash: () => {
@@ -262,6 +279,23 @@ export async function runUpdateRequest(ctx: UpdateRequestContext, request: { id:
     }
     if (!status.canUpdate.ok) return end({ type: 'fail', message: status.canUpdate.reason ?? 'This copy cannot be updated from the app.' });
     const release = await deps.prepare(request.version, record.from, log);
+    if (cancelled()) return end({ type: 'cancel', message: 'Cancelled. Nothing was changed.' });
+    if (ctx.isStopping()) return end({ type: 'fail', message: 'Soldeck is stopping.' });
+    // The packages of the new version, downloaded now while the app runs (the install after the stop then finds
+    // them). A failure only means the install downloads them later; a cancel or a stop of Soldeck ends it.
+    move({ type: 'note', patch: {}, message: PREFETCH_MESSAGE });
+    ctx.say('Downloading the new version\'s packages while Soldeck keeps running...');
+    const stopPrefetch = new AbortController();
+    const watch = setInterval(() => {
+      if (cancelled() || ctx.isStopping()) stopPrefetch.abort();
+    }, PREFETCH_WATCH_MS);
+    try {
+      await deps.prefetch(release, log, stopPrefetch.signal);
+    } catch (error) {
+      log(`The new version's packages were not downloaded ahead (${firstLine(error)}); the install after the stop downloads them.`);
+    } finally {
+      clearInterval(watch);
+    }
     if (cancelled()) return end({ type: 'cancel', message: 'Cancelled. Nothing was changed.' });
     if (ctx.isStopping()) return end({ type: 'fail', message: 'Soldeck is stopping.' });
     move({ type: 'ok', patch: { commit: release.commit, oldHead: release.oldHead, oldBranch: release.oldBranch } });
