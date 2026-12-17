@@ -42,7 +42,7 @@ const APIS_UNREADABLE_PERMISSION = /serviceusage\.services\.list/;
  * Google's own words for an API that is off (reason SERVICE_DISABLED), as notes stored before the
  * Service Usage note existed carry them after APIS_UNREADABLE_NOTE.
  */
-const SERVICE_DISABLED_TEXT = /\bSERVICE_DISABLED\b|\bhas not been used in project \S+ before or it is disabled\b/i;
+const SERVICE_DISABLED_TEXT = /\bSERVICE_DISABLED\b|\bhas not been used in project \S+ before or it is disabled\b|\(serviceusage\.googleapis\.com\) is turned off\b/i;
 const SERVICE_USAGE = 'serviceusage.googleapis.com';
 
 export interface NeededApis {

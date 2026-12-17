@@ -142,7 +142,14 @@ test('an API that needs billing in a project without it: billing_required, not a
   await expect(failure).rejects.toThrow(/^Billing is turned off for example-project, or it has no billing account\./);
 });
 
-test('the likely real billing sentence, with no ErrorInfo at all, is billing_required too (assumed form)', async () => {
+test('Google\'s real billing refusal (captured from a new account) is billing_required', async () => {
+  const { adapter, fetcher } = setup();
+  const real = (await import('./fixtures/google-billing-required.json')).default;
+  fetcher.mockResolvedValueOnce(Response.json(real, { status: 400 }));
+  await expect(adapter.enableService(projectId, 'run.googleapis.com')).rejects.toMatchObject({ code: 'billing_required', status: 400 });
+});
+
+test('the billing sentence alone, with no ErrorInfo at all, is billing_required too', async () => {
   const { adapter, fetcher } = setup();
   fetcher.mockResolvedValueOnce(Response.json({ error: {
     code: 400, status: 'FAILED_PRECONDITION',

@@ -163,7 +163,7 @@ describe('the APIs the setup turns on', () => {
     expect([...ALL].sort()).toEqual([...requiredGcpApis].sort());
     expect(new Set(ALL).size).toBe(ALL.length);
     expect(SETUP_APIS_LINE).toBe('Soldeck will also turn on the Google Cloud APIs it needs: Service Usage, Cloud Resource Manager, Cloud Storage, Cloud Run, Cloud SQL and Secret Manager.');
-    expect(SETUP_APIS_BILLING_LINE).toBe('Without billing, Google refuses some of them (usually Cloud Run, Cloud SQL and Secret Manager); Soldeck shows which.');
+    expect(SETUP_APIS_BILLING_LINE).toBe('Without billing, Google refuses some of them (usually Cloud Run and Secret Manager); Soldeck shows which.');
     expect(apiList(['A'])).toBe('A');
     expect(apiList(['A', 'B'])).toBe('A and B');
   });

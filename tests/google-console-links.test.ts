@@ -85,3 +85,11 @@ describe('neededApisOff: what the connection check says about the APIs Soldeck n
       'This turns on Service Usage first, so Soldeck can see which APIs are on, then whichever of Cloud Resource Manager, Cloud Storage, Cloud Run, Cloud SQL and Secret Manager are off.');
   });
 });
+
+it('a check stored by the previous version, with Soldeck\'s own "Service Usage is turned off" sentence, still offers Service Usage first', () => {
+  const notes = [
+    'Your Google account has full control in soldeck-project-836733.',
+    'Soldeck could not see which Google Cloud APIs are on in this project. The Service Usage API (serviceusage.googleapis.com) is turned off in soldeck-project-836733. Turn it on in APIs, then try again.',
+  ];
+  expect(neededApisOff(notes)).toMatchObject({ unknown: true, unreadable: false });
+});

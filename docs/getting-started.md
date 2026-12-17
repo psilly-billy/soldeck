@@ -122,7 +122,7 @@ If your Google account has no Google Cloud projects yet, the start page shows a 
 
 Google keeps two steps on its own pages, so Soldeck cannot do them for you. Each link opens Google as the account Soldeck uses, and notes underneath: "Make sure Google shows you signed in as `<email>` on that page."
 
-1. **Create a billing account.** Deploying services or databases to Google Cloud needs a billing account. If your account does not have one yet, click **Open Google's free trial page** (Google's free trial gives new accounts free credit and asks for a card). Soldeck checks by itself until the new billing account appears and moves on to the summary. You can click **Skip for now: create the project without billing** to look around first, though Google usually refuses Cloud Run, Cloud SQL and Secret Manager until billing is linked; Soldeck shows which.
+1. **Create a billing account.** Deploying services or databases to Google Cloud needs a billing account. If your account does not have one yet, click **Open Google's free trial page** (Google's free trial gives new accounts free credit and asks for a card). Soldeck checks by itself until the new billing account appears and moves on to the summary. You can click **Skip for now: create the project without billing** to look around first, though Google usually refuses Cloud Run and Secret Manager until billing is linked; Soldeck shows which.
 
    ![The Set up billing first step: link to Google's free trial page, automatic check status, Skip for now, and Check now](images/first-time-setup-billing.png)
 

@@ -41,11 +41,10 @@ export function newAccountTermsError(serviceName: string) {
 }
 
 /**
- * A billing refusal for turning on an API in a project without billing (HTTP 400). ASSUMED, not
- * captured: no real account's answer has been recorded yet. Its sentence is the one Google is likely
- * to send ("Billing account for project '…' is not found. Billing must be enabled for activation of
- * service(s) '…' to proceed."), with an ErrorInfo reason as Service Usage uses for its other
- * refusals. The real adapter's reading accepts the sentence with or without the ErrorInfo.
+ * A billing refusal for turning on an API in a project without billing (HTTP 400), shaped like the
+ * answer captured from a real new account (tests/fixtures/google-billing-required.json): the
+ * sentence, a PreconditionFailure of type googleapis.com/billing-enabled and ErrorInfo reason
+ * UREQ_PROJECT_BILLING_NOT_FOUND.
  */
 export function billingRequiredError(projectId: string, serviceName: string) {
   return {
@@ -54,10 +53,14 @@ export function billingRequiredError(projectId: string, serviceName: string) {
     status: 'FAILED_PRECONDITION',
     details: [
       {
+        '@type': 'type.googleapis.com/google.rpc.PreconditionFailure',
+        violations: [{ type: 'googleapis.com/billing-enabled', subject: `?error_code=390001&project=000000000000&services=${serviceName}` }],
+      },
+      {
         '@type': 'type.googleapis.com/google.rpc.ErrorInfo',
         reason: 'UREQ_PROJECT_BILLING_NOT_FOUND',
-        domain: 'serviceusage.googleapis.com',
-        metadata: { services: serviceName, projectNumber: '000000000000', consumer: `projects/${projectId}` },
+        domain: 'serviceusage.googleapis.com/billing-enabled',
+        metadata: { project: '000000000000', services: serviceName, consumer: `projects/${projectId}` },
       },
     ],
   };
@@ -71,7 +74,9 @@ export interface FakeNewAccountApis {
 }
 
 /** The APIs this fake refuses without billing: an expectation of what Google does, not a list Soldeck relies on. */
-const NEEDS_BILLING = new Set(['run.googleapis.com', 'sqladmin.googleapis.com', 'secretmanager.googleapis.com']);
+// Seen with a real new account without billing (2026-12-17): Cloud Run and Secret Manager were refused,
+// Cloud SQL Admin, Storage, Resource Manager and Service Usage turned on.
+const NEEDS_BILLING = new Set(['run.googleapis.com', 'secretmanager.googleapis.com']);
 
 export class FakeServiceUsageAdapter implements ServiceUsagePort {
   private readonly projects = new Map<string, Set<string>>();

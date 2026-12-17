@@ -191,7 +191,7 @@ export const SETUP_APIS_LINE = `Soldeck will also turn on the Google Cloud APIs 
  * applies: every API is asked for, and each line says what Google answered.
  */
 export const SETUP_APIS_BILLING_LINE =
-  'Without billing, Google refuses some of them (usually Cloud Run, Cloud SQL and Secret Manager); Soldeck shows which.';
+  'Without billing, Google refuses some of them (usually Cloud Run and Secret Manager); Soldeck shows which.';
 
 /**
  * - `on`: it was on already (nothing was asked);
