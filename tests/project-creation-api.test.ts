@@ -893,9 +893,10 @@ describe('a brand-new Google Cloud user: the Terms of Service not accepted yet',
     expect(body.billingNote).toBe(`Soldeck could not list your billing accounts: ${TERMS_NOT_ACCEPTED_MESSAGE}`);
   });
 
-  test('the fake new account (SOLDECK_FAKE_NEW_ACCOUNT): no billing at first, one appears later; the first creation is refused for the terms', async () => {
+  test('the fake new account (SOLDECK_FAKE_NEW_ACCOUNT): no billing at first, one appears later; with termsRefusals the first creation is refused for the terms', async () => {
     let now = 1_000_000;
-    const creator = new FakeProjectCreationAdapter({ newAccount: { billingAppearsAfterMs: 20_000, now: () => now } });
+    // A real new account is asked for the terms on its first API, not here; the fake can still refuse creations for them.
+    const creator = new FakeProjectCreationAdapter({ newAccount: { billingAppearsAfterMs: 20_000, termsRefusals: 1, now: () => now } });
     const context = setup();
     const deps: ProjectCreationDependencies = { ...context.deps, creator };
     const routes = projectCreationRoutes(async () => deps);

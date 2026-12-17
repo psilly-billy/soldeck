@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { databaseRecoveryConsoleLinks, type describeAdminMutation } from './database-manage-model';
 import { Field } from './primitives';
+import { useConsoleHref } from '@/components/google-account';
 
 type RecoveryPanelMode =
   | null
@@ -19,9 +20,10 @@ type RecoveryPanelMode =
   | 'complete_manual';
 
 function ConsoleLink({ href, label }: { href: string; label: string }) {
+  const consoleHref = useConsoleHref();
   return (
     <a
-      href={href}
+      href={consoleHref(href)}
       target="_blank"
       rel="noreferrer"
       className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2"

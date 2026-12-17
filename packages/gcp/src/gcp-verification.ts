@@ -1,5 +1,5 @@
 import {
-  GCP_CAPABILITIES, requiredGcpApis,
+  API_OFF_NOTES, APIS_UNREADABLE_NOTE, GCP_CAPABILITIES, requiredGcpApis,
   type AccountAccessPort, type CloudExecutionPort, type CloudTarget, type GcpProjectAccess, type ProjectLifecyclePort,
   type VerificationResult,
 } from '@soldeck/core';
@@ -10,14 +10,7 @@ import { GcpUserTokenProvider } from './gcp-token-provider';
 import { GcpCredentialsError } from './gcp-user-credentials';
 
 /** What each API Soldeck uses is for, as the note shown when it is off. */
-const API_PURPOSE: Readonly<Record<(typeof requiredGcpApis)[number], string>> = {
-  'serviceusage.googleapis.com': 'Service Usage API is off: needed to see and turn on APIs.',
-  'cloudresourcemanager.googleapis.com': 'Cloud Resource Manager API is off: needed to read the project and who can access it.',
-  'run.googleapis.com': 'Cloud Run API is off: needed to deploy services and jobs.',
-  'sqladmin.googleapis.com': 'Cloud SQL Admin API is off: needed for databases.',
-  'secretmanager.googleapis.com': 'Secret Manager API is off: needed for secrets.',
-  'storage.googleapis.com': 'Cloud Storage API is off: needed for buckets and for the private bucket where Soldeck keeps its records.',
-};
+const API_PURPOSE: Readonly<Record<(typeof requiredGcpApis)[number], string>> = API_OFF_NOTES;
 
 type Tokens = Pick<GcpUserTokenProvider, 'requestJson'>;
 
@@ -97,8 +90,19 @@ export class GcpVerificationAdapter implements CloudExecutionPort {
       return requiredGcpApis.filter(api => states.get(api) !== 'ENABLED').map(api => API_PURPOSE[api]);
     } catch (error) {
       if (error instanceof GcpCredentialsError) return [error.message];
+      // The Service Usage API itself is off: its own note, so the card offers to turn it on. Any
+      // other failure (429, 5xx, no network) is only "could not see", with Google's reason.
+      if (isServiceUsageOff(error)) return [API_OFF_NOTES['serviceusage.googleapis.com']];
       const detail = error instanceof GcpApiError ? ` ${error.message}` : '';
-      return [`Soldeck could not see which Google Cloud APIs are on in this project.${detail}`];
+      return [`${APIS_UNREADABLE_NOTE}${detail}`];
     }
   }
+}
+
+/** Google's answer when the Service Usage API is off: 403 with reason SERVICE_DISABLED (or, with no reason, its sentence). */
+function isServiceUsageOff(error: unknown): boolean {
+  if (!(error instanceof GcpApiError) || error.status !== 403) return false;
+  if (error.service && error.service !== 'serviceusage.googleapis.com') return false;
+  if (error.reason !== undefined) return error.reason === 'SERVICE_DISABLED';
+  return /\bhas not been used in project \S+ before or it is disabled\b/i.test(error.message);
 }

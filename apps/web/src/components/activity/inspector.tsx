@@ -45,6 +45,8 @@ import { CodeBlock, DiffChips, InlineAlert, StatusBadge } from '@/components/wor
 import type { ActivityTimelineEvent } from './activity-timeline';
 import type { InspectHint } from './use-inspector';
 import { ACTIVE_OPERATION_STATES } from '@/lib/active-states';
+import { GoogleAccountNote, useConsoleHref } from '@/components/google-account';
+import { isAccountPage } from '../../../../../packages/core/src/google-console-links';
 
 const OPERATION_POLL_MS = 3000;
 const DEPLOYMENT_POLL_MS = 5000;
@@ -124,6 +126,7 @@ function SectionLabel({ children }: { children: ReactNode }) {
 }
 
 function ActionLink({ link, className }: { link: InspectorLink; className?: string }) {
+  const consoleHref = useConsoleHref();
   if (link.removed) {
     // The page is gone: say so instead of linking to a 404.
     return (
@@ -134,9 +137,12 @@ function ActionLink({ link, className }: { link: InspectorLink; className?: stri
   }
   if (link.external) {
     return (
-      <a href={link.href} target="_blank" rel="noreferrer" className={cn(LINK, 'inline-flex w-fit items-center gap-1', className)}>
-        {link.label}<ArrowUpRight size={12} aria-hidden="true" />
-      </a>
+      <>
+        <a href={consoleHref(link.href)} target="_blank" rel="noreferrer" className={cn(LINK, 'inline-flex w-fit items-center gap-1', className)}>
+          {link.label}<ArrowUpRight size={12} aria-hidden="true" />
+        </a>
+        {isAccountPage(link.href) && <GoogleAccountNote />}
+      </>
     );
   }
   return (

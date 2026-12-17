@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check, Copy, Info, LoaderCircle, Power, PowerOff } from 'lucide-react';
-import type { ApiMutationResult } from '@soldeck/core';
+import { Check, Copy, ExternalLink, Info, LoaderCircle, Power, PowerOff } from 'lucide-react';
+import { GOOGLE_CLOUD_TERMS_URL, type ApiMutationResult } from '@soldeck/core';
 import { ApiError, errorMessage, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
+import { GoogleAccountNote, useConsoleHref } from '@/components/google-account';
 import { Sensitive } from '@/components/sensitive';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
@@ -22,7 +23,14 @@ interface ApiErrorPayload {
     recommendedRole?: string;
     gcloudCommand?: string;
     dependentServices?: string[];
+    /** Google's page for accepting its terms (code `terms_not_accepted`). */
+    termsUrl?: string;
   };
+}
+
+/** Only Google's own pages are linked from a refusal. */
+function googleTermsUrl(url: string | undefined): string | null {
+  return url && /^https:\/\/console\.(?:developers|cloud)\.google\.com\//.test(url) ? url : null;
 }
 
 /**
@@ -50,6 +58,7 @@ export function ApiMutationDialog({
   caution?: string | null;
   onCompleted: (result: ApiMutationResult) => void;
 }) {
+  const consoleHref = useConsoleHref();
   const [serviceConfirm, setServiceConfirm] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ApiErrorPayload | null>(null);
@@ -167,6 +176,15 @@ export function ApiMutationDialog({
           {error && (
             <InlineAlert tone="danger" title={error.error ?? 'Could not change API'}>
               <div className="grid gap-2 text-xs">
+                {error.code === 'terms_not_accepted' && (
+                  <p>
+                    <a href={consoleHref(googleTermsUrl(error.details?.termsUrl) ?? GOOGLE_CLOUD_TERMS_URL)} target="_blank" rel="noopener noreferrer"
+                      className={buttonVariants({ variant: 'outline', size: 'xs' })} data-testid="api-terms-link">
+                      Open Google&apos;s terms page<ExternalLink className="size-3" aria-hidden="true" />
+                    </a>
+                    <GoogleAccountNote className="mt-1 text-xs text-muted-foreground" />
+                  </p>
+                )}
                 {error.details?.requiredPermission && (
                   <p>
                     Missing permission: <code className="font-mono">{error.details.requiredPermission}</code>

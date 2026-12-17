@@ -2,16 +2,18 @@
 
 /**
  * The projects Soldeck manages. Each card shows the read-only check's notes and what the
- * signed-in Google account can do there. Adding projects happens on "Add projects" (`/?add=1`),
+ * signed-in Google account can do there; when APIs Soldeck needs are off, a button turns them on
+ * (TurnOnNeededApis). Adding projects happens on "Add projects" (`/?add=1`),
  * which lists every project the account can see; connecting changes nothing in Google Cloud.
  */
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, Cloud, MapPin, Plus, RefreshCw } from 'lucide-react';
-import type { CloudTarget, DisconnectedProjectEnvironments } from '@soldeck/core';
+import { splitVerificationNotes, type CloudTarget, type DisconnectedProjectEnvironments } from '@soldeck/core';
 import { AccessLevelBadge, CapabilityChips } from '@/components/capability-chips';
 import { useProjectAccess } from '@/components/project-access';
 import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
+import { TurnOnNeededApis } from '@/components/turn-on-needed-apis';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { errorMessage, fetchJson } from '@/lib/api';
@@ -56,6 +58,16 @@ export function CloudTargets({ disconnectedProjects = [] }: { disconnectedProjec
   const [targets, setTargets] = useState<CloudTarget[] | null>(null);
   const [error, setError] = useState('');
   const [pending, setPending] = useState('');
+  /** Projects whose "Turn on the APIs Soldeck needs" run is in progress: their "Check again" waits for it. */
+  const [apisActive, setApisActive] = useState<ReadonlySet<string>>(() => new Set());
+  const apisActiveChange = useCallback((targetId: string, active: boolean) => {
+    setApisActive(current => {
+      if (current.has(targetId) === active) return current;
+      const next = new Set(current);
+      if (active) next.add(targetId); else next.delete(targetId);
+      return next;
+    });
+  }, []);
   const hasVerifying = targets?.some(target => target.status === 'verifying');
   const disconnectedKey = disconnectedProjects.map(project => project.id).join(',');
 
@@ -144,17 +156,20 @@ export function CloudTargets({ disconnectedProjects = [] }: { disconnectedProjec
               </div>
             </CardHeader>
             <CardContent className="grid gap-3 px-5 pb-5">
-              {target.diagnostics.length > 0 && (
-                <ul className="diagnostics relative z-10" aria-live="polite">
-                  {target.diagnostics.map(message => <li key={message}>{message}</li>)}
-                </ul>
-              )}
+              <VerificationNotes notes={target.diagnostics} />
+              {/* Mounted while a check runs (notes empty), so a run's lines and outcome stay; it offers only when healthy. */}
+              <div className="relative z-10 empty:hidden">
+                <TurnOnNeededApis cloudTargetId={target.id} project={target.displayName || target.projectId} notes={target.diagnostics}
+                  healthy={target.status === 'healthy'}
+                  onChecked={() => refresh().catch(() => {})}
+                  onActiveChange={active => apisActiveChange(target.id, active)} />
+              </div>
               <div className="relative z-10">
                 <ProjectAccessSummary target={target} />
               </div>
               <div className="relative z-10 flex flex-wrap items-center gap-2 border-t border-border pt-4">
                 <Button variant="outline" className="secondary" type="button"
-                  disabled={pending === target.id || target.status === 'verifying'}
+                  disabled={pending === target.id || target.status === 'verifying' || apisActive.has(target.id)}
                   onClick={() => void checkAgain(target.id)}>
                   <RefreshCw size={13} aria-hidden="true" />{target.status === 'failed' ? 'Try again' : 'Check again'}
                 </Button>
@@ -163,6 +178,28 @@ export function CloudTargets({ disconnectedProjects = [] }: { disconnectedProjec
           </Card>
         ))}
       </section>
+    </>
+  );
+}
+
+/**
+ * The connection check's notes: what the account can do in the project as information, and the
+ * problems (an API that is off, a project it cannot see) in the red list below it.
+ */
+function VerificationNotes({ notes }: { notes: readonly string[] }) {
+  const { info, problems } = splitVerificationNotes(notes);
+  return (
+    <>
+      {info.length > 0 && (
+        <div className="relative z-10 grid gap-1 text-[13px] text-foreground" data-testid="verification-info" aria-live="polite">
+          {info.map(message => <p key={message}>{message}</p>)}
+        </div>
+      )}
+      {problems.length > 0 && (
+        <ul className="diagnostics relative z-10 !mt-0" aria-live="polite" data-testid="verification-problems">
+          {problems.map(message => <li key={message}>{message}</li>)}
+        </ul>
+      )}
     </>
   );
 }

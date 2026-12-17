@@ -195,6 +195,15 @@ export function apisToTurnOnNote(projectId: string, apis: readonly string[]): st
   return apis.map(api => `When you apply this change, Soldeck turns on ${api} in ${projectId}. It is off now.`);
 }
 
+/**
+ * A failed enable operation's error (a google.rpc.Status) in plain words: Google's terms and
+ * billing refusals arrive here too, with the same details as a refused request.
+ */
+function operationRefusal(error: { code?: number; message?: string }): string {
+  const message = googleRefusalMessage(400, { error }, error.message ?? 'unknown error');
+  return /[.!?]$/.test(message) ? message : `${message}.`;
+}
+
 /** Turns on `missing` (Service Usage `services:batchEnable`) and waits until Google says it is done. */
 async function enableGcpApis(
   projectId: string, missing: string[], accessToken: string, options: CheckRequiredGcpApisOptions,
@@ -227,7 +236,7 @@ async function enableGcpApis(
   });
   if (operation.error) {
     throw new Error(
-      `Failed to auto-enable GCP API(s) on project "${projectId}" (${missing.join(', ')}): ${operation.error.message ?? 'unknown error'}.`,
+      `Failed to auto-enable GCP API(s) on project "${projectId}" (${missing.join(', ')}): ${operationRefusal(operation.error)}`,
     );
   }
   if (!operation.done && typeof operation.name === 'string' && operation.name.length > 0) {
@@ -241,7 +250,7 @@ async function enableGcpApis(
         .catch((): { done?: boolean; error?: { message?: string } } => ({ done: false }));
       if (opState.error) {
         throw new Error(
-          `Failed to auto-enable GCP API(s) on project "${projectId}" (${missing.join(', ')}): ${opState.error.message ?? 'unknown error'}.`,
+          `Failed to auto-enable GCP API(s) on project "${projectId}" (${missing.join(', ')}): ${operationRefusal(opState.error)}`,
         );
       }
       if (opState.done) return missing;

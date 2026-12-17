@@ -17,13 +17,14 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Building2, CheckCircle2, Circle, ExternalLink, Folder, LoaderCircle, Plus, TriangleAlert, XCircle } from 'lucide-react';
 import {
-  GOOGLE_CLOUD_CONSOLE_URL, newProjectIdProblem, newProjectNameProblem, PROJECT_ID_MAX, PROJECT_NAME_MAX, randomProjectIdSuffix,
+  GOOGLE_CLOUD_TERMS_URL, newProjectIdProblem, newProjectNameProblem, PROJECT_ID_MAX, PROJECT_NAME_MAX, randomProjectIdSuffix,
   suggestProjectId,
 } from '../../../../packages/core/src/project-creation';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
+import { GoogleAccountNote, useConsoleHref } from '@/components/google-account';
 import { Sensitive } from '@/components/sensitive';
 import { ApiError, errorMessage, fetchJson, sendJson } from '@/lib/api';
 import { defaultParent } from '@/lib/first-time-setup';
@@ -117,7 +118,8 @@ export async function cancelCreationRequest(id: string): Promise<Creation> {
   return body.creation;
 }
 
-function dismissedId(): string {
+/** The creation whose result was last shown (here or in the guided setup), or ''. */
+export function dismissedId(): string {
   try {
     return window.localStorage.getItem(DISMISSED_KEY) ?? '';
   } catch {
@@ -141,13 +143,20 @@ export function billingId(name: string) {
 
 type Stage = 'form' | 'review' | 'progress';
 
-/** The Google Cloud console, opened in a new tab, to accept the Terms of Service. */
+/**
+ * Google's terms page, opened in a new tab as the signed-in account, to accept the Terms of
+ * Service, with the sentence naming that account.
+ */
 export function TermsLink({ className = '' }: { className?: string }) {
+  const consoleHref = useConsoleHref();
   return (
-    <a href={GOOGLE_CLOUD_CONSOLE_URL} target="_blank" rel="noopener noreferrer"
-      className={`inline-flex items-center gap-1 font-medium underline ${className}`}>
-      Open the Google Cloud console<ExternalLink size={12} aria-hidden="true" />
-    </a>
+    <>
+      <a href={consoleHref(GOOGLE_CLOUD_TERMS_URL)} target="_blank" rel="noopener noreferrer"
+        className={`inline-flex items-center gap-1 font-medium underline ${className}`}>
+        Open Google&apos;s terms page<ExternalLink size={12} aria-hidden="true" />
+      </a>
+      <GoogleAccountNote />
+    </>
   );
 }
 
@@ -793,12 +802,17 @@ function CreationProgress({ creation, onClose, onAnother, onDismiss, onCancel, c
  * Under a running creation: why it waits, when it does (Google sign-in ended, the worker is stopped,
  * Google is slow), and what to expect. Also in the guided setup.
  */
-export function CreationRunningNote({ creation }: { creation: Creation }) {
+/**
+ * `after`: what happens once the project exists, in place of "you can close the browser" (the guided
+ * setup turns on APIs from this page next, so the page must stay open).
+ */
+export function CreationRunningNote({ creation, after }: { creation: Creation; after?: string }) {
   return (
     <>
       {creation.waiting && <p role="status" className="text-[13px] text-foreground" data-testid="creation-waiting">{creation.waiting}</p>}
-      <p className="text-xs text-muted-foreground">
-        This usually takes under a minute. You can close this window or the browser. Soldeck carries on, and this page shows the result.
+      <p className="text-xs text-muted-foreground" data-testid="creation-running-note">
+        This usually takes under a minute.{' '}
+        {after ?? 'You can close this window or the browser. Soldeck carries on, and this page shows the result.'}
         {creation.cancellable && ' Until Soldeck asks Google, you can cancel it; if it has not started within 24 hours, Soldeck drops it.'}
       </p>
     </>

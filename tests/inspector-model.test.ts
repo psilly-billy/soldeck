@@ -271,6 +271,48 @@ describe('describeFailure', () => {
     expect(result.cause).toMatch(/Billing is turned off/);
   });
 
+  it.each([
+    // Google's own answer (as an OpenTofu provider error or a raw message) and the sentences Soldeck writes for it.
+    ["googleapi: Error 400: The terms of service 'cloud' for service(s) 'run.googleapis.com' must be accepted. Please visit the Developers Console to accept the terms of service (https://console.developers.google.com/terms/cloud)., failedPrecondition", 'https://console.developers.google.com/terms/cloud'],
+    ["Google Cloud needs you to accept its terms once before APIs can be turned on. Open Google's terms page (https://console.developers.google.com/terms/cloud), accept them, then try again.", 'https://console.developers.google.com/terms/cloud'],
+    ['This change needs run.googleapis.com turned on in p, and Google Cloud did not let your Google account turn it on. Precondition failed: UREQ_TOS_NOT_ACCEPTED', 'https://console.developers.google.com/terms/cloud'],
+    ["Your Google account has not accepted the Google Cloud Terms of Service yet. Google asks for this once, on its own page: open Google's terms page (https://console.developers.google.com/terms/cloud), accept the terms, then try again.", 'https://console.developers.google.com/terms/cloud'],
+  ])('reads Google\'s terms not accepted as the terms, with a button to Google\'s terms page, ahead of conflict and permission: %s', (message, href) => {
+    const result = describeFailure(message, context);
+    expect(result).toEqual({
+      key: 'terms',
+      cause: 'Your Google account has not accepted the Google Cloud terms yet. Google asks for this once, on its own page, before APIs can be turned on.',
+      nextStep: "Open Google's terms page, accept them, then try again.",
+      action: { label: "Open Google's terms page", href, external: true },
+    });
+  });
+
+  it('a failed "Enable API" in Activity: the terms cause from the recorded sentence', () => {
+    const item = entry({ action: 'gcp_api_enable', outcome: 'failed', details: {
+      code: 'terms_not_accepted', serviceName: 'run.googleapis.com', termsUrl: 'https://console.developers.google.com/terms/cloud',
+      errorMessage: "Google Cloud needs you to accept its terms once before APIs can be turned on. Open Google's terms page (https://console.developers.google.com/terms/cloud), accept them, then try again.",
+    } });
+    const view = activityView(activityEventFromEntries([item]), item);
+    expect(view.failure).toMatchObject({ key: 'terms', action: { label: "Open Google's terms page", href: 'https://console.developers.google.com/terms/cloud', external: true } });
+  });
+
+  it('other terms named (maps): a neutral cause naming them, with the link from the message, never "Google Cloud terms"', () => {
+    for (const message of [
+      "googleapi: Error 400: The terms of service 'maps' for service(s) 'places.googleapis.com' must be accepted. Please visit the Developers Console to accept the terms of service (https://console.developers.google.com/terms/maps)., failedPrecondition",
+      'Google needs you to accept its "maps" terms once before APIs can be turned on. Open Google\'s terms page (https://console.developers.google.com/terms/maps), accept them, then try again.',
+    ]) {
+      const cause = describeFailure(message, context);
+      expect(cause.key, message).toBe('terms');
+      expect(cause.cause).toBe('Your Google account has not accepted Google\'s "maps" terms yet. Google asks for this once, on its own page, before it turns on this API.');
+      expect(cause.cause).not.toContain('Google Cloud');
+      expect(cause.action).toMatchObject({ href: 'https://console.developers.google.com/terms/maps', external: true });
+    }
+  });
+
+  it('a bare terms_not_accepted word is not Google\'s terms refusal (a database error naming a table, for one)', () => {
+    expect(describeFailure('relation "terms_not_accepted" does not exist', context).key).not.toBe('terms');
+  });
+
   it('does not read a billing permission as a billing problem', () => {
     expect(describeFailure("Permission 'billing.resourceAssociate' denied on billing account", context).key).toBe('permission');
   });

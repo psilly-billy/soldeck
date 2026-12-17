@@ -5,10 +5,14 @@
 import { describe, expect, it } from 'vitest';
 import type { BillingOption, CreationOptions } from '../apps/web/src/components/create-project-dialog';
 import {
-  billingRecheckDelay, billingSituation, creationOutcome, defaultParent, FIRST_PROJECT_NAME, retryOnReturn, RETURN_RETRY_GAP_MS, RETURN_RETRY_MAX,
-  setupProject, stepAfterOptions,
+  allApisOn, apiList, apiRefusal, apisOff, apisTermsWording, apisToAskAgain, apisUnconfirmed, billingRecheckDelay, billingSituation,
+  billingWaitNote, creationOutcome, defaultParent, FIRST_PROJECT_NAME, plannedApis, recheckedApis, retryOnReturn, RETURN_RETRY_GAP_MS,
+  RETURN_RETRY_MAX, SETUP_APIS_BILLING_LINE, SETUP_APIS_LINE, setupProject, stepAfterOptions, termsIdOf,
 } from '../apps/web/src/lib/first-time-setup';
+import { requiredGcpApis } from '../packages/core/src';
+import { SETUP_APIS } from '../packages/core/src/apis';
 import { FAKE_NEW_BILLING_ACCOUNT, FakeProjectCreationAdapter } from '../packages/core/src/fakes/project-creation';
+import { FakeServiceUsageAdapter } from '../packages/gcp/src/fakes/gcp-service-usage';
 import {
   newProjectIdProblem, newProjectNameProblem, PROJECT_ID_OWNED_MESSAGE, PROJECT_ID_TAKEN_MESSAGE, TERMS_NOT_ACCEPTED_MESSAGE,
 } from '../packages/core/src/project-creation';
@@ -130,8 +134,14 @@ describe('the fake brand-new account (SOLDECK_FAKE_NEW_ACCOUNT=true)', () => {
     expect((await fake.listBillingAccounts()).accounts).toHaveLength(1);
   });
 
-  it('refuses the first creation for the terms with the real adapter\'s refusal, then creates', async () => {
+  it('creates at once, as a real new account does (Google asks for the terms when the first API is turned on)', async () => {
     const fake = new FakeProjectCreationAdapter({ newAccount: true });
+    await expect(fake.requestProject({ projectId: 'soldeck-project-123456', displayName: FIRST_PROJECT_NAME, parent: null })).resolves.toBeTruthy();
+    expect(fake.created).toHaveLength(1);
+  });
+
+  it('termsRefusals: refuses that many creations for the terms with the real adapter\'s refusal, then creates', async () => {
+    const fake = new FakeProjectCreationAdapter({ newAccount: { termsRefusals: 1 } });
     const input = { projectId: 'soldeck-project-123456', displayName: FIRST_PROJECT_NAME, parent: null };
     await expect(fake.requestProject(input)).rejects.toMatchObject({ kind: 'terms', message: TERMS_NOT_ACCEPTED_MESSAGE });
     expect(fake.created).toEqual([]);
@@ -143,5 +153,95 @@ describe('the fake brand-new account (SOLDECK_FAKE_NEW_ACCOUNT=true)', () => {
     const fake = new FakeProjectCreationAdapter();
     expect((await fake.listBillingAccounts()).accounts).toEqual([]);
     await expect(fake.requestProject({ projectId: 'shop-000001', displayName: 'Shop', parent: null })).resolves.toBeTruthy();
+  });
+});
+
+describe('the APIs the setup turns on', () => {
+  const ALL = SETUP_APIS.map(api => api.serviceName);
+
+  it('are exactly the ones the connection check reports as off (requiredGcpApis), by name', () => {
+    expect([...ALL].sort()).toEqual([...requiredGcpApis].sort());
+    expect(new Set(ALL).size).toBe(ALL.length);
+    expect(SETUP_APIS_LINE).toBe('Soldeck will also turn on the Google Cloud APIs it needs: Service Usage, Cloud Resource Manager, Cloud Storage, Cloud Run, Cloud SQL and Secret Manager.');
+    expect(SETUP_APIS_BILLING_LINE).toBe('Without billing, Google refuses some of them (usually Cloud Run and Secret Manager); Soldeck shows which.');
+    expect(apiList(['A'])).toBe('A');
+    expect(apiList(['A', 'B'])).toBe('A and B');
+  });
+
+  it('skips the ones on and asks Google for every other one: needing billing is never assumed', () => {
+    const on = new Set(['serviceusage.googleapis.com', 'run.googleapis.com']);
+    expect(Object.fromEntries(plannedApis(on).map(result => [result.serviceName, result.state]))).toEqual({
+      'serviceusage.googleapis.com': 'on', 'cloudresourcemanager.googleapis.com': 'waiting', 'storage.googleapis.com': 'waiting',
+      'run.googleapis.com': 'on', 'sqladmin.googleapis.com': 'waiting', 'secretmanager.googleapis.com': 'waiting',
+    });
+    expect(plannedApis(null).map(result => result.state)).toEqual(ALL.map(() => 'waiting'));
+    expect(apisOff(on)).toEqual(['Cloud Resource Manager', 'Cloud Storage', 'Cloud SQL', 'Secret Manager']);
+    expect(apisOff(null)).toEqual(SETUP_APIS.map(api => api.label));
+  });
+
+  it('reads refusals, says which APIs wait for billing, and opens the project only when all are on', () => {
+    expect(apiRefusal('terms_not_accepted')).toBe('terms');
+    expect(apiRefusal('billing_required')).toBe('billing');
+    expect(apiRefusal('confirmation_required')).toBe('confirm');
+    expect(apiRefusal('permission_denied')).toBe('failed');
+    expect(apiRefusal(undefined)).toBe('failed');
+    const planned = plannedApis(null);
+    const billed = planned.map(result => (['run.googleapis.com', 'sqladmin.googleapis.com', 'secretmanager.googleapis.com'].includes(result.serviceName)
+      ? { ...result, state: 'billing' as const } : { ...result, state: 'turned_on' as const }));
+    expect(billingWaitNote(billed)).toBe('Cloud Run, Cloud SQL and Secret Manager turn on once the project has billing.');
+    expect(billingWaitNote(billed.map(result => (result.serviceName === 'run.googleapis.com' ? result : { ...result, state: 'turned_on' as const }))))
+      .toBe('Cloud Run turns on once the project has billing.');
+    expect(billingWaitNote(planned)).toBeNull();
+    expect(allApisOn(planned)).toBe(false);
+    expect(allApisOn(planned.map(result => ({ ...result, state: 'turned_on' as const })))).toBe(true);
+    expect(allApisOn([])).toBe(false);
+  });
+
+  it('a line Google did not confirm is read again: on in the list → turned on; the user\'s confirmation is never asked again here', () => {
+    const results = plannedApis(null).map((result, index) => ({ ...result, state: (['unconfirmed', 'pending', 'failed', 'turned_on', 'confirm', 'billing'] as const)[index]! }));
+    expect(apisUnconfirmed(results)).toBe(true);
+    const rechecked = recheckedApis(results, new Set(['serviceusage.googleapis.com', 'storage.googleapis.com']));
+    expect(rechecked.map(result => result.state)).toEqual(['turned_on', 'pending', 'turned_on', 'turned_on', 'confirm', 'billing']);
+    expect(recheckedApis(results, null)).toEqual(results);
+    expect(apisToAskAgain(rechecked)).toBe(true);
+    expect(apisToAskAgain(rechecked.map(result => (result.state === 'confirm' ? result : { ...result, state: 'on' as const })))).toBe(false);
+  });
+
+  it('the terms step follows the terms Google named', () => {
+    expect(termsIdOf(undefined, 'https://console.developers.google.com/terms/cloud')).toBe('cloud');
+    expect(termsIdOf(undefined, 'https://console.developers.google.com/terms/maps')).toBe('maps');
+    expect(termsIdOf('maps', 'https://console.developers.google.com/terms')).toBe('maps');
+    expect(termsIdOf('bad id!', 'https://console.cloud.google.com/')).toBe('cloud');
+    expect(apisTermsWording('cloud').title).toBe("Accept Google Cloud's terms");
+    expect(apisTermsWording('maps')).toEqual({
+      title: 'Accept Google\'s "maps" terms',
+      text: 'Google asks you to accept its "maps" terms once, on its own page, before it turns on these APIs. Soldeck cannot do this for you.',
+    });
+  });
+});
+
+describe('the fake brand-new account turning on APIs (SOLDECK_FAKE_NEW_ACCOUNT=true)', () => {
+  it('refuses the first API for the terms with Google\'s real answer, then turns on APIs; those needing billing wait for it', async () => {
+    let billed = false;
+    const fake = new FakeServiceUsageAdapter(undefined, { newAccount: { hasBilling: () => billed } });
+    expect((await fake.listEnabledServices('p-1')).services).toEqual([]);
+    await expect(fake.enableService('p-1', 'serviceusage.googleapis.com')).rejects.toMatchObject({
+      code: 'terms_not_accepted', status: 400,
+      message: "Google Cloud needs you to accept its terms once before APIs can be turned on. Open Google's terms page (https://console.developers.google.com/terms/cloud), accept them, then try again.",
+      details: { projectId: 'p-1', serviceName: 'serviceusage.googleapis.com', termsUrl: 'https://console.developers.google.com/terms/cloud' },
+    });
+    await expect(fake.enableService('p-1', 'serviceusage.googleapis.com')).resolves.toEqual({ status: 'succeeded' });
+    await expect(fake.enableService('p-1', 'storage.googleapis.com')).resolves.toEqual({ status: 'succeeded' });
+    await expect(fake.enableService('p-1', 'run.googleapis.com')).rejects.toMatchObject({ code: 'billing_required', status: 400 });
+    billed = true;
+    await expect(fake.enableService('p-1', 'run.googleapis.com')).resolves.toEqual({ status: 'succeeded' });
+    expect((await fake.listEnabledServices('p-1')).services.map(service => service.serviceName))
+      .toEqual(['run.googleapis.com', 'serviceusage.googleapis.com', 'storage.googleapis.com']);
+  });
+
+  it('without the setting, the fake turns APIs on at once and starts with the usual ones on', async () => {
+    const fake = new FakeServiceUsageAdapter();
+    expect((await fake.listEnabledServices('p-1')).services.length).toBeGreaterThan(0);
+    await expect(fake.enableService('p-1', 'sqladmin.googleapis.com')).resolves.toEqual({ status: 'succeeded' });
   });
 });

@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { requiredGcpApis, type CloudTarget } from '../packages/core/src/index';
+import {
+  ALL_CHECKED_PERMISSIONS, isVerificationInfo, requiredGcpApis, splitVerificationNotes, summarizeProjectAccess, type CloudTarget,
+} from '../packages/core/src/index';
 import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
-import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
-import { GcpVerificationAdapter } from '../packages/gcp/src/gcp-verification';
+import { GcpApiError, GcpReadUnavailableError } from '../packages/gcp/src/gcp-api-error';
+import { API_OFF_NOTES, APIS_UNREADABLE_NOTE, neededApisOff } from '../packages/core/src/verification-notes';
+import { GcpVerificationAdapter, projectAccessSummary } from '../packages/gcp/src/gcp-verification';
 import { SignInRequiredError } from '../packages/gcp/src/gcp-user-credentials';
 
 const projectId = 'example-dev';
@@ -103,10 +106,47 @@ describe('connection check (read-only)', () => {
     }
   });
 
+  it('Service Usage off (SERVICE_DISABLED) gets its own note; Google not answering is only "could not see", never "turn it on"', async () => {
+    const off = new GcpApiError('Service Usage API has not been used in project p before or it is disabled.', 403, 'x', 'SERVICE_DISABLED');
+    off.service = 'serviceusage.googleapis.com';
+    const noReason = new GcpApiError('Service Usage API has not been used in project p before or it is disabled.', 403, 'x');
+    for (const error of [off, noReason]) {
+      const result = await new GcpVerificationAdapter({ access: new FakeAccountAccessAdapter(), tokens: serviceUsage(error).tokens }).verifyCloudTarget(target);
+      expect(result.diagnostics.slice(1)).toEqual([API_OFF_NOTES['serviceusage.googleapis.com']]);
+      expect(neededApisOff(result.diagnostics)).toEqual({ off: ['serviceusage.googleapis.com'], unknown: true, unreadable: false });
+    }
+    for (const error of [
+      new GcpReadUnavailableError('Google did not answer in time. Try again in a minute.', 503, 'x'),
+      new GcpApiError('Quota exceeded.', 429, 'x', 'RATE_LIMIT_EXCEEDED'),
+      new Error('fetch failed'),
+    ]) {
+      const result = await new GcpVerificationAdapter({ access: new FakeAccountAccessAdapter(), tokens: serviceUsage(error).tokens }).verifyCloudTarget(target);
+      expect(result.diagnostics[1]!.startsWith(APIS_UNREADABLE_NOTE)).toBe(true);
+      expect(neededApisOff(result.diagnostics)).toEqual({ off: [], unknown: false, unreadable: true });
+    }
+  });
+
   it('never mentions a service account, a role grant or a gcloud login', async () => {
     const access = new FakeAccountAccessAdapter();
     access.grantedByProject.set(projectId, ['resourcemanager.projects.get', 'run.services.list']);
     const result = await new GcpVerificationAdapter({ access, tokens: serviceUsage({}).tokens }).verifyCloudTarget(target);
     expect(JSON.stringify(result.diagnostics)).not.toMatch(/soldeck-operator|impersonat|Token Creator|gcloud auth|roles\//i);
+  });
+});
+
+describe('the notes as the project card shows them', () => {
+  it('what the account can do is information (never in the problem list); everything else is a problem; wording unchanged', () => {
+    const summary = (permissions: readonly string[]) => projectAccessSummary(projectId, summarizeProjectAccess(projectId, permissions, 'you@example.com'));
+    const full = summary(ALL_CHECKED_PERMISSIONS);
+    expect(full).toBe(`Your Google account has full control in ${projectId}.`);
+    const notes = [
+      full,
+      'Cloud Run API is off: needed to deploy services and jobs.',
+      `Your Google account cannot see the project ${projectId} (it doesn't have resourcemanager.projects.get there). Check the project ID.`,
+    ];
+    expect(splitVerificationNotes(notes)).toEqual({ info: [notes[0]], problems: [notes[1], notes[2]] });
+    // Every level of the access sentence is information.
+    expect(isVerificationInfo(summary(['resourcemanager.projects.get', 'run.services.list']))).toBe(true);
+    expect(isVerificationInfo(summary(['resourcemanager.projects.get', 'run.services.list', 'run.services.update']))).toBe(true);
   });
 });

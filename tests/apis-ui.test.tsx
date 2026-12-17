@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApisTab } from '../apps/web/src/components/workspace/apis-tab';
 import { OverrideDialogHost } from '../apps/web/src/components/override-dialog';
 import { ProjectAccessProvider, resetProjectAccessCache } from '../apps/web/src/components/project-access';
+import { ViewerContext } from '../apps/web/src/components/started-by';
 import { accessAnswer, allBut, deniedReason, gatedReason, isBlocked } from './project-access-fixtures';
 
 afterEach(() => {
@@ -50,12 +51,14 @@ function stubFetch({ list = apisList(), granted, onDisable }: {
   return disableBodies;
 }
 
-function renderTab() {
+function renderTab(viewer: string | null = null) {
   return render(
-    <ProjectAccessProvider cloudTargetId="target-1" project="Project">
-      <OverrideDialogHost />
-      <ApisTab targetId="target-1" projectId="demo-proj" />
-    </ProjectAccessProvider>,
+    <ViewerContext.Provider value={viewer}>
+      <ProjectAccessProvider cloudTargetId="target-1" project="Project">
+        <OverrideDialogHost />
+        <ApisTab targetId="target-1" projectId="demo-proj" />
+      </ProjectAccessProvider>
+    </ViewerContext.Provider>,
   );
 }
 
@@ -196,6 +199,37 @@ describe('ApisTab & ApiMutationDialog', () => {
     const dialog = await openDisable('translate.googleapis.com');
     await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Disable API' })); });
     expect(await within(dialog).findByText("Your Google account doesn't have serviceusage.services.disable in Project.")).toBeTruthy();
+  });
+
+  it('Google wants its terms accepted first: the plain sentence and a button to Google\'s own terms page', async () => {
+    const message = "Google Cloud needs you to accept its terms once before APIs can be turned on. Open Google's terms page (https://console.developers.google.com/terms/cloud), accept them, then try again.";
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/access')) return Response.json(accessAnswer());
+      if (url.endsWith('/apis/enable') && init?.method === 'POST') {
+        sent.push(url);
+        return Response.json({ error: message, code: 'terms_not_accepted',
+          details: { serviceName: 'secretmanager.googleapis.com', projectId: 'demo-proj', termsUrl: 'https://console.developers.google.com/terms/cloud' } }, { status: 400 });
+      }
+      if (url.endsWith('/apis')) return Response.json(apisList());
+      return Response.json({});
+    }));
+    renderTab('new.user@example.com');
+    const quick = await screen.findByRole('button', { name: '+ Secret Manager' });
+    await waitFor(() => expect(isBlocked(quick)).toBe(false));
+    fireEvent.click(quick);
+    const dialog = await screen.findByRole('dialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Enable API' })); });
+    expect(await within(dialog).findByText(message)).toBeTruthy();
+    const link = within(dialog).getByTestId('api-terms-link');
+    expect(link.textContent).toBe("Open Google's terms page");
+    // Opened as the account Soldeck acts as, not the browser's default Google account.
+    expect(link.getAttribute('href')).toBe('https://console.developers.google.com/terms/cloud?authuser=new.user%40example.com');
+    expect(link.getAttribute('target')).toBe('_blank');
+    // The email itself is hidden until revealed (sensitive details are hidden by default).
+    expect(within(dialog).getByTestId('google-account-note').textContent).toMatch(/^Make sure Google shows you signed in as \S+ on that page\.$/);
+    expect(sent).toHaveLength(1);
   });
 
   it('filters enabled APIs by name or service identifier', async () => {

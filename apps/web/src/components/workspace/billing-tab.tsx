@@ -31,6 +31,7 @@ import { resourcesChangedSince, StaleScanNotice } from './scan-staleness';
 import { SystemBadge } from './system-resources';
 import { useProjectResources } from './use-project-resources';
 import { useWorkspace, type LiveDatabaseState } from './workspace-context';
+import { GoogleAccountNote, useConsoleHref } from '@/components/google-account';
 
 /* ------------------------------------------------------------------ */
 /* Estimated monthly cost (cost scans)                                 */
@@ -426,6 +427,7 @@ function CostScanSection({ disconnected }: { disconnected: boolean }) {
 }
 
 export function BillingTab({ disconnected = false }: { disconnected?: boolean }) {
+  const consoleHref = useConsoleHref();
   const { target } = useWorkspace();
   const { reload: reloadIam } = useIam();
   const [billing, setBilling] = useState<CloudTargetBilling | null>(null);
@@ -672,6 +674,7 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
                   <ConsoleLink href={conn.data.consoleUrl} label="GCP Billing" className="h-8 border border-border bg-card px-2.5" />
                 )}
               </div>
+              {conn?.data?.consoleUrl && <GoogleAccountNote />}
 
               {conn?.data && (
                 <p className="text-xs text-muted-foreground">
@@ -899,7 +902,7 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
                             <StatusPill tone="neutral">{budgetScopeLabel(budget.scope)}</StatusPill>
                           </div>
                           <a
-                            href={budget.consoleUrl}
+                            href={consoleHref(budget.consoleUrl)}
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
@@ -930,6 +933,7 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
                       </li>
                     );
                   })}
+                  <li className="list-none"><GoogleAccountNote className="text-[11px] text-muted-foreground" /></li>
                 </ul>
               ) : null}
             </Panel>

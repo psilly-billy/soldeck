@@ -32,6 +32,7 @@ import { JobObservationPanel } from './job-observation';
 import { JobRunDialog } from './job-run-dialog';
 import { JobImageDeploy } from './job-image-deploy';
 import { JobSchedulePanel } from './job-schedule';
+import { useConsoleHref } from '@/components/google-account';
 
 const EXECUTIONS_PAGE_SIZE = 25;
 
@@ -129,6 +130,7 @@ function JobDetailBody({
   contextEnvironmentId,
   structural,
 }: JobDetailViewProps & { structural: JobStructuralControls | null }) {
+  const consoleHref = useConsoleHref();
   const [detail, setDetail] = useState<JobDetail>(initialDetail);
   const { gate } = useProjectAccess({
     cloudTargetId: initialDetail.target.id,
@@ -333,7 +335,7 @@ function JobDetailBody({
             )}
             <div className="flex flex-wrap gap-2">
               <a
-                href={detail.consoleUrls.details}
+                href={consoleHref(detail.consoleUrls.details)}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-foreground"

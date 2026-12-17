@@ -14,7 +14,8 @@ type Action = 'list' | 'enable' | 'disable';
 interface GoogleStatus {
   code?: number;
   status?: string;
-  details?: Array<{ reason?: string; metadata?: { service?: string }; violations?: Array<{ subject?: string }> }>;
+  message?: string;
+  details?: Array<{ '@type'?: string; reason?: string; domain?: string; metadata?: Record<string, string>; violations?: Array<{ type?: string; subject?: string }> }>;
 }
 interface Operation { name?: string; done?: boolean; error?: GoogleStatus }
 interface ServicePage {
@@ -22,8 +23,22 @@ interface ServicePage {
   nextPageToken?: string;
 }
 
-function providerError(projectId: string, action: Action, serviceName?: string, status = 0, error?: GoogleStatus) {
+/**
+ * Google's refusal as a ProjectApiError. Exported for the fake cloud's new-account mode
+ * (fakes/gcp-service-usage.ts), which answers with Google's real payloads.
+ */
+export function providerError(projectId: string, action: Action, serviceName?: string, status = 0, error?: GoogleStatus) {
   const details = { projectId, serviceName };
+  // Read first: both come as FAILED_PRECONDITION, which the disable reading below would take.
+  const explained = error ? explainGoogleRefusal(status || 400, { error }) : null;
+  if (explained?.kind === 'terms_not_accepted') {
+    return new ProjectApiError('terms_not_accepted', 400, explained.message, {
+      ...details, termsUrl: explained.termsUrl, ...(explained.tosId && { tosId: explained.tosId }),
+    });
+  }
+  if (explained?.kind === 'billing_disabled' && action === 'enable') {
+    return new ProjectApiError('billing_required', 400, explained.message, details);
+  }
   if (error?.details?.some(item => item.reason === 'SERVICE_DISABLED' && item.metadata?.service === 'serviceusage.googleapis.com')) {
     return new ProjectApiError('service_usage_disabled', 409, 'Enable the Service Usage API in Google Cloud.', {
       ...details, serviceName: 'serviceusage.googleapis.com',

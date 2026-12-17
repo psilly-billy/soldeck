@@ -5,7 +5,7 @@
  * Google's reason: the permission and resource when Google names them, or the organisation policy,
  * deny policy or IAM condition that blocked it. Pure: it only reads the error payload.
  */
-import { TERMS_NOT_ACCEPTED_MESSAGE } from '@soldeck/core';
+import { GOOGLE_CLOUD_TERMS_URL, TERMS_NOT_ACCEPTED_MESSAGE } from '@soldeck/core';
 
 interface ErrorDetail {
   '@type'?: string;
@@ -27,7 +27,7 @@ export interface GoogleErrorPayload {
 
 export type GoogleRefusalKind =
   | 'permission' | 'org_policy' | 'deny_policy' | 'iam_condition' | 'service_disabled' | 'user_project_denied' | 'billing_disabled'
-  | 'other';
+  | 'terms_not_accepted' | 'other';
 
 export interface GoogleRefusal {
   kind: GoogleRefusalKind;
@@ -41,6 +41,10 @@ export interface GoogleRefusal {
   service?: string;
   /** The project named in the refusal (`consumer` / `containerInfo`), without the `projects/` prefix. */
   project?: string;
+  /** Google's page for accepting its terms, for `terms_not_accepted`. */
+  termsUrl?: string;
+  /** The terms Google names for `terms_not_accepted` (`cloud`: Google Cloud's), when it names them. */
+  tosId?: string;
   /** One or two plain sentences, ending with Google's own words when they add anything. */
   message: string;
 }
@@ -102,7 +106,7 @@ const TERMS_TEXT = new RegExp(
 const OTHER_PRODUCT = /\b(?:firebase|google play|play console|youtube|maps platform|google workspace|gemini|google ads|android|apps script|google analytics)\b/i;
 const GOOGLE_CLOUD = /\b(?:google cloud|cloud platform|gcp)\b/i;
 /** The exact codes Google uses for "accept the terms first". Not `TOS_VIOLATION` (a suspension: accepting would not help). */
-const TERMS_CODES = new Set(['TOS', 'TOS_NOT_ACCEPTED', 'TERMS_OF_SERVICE_NOT_ACCEPTED']);
+const TERMS_CODES = new Set(['TOS', 'TOS_NOT_ACCEPTED', 'TERMS_OF_SERVICE_NOT_ACCEPTED', 'UREQ_TOS_NOT_ACCEPTED']);
 /** A Help link to Google Cloud's terms page. */
 const TERMS_LINK = /^https:\/\/(?:console\.cloud\.google\.com|cloud\.google\.com)\/(?:[\w/-]*\/)?(?:terms(?:of-?service)?|termsofservice|tos)(?:[/?#]|$)/i;
 const HELP = 'type.googleapis.com/google.rpc.Help';
@@ -139,6 +143,11 @@ function termsSentence(text: string): boolean {
  */
 export function isTermsOfServiceRefusal(message: string | undefined, details: unknown = undefined): boolean {
   if (message === TERMS_NOT_ACCEPTED_MESSAGE) return true;
+  // Service Usage's refusal names the terms: only Google Cloud's (`cloud`, or none named) are these.
+  // Another product's terms ("maps") are not, and accepting Google Cloud's would not help.
+  if (message && SOLDECK_SERVICE_TERMS.test(message)) return SOLDECK_CLOUD_TERMS.test(message);
+  const service = serviceTermsRefusal({ error: { message, details } });
+  if (service) return !service.tosId || service.tosId === 'cloud';
   const list = (Array.isArray(details) ? details : []).filter((detail): detail is ErrorDetail => Boolean(detail) && typeof detail === 'object');
   const violations = list.flatMap(detail => (Array.isArray(detail.violations) ? detail.violations : []));
   if (list.some(detail => detail.reason === 'IAM_PERMISSION_DENIED')) return false;
@@ -157,6 +166,78 @@ export function isTermsOfServiceRefusal(message: string | undefined, details: un
     }
   }
   return Boolean(message) && termsSentence(message!);
+}
+
+/**
+ * Service Usage's refusal to turn an API on before the account accepted the terms, as a real
+ * brand-new account got it (HTTP 400 FAILED_PRECONDITION):
+ * "The terms of service 'cloud' for service(s) 'billingbudgets.googleapis.com' must be accepted.
+ * Please visit the Developers Console to accept the terms of service
+ * (https://console.developers.google.com/terms/cloud)." with ErrorInfo reason `UREQ_TOS_NOT_ACCEPTED`
+ * (domain serviceusage.googleapis.com, metadata `tos_id` and `services`) and a PreconditionFailure
+ * subject "?error_code=390003&tos_id=cloud&services=…". Its wording is read as it is, before quoted
+ * text is taken out (plainWords would take out the terms' id and the services).
+ */
+const SERVICE_TERMS_REASON = 'UREQ_TOS_NOT_ACCEPTED';
+const SERVICE_TERMS_TEXT = /\bterms of service '([\w-]+)' for service\(s\) '([^'\n]*)' (?:must|needs? to) be accepted\b/i;
+/** Google's own page for accepting terms, as its message links it. */
+const TERMS_PAGE_IN_TEXT = /https:\/\/console\.(?:developers|cloud)\.google\.com\/terms(?:\/[\w-]+)?(?![\w/-])/i;
+const TOS_ID = /^[\w-]{1,64}$/;
+/** The sentence serviceTermsMessage writes, read back (a stored message, a message passed on). */
+const SOLDECK_SERVICE_TERMS = /^Google (?:Cloud )?needs you to accept (?:its|its "[\w-]+") terms once before APIs can be turned on\./;
+/** The same sentence for Google Cloud's own terms. */
+const SOLDECK_CLOUD_TERMS = /^Google Cloud needs you to accept its terms once before APIs can be turned on\./;
+
+export interface ServiceTermsRefusal {
+  /** The terms Google names (`cloud` for Google Cloud's), when it names them. */
+  tosId?: string;
+  /** The APIs Google would not turn on. */
+  services: string[];
+  /** The page to accept them on: the link in Google's message, else the terms page of `tosId`. */
+  url: string;
+}
+
+function servicesOf(value: string | undefined): string[] {
+  return (value ?? '').split(/[\s,]+/).filter(name => /^[a-z0-9][a-z0-9.-]*\.googleapis\.com$/.test(name));
+}
+
+/**
+ * Google's "accept the terms before this API can be turned on" refusal, or null. Matched on what
+ * only that refusal carries: the ErrorInfo reason `UREQ_TOS_NOT_ACCEPTED`, a PreconditionFailure
+ * subject naming a `tos_id`, or Google's exact sentence. A permission refusal or an organisation
+ * policy is never this; neither is a suspension (TOS_VIOLATION).
+ */
+export function serviceTermsRefusal(payload: unknown): ServiceTermsRefusal | null {
+  const error = (payload as GoogleErrorPayload | undefined)?.error;
+  if (!error || typeof error !== 'object') return null;
+  const message = typeof error.message === 'string' ? error.message : '';
+  const details = (Array.isArray(error.details) ? error.details : [])
+    .filter((detail): detail is ErrorDetail => Boolean(detail) && typeof detail === 'object');
+  const violations = details.flatMap(detail => (Array.isArray(detail.violations) ? detail.violations : []))
+    .filter(violation => Boolean(violation) && typeof violation === 'object');
+  if (details.some(detail => detail.reason === 'IAM_PERMISSION_DENIED' || detail.reason === 'TOS_VIOLATION')) return null;
+  if (violations.some(violation => typeof violation.type === 'string' && violation.type.startsWith('constraints/'))) return null;
+
+  const info = details.find(detail => detail.reason === SERVICE_TERMS_REASON);
+  const subject = violations.map(violation => (typeof violation.subject === 'string' ? violation.subject : ''))
+    .find(text => /(?:^|[?&])tos_id=[\w-]+/.test(text));
+  const sentence = SERVICE_TERMS_TEXT.exec(message);
+  if (!info && !subject && !sentence) return null;
+
+  const query = subject ? new URLSearchParams(subject.replace(/^[^?]*\?/, '')) : null;
+  const metadata = info?.metadata && typeof info.metadata === 'object' ? info.metadata : {};
+  const tosId = [metadata.tos_id, query?.get('tos_id') ?? undefined, sentence?.[1]]
+    .find((value): value is string => typeof value === 'string' && TOS_ID.test(value));
+  const services = [...new Set([...servicesOf(metadata.services), ...servicesOf(query?.get('services') ?? undefined), ...servicesOf(sentence?.[2])])];
+  const linked = TERMS_PAGE_IN_TEXT.exec(message)?.[0];
+  const url = linked ?? (tosId && tosId !== 'cloud' ? `https://console.developers.google.com/terms/${tosId}` : GOOGLE_CLOUD_TERMS_URL);
+  return { ...(tosId && { tosId }), services, url };
+}
+
+/** The plain sentence for a ServiceTermsRefusal. It names the page, so it still helps where no button can be shown. */
+export function serviceTermsMessage(refusal: Pick<ServiceTermsRefusal, 'tosId' | 'url'>): string {
+  const whose = !refusal.tosId || refusal.tosId === 'cloud' ? 'Google Cloud needs you to accept its terms' : `Google needs you to accept its "${refusal.tosId}" terms`;
+  return `${whose} once before APIs can be turned on. Open Google's terms page (${refusal.url}), accept them, then try again.`;
 }
 
 /** Pulls the permission and resource out of Google's message when ErrorInfo does not carry them. */
@@ -187,6 +268,15 @@ export function explainGoogleRefusal(status: number, payload: unknown): GoogleRe
   const metadata = info?.metadata ?? {};
   const said = googleMessage ? ` Google said: ${trimSentence(googleMessage)}` : '';
 
+  // Checked first: Service Usage answers it as FAILED_PRECONDITION, which no other reading below fits.
+  const terms = serviceTermsRefusal(payload);
+  if (terms) {
+    return {
+      kind: 'terms_not_accepted', reason: reason ?? SERVICE_TERMS_REASON, service: terms.services[0], termsUrl: terms.url,
+      ...(terms.tosId && { tosId: terms.tosId }), message: serviceTermsMessage(terms),
+    };
+  }
+
   if (reason === 'SERVICE_DISABLED') {
     const service = metadata.service;
     const project = projectOf(metadata.consumer ?? metadata.containerInfo);
@@ -205,7 +295,7 @@ export function explainGoogleRefusal(status: number, payload: unknown): GoogleRe
     };
   }
 
-  if (reason === 'BILLING_DISABLED' || BILLING_TEXT.test(googleMessage)) {
+  if (reason === 'BILLING_DISABLED' || reason === 'UREQ_PROJECT_BILLING_NOT_FOUND' || BILLING_TEXT.test(googleMessage)) {
     return billingDisabled(projectOf(metadata.consumer ?? metadata.containerInfo), said);
   }
 
@@ -271,6 +361,8 @@ export function googleRefusalMessage(status: number, payload: unknown, fallback 
 export function explainProviderRefusal(detail: string): string | null {
   const match = /googleapi: Error (\d{3}):\s*(.+?)(?:,\s*(?:forbidden|PERMISSION_DENIED|failedPrecondition|badRequest)\b|\s*Details:|$)/i.exec(detail);
   if (!match) return null;
+  const terms = serviceTermsRefusal({ error: { message: detail } });
+  if (terms) return serviceTermsMessage(terms);
   if (isProviderUserProjectDenied(detail)) {
     // The modules and the provider send no quota project; the records bucket gets the one in the
     // sign-in file (see initTofuSession). So this is that setting, and the user can change it.

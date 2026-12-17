@@ -1230,6 +1230,26 @@ describe('OpenTofu structural adapter', () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
+  it('turning on APIs before a change: Google\'s terms refusal reads in plain words with its page, refused at once or in the operation', async () => {
+    const real = (await import('./fixtures/google-terms-not-accepted.json')).default;
+    const sentence = "Google Cloud needs you to accept its terms once before APIs can be turned on. Open Google's terms page (https://console.developers.google.com/terms/cloud), accept them, then try again.";
+    const fetchWith = (enable: () => Response, poll?: () => Response) => vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes(':batchGet')) return Response.json({ services: [{ config: { name: 'run.googleapis.com' }, state: 'DISABLED' }] });
+      if (url.includes(':batchEnable')) return enable();
+      return poll?.() ?? Response.json({ done: false });
+    }) as unknown as typeof fetch;
+    const atOnce = await checkRequiredGcpApis('p-1', ['run.googleapis.com'], 'token', {
+      fetchImpl: fetchWith(() => Response.json(real, { status: 400 })), pollIntervalMs: 0,
+    }).catch((error: Error) => error);
+    expect((atOnce as Error).message).toContain(sentence);
+    const inOperation = await checkRequiredGcpApis('p-1', ['run.googleapis.com'], 'token', {
+      fetchImpl: fetchWith(() => Response.json({ name: 'operations/op-1', done: false }), () => Response.json({ done: true, error: { ...real.error, code: 9 } })),
+      pollIntervalMs: 0,
+    }).catch((error: Error) => error);
+    expect((inOperation as Error).message).toContain(sentence);
+  });
+
   it('keeps ownership labels and day-2 resource boundaries in the HCL contract', async () => {
     const module = new URL('../infra/opentofu/serverless-core/', import.meta.url);
     const files = await Promise.all(['versions.tf', 'variables.tf', 'main.tf', 'outputs.tf']

@@ -20,7 +20,7 @@ Find the message Soldeck showed you, then the page that says what to do about it
 | HTTP 400, 401, 403, 413 or 503, "Link this browser to Soldeck", "Continue to Soldeck" | [Refused requests](fix-signing-in.md#refused-requests) |
 | A message that ends "The terminal where Soldeck runs shows why (request `<id>`)." | [Refused requests](fix-signing-in.md#refused-requests) |
 | "Waiting for another change", "The background worker is not running" | [The worker and waiting](fix-changes.md#the-worker-and-waiting) |
-| "doesn't have `<permission>`", a rate limit, a quota, "Google Cloud did not answer" | [Google Cloud refused or was busy](fix-changes.md#google-cloud-refused-or-was-busy) |
+| "doesn't have `<permission>`", Terms of Service, a rate limit, a quota, "Google Cloud did not answer" | [Google Cloud refused or was busy](fix-changes.md#google-cloud-refused-or-was-busy) |
 | **Check again and continue**, "The change is not complete in Google Cloud" | [A change that stopped in the middle](fix-changes.md#a-change-that-stopped-in-the-middle) |
 | **Teardown recovery required**, "Remaining resources not verified" | [Teardown](fix-changes.md#teardown) |
 | OpenTofu, `SOLDECK_TOFU_BIN`, a provider checksum, a lock on the records | [Fix OpenTofu problems](fix-opentofu.md) |

@@ -33,11 +33,11 @@ export const MAIN_PICTURES = [
 
 /**
  * Pictures taken from a separate Soldeck with `SOLDECK_FAKE_NEW_ACCOUNT=true` (no projects, no billing
- * at first, and the first project creation refused for the Terms of Service), so the creation attempts
+ * at first, and the first API turned on refused for the Terms of Service), so the creation attempts
  * never appear in the main demo's Activity or Projects pages.
  */
 export const NEW_ACCOUNT_PICTURES = [
-  'first-time-setup', 'first-time-setup-billing', 'first-time-setup-summary', 'first-time-setup-terms',
+  'first-time-setup', 'first-time-setup-billing', 'first-time-setup-summary', 'first-time-setup-terms', 'first-time-setup-ready',
 ];
 
 /** Every picture, in the order they are taken (the names `--only` accepts). */
@@ -157,15 +157,26 @@ export async function runNewAccountScenario({ newContext, settings, shots }: Sce
     await expect(dialog.getByTestId('setup-summary')).toBeVisible();
     await shots.take(page, 'first-time-setup-summary');
 
-    // 4. "Create my project": the fake worker refuses the first try with the Terms of Service error.
+    // 4. "Create my project": the project is created, then the fake refuses the first API with Google's Terms of Service error.
     await dialog.getByRole('button', { name: 'Create my project' }).click();
     await expect(dialog.getByRole('heading', { name: "Accept Google Cloud's terms" })).toBeVisible(LONG);
     await expect(dialog.getByTestId('terms-text')).toBeVisible();
     await shots.take(page, 'first-time-setup-terms');
 
-    // 5. Confirm the flow finishes: "I've accepted them, continue" creates the project and opens it.
+    // 5. Confirm the flow finishes: "I've accepted them, continue" turns the APIs on and opens the project.
     await dialog.getByRole('button', { name: "I've accepted them, continue" }).click();
     await page.waitForURL(/\/projects\/[0-9a-f-]{36}\/environments\/[0-9a-f-]{36}/, LONG);
+
+    // 6. Without billing: "Your project is ready" lists the APIs turned on and the ones waiting for billing.
+    await page.goto(`${base}/?add=1`);
+    await expect(page.getByRole('button', { name: 'Guided setup' })).toBeVisible(LONG);
+    await page.getByRole('button', { name: 'Guided setup' }).click();
+    await expect(dialog.getByRole('heading', { name: 'Ready to create your project' })).toBeVisible(LONG);
+    await dialog.getByRole('button', { name: 'Create it without billing' }).click();
+    await dialog.getByRole('button', { name: 'Create my project' }).click();
+    await expect(dialog.getByRole('heading', { name: 'Your project is ready' })).toBeVisible(LONG);
+    await expect(dialog.getByTestId('setup-billing-wait')).toBeVisible();
+    await shots.take(page, 'first-time-setup-ready');
   } catch (error) {
     fs.mkdirSync(path.dirname(FAILURE_PICTURE), { recursive: true });
     await page.screenshot({ path: FAILURE_PICTURE }).catch(() => undefined);

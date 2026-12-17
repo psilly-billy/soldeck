@@ -10,6 +10,9 @@ import { DiscoveryScheduleControls } from '../apps/web/src/components/workspace/
 import { IamProvider } from '../apps/web/src/components/workspace/iam-context';
 import { ProjectNameEditor, projectNameProblem } from '../apps/web/src/components/workspace/project-name-editor';
 import { SettingsTab } from '../apps/web/src/components/workspace/settings-tab';
+import { resetProjectAccessCache } from '../apps/web/src/components/project-access';
+import { ALL_CHECKED_PERMISSIONS, summarizeProjectAccess } from '../packages/core/src/gcp-permissions';
+import { API_OFF_NOTES } from '../packages/core/src/verification-notes';
 import type { SettingsFocus } from '../apps/web/src/components/workspace/workspace-context';
 
 const { refreshMock, notifyMock, openSettingsMock } = vi.hoisted(() => ({
@@ -35,7 +38,7 @@ const mockWorkspace = {
     projectId: 'example-project',
     displayName: 'Sandbox',
     defaultRegion: 'us-central1',
-    status: 'healthy' as const,
+    status: 'healthy' as 'healthy' | 'verifying' | 'failed',
     diagnostics: [] as string[],
   },
   environment: {
@@ -145,6 +148,35 @@ function stubSettingsFetch(onPost?: (url: string) => void) {
   }));
 }
 
+/**
+ * Soldeck's project as the server gives it on router.refresh(): the connection check makes it
+ * `verifying` with no notes at once, and the second refresh after that shows it healthy with
+ * `after` notes. Each refresh renders the tab again with what the server has.
+ */
+function serverTarget(after: string[]) {
+  let verifyingReads = 0;
+  let view: ReturnType<typeof renderWithProviders> | null = null;
+  refreshMock.mockImplementation(() => {
+    if (mockWorkspace.target.status === 'verifying' && ++verifyingReads > 1) {
+      mockWorkspace.target = { ...mockWorkspace.target, status: 'healthy', diagnostics: after };
+    }
+    view?.rerender(
+      <AppRouterContext.Provider value={mockRouter}><IamProvider targetId="target-1"><SettingsTab scope="project" /></IamProvider></AppRouterContext.Provider>,
+    );
+  });
+  return {
+    /** The check's POST reached Soldeck. */
+    checkStarted() {
+      mockWorkspace.target = { ...mockWorkspace.target, status: 'verifying', diagnostics: [] };
+      verifyingReads = 0;
+    },
+    render() {
+      view = renderWithProviders(<SettingsTab scope="project" />);
+      return view;
+    },
+  };
+}
+
 function renderWithProviders(ui: ReactElement) {
   return render(
     <AppRouterContext.Provider value={mockRouter}>
@@ -161,6 +193,9 @@ beforeEach(() => {
   openSettingsMock.mockReset();
   mockWorkspace.settingsFocus = null;
   mockWorkspace.teardowns = [];
+  mockWorkspace.target.diagnostics = [];
+  mockWorkspace.target.status = 'healthy';
+  resetProjectAccessCache();
   window.history.replaceState(null, '', '/projects/target-1/environments/env-1?tab=settings');
 });
 
@@ -227,10 +262,106 @@ describe('SettingsTab scope split and sub-navigation', () => {
     expect(posts).toContain('/api/cloud-targets/target-1');
     expect(notifyMock).toHaveBeenCalledWith(expect.objectContaining({ title: 'Connection check started' }));
 
+    // Nothing Soldeck needs is off: no button to turn APIs on.
+    expect(screen.queryByRole('button', { name: 'Turn on the APIs Soldeck needs' })).toBeNull();
+
     // Pointer rows that only link elsewhere are removed.
     expect(screen.queryByRole('link', { name: 'Open Cost & Billing tab' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Go to Danger zone' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Disconnect in Danger zone' })).toBeNull();
+  });
+
+  it('Connection: needed APIs off offers "Turn on the APIs Soldeck needs"; only the click turns them on, then the new check\'s result is shown', async () => {
+    const SUMMARY = 'Your Google account has full control in example-project.';
+    mockWorkspace.target.diagnostics = [SUMMARY, API_OFF_NOTES['secretmanager.googleapis.com']];
+    const server = serverTarget([SUMMARY]);
+    const enables: string[] = [];
+    const posts: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (method === 'POST') posts.push(url);
+      if (url.endsWith('/access')) {
+        return Response.json({ project: { cloudTargetId: 'target-1', projectId: 'example-project', name: 'Sandbox' },
+          access: summarizeProjectAccess('example-project', ALL_CHECKED_PERMISSIONS, 'you@example.com') });
+      }
+      if (url === '/api/cloud-targets/target-1/apis/enable') {
+        enables.push(JSON.parse(String(init?.body)).serviceName);
+        return Response.json({ status: 'enabled' });
+      }
+      if (url === '/api/cloud-targets/target-1/apis') {
+        return Response.json({ cloudTargetId: 'target-1', projectId: 'example-project', complete: true, services: [
+          'serviceusage.googleapis.com', 'cloudresourcemanager.googleapis.com', 'storage.googleapis.com', 'run.googleapis.com', 'sqladmin.googleapis.com',
+        ].map(serviceName => ({ serviceName, title: serviceName, state: 'ENABLED' })) });
+      }
+      if (url === '/api/cloud-targets/target-1' && method === 'POST') {
+        server.checkStarted();
+        return new Response(null, { status: 202 });
+      }
+      return Response.json({});
+    }));
+    server.render();
+    const button = await screen.findByRole('button', { name: 'Turn on the APIs Soldeck needs' });
+    expect(screen.getByTestId('needed-apis-line').textContent).toBe('This turns on Secret Manager in this project.');
+    expect(posts).toEqual([]);
+    await act(async () => { fireEvent.click(button); });
+    // The page is read again only once Soldeck started the check: it shows the check running, the run's lines stay.
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
+    expect(posts.filter(url => url === '/api/cloud-targets/target-1')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Checking connection…' })).toBeTruthy();
+    expect(screen.getByTestId('setup-apis').textContent).toContain('Secret Manager turned on');
+    // The tab reads the project again while it is checked, and shows the new result.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Check connection' })).toBeTruthy(), { timeout: 5000 });
+    expect(screen.queryByTestId('connection-problems')).toBeNull();
+    expect(screen.getByText(SUMMARY)).toBeTruthy();
+    expect(screen.queryByTestId('turn-on-needed-apis')).toBeNull();
+    expect(enables).toEqual(['secretmanager.googleapis.com']);
+    expect(posts.filter(url => url === '/api/cloud-targets/target-1')).toHaveLength(1);
+  });
+
+  it('Connection: "Check connection" shows "Checking…" until the check ends, then its result (no reload needed)', async () => {
+    mockWorkspace.target.diagnostics = ['Your Google account has full control in example-project.', API_OFF_NOTES['run.googleapis.com']];
+    const server = serverTarget(['Your Google account has full control in example-project.']);
+    const posts: string[] = [];
+    stubSettingsFetch(url => {
+      posts.push(url);
+      if (url === '/api/cloud-targets/target-1') server.checkStarted();
+    });
+    server.render();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check connection' })); });
+    expect(posts).toContain('/api/cloud-targets/target-1');
+    expect(screen.getByRole('button', { name: 'Checking connection…' })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Check connection' })).toBeTruthy(), { timeout: 5000 });
+    expect(screen.queryByTestId('connection-problems')).toBeNull();
+  });
+
+  it('Connection: billing refused: no check runs, the billing outcome stays and the button stays', async () => {
+    mockWorkspace.target.diagnostics = ['Your Google account has full control in example-project.', API_OFF_NOTES['run.googleapis.com']];
+    serverTarget([]);
+    const posts: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if ((init?.method ?? 'GET') === 'POST') posts.push(url);
+      if (url.endsWith('/access')) {
+        return Response.json({ project: { cloudTargetId: 'target-1', projectId: 'example-project', name: 'Sandbox' },
+          access: summarizeProjectAccess('example-project', ALL_CHECKED_PERMISSIONS, 'you@example.com') });
+      }
+      if (url === '/api/cloud-targets/target-1/apis/enable') {
+        return Response.json({ error: 'Needs billing.', code: 'billing_required' }, { status: 400 });
+      }
+      if (url === '/api/cloud-targets/target-1/apis') {
+        return Response.json({ cloudTargetId: 'target-1', projectId: 'example-project', complete: true,
+          services: [{ serviceName: 'serviceusage.googleapis.com', title: 'x', state: 'ENABLED' }] });
+      }
+      return Response.json({});
+    }));
+    renderWithProviders(<SettingsTab scope="project" />);
+    const button = await screen.findByRole('button', { name: 'Turn on the APIs Soldeck needs' });
+    await act(async () => { fireEvent.click(button); });
+    expect((await screen.findByTestId('setup-billing-wait')).textContent).toContain('Cloud Run turns on once the project has billing.');
+    expect(posts).toEqual(['/api/cloud-targets/target-1/apis/enable']);
+    expect(refreshMock).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Turn on the APIs Soldeck needs' })).toBeTruthy();
   });
 
   it.each([

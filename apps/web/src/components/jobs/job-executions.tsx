@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { InlineAlert, Panel, StatusPill } from '@/components/workspace/primitives';
 import type { Tone } from '@/components/workspace/model';
+import { useConsoleHref } from '@/components/google-account';
 
 /**
  * An execution is one run of the Job, so its row uses the activity outcome words (Succeeded, Running,
@@ -55,6 +56,7 @@ export function JobExecutionsPanel({
   /** Re-reads the execution history after a failed read. */
   onRetry?: () => void;
 }) {
+  const consoleHref = useConsoleHref();
   const cancelReason = detail.capability.canCancel
     ? null
     : (detail.capability.reason ?? 'You cannot cancel executions of this Job.');
@@ -134,7 +136,7 @@ export function JobExecutionsPanel({
                           Cancel
                         </GatedButton>
                         <a
-                          href={exec.consoleUrl}
+                          href={consoleHref(exec.consoleUrl)}
                           target="_blank"
                           rel="noreferrer"
                           aria-label={`Open ${exec.name} in GCP Console`}

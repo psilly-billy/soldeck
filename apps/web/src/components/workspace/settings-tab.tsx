@@ -5,8 +5,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Boxes, Cloud, LoaderCircle, Pencil, RefreshCw, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { cn } from 'cn';
-import type { ProtectionTier } from '@soldeck/core';
+import { splitVerificationNotes, type ProtectionTier } from '@soldeck/core';
 import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
+import { TurnOnNeededApis } from '@/components/turn-on-needed-apis';
 import { Button } from '@/components/ui/button';
 import { fetchWhenFree } from '@/lib/change-queue';
 import { GatedButton } from '@/components/ui/gated-button';
@@ -133,6 +134,18 @@ export function SettingsTab({
   const [error, setError] = useState('');
   const [checkingConnection, setCheckingConnection] = useState(false);
   const [connectionError, setConnectionError] = useState('');
+  /** "Turn on the APIs Soldeck needs" is running (or checking after it): "Check connection" waits. */
+  const [apisActive, setApisActive] = useState(false);
+  const showsConnection = scope === 'project' && activeSection === 'project' && !disconnected;
+  const verifying = target.status === 'verifying';
+
+  // The check runs in the background: read the project again until it ends, so "Checking…" turns
+  // into its result (as the project card does) instead of staying until the page is reloaded.
+  useEffect(() => {
+    if (!showsConnection || !verifying) return;
+    const timer = setInterval(() => router.refresh(), 2000);
+    return () => clearInterval(timer);
+  }, [showsConnection, verifying, router]);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(environment.name);
   const [renamePending, setRenamePending] = useState(false);
@@ -293,15 +306,29 @@ export function SettingsTab({
                       <span className="font-mono"><Sensitive value={target.projectId} what="project ID" kind="project-id" /></span>
                       <StatusBadge status={connectionStatus} />
                     </div>
-                    {target.diagnostics?.length > 0 && (
-                      <ul className="mt-2 grid gap-1 text-xs text-muted-foreground">
-                        {target.diagnostics.map(message => (
-                          <li key={message}>{message}</li>
-                        ))}
-                      </ul>
-                    )}
+                    {target.diagnostics?.length > 0 && (() => {
+                      const { info, problems } = splitVerificationNotes(target.diagnostics);
+                      return (
+                        <>
+                          {info.map(message => <p key={message} className="mt-2 text-xs text-foreground">{message}</p>)}
+                          {problems.length > 0 && (
+                            <ul className="mt-2 grid gap-1 text-xs text-muted-foreground" data-testid="connection-problems">
+                              {problems.map(message => <li key={message}>{message}</li>)}
+                            </ul>
+                          )}
+                        </>
+                      );
+                    })()}
                     {checkConnectionReason && (
                       <p className="mt-2 text-xs text-muted-foreground">{checkConnectionReason}</p>
+                    )}
+                    {!disconnected && (
+                      // Mounted while a check runs (notes empty), so a run's lines and outcome stay; it offers only when healthy.
+                      <div className="mt-3 empty:hidden">
+                        <TurnOnNeededApis cloudTargetId={target.id} project={target.displayName || target.projectId}
+                          notes={target.diagnostics ?? []} healthy={target.status === 'healthy'}
+                          onChecked={() => router.refresh()} onActiveChange={setApisActive} />
+                      </div>
                     )}
                   </div>
                   <GatedButton
@@ -309,7 +336,7 @@ export function SettingsTab({
                     size="sm"
                     variant="outline"
                     reason={checkConnectionReason}
-                    disabled={checkingConnection || target.status === 'verifying'}
+                    disabled={checkingConnection || target.status === 'verifying' || apisActive}
                     aria-busy={checkingConnection || target.status === 'verifying' || undefined}
                     onClick={() => void checkConnection()}
                   >

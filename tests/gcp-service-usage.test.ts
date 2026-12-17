@@ -112,3 +112,61 @@ test('maps mutation permission denial with the specific permission and role', as
     },
   });
 });
+
+test('Google wants its terms accepted before an API is turned on: terms_not_accepted with Google\'s link, refused at once or in the operation', async () => {
+  const real = (await import('./fixtures/google-terms-not-accepted.json')).default;
+  const terms = {
+    code: 'terms_not_accepted', status: 400,
+    message: "Google Cloud needs you to accept its terms once before APIs can be turned on. Open Google's terms page (https://console.developers.google.com/terms/cloud), accept them, then try again.",
+    details: { projectId, serviceName, termsUrl: 'https://console.developers.google.com/terms/cloud' },
+  };
+  const refused = setup();
+  refused.fetcher.mockResolvedValueOnce(Response.json(real, { status: 400 }));
+  await expect(refused.adapter.enableService(projectId, serviceName)).rejects.toMatchObject(terms);
+  const operation = setup();
+  operation.fetcher.mockResolvedValueOnce(Response.json({ name: operationName, done: true, error: { ...real.error, code: 9 } }));
+  await expect(operation.adapter.enableService(projectId, serviceName)).rejects.toMatchObject(terms);
+});
+
+// The billing payloads below are ASSUMED (no real account's answer captured yet): the sentence Google
+// is likely to send, with and without an ErrorInfo. Both must read as billing_required.
+test('an API that needs billing in a project without it: billing_required, not a provider error', async () => {
+  const { adapter, fetcher } = setup();
+  fetcher.mockResolvedValueOnce(Response.json({ error: {
+    code: 400, status: 'FAILED_PRECONDITION', message: `Billing must be enabled for activation of service(s) '${serviceName}' to proceed.`,
+    details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'UREQ_PROJECT_BILLING_NOT_FOUND', domain: 'serviceusage.googleapis.com',
+      metadata: { services: serviceName, consumer: `projects/${projectId}` } }],
+  } }, { status: 400 }));
+  const failure = adapter.enableService(projectId, serviceName);
+  await expect(failure).rejects.toMatchObject({ code: 'billing_required', status: 400, details: { projectId, serviceName } });
+  await expect(failure).rejects.toThrow(/^Billing is turned off for example-project, or it has no billing account\./);
+});
+
+test('Google\'s real billing refusal (captured from a new account) is billing_required', async () => {
+  const { adapter, fetcher } = setup();
+  const real = (await import('./fixtures/google-billing-required.json')).default;
+  fetcher.mockResolvedValueOnce(Response.json(real, { status: 400 }));
+  await expect(adapter.enableService(projectId, 'run.googleapis.com')).rejects.toMatchObject({ code: 'billing_required', status: 400 });
+});
+
+test('the billing sentence alone, with no ErrorInfo at all, is billing_required too', async () => {
+  const { adapter, fetcher } = setup();
+  fetcher.mockResolvedValueOnce(Response.json({ error: {
+    code: 400, status: 'FAILED_PRECONDITION',
+    message: `Billing account for project '123456789' is not found. Billing must be enabled for activation of service(s) '${serviceName}' to proceed.`,
+  } }, { status: 400 }));
+  await expect(adapter.enableService(projectId, serviceName)).rejects.toMatchObject({ code: 'billing_required', status: 400 });
+});
+
+test('terms other than Google Cloud\'s keep their id (tosId) and their page', async () => {
+  const { adapter, fetcher } = setup();
+  fetcher.mockResolvedValueOnce(Response.json({ error: {
+    code: 400, status: 'FAILED_PRECONDITION',
+    message: `The terms of service 'maps' for service(s) '${serviceName}' must be accepted. Please visit the Developers Console to accept the terms of service (https://console.developers.google.com/terms/maps).`,
+    details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'UREQ_TOS_NOT_ACCEPTED', domain: 'serviceusage.googleapis.com',
+      metadata: { tos_id: 'maps', services: serviceName } }],
+  } }, { status: 400 }));
+  await expect(adapter.enableService(projectId, serviceName)).rejects.toMatchObject({
+    code: 'terms_not_accepted', details: { tosId: 'maps', termsUrl: 'https://console.developers.google.com/terms/maps' },
+  });
+});

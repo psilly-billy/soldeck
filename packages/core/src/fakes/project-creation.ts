@@ -8,9 +8,10 @@
  * - No billing account at first. One open billing account, "My Billing Account", appears
  *   `billingAppearsAfterMs` (default 20 seconds) after the billing accounts were first listed, as if
  *   the user had finished Google's free trial page meanwhile.
- * - The Terms of Service not accepted: the first `termsRefusals` (default 1) project creations are
- *   refused with Google's own wording ("Callers must accept Terms of Service"); after that the
- *   terms count as accepted and projects are created.
+ * - Projects are created at once, as for a real new account: Google asks for the Terms of Service
+ *   only when the first API is turned on (fakes/gcp-service-usage.ts in packages/gcp plays that).
+ *   `termsRefusals` (default 0) refuses that many creations first with Google's other wording
+ *   ("Callers must accept Terms of Service"), which Soldeck still handles.
  * The web app lists billing accounts and the worker creates projects, each with its own adapter, so
  * the two states live in different processes and do not depend on each other. Restart Soldeck to
  * start over as a new account.
@@ -21,7 +22,7 @@ import { PROJECT_CREATION_LABEL, PROJECT_ID_TAKEN_MESSAGE, ProjectCreationRefuse
 export interface FakeNewAccountOptions {
   /** How long after the first billing list the billing account appears (default 20 s). */
   billingAppearsAfterMs?: number;
-  /** How many creations are refused for the Terms of Service before they count as accepted (default 1). */
+  /** How many creations are refused for the Terms of Service before they count as accepted (default 0). */
   termsRefusals?: number;
   now?: () => number;
 }
@@ -50,7 +51,7 @@ export class FakeProjectCreationAdapter implements ProjectCreationPort {
     const newAccount = options.newAccount === true ? {} : options.newAccount || null;
     this.newAccount = newAccount && {
       billingAppearsAfterMs: newAccount.billingAppearsAfterMs ?? 20_000,
-      termsRefusals: newAccount.termsRefusals ?? 1,
+      termsRefusals: newAccount.termsRefusals ?? 0,
       now: newAccount.now ?? Date.now,
     };
     this.termsRefusalsLeft = this.newAccount?.termsRefusals ?? 0;
