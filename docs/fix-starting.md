@@ -7,7 +7,7 @@ Find what a message means when `pnpm start`, `pnpm setup:local`, `pnpm doctor` o
 > - A port "already in use" means another program, or another Soldeck, has it. Do not move the database port unless you want a new, empty database.
 > - Docker that is busy is not the same as Docker that is stopped. Wait, then run the command again.
 > - A password problem with the bundled database is fixed by `pnpm setup:local`, which keeps your data.
-> - Soldeck prints to the terminal where you started it. The only log file is the web app's build output.
+> - Soldeck prints to the terminal where you started it. Log files live in `.local/logs/` (`web-build.log` for builds and `update.log` for in-app updates).
 
 ## Starting Soldeck
 
@@ -57,6 +57,18 @@ Each install's bundled database has its own random password, kept in `.env` as `
 
 Backups and restores of this database are in [Backup and restore](backup-and-restore.md).
 
+## A failed in-app update
+
+Every in-app update writes its log (each step, git fetches, signature verification, `pnpm install` and the rollback) to `.local/logs/update.log` in the Soldeck folder. The new version's web build writes to `.local/logs/web-build.log`, and its startup output is in the terminal. Read those first when an update does not finish.
+
+| Update state | What happened and what to do |
+|---|---|
+| `rolled_back` | The update failed while switching versions, installing packages, building, or starting before the database schema changed. Soldeck returned to the previous version on its own. Read `.local/logs/update.log` to find the cause (such as a lost network connection, low disk space, or a file lock), fix it, and try again. |
+| `failed_after_migration` | The new version started and upgraded Soldeck's local database schema, then did not pass its startup check. Because older code cannot run on a newer schema, Soldeck does not restore the database automatically. Either fix why the new version failed to start (check `.local/logs/update.log` and run `pnpm doctor`), or run the restore commands shown in Soldeck using the backup recorded before the update. See [If something goes wrong: roll back](upgrading.md#if-something-goes-wrong-roll-back). |
+| `needs_manual_repair` | The update failed and automatic rollback could not finish (for example because a file was locked or `git` or `pnpm` returned an error during rollback), or the folder was moved to another commit during the update, so Soldeck did not touch git. Stop Soldeck if it is still running, run the exact commands shown on screen (or check `.local/logs/update.log` for the commit to check out), then run `pnpm install --frozen-lockfile`, `pnpm doctor`, and `pnpm start`. Until a start answers ready, each `pnpm start` prints these steps again. |
+| `failed_before_stop` with "the backup of the database failed" | The web app and worker had stopped, then the backup before the update failed. Nothing changed, and Soldeck started again on the same version. Fix the cause the message gives (see [If an automatic backup fails](backup-and-restore.md#if-an-automatic-backup-fails)), then update again. |
+| "An update is running in another terminal" | Another `pnpm start` of this folder is carrying out an update. Wait for it to finish in that terminal. This start changed nothing. If no other `pnpm start` of this folder is running (you closed that terminal, or the computer restarted and the message stays), delete the file the message names, `.local/update/supervisors/<pid>.json`, then run `pnpm start` again: it finishes or undoes the update that stopped. |
+
 ## Worker startup lines and logs
 
 When the worker starts, it prints what it uses. Check these lines first when something does not work:
@@ -75,7 +87,7 @@ When the worker starts, it prints what it uses. Check these lines first when som
 - **Google account** names the account and where the sign-in came from: the gcloud sign-in file, `GOOGLE_APPLICATION_CREDENTIALS`, or a Google Cloud machine's own identity. When nobody is signed in, it reads `Google account: not signed in. Open Soldeck and click "Sign in with Google".`.
 - "Background work is paused: nobody is signed in to Soldeck. Queued work waits. Jobs already running finish." and later "Background work resumed." appear when you sign out and in.
 
-Soldeck writes one log file: the web app's build output, in `.local/logs/web-build.log`, written when `pnpm start` builds. Otherwise the web app and the worker print to the terminal running `pnpm start`, each line prefixed `[web]` or `[worker]`. To keep the output, redirect it yourself. What happened to a change is also in its own log and in **Activity**.
+Soldeck writes two log files under `.local/logs/`: the web app's build output in `.local/logs/web-build.log` (written when `pnpm start` builds), and the in-app updater log in `.local/logs/update.log` (written during updates from **Settings → Updates**). Otherwise the web app and the worker print to the terminal running `pnpm start`, each line prefixed `[web]` or `[worker]`. To keep the output, redirect it yourself. What happened to a change is also in its own log and in **Activity**.
 
 ## Related pages
 

@@ -165,6 +165,8 @@ SOLDECK_AUTO_BACKUP=off
 
 Soldeck then takes no daily backup and none before a schema upgrade, and `pnpm doctor` and **System health** say so. `pnpm backup` still works. Remove the line to turn them on again.
 
+An update from **Settings → Updates** backs the database up even with this setting: if the new version upgrades the schema and then fails, that backup is what you restore. It is taken after the web app and worker have stopped, so it holds everything up to the update. When it fails, the update does not start and Soldeck starts again on the version you had.
+
 ### Who can read the backups
 
 A backup holds everything in the database except the database user's password. Soldeck keeps `backups/` readable by you only, and refuses to write a backup into a folder others can read:

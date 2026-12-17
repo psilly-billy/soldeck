@@ -117,7 +117,7 @@ describe('the dump fails with a reason; it never ends or stalls the process', ()
     });
     expect(order).toEqual([`Backing up the database before upgrading its schema from version ${DATABASE_SCHEMA_VERSION - 1} to ${DATABASE_SCHEMA_VERSION}...`, 'dump']);
     const start = readFileSync(join(__dirname, '..', 'scripts', 'soldeck', 'start.ts'), 'utf8');
-    expect(start).toContain('await backupBeforeMigration({ rootDir, env, announce: line => console.log(line) })');
+    expect(start).toMatch(/await backupBeforeMigration\(\{\s*rootDir, env, announce: line => console\.log\(line\)/);
   });
 });
 

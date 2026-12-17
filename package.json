@@ -11,7 +11,7 @@
   "scripts": {
     "setup:local": "node --import tsx scripts/soldeck/setup.ts",
     "doctor": "node --import tsx scripts/soldeck/doctor.ts",
-    "start": "node --import tsx scripts/soldeck/start.ts",
+    "start": "node scripts/soldeck/launch.mjs",
     "backup": "node --import tsx scripts/soldeck/backup.ts",
     "access-link": "node --import tsx scripts/soldeck/access-link.ts",
     "dev": "pnpm --filter @soldeck/web dev",

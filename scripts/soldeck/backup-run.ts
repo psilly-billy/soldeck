@@ -406,6 +406,12 @@ export async function backupBeforeMigration(input: {
   rootDir: string; env: Env; now?: () => Date; dir?: string; deps?: BackupDeps; readSchema?: (connectionString: string) => Promise<SchemaState>;
   /** Told right before the dump starts, so a start does not sit silent while it runs. */
   announce?: (line: string) => void;
+  /**
+   * The start of a new version after an update from the app: the name of the backup the update took once the old
+   * web app and worker had stopped, which is the backup before this upgrade whatever its age, and the only one
+   * (null: the update took none, so a backup is taken here when one is needed).
+   */
+  updateBackup?: string | null;
 }): Promise<MigrationBackupOutcome> {
   const now = input.now ?? (() => new Date());
   const connectionString = databaseUrlFromEnv(input.env);
@@ -427,15 +433,29 @@ export async function backupBeforeMigration(input: {
   } catch {
     existing = [];
   }
-  const recent = recentPreMigrationBackup(existing, backupInstallTag(installId), decision.fromVersion, now());
-  if (recent) {
-    return {
-      outcome: 'not_needed',
-      decision: {
-        take: false, why: 'recent',
-        detail: `backups/${recent.name} was taken ${formatAge(now().getTime() - recent.takenAt.getTime())} ago at the same schema version (${decision.fromVersion}), so no second backup is taken`,
-      },
-    };
+  if (input.updateBackup !== undefined) {
+    const own = input.updateBackup === null ? undefined : existing.find(f => f.name === input.updateBackup && f.kind === 'pre-migration'
+      && f.schemaVersion === decision.fromVersion && (!backupInstallTag(installId) || f.install === backupInstallTag(installId)));
+    if (own) {
+      return {
+        outcome: 'not_needed',
+        decision: {
+          take: false, why: 'recent',
+          detail: `backups/${own.name} was taken by the update, after the previous version stopped, at the same schema version (${decision.fromVersion}), so no second backup is taken`,
+        },
+      };
+    }
+  } else {
+    const recent = recentPreMigrationBackup(existing, backupInstallTag(installId), decision.fromVersion, now());
+    if (recent) {
+      return {
+        outcome: 'not_needed',
+        decision: {
+          take: false, why: 'recent',
+          detail: `backups/${recent.name} was taken ${formatAge(now().getTime() - recent.takenAt.getTime())} ago at the same schema version (${decision.fromVersion}), so no second backup is taken`,
+        },
+      };
+    }
   }
   input.announce?.(`Backing up the database before upgrading its schema from version ${decision.fromVersion} to ${DATABASE_SCHEMA_VERSION}...`);
   try {

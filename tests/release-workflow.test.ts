@@ -3,9 +3,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { changelogSection } from '../scripts/soldeck/changelog-section.mjs';
+import { changelogSection, releaseNotes } from '../scripts/soldeck/changelog-section.mjs';
 import { isReleaseVersion } from '../scripts/soldeck/release-version.mjs';
 import { parseReleaseVersion } from '../packages/core/src/release-version';
+import { minAutoUpdateFrom } from '../scripts/soldeck/update-check';
 
 const root = join(__dirname, '..');
 const CHANGELOG = [
@@ -40,6 +41,21 @@ describe('the changelog section of a version', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('the release notes say from which version the app may update', () => {
+  test('package.json soldeck.minAutoUpdateFrom becomes a hidden first line the app reads', () => {
+    expect(releaseNotes('- A thing.', { soldeck: { minAutoUpdateFrom: '0.1.5' } })).toBe('<!-- soldeck.minAutoUpdateFrom: 0.1.5 -->\n- A thing.');
+    expect(releaseNotes('- A thing.', {})).toBe('- A thing.');
+    expect(releaseNotes('- A thing.', { soldeck: { minAutoUpdateFrom: '1.0 --> <script>' } })).toBe('- A thing.');
+    expect(minAutoUpdateFrom(releaseNotes('- A thing.', { soldeck: { minAutoUpdateFrom: '0.1.5' } }))).toBe('0.1.5');
+  });
+
+  test('the workflow passes the release commit\'s package.json to it', () => {
+    const workflow = readFileSync(join(root, '.github', 'workflows', 'release.yml'), 'utf8').replace(/\r\n/g, '\n');
+    expect(workflow).toContain('git show "$COMMIT:package.json" > "$package"');
+    expect(workflow).toContain('node scripts/soldeck/changelog-section.mjs "$VERSION" "$changelog" "$package" > "$notes"');
   });
 });
 

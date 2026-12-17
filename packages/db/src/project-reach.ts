@@ -17,6 +17,19 @@ import type { GoogleProjectLifecycle } from '../../core/src/project-deletion';
 
 /** An answer from Google is reused for 15 minutes. */
 export const PROJECT_REACH_TTL_MS = 15 * 60_000;
+/**
+ * How far ahead of this process's clock a stored `checked_at` may be and still count. It is written with the
+ * database's clock (clock_timestamp()) and judged with Date.now(): the two differ by a few milliseconds on one
+ * computer (more with a database elsewhere), and a row written a moment ago must not read as from the future.
+ */
+export const REACH_CLOCK_SLACK_MS = 5_000;
+
+/** Whether a stored answer is recent enough to reuse at `now`. */
+export function reachIsFresh(row: { reachable: boolean | null; checked_at: Date | null }, now: number): boolean {
+  const age = row.checked_at ? now - row.checked_at.getTime() : Infinity;
+  return row.reachable !== null && age > -REACH_CLOCK_SLACK_MS && age < PROJECT_REACH_TTL_MS;
+}
+
 /** Projects asked about at the same time. */
 const PROBE_CONCURRENCY = 4;
 
@@ -114,8 +127,7 @@ export async function resolveProjectReach(
   const reachable = new Map<string, boolean>();
   const due: string[] = [];
   for (const [projectId, row] of byProject) {
-    const age = row.checked_at ? now - row.checked_at.getTime() : Infinity;
-    const fresh = row.reachable !== null && age >= 0 && age < PROJECT_REACH_TTL_MS;
+    const fresh = reachIsFresh(row, now);
     reachable.set(projectId, row.reachable === true);
     if (options.refresh || !fresh) due.push(projectId);
   }

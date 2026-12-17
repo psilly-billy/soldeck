@@ -48,6 +48,8 @@ const TAKES_NO_PROJECT: Record<string, string> = {
   'GET backup-status': "reports the newest backup of Soldeck's own database from the backups folder; names no project",
   'GET update/status': "reports whether a newer release of Soldeck is out, from GitHub's public release list; names no project",
   'POST update/check': "looks at GitHub's public release list now; reads no body and names no project",
+  'POST update/apply': 'starts an update of Soldeck itself; its body is a version and names no project',
+  'POST update/cancel': 'cancels an update of Soldeck itself; reads no body and names no project',
   'GET auth/session': 'reports who is signed in; must work while nobody is',
   'POST auth/session': 'signs in as the gcloud account; its body is an action and an email',
   'DELETE auth/session': 'signs out; takes no body',

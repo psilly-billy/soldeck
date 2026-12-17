@@ -100,8 +100,11 @@ jobs:
         run: |
           changelog="$RUNNER_TEMP/CHANGELOG.md"
           notes="$RUNNER_TEMP/release-notes.md"
+          package="$RUNNER_TEMP/package.json"
           git show "$COMMIT:CHANGELOG.md" > "$changelog"
-          if ! node scripts/soldeck/changelog-section.mjs "$VERSION" "$changelog" > "$notes"; then
+          # package.json's soldeck.minAutoUpdateFrom, when set, goes into the notes as a hidden line the app reads.
+          git show "$COMMIT:package.json" > "$package"
+          if ! node scripts/soldeck/changelog-section.mjs "$VERSION" "$changelog" "$package" > "$notes"; then
             echo "::error::CHANGELOG.md needs a non-empty \"## $VERSION\" section before $VERSION can be released."
             exit 1
           fi

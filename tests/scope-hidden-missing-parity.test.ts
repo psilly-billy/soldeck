@@ -271,6 +271,8 @@ const ROUTES_WITHOUT_THE_ACCOUNT_CHECK: Record<string, string> = {
   'GET /api/backup-status': "Says how old the newest backup of Soldeck's own database is. Reads files, no stored row of a project.",
   'GET /api/update/status': 'Says whether a newer release of Soldeck is out. Reads files and the public release list, no stored row of a project.',
   'POST /api/update/check': 'Looks for a newer release of Soldeck now. Reads no body and no stored row of a project.',
+  'POST /api/update/apply': 'Starts an update of Soldeck itself to the newest release. Its body is a version; it reads no stored row of a project.',
+  'POST /api/update/cancel': 'Cancels an update of Soldeck itself. Reads no body and no stored row of a project.',
   'GET /api/auth/session': 'Says which Google account is signed in, also when none is.',
   'POST /api/auth/session': 'Signs the Google account in.',
   'DELETE /api/auth/session': 'Signs the Google account out.',
@@ -430,6 +432,7 @@ const REACHABLE_NON_SUCCESS: Record<string, { answer: number; why: string }> = {
   'POST /api/ownership-changes/[id]/cancel': { answer: 409, why: 'the seeded ownership change failed already: it can no longer be cancelled' },
   'POST /api/ownership-changes/[id]/reconcile': { answer: 409, why: 'the seeded ownership change failed already and needs no recovery' },
   'POST /api/teardowns/[id]/discard': { answer: 409, why: 'the seeded teardown failed already: it is no longer waiting for approval' },
+  'POST /api/update/cancel': { answer: 409, why: 'no update of Soldeck is running here, so there is nothing to cancel; the answer says so' },
   // Changes that take no body, sent without one: their handlers load what they need (the fakes of Google
   // among it) before these answers, so a missing fake would answer 500 instead.
   'POST /api/cloud-targets/[id]/deletion/dismiss': { answer: 404, why: 'the visible project was never deleted, so it is not on the list of deleted projects to remove; the answer says it was not found' },

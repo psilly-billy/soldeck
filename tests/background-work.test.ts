@@ -142,7 +142,8 @@ describe('the worker', () => {
     // Several polls and put-backs later it is still waiting, with no attempt used and no failure.
     await pause(3_000);
     expect(seen).toEqual([]);
-    expect(await jobState(queue, id)).toEqual({ state: 'created', retry_count: 0 });
+    // A waiting job is taken and put straight back about once a second; read it between two of those.
+    await expect.poll(() => jobState(queue, id), { timeout: WAIT_TIME_MS }).toEqual({ state: 'created', retry_count: 0 });
     await expect.poll(() => countWaitingBackgroundWork(harness.pool), { timeout: WAIT_TIME_MS }).toBeGreaterThanOrEqual(1);
     expect(await backgroundWorkAllowed(harness.boss)).toBe(false);
 
@@ -177,7 +178,8 @@ describe('the worker', () => {
     await expect.poll(() => jobState(queue, first), { timeout: WAIT_TIME_MS }).toEqual({ state: 'completed', retry_count: 0 });
     await pause(2_000);
     expect(started).toEqual([1]);
-    expect(await jobState(queue, second)).toEqual({ state: 'created', retry_count: 0 });
+    // A waiting job is taken and put straight back about once a second; read it between two of those.
+    await expect.poll(() => jobState(queue, second), { timeout: WAIT_TIME_MS }).toEqual({ state: 'created', retry_count: 0 });
 
     await saveSoldeckSession(harness.pool, A);
     await expect.poll(() => finished, { timeout: WAIT_TIME_MS }).toEqual([1, 2]);
@@ -192,7 +194,8 @@ describe('the worker', () => {
     const id = (await harness.boss.send(queue, {}))!;
     await pause(2_500);
     expect(seen).toEqual([]);
-    expect(await jobState(queue, id)).toEqual({ state: 'created', retry_count: 0 });
+    // A waiting job is taken and put straight back about once a second; read it between two of those.
+    await expect.poll(() => jobState(queue, id), { timeout: WAIT_TIME_MS }).toEqual({ state: 'created', retry_count: 0 });
     expect(lines.some(line => /not the one signed in to Soldeck/.test(line))).toBe(true);
 
     // "Continue as B" saves B as the session.
