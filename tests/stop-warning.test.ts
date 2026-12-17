@@ -50,7 +50,7 @@ describe('the first Ctrl-C while a change in Google Cloud runs', () => {
   });
 
   test('pnpm start asks every stop signal whether it is a new press before acting on it', () => {
-    const start = readFileSync(join(rootDir, 'scripts/soldeck/start.ts'), 'utf8');
+    const start = readFileSync(join(rootDir, 'scripts/soldeck/start.ts'), 'utf8').replace(/\r\n/g, '\n');
     expect(start).toMatch(/function onCtrlC\(\) \{\n {2}if \(!newPress\(\)\) return;/);
     expect(start).toMatch(/process\.on\(signal, \(\) => \{\n {4}if \(newPress\(\)\) stopAll\('signal'\);/);
     expect(start).toContain("console.log('Checking for running changes...');");
