@@ -167,9 +167,15 @@ export const GOOGLE_CLOUD_FREE_TRIAL_URL = 'https://console.cloud.google.com/fre
 /** Google's page to make a billing account, for an account that already accepted the terms. */
 export const GOOGLE_CLOUD_BILLING_CREATE_URL = 'https://console.cloud.google.com/billing/create';
 
+/**
+ * Google's own page for accepting the Google Cloud Terms of Service: the link Google gives in its
+ * "terms of service 'cloud' … must be accepted" refusal (tos_id `cloud`).
+ */
+export const GOOGLE_CLOUD_TERMS_URL = 'https://console.developers.google.com/terms/cloud';
+
 /** Google refused because the account has not accepted the Google Cloud Terms of Service yet. */
 export const TERMS_NOT_ACCEPTED_MESSAGE =
-  `Your Google account has not accepted the Google Cloud Terms of Service yet. Google asks for this once, on its own page: open the Google Cloud console (${GOOGLE_CLOUD_CONSOLE_URL}), accept the terms, then try again.`;
+  `Your Google account has not accepted the Google Cloud Terms of Service yet. Google asks for this once, on its own page: open Google's terms page (${GOOGLE_CLOUD_TERMS_URL}), accept the terms, then try again.`;
 
 /** Google refused (or could not be asked). `message` is Google's own reason in plain words. */
 export class ProjectCreationRefused extends Error {

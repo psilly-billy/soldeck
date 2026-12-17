@@ -7,6 +7,7 @@
  *
  * Pure module: no React, no fetching.
  */
+import { GOOGLE_CLOUD_TERMS_URL } from '../../../../packages/core/src/project-creation';
 import { projectHref, workspaceHref } from './workspace-urls';
 
 export interface FailureLink {
@@ -17,6 +18,7 @@ export interface FailureLink {
 }
 
 export type FailureCauseKey =
+  | 'terms'
   | 'billing'
   | 'container_start'
   | 'out_of_memory'
@@ -55,6 +57,17 @@ export interface FailureContext {
   logsHref?: string | null;
 }
 
+// Google's wording when the account has not accepted terms Google asks for: Service Usage's own
+// ("The terms of service 'cloud' for service(s) '…' must be accepted", UREQ_TOS_NOT_ACCEPTED) and the
+// sentences Soldeck writes for it (gcp-denied.ts, TERMS_NOT_ACCEPTED_MESSAGE). Checked first: it comes
+// as FAILED_PRECONDITION, which the conflict rule would take, and accepting the terms is the only fix.
+// Not a bare `terms_not_accepted` code: the audit stores the whole sentence, and a word alone (a
+// table or column name in another error) is not Google's refusal.
+const TERMS = /UREQ_TOS_NOT_ACCEPTED|terms of service '[\w-]+' for service\(s\)[^\n]{0,200}must be accepted|needs you to accept (?:its|its "[\w-]+") terms once before APIs can be turned on|has not accepted the Google Cloud Terms of Service/i;
+/** The terms a message names other than Google Cloud's ("maps"): Activity then does not call them Google Cloud's. */
+const OTHER_TERMS_ID = /terms of service '([\w-]+)' for service|accept its "([\w-]+)" terms|\btos_id[=:]\s*['"]?([\w-]+)/i;
+/** Google's terms page, as the message links it. */
+const TERMS_PAGE = /https:\/\/console\.(?:developers|cloud)\.google\.com\/terms(?:\/[\w-]+)?(?![\w/-])/i;
 // Google's wording when the project has no billing account, or its billing account is closed or off. These
 // come as 403s ("billing account disabled") or 404s ("Billing account … is not found"), so they are
 // checked before the permission and not-found rules.
@@ -107,6 +120,19 @@ function resourcesLink(context: FailureContext, kind?: 'bucket'): FailureLink | 
 /** Plain-language cause and next step for a failure message. Never throws. */
 export function describeFailure(message: string | null | undefined, context: FailureContext = {}): FailureCause {
   const text = (message ?? '').trim();
+  if (TERMS.test(text)) {
+    const named = OTHER_TERMS_ID.exec(text);
+    const tosId = named?.[1] ?? named?.[2] ?? named?.[3];
+    const other = tosId !== undefined && tosId.toLowerCase() !== 'cloud';
+    return {
+      key: 'terms',
+      cause: other
+        ? `Your Google account has not accepted Google's "${tosId}" terms yet. Google asks for this once, on its own page, before it turns on this API.`
+        : 'Your Google account has not accepted the Google Cloud terms yet. Google asks for this once, on its own page, before APIs can be turned on.',
+      nextStep: "Open Google's terms page, accept them, then try again.",
+      action: { label: "Open Google's terms page", href: TERMS_PAGE.exec(text)?.[0] ?? GOOGLE_CLOUD_TERMS_URL, external: true },
+    };
+  }
   if (BILLING.test(text)) {
     return {
       key: 'billing',

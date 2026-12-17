@@ -67,8 +67,20 @@ const iamPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
   ? new FakeIamAdapter()
   : new GcpIamAdapter();
 
+/**
+ * APIs. In the fake cloud, SOLDECK_FAKE_NEW_ACCOUNT=true plays a brand-new Google Cloud user
+ * (fakes/gcp-service-usage.ts): a project has billing when its creation in Soldeck linked a billing account.
+ */
 const serviceUsagePort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'
-  ? new FakeServiceUsageAdapter()
+  ? new FakeServiceUsageAdapter(undefined, {
+    newAccount: process.env.SOLDECK_FAKE_NEW_ACCOUNT === 'true' && {
+      hasBilling: async projectId => {
+        const { rows } = await (await getRuntime()).pool.query<{ billing: string }>(
+          `SELECT billing FROM project_creations WHERE project_id = $1 AND status = 'succeeded' ORDER BY created_at DESC LIMIT 1`, [projectId]);
+        return rows[0]?.billing === 'linked';
+      },
+    },
+  })
   : new GcpServiceUsageAdapter();
 
 const retainedBackupPort = process.env.SOLDECK_USE_FAKE_CLOUD === 'true'

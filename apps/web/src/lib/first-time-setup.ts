@@ -5,8 +5,12 @@
  * Google lets a brand-new account do two things only on its own pages: accept the Google Cloud
  * Terms of Service and make a billing account. Everything else (choosing the billing account,
  * naming the project, creating it, linking billing, adding it to Soldeck) the setup does with the
- * same API as "Create project".
+ * same API as "Create project", and then it turns on the APIs Soldeck needs (SETUP_APIS) with the
+ * same API as the APIs tab. Google asks for the terms when the first API is turned on (a new
+ * account's project is created without them), and turns some APIs on only with billing. For a
+ * project the user chose ("Use …") the setup only shows which APIs are off and asks first.
  */
+import { SETUP_APIS } from '../../../../packages/core/src/apis';
 import { PROJECT_ID_OWNED_MESSAGE, suggestProjectId } from '../../../../packages/core/src/project-creation';
 import type { BillingOption, Creation, CreationOptions } from '../components/create-project-dialog';
 
@@ -19,7 +23,7 @@ export const FIRST_PROJECT_NAME = 'Soldeck project';
 
 export type SetupStep =
   | 'loading' | 'options_failed' | 'billing_choose' | 'billing_none' | 'billing_unknown' | 'summary' | 'creating' | 'terms'
-  | 'failed' | 'unknown' | 'id_owned' | 'done';
+  | 'failed' | 'unknown' | 'id_owned' | 'apis_offer' | 'apis' | 'done';
 
 export type BillingSituation =
   /** Exactly one open account the user may link: chosen for them. */
@@ -171,4 +175,118 @@ export interface ReturnRetryState {
 export function retryOnReturn(state: ReturnRetryState): boolean {
   if (!state.openedConsole || state.busy || state.tries >= RETURN_RETRY_MAX) return false;
   return state.lastTryAt === null || state.now - state.lastTryAt >= RETURN_RETRY_GAP_MS;
+}
+
+/** The APIs the setup turns on, as their names are shown ("Service Usage, Cloud Storage and Cloud Run"). */
+export function apiList(labels: readonly string[]): string {
+  if (labels.length <= 1) return labels.join('');
+  return `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}`;
+}
+
+/** The line in the summary: the click on "Create my project" is also the go-ahead for these. */
+export const SETUP_APIS_LINE = `Soldeck will also turn on the Google Cloud APIs it needs: ${apiList(SETUP_APIS.map(api => api.label))}.`;
+
+/**
+ * Under SETUP_APIS_LINE when the project gets no billing account. An expectation, not a rule Soldeck
+ * applies: every API is asked for, and each line says what Google answered.
+ */
+export const SETUP_APIS_BILLING_LINE =
+  'Without billing, Google refuses some of them (usually Cloud Run, Cloud SQL and Secret Manager); Soldeck shows which.';
+
+/**
+ * - `on`: it was on already (nothing was asked);
+ * - `turned_on`: Soldeck turned it on;
+ * - `waiting`: not asked yet (the setup stopped for the terms, or is about to ask);
+ * - `pending`: Google accepted the request and is still at it;
+ * - `unconfirmed`: Google did not confirm (no answer in time, 429, 5xx): it may or may not be on,
+ *   so the list is read again before the setup ends;
+ * - `billing`: Google said it turns on once the project has billing;
+ * - `confirm`: Soldeck wants the user's confirmation for this project (a protected environment
+ *   runs there): asked in the project's APIs tab, not here; Google was not asked;
+ * - `failed`: Google refused for another reason (`message`).
+ */
+export type SetupApiState = 'on' | 'turned_on' | 'waiting' | 'pending' | 'unconfirmed' | 'billing' | 'confirm' | 'failed';
+
+export interface SetupApiResult {
+  serviceName: string;
+  label: string;
+  state: SetupApiState;
+  message?: string;
+}
+
+/**
+ * Where each API starts: on already when the project's list says so, else waiting to be asked
+ * (`enabled` null: the list could not be read, so every API is asked; turning on an API that is
+ * on changes nothing). Whether billing is needed is never assumed: Google answers for each.
+ */
+export function plannedApis(enabled: ReadonlySet<string> | null): SetupApiResult[] {
+  return SETUP_APIS.map(({ serviceName, label }) => ({ serviceName, label, state: enabled?.has(serviceName) ? 'on' : 'waiting' }));
+}
+
+/** The labels of the APIs Soldeck needs that are off (`enabled` null: not known, so all of them). */
+export function apisOff(enabled: ReadonlySet<string> | null): string[] {
+  return SETUP_APIS.filter(api => !enabled?.has(api.serviceName)).map(api => api.label);
+}
+
+/**
+ * The lines after the list of enabled APIs was read once more (`enabled`): an API Google did not
+ * confirm, or is still turning on, that the list shows as on is turned on; the others stay as they were.
+ */
+export function recheckedApis(results: readonly SetupApiResult[], enabled: ReadonlySet<string> | null): SetupApiResult[] {
+  if (!enabled) return [...results];
+  return results.map(result => (['pending', 'unconfirmed', 'failed'].includes(result.state) && enabled.has(result.serviceName)
+    ? { serviceName: result.serviceName, label: result.label, state: 'turned_on' } : result));
+}
+
+/** Any line Google did not confirm (still turning on, or no answer): worth looking again. */
+export function apisUnconfirmed(results: readonly SetupApiResult[]): boolean {
+  return results.some(result => result.state === 'pending' || result.state === 'unconfirmed');
+}
+
+/** Lines worth asking again for ("Turn them on now"): not on, and not waiting for the user's confirmation. */
+export function apisToAskAgain(results: readonly SetupApiResult[]): boolean {
+  return results.some(result => !['on', 'turned_on', 'confirm'].includes(result.state));
+}
+
+/** What a refused request to turn an API on means for the setup, from Soldeck's answer (`code`). */
+export function apiRefusal(code: unknown): 'terms' | 'billing' | 'confirm' | 'failed' {
+  if (code === 'terms_not_accepted') return 'terms';
+  if (code === 'billing_required') return 'billing';
+  if (code === 'confirmation_required') return 'confirm';
+  return 'failed';
+}
+
+/** "Cloud Run, Cloud SQL and Secret Manager turn on once the project has billing.", or null. */
+export function billingWaitNote(results: readonly SetupApiResult[]): string | null {
+  const waiting = results.filter(result => result.state === 'billing').map(result => result.label);
+  if (!waiting.length) return null;
+  return `${apiList(waiting)} ${waiting.length === 1 ? 'turns' : 'turn'} on once the project has billing.`;
+}
+
+/** Every API is on: the project can open by itself. */
+export function allApisOn(results: readonly SetupApiResult[]): boolean {
+  return results.length > 0 && results.every(result => result.state === 'on' || result.state === 'turned_on');
+}
+
+/**
+ * The terms Google named when it refused to turn an API on: `cloud` (Google Cloud's) unless it named
+ * others. Read from Soldeck's answer (`details.tosId`), else from the terms page (`…/terms/<id>`).
+ */
+export function termsIdOf(tosId: unknown, url: string): string {
+  if (typeof tosId === 'string' && /^[\w-]{1,64}$/.test(tosId)) return tosId;
+  return /\/terms\/([\w-]{1,64})$/.exec(url)?.[1] ?? 'cloud';
+}
+
+/** The terms step's title and sentence for terms Google asks for before it turns APIs on. */
+export function apisTermsWording(tosId: string): { title: string; text: string } {
+  if (tosId === 'cloud') {
+    return {
+      title: "Accept Google Cloud's terms",
+      text: 'Google asks everyone to accept the Google Cloud Terms of Service once, on its own page, before APIs can be turned on in a project. Soldeck cannot do this for you.',
+    };
+  }
+  return {
+    title: `Accept Google's "${tosId}" terms`,
+    text: `Google asks you to accept its "${tosId}" terms once, on its own page, before it turns on these APIs. Soldeck cannot do this for you.`,
+  };
 }

@@ -20,6 +20,21 @@ export const SOLDECK_REQUIRED_APIS: Readonly<Record<string, string>> = {
   'secretmanager.googleapis.com': CONNECTION_CHECK_REASON,
 };
 
+/**
+ * The APIs the guided setup ("Set up Google Cloud for me") turns on in the project it creates or
+ * chooses: the ones the connection check reports as off (`requiredGcpApis`, the same names), in the
+ * order they are turned on, with the name shown to the user. Google is asked for every one of them:
+ * whether an API needs billing is Google's answer (`billing_required`), never assumed here.
+ */
+export const SETUP_APIS: ReadonlyArray<{ serviceName: string; label: string }> = [
+  { serviceName: 'serviceusage.googleapis.com', label: 'Service Usage' },
+  { serviceName: 'cloudresourcemanager.googleapis.com', label: 'Cloud Resource Manager' },
+  { serviceName: 'storage.googleapis.com', label: 'Cloud Storage' },
+  { serviceName: 'run.googleapis.com', label: 'Cloud Run' },
+  { serviceName: 'sqladmin.googleapis.com', label: 'Cloud SQL' },
+  { serviceName: 'secretmanager.googleapis.com', label: 'Secret Manager' },
+];
+
 export function isSoldeckRequiredApi(serviceName: string): boolean {
   return Object.prototype.hasOwnProperty.call(SOLDECK_REQUIRED_APIS, serviceName);
 }
@@ -152,8 +167,13 @@ export type ProjectApis = {
 type ServiceUsageMutation = { status: 'succeeded' | 'pending' | 'unknown'; operationName?: string };
 export type ApiMutationResult = ServiceUsageMutation & { serviceName: string; correlationId: string };
 
+/**
+ * - `terms_not_accepted`: Google turns no API on until the account accepted the Google Cloud Terms
+ *   of Service, once, on Google's page (`details.termsUrl`).
+ * - `billing_required`: Google turns this API on only in a project with a billing account.
+ */
 export type ApiErrorCode = 'invalid_request' | 'service_usage_disabled' | 'permission_denied' |
-  'failed_precondition' | 'target_disconnected' | 'not_found' | 'provider_error';
+  'failed_precondition' | 'target_disconnected' | 'not_found' | 'terms_not_accepted' | 'billing_required' | 'provider_error';
 
 export class ProjectApiError extends Error {
   constructor(
@@ -167,6 +187,10 @@ export class ProjectApiError extends Error {
       recommendedRole?: string;
       gcloudCommand?: string;
       dependentServices?: string[];
+      /** Google's page for accepting its terms, for `terms_not_accepted`. */
+      termsUrl?: string;
+      /** The terms Google names (`cloud` for Google Cloud's), for `terms_not_accepted`, when it names them. */
+      tosId?: string;
     },
   ) {
     super(message);

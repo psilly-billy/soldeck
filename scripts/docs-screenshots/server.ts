@@ -31,7 +31,7 @@ export interface ShotServerSettings {
   adminUrl: string;
   /** `dev` (default) or `start` (the production build: run `pnpm build` first). */
   server: 'dev' | 'start';
-  /** Play a brand-new Google Cloud user (`SOLDECK_FAKE_NEW_ACCOUNT=true`): no billing at first, terms refused once. */
+  /** Play a brand-new Google Cloud user (`SOLDECK_FAKE_NEW_ACCOUNT=true`): no billing at first, terms refused on the first API. */
   fakeNewAccount: boolean;
   /** Empty folders of this run: Soldeck's access key, and gcloud (the fake cloud needs no sign-in). */
   accessDir: string;

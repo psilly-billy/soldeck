@@ -198,6 +198,34 @@ describe('ApisTab & ApiMutationDialog', () => {
     expect(await within(dialog).findByText("Your Google account doesn't have serviceusage.services.disable in Project.")).toBeTruthy();
   });
 
+  it('Google wants its terms accepted first: the plain sentence and a button to Google\'s own terms page', async () => {
+    const message = "Google Cloud needs you to accept its terms once before APIs can be turned on. Open Google's terms page (https://console.developers.google.com/terms/cloud), accept them, then try again.";
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/access')) return Response.json(accessAnswer());
+      if (url.endsWith('/apis/enable') && init?.method === 'POST') {
+        sent.push(url);
+        return Response.json({ error: message, code: 'terms_not_accepted',
+          details: { serviceName: 'secretmanager.googleapis.com', projectId: 'demo-proj', termsUrl: 'https://console.developers.google.com/terms/cloud' } }, { status: 400 });
+      }
+      if (url.endsWith('/apis')) return Response.json(apisList());
+      return Response.json({});
+    }));
+    renderTab();
+    const quick = await screen.findByRole('button', { name: '+ Secret Manager' });
+    await waitFor(() => expect(isBlocked(quick)).toBe(false));
+    fireEvent.click(quick);
+    const dialog = await screen.findByRole('dialog');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Enable API' })); });
+    expect(await within(dialog).findByText(message)).toBeTruthy();
+    const link = within(dialog).getByTestId('api-terms-link');
+    expect(link.textContent).toBe("Open Google's terms page");
+    expect(link.getAttribute('href')).toBe('https://console.developers.google.com/terms/cloud');
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(sent).toHaveLength(1);
+  });
+
   it('filters enabled APIs by name or service identifier', async () => {
     stubFetch({
       list: apisList({

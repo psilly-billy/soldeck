@@ -266,7 +266,12 @@ export function projectApis(pool: Pool, actor: ActorContext, port: ServiceUsageP
       }
       const failure = error instanceof ProjectApiError ? error :
         new ProjectApiError('provider_error', 502, 'The Service Usage request failed.');
-      await audit(pool, 'failed', { code: failure.code });
+      // Google's terms and billing refusals keep their plain sentence (and the terms page), so
+      // Activity can say what to do; other failures keep only their code, as before.
+      const explained = failure.code === 'terms_not_accepted' || failure.code === 'billing_required'
+        ? { errorMessage: failure.message, ...(failure.details?.termsUrl && { termsUrl: failure.details.termsUrl }) }
+        : {};
+      await audit(pool, 'failed', { code: failure.code, ...explained });
       throw failure;
     }
   }

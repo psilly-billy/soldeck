@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   explainGoogleRefusal, explainProviderRefusal, googleErrorReason, googleRefusalMessage, isTermsOfServiceRefusal, isUserProjectDenied,
+  serviceTermsRefusal,
 } from '../packages/gcp/src/gcp-denied';
-import { TERMS_NOT_ACCEPTED_MESSAGE } from '../packages/core/src/project-creation';
+import { GOOGLE_CLOUD_TERMS_URL, TERMS_NOT_ACCEPTED_MESSAGE } from '../packages/core/src/project-creation';
+// What Google answered a real brand-new account (no billing) for services/billingbudgets.googleapis.com:enable.
+import realTermsRefusal from './fixtures/google-terms-not-accepted.json';
 
 // Payloads as Google returned them (read-only calls against a project the account cannot use; email redacted).
 const live = {
@@ -73,7 +76,7 @@ describe('Google refusals in plain words', () => {
   });
 
   it('the Google Cloud Terms of Service not accepted yet: read by its words and exact codes', () => {
-    expect(TERMS_NOT_ACCEPTED_MESSAGE).toContain('https://console.cloud.google.com/');
+    expect(TERMS_NOT_ACCEPTED_MESSAGE).toContain(GOOGLE_CLOUD_TERMS_URL);
     expect(isTermsOfServiceRefusal(TERMS_NOT_ACCEPTED_MESSAGE)).toBe(true);
     for (const message of [
       'Callers must accept Terms of Service',
@@ -92,6 +95,94 @@ describe('Google refusals in plain words', () => {
     expect(isTermsOfServiceRefusal('Precondition check failed.', [{ '@type': 'type.googleapis.com/google.rpc.Help',
       links: [{ description: 'Accept the terms', url: 'https://console.cloud.google.com/termsOfService' }] }])).toBe(true);
     expect(isTermsOfServiceRefusal('Precondition check failed.', [{ violations: [{ type: 'constraints/gcp.resourceLocations' }] }])).toBe(false);
+  });
+
+  it('the real refusal to turn an API on before the terms are accepted: recognised, with Google\'s own link', () => {
+    const message = "Google Cloud needs you to accept its terms once before APIs can be turned on. Open Google's terms page (https://console.developers.google.com/terms/cloud), accept them, then try again.";
+    expect(serviceTermsRefusal(realTermsRefusal)).toEqual({
+      tosId: 'cloud', services: ['billingbudgets.googleapis.com'], url: 'https://console.developers.google.com/terms/cloud',
+    });
+    expect(explainGoogleRefusal(400, realTermsRefusal)).toEqual({
+      kind: 'terms_not_accepted', reason: 'UREQ_TOS_NOT_ACCEPTED', service: 'billingbudgets.googleapis.com',
+      termsUrl: 'https://console.developers.google.com/terms/cloud', tosId: 'cloud', message,
+    });
+    expect(googleRefusalMessage(400, realTermsRefusal)).toBe(message);
+    // The creation and listing paths read it too, and Soldeck's sentence reads back as the terms.
+    expect(isTermsOfServiceRefusal(realTermsRefusal.error.message, realTermsRefusal.error.details)).toBe(true);
+    expect(isTermsOfServiceRefusal(message)).toBe(true);
+    // A failed operation carries the same google.rpc.Status (numeric code, no HTTP status).
+    const operation = { error: { code: 9, message: realTermsRefusal.error.message, details: realTermsRefusal.error.details } };
+    expect(explainGoogleRefusal(400, operation)?.kind).toBe('terms_not_accepted');
+  });
+
+  it('another product\'s terms (tos_id maps) are not Google Cloud\'s: never read as TERMS_NOT_ACCEPTED, keep their own page', () => {
+    const maps = { error: { code: 400, status: 'FAILED_PRECONDITION',
+      message: "The terms of service 'maps' for service(s) 'places.googleapis.com' must be accepted. Please visit the Developers Console to accept the terms of service (https://console.developers.google.com/terms/maps).",
+      details: [
+        { '@type': 'type.googleapis.com/google.rpc.PreconditionFailure', violations: [{ type: 'googleapis.com', subject: '?error_code=390003&tos_id=maps&services=places.googleapis.com' }] },
+        { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'UREQ_TOS_NOT_ACCEPTED', domain: 'serviceusage.googleapis.com', metadata: { tos_id: 'maps', services: 'places.googleapis.com' } },
+      ] } };
+    expect(isTermsOfServiceRefusal(maps.error.message, maps.error.details)).toBe(false);
+    expect(isTermsOfServiceRefusal(undefined, maps.error.details)).toBe(false);
+    const explained = explainGoogleRefusal(400, maps);
+    expect(explained).toMatchObject({ kind: 'terms_not_accepted', tosId: 'maps', termsUrl: 'https://console.developers.google.com/terms/maps' });
+    expect(explained?.message).toBe('Google needs you to accept its "maps" terms once before APIs can be turned on. Open Google\'s terms page (https://console.developers.google.com/terms/maps), accept them, then try again.');
+    // Soldeck's own sentence for those reads back as not Google Cloud's either.
+    expect(isTermsOfServiceRefusal(explained!.message)).toBe(false);
+    // No tos_id named, or 'cloud': Google Cloud's.
+    expect(isTermsOfServiceRefusal("The terms of service 'cloud' for service(s) 'run.googleapis.com' must be accepted.")).toBe(true);
+    expect(isTermsOfServiceRefusal('Precondition check failed.', [{ reason: 'UREQ_TOS_NOT_ACCEPTED' }])).toBe(true);
+  });
+
+  it('the likely real billing sentence reads as billing without any ErrorInfo (assumed form, not captured)', () => {
+    const payload = { error: { code: 400, status: 'FAILED_PRECONDITION',
+      message: "Billing account for project '123456789' is not found. Billing must be enabled for activation of service(s) 'run.googleapis.com' to proceed." } };
+    expect(explainGoogleRefusal(400, payload)?.kind).toBe('billing_disabled');
+  });
+
+  it('each sign of that refusal is enough on its own; the link falls back to the terms page of tos_id', () => {
+    const info = { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'UREQ_TOS_NOT_ACCEPTED', domain: 'serviceusage.googleapis.com',
+      metadata: { tos_id: 'cloud', services: 'run.googleapis.com' } };
+    // ErrorInfo alone (the message has no link): Google Cloud's terms page.
+    expect(serviceTermsRefusal({ error: { code: 400, message: 'Precondition check failed.', details: [info] } }))
+      .toEqual({ tosId: 'cloud', services: ['run.googleapis.com'], url: GOOGLE_CLOUD_TERMS_URL });
+    // The PreconditionFailure subject alone.
+    expect(serviceTermsRefusal({ error: { message: 'Precondition check failed.', details: [{ '@type': 'type.googleapis.com/google.rpc.PreconditionFailure',
+      violations: [{ type: 'googleapis.com', subject: '?error_code=390003&tos_id=cloud&services=secretmanager.googleapis.com' }] }] } }))
+      .toEqual({ tosId: 'cloud', services: ['secretmanager.googleapis.com'], url: GOOGLE_CLOUD_TERMS_URL });
+    // Google's sentence alone (read before quoted text is taken out), as an OpenTofu provider error carries it.
+    expect(serviceTermsRefusal({ error: { message: "The terms of service 'cloud' for service(s) 'run.googleapis.com,sqladmin.googleapis.com' must be accepted." } }))
+      .toEqual({ tosId: 'cloud', services: ['run.googleapis.com', 'sqladmin.googleapis.com'], url: GOOGLE_CLOUD_TERMS_URL });
+    expect(explainProviderRefusal("googleapi: Error 400: The terms of service 'cloud' for service(s) 'run.googleapis.com' must be accepted. Please visit the Developers Console to accept the terms of service (https://console.developers.google.com/terms/cloud)., failedPrecondition"))
+      .toBe("Google Cloud needs you to accept its terms once before APIs can be turned on. Open Google's terms page (https://console.developers.google.com/terms/cloud), accept them, then try again.");
+    // Other terms: their own page, and the sentence names them.
+    const other = { error: { message: 'Precondition check failed.', details: [{ ...info, metadata: { tos_id: 'maps', services: 'maps-backend.googleapis.com' } }] } };
+    expect(explainGoogleRefusal(400, other)).toMatchObject({ termsUrl: 'https://console.developers.google.com/terms/maps' });
+    expect(explainGoogleRefusal(400, other)?.message).toMatch(/^Google needs you to accept its "maps" terms once before APIs can be turned on\./);
+    // A link to anything but Google's terms page is never taken from the message.
+    expect(serviceTermsRefusal({ error: { message: 'Visit https://example.com/terms/cloud to accept.', details: [info] } })?.url).toBe(GOOGLE_CLOUD_TERMS_URL);
+  });
+
+  it('not that refusal: permission, organisation policy, suspension, and terms merely named', () => {
+    const info = { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'UREQ_TOS_NOT_ACCEPTED', metadata: { tos_id: 'cloud' } };
+    expect(serviceTermsRefusal({ error: { message: 'Denied.', details: [info, { '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'IAM_PERMISSION_DENIED' }] } })).toBeNull();
+    expect(serviceTermsRefusal({ error: { message: 'Blocked.', details: [{ '@type': 'type.googleapis.com/google.rpc.PreconditionFailure',
+      violations: [{ type: 'constraints/serviceuser.services', subject: '?tos_id=cloud' }] }] } })).toBeNull();
+    expect(serviceTermsRefusal({ error: { message: 'Suspended.', details: [{ reason: 'TOS_VIOLATION' }] } })).toBeNull();
+    expect(serviceTermsRefusal({ error: { message: "Permission denied on resource 'projects/p/secrets/tos_id=cloud'." } })).toBeNull();
+    expect(serviceTermsRefusal({ error: { message: 'Read the terms of service at https://console.developers.google.com/terms/cloud.' } })).toBeNull();
+    expect(serviceTermsRefusal(undefined)).toBeNull();
+    expect(serviceTermsRefusal({ error: 'text' })).toBeNull();
+  });
+
+  it('turning on an API in a project without billing reads as billing', () => {
+    const payload = { error: { code: 400, status: 'FAILED_PRECONDITION', message: "Billing must be enabled for activation of service(s) 'run.googleapis.com' to proceed.",
+      details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'UREQ_PROJECT_BILLING_NOT_FOUND', domain: 'serviceusage.googleapis.com',
+        metadata: { services: 'run.googleapis.com', consumer: 'projects/soldeck-project-836733' } }] } };
+    expect(explainGoogleRefusal(400, payload)).toMatchObject({ kind: 'billing_disabled', project: 'soldeck-project-836733' });
+    // The reason alone is enough.
+    expect(explainGoogleRefusal(400, { error: { message: 'Precondition check failed.', details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'UREQ_PROJECT_BILLING_NOT_FOUND' }] } })?.kind)
+      .toBe('billing_disabled');
   });
 
   it('not the terms: names, permissions, policies, suspensions and other products\' terms', () => {

@@ -158,6 +158,30 @@ test('commits audit intent before dispatch and invalidates IAM and both billing 
   } finally { await harness.close(); }
 });
 
+test('a refusal for Google\'s terms or for billing is recorded with its own code and plain sentence (Activity reads them)', async () => {
+  const harness = await createHarness();
+  const { pool, targets } = harness;
+  try {
+    const target = await targets.register(targetInput);
+    const service = projectApis(pool, actor, new FakeServiceUsageAdapter(undefined, { newAccount: true }));
+    const terms = await service.enable(target.id, { serviceName: 'serviceusage.googleapis.com' }).catch((error: unknown) => error);
+    expect(terms).toMatchObject({ code: 'terms_not_accepted', details: { termsUrl: 'https://console.developers.google.com/terms/cloud' } });
+    const billingRefusal = await service.enable(target.id, { serviceName: 'run.googleapis.com' }).catch((error: unknown) => error);
+    expect(billingRefusal).toMatchObject({ code: 'billing_required' });
+    await expect(service.enable(target.id, { serviceName: 'serviceusage.googleapis.com' })).resolves.toMatchObject({ status: 'succeeded' });
+    const audit = await pool.query("SELECT outcome, details FROM audit_log WHERE action = 'gcp_api_enable' ORDER BY id");
+    expect(audit.rows.map(row => [row.outcome, row.details.code ?? null, row.details.serviceName])).toEqual([
+      ['failed', 'terms_not_accepted', 'serviceusage.googleapis.com'],
+      ['failed', 'billing_required', 'run.googleapis.com'],
+      ['succeeded', null, 'serviceusage.googleapis.com'],
+    ]);
+    expect(audit.rows[0].details).toMatchObject({
+      errorMessage: (terms as Error).message, termsUrl: 'https://console.developers.google.com/terms/cloud',
+    });
+    expect(audit.rows[1].details.errorMessage).toMatch(/^Billing is turned off for service-usage-project/);
+  } finally { await harness.close(); }
+});
+
 const none = { services: 0, jobs: 0 };
 const idle: ProjectApiUsage = {
   workloads: none, scheduledJobs: 0, builtFromSource: none, registryImages: none, databases: 0, privateNetworkDatabases: 0,

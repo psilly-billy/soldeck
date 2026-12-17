@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { requiredGcpApis, type CloudTarget } from '../packages/core/src/index';
+import {
+  ALL_CHECKED_PERMISSIONS, isVerificationInfo, requiredGcpApis, splitVerificationNotes, summarizeProjectAccess, type CloudTarget,
+} from '../packages/core/src/index';
 import { FakeAccountAccessAdapter } from '../packages/core/src/fakes/gcp-permissions';
 import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
-import { GcpVerificationAdapter } from '../packages/gcp/src/gcp-verification';
+import { GcpVerificationAdapter, projectAccessSummary } from '../packages/gcp/src/gcp-verification';
 import { SignInRequiredError } from '../packages/gcp/src/gcp-user-credentials';
 
 const projectId = 'example-dev';
@@ -108,5 +110,22 @@ describe('connection check (read-only)', () => {
     access.grantedByProject.set(projectId, ['resourcemanager.projects.get', 'run.services.list']);
     const result = await new GcpVerificationAdapter({ access, tokens: serviceUsage({}).tokens }).verifyCloudTarget(target);
     expect(JSON.stringify(result.diagnostics)).not.toMatch(/soldeck-operator|impersonat|Token Creator|gcloud auth|roles\//i);
+  });
+});
+
+describe('the notes as the project card shows them', () => {
+  it('what the account can do is information (never in the problem list); everything else is a problem; wording unchanged', () => {
+    const summary = (permissions: readonly string[]) => projectAccessSummary(projectId, summarizeProjectAccess(projectId, permissions, 'you@example.com'));
+    const full = summary(ALL_CHECKED_PERMISSIONS);
+    expect(full).toBe(`Your Google account has full control in ${projectId}.`);
+    const notes = [
+      full,
+      'Cloud Run API is off: needed to deploy services and jobs.',
+      `Your Google account cannot see the project ${projectId} (it doesn't have resourcemanager.projects.get there). Check the project ID.`,
+    ];
+    expect(splitVerificationNotes(notes)).toEqual({ info: [notes[0]], problems: [notes[1], notes[2]] });
+    // Every level of the access sentence is information.
+    expect(isVerificationInfo(summary(['resourcemanager.projects.get', 'run.services.list']))).toBe(true);
+    expect(isVerificationInfo(summary(['resourcemanager.projects.get', 'run.services.list', 'run.services.update']))).toBe(true);
   });
 });

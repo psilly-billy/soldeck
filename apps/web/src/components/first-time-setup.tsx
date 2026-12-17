@@ -18,7 +18,16 @@
  *    (here, in another tab or under "Create project") is followed, never doubled; and when Soldeck
  *    does not know whether Google created the project, it sends the user to the list of projects
  *    instead of offering a new one.
- * 4. The new project opens in Soldeck.
+ * 4. Soldeck turns on the APIs it needs in the project (first-time-setup-apis.tsx), as the summary
+ *    says before the click. Google asks a new account to accept its terms when the first API is
+ *    turned on: the terms step shows Google's own terms page and the APIs are asked again when the
+ *    user comes back. APIs Google turns on only with billing wait for billing, said plainly. This
+ *    runs in the page, so the page says to keep it open. For a project the user chooses with
+ *    "Use …", nothing is turned on by that click: the setup adds it, shows which APIs are off and
+ *    turns them on only on "Turn them on" (and offers nothing the account may not do there).
+ *    A creation found when the setup opens (another tab, a reload) ends on a step that offers to
+ *    turn the APIs on, never on a new summary or a redirect.
+ * 5. The new project opens in Soldeck.
  *
  * Decisions live in lib/first-time-setup.ts.
  */
@@ -28,21 +37,24 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CheckCircle2, ExternalLink, LoaderCircle, Sparkles } from 'lucide-react';
 import {
-  GOOGLE_CLOUD_BILLING_CREATE_URL, GOOGLE_CLOUD_CONSOLE_URL, GOOGLE_CLOUD_FREE_TRIAL_URL, randomProjectIdSuffix, suggestProjectId,
+  GOOGLE_CLOUD_BILLING_CREATE_URL, GOOGLE_CLOUD_FREE_TRIAL_URL, GOOGLE_CLOUD_TERMS_URL, randomProjectIdSuffix, suggestProjectId,
 } from '../../../../packages/core/src/project-creation';
+import { permissionGateReason, type GcpProjectAccess } from '../../../../packages/core/src/gcp-permissions';
 import {
-  BILLING_WARNING, billingId, cancelCreationRequest, CreationRunningNote, lostTrack, rememberDismissed, StepLine, stepStates,
+  BILLING_WARNING, billingId, cancelCreationRequest, CreationRunningNote, dismissedId, lostTrack, rememberDismissed, StepLine, stepStates,
   type BillingOption, type CreateProjectPreset, type Creation, type CreationOptions,
 } from '@/components/create-project-dialog';
+import { ApiLines, ApisStatusLine, enabledApis, useSetupApis, type ApisRun, type ApisTarget } from '@/components/first-time-setup-apis';
 import { Sensitive } from '@/components/sensitive';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ApiError, errorMessage, fetchJson, sendJson } from '@/lib/api';
 import {
-  billingRecheckDelay, billingSituation, creationOutcome, retryOnReturn, RETURN_RETRY_MAX, setupProject, stepAfterOptions,
-  usableBillingAccounts, type SetupProject, type SetupStep,
+  allApisOn, apiList, apisOff, apisTermsWording, apisToAskAgain, billingRecheckDelay, billingSituation, billingWaitNote, creationOutcome,
+  retryOnReturn, RETURN_RETRY_MAX, SETUP_APIS_BILLING_LINE, SETUP_APIS_LINE, setupProject, stepAfterOptions, usableBillingAccounts,
+  type SetupProject, type SetupStep,
 } from '@/lib/first-time-setup';
-import { workspaceHref } from '@/lib/workspace-urls';
+import { projectHref, workspaceHref } from '@/lib/workspace-urls';
 import { GCP_REGIONS, rememberedRegion, rememberRegion } from '../app/gcp-regions';
 
 const ENDPOINT = '/api/account/project-creation';
@@ -59,7 +71,8 @@ export const NO_BILLING_TEXT =
   'Deploying anything to Google Cloud needs a billing account, and Google only lets you make one on its own page. New accounts get free credit with the free trial; Google asks for a card.';
 export const TERMS_TEXT =
   'Google asks everyone to accept the Google Cloud Terms of Service once, on its own page, before they can create a project. Soldeck cannot do this for you.';
-export const TERMS_AGAIN = 'Google still says the terms are not accepted. Accept them in the Google Cloud console, then continue.';
+export const TERMS_APIS_TEXT = apisTermsWording('cloud').text;
+export const TERMS_AGAIN = 'Google still says the terms are not accepted. Accept them on Google\'s terms page, then continue.';
 export const TERMS_RETURN_AUTO = 'Come back to this page: Soldeck tries again by itself.';
 export const TERMS_RETURN_MANUAL = 'Come back to this page and press "I\'ve accepted them, continue".';
 export const ID_TAKEN_NOTE = 'The project ID Soldeck picked was taken, so it picked another one.';
@@ -68,8 +81,15 @@ export const UNKNOWN_TEXT =
   'Check your list of projects before you try again: if Google created it, it appears there. Creating it again could make a second project.';
 export const OWNED_TITLE = 'Your Google account already has a project with this ID';
 export const FOUND_PROJECTS_TEXT =
-  'Your Google account already has a project. Google\'s free trial often makes one by itself, called "My First Project". You can use it instead of creating a new one.';
+  'Your Google account already has a project. Google\'s free trial often makes one by itself, called "My First Project". You can use it instead of creating a new one. Using it changes nothing in it: Soldeck then shows which APIs it needs that are off there, and turns them on only if you ask.';
 export const CHARGES_LINE = 'Google charges what runs in the project to this account.';
+export const APIS_FAILED_TEXT = 'Google did not turn on every API. You can try again here, or turn them on in the project\'s APIs tab.';
+export const APIS_UNCONFIRMED_TEXT =
+  'Google did not confirm every API, and Soldeck does not see them on yet. Google may still be at it: look again in a minute in the project\'s APIs tab, or try again here.';
+export const APIS_CONFIRM_TEXT = 'Soldeck needs your confirmation for this project before it turns on APIs there.';
+/** The setup's own creation: the APIs are turned on from this page once the project exists. */
+export const KEEP_OPEN_TEXT = 'Keep this page open: Soldeck turns on the APIs next.';
+export const NOT_TURNED_ON_TEXT = 'Soldeck has not turned on the APIs it needs in this project yet.';
 
 /** A project the account sees and Soldeck does not manage yet: offered instead of creating a new one. */
 export interface SetupExistingProject {
@@ -89,7 +109,7 @@ function regionLabel(region: string) {
 function GoogleLink({ href, onOpen, primary = false, children }: { href: string; onOpen?: () => void; primary?: boolean; children: ReactNode }) {
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" onClick={onOpen}
-      className={buttonVariants({ variant: primary ? 'default' : 'outline', size: 'sm', className: primary ? 'primary' : undefined })}>
+      className={buttonVariants({ variant: primary ? 'default' : 'outline', size: 'sm', className: primary ? 'primary' : 'border! border-border!' })}>
       {children}<ExternalLink size={13} aria-hidden="true" />
     </a>
   );
@@ -114,8 +134,11 @@ export function FirstTimeSetup({
   onCreated?: () => void;
   /** Read the account's projects from Google again (the free trial may have made one). */
   onLookForProjects?: () => void;
-  /** "Use <project>": add it to Soldeck with this region, as choosing it from the list does. */
-  onUseProject?: (projectId: string, defaultRegion: string) => Promise<void> | void;
+  /**
+   * "Use <project>": add it to Soldeck with this region, as choosing it from the list does. Answers
+   * the id of the project in Soldeck when it was added: the setup then turns on the APIs in it.
+   */
+  onUseProject?: (projectId: string, defaultRegion: string) => Promise<string | null | void> | string | null | void;
 }) {
   const router = useRouter();
   const ids = useId();
@@ -158,6 +181,18 @@ export function FirstTimeSetup({
   const reading = useRef(false);
   const lookForProjects = useRef(onLookForProjects);
   lookForProjects.current = onLookForProjects;
+  /** The project ID this setup asked Google to create: only its creation goes on to the APIs by itself. */
+  const requested = useRef<string | null>(null);
+  const creationNow = useRef(creation);
+  creationNow.current = creation;
+  /** The APIs run whose end was seen in the open window (until then, a line on the page shows it). */
+  const [seenRun, setSeenRun] = useState<ApisRun | null>(null);
+  /**
+   * A project the user chose with "Use …" (added to Soldeck), and what the setup found there: the
+   * APIs that are off (null: still reading) and, when the account may not turn APIs on there, why.
+   */
+  const [chosen, setChosen] = useState<ApisTarget | null>(null);
+  const [offer, setOffer] = useState<{ off: string[]; listed: boolean; denied: string | null } | null>(null);
   /** The account sees no project yet: the list is read again when the setup opens and when billing appears. */
   const noProjects = useRef(prominent);
   noProjects.current = prominent;
@@ -168,6 +203,25 @@ export function FirstTimeSetup({
   }, []);
 
   const changeOpen = useCallback((next: boolean) => { setOpen(next); }, []);
+
+  /**
+   * The APIs step has stopped: at the terms (the terms step asks again once they are accepted), or
+   * done. The project opens by itself only when everything is on and the creation needs no word.
+   */
+  const apis = useSetupApis(useCallback((ended: ApisRun) => {
+    if (ended.status === 'terms') {
+      setTermsRefusals(count => count + 1);
+      setStep('terms');
+      return;
+    }
+    setStep('done');
+    const made = creationNow.current;
+    const fine = !made || made.cloudTargetId !== ended.cloudTargetId || (made.billing !== 'not_linked' && !made.note);
+    if (openNow.current && fine && allApisOn(ended.results)) router.push(workspaceHref(ended.cloudTargetId));
+  }, [router, setStep]));
+  const { run, turnOn } = apis;
+  const runNow = useRef(run);
+  runNow.current = run;
 
   /**
    * Reads where a project can go and the billing accounts, and moves on from what it finds. One read
@@ -207,15 +261,19 @@ export function FirstTimeSetup({
     }
   }, [setStep]);
 
-  /** The account's creation that is running now (started here, in another tab or under "Create project"), or null. */
-  const runningCreation = useCallback(async (): Promise<Creation | null> => {
+  /** The account's latest creation (started here, in another tab or under "Create project"), or null. */
+  const latestCreation = useCallback(async (): Promise<Creation | null> => {
     try {
-      const body = await fetchJson<{ creation: Creation | null }>(ENDPOINT);
-      return body.creation?.status === 'running' ? body.creation : null;
+      return (await fetchJson<{ creation: Creation | null }>(ENDPOINT)).creation ?? null;
     } catch {
       return null;
     }
   }, []);
+  /** The account's creation that is running now, or null. */
+  const runningCreation = useCallback(async (): Promise<Creation | null> => {
+    const latest = await latestCreation();
+    return latest?.status === 'running' ? latest : null;
+  }, [latestCreation]);
 
   const follow = useCallback((running: Creation) => {
     handled.current = '';
@@ -227,22 +285,36 @@ export function FirstTimeSetup({
     setOpen(true);
     // A result not shown yet (the window was closed while it ran): shown as it is.
     if (creation && creation.status !== 'running' && shownId !== creation.id) return;
+    if (run && (run.status === 'running' || run !== seenRun)) return;
     if (creation?.status === 'running') {
       setStep('creating');
       return;
     }
     if (noProjects.current) lookForProjects.current?.();
     if (!RESTART_STEPS.includes(stepNow.current)) return;
-    if (stepNow.current === 'done') setProject(null);
+    if (stepNow.current === 'done') {
+      setProject(null);
+      apis.reset();
+      requested.current = null;
+      setChosen(null);
+      setOffer(null);
+    }
     setStep('loading');
     setFailure('');
     setNote('');
     setFound(false);
     setCancelError('');
     // Asked each time: a creation started since the page opened is followed, never doubled.
-    const running = await runningCreation();
-    if (running) {
-      follow(running);
+    const latest = await latestCreation();
+    if (latest?.status === 'running') {
+      follow(latest);
+      return;
+    }
+    // One that ended with a project while this page did not follow it (closed browser, reload, another
+    // tab) and whose result was not shown yet: its end is shown, with the APIs offered, not a new summary.
+    if (latest?.status === 'succeeded' && latest.cloudTargetId && latest.id !== dismissedId() && !creationNow.current) {
+      handled.current = '';
+      setCreation(latest);
       return;
     }
     if (stepNow.current === 'loading') void readOptions('first');
@@ -303,6 +375,7 @@ export function FirstTimeSetup({
         follow(running);
         return;
       }
+      requested.current = project.projectId;
       const body = await sendJson<{ creation: Creation }>(ENDPOINT, {
         displayName: project.displayName, projectId: project.projectId, parent: project.parent,
         billingAccount: linked?.name ?? null, defaultRegion: project.defaultRegion,
@@ -363,12 +436,17 @@ export function FirstTimeSetup({
     handled.current = creation.id;
     const outcome = creationOutcome(creation);
     if (outcome === 'done') {
-      setStep('done');
       // The project exists: the list is read again now, whether or not the window is open.
       onCreated?.();
-      if (openNow.current && creation.cloudTargetId && creation.billing !== 'not_linked' && !creation.note) {
-        router.push(workspaceHref(creation.cloudTargetId));
+      if (creation.cloudTargetId && requested.current === creation.projectId) {
+        // The creation this setup asked for: the APIs come next, as its summary said.
+        setStep('apis');
+        void turnOn({ cloudTargetId: creation.cloudTargetId, displayName: creation.displayName });
+        return;
       }
+      // Followed, not asked for here (another tab, a reload): no summary was clicked in this page, so
+      // nothing is turned on by itself and the page stays: the done step offers the APIs.
+      setStep('done');
     } else if (outcome === 'terms') {
       setTermsRefusals(count => count + 1);
       setStep('terms');
@@ -392,7 +470,7 @@ export function FirstTimeSetup({
       setFailure(creation.error?.message ?? 'Google Cloud refused to create the project.');
       setStep('failed');
     }
-  }, [creation, project, onCreated, router, setStep, readOptions]);
+  }, [creation, project, onCreated, setStep, readOptions, turnOn]);
 
   // A result counts as seen once it showed in the open window: then "Create project" does not show it
   // again under its button. Until then (the window was closed while it ran) a line on the page shows it.
@@ -402,17 +480,33 @@ export function FirstTimeSetup({
     setShownId(creation.id);
   }, [open, creation, step]);
 
-  // After "Accept the terms": try again when the user comes back from Google's console.
+  // The APIs run's end counts as seen once it showed in the open window.
+  useEffect(() => {
+    if (open && run && run.status !== 'running') setSeenRun(run);
+  }, [open, run]);
+
+  /** "I've accepted them, continue": the step Google refused is asked again (the APIs, or the creation). */
+  const continueAfterTerms = useCallback(() => {
+    const stopped = runNow.current;
+    if (stopped?.status === 'terms') {
+      setStep('apis');
+      void turnOn(stopped);
+      return;
+    }
+    void create();
+  }, [create, turnOn, setStep]);
+
+  // After "Accept the terms": try again when the user comes back from Google's page.
   useEffect(() => {
     if (!open || step !== 'terms') return;
     const back = () => {
       if (document.visibilityState !== 'visible') return;
       const state = returnRetry.current;
       const now = Date.now();
-      if (!retryOnReturn({ ...state, busy: busy.current, now })) return;
+      if (!retryOnReturn({ ...state, busy: busy.current || apis.busy.current, now })) return;
       returnRetry.current = { ...state, tries: state.tries + 1, lastTryAt: now };
       setAutoTries(state.tries + 1);
-      void create();
+      continueAfterTerms();
     };
     window.addEventListener('focus', back);
     document.addEventListener('visibilitychange', back);
@@ -420,7 +514,7 @@ export function FirstTimeSetup({
       window.removeEventListener('focus', back);
       document.removeEventListener('visibilitychange', back);
     };
-  }, [open, step, create]);
+  }, [open, step, continueAfterTerms, apis.busy]);
 
   function openedConsole() {
     // A new visit to the console: the next return tries at once (within the cap).
@@ -457,11 +551,35 @@ export function FirstTimeSetup({
     if (using || !onUseProject) return;
     setUsing(projectId);
     try {
-      await onUseProject(projectId, project?.defaultRegion ?? rememberedRegion());
-      changeOpen(false);
+      const added = await onUseProject(projectId, project?.defaultRegion ?? rememberedRegion());
+      if (typeof added !== 'string' || !added) {
+        changeOpen(false);
+        return;
+      }
+      // Added to Soldeck. Nothing is turned on by this click: the setup shows which APIs are off
+      // there and asks, unless the account may not turn APIs on in that project.
+      const displayName = projects.find(entry => entry.projectId === projectId)?.displayName ?? projectId;
+      setChosen({ cloudTargetId: added, displayName });
+      setOffer(null);
+      setStep('apis_offer');
+      const [enabled, denied] = await Promise.all([enabledApis(added), enableDenied(added, displayName)]);
+      setOffer({ off: apisOff(enabled), listed: enabled !== null, denied });
     } finally {
       setUsing('');
     }
+  }
+
+  /** "Turn them on" for a project the user chose. */
+  function turnOnChosen() {
+    if (!chosen) return;
+    setStep('apis');
+    void turnOn(chosen);
+  }
+
+  /** "Not now": the project stays added, nothing is turned on. */
+  function notNow() {
+    setStep('done');
+    changeOpen(false);
   }
 
   /** "Check my projects": the window closes on the list of projects, read again from Google. */
@@ -478,9 +596,22 @@ export function FirstTimeSetup({
   const offered = projects.slice(0, 3);
   const offerProjects = Boolean(onUseProject) && offered.length > 0
     && ['options_failed', 'billing_none', 'billing_unknown', 'billing_choose', 'summary'].includes(step);
+  // Stopped at the terms: the line stays on the page until the APIs are asked again.
+  const runUnseen = !open && run !== null && (run.status === 'running' || run.status === 'terms' || run !== seenRun);
   const unseen = !open && creation !== null && (creation.status === 'running' || shownId !== creation.id);
+  const madeRun = Boolean(run && creation?.cloudTargetId === run.cloudTargetId);
 
-  const statusLine = unseen && creation ? <SetupStatusLine creation={creation} onShow={() => void openSetup()} /> : null;
+  const statusLine = runUnseen && run ? <ApisStatusLine run={run} created={madeRun} onShow={() => void openSetup()} />
+    : unseen && creation ? <SetupStatusLine creation={creation} onShow={() => void openSetup()} /> : null;
+  /** The project the setup ended with: the one whose APIs it turned on, else the one it created. */
+  const doneTarget = run?.cloudTargetId ?? chosen?.cloudTargetId ?? creation?.cloudTargetId ?? null;
+  const doneName = run?.displayName ?? chosen?.displayName ?? creation?.displayName ?? '';
+  const showCreation = creation !== null && creation.status === 'succeeded' && (!run || madeRun) && !chosen;
+  const billingNote = run?.status === 'done' ? billingWaitNote(run.results) : null;
+  const apisToRetry = run?.status === 'done' && apisToAskAgain(run.results);
+  const termsWording = apisTermsWording(run?.status === 'terms' ? run.tosId : 'cloud');
+  /** The setup's own creation, still running: the APIs come from this page next. */
+  const ownCreation = Boolean(creation && requested.current === creation.projectId);
   const trigger = prominent ? (
     <section aria-labelledby={`${ids}-title`} data-testid="first-time-setup"
       className="grid gap-2 rounded-2xl border border-primary/30 bg-primary/[0.05] p-4">
@@ -637,6 +768,10 @@ export function FirstTimeSetup({
                 <Row label="New services go to">
                   <span className="text-foreground">{regionLabel(project.defaultRegion)}</span>
                 </Row>
+                <Row label="APIs">
+                  <span className="text-foreground" data-testid="setup-apis-line">{SETUP_APIS_LINE}</span>
+                  {!linked && <span className="text-xs text-muted-foreground" data-testid="setup-apis-billing">{SETUP_APIS_BILLING_LINE}</span>}
+                </Row>
                 {options?.account && (
                   <Row label="Created as">
                     <Sensitive value={options.account} what="email address" className="break-all text-foreground" />
@@ -656,14 +791,14 @@ export function FirstTimeSetup({
               {creation ? (
                 <>
                   <Progress creation={creation} />
-                  <CreationRunningNote creation={creation} />
+                  <CreationRunningNote creation={creation} after={ownCreation ? KEEP_OPEN_TEXT : undefined} />
                 </>
               ) : (
                 <>
                   <p className="flex items-center gap-2 text-[13px] text-muted-foreground" role="status">
                     <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />Asking Google to create it…
                   </p>
-                  <p className="text-xs text-muted-foreground">This usually takes under a minute. You can close this window: Soldeck carries on.</p>
+                  <p className="text-xs text-muted-foreground">This usually takes under a minute. {KEEP_OPEN_TEXT}</p>
                 </>
               )}
               {cancelError && <p role="alert" className="text-[13px] text-destructive">{cancelError}</p>}
@@ -680,21 +815,94 @@ export function FirstTimeSetup({
 
           {step === 'terms' && (
             <>
-              <Header title="Accept Google Cloud's terms" description="One more thing only you can do, on Google's page." />
+              <Header title={termsWording.title} description="One more thing only you can do, on Google's page." />
+              {run?.status === 'terms' && (
+                <p role="status" className="flex items-start gap-2 text-[13px] text-foreground" data-testid="terms-project">
+                  <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-success" aria-hidden="true" />
+                  <span>{madeRun ? <>Your project &ldquo;{run.displayName}&rdquo; was created.</> : <>Your project &ldquo;{run.displayName}&rdquo; was added to Soldeck.</>}
+                    {' '}Google wants the terms accepted before Soldeck can turn on the APIs it needs there.</span>
+                </p>
+              )}
               {termsRefusals > 1 && <p role="alert" className="text-[13px] text-destructive">{TERMS_AGAIN}</p>}
-              <p className="text-[13px] text-foreground" data-testid="terms-text">{TERMS_TEXT}</p>
+              <p className="text-[13px] text-foreground" data-testid="terms-text">{run?.status === 'terms' ? termsWording.text : TERMS_TEXT}</p>
               <ol className="grid list-decimal gap-1 pl-5 text-[13px] text-foreground">
-                <li>Open the Google Cloud console with the link below and accept the terms there.</li>
+                <li>Open Google&apos;s terms page with the link below and accept the terms there.</li>
                 <li data-testid="terms-return">{autoRetryLeft ? TERMS_RETURN_AUTO : TERMS_RETURN_MANUAL}</li>
               </ol>
               <div>
-                <GoogleLink href={GOOGLE_CLOUD_CONSOLE_URL} onOpen={openedConsole}>
-                  Open the Google Cloud console
+                <GoogleLink href={run?.status === 'terms' ? run.termsUrl : GOOGLE_CLOUD_TERMS_URL} onOpen={openedConsole}>
+                  Open Google&apos;s terms page
                 </GoogleLink>
               </div>
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => changeOpen(false)}>Close</Button>
-                <Button type="button" className="primary" onClick={() => void create()}>I&apos;ve accepted them, continue</Button>
+                {run?.status === 'terms' && (
+                  <Link href={workspaceHref(run.cloudTargetId)} className={buttonVariants({ variant: 'outline', size: 'sm', className: 'border! border-border!' })}>Open project</Link>
+                )}
+                <Button type="button" className="primary" onClick={continueAfterTerms}>I&apos;ve accepted them, continue</Button>
+              </DialogFooter>
+            </>
+          )}
+
+          {step === 'apis_offer' && chosen && (
+            <>
+              <Header title={`${chosen.displayName} was added to Soldeck`} description="Nothing was changed in it in Google Cloud." />
+              {!offer ? (
+                <p className="flex items-center gap-2 text-[13px] text-muted-foreground" role="status">
+                  <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />Checking which APIs are on in {chosen.displayName}…
+                </p>
+              ) : (
+                <div className="grid gap-2 text-[13px] text-foreground" data-testid="setup-apis-offer">
+                  {offer.off.length === 0 ? (
+                    <p>Every API Soldeck needs is already on in {chosen.displayName}.</p>
+                  ) : (
+                    <>
+                      <p>
+                        {offer.listed ? <>APIs that are off in {chosen.displayName}: </> : <>Soldeck could not read which APIs are on in {chosen.displayName}. It needs: </>}
+                        {apiList(offer.off)}.
+                      </p>
+                      {offer.denied ? (
+                        <p role="alert" data-testid="setup-apis-denied">
+                          {offer.denied} Soldeck cannot turn them on for you there; someone who may can turn them on in the project&apos;s APIs tab.
+                        </p>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">Soldeck needs them to deploy there. Nothing is turned on unless you press &quot;Turn them on&quot;.</p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+              <DialogFooter>
+                {offer && offer.off.length > 0 && !offer.denied ? (
+                  <>
+                    <Button type="button" variant="outline" onClick={notNow}>Not now</Button>
+                    <Button type="button" className="primary" onClick={turnOnChosen}>Turn them on</Button>
+                  </>
+                ) : (
+                  <>
+                    <Button type="button" variant="outline" onClick={notNow}>Close</Button>
+                    {offer && (
+                      <Link href={workspaceHref(chosen.cloudTargetId)} className={buttonVariants({ variant: 'default', size: 'sm', className: 'primary' })}>
+                        Open project
+                      </Link>
+                    )}
+                  </>
+                )}
+              </DialogFooter>
+            </>
+          )}
+
+          {step === 'apis' && (
+            <>
+              <Header title="Turning on Google Cloud APIs" description={run?.displayName ?? creation?.displayName ?? ''} />
+              {run ? <ApiLines run={run} /> : (
+                <p className="flex items-center gap-2 text-[13px] text-muted-foreground" role="status">
+                  <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />Checking which APIs are on…
+                </p>
+              )}
+              <p className="text-xs text-muted-foreground">This takes a minute or two. You can close this window, but keep this page open: the APIs are turned on from it.</p>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => changeOpen(false)}>Close</Button>
               </DialogFooter>
             </>
           )}
@@ -726,20 +934,46 @@ export function FirstTimeSetup({
             </>
           )}
 
-          {step === 'done' && creation && (
+          {step === 'done' && (creation || run || chosen) && (
             <>
-              <Header title="Your project is ready" description={creation.displayName} />
-              <Progress creation={creation} />
-              {creation.billing === 'not_linked' && (
+              <Header title="Your project is ready" description={doneName} />
+              {showCreation && creation && <Progress creation={creation} />}
+              {run && <ApiLines run={run} />}
+              {showCreation && creation?.billing === 'not_linked' && (
                 <p role="alert" className="text-[13px] text-foreground">
                   Google created the project, but did not link the billing account. {creation.billingReason} {BILLING_WARNING}
                 </p>
               )}
-              {creation.note && <p role="alert" className="text-[13px] text-foreground">{creation.note}</p>}
+              {showCreation && creation?.note && <p role="alert" className="text-[13px] text-foreground">{creation.note}</p>}
+              {billingNote && doneTarget && (
+                <p role="status" className="grid gap-1 rounded-xl border border-border bg-muted/30 px-3 py-2 text-[13px] text-foreground" data-testid="setup-billing-wait">
+                  <span>{billingNote} Link a billing account to the project, then press &quot;Turn them on now&quot; here or turn them on in its APIs tab.</span>
+                  <Link href={projectHref(doneTarget, { tab: 'billing' })} className="text-xs font-medium text-primary underline">Open Cost &amp; Billing</Link>
+                </p>
+              )}
+              {!run && <p className="text-[13px] text-foreground" data-testid="setup-apis-not-on">{NOT_TURNED_ON_TEXT}</p>}
+              {run?.results.some(result => result.state === 'failed') && (
+                <p role="alert" className="text-[13px] text-foreground">{APIS_FAILED_TEXT}</p>
+              )}
+              {run?.status === 'done' && run.results.some(result => result.state === 'pending' || result.state === 'unconfirmed') && (
+                <p role="status" className="text-[13px] text-foreground" data-testid="setup-apis-unconfirmed">{APIS_UNCONFIRMED_TEXT}</p>
+              )}
+              {run?.status === 'done' && doneTarget && run.results.some(result => result.state === 'confirm') && (
+                <p role="status" className="grid gap-1 rounded-xl border border-border bg-muted/30 px-3 py-2 text-[13px] text-foreground" data-testid="setup-apis-confirm">
+                  <span>{APIS_CONFIRM_TEXT} Turn them on in its APIs tab, where Soldeck asks you.</span>
+                  <Link href={projectHref(doneTarget, { tab: 'apis' })} className="text-xs font-medium text-primary underline">Open the APIs tab</Link>
+                </p>
+              )}
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => changeOpen(false)}>Close</Button>
-                {creation.cloudTargetId && (
-                  <Link href={workspaceHref(creation.cloudTargetId)} className={buttonVariants({ variant: 'default', size: 'sm', className: 'primary' })}>
+                {doneTarget && (apisToRetry || !run) && (
+                  <Button type="button" variant="outline" disabled={run?.status === 'running'}
+                    onClick={() => { setStep('apis'); void turnOn({ cloudTargetId: doneTarget, displayName: doneName }); }}>
+                    {run ? 'Turn them on now' : 'Turn on the APIs Soldeck needs'}
+                  </Button>
+                )}
+                {doneTarget && (
+                  <Link href={workspaceHref(doneTarget)} className={buttonVariants({ variant: 'default', size: 'sm', className: 'primary' })}>
                     Open project
                   </Link>
                 )}
@@ -829,4 +1063,18 @@ function SetupStatusLine({ creation, onShow }: { creation: Creation; onShow: () 
       <Button type="button" size="xs" variant="outline" onClick={onShow}>{outcome === 'creating' ? 'Show progress' : 'Show'}</Button>
     </div>
   );
+}
+
+/**
+ * Why the account may not turn APIs on in the project (`serviceusage.services.enable` missing, as
+ * the project's access check knows it), or null: it may, or Soldeck does not know (Google decides).
+ */
+async function enableDenied(cloudTargetId: string, displayName: string): Promise<string | null> {
+  try {
+    const answer = await fetchJson<{ access?: GcpProjectAccess } | null>(`/api/cloud-targets/${encodeURIComponent(cloudTargetId)}/access`);
+    if (!answer?.access || !Array.isArray(answer.access.granted)) return null;
+    return permissionGateReason({ access: answer.access, permission: 'serviceusage.services.enable', project: displayName });
+  } catch {
+    return null;
+  }
 }

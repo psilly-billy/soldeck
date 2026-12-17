@@ -71,13 +71,15 @@ Three things to know:
 
 - For a change that waits for your approval (in a Protected environment, or one that reviews changes to resources), the preview only checks which of these APIs are off and names them. Soldeck turns them on when you apply the change. In an environment that does not review changes, Soldeck turns them on while preparing the preview. The extra APIs a build from GitHub needs are turned on when the first deploy is applied, and its preview says so.
 - Soldeck turns an API off only when you ask for it in this tab.
-- Choosing a project and running the connection check turn nothing on.
+- Choosing a project on the project list and running the connection check turn nothing on. **Set up Google Cloud for me** turns on the six APIs Soldeck needs (Service Usage, Cloud Resource Manager, Cloud Storage, Cloud Run, Cloud SQL and Secret Manager) after creating your first project (as its summary says), or after you press **Turn them on** for an existing project it offers to use. When a connection check finds an API that is off, that appears in the red problem list on the project card (and under **Settings → Connection**); the sentence about what your Google account can do there (such as "Your Google account has full control in …") is shown separately as information, not in the red problem list.
 
 ## What can go wrong
 
 | Symptom | Fix |
 |---|---|
-| A change fails because an API could not be turned on | Your account cannot enable APIs; Google's reason is shown. Ask someone who can to turn it on in this tab, then try again. |
+| "Google Cloud needs you to accept its terms once before APIs can be turned on…" | Google asks every new Google account to accept the Google Cloud Terms of Service once, on its own page, before any API can be turned on. Click **Open Google's terms page** (shown in the dialog here, and in **Activity** when a change or deploy hits this), accept the terms, then try again. |
+| "Billing is turned off for `<project>`, or it has no billing account…" | Some Google Cloud APIs (such as Cloud Run, Cloud SQL Admin and Secret Manager) only turn on in a project with an open billing account. Link a billing account under **Cost & Billing**, then try again. |
+| A change fails because an API could not be turned on | Your account cannot enable APIs, or Google refused the request; Google's reason is shown. Fix the cause (or ask someone who can to turn the API on in this tab), then try again. |
 | Google refuses to turn an API off | Other enabled APIs still depend on it. The dialog lists them; turn those off first. |
 | **Only part of the list** | The project has more APIs than Google returns at once. Search by name, or use the console. |
 | Turning an API on or off waits | Another change in the same project is still running. It goes next. |
@@ -87,7 +89,7 @@ More: [Google Cloud refused or was busy](fix-changes.md#google-cloud-refused-or-
 ## How it works
 
 - Turning an API on or off waits its turn behind a change still running in the same project (see [Safety and permissions](safety-and-permissions.md)).
-- Each one is recorded in **Activity** with your account as the actor.
+- Each one is recorded in **Activity** with your account as the actor. When turning an API on fails because Google Cloud's terms were not accepted or billing is missing, **Activity** explains the cause and links to **Open Google's terms page** or **Open Cost & Billing**.
 
 ## Related pages
 

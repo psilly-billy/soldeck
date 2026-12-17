@@ -116,23 +116,23 @@ After you sign in, you see **Choose your projects**. Choose an existing project 
 
 ### If you have never used Google Cloud
 
-If your Google account has no Google Cloud projects yet, the start page shows a **New to Google Cloud?** panel with **Set up Google Cloud for me**. Clicking it walks you through creating your first project with nothing to type: Soldeck picks a name (**Soldeck project**), a project ID and a default region, links a billing account, creates the project as your Google account and opens it. Click **Edit details** on the summary if you want to change any of those first.
+If your Google account has no Google Cloud projects yet, the start page shows a **New to Google Cloud?** panel with **Set up Google Cloud for me**. Clicking it walks you through creating your first project with nothing to type: Soldeck picks a name (**Soldeck project**), a project ID and a default region, links a billing account, creates the project as your Google account, turns on the Google Cloud APIs it needs (Service Usage, Cloud Resource Manager, Cloud Storage, Cloud Run, Cloud SQL and Secret Manager) and opens it. Click **Edit details** on the summary if you want to change any of those first.
 
 ![The start page when your Google account has no projects yet, showing the New to Google Cloud panel and the Set up Google Cloud for me button](images/first-time-setup.png)
 
 Google keeps two steps on its own pages, so Soldeck cannot do them for you:
 
-1. **Create a billing account.** Deploying services or databases to Google Cloud needs a billing account. If your account does not have one yet, click **Open Google's free trial page** (Google's free trial gives new accounts free credit and asks for a card). Soldeck checks by itself until the new billing account appears and moves on to the summary. You can click **Skip for now: create the project without billing** to look around first, though deploying needs billing linked later.
+1. **Create a billing account.** Deploying services or databases to Google Cloud needs a billing account. If your account does not have one yet, click **Open Google's free trial page** (Google's free trial gives new accounts free credit and asks for a card). Soldeck checks by itself until the new billing account appears and moves on to the summary. You can click **Skip for now: create the project without billing** to look around first, though Google usually refuses Cloud Run, Cloud SQL and Secret Manager until billing is linked; Soldeck shows which.
 
    ![The Set up billing first step: link to Google's free trial page, automatic check status, Skip for now, and Check now](images/first-time-setup-billing.png)
 
-   ![The Ready to create your project summary after Soldeck found a billing account, showing the generated project name, ID, region, Edit details, and Create my project](images/first-time-setup-summary.png)
+   ![The Ready to create your project summary after Soldeck found a billing account, showing the generated project name, ID, region, APIs Soldeck will turn on, Edit details, and Create my project](images/first-time-setup-summary.png)
 
-2. **Accept Google Cloud's terms.** Google asks every new account to accept the Google Cloud Terms of Service once in the Google Cloud console before any project can be created. If Google asks for this when you click **Create my project**, click **Open the Google Cloud console**, accept the terms and come back: Soldeck tries again by itself, a few times, when you return to the tab. If it has stopped trying, click **I've accepted them, continue**.
+2. **Accept Google Cloud's terms.** Google asks every new account to accept the Google Cloud Terms of Service once, on its own page, before APIs can be turned on in a project. After Soldeck creates the project and starts **Turning on Google Cloud APIs**, if Google asks for its terms, click **Open Google's terms page**, accept the terms and come back: Soldeck tries again by itself, a few times, when you return to the tab, and carries on from the API Google refused. If it has stopped trying, click **I've accepted them, continue**.
 
-   ![The Accept Google Cloud's terms step: link to open the Google Cloud console and the I've accepted them, continue button](images/first-time-setup-terms.png)
+   ![The Accept Google Cloud's terms step: project created notice, Open Google's terms page link, Open project, and the I've accepted them, continue button](images/first-time-setup-terms.png)
 
-If Google's free trial already made a project for you (often called **My First Project**), the setup offers to use it instead of creating another. See [First time on Google Cloud](projects.md#first-time-on-google-cloud) for details.
+If Google's free trial already made a project for you (often called **My First Project**), the setup offers to use it instead of creating another: using it changes nothing in Google Cloud, and Soldeck then lists any missing APIs and turns them on only if you press **Turn them on**. If you created the project without billing, **Your project is ready** lists the APIs waiting for billing with **Open Cost & Billing** and **Turn them on now**. See [First time on Google Cloud](projects.md#first-time-on-google-cloud) for details.
 
 ### Choose an existing project
 

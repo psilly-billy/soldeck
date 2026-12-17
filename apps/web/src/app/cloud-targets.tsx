@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, Cloud, MapPin, Plus, RefreshCw } from 'lucide-react';
-import type { CloudTarget, DisconnectedProjectEnvironments } from '@soldeck/core';
+import { splitVerificationNotes, type CloudTarget, type DisconnectedProjectEnvironments } from '@soldeck/core';
 import { AccessLevelBadge, CapabilityChips } from '@/components/capability-chips';
 import { useProjectAccess } from '@/components/project-access';
 import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
@@ -144,11 +144,7 @@ export function CloudTargets({ disconnectedProjects = [] }: { disconnectedProjec
               </div>
             </CardHeader>
             <CardContent className="grid gap-3 px-5 pb-5">
-              {target.diagnostics.length > 0 && (
-                <ul className="diagnostics relative z-10" aria-live="polite">
-                  {target.diagnostics.map(message => <li key={message}>{message}</li>)}
-                </ul>
-              )}
+              <VerificationNotes notes={target.diagnostics} />
               <div className="relative z-10">
                 <ProjectAccessSummary target={target} />
               </div>
@@ -163,6 +159,28 @@ export function CloudTargets({ disconnectedProjects = [] }: { disconnectedProjec
           </Card>
         ))}
       </section>
+    </>
+  );
+}
+
+/**
+ * The connection check's notes: what the account can do in the project as information, and the
+ * problems (an API that is off, a project it cannot see) in the red list below it.
+ */
+function VerificationNotes({ notes }: { notes: readonly string[] }) {
+  const { info, problems } = splitVerificationNotes(notes);
+  return (
+    <>
+      {info.length > 0 && (
+        <div className="relative z-10 grid gap-1 text-[13px] text-foreground" data-testid="verification-info" aria-live="polite">
+          {info.map(message => <p key={message}>{message}</p>)}
+        </div>
+      )}
+      {problems.length > 0 && (
+        <ul className="diagnostics relative z-10 !mt-0" aria-live="polite" data-testid="verification-problems">
+          {problems.map(message => <li key={message}>{message}</li>)}
+        </ul>
+      )}
     </>
   );
 }

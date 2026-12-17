@@ -106,6 +106,23 @@ describe('CloudTargets (managed projects)', () => {
     expect(calls.every(call => call.method === 'GET')).toBe(true);
   });
 
+  it('shows "full control" as information, not in the red list of problems; the APIs that are off stay there', async () => {
+    const notes = ['Your Google account has full control in acme-prod.', 'Cloud Run API is off: needed to deploy services and jobs.'];
+    stubFetch(({ url }) => {
+      if (url === '/api/cloud-targets') return Response.json([{ ...connectedTarget, diagnostics: notes }]);
+      if (url.endsWith('/access')) {
+        return Response.json({ project: { cloudTargetId: connectedTarget.id, projectId: 'acme-prod', name: 'Acme Production' }, access: full('acme-prod') });
+      }
+      return Response.json({});
+    });
+    renderWithRouter(<CloudTargets />);
+    expect(await screen.findByText('Acme Production')).toBeTruthy();
+    expect(screen.getByTestId('verification-info').textContent).toBe(notes[0]);
+    const problems = screen.getByTestId('verification-problems');
+    expect(problems.className).toContain('diagnostics');
+    expect(problems.textContent).toBe(notes[1]);
+  });
+
   it('"Check again" starts the read-only check with no request body', async () => {
     const calls = stubFetch(({ url, method }) => {
       if (url === '/api/cloud-targets') return Response.json([connectedTarget]);

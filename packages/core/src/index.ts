@@ -132,3 +132,4 @@ export * from './project-creation';
 export * from './project-deletion';
 export * from './image-cleanup';
 export * from './release-version';
+export * from './verification-notes';

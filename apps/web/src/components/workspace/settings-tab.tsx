@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Boxes, Cloud, LoaderCircle, Pencil, RefreshCw, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { cn } from 'cn';
-import type { ProtectionTier } from '@soldeck/core';
+import { splitVerificationNotes, type ProtectionTier } from '@soldeck/core';
 import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { fetchWhenFree } from '@/lib/change-queue';
@@ -293,13 +293,19 @@ export function SettingsTab({
                       <span className="font-mono"><Sensitive value={target.projectId} what="project ID" kind="project-id" /></span>
                       <StatusBadge status={connectionStatus} />
                     </div>
-                    {target.diagnostics?.length > 0 && (
-                      <ul className="mt-2 grid gap-1 text-xs text-muted-foreground">
-                        {target.diagnostics.map(message => (
-                          <li key={message}>{message}</li>
-                        ))}
-                      </ul>
-                    )}
+                    {target.diagnostics?.length > 0 && (() => {
+                      const { info, problems } = splitVerificationNotes(target.diagnostics);
+                      return (
+                        <>
+                          {info.map(message => <p key={message} className="mt-2 text-xs text-foreground">{message}</p>)}
+                          {problems.length > 0 && (
+                            <ul className="mt-2 grid gap-1 text-xs text-muted-foreground" data-testid="connection-problems">
+                              {problems.map(message => <li key={message}>{message}</li>)}
+                            </ul>
+                          )}
+                        </>
+                      );
+                    })()}
                     {checkConnectionReason && (
                       <p className="mt-2 text-xs text-muted-foreground">{checkConnectionReason}</p>
                     )}

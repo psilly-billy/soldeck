@@ -82,6 +82,8 @@ test('link the browser, sign in, add a project and open the main screens', async
       .toHaveAttribute('href', 'https://console.cloud.google.com/freetrial');
     await dialog.getByRole('button', { name: 'Skip for now: create the project without billing' }).click();
     await expect(dialog.getByTestId('setup-summary')).toContainText('Soldeck project');
+    // The same click also turns on the APIs Soldeck needs, and says so before it.
+    await expect(dialog.getByTestId('setup-apis-line')).toContainText('Soldeck will also turn on the Google Cloud APIs it needs');
     await expect(dialog.getByRole('button', { name: 'Create my project' })).toBeEnabled();
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);

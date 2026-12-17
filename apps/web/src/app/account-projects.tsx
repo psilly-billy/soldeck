@@ -232,10 +232,12 @@ export function AccountProjects({ disconnected = [], startPage = false }: {
 
   /**
    * Records each project in Soldeck in `chosenRegion`. Soldeck asks Google first whether your account
-   * sees the project, and queues its read-only check itself. Nothing changes in Google Cloud.
+   * sees the project, and queues its read-only check itself. Nothing changes in Google Cloud here.
+   * (The guided setup's "Use …" calls this too; it then only shows which APIs are off and turns them
+   * on when the user presses "Turn them on", a separate click.)
    */
-  async function manage(projectIds: string[], chosenRegion: string) {
-    if (adding || projectIds.length === 0) return;
+  async function manage(projectIds: string[], chosenRegion: string): Promise<AddResult[]> {
+    if (adding || projectIds.length === 0) return [];
     setAdding(true);
     setResults([]);
     rememberRegion(chosenRegion);
@@ -256,6 +258,7 @@ export function AccountProjects({ disconnected = [], startPage = false }: {
     setAdding(false);
     await check(false);
     reloadHere();
+    return outcome;
   }
 
   async function reconnect(project: DisconnectedProjectEnvironments) {
@@ -294,6 +297,7 @@ export function AccountProjects({ disconnected = [], startPage = false }: {
           <strong className="font-medium">Choosing a project changes nothing in Google Cloud.</strong>{' '}
           Soldeck only remembers it and reads what is there, as your Google account
           {discovery ? <> (<Sensitive value={discovery.account} what="email address" className="break-all" />)</> : null}.
+          {' '}Anything Soldeck changes later, such as turning on an API, it asks you about first.
         </span>
       </p>
 
@@ -367,7 +371,8 @@ export function AccountProjects({ disconnected = [], startPage = false }: {
             prominent={discovery.projects.length === 0} triggerContainer={setupSlot}
             projects={managedCount === 0 ? discovery.projects.filter(project => !project.managed && !project.missing) : []}
             onEditDetails={editSetupDetails} onCreated={projectCreated} onLookForProjects={lookForProjects}
-            onUseProject={(projectId, defaultRegion) => manage([projectId], defaultRegion)}
+            onUseProject={async (projectId, defaultRegion) =>
+              (await manage([projectId], defaultRegion)).find(result => result.ok)?.cloudTargetId ?? null}
           />
           {discovery.projects.length === 0 && (
             <p className="empty">Your Google account cannot see any Google Cloud project. Create one, add one by its ID below, or sign in with another account.</p>
