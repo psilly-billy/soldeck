@@ -296,7 +296,7 @@ export function ApisOutcome({ run, cloudTargetId, again }: { run: ApisRun; cloud
     <>
       {billingNote && (
         <p role="status" className="grid gap-1 rounded-xl border border-border bg-muted/30 px-3 py-2 text-[13px] text-foreground" data-testid="setup-billing-wait">
-          <span>{billingNote} Link a billing account to the project, then press &quot;{again}&quot; here or turn them on in its APIs tab.</span>
+          <span>{billingNote} Link a billing account to the project, then press &quot;{again}&quot; here, or use the project&apos;s APIs tab.</span>
           <Link href={projectHref(cloudTargetId, { tab: 'billing' })} className="text-xs font-medium text-primary underline">Open Cost &amp; Billing</Link>
         </p>
       )}
@@ -308,7 +308,7 @@ export function ApisOutcome({ run, cloudTargetId, again }: { run: ApisRun; cloud
       )}
       {run.status === 'done' && run.results.some(result => result.state === 'confirm') && (
         <p role="status" className="grid gap-1 rounded-xl border border-border bg-muted/30 px-3 py-2 text-[13px] text-foreground" data-testid="setup-apis-confirm">
-          <span>{APIS_CONFIRM_TEXT} Turn them on in its APIs tab, where Soldeck asks you.</span>
+          <span>{APIS_CONFIRM_TEXT} Turn them on in the project&apos;s APIs tab, where Soldeck asks you to confirm.</span>
           <Link href={projectHref(cloudTargetId, { tab: 'apis' })} className="text-xs font-medium text-primary underline">Open the APIs tab</Link>
         </p>
       )}

@@ -74,7 +74,7 @@ export function TurnOnNeededApis({ cloudTargetId, project, notes, onChecked }: {
       {needed && knowsAccess && !terms && (
         denied && access ? (
           <p className="text-xs text-muted-foreground" data-testid="needed-apis-denied">
-            {denied} Soldeck cannot turn these APIs on for you there; someone who may can turn them on in the project&apos;s APIs tab.
+            {denied} Soldeck cannot turn them on for you there; someone with that permission can, in the project&apos;s APIs tab.
           </p>
         ) : (
           <div className="grid gap-1.5">

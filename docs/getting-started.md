@@ -120,7 +120,7 @@ If your Google account has no Google Cloud projects yet, the start page shows a 
 
 ![The start page when your Google account has no projects yet, showing the New to Google Cloud panel and the Set up Google Cloud for me button](images/first-time-setup.png)
 
-Google keeps two steps on its own pages, so Soldeck cannot do them for you:
+Google keeps two steps on its own pages, so Soldeck cannot do them for you. Each link opens Google as the account Soldeck uses, and notes underneath: "Make sure Google shows you signed in as `<email>` on that page."
 
 1. **Create a billing account.** Deploying services or databases to Google Cloud needs a billing account. If your account does not have one yet, click **Open Google's free trial page** (Google's free trial gives new accounts free credit and asks for a card). Soldeck checks by itself until the new billing account appears and moves on to the summary. You can click **Skip for now: create the project without billing** to look around first, though Google usually refuses Cloud Run, Cloud SQL and Secret Manager until billing is linked; Soldeck shows which.
 
@@ -128,7 +128,7 @@ Google keeps two steps on its own pages, so Soldeck cannot do them for you:
 
    ![The Ready to create your project summary after Soldeck found a billing account, showing the generated project name, ID, region, APIs Soldeck will turn on, Edit details, and Create my project](images/first-time-setup-summary.png)
 
-2. **Accept Google Cloud's terms.** Google asks every new account to accept the Google Cloud Terms of Service once, on its own page, before APIs can be turned on in a project. After Soldeck creates the project and starts **Turning on Google Cloud APIs**, if Google asks for its terms, click **Open Google's terms page**, accept the terms and come back: Soldeck tries again by itself, a few times, when you return to the tab, and carries on from the API Google refused. If it has stopped trying, click **I've accepted them, continue**.
+2. **Accept Google Cloud's terms.** Google asks every new account to accept the Google Cloud Terms of Service once, on its own page, before APIs can be turned on in a project. After Soldeck creates the project and starts **Turning on Google Cloud APIs**, if Google asks for its terms, click **Open Google's terms page**, accept the terms and come back: Soldeck tries again by itself, a few times, when you return to the tab, and carries on from the API Google refused. If it has stopped trying, click **I've accepted them, continue**. If Google's page says the terms are already accepted while Soldeck is still refused, your browser was on a different Google account: open the link from Soldeck (which asks Google for the account Soldeck uses), or sign in to Google in your browser as that account, and accept the terms there.
 
    ![The Accept Google Cloud's terms step: project created notice, Open Google's terms page link, Open project, and the I've accepted them, continue button](images/first-time-setup-terms.png)
 

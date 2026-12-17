@@ -267,7 +267,7 @@ describe('SettingsTab scope split and sub-navigation', () => {
     }));
     renderWithProviders(<SettingsTab scope="project" />);
     const button = await screen.findByRole('button', { name: 'Turn on the APIs Soldeck needs' });
-    expect(screen.getByTestId('needed-apis-line').textContent).toBe('This turns on Secret Manager in this project, one at a time.');
+    expect(screen.getByTestId('needed-apis-line').textContent).toBe('This turns on Secret Manager in this project.');
     expect(posts).toEqual([]);
     await act(async () => { fireEvent.click(button); });
     await waitFor(() => expect(refreshMock).toHaveBeenCalled());

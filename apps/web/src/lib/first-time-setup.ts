@@ -314,5 +314,5 @@ export function neededApisLine(needed: { off: readonly string[]; unknown: boolea
     return `This turns on Service Usage first, so Soldeck can see which APIs are on, then whichever of ${apiList(rest)} are off.`;
   }
   const labels = SETUP_APIS.filter(api => needed.off.includes(api.serviceName)).map(api => api.label);
-  return `This turns on ${apiList(labels)} in this project, one at a time.`;
+  return labels.length === 1 ? `This turns on ${labels[0]} in this project.` : `This turns on ${apiList(labels)} in this project, one at a time.`;
 }
