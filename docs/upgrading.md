@@ -6,7 +6,7 @@ Soldeck notifies you in the sidebar and under **Settings → Updates** when a ne
 
 > **In short**
 > - **From the app:** open **Settings → Updates**, click **Update to <version>**, and confirm. Soldeck waits for running Google Cloud work, stops, backs up its database, installs the signed release, and restarts itself.
-> - **By hand:** back up with `pnpm backup`, stop Soldeck, get the new code, run `pnpm install --frozen-lockfile`, `pnpm setup:local` and `pnpm doctor`, then run `pnpm start`.
+> - **By hand:** back up with `pnpm backup`, stop Soldeck, check out the release tag (`git fetch --tags`, `git merge --ff-only vX`), run `pnpm install --frozen-lockfile`, `pnpm setup:local` and `pnpm doctor`, then run `pnpm start`.
 > - To go back after a database upgrade, stop Soldeck, return to the old code, restore the backup, and answer the take-over question.
 > - Upgrading never changes the resources or data in your Google Cloud projects.
 
@@ -15,6 +15,8 @@ Coming from a version that acted through a `soldeck-operator` service account, a
 ## Update from the app
 
 If your copy of Soldeck is a clean git clone of the official repository started with `pnpm start`, you can update directly from **Settings → Updates**.
+
+Versions before 0.1.0-alpha.2 have no Update button and no update notice: update to 0.1.0-alpha.2 [by hand](#update-by-hand) once; later releases can be installed from the app.
 
 ### How it works
 
@@ -68,12 +70,12 @@ The diagram shows the six manual steps and the way back.
 ```mermaid
 flowchart TD
   backup["1. pnpm backup"] --> stop["2. Stop Soldeck (Ctrl+C)"]
-  stop --> pull["3. git pull"]
+  stop --> pull["3. git fetch --tags<br/>git merge --ff-only vX"]
   pull --> install["4. pnpm install --frozen-lockfile<br/>pnpm setup:local, pnpm doctor"]
   install --> start["5. pnpm start<br/>(backs up, then upgrades the schema)"]
   start --> works{"6. Does it work?"}
   works -->|"Yes"| done["Done"]
-  works -->|"No"| old["Stop, return to the old code,<br/>pnpm install"]
+  works -->|"No"| old["Stop, return to the old code,<br/>pnpm install --frozen-lockfile"]
   old --> restore["Restore the backup from step 1"]
   restore --> takeover["pnpm start, answer<br/>the take-over question"]
 ```
@@ -112,10 +114,15 @@ The backup does not include anything Soldeck records after you take it, so back 
 ### 3. Get the new version
 
 ```sh
-git pull
+git fetch --tags
+git merge --ff-only v0.1.0-alpha.2   # stays on your branch (usually main)
 ```
 
-- If `git pull` stops with `The following untracked working tree files would be overwritten by merge` and names `infra/opentofu/serverless-core/.terraform.lock.hcl` or `infra/opentofu/adopted-service/.terraform.lock.hcl`, delete those files and run `git pull` again. They exist only if you once ran `tofu init` in those folders yourself; the repository now carries its own copy.
+Replace `v0.1.0-alpha.2` with the release you are updating to (see the [releases page](https://github.com/psilly-billy/soldeck/releases)). `git checkout v0.1.0-alpha.2` also works; it leaves you on a "detached HEAD", which Soldeck handles. Do not use `git pull`: it takes you to the newest code on `main`, which may not be released yet.
+
+To check that the release is signed, run `git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0-alpha.2`; it prints `Good "git" signature for soldeck-release@users.noreply.github.com`. (Updating from the app checks this against the keys of the version you already run, which is stronger.)
+
+- If `git merge` stops with `The following untracked working tree files would be overwritten by merge` and names `infra/opentofu/serverless-core/.terraform.lock.hcl` or `infra/opentofu/adopted-service/.terraform.lock.hcl`, delete those files and run `git merge` again. They exist only if you once ran `tofu init` in those folders yourself; the repository now carries its own copy.
 - You can also download the new release and unpack it. If you unpack it into a **new folder**, copy your `.env` file into it and keep the same Docker Compose project name: Compose names the database container and its data volume after the folder, so a folder with another name starts a new, empty database. Add `COMPOSE_PROJECT_NAME=<the old folder name>` to `.env` (for example `COMPOSE_PROJECT_NAME=soldeck`), or give the new folder the old folder's name.
 
 ### 4. Install
@@ -144,13 +151,13 @@ Soldeck refuses two kinds of database instead of changing them: one from a newer
 
 ### 6. Check that it works
 
-- `pnpm doctor` finishes with no failed checks. It prints `[ ok ] Database: 127.0.0.1:5439/soldeck, schema version 63 (current)`, `Web app: http://127.0.0.1:3000 is ready` and `Worker: running (fresh heartbeat)`.
+- `pnpm doctor` finishes with no failed checks. It prints `[ ok ] Database: 127.0.0.1:5439/soldeck, schema version 63 (current)`, `Web app: http://127.0.0.1:3000 is ready` (or the port in `SOLDECK_WEB_PORT`) and `Worker: running (fresh heartbeat)`.
 - The **Projects** page lists your projects, and each environment opens with its resources.
 - **Settings → Install** shows the same install id as before. A plain upgrade never asks "This database was restored or copied. Is this install replacing the original?".
 - Optional: the health endpoint answers `"status": "ready"` (HTTP 200). Until the worker reports in, it answers `"not_ready"` with `"worker": { "status": "stale" }` (HTTP 503); wait a few seconds. From a terminal:
 
   ```sh
-  curl -H "Cookie: $(pnpm --silent access-link --cookie)" http://127.0.0.1:3000/api/health
+  curl -H "Cookie: $(pnpm --silent access-link --cookie)" http://127.0.0.1:3000/api/health   # or your SOLDECK_WEB_PORT
   ```
 
   ```json
@@ -163,7 +170,7 @@ An upgrade adds tables, columns and rules to the database. Older code does not k
 
 > This database was last used by a newer version of Soldeck (database schema version 63; this version
 > of Soldeck knows versions up to 62). An older Soldeck cannot run on a newer database. Update this
-> copy of Soldeck (git pull, then pnpm install), or restore the backup you took before upgrading and
+> copy of Soldeck to the latest release (docs/upgrading.md), or restore the backup you took before upgrading and
 > run the version that made it. See docs/upgrading.md.
 
 and `pnpm doctor` reports `schema version 63 is newer than this checkout (62)`. Versions from before this check do not warn.
@@ -171,7 +178,7 @@ and `pnpm doctor` reports `schema version 63 is newer than this checkout (62)`. 
 To roll back:
 
 1. Stop Soldeck.
-2. Switch back to the old code with `git checkout <the commit you noted>` (or return to the old release folder), then run `pnpm install`.
+2. Switch back to the old code with `git checkout <the commit you noted>` (or return to the old release folder), then run `pnpm install --frozen-lockfile`.
 3. Restore the backup you took in step 1, or the automatic one named `...-before-upgrade-v<N>-...dump`, where N is the schema version of the code you went back to. The commands are in [Restore a backup](backup-and-restore.md#restore-a-backup).
 4. Run `pnpm start` and answer the take-over question: **Yes, this install replaces the original**. See [After a restore or copy: one question](copied-database.md#after-a-restore-or-copy-one-question).
 

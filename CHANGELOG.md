@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Updating by hand now checks out the release tag instead of pulling `main`, which can hold unreleased changes; the docs show how to check the release's signature. `pnpm doctor` no longer calls an unreleased version "the newest release".
+
 ## 0.1.0-alpha.2 — 2026-12-17
 
 This release lets Soldeck update itself. From now on you update from **Settings → Updates**; this one time, coming from 0.1.0-alpha.1, update by hand as described in [Upgrade Soldeck](https://github.com/psilly-billy/soldeck/blob/main/docs/upgrading.md#update-by-hand). Release tags are now signed by the release workflow, and only signed releases can be installed from the app.

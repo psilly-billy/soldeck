@@ -180,7 +180,7 @@ test('refuses a database from a newer Soldeck, plainly and without changing it',
     expect((error as Error).message).toBe(
       `This database was last used by a newer version of Soldeck (database schema version ${DATABASE_SCHEMA_VERSION + 1}; ` +
       `this version of Soldeck knows versions up to ${DATABASE_SCHEMA_VERSION}). An older Soldeck cannot run on a newer database. ` +
-      'Update this copy of Soldeck (git pull, then pnpm install), or restore the backup you took before upgrading ' +
+      'Update this copy of Soldeck to the latest release (docs/upgrading.md), or restore the backup you took before upgrading ' +
       'and run the version that made it. See docs/upgrading.md.');
     await expect(harness.pool.query('SELECT count(*)::int AS n FROM soldeck_migrations')).resolves
       .toMatchObject({ rows: [{ n: DATABASE_SCHEMA_VERSION + 1 }] });
