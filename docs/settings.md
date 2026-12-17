@@ -35,6 +35,8 @@ Every `SOLDECK_` variable you can set is listed below; the last table names the 
 | `SOLDECK_DB_PASSWORD` | written by `pnpm setup:local` | Password of the bundled PostgreSQL container: 32 random characters that `pnpm setup:local` adds to `.env`. Compose and Soldeck both read it. Do not change it by hand; see [The database password](#the-database-password). Not used when `DATABASE_URL` is set. |
 | `SOLDECK_AUTO_BACKUP` | on | `off` turns off the automatic backups of Soldeck's database (daily while the worker runs, and before a start that upgrades the database schema). See [Backup and restore](backup-and-restore.md#automatic-backups). |
 | `SOLDECK_SKIP_BACKUP` | not set | Set it to `1` for one start only, in the shell, to start without the backup before a schema upgrade when that backup fails. Do not put it in `.env`. |
+| `SOLDECK_UPDATE_CHECK` | `on` | `off` disables automatic checks for newer Soldeck releases on GitHub (in the web app, `pnpm start` and `pnpm doctor`). |
+| `SOLDECK_UPDATE_CHANNEL` | follows installed version | Which releases the update check looks at: `stable` or `prerelease`. By default, prerelease builds (versions with a hyphen, such as `0.1.0-alpha.1`) follow `prerelease` and stable builds follow `stable`. |
 | `DATABASE_URL` | the bundled database: `postgres://soldeck:<SOLDECK_DB_PASSWORD>@127.0.0.1:<SOLDECK_DB_PORT>/soldeck` | Connect to your own PostgreSQL: `postgres://user:password@host:port/db`. That user must be able to create tables. When set, `pnpm setup:local` does not start Docker and ignores `SOLDECK_DB_PORT`. |
 | `SOLDECK_WEB_PORT` | `3000` | Port for the web app under `pnpm start`. Both `pnpm setup:local` and `pnpm doctor` check this port. With `pnpm dev`, pass `pnpm dev --port <port>` instead. |
 | `SOLDECK_TOFU_BIN` | `tofu` on `PATH` | Full path to the OpenTofu program when `tofu` is not on `PATH`. Quotes around the value are fine. A relative path is read from the Soldeck folder. It must be the program itself (`tofu.exe` on Windows): a `.cmd` or `.bat` file is refused, because Soldeck starts OpenTofu directly, without a shell. On Windows, a path that starts with a slash and names no drive is read on the drive of the Soldeck folder, and a drive without a folder (`C:tofu.exe`) is refused. `pnpm doctor` and the worker read it the same way. |
@@ -153,7 +155,7 @@ Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm sta
 
 ## Settings in the app
 
-**Settings** in the sidebar has four sections, and a fifth when it applies. Settings for a single project live on that project's own **Settings** tab.
+**Settings** in the sidebar has five sections, and a sixth when it applies. Settings for a single project live on that project's own **Settings** tab.
 
 - **Google account.** Shows the account Soldeck is signed in as, since when, and where the sign-in is kept. You can click **Sign out**, **Switch account** or **Sign out and revoke Google access on this computer…**. See [Signing in](signing-in.md).
 - **Projects you can no longer reach (N).** Shown only while Soldeck stores projects that Google Cloud no longer shows to this account. See [Projects](project-removal.md#projects-you-can-no-longer-reach).
@@ -164,6 +166,7 @@ Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm sta
   These choices save in your browser only. They are for screenshots and people looking at your screen, not for security. The page still loads the values, and anyone using the browser can show them.
 - **Expensive changes.** The amount, in US dollars a month, above which Soldeck asks "Are you sure?" before a change that adds to the estimated fixed charges. The default is $100; 0 asks about every change that adds a fixed charge. Choose **Save amount**. It is saved in Soldeck's database for this whole install and recorded in **Activity**. See [Billing and cost](billing-and-cost.md#asking-before-an-expensive-change).
 - **Install.** Shows this install's id with **Copy**, and what to do after restoring or copying a database. See [Multiple installs](multiple-installs.md).
+- **Updates.** Shows the installed version, release channel, when Soldeck last checked for updates, and any newer release with its date and release notes. Click **Check now** to check immediately, or set `SOLDECK_UPDATE_CHECK=off` in `.env` to turn update checks off. See [Upgrade Soldeck](upgrading.md).
 
 **System health** at the bottom of the sidebar shows whether Soldeck is ready: the database, schema version, worker, local-only configuration, Google sign-in and the newest local backup. See [Back up and restore](backup-and-restore.md).
 

@@ -21,6 +21,7 @@ import { COMPOSE_SERVICE, sharedContainerLabel, type ComposeContainerState } fro
 import type { BackupPlan } from './backup-run';
 import { DATABASE_SCHEMA_VERSION } from '../../packages/db/src/schema-version';
 import { readBackupStatus } from './backup-files';
+import { getUpdateStatus, updateCheckEnabled, UPDATE_CHECK_SETTING, type StatusInput } from './update-check';
 import {
   checkDatabaseUrlSetting, composeContainerState, DOCKER_TIMEOUT_MS, dockerWaitText, findExecutable, runCommand, runDocker, usesComposeDatabase, type CommandResult,
 } from './local-tools';
@@ -867,6 +868,31 @@ export function backupRouteResult(plan: { route: BackupPlan['route']; program: s
     return { title, status: 'pass', detail: `${sharedContainerLabel(route.container)}, checked to be the server DATABASE_URL reaches. It works only while that container runs` };
   }
   return { title, status: 'pass', detail: `the pg_dump on this computer (${plan.program}), connecting to DATABASE_URL${route.why ? `, because ${route.why.replace(/\. Backing it up with the pg_dump on this computer.*$/s, '')}` : ''}` };
+}
+
+/** How long `pnpm doctor` waits for GitHub when it has no recent answer of the update check. */
+export const DOCTOR_UPDATE_TIMEOUT_MS = 3_000;
+
+/**
+ * Doctor: is a newer release out (update-check.ts)? The kept answer when it is recent, else one look at
+ * GitHub of at most 3 seconds. Never a failure: a newer release is a warning, a look that did not work is
+ * skipped with its reason, and SOLDECK_UPDATE_CHECK=off asks nothing.
+ */
+export async function checkForUpdate(
+  rootDir: string, env: Env, options: Pick<StatusInput, 'fetch' | 'now' | 'install' | 'url'> = {},
+): Promise<CheckResult> {
+  const title = 'Updates';
+  if (!updateCheckEnabled(env)) return { title, status: 'skip', detail: `not checked (${UPDATE_CHECK_SETTING} is off)` };
+  // The line names no reason why this copy cannot update from the app, so git is not asked (install: 'skip').
+  const status = await getUpdateStatus({ rootDir, env, refresh: 'if-due', timeoutMs: DOCTOR_UPDATE_TIMEOUT_MS, install: 'skip', ...options });
+  if (status.latest) {
+    return {
+      title, status: 'warn',
+      detail: `Update available: ${status.latest.version} (this copy is ${status.current}) — see Settings → Updates or docs/upgrading.md`,
+    };
+  }
+  if (status.error) return { title, status: 'skip', detail: status.error };
+  return { title, status: 'pass', detail: `${status.current} is the newest release on the ${status.channel} channel` };
 }
 
 /** Doctor: reads the backups folder (read-only). */

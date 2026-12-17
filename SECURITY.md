@@ -6,7 +6,7 @@ How Soldeck acts in your Google Cloud projects, who can reach it, what it stores
 > - Soldeck runs on your own computer and acts as your own Google account. There is no hosted service, no Soldeck account and no Soldeck service account.
 > - Only this computer, and on it only your operating-system user, can reach Soldeck: it listens on 127.0.0.1 and every request must carry an access key only you can read.
 > - Google Cloud IAM is the only permission system. Soldeck's confirmations stop mistakes, not people.
-> - Nothing leaves your computer except calls to Google Cloud (and to GitHub and public image registries, if you use them).
+> - Nothing leaves your computer except calls to Google Cloud (and to GitHub and public image registries, if you use them), plus an unauthenticated GitHub Releases check for newer Soldeck versions (about once a day, more often after a failed check or when you press **Check now**; turn off with `SOLDECK_UPDATE_CHECK=off`).
 > - Report a vulnerability privately through this repository's **Security** tab.
 
 The diagram shows where Soldeck keeps things: on this computer, and in each project you manage.
@@ -65,7 +65,7 @@ Signing in, choosing a project, syncing and looking things up change nothing in 
 | Backups of Soldeck's database: by hand, daily, and before each schema upgrade | `backups/` in the Soldeck folder | You only (mode `700`/`600`, or a Windows access list read back as security ids). A backup holds everything except the database user's password; copy it only to places you trust. Details in [Backup and restore](docs/backup-and-restore.md#who-can-read-the-backups). |
 | The access key, unused one-time links (only their SHA-256) and a mark that a browser was linked | Your user account's settings folder (above) | You only. On macOS and Linux a link Soldeck opens passes through a file there only you can read, deleted after a minute. Deleting the folder, or `pnpm access-link --reset`, means a new link in each browser. |
 | Temporary working folders for changes | `soldeck-plans` and `soldeck-work` in the system temp folder (or `SOLDECK_PLAN_DIR`, `SOLDECK_WORK_DIR`) | You only (mode `0700`/`0600`; on Windows your temp folder's protection). Each change's folder is deleted when it finishes; one left by a crash is deleted once a day old. |
-| OpenTofu's provider cache and notes of the records locks this computer holds | `.local/opentofu-providers` and `.local/tofu-lock-holders` in the Soldeck folder | You only on macOS and Linux. |
+| OpenTofu's provider cache, lock notes and update-check cache | `.local/opentofu-providers`, `.local/tofu-lock-holders` and `.local/update/check.json` in the Soldeck folder | You only on macOS and Linux. |
 | Your Google sign-in | gcloud's own `application_default_credentials.json` | It holds a refresh token: protect it like a password. Other Google tools on this computer use it too. |
 
 - **No Google tokens on disk.** Soldeck keeps access tokens in memory only.
@@ -91,6 +91,18 @@ Signing in, choosing a project, syncing and looking things up change nothing in 
 - **Two copies of one database cannot both change an environment.** A database restored from an older backup cannot quietly delete what was made after the backup, and two databases with one install id cannot both change it: changes stop until you decide, with no "Are you sure?" to click through. The worker checks the install file's instance id before every plan, apply and teardown. Labels on Google resources are not trusted as proof that another install runs or stopped.
 - **Rebuilding an environment from its records copy** only reads the bucket and writes this install's database; it never writes, moves or deletes objects in Google Cloud. A rebuilt environment counts as one from another install until you take it over; when that install was seen running in the last 24 hours (dated by Google's clock, never by a label alone), the take-over needs its id typed.
 - **The resources you create**, with the service accounts Soldeck creates for them.
+
+## Update check
+
+By default, Soldeck checks whether a newer release is available by sending one unauthenticated request to `https://api.github.com/repos/psilly-billy/soldeck/releases?per_page=20`, only when Soldeck is open, run by `pnpm start`, or run by `pnpm doctor`. How often:
+
+- **About once a day** while the last answer is good.
+- **After a failed check**, again an hour later (six hours later when GitHub answers "not found").
+- **When you press Check now** in **Settings → Updates**, at most once a minute.
+
+- **What is sent.** Only the request itself, with the headers `User-Agent: soldeck-update-check` and `Accept`, and `If-None-Match` carrying the ETag of GitHub's previous answer, so GitHub can answer "not changed". No installed version, install id or account data is sent; GitHub sees your IP address.
+- **While the repository is not public**, GitHub answers "not found" and the check reports that it could not check.
+- **Turn it off.** Add `SOLDECK_UPDATE_CHECK=off` to `.env` in the Soldeck folder and restart Soldeck. When turned off, Soldeck makes no update-check requests.
 
 ## Sign out and revoke
 

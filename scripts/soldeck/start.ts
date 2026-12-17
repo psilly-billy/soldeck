@@ -7,6 +7,7 @@
 // that fails stops the start with the end of that log. The web server listens on 127.0.0.1 only (next-dev.mjs). Web port: SOLDECK_WEB_PORT (default 3000) or `pnpm start --port N`.
 // When Soldeck is ready it prints a one-time link, and opens it in your default browser while no browser has
 // been linked yet (`--open` always, `--no-open` or SOLDECK_OPEN_BROWSER=0 never): see start-open.ts.
+// Then it looks once for a newer release of Soldeck and prints one line when there is one (update-check.ts).
 // `pnpm dev` (the development server, for changing Soldeck itself) and `pnpm worker` still work on their own in
 // separate terminals.
 //
@@ -35,6 +36,7 @@ import { backupBeforeMigration, failedMigrationBackupLines, migrationBackupLines
 import { autoBackupEnabled, MIGRATION_BACKUP_CHECKED_SETTING, SKIP_BACKUP_SETTING, skipBackupRequested } from './backup-policy';
 import { secureEnvFile } from './env-privacy';
 import { securePrivateFolders } from './folder-privacy';
+import { getUpdateStatus, updateCheckEnabled, updateNoticeLines } from './update-check';
 import { openChoiceFromArgs, readyLines, repeatUntilDone, shouldOpenBrowser } from './start-open';
 import { firstStopDecision, isRepeatSignal, readActiveWorkViaUrl, waitingLine, type ActiveWork } from './stop-warning';
 import { accessDirectory, browserWasLinked } from '../../packages/core/src/local-access-key';
@@ -453,6 +455,19 @@ ${error instanceof Error ? error.message : 'Soldeck could not make a link for yo
   return readyLines({ link, url, opened });
 };
 
+/**
+ * Once Soldeck is ready: one look for a newer release (update-check.ts), never waited for. It prints one line
+ * when there is one, and nothing when the check is off (SOLDECK_UPDATE_CHECK=off) or does not work.
+ */
+function announceUpdate(): void {
+  if (!updateCheckEnabled(env)) return;
+  getUpdateStatus({ rootDir, env, refresh: 'if-due', install: 'skip' })
+    .then(status => {
+      if (!stopping) for (const line of updateNoticeLines(status)) console.log(line);
+    })
+    .catch(() => undefined);
+}
+
 // Tell the user when the app is actually up (the worker needs a few seconds to report in). One look at a
 // time, and one announcement: a look at a server that is still starting can take longer than the pause
 // between looks.
@@ -465,6 +480,7 @@ stopAnnouncing = repeatUntilDone(3_000, async () => {
   if (health) firstAnswer ||= Date.now();
   if (health?.status === 'ready') {
     console.log(`\nSoldeck is ready: ${await openLines()}\n`);
+    announceUpdate();
     return true;
   }
   if (health && Date.now() - firstAnswer > 60_000) {

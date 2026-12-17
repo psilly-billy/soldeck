@@ -16,7 +16,7 @@ Find the page you need: start from the path for what you want to do, or look a p
 | **Daily user**: looking after services, databases and the rest | [Deploy and run services](services.md), [Create and run databases](databases.md), [Deploy from GitHub](github-deploys.md), [Back up and restore Soldeck's database](backup-and-restore.md) |
 | **Fixing a problem** | [Fix a problem](troubleshooting.md), [Fix a deploy or build](fix-deploys.md), [Fix a change that waits or failed](fix-changes.md), [Database changes that stop halfway](database-recovery.md) |
 | **Checking security** | [SECURITY.md](../SECURITY.md), [Who can reach Soldeck](security-access.md), [What Soldeck changes](security-changes.md) |
-| **Contributor**: changing Soldeck itself | [Contributing](../CONTRIBUTING.md), [How Soldeck works](how-it-works.md), [Soldeck internals](internals.md), [ADR 0018](adr/0018-package-boundaries.md) |
+| **Contributor**: changing Soldeck itself | [Contributing](../CONTRIBUTING.md), [How Soldeck works](how-it-works.md), [Soldeck internals](internals.md), [Releasing Soldeck](releasing.md), [ADR 0018](adr/0018-package-boundaries.md) |
 | **AI agent** working on the repository | [AGENTS.md](../AGENTS.md), [Glossary](../CONTEXT.md), [Contributing](../CONTRIBUTING.md), [How Soldeck works](how-it-works.md) |
 
 ## Where is…
@@ -102,6 +102,7 @@ These pages go deeper than most people need. They are for anyone debugging or ch
 | [GitHub webhook receiver](../infra/github-webhook/README.md) | The optional Cloud Run service that receives GitHub pushes |
 | [The project map: what a sync reads](gcp-project-architecture.md) | The Google APIs and permissions the project map reads with |
 | [Soldeck glossary](../CONTEXT.md) | The words Soldeck uses, and what each means |
+| [Releasing Soldeck](releasing.md) | Cutting a signed release, rehearsal, version rules and GitHub rulesets |
 
 ## Decisions
 

@@ -269,6 +269,8 @@ const BODY_NAMES_NOT_SENT_AS_ROW_IDS: Record<string, string> = {
 const ROUTES_WITHOUT_THE_ACCOUNT_CHECK: Record<string, string> = {
   'GET /api/health': 'Says whether the server and the database are up. Reads no stored row of a project.',
   'GET /api/backup-status': "Says how old the newest backup of Soldeck's own database is. Reads files, no stored row of a project.",
+  'GET /api/update/status': 'Says whether a newer release of Soldeck is out. Reads files and the public release list, no stored row of a project.',
+  'POST /api/update/check': 'Looks for a newer release of Soldeck now. Reads no body and no stored row of a project.',
   'GET /api/auth/session': 'Says which Google account is signed in, also when none is.',
   'POST /api/auth/session': 'Signs the Google account in.',
   'DELETE /api/auth/session': 'Signs the Google account out.',
@@ -303,6 +305,7 @@ let world: ScopeWorld;
 let mainPath: MainPathRows;
 let scope: Scope;
 let session: typeof import('../apps/web/src/google-session');
+let updateApi: typeof import('../apps/web/src/update-api');
 let cookie: string;
 
 beforeAll(async () => {
@@ -310,6 +313,7 @@ beforeAll(async () => {
   mainPath = await seedMainPathRows(world, 'parity');
   scope = await import('../apps/web/src/project-scope');
   session = await import('../apps/web/src/google-session');
+  updateApi = await import('../apps/web/src/update-api');
   cookie = accessCookie();
   nav.state.cookie = cookie;
   // The walk calls the sign-in routes: never with the real gcloud (tests/process-guard.ts).
@@ -368,6 +372,8 @@ async function callRoute(handler: Handler, method: Method, pathname: string, par
   } finally {
     // The next request starts signed in again: a route that signs out (it is listed above) must not change it.
     if (method !== 'GET') session.setGoogleSessionDependencies(null);
+    // Check now answers a second press within a minute with `throttled`; each request here is a first press.
+    if (method !== 'GET') updateApi.setUpdateApiDependencies(null);
   }
 }
 

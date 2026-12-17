@@ -19,9 +19,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request's branch cancels its older run. On main each commit gets its own group, so
+# every commit's run finishes: the release workflow (release.yml) needs CI's result for the exact commit it releases.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   check:

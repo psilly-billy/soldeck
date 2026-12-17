@@ -2,6 +2,8 @@
 
 Follow these steps to move your Soldeck to a newer version, and to go back if something goes wrong. It takes about five minutes.
 
+Soldeck notifies you in the sidebar and under **Settings → Updates** when a new release is available; update to tagged releases (such as `v0.1.0-alpha.2`) rather than tracking `main`.
+
 > **In short**
 > - Back up Soldeck's database with `pnpm backup`, then stop Soldeck.
 > - Get the new code, then run `pnpm install --frozen-lockfile`, `pnpm setup:local` and `pnpm doctor`.

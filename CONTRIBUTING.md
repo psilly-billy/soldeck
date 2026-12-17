@@ -190,12 +190,15 @@ Use `// eslint-disable-next-line <rule> -- <why>` only when the code is right an
 
 Comments, test names and docs must explain why something is the way it is, never when it changed or which review found it. No internal round numbers, evaluation numbers, gap codes or finding labels may appear anywhere except `CHANGELOG.md` (`tests/no-internal-review-names.test.ts`).
 
-### Commits and pull requests
+### Branches and pull requests
 
+- Do all work on a short-lived `feat/...` or `fix/...` branch cut from `main`. Never push directly to `main`.
+- Merge into `main` through a squash pull request after CI passes and review.
 - Keep each pull request focused. Run `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build` before opening a pull request.
 - Update relevant guides in `docs/`, register any new `SOLDECK_*` setting in `scripts/soldeck/known-settings.ts`, `docs/settings.md` and `.env.example`, and add a user-facing note to `CHANGELOG.md`.
 - Describe what the person using Soldeck will notice, and how you checked it.
 - Never commit `.env`, credentials or anything from `.scratch/`.
+- Maintainers cutting a release follow [docs/releasing.md](docs/releasing.md).
 
 By contributing you agree that your contributions are licensed under the Apache License 2.0 (see [LICENSE](LICENSE)).
 

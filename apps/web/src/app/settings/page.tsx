@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { CircleDollarSign, EyeOff, Fingerprint, UserCheck } from 'lucide-react';
+import { ArrowDownToLine, CircleDollarSign, EyeOff, Fingerprint, UserCheck } from 'lucide-react';
 import { AuthGate } from '@/components/auth-gate';
 import { PageHeading } from '@/components/page-heading';
 import { UnreachableProjects } from '@/components/unreachable-projects';
@@ -13,6 +13,7 @@ import { resolvePageAuth } from '../../server-auth';
 import { AccountSettings } from './account-settings';
 import { CostConfirmationSettings } from './cost-confirmation-settings';
 import { PrivacySettings } from './privacy-settings';
+import { UpdateSettings } from './update-settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -82,6 +83,14 @@ export default async function SettingsPage() {
             description="Which Soldeck install this is, and what to do after its database was restored or copied."
           />
           <InstallPanel />
+        </section>
+        <section id="updates" className="grid gap-3 scroll-mt-6" aria-label="Updates">
+          <SectionHeader
+            title="Updates"
+            icon={<ArrowDownToLine size={15} className="text-muted-foreground" aria-hidden="true" />}
+            description="Check for newer Soldeck releases, read release notes, and see how to update."
+          />
+          <UpdateSettings />
         </section>
       </div>
     </main>

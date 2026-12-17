@@ -252,6 +252,7 @@
   .nav-link { flex-shrink: 0; padding: 7px 10px; }
   .nav-link[aria-current=page]::after, .sidebar-footer-note { display: none; }
   .sidebar-footer { margin: 0; padding: 0; flex-shrink: 0; }
+  .sidebar-footer-actions { flex-direction: row; align-items: center; gap: 6px; margin-bottom: 0; }
   .system-health-link { margin-bottom: 0; padding: 6px; }
   .app-body { margin-left: 0; }
   .topbar { min-height: 44px; padding: 6px 16px; }
