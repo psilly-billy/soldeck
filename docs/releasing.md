@@ -103,7 +103,7 @@ Release tags are signed so that Soldeck's updater can verify them: the in-app up
 
 - **CI key:** its private half is the repository secret `RELEASE_SIGNING_KEY`; it exists nowhere else.
 - **Backup key:** a second key, kept offline by the maintainer, is also listed. If the CI key is lost or exposed, put the backup key in the secret, remove the old public key from `allowed_signers` in a pull request, and make a new backup key. Once that update exists, installs will trust the `allowed_signers` of the version they run, so keep the backup key listed in every release.
-- **At public launch, move the secret into the `release` environment.** The release job already runs in the GitHub environment `release`. In **Settings → Environments → release**, add a deployment branch rule that allows `main` only, add `RELEASE_SIGNING_KEY` there as an environment secret, and delete the repository secret. A workflow on any other branch then cannot read the key.
+- **The key lives in the `release` environment.** The release job runs in the GitHub environment `release`, whose deployment branch rule allows `main` only, and `RELEASE_SIGNING_KEY` is an environment secret there (not a repository secret). A workflow on any other branch cannot read the key. When you replace the CI key, set the new one with `gh secret set RELEASE_SIGNING_KEY --env release` and change its line in `.github/allowed_signers` in the same pull request, before the next release.
 - Signing protects installs from tags or downloads that did not come from the release workflow. It does not protect against someone who takes over the maintainer's GitHub account, since the key is stored there.
 
 ## Related pages
