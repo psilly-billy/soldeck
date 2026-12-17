@@ -24,6 +24,7 @@ import { ConfirmDialog } from './confirm-dialog';
 import { InstallPrompt } from './install/install-prompt';
 import { EnsureSensitiveProvider, Sensitive, useSensitivePreferences } from './sensitive';
 import { ViewerContext } from './started-by';
+import { UpdateNotice } from './update-notice';
 import { HealthProvider, WorkerStoppedNotice } from './worker-status';
 
 export const navigation = [
@@ -280,13 +281,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         </Link>)}
       </nav>
       <div className="sidebar-footer mt-auto px-3 pt-12">
-        <Link
-          href={SYSTEM_HEALTH_HREF}
-          aria-current={active === SYSTEM_HEALTH_HREF ? 'page' : undefined}
-          className="system-health-link mb-4 inline-flex items-center gap-1.5 rounded text-xs text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:font-medium aria-[current=page]:text-foreground"
-        >
-          <Activity size={13} strokeWidth={1.7} aria-hidden="true" /><span className="collapsible-label">System health</span>
-        </Link>
+        <div className="sidebar-footer-actions mb-4 flex flex-col items-start gap-2.5">
+          <UpdateNotice />
+          <Link
+            href={SYSTEM_HEALTH_HREF}
+            aria-current={active === SYSTEM_HEALTH_HREF ? 'page' : undefined}
+            className="system-health-link inline-flex items-center gap-1.5 rounded text-xs text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+          >
+            <Activity size={13} strokeWidth={1.7} aria-hidden="true" /><span className="collapsible-label">System health</span>
+          </Link>
+        </div>
         <div className="sidebar-footer-note">
           <div className="mb-5 flex items-start gap-2 text-xs leading-relaxed text-muted-foreground"><ShieldCheck size={16} className="mt-0.5 shrink-0" aria-hidden="true" /><p>Your cloud. Your control.<br /><span className="text-[11px]">Resources stay in your GCP project.</span></p></div>
           <Separator />

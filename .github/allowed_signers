@@ -1,0 +1,16 @@
+# The SSH keys allowed to sign Soldeck's release tags. The release workflow
+# (.github/workflows/release.yml) signs each tag with the key in the repository secret
+# RELEASE_SIGNING_KEY and checks the signature against this file before it pushes the tag; it
+# refuses to make a tag while this file lists no key.
+#
+# One key per line, in the format of ssh-keygen's ALLOWED SIGNERS section:
+#
+#   <principal> namespaces="git" <key type> <public key>
+#
+# with the principal soldeck-release@users.noreply.github.com, for example:
+#
+#   soldeck-release@users.noreply.github.com namespaces="git" ssh-ed25519 AAAA...
+#
+# Only public keys go here. Lines starting with # are comments.
+soldeck-release@users.noreply.github.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIL7PmOpS7432d8iBIN3FdGNVp3oZw3kHbR2OFBmjjeC ci
+soldeck-release@users.noreply.github.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKSzIEVhZk+bMA5OfXYw3fzoU2eKP2PB4iA/CnI3B76F backup

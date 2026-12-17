@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added an unobtrusive **Update available** chip in the sidebar when a newer Soldeck release is published on GitHub, linking to **Settings → Updates**.
+- Added a **Settings → Updates** section showing the installed version, release channel, last-checked time, latest release notes, a **Check now** button, and instructions for updating by hand or turning checks off (`SOLDECK_UPDATE_CHECK=off`).
+
 ## 0.1.0-alpha.1 — 2026-12-17
 
 First public alpha of Soldeck, a local control panel for managing your own Google Cloud projects as your own Google account. Full pre-release development history is archived in [docs/history/pre-release-changelog.md](docs/history/pre-release-changelog.md). The app's header shows an **ALPHA** badge.

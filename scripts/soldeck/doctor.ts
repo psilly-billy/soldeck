@@ -4,7 +4,7 @@
 // the original" (database only). Asks y/N first; see docs/multiple-installs.md.
 import { loadRootEnv } from './env.mjs';
 import {
-  backupRouteResult, checkAccessKey, checkBackups, checkContainerAddress, checkDatabaseUrlSetting, checkDatabase, checkDatabasePassword, checkDatabasePort, composeContainerState, checkDocker, checkInstall, checkGcloud, checkGoogleSignIn, checkNode, checkPnpm,
+  backupRouteResult, checkAccessKey, checkBackups, checkForUpdate, checkContainerAddress, checkDatabaseUrlSetting, checkDatabase, checkDatabasePassword, checkDatabasePort, composeContainerState, checkDocker, checkInstall, checkGcloud, checkGoogleSignIn, checkNode, checkPnpm,
   checkProjectAccess, checkRunningApp, checkTofu, checkWebPort, fetchHealth, formatResult, formatSummary, inspectDocker,
   inspectGcloud, inspectGoogleSignIn, rootDirFrom, takeOverFromTerminal, usesComposeDatabase, webPort, type CheckResult,
 } from './checks';
@@ -117,6 +117,9 @@ if (health) {
   if (web.result.status === 'fail') show(web.result);
   else for (const result of checkRunningApp(port, null)) show(result);
 }
+
+heading('Updates');
+show(await checkForUpdate(rootDir, env));
 
 if (project) {
   heading(`GCP project ${project}`);

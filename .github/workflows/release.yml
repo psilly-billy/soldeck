@@ -1,0 +1,193 @@
+# Cuts a release when the version in package.json changes on main: no one tags by hand.
+#
+# Runs on a push to main whose package.json "version" differs from the one before the push, or by hand
+# (workflow_dispatch) for main as it is now. Then, in order, and stopping at the first check that fails:
+# 1. the version is a release version (X.Y.Z or X.Y.Z-prerelease; scripts/soldeck/release-version.mjs);
+# 2. CHANGELOG.md has a "## <version>" section at that commit (it becomes the release notes);
+# 3. the CI workflow passed for this exact commit on a push to main (waits up to 40 minutes for it);
+# 4. makes the annotated tag v<version> on that commit, signed with the release SSH key (secret
+#    RELEASE_SIGNING_KEY), and checks the signature against .github/allowed_signers before pushing it;
+# 5. drafts the GitHub release (a prerelease when the version has a hyphen). A maintainer publishes it
+#    after trying the update; only a published release is seen by the update check in Soldeck.
+# Without the key or the allowed signers it stops: an unsigned tag is never made.
+#
+# Safe to run again. When the tag exists and its release does too, there is nothing to do. When the tag
+# exists but its release does not (an earlier run stopped after pushing the tag), no tag is made: the
+# existing tag's signature is checked against .github/allowed_signers, and the draft is made from it.
+#
+# The tag it pushes does not start this workflow again: it runs on branch pushes only, and a push made
+# with the workflow's own token starts no workflow anyway.
+#
+# Actions are pinned to a full commit, as in ci.yml. No dependency is installed: only git, ssh-keygen,
+# the GitHub CLI and two Node.js scripts with no imports beyond Node's own.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Making the tag and the release needs contents: write; reading CI's result for the commit needs actions: read.
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Tag and draft the release
+    # By hand, only for main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # The signing key belongs in this environment, limited to main (docs/releasing.md).
+    environment: release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: What is there to do?
+        id: version
+        run: |
+          read_version() { node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(String(JSON.parse(s).version)))'; }
+          version="$(read_version < package.json)"
+          # Checked with the app's own rule before it goes anywhere else (01.2.3 and 1.2.3-alpha.01 are refused).
+          if ! node scripts/soldeck/release-version.mjs "$version"; then
+            echo "::error::package.json has a version that is not a release version (X.Y.Z or X.Y.Z-prerelease)."
+            exit 1
+          fi
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+            && git cat-file -e "$BEFORE:package.json" 2>/dev/null; then
+            if [ "$(git show "$BEFORE:package.json" | read_version)" = "$version" ]; then
+              echo "The version is still $version: nothing to release."
+              echo "mode=none" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          tag="v$version"
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+            if gh release view "$tag" > /dev/null 2>&1; then
+              echo "The tag $tag and its release exist already: nothing to do."
+              echo "mode=none" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            # An earlier run pushed the tag and stopped before the release: draft it from that tag.
+            git fetch --force --no-tags origin "+refs/tags/$tag:refs/tags/$tag"
+            commit="$(git rev-parse "refs/tags/$tag^{commit}")"
+            echo "The tag $tag exists without a release: the release is drafted from it."
+            echo "mode=draft" >> "$GITHUB_OUTPUT"
+          else
+            commit="$(git rev-parse HEAD)"
+            echo "mode=tag" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "VERSION=$version"
+            echo "TAG=$tag"
+            echo "COMMIT=$commit"
+          } >> "$GITHUB_ENV"
+
+      - name: CHANGELOG.md has a section for this version
+        if: steps.version.outputs.mode != 'none'
+        run: |
+          changelog="$RUNNER_TEMP/CHANGELOG.md"
+          notes="$RUNNER_TEMP/release-notes.md"
+          git show "$COMMIT:CHANGELOG.md" > "$changelog"
+          if ! node scripts/soldeck/changelog-section.mjs "$VERSION" "$changelog" > "$notes"; then
+            echo "::error::CHANGELOG.md needs a non-empty \"## $VERSION\" section before $VERSION can be released."
+            exit 1
+          fi
+          echo "NOTES_FILE=$notes" >> "$GITHUB_ENV"
+
+      - name: The signing key and the allowed signers are there
+        if: steps.version.outputs.mode != 'none'
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          MODE: ${{ steps.version.outputs.mode }}
+        run: |
+          if [ ! -f .github/allowed_signers ] || ! grep -Eq '^[^#[:space:]]' .github/allowed_signers; then
+            echo "::error::.github/allowed_signers lists no key, so a tag's signature cannot be checked. Nothing was tagged or drafted. Add the release key's public half there."
+            exit 1
+          fi
+          if [ "$MODE" = tag ] && [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo "::error::The secret RELEASE_SIGNING_KEY is not set, so the tag cannot be signed. No tag was made. Add the release SSH private key as a secret of the release environment."
+            exit 1
+          fi
+
+      - name: CI passed for this commit
+        if: steps.version.outputs.mode != 'none'
+        run: |
+          # The newest run of ci.yml for this exact commit on a push to main (a pull request's run of the same
+          # commit does not count); waits while it runs, up to 40 minutes.
+          deadline=$(( $(date +%s) + 40 * 60 ))
+          while :; do
+            read -r status conclusion <<< "$(gh api -X GET "repos/$GH_REPO/actions/workflows/ci.yml/runs" \
+              -f head_sha="$COMMIT" -f event=push -f branch=main -f per_page=20 \
+              --jq '(.workflow_runs | sort_by(.created_at) | last) // {} | "\(.status // "none") \(.conclusion // "none")"' || echo "error none")"
+            if [ "$status" = completed ]; then
+              if [ "$conclusion" = success ]; then
+                echo "CI passed for $COMMIT."
+                break
+              fi
+              echo "::error::CI did not pass for $COMMIT (conclusion: $conclusion). Fix it on main; the release is made by the next version change, or run this workflow again."
+              exit 1
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::CI has not finished for $COMMIT after 40 minutes (status: $status). Run this workflow again once it has passed."
+              exit 1
+            fi
+            echo "CI for $COMMIT: $status. Waiting..."
+            sleep 30
+          done
+
+      - name: Make the signed tag
+        if: steps.version.outputs.mode == 'tag'
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          key="$RUNNER_TEMP/release-signing-key"
+          ( umask 077 && printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key" )
+          chmod 600 "$key"
+          git config user.name 'Soldeck Release'
+          git config user.email 'soldeck-release@users.noreply.github.com'
+          git config gpg.format ssh
+          git config user.signingkey "$key"
+          git tag -s -m "Soldeck $VERSION" "$TAG" "$COMMIT"
+
+      - name: The tag is annotated and signed by an allowed key
+        if: steps.version.outputs.mode != 'none'
+        run: |
+          if [ "$(git cat-file -t "refs/tags/$TAG")" != tag ]; then
+            echo "::error::$TAG is not an annotated tag."
+            exit 1
+          fi
+          if [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$COMMIT" ]; then
+            echo "::error::$TAG does not point at $COMMIT."
+            exit 1
+          fi
+          git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag "$TAG"
+
+      - name: Push the tag
+        if: steps.version.outputs.mode == 'tag'
+        run: git push origin "refs/tags/$TAG"
+
+      - name: Remove the signing key
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/release-signing-key"
+          git config --unset user.signingkey || true
+
+      - name: Draft the release
+        if: steps.version.outputs.mode != 'none'
+        run: |
+          prerelease=()
+          case "$VERSION" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$TAG" --draft --verify-tag --title "Soldeck $VERSION" --notes-file "$NOTES_FILE" "${prerelease[@]}"
