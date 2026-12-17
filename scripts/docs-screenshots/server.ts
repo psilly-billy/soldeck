@@ -139,6 +139,8 @@ export class ShotServer {
       // install does. The script never presses it, and Soldeck opens no browser on its own.
       // A fresh database has nothing to back up, and the backup would write into the repo's backups folder.
       SOLDECK_AUTO_BACKUP: 'off',
+      // Ask GitHub nothing during screenshot runs; the update screenshots supply their own demo release.
+      SOLDECK_UPDATE_CHECK: 'off',
       GOOGLE_APPLICATION_CREDENTIALS: '',
       CLOUDSDK_CONFIG: settings.gcloudDir,
       GCE_METADATA_HOST: '127.0.0.1:9',

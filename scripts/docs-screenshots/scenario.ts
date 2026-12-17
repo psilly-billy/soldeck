@@ -7,8 +7,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { accessLinkUrl, createAccessLinkTicket } from '../../packages/core/src/local-access-key';
+import { DATABASE_SCHEMA_VERSION } from '../../packages/db/src/schema-version';
 import { readBackupStatus } from '../soldeck/backup-files';
 import { backupFileName } from '../soldeck/backup-commands';
+import type { InstallInfo } from '../soldeck/install-kind';
+import { releasePageUrl, statusFrom, type UpdateCheckCache, type UpdateState, type UpdateStatus } from '../soldeck/update-check';
+import { MAINTENANCE_PAGE_HTML } from '../soldeck/updater/maintenance-page.mjs';
 import {
   addFoundSecret, addProjects, applyChange, FOUND_SECRET, launchBlueprint, MAIN_PROJECT, makeReadOnly, priceDemoCostScan, recordRecordsBucket,
   storeDemoArchitecture, openChangeAwaitingApproval, openEnvironment, openEnvironmentTab, openNewResource, openProjectTab, READ_ONLY_PROJECT,
@@ -23,8 +27,20 @@ const LONG = { timeout: 120_000 };
 export const PICTURES = [
   'link-browser', 'sign-in', 'projects', 'new-service', 'change-awaiting-approval', 'blueprint-setup', 'blueprints', 'deploy',
   'image-tag-digest', 'image-ghcr', 'map', 'cost', 'access', 'warning-owner', 'apis', 'overview', 'resources', 'secret', 'database',
-  'database-delete', 'activity', 'privacy', 'system-health', 'access-read-only',
+  'database-delete', 'activity', 'privacy', 'update-settings', 'update-notice', 'system-health', 'access-read-only',
+  'update-maintenance', 'update-rolled-back',
 ];
+
+/** The made-up versions shown in the update screenshots (no real GitHub lookup). */
+const DEMO_CURRENT_VERSION = '0.1.0-alpha.2';
+const DEMO_NEXT_VERSION = '0.1.0-alpha.3';
+const DEMO_RELEASE_PUBLISHED_AT = '2026-12-16T10:00:00.000Z';
+const DEMO_RELEASE_NOTES = [
+  '### What changed',
+  '- Clearer progress messages during in-app updates.',
+  '- Faster startup checks when the local database is already running.',
+  '- Bug fixes for cost estimates and service logs.',
+].join('\n');
 
 /** The port a default install listens on: the address the "Link this browser" page shows as an example. */
 const DEFAULT_ADDRESS = 'http://127.0.0.1:3000';
@@ -85,6 +101,9 @@ export async function runScenario({ newContext, settings, shots }: ScenarioInput
   } finally {
     await context.close();
   }
+
+  // The maintenance page shown while an update installs, and when a failed update rolls back (docs/upgrading.md).
+  await shootMaintenancePages(newContext, base, shots);
 }
 
 async function buildAndShoot(page: Page, settings: ShotServerSettings, shots: Screenshots) {
@@ -307,6 +326,21 @@ async function buildAndShoot(page: Page, settings: ShotServerSettings, shots: Sc
   await expect(page.getByText('Privacy on screen').first()).toBeVisible(LONG);
   await shots.take(page, 'privacy');
 
+  // Settings -> Updates, and the sidebar update notice, with a made-up newer release (docs/upgrading.md, docs/settings.md).
+  await page.route('**/api/update/status', route => route.fulfill({ json: demoUpdateStatus() }));
+  await page.goto(`${base}/settings#updates`);
+  const updatesSection = page.locator('section#updates');
+  await expect(updatesSection.getByText('Update available', { exact: true })).toBeVisible(LONG);
+  await expect(updatesSection.getByRole('button', { name: `Update to ${DEMO_NEXT_VERSION}` })).toBeEnabled(LONG);
+  await expect(updatesSection.getByTestId('release-notes')).toBeVisible(LONG);
+  await shots.take(page, 'update-settings', { element: updatesSection, padding: 20 });
+
+  await page.goto(`${base}/`);
+  await expect(page.getByTestId('update-notice')).toContainText(`Update available: ${DEMO_NEXT_VERSION}`, LONG);
+  await expect(page.locator('main').getByText('Connected', { exact: true }).first()).toBeVisible(LONG);
+  await shots.take(page, 'update-notice');
+  await page.unroute('**/api/update/status');
+
   // System health, with the backups line as it reads once Soldeck has taken its daily backup.
   await page.route('**/api/backup-status', route => route.fulfill({ json: demoBackupStatus() }));
   await page.goto(`${base}/status`);
@@ -339,6 +373,92 @@ function demoBackupStatus() {
     });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * What the update check answers when a newer release exists on the official repository, worked out by
+ * Soldeck's own `statusFrom` (scripts/soldeck/update-check.ts) without contacting GitHub.
+ */
+function demoUpdateStatus(state?: UpdateState | null): UpdateStatus {
+  const tag = `v${DEMO_NEXT_VERSION}`;
+  const checkedAt = new Date(Date.now() - 2 * 60_000).toISOString();
+  const cache: UpdateCheckCache = {
+    checkedAt,
+    attemptedAt: checkedAt,
+    releases: [{
+      tag,
+      version: DEMO_NEXT_VERSION,
+      prerelease: true,
+      publishedAt: DEMO_RELEASE_PUBLISHED_AT,
+      notes: DEMO_RELEASE_NOTES,
+      url: releasePageUrl(tag),
+    }],
+  };
+  const install: InstallInfo = {
+    kind: 'git-official',
+    dirty: false,
+    branch: 'main',
+    head: '3174a43000000000000000000000000000000000',
+    origin: 'https://github.com/psilly-billy/soldeck.git',
+  };
+  return statusFrom(cache, {
+    current: DEMO_CURRENT_VERSION,
+    env: {},
+    install,
+    supervisor: { ok: true },
+    state,
+  });
+}
+
+/**
+ * Renders the self-contained maintenance page (scripts/soldeck/updater/maintenance-page.mjs) in two states:
+ * mid-update (`installing`), and after a failed update rolled back (`rolled_back`).
+ */
+async function shootMaintenancePages(newContext: () => Promise<BrowserContext>, base: string, shots: Screenshots) {
+  const context = await newContext();
+  const page = await context.newPage();
+  page.setDefaultTimeout(60_000);
+  try {
+    let maintenanceStatus: UpdateStatus = demoUpdateStatus({
+      id: 'demo-update-1',
+      phase: 'installing',
+      from: DEMO_CURRENT_VERSION,
+      to: DEMO_NEXT_VERSION,
+      startedAt: '2026-12-16T10:05:00.000Z',
+      updatedAt: '2026-12-16T10:06:15.000Z',
+    });
+    await page.route(`${base}/maintenance`, route => route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: MAINTENANCE_PAGE_HTML,
+    }));
+    await page.route(`${base}/api/update/status`, route => route.fulfill({ json: maintenanceStatus }));
+
+    await page.goto(`${base}/maintenance`);
+    await expect(page.getByRole('heading', { name: 'Soldeck is updating' })).toBeVisible(LONG);
+    await expect(page.locator('#versions')).toHaveText(`${DEMO_CURRENT_VERSION} → ${DEMO_NEXT_VERSION}`, LONG);
+    await expect(page.locator('#phase-label')).toHaveText('Installing the new version', LONG);
+    await shots.take(page, 'update-maintenance', { element: page.locator('main'), padding: 24 });
+
+    maintenanceStatus = demoUpdateStatus({
+      id: 'demo-update-2',
+      phase: 'rolled_back',
+      from: DEMO_CURRENT_VERSION,
+      to: DEMO_NEXT_VERSION,
+      startedAt: '2026-12-16T10:05:00.000Z',
+      updatedAt: '2026-12-16T10:07:10.000Z',
+      finishedAt: '2026-12-16T10:07:10.000Z',
+      message: "Installing the new version's dependencies failed (exit code 1; see .local/logs/update.log).",
+      backupFile: `backups/${backupFileName('soldeck', BACKUP_TAKEN_AT, { kind: 'pre-migration', schemaVersion: DATABASE_SCHEMA_VERSION })}`,
+    });
+    await page.goto(`${base}/maintenance`);
+    await expect(page.getByRole('heading', { name: `Soldeck is back on ${DEMO_CURRENT_VERSION}` })).toBeVisible(LONG);
+    await expect(page.locator('#phase-label')).toHaveText('Returned to the previous version', LONG);
+    await expect(page.locator('#settings-link')).toBeVisible(LONG);
+    await shots.take(page, 'update-rolled-back', { element: page.locator('main'), padding: 24 });
+  } finally {
+    await context.close();
   }
 }
 

@@ -61,6 +61,7 @@ describe('the supervisor and the updater', () => {
     expect(named).toEqual(expect.arrayContaining([
       'scripts/soldeck/launch.mjs', 'scripts/soldeck/updater/git-release.mjs', 'scripts/soldeck/updater/install.mjs',
       'scripts/soldeck/updater/maintenance-page.mjs', 'scripts/soldeck/updater/maintenance-server.mjs', 'scripts/soldeck/updater/phase-labels.mjs',
+      'scripts/soldeck/updater/prefetch.mjs',
       'scripts/soldeck/updater/rollback.mjs', 'scripts/soldeck/updater/state.mjs', 'scripts/soldeck/updater/supervisor.mjs',
       'scripts/soldeck/updater/version.mjs', 'scripts/soldeck/release-version.mjs', 'packages/core/src/windows-system-root.mjs',
     ]));

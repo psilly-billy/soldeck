@@ -75,25 +75,45 @@ export function installEnv(env) {
  * Runs `pnpm install --frozen-lockfile` (and `--offline`) in `rootDir`, its output appended to the update log.
  * Its own process group: a Ctrl-C in the terminal does not stop it halfway (`signal` does, for the supervisor).
  * Answers `{ ok, code, detail }`; never throws.
+ *
+ * No `--prefer-offline`: with --frozen-lockfile pnpm takes every package the lockfile names from the store when it
+ * is there, and asks the registry only for what is missing; it reads no package lists to resolve versions. So the
+ * packages fetched while the app still ran (prefetch.mjs) are used as they are, and the flag would change nothing
+ * but the command shown in the repair steps.
  */
 export function runInstall({ rootDir, offline = false, pnpm = pnpmCommand(), env = process.env, timeoutMs = INSTALL_TIMEOUT_MS, signal, logDir = rootDir }) {
+  const args = ['install', '--frozen-lockfile', ...(offline ? ['--offline'] : []), '--config.confirm-modules-purge=false'];
+  return runPnpm({ cwd: rootDir, args, label: 'pnpm install', pnpm, env, timeoutMs, signal, logDir });
+}
+
+/**
+ * Runs pnpm with `args` in `cwd`, without a shell, its output appended to the update log of `logDir`, in its own
+ * process group (a Ctrl-C in the terminal does not reach it; `signal` stops it and what it started). `label` names
+ * it in the log. Answers `{ ok, code, detail }`; never throws.
+ */
+export function runPnpm({ cwd, args, label, pnpm = pnpmCommand(), env = process.env, timeoutMs = INSTALL_TIMEOUT_MS, signal, logDir = cwd }) {
   if (!pnpm) {
     return Promise.resolve({ ok: false, code: null, detail: 'pnpm was not found (it is what pnpm start runs with)' });
   }
+  if (signal?.aborted) return Promise.resolve({ ok: false, code: null, detail: 'it was stopped' });
   const logFile = updateLogFile(logDir);
   mkdirSync(dirname(logFile), { recursive: true, mode: 0o700 });
   const fd = openSync(logFile, 'a', 0o600);
-  const args = ['install', '--frozen-lockfile', ...(offline ? ['--offline'] : []), '--config.confirm-modules-purge=false'];
   writeSync(fd, `${new Date().toISOString()} pnpm ${args.join(' ')}\n`);
   return new Promise(done => {
     let settled = false;
+    let timer;
+    // When this process ends first (a crash, a second Ctrl-C), pnpm is ended with it: left running, it would go on
+    // changing files the next start removes or puts back.
+    const onProcessExit = () => killTree(child?.pid);
     const finish = result => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      process.removeListener('exit', onProcessExit);
       signal?.removeEventListener('abort', onAbort);
       try {
-        writeSync(fd, `${new Date().toISOString()} pnpm install: ${result.ok ? 'done' : `failed (${result.detail})`}\n`);
+        writeSync(fd, `${new Date().toISOString()} ${label}: ${result.ok ? 'done' : `failed (${result.detail})`}\n`);
         closeSync(fd);
       } catch {
         // The log is a help, not a step.
@@ -101,23 +121,24 @@ export function runInstall({ rootDir, offline = false, pnpm = pnpmCommand(), env
       done(result);
     };
     let child;
+    const onAbort = () => {
+      killTree(child?.pid);
+      finish({ ok: false, code: null, detail: 'it was stopped' });
+    };
     try {
       child = spawn(pnpm.command, [...pnpm.args, ...args], {
-        cwd: rootDir, env: installEnv(env), shell: false, windowsHide: true, detached: true, stdio: ['ignore', fd, fd],
+        cwd, env: installEnv(env), shell: false, windowsHide: true, detached: true, stdio: ['ignore', fd, fd],
       });
     } catch (error) {
       finish({ ok: false, code: null, detail: error.message });
       return;
     }
-    const timer = setTimeout(() => {
+    timer = setTimeout(() => {
       killTree(child.pid);
       finish({ ok: false, code: null, detail: `it did not finish within ${Math.round(timeoutMs / 60_000)} minutes` });
     }, timeoutMs);
-    const onAbort = () => {
-      killTree(child.pid);
-      finish({ ok: false, code: null, detail: 'it was stopped' });
-    };
     signal?.addEventListener('abort', onAbort, { once: true });
+    process.once('exit', onProcessExit);
     child.on('error', error => finish({ ok: false, code: null, detail: error.message }));
     child.on('exit', code => finish(code === 0 ? { ok: true, code: 0 } : { ok: false, code, detail: `exit code ${code}; see .local/logs/update.log` }));
   });

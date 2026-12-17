@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Updating by hand now checks out the release tag instead of pulling `main`, which can hold unreleased changes; the docs show how to check the release's signature. `pnpm doctor` no longer calls an unreleased version "the newest release".
+- An in-app update now downloads the new version's packages while Soldeck still runs, so Soldeck is stopped for less time. If that download fails, the update goes on as before.
+- [Upgrade Soldeck](docs/upgrading.md) now shows the update notice, **Settings → Updates** and the **Soldeck is updating** page.
 
 ## 0.1.0-alpha.2 — 2026-12-17
 

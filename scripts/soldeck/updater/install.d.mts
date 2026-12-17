@@ -6,6 +6,9 @@ export declare function killTree(pid: number | undefined, platform?: NodeJS.Plat
 export declare function runInstall(input: {
   rootDir: string; offline?: boolean; pnpm?: PnpmCommand | null; env?: Record<string, string | undefined>; timeoutMs?: number; signal?: AbortSignal; logDir?: string;
 }): Promise<InstallResult>;
+export declare function runPnpm(input: {
+  cwd: string; args: string[]; label: string; pnpm?: PnpmCommand | null; env?: Record<string, string | undefined>; timeoutMs?: number; signal?: AbortSignal; logDir?: string;
+}): Promise<InstallResult>;
 export declare function installEnv(env: Record<string, string | undefined>): Record<string, string | undefined>;
 export declare function programsRunningFrom(rootDir: string, platform?: NodeJS.Platform, env?: Record<string, string | undefined>): Promise<{ pid: number; name: string }[]>;
 export declare function waitUntilFolderFree(rootDir: string, options?: {
