@@ -1,6 +1,35 @@
-/** The fake adapters of ../project-creation.ts, for the fake cloud (`SOLDECK_USE_FAKE_CLOUD=true`) and the tests. Only the files in FAKE_OR_REAL_CHOOSERS (eslint.config.mjs) may import them. */
+/**
+ * The fake adapters of ../project-creation.ts, for the fake cloud (`SOLDECK_USE_FAKE_CLOUD=true`) and the tests. Only the files in FAKE_OR_REAL_CHOOSERS (eslint.config.mjs) may import them.
+ *
+ * A brand-new Google Cloud user (`SOLDECK_FAKE_NEW_ACCOUNT=true` next to `SOLDECK_USE_FAKE_CLOUD=true`,
+ * or `newAccount` in tests) plays what such an account meets, so every step of "Set up Google Cloud for
+ * me" can be reached and pictured:
+ * - No projects: the fake account sees none anyway (fakes/gcp-permissions.ts).
+ * - No billing account at first. One open billing account, "My Billing Account", appears
+ *   `billingAppearsAfterMs` (default 20 seconds) after the billing accounts were first listed, as if
+ *   the user had finished Google's free trial page meanwhile.
+ * - The Terms of Service not accepted: the first `termsRefusals` (default 1) project creations are
+ *   refused with Google's own wording ("Callers must accept Terms of Service"); after that the
+ *   terms count as accepted and projects are created.
+ * The web app lists billing accounts and the worker creates projects, each with its own adapter, so
+ * the two states live in different processes and do not depend on each other. Restart Soldeck to
+ * start over as a new account.
+ */
 import type { CreatedProjectLookup, GcpBillingAccountChoice, GcpBillingAccountList, ProjectCreationOperation, ProjectCreationPort, ProjectCreationRequest } from '../project-creation';
-import { PROJECT_CREATION_LABEL, PROJECT_ID_TAKEN_MESSAGE, ProjectCreationRefused } from '../project-creation';
+import { PROJECT_CREATION_LABEL, PROJECT_ID_TAKEN_MESSAGE, ProjectCreationRefused, TERMS_NOT_ACCEPTED_MESSAGE } from '../project-creation';
+
+export interface FakeNewAccountOptions {
+  /** How long after the first billing list the billing account appears (default 20 s). */
+  billingAppearsAfterMs?: number;
+  /** How many creations are refused for the Terms of Service before they count as accepted (default 1). */
+  termsRefusals?: number;
+  now?: () => number;
+}
+
+/** The billing account a fake new account gets once it "finished" Google's free trial page. */
+export const FAKE_NEW_BILLING_ACCOUNT: GcpBillingAccountChoice = {
+  name: 'billingAccounts/01A2B3-C4D5E6-F7A8B9', displayName: 'My Billing Account', open: true, canLink: true,
+};
 
 /** In-memory adapter for SOLDECK_USE_FAKE_CLOUD and tests of the callers. It never calls Google. */
 export class FakeProjectCreationAdapter implements ProjectCreationPort {
@@ -12,12 +41,34 @@ export class FakeProjectCreationAdapter implements ProjectCreationPort {
   refuseCreate: Error | null = null;
   refuseOperation: Error | null = null;
   refuseBilling: Error | null = null;
+  /** Creations still refused because the terms are not accepted (a new account). */
+  termsRefusalsLeft = 0;
+  private readonly newAccount: Required<FakeNewAccountOptions> | null;
+  private firstBillingListAt: number | null = null;
+
+  constructor(options: { newAccount?: FakeNewAccountOptions | boolean } = {}) {
+    const newAccount = options.newAccount === true ? {} : options.newAccount || null;
+    this.newAccount = newAccount && {
+      billingAppearsAfterMs: newAccount.billingAppearsAfterMs ?? 20_000,
+      termsRefusals: newAccount.termsRefusals ?? 1,
+      now: newAccount.now ?? Date.now,
+    };
+    this.termsRefusalsLeft = this.newAccount?.termsRefusals ?? 0;
+  }
 
   async canCreateProjectsIn(parents: readonly string[]): Promise<Record<string, boolean | null>> {
     return Object.fromEntries(parents.map(parent => [parent, !this.deniedParents.has(parent)]));
   }
 
   async listBillingAccounts(): Promise<GcpBillingAccountList> {
+    if (this.newAccount) {
+      const now = this.newAccount.now();
+      this.firstBillingListAt ??= now;
+      const appeared = now - this.firstBillingListAt >= this.newAccount.billingAppearsAfterMs;
+      if (appeared && !this.billingAccounts.some(account => account.name === FAKE_NEW_BILLING_ACCOUNT.name)) {
+        this.billingAccounts.push({ ...FAKE_NEW_BILLING_ACCOUNT });
+      }
+    }
     return { accounts: structuredClone(this.billingAccounts), note: null };
   }
 
@@ -25,6 +76,11 @@ export class FakeProjectCreationAdapter implements ProjectCreationPort {
     input: Pick<ProjectCreationRequest, 'projectId' | 'displayName' | 'parent'> & { marker?: string },
   ): Promise<ProjectCreationOperation> {
     if (this.refuseCreate) throw this.refuseCreate;
+    if (this.termsRefusalsLeft > 0) {
+      this.termsRefusalsLeft -= 1;
+      // What the real adapter makes of Google's 400 FAILED_PRECONDITION "Callers must accept Terms of Service".
+      throw new ProjectCreationRefused(TERMS_NOT_ACCEPTED_MESSAGE, 'terms', undefined, 400);
+    }
     if (this.created.some(project => project.projectId === input.projectId)) {
       throw new ProjectCreationRefused(PROJECT_ID_TAKEN_MESSAGE, 'id_taken', 'projectId', 409);
     }

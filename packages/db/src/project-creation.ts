@@ -656,7 +656,7 @@ export async function advanceProjectCreation(deps: ProjectCreationWorkDependenci
     askedBefore: boolean): Promise<ProjectCreationStepResult | CreatedProjectLookup> {
     const found = await lookUp();
     if (found?.found === 'ours') return found;
-    if (found?.found === 'other') return refused({ ...error, message: PROJECT_ID_OWNED_MESSAGE });
+    if (found?.found === 'other') return refused({ ...error, kind: 'id_owned', message: PROJECT_ID_OWNED_MESSAGE });
     if (!askedBefore) return refused({ ...error, message: PROJECT_ID_TAKEN_MESSAGE });
     return found ? idInUse() : googleUnreachable();
   }
@@ -680,7 +680,7 @@ export async function advanceProjectCreation(deps: ProjectCreationWorkDependenci
         const look = await lookUp();
         if (!look) return await googleUnreachable();
         if (look.found === 'ours') found = look;
-        else if (look.found === 'other') return await refused({ message: PROJECT_ID_OWNED_MESSAGE, kind: 'id_taken', field: 'projectId' });
+        else if (look.found === 'other') return await refused({ message: PROJECT_ID_OWNED_MESSAGE, kind: 'id_owned', field: 'projectId' });
         // Google already said the ID is in use: asking again changes nothing, Soldeck only looks.
         else if (row.waiting === WAITING_FOR_ID_CHECK) return await idInUse();
       }

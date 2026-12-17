@@ -16,7 +16,8 @@ import { Building2, CheckCircle2, Folder, LoaderCircle, RefreshCw, Search } from
 import type { DisconnectedProjectEnvironments } from '@soldeck/core';
 import type { GcpProjectAccess } from '../../../../packages/core/src/gcp-permissions';
 import { AccessLevelBadge, CapabilityChips } from '@/components/capability-chips';
-import { CreateProject } from '@/components/create-project-dialog';
+import { CreateProject, type CreateProjectPreset } from '@/components/create-project-dialog';
+import { FirstTimeSetup } from '@/components/first-time-setup';
 import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -163,6 +164,13 @@ export function AccountProjects({ disconnected = [], startPage = false }: {
   /** The region for a project added by its ID: asked every time, never filled in for the user. */
   const [manualRegion, setManualRegion] = useState('');
   const [checking, setChecking] = useState(false);
+  /** "Edit details" in the guided setup: the Create project form, filled in. */
+  const [preset, setPreset] = useState<CreateProjectPreset | null>(null);
+  const editSetupDetails = useCallback((values: Omit<CreateProjectPreset, 'key'>) => {
+    setPreset(previous => ({ ...values, key: (previous?.key ?? 0) + 1 }));
+  }, []);
+  /** Where the guided setup's small button goes (it stays one component when the first project appears). */
+  const [setupSlot, setSetupSlot] = useState<HTMLSpanElement | null>(null);
 
   useEffect(() => { setRegion(rememberedRegion()); }, []);
 
@@ -187,6 +195,8 @@ export function AccountProjects({ disconnected = [], startPage = false }: {
     void check(false);
     reloadHere();
   }, [check, reloadHere]);
+  /** The guided setup asks: read the account's projects from Google again (the free trial may have made one). */
+  const lookForProjects = useCallback(() => { void check(true); }, [check]);
 
   const running = Boolean(discovery?.check.running);
   useEffect(() => {
@@ -318,7 +328,7 @@ export function AccountProjects({ disconnected = [], startPage = false }: {
               </div>
             )}
             {discovery.check.error && <p role="alert" className="text-xs text-destructive">{discovery.check.error}</p>}
-            {discovery.noOrganization && (
+            {discovery.noOrganization && discovery.projects.length > 0 && (
               <p className="text-xs text-muted-foreground">No organisation: these projects belong to your account directly.</p>
             )}
             {discovery.notes.map(note => <p key={note} className="text-xs text-muted-foreground">{note}</p>)}
@@ -348,9 +358,17 @@ export function AccountProjects({ disconnected = [], startPage = false }: {
                 <option value="not_managed">Not managed yet</option>
               </NativeSelect>
             </label>
-            <CreateProject account={discovery.account} onCreated={projectCreated} buttonClassName="h-8" />
+            <CreateProject account={discovery.account} onCreated={projectCreated} buttonClassName="h-8" preset={preset} />
+            <span ref={setSetupSlot} className="contents" />
           </div>
 
+          {/* One setup for the whole page: a panel while the account has no project, else a button in the row above. */}
+          <FirstTimeSetup
+            prominent={discovery.projects.length === 0} triggerContainer={setupSlot}
+            projects={managedCount === 0 ? discovery.projects.filter(project => !project.managed && !project.missing) : []}
+            onEditDetails={editSetupDetails} onCreated={projectCreated} onLookForProjects={lookForProjects}
+            onUseProject={(projectId, defaultRegion) => manage([projectId], defaultRegion)}
+          />
           {discovery.projects.length === 0 && (
             <p className="empty">Your Google account cannot see any Google Cloud project. Create one, add one by its ID below, or sign in with another account.</p>
           )}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ALL_CHECKED_PERMISSIONS, GCP_CAPABILITIES, summarizeProjectAccess, TEST_IAM_PERMISSIONS_BATCH, type GcpProjectAccess,
+  ALL_CHECKED_PERMISSIONS, GCP_CAPABILITIES, summarizeProjectAccess, TEST_IAM_PERMISSIONS_BATCH, TERMS_NOT_ACCEPTED_MESSAGE,
+  type GcpProjectAccess,
 } from '../packages/core/src/index';
 import { checkProjects, GcpAccountAccessAdapter } from '../packages/gcp/src/gcp-account-access';
 import { GcpApiError } from '../packages/gcp/src/gcp-api-error';
@@ -77,6 +78,16 @@ describe('listHierarchy', () => {
     const result = await new GcpAccountAccessAdapter({ tokens }).listHierarchy();
     expect(result.projects).toHaveLength(1);
     expect(result.notes).toEqual(["Soldeck could not list your folders: Your Google account doesn't have resourcemanager.folders.list."]);
+  });
+
+  it('a brand-new Google Cloud user (terms not accepted): no projects, and a plain note instead of an error', async () => {
+    const { tokens } = fakeTokens(({ url }) => {
+      if (url.pathname === '/v3/projects:search') throw new GcpApiError('Callers must accept Terms of Service', 400, 'x');
+      return {};
+    });
+    const result = await new GcpAccountAccessAdapter({ tokens }).listHierarchy();
+    expect(result).toMatchObject({ organizations: [], folders: [], projects: [] });
+    expect(result.notes).toEqual([`Soldeck could not list your projects: ${TERMS_NOT_ACCEPTED_MESSAGE}`]);
   });
 
   it('a sign-in problem is not hidden in a note', async () => {

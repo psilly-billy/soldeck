@@ -1,9 +1,10 @@
 import {
   ALL_CHECKED_PERMISSIONS, summarizeProjectAccess, TEST_IAM_PERMISSIONS_BATCH,
   type AccountAccessPort, type GcpAccountFolder, type GcpAccountHierarchy, type GcpAccountOrganization,
-  type GcpAccountProject, type GcpProjectAccess,
+  type GcpAccountProject, type GcpProjectAccess, TERMS_NOT_ACCEPTED_MESSAGE,
 } from '@soldeck/core';
-import { GcpApiError, GcpReadUnavailableError } from './gcp-api-error';
+import { GcpApiError, GcpReadUnavailableError, TERMS_OF_SERVICE_REASON } from './gcp-api-error';
+import { isTermsOfServiceRefusal } from './gcp-denied';
 import { GcpUserTokenProvider, type GcpOpsAdapterOptions } from './gcp-token-provider';
 import { GcpCredentialsError, isSignInRequiredError } from './gcp-user-credentials';
 
@@ -24,6 +25,8 @@ export interface GcpAccountAccessOptions extends GcpOpsAdapterOptions {
 function plainFailure(error: unknown): string {
   if (error instanceof GcpCredentialsError) return error.message;
   if (error instanceof GcpApiError) {
+    // Already the plain sentence when Google's answer carried it (gcp-denied.ts); also its bare wording.
+    if (error.reason === TERMS_OF_SERVICE_REASON || isTermsOfServiceRefusal(error.message)) return TERMS_NOT_ACCEPTED_MESSAGE;
     // A read Google still answered 429 or 5xx after its retries already names what and what to do.
     if (error instanceof GcpReadUnavailableError) return error.message;
     if (error.status >= 500 || error.status === 502) return 'Google Cloud did not answer. Try again in a minute.';

@@ -241,7 +241,10 @@ try {
     // "Create project": creates the project, links billing and adds it to Soldeck, as the account that asked.
     await runProjectCreationWorker(boss, {
       pool,
-      creator: useFake ? new FakeProjectCreationAdapter() : new GcpProjectCreationAdapter({ tokens: tokenProvider }),
+      // SOLDECK_FAKE_NEW_ACCOUNT=true: the fake refuses the first creation for the Terms of Service (fakes/project-creation.ts).
+      creator: useFake
+        ? new FakeProjectCreationAdapter({ newAccount: process.env.SOLDECK_FAKE_NEW_ACCOUNT === 'true' })
+        : new GcpProjectCreationAdapter({ tokens: tokenProvider }),
       accounts: accountPort,
       // The same registration as choosing an existing project: Google is asked first whether it shows it.
       targets: async actor => {

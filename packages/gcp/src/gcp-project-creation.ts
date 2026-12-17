@@ -1,10 +1,10 @@
 import {
   BILLING_LINK_PERMISSION, PROJECT_CREATE_PERMISSION, PROJECT_CREATION_LABEL, PROJECT_ID_TAKEN_MESSAGE, ProjectCreationRefused,
   type CreatedProjectLookup, type GcpBillingAccountChoice, type GcpBillingAccountList, type ProjectCreationField, type ProjectCreationOperation,
-  type ProjectCreationPort, type ProjectCreationRefusalKind, type ProjectCreationRequest,
+  type ProjectCreationPort, type ProjectCreationRefusalKind, type ProjectCreationRequest, TERMS_NOT_ACCEPTED_MESSAGE,
 } from '@soldeck/core';
-import { explainGoogleRefusal } from './gcp-denied';
-import { GcpApiError, GcpReadUnavailableError } from './gcp-api-error';
+import { explainGoogleRefusal, isTermsOfServiceRefusal } from './gcp-denied';
+import { GcpApiError, GcpReadUnavailableError, TERMS_OF_SERVICE_REASON } from './gcp-api-error';
 import { GcpUserTokenProvider, type GcpOpsAdapterOptions } from './gcp-token-provider';
 import { GcpCredentialsError, isSignInRequiredError } from './gcp-user-credentials';
 
@@ -89,8 +89,10 @@ function invalidField(message: string): ProjectCreationField | undefined {
  * long-running operation. `message` is Google's reason, already explained when it was a 403 or an
  * organisation policy (packages/gcp/src/gcp-denied.ts).
  */
-function refusal(http: number, rpcStatus: string | undefined, message: string, explained: boolean): ProjectCreationRefused {
+function refusal(http: number, rpcStatus: string | undefined, message: string, explained: boolean, terms = false): ProjectCreationRefused {
   const kindOf = (): ProjectCreationRefusalKind => {
+    // A brand-new Google Cloud user: Google refuses every project until the terms are accepted.
+    if (terms || isTermsOfServiceRefusal(message)) return 'terms';
     if (ORG_POLICY_TEXT.test(message)) return 'org_policy';
     if ((rpcStatus ? rpcStatus === 'ALREADY_EXISTS' : http === 409) || (http === 400 && ID_TAKEN_TEXT.test(message))) return 'id_taken';
     if (http === 403 || rpcStatus === 'PERMISSION_DENIED') return 'permission';
@@ -101,6 +103,8 @@ function refusal(http: number, rpcStatus: string | undefined, message: string, e
   };
   const kind = kindOf();
   switch (kind) {
+    case 'terms':
+      return new ProjectCreationRefused(TERMS_NOT_ACCEPTED_MESSAGE, kind, undefined, 400);
     case 'id_taken':
       return new ProjectCreationRefused(PROJECT_ID_TAKEN_MESSAGE, kind, 'projectId', 409);
     case 'quota':
@@ -123,20 +127,23 @@ function refusal(http: number, rpcStatus: string | undefined, message: string, e
 
 function refusalFromApiError(error: GcpApiError): ProjectCreationRefused {
   // GcpUserTokenProvider already explained a 403 and an organisation policy in plain words.
-  return refusal(error.status, undefined, error.message, true);
+  return refusal(error.status, undefined, error.message, true, error.reason === TERMS_OF_SERVICE_REASON);
 }
 
 function refusalFromOperation(error: RpcStatus): ProjectCreationRefused {
   const known = RPC_CODES[error.code ?? 0];
   const http = known?.http ?? 400;
   const payload = { error: { code: http, message: error.message, status: known?.status, details: error.details } };
+  // The terms are read from Google's own words and details, before the shared explanation rewords them.
+  const terms = isTermsOfServiceRefusal(error.message, error.details);
   const explained = explainGoogleRefusal(http, payload);
-  return refusal(http, known?.status, explained?.message ?? error.message ?? '', Boolean(explained));
+  return refusal(http, known?.status, explained?.message ?? error.message ?? '', Boolean(explained), terms);
 }
 
 function plainReadFailure(error: unknown): string {
   if (error instanceof GcpCredentialsError) return error.message;
   if (error instanceof GcpApiError) {
+    if (error.reason === TERMS_OF_SERVICE_REASON || isTermsOfServiceRefusal(error.message)) return TERMS_NOT_ACCEPTED_MESSAGE;
     // A read Google still answered 429 or 5xx after its retries already names what and what to do.
     if (error instanceof GcpReadUnavailableError) return error.message;
     return error.status >= 500 ? 'Google Cloud did not answer. Try again in a minute.' : error.message;
