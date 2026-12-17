@@ -16,6 +16,7 @@ import { Input } from '@/components/ui/input';
 import { ConsoleLink, InlineAlert, Panel, StatusPill } from '@/components/workspace/primitives';
 import type { Tone } from '@/components/workspace/model';
 import { errorMessage, fetchJson, isAbortError, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
+import { useConsoleHref } from '@/components/google-account';
 
 const PENDING_POLL_MS = 10_000;
 
@@ -77,6 +78,7 @@ export function ServiceDomainsPanel({
   provisioned: boolean;
   disconnected: boolean;
 }) {
+  const consoleHref = useConsoleHref();
   const [data, setData] = useState<ServiceDomainsResponse | null>(null);
   // The server says whether mappings can be changed here (origin, support) and why not.
   const mutateReason = data && !data.capability.canMutate
@@ -268,7 +270,7 @@ export function ServiceDomainsPanel({
           )}
           <ConsoleLink href={domainsConsoleUrl} label="Cloud Run Domains" className="h-8 border border-border bg-card px-2.5" />
           <a
-            href={lbConsoleUrl}
+            href={consoleHref(lbConsoleUrl)}
             target="_blank"
             rel="noreferrer"
             className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground"

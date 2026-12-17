@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { NativeSelect } from '@/components/ui/native-select';
+import { GoogleAccountNote, useConsoleHref } from '@/components/google-account';
 import { Sensitive } from '@/components/sensitive';
 import { ApiError, errorMessage, fetchJson, sendJson } from '@/lib/api';
 import { defaultParent } from '@/lib/first-time-setup';
@@ -142,13 +143,20 @@ export function billingId(name: string) {
 
 type Stage = 'form' | 'review' | 'progress';
 
-/** Google's terms page, opened in a new tab, to accept the Terms of Service. */
+/**
+ * Google's terms page, opened in a new tab as the signed-in account, to accept the Terms of
+ * Service, with the sentence naming that account.
+ */
 export function TermsLink({ className = '' }: { className?: string }) {
+  const consoleHref = useConsoleHref();
   return (
-    <a href={GOOGLE_CLOUD_TERMS_URL} target="_blank" rel="noopener noreferrer"
-      className={`inline-flex items-center gap-1 font-medium underline ${className}`}>
-      Open Google&apos;s terms page<ExternalLink size={12} aria-hidden="true" />
-    </a>
+    <>
+      <a href={consoleHref(GOOGLE_CLOUD_TERMS_URL)} target="_blank" rel="noopener noreferrer"
+        className={`inline-flex items-center gap-1 font-medium underline ${className}`}>
+        Open Google&apos;s terms page<ExternalLink size={12} aria-hidden="true" />
+      </a>
+      <GoogleAccountNote />
+    </>
   );
 }
 

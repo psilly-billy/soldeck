@@ -43,6 +43,7 @@ import {
   DETAIL_TAB_SPECS, OBSERVABILITY_TAB, OBSERVABILITY_TAB_LABEL, OVERVIEW_TAB, OVERVIEW_TAB_LABEL, SETTINGS_TAB,
   SETTINGS_TAB_LABEL, detailTabIds, resolveDetailTab,
 } from './detail-tabs';
+import { useConsoleHref } from '@/components/google-account';
 
 export {
   OBSERVABILITY_TAB, OBSERVABILITY_TAB_LABEL, OVERVIEW_TAB, SETTINGS_TAB,
@@ -257,6 +258,7 @@ export function orderMenuItems(
 
 /** The "⋯" menu of the header. Renders nothing when there are no items. */
 export function ResourceActionsMenu({ name, items }: { name: string; items: readonly ResourceDetailMenuItem[] }) {
+  const consoleHref = useConsoleHref();
   if (items.length === 0) return null;
   return (
     <DropdownMenu>
@@ -273,7 +275,7 @@ export function ResourceActionsMenu({ name, items }: { name: string; items: read
             {item.separatorBefore && index > 0 && <DropdownMenuSeparator />}
             {item.href && !item.disabled ? (
               item.external ? (
-                <MenuPrimitive.LinkItem href={item.href} target="_blank" rel="noreferrer" closeOnClick className={MENU_LINK_CLASS}>
+                <MenuPrimitive.LinkItem href={consoleHref(item.href)} target="_blank" rel="noreferrer" closeOnClick className={MENU_LINK_CLASS}>
                   <MenuItemBody item={item} />
                 </MenuPrimitive.LinkItem>
               ) : (
@@ -299,6 +301,7 @@ export function ResourceActionsMenu({ name, items }: { name: string; items: read
 
 /** The header's one primary action: a button or a link, disabled with its reason when blocked. */
 function PrimaryAction({ action }: { action: ResourceDetailPrimaryAction }) {
+  const consoleHref = useConsoleHref();
   const reasonId = useId();
   const Icon = action.icon;
   const variant = action.variant ?? 'default';
@@ -314,7 +317,7 @@ function PrimaryAction({ action }: { action: ResourceDetailPrimaryAction }) {
   );
   if (action.href && !blocked) {
     return action.external ? (
-      <a href={action.href} target="_blank" rel="noreferrer" data-primary-action="" className={buttonVariants({ size: 'sm', variant })}>
+      <a href={consoleHref(action.href)} target="_blank" rel="noreferrer" data-primary-action="" className={buttonVariants({ size: 'sm', variant })}>
         {body}
         <ArrowUpRight className="size-3.5" aria-hidden="true" />
       </a>
@@ -471,6 +474,7 @@ export function ResourceDetailLayout({
   notices, unavailable, overview, tabs = [], observability, settings, dangerZone,
   tab: controlledTab, onTabChange, initialTab, children, className,
 }: ResourceDetailLayoutProps) {
+  const consoleHref = useConsoleHref();
   const spec = DETAIL_TAB_SPECS[kind];
   const hasObservability = spec.observability && observability !== undefined && observability !== null;
   const tabIds = detailTabIds(kind).filter(id => id !== OBSERVABILITY_TAB || hasObservability);
@@ -650,7 +654,7 @@ export function ResourceDetailLayout({
                 title={`Soldeck has no settings for this ${kindLabel}`}
                 cause={consoleUrl ? `Change its configuration in the ${CONSOLE_MENU_LABEL}.` : undefined}
                 action={consoleUrl ? (
-                  <a href={consoleUrl} target="_blank" rel="noreferrer" className={buttonVariants({ size: 'sm', variant: 'outline' })}>
+                  <a href={consoleHref(consoleUrl)} target="_blank" rel="noreferrer" className={buttonVariants({ size: 'sm', variant: 'outline' })}>
                     Open {CONSOLE_MENU_LABEL}
                     <ArrowUpRight className="size-3.5" aria-hidden="true" />
                     <span className="sr-only"> (opens in a new tab)</span>

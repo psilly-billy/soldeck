@@ -52,6 +52,7 @@ import { SettingsTab } from './settings-tab';
 import { Toaster } from './toaster';
 import { WorkspaceProvider, useWorkspace, type WorkspaceLocation, type WorkspaceTab } from './workspace-context';
 import { WorkspaceInspector } from './workspace-inspector';
+import { useConsoleHref } from '@/components/google-account';
 
 const ENVIRONMENT_TABS: { id: WorkspaceTab; label: string; icon: typeof Boxes }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -76,6 +77,7 @@ function WorkspaceHeader({
   disconnected: boolean;
   scope: WorkspaceScope;
 }) {
+  const consoleHref = useConsoleHref();
   const { target, environment, environments, contextEnvParam, syncing, sync, activeItems, openActivity } = useWorkspace();
   const { hideProjectIds } = useSensitivePreferences();
   // Small screens: the project facts and links fold behind one toggle so the tabs start near the top.
@@ -145,7 +147,7 @@ function WorkspaceHeader({
               )}
               <span className="inline-flex items-center gap-1 font-mono"><MapPin size={11} aria-hidden="true" />{target.defaultRegion}</span>
               <a
-                href={`https://console.cloud.google.com/home/dashboard?project=${encodeURIComponent(target.projectId)}`}
+                href={consoleHref(`https://console.cloud.google.com/home/dashboard?project=${encodeURIComponent(target.projectId)}`)}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-0.5 rounded transition-colors hover:text-foreground"

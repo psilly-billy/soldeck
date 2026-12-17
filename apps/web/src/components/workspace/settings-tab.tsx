@@ -7,6 +7,7 @@ import { Boxes, Cloud, LoaderCircle, Pencil, RefreshCw, ShieldCheck, SlidersHori
 import { cn } from 'cn';
 import { splitVerificationNotes, type ProtectionTier } from '@soldeck/core';
 import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
+import { TurnOnNeededApis } from '@/components/turn-on-needed-apis';
 import { Button } from '@/components/ui/button';
 import { fetchWhenFree } from '@/lib/change-queue';
 import { GatedButton } from '@/components/ui/gated-button';
@@ -308,6 +309,12 @@ export function SettingsTab({
                     })()}
                     {checkConnectionReason && (
                       <p className="mt-2 text-xs text-muted-foreground">{checkConnectionReason}</p>
+                    )}
+                    {!disconnected && target.status === 'healthy' && target.diagnostics?.length > 0 && (
+                      <div className="mt-3">
+                        <TurnOnNeededApis cloudTargetId={target.id} project={target.displayName || target.projectId}
+                          notes={target.diagnostics} onChecked={() => router.refresh()} />
+                      </div>
                     )}
                   </div>
                   <GatedButton

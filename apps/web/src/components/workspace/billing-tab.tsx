@@ -31,6 +31,7 @@ import { resourcesChangedSince, StaleScanNotice } from './scan-staleness';
 import { SystemBadge } from './system-resources';
 import { useProjectResources } from './use-project-resources';
 import { useWorkspace, type LiveDatabaseState } from './workspace-context';
+import { useConsoleHref } from '@/components/google-account';
 
 /* ------------------------------------------------------------------ */
 /* Estimated monthly cost (cost scans)                                 */
@@ -426,6 +427,7 @@ function CostScanSection({ disconnected }: { disconnected: boolean }) {
 }
 
 export function BillingTab({ disconnected = false }: { disconnected?: boolean }) {
+  const consoleHref = useConsoleHref();
   const { target } = useWorkspace();
   const { reload: reloadIam } = useIam();
   const [billing, setBilling] = useState<CloudTargetBilling | null>(null);
@@ -899,7 +901,7 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
                             <StatusPill tone="neutral">{budgetScopeLabel(budget.scope)}</StatusPill>
                           </div>
                           <a
-                            href={budget.consoleUrl}
+                            href={consoleHref(budget.consoleUrl)}
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"

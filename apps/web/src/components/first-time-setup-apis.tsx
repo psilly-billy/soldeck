@@ -15,18 +15,26 @@
  * - no confirmation in time: "Google did not confirm"; the list is read once more before the end;
  * - Soldeck's own "Are you sure?" for the project (a protected environment runs there): the user
  *   confirms in the project's APIs tab; the APIs after it are not asked.
+ * When the list of APIs cannot be read (the Service Usage API itself is off), Service Usage is
+ * turned on first and the list is read again, so the APIs already on are not asked.
  * The run lives in this page: it stops when the page goes away (closing the browser, going back).
- * Decisions live in lib/first-time-setup.ts.
+ * The same run serves the project card and Settings → Connection ("Turn on the APIs Soldeck
+ * needs", turn-on-needed-apis.tsx). Decisions live in lib/first-time-setup.ts.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { GOOGLE_CLOUD_TERMS_URL, type ApiMutationResult, type ProjectApis } from '@soldeck/core';
 import { CheckCircle2, LoaderCircle } from 'lucide-react';
+import { permissionGateReason, type GcpProjectAccess } from '../../../../packages/core/src/gcp-permissions';
 import { StepLine } from '@/components/create-project-dialog';
+import { GoogleAccountNote, GoogleLink } from '@/components/google-account';
 import { Button } from '@/components/ui/button';
 import { ApiError, errorMessage, fetchJson, sendJson } from '@/lib/api';
 import {
-  apiRefusal, apisUnconfirmed, plannedApis, recheckedApis, termsIdOf, type SetupApiResult, type SetupApiState,
+  apiRefusal, APIS_CONFIRM_TEXT, APIS_FAILED_TEXT, APIS_UNCONFIRMED_TEXT, apisUnconfirmed, billingWaitNote, plannedApis, recheckedApis,
+  retryOnReturn, RETURN_RETRY_MAX, termsIdOf, TERMS_RETURN_AUTO, TERMS_RETURN_MANUAL, type SetupApiResult, type SetupApiState,
 } from '@/lib/first-time-setup';
+import { projectHref } from '@/lib/workspace-urls';
 import { startConnectionCheck } from '../app/cloud-targets';
 
 export interface ApisTarget {
@@ -50,6 +58,8 @@ export interface ApisRun extends ApisTarget {
 export function googleTermsPage(url: unknown): string {
   return typeof url === 'string' && /^https:\/\/console\.(?:developers|cloud)\.google\.com\/[\w/?=&.-]*$/.test(url) ? url : GOOGLE_CLOUD_TERMS_URL;
 }
+
+const SERVICE_USAGE = 'serviceusage.googleapis.com';
 
 type Answer = { state: SetupApiState; message?: string } | { terms: string; tosId: string };
 
@@ -108,7 +118,8 @@ export function useSetupApis(onEnd: (run: ApisRun) => void) {
     if (busy.current) return;
     busy.current = true;
     try {
-      const results = plannedApis(await enabledApis(target.cloudTargetId));
+      const listed = await enabledApis(target.cloudTargetId);
+      const results = plannedApis(listed);
       if (!mounted.current) return;
       let state: ApisRun = {
         cloudTargetId: target.cloudTargetId, displayName: target.displayName,
@@ -135,6 +146,17 @@ export function useSetupApis(onEnd: (run: ApisRun) => void) {
         state = { ...state, results: [...results] };
         setRun(state);
         if (answer.state === 'confirm') break;
+        if (listed === null && api.serviceName === SERVICE_USAGE && answer.state !== 'failed' && answer.state !== 'billing') {
+          // The list could not be read, likely because Service Usage was off: read it now, so the
+          // APIs already on are shown as on and not asked.
+          const enabled = await enabledApis(target.cloudTargetId);
+          if (!mounted.current) return;
+          for (const [later, rest] of results.entries()) {
+            if (rest.state === 'waiting' && enabled?.has(rest.serviceName)) results[later] = { ...rest, state: 'on' };
+          }
+          state = { ...state, results: [...results] };
+          setRun(state);
+        }
       }
       let final = results;
       if (apisUnconfirmed(final) || final.some(result => result.state === 'failed')) {
@@ -208,4 +230,99 @@ export function ApisStatusLine({ run, created, onShow }: { run: ApisRun; created
       <Button type="button" size="xs" variant="outline" onClick={onShow}>{run.status === 'running' ? 'Show progress' : 'Show'}</Button>
     </div>
   );
+}
+
+/**
+ * Coming back to the page after opening Google's terms page tries again by itself (lib:
+ * retryOnReturn): only while `active`, never while `busy()`, at most RETURN_RETRY_MAX times.
+ * `openedConsole` goes on the terms link; `autoRetryLeft` picks the step's second line.
+ */
+export function useReturnRetry(active: boolean, busy: () => boolean, retry: () => void) {
+  const state = useRef<{ openedConsole: boolean; tries: number; lastTryAt: number | null }>({ openedConsole: false, tries: 0, lastTryAt: null });
+  const [tries, setTries] = useState(0);
+  const latest = useRef({ busy, retry });
+  latest.current = { busy, retry };
+
+  useEffect(() => {
+    if (!active) return;
+    const back = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (!retryOnReturn({ ...state.current, busy: latest.current.busy(), now })) return;
+      state.current = { ...state.current, tries: state.current.tries + 1, lastTryAt: now };
+      setTries(state.current.tries);
+      latest.current.retry();
+    };
+    window.addEventListener('focus', back);
+    document.addEventListener('visibilitychange', back);
+    return () => {
+      window.removeEventListener('focus', back);
+      document.removeEventListener('visibilitychange', back);
+    };
+  }, [active]);
+
+  const openedConsole = useCallback(() => {
+    // A new visit to the console: the next return tries at once (within the cap).
+    state.current = { ...state.current, openedConsole: true, lastTryAt: null };
+  }, []);
+
+  return { openedConsole, autoRetryLeft: tries < RETURN_RETRY_MAX };
+}
+
+/** The terms step's body: what Google asks, the two steps, and Google's terms page for the signed-in account. */
+export function TermsSteps({ text, href, autoRetryLeft, onOpen }: { text: string; href: string; autoRetryLeft: boolean; onOpen: () => void }) {
+  return (
+    <>
+      <p className="text-[13px] text-foreground" data-testid="terms-text">{text}</p>
+      <ol className="grid list-decimal gap-1 pl-5 text-[13px] text-foreground">
+        <li>Open Google&apos;s terms page with the link below and accept the terms there.</li>
+        <li data-testid="terms-return">{autoRetryLeft ? TERMS_RETURN_AUTO : TERMS_RETURN_MANUAL}</li>
+      </ol>
+      <div className="grid gap-1.5">
+        <div><GoogleLink href={href} onOpen={onOpen}>Open Google&apos;s terms page</GoogleLink></div>
+        <GoogleAccountNote />
+      </div>
+    </>
+  );
+}
+
+/**
+ * What a finished run leaves to do: APIs waiting for billing, APIs Google refused or did not
+ * confirm, and Soldeck's own confirmation for the project. `again` names the button that asks again.
+ */
+export function ApisOutcome({ run, cloudTargetId, again }: { run: ApisRun; cloudTargetId: string; again: string }) {
+  const billingNote = run.status === 'done' ? billingWaitNote(run.results) : null;
+  return (
+    <>
+      {billingNote && (
+        <p role="status" className="grid gap-1 rounded-xl border border-border bg-muted/30 px-3 py-2 text-[13px] text-foreground" data-testid="setup-billing-wait">
+          <span>{billingNote} Link a billing account to the project, then press &quot;{again}&quot; here or turn them on in its APIs tab.</span>
+          <Link href={projectHref(cloudTargetId, { tab: 'billing' })} className="text-xs font-medium text-primary underline">Open Cost &amp; Billing</Link>
+        </p>
+      )}
+      {run.results.some(result => result.state === 'failed') && (
+        <p role="alert" className="text-[13px] text-foreground">{APIS_FAILED_TEXT}</p>
+      )}
+      {run.status === 'done' && run.results.some(result => result.state === 'pending' || result.state === 'unconfirmed') && (
+        <p role="status" className="text-[13px] text-foreground" data-testid="setup-apis-unconfirmed">{APIS_UNCONFIRMED_TEXT}</p>
+      )}
+      {run.status === 'done' && run.results.some(result => result.state === 'confirm') && (
+        <p role="status" className="grid gap-1 rounded-xl border border-border bg-muted/30 px-3 py-2 text-[13px] text-foreground" data-testid="setup-apis-confirm">
+          <span>{APIS_CONFIRM_TEXT} Turn them on in its APIs tab, where Soldeck asks you.</span>
+          <Link href={projectHref(cloudTargetId, { tab: 'apis' })} className="text-xs font-medium text-primary underline">Open the APIs tab</Link>
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Why the account may not turn APIs on in the project, or null (allowed, or not known: Google decides). */
+export async function enableDenied(cloudTargetId: string, displayName: string): Promise<string | null> {
+  try {
+    const answer = await fetchJson<{ access?: GcpProjectAccess } | null>(`/api/cloud-targets/${encodeURIComponent(cloudTargetId)}/access`);
+    if (!answer?.access || !Array.isArray(answer.access.granted)) return null;
+    return permissionGateReason({ access: answer.access, permission: 'serviceusage.services.enable', project: displayName });
+  } catch {
+    return null;
+  }
 }

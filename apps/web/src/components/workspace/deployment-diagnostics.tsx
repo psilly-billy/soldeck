@@ -5,6 +5,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { errorMessage, fetchJson } from '@/lib/api';
 import type { DeploymentDiagnostics, DiagnosticPhase } from '../../deployment-diagnostics-api';
 import { CodeBlock, InlineAlert } from './primitives';
+import { useConsoleHref } from '@/components/google-account';
 
 const labels: Record<DiagnosticPhase, string> = { build: 'Cloud Build', migration: 'Migration Job' };
 
@@ -26,6 +27,7 @@ function diagnosticMessage(phase: DiagnosticPhase, status: DeploymentDiagnostics
 }
 
 function ProviderOutput({ deploymentId, phase }: { deploymentId: string; phase: DiagnosticPhase }) {
+  const consoleHref = useConsoleHref();
   const controller = useRef<AbortController | null>(null);
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<DeploymentDiagnostics>();
@@ -58,7 +60,7 @@ function ProviderOutput({ deploymentId, phase }: { deploymentId: string; phase: 
           {pending ? `Loading ${label} output` : `${result ? 'Refresh' : 'Load'} ${label} output`}
         </Button>
         {result?.consoleUrl && (
-          <a className={buttonVariants({ size: 'sm', variant: 'ghost' })} href={result.consoleUrl}
+          <a className={buttonVariants({ size: 'sm', variant: 'ghost' })} href={consoleHref(result.consoleUrl)}
             target="_blank" rel="noreferrer">Open {label} in Google Cloud</a>
         )}
       </div>

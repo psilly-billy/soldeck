@@ -2,7 +2,8 @@
 
 /**
  * The projects Soldeck manages. Each card shows the read-only check's notes and what the
- * signed-in Google account can do there. Adding projects happens on "Add projects" (`/?add=1`),
+ * signed-in Google account can do there; when APIs Soldeck needs are off, a button turns them on
+ * (TurnOnNeededApis). Adding projects happens on "Add projects" (`/?add=1`),
  * which lists every project the account can see; connecting changes nothing in Google Cloud.
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -12,6 +13,7 @@ import { splitVerificationNotes, type CloudTarget, type DisconnectedProjectEnvir
 import { AccessLevelBadge, CapabilityChips } from '@/components/capability-chips';
 import { useProjectAccess } from '@/components/project-access';
 import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
+import { TurnOnNeededApis } from '@/components/turn-on-needed-apis';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { errorMessage, fetchJson } from '@/lib/api';
@@ -145,6 +147,12 @@ export function CloudTargets({ disconnectedProjects = [] }: { disconnectedProjec
             </CardHeader>
             <CardContent className="grid gap-3 px-5 pb-5">
               <VerificationNotes notes={target.diagnostics} />
+              {target.status === 'healthy' && (
+                <div className="relative z-10">
+                  <TurnOnNeededApis cloudTargetId={target.id} project={target.displayName || target.projectId} notes={target.diagnostics}
+                    onChecked={() => void refresh().catch(() => {})} />
+                </div>
+              )}
               <div className="relative z-10">
                 <ProjectAccessSummary target={target} />
               </div>

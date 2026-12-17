@@ -10,6 +10,9 @@ import { DiscoveryScheduleControls } from '../apps/web/src/components/workspace/
 import { IamProvider } from '../apps/web/src/components/workspace/iam-context';
 import { ProjectNameEditor, projectNameProblem } from '../apps/web/src/components/workspace/project-name-editor';
 import { SettingsTab } from '../apps/web/src/components/workspace/settings-tab';
+import { resetProjectAccessCache } from '../apps/web/src/components/project-access';
+import { ALL_CHECKED_PERMISSIONS, summarizeProjectAccess } from '../packages/core/src/gcp-permissions';
+import { API_OFF_NOTES } from '../packages/core/src/verification-notes';
 import type { SettingsFocus } from '../apps/web/src/components/workspace/workspace-context';
 
 const { refreshMock, notifyMock, openSettingsMock } = vi.hoisted(() => ({
@@ -161,6 +164,8 @@ beforeEach(() => {
   openSettingsMock.mockReset();
   mockWorkspace.settingsFocus = null;
   mockWorkspace.teardowns = [];
+  mockWorkspace.target.diagnostics = [];
+  resetProjectAccessCache();
   window.history.replaceState(null, '', '/projects/target-1/environments/env-1?tab=settings');
 });
 
@@ -227,10 +232,48 @@ describe('SettingsTab scope split and sub-navigation', () => {
     expect(posts).toContain('/api/cloud-targets/target-1');
     expect(notifyMock).toHaveBeenCalledWith(expect.objectContaining({ title: 'Connection check started' }));
 
+    // Nothing Soldeck needs is off: no button to turn APIs on.
+    expect(screen.queryByRole('button', { name: 'Turn on the APIs Soldeck needs' })).toBeNull();
+
     // Pointer rows that only link elsewhere are removed.
     expect(screen.queryByRole('link', { name: 'Open Cost & Billing tab' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Go to Danger zone' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Disconnect in Danger zone' })).toBeNull();
+  });
+
+  it('Connection: needed APIs off offers "Turn on the APIs Soldeck needs"; only the click turns them on, then the project is checked again', async () => {
+    mockWorkspace.target.diagnostics = ['Your Google account has full control in example-project.', API_OFF_NOTES['secretmanager.googleapis.com']];
+    const enables: string[] = [];
+    const posts: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (method === 'POST') posts.push(url);
+      if (url.endsWith('/access')) {
+        return Response.json({ project: { cloudTargetId: 'target-1', projectId: 'example-project', name: 'Sandbox' },
+          access: summarizeProjectAccess('example-project', ALL_CHECKED_PERMISSIONS, 'you@example.com') });
+      }
+      if (url === '/api/cloud-targets/target-1/apis/enable') {
+        enables.push(JSON.parse(String(init?.body)).serviceName);
+        return Response.json({ status: 'enabled' });
+      }
+      if (url === '/api/cloud-targets/target-1/apis') {
+        return Response.json({ cloudTargetId: 'target-1', projectId: 'example-project', complete: true, services: [
+          'serviceusage.googleapis.com', 'cloudresourcemanager.googleapis.com', 'storage.googleapis.com', 'run.googleapis.com', 'sqladmin.googleapis.com',
+        ].map(serviceName => ({ serviceName, title: serviceName, state: 'ENABLED' })) });
+      }
+      if (url === '/api/cloud-targets/target-1' && method === 'POST') return new Response(null, { status: 202 });
+      return Response.json({});
+    }));
+    renderWithProviders(<SettingsTab scope="project" />);
+    const button = await screen.findByRole('button', { name: 'Turn on the APIs Soldeck needs' });
+    expect(screen.getByTestId('needed-apis-line').textContent).toBe('This turns on Secret Manager in this project, one at a time.');
+    expect(posts).toEqual([]);
+    await act(async () => { fireEvent.click(button); });
+    await waitFor(() => expect(refreshMock).toHaveBeenCalled());
+    expect(enables).toEqual(['secretmanager.googleapis.com']);
+    expect(posts.filter(url => url === '/api/cloud-targets/target-1')).toHaveLength(1);
+    expect(screen.getByTestId('setup-apis').textContent).toContain('Secret Manager turned on');
   });
 
   it.each([

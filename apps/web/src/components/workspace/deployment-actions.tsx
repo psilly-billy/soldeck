@@ -25,6 +25,7 @@ import { errorMessage, fetchJson, isOverrideCancelled, sendWithOverrides } from 
 import { resourceDetailHref } from '@/lib/workspace-urls';
 import { InlineAlert } from './primitives';
 import { useWorkspace } from './workspace-context';
+import { useConsoleHref } from '@/components/google-account';
 
 function Rollback({ deployment, protectedName }: { deployment: Deployment; protectedName?: string }) {
   const { refresh, notify, resourceName } = useWorkspace();
@@ -211,6 +212,7 @@ function RolloutRecovery({ deployment, protectedName }: { deployment: Deployment
 }
 
 function CloudBuildRecovery({ deployment, protectedName }: { deployment: Deployment; protectedName?: string }) {
+  const consoleHref = useConsoleHref();
   const { resourceName, refresh, target } = useWorkspace();
   const [buildId, setBuildId] = useState(deployment.buildId ?? '');
   const [confirmationText, setConfirmationText] = useState('');
@@ -250,7 +252,7 @@ function CloudBuildRecovery({ deployment, protectedName }: { deployment: Deploym
         {buildConsoleUrl && (
           <>
             {' '}
-            <a href={buildConsoleUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2">
+            <a href={consoleHref(buildConsoleUrl)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2">
               Open Cloud Build
               <ExternalLink className="size-3" aria-hidden="true" />
             </a>
@@ -281,6 +283,7 @@ function CloudBuildRecovery({ deployment, protectedName }: { deployment: Deploym
 }
 
 function MigrationRecovery({ deployment, protectedName }: { deployment: Deployment; protectedName?: string }) {
+  const consoleHref = useConsoleHref();
   const { resourceName, refresh, target } = useWorkspace();
   const [resolution, setResolution] = useState<'attach' | 'mark_failed'>();
   const [operationName, setOperationName] = useState('');
@@ -323,7 +326,7 @@ function MigrationRecovery({ deployment, protectedName }: { deployment: Deployme
         {jobConsoleUrl && (
           <>
             {' '}
-            <a href={jobConsoleUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2">
+            <a href={consoleHref(jobConsoleUrl)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-2">
               Open Cloud Run Job
               <ExternalLink className="size-3" aria-hidden="true" />
             </a>

@@ -14,6 +14,7 @@ import type { StructuralChangeDiff } from '@soldeck/core';
 import type { ResourceStatus } from '@/lib/status';
 import { ORIGIN_DESCRIPTIONS, ORIGIN_LABELS, ORIGIN_SHORT_LABELS } from '@/lib/ui-labels';
 import { diffParts, type ResourceKind, type ResourceOrigin, type Tone } from './model';
+import { useConsoleHref } from '@/components/google-account';
 
 const DOT_TONE: Record<Tone, string> = {
   success: 'bg-success',
@@ -235,9 +236,10 @@ export function InlineAlert({ tone = 'danger', title, children, className }: {
 
 /** External link to the resource in the Google Cloud console. */
 export function ConsoleLink({ href, label = 'Console', className }: { href: string; label?: string; className?: string }) {
+  const consoleHref = useConsoleHref();
   return (
     <a
-      href={href}
+      href={consoleHref(href)}
       target="_blank"
       rel="noreferrer"
       className={cn(

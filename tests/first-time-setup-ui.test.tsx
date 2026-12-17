@@ -22,6 +22,7 @@ import {
 import { RETURN_RETRY_GAP_MS, RETURN_RETRY_MAX, SETUP_APIS_BILLING_LINE, SETUP_APIS_LINE } from '../apps/web/src/lib/first-time-setup';
 import { resetProjectAccessCache } from '../apps/web/src/components/project-access';
 import { SensitiveProvider } from '../apps/web/src/components/sensitive';
+import { ViewerContext } from '../apps/web/src/components/started-by';
 import { ALL_CHECKED_PERMISSIONS, summarizeProjectAccess, type GcpProjectAccess } from '../packages/core/src/gcp-permissions';
 import {
   GOOGLE_CLOUD_BILLING_CREATE_URL, GOOGLE_CLOUD_FREE_TRIAL_URL, GOOGLE_CLOUD_TERMS_URL, PROJECT_ID_OWNED_MESSAGE, PROJECT_ID_TAKEN_MESSAGE,
@@ -32,10 +33,18 @@ const mockRouter: AppRouterInstance = {
   back: vi.fn(), forward: vi.fn(), refresh: vi.fn(), push: vi.fn(), replace: vi.fn(), prefetch: vi.fn(), bfcacheId: 'test-bfcache',
 };
 
+/** The signed-in account the app shell would provide (null: not known). */
+let viewer: string | null = null;
+const VIEWER = 'new.user@example.com';
+const AS_VIEWER = `authuser=${encodeURIComponent(VIEWER)}`;
+const ACCOUNT_NOTE = `Make sure Google shows you signed in as ${VIEWER} on that page.`;
+
 function renderWithRouter(ui: ReactElement) {
   return render(
     <AppRouterContext.Provider value={mockRouter}>
-      <SensitiveProvider initialPreferences={{ hideSensitive: false }}>{ui}</SensitiveProvider>
+      <ViewerContext.Provider value={viewer}>
+        <SensitiveProvider initialPreferences={{ hideSensitive: false }}>{ui}</SensitiveProvider>
+      </ViewerContext.Provider>
     </AppRouterContext.Provider>,
   );
 }
@@ -207,6 +216,7 @@ async function comeBack() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  viewer = null;
   resetProjectAccessCache();
   window.localStorage.clear();
   vi.spyOn(Math, 'random').mockReturnValue(0.42);
@@ -295,14 +305,17 @@ describe('billing', () => {
     expect(api.posts()[0]!.body!.billingAccount).toBe(A);
   });
 
-  it('none: explains, links to the free trial, looks again by itself and moves on when the account appears', async () => {
+  it('none: explains, links to the free trial as the signed-in account, looks again by itself and moves on when the account appears', async () => {
+    viewer = VIEWER;
     const api = stubApi({ options: [options(), options(), options([account(A, 'My Billing Account')])] });
     const dialog = await openSetup();
     expect(within(dialog).getByTestId('no-billing-text').textContent).toBe(NO_BILLING_TEXT);
     const trial = within(dialog).getByRole('link', { name: /Open Google's free trial page/ });
-    expect(trial.getAttribute('href')).toBe(GOOGLE_CLOUD_FREE_TRIAL_URL);
+    expect(trial.getAttribute('href')).toBe(`${GOOGLE_CLOUD_FREE_TRIAL_URL}?${AS_VIEWER}`);
     expect(trial.getAttribute('target')).toBe('_blank');
-    expect(within(dialog).getByRole('link', { name: /Make a billing account instead/ }).getAttribute('href')).toBe(GOOGLE_CLOUD_BILLING_CREATE_URL);
+    expect(within(dialog).getByRole('link', { name: /Make a billing account instead/ }).getAttribute('href'))
+      .toBe(`${GOOGLE_CLOUD_BILLING_CREATE_URL}?${AS_VIEWER}`);
+    expect(within(dialog).getByTestId('google-account-note').textContent).toBe(ACCOUNT_NOTE);
     expect(within(dialog).getByTestId('billing-wait').textContent).toContain('looks for your new billing account by itself');
     expect(api.optionReads()).toBe(1);
 
@@ -380,7 +393,9 @@ describe("Google's Terms of Service", () => {
     expect(api.posts()).toHaveLength(1);
 
     const console = within(dialog).getByRole('link', { name: /Open Google's terms page/ });
+    // No signed-in email known here: the link is Google's own, unchanged, and no account sentence.
     expect(console.getAttribute('href')).toBe(GOOGLE_CLOUD_TERMS_URL);
+    expect(within(dialog).queryByTestId('google-account-note')).toBeNull();
     expect(console.getAttribute('target')).toBe('_blank');
     fireEvent.click(console);
     // Focus and visibility both fire on the way back: one retry, not two.
@@ -419,6 +434,7 @@ describe("Google's Terms of Service", () => {
   });
 
   it('"Create project" shows the plain message and a link to Google\'s terms page instead of "Google did not accept this project"', async () => {
+    viewer = VIEWER;
     stubApi({ options: [options()], outcomes: [refusedForTerms] });
     renderWithRouter(<CreateProject />);
     await settle();
@@ -432,7 +448,8 @@ describe("Google's Terms of Service", () => {
     await settle(1600);
     const alert = within(dialog).getByRole('alert');
     expect(alert.textContent).toContain(TERMS_NOT_ACCEPTED_MESSAGE);
-    expect(within(alert).getByRole('link', { name: /Open Google's terms page/ }).getAttribute('href')).toBe(GOOGLE_CLOUD_TERMS_URL);
+    expect(within(alert).getByRole('link', { name: /Open Google's terms page/ }).getAttribute('href')).toBe(`${GOOGLE_CLOUD_TERMS_URL}?${AS_VIEWER}`);
+    expect(within(alert).getByTestId('google-account-note').textContent).toBe(ACCOUNT_NOTE);
   });
 });
 
@@ -755,7 +772,8 @@ describe('turning on the APIs Soldeck needs', () => {
     expect(within(summary).getByTestId('setup-apis-billing').textContent).toBe(SETUP_APIS_BILLING_LINE);
   });
 
-  it('create → Google wants its terms on the first API → accept → the APIs are turned on → the project opens', async () => {
+  it('create → Google wants its terms on the first API → accept (as the signed-in account) → the APIs are turned on → the project opens', async () => {
+    viewer = VIEWER;
     let termsAccepted = false;
     const api = stubApi({
       options: [options([account(A, 'My billing account')])],
@@ -770,8 +788,10 @@ describe('turning on the APIs Soldeck needs', () => {
     expect(within(dialog).getByText("Accept Google Cloud's terms")).toBeTruthy();
     expect(within(dialog).getByTestId('terms-text').textContent).toBe(TERMS_APIS_TEXT);
     const link = within(dialog).getByRole('link', { name: /Open Google's terms page/ });
-    expect(link.getAttribute('href')).toBe(TERMS_URL);
+    // The browser may be signed in to another Google account: the link names this one, and so does the sentence.
+    expect(link.getAttribute('href')).toBe(`${TERMS_URL}?${AS_VIEWER}`);
     expect(link.getAttribute('target')).toBe('_blank');
+    expect(within(dialog).getByTestId('google-account-note').textContent).toBe(ACCOUNT_NOTE);
 
     termsAccepted = true;
     fireEvent.click(link);

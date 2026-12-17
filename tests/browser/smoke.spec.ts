@@ -78,8 +78,10 @@ test('link the browser, sign in, add a project and open the main screens', async
     await page.getByRole('button', { name: 'Set up Google Cloud for me' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Set up billing first' })).toBeVisible();
+    // Opened as the signed-in account (the browser may be signed in to others), and the page says so.
     await expect(dialog.getByRole('link', { name: /Open Google's free trial page/ }))
-      .toHaveAttribute('href', 'https://console.cloud.google.com/freetrial');
+      .toHaveAttribute('href', /^https:\/\/console\.cloud\.google\.com\/freetrial\?authuser=[^&#]+%40[^&#]+$/);
+    await expect(dialog.getByTestId('google-account-note')).toContainText('Make sure Google shows you signed in as');
     await dialog.getByRole('button', { name: 'Skip for now: create the project without billing' }).click();
     await expect(dialog.getByTestId('setup-summary')).toContainText('Soldeck project');
     // The same click also turns on the APIs Soldeck needs, and says so before it.

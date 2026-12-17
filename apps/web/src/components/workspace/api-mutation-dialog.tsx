@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Copy, ExternalLink, Info, LoaderCircle, Power, PowerOff } from 'lucide-react';
 import { GOOGLE_CLOUD_TERMS_URL, type ApiMutationResult } from '@soldeck/core';
 import { ApiError, errorMessage, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
+import { GoogleAccountNote, useConsoleHref } from '@/components/google-account';
 import { Sensitive } from '@/components/sensitive';
 import { Button, buttonVariants } from '@/components/ui/button';
 import {
@@ -57,6 +58,7 @@ export function ApiMutationDialog({
   caution?: string | null;
   onCompleted: (result: ApiMutationResult) => void;
 }) {
+  const consoleHref = useConsoleHref();
   const [serviceConfirm, setServiceConfirm] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ApiErrorPayload | null>(null);
@@ -176,10 +178,11 @@ export function ApiMutationDialog({
               <div className="grid gap-2 text-xs">
                 {error.code === 'terms_not_accepted' && (
                   <p>
-                    <a href={googleTermsUrl(error.details?.termsUrl) ?? GOOGLE_CLOUD_TERMS_URL} target="_blank" rel="noopener noreferrer"
+                    <a href={consoleHref(googleTermsUrl(error.details?.termsUrl) ?? GOOGLE_CLOUD_TERMS_URL)} target="_blank" rel="noopener noreferrer"
                       className={buttonVariants({ variant: 'outline', size: 'xs' })} data-testid="api-terms-link">
                       Open Google&apos;s terms page<ExternalLink className="size-3" aria-hidden="true" />
                     </a>
+                    <GoogleAccountNote className="mt-1 text-xs text-muted-foreground" />
                   </p>
                 )}
                 {error.details?.requiredPermission && (

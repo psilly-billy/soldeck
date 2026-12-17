@@ -18,6 +18,7 @@ import { WorkerProgress, WorkerWaitNoteWhenStopped } from '@/components/worker-s
 import { errorMessage, fetchJson, isAbortError, isOverrideCancelled, sendJson, sendWithOverrides } from '@/lib/api';
 import { plainMessage } from '@/lib/plain-messages';
 import { resourceDetailHref } from '@/lib/workspace-urls';
+import { useConsoleHref } from '@/components/google-account';
 
 const POLL_MS = 1500;
 const ACTIVE_STATUS = new Set(['planning', 'executing']);
@@ -61,6 +62,7 @@ function dependencyTone(dep: AdoptionDependency): 'success' | 'warning' | 'neutr
 }
 
 export function PreviewSummary({ preview, action }: { preview: OwnershipPreview; action: 'adopt' | 'release' }) {
+  const consoleHref = useConsoleHref();
   const blockers = preview.limitations.filter(item => item.severity === 'blocking');
   const preserved = preview.limitations.filter(item => item.severity === 'preserved');
   const isRelease = action === 'release';
@@ -127,7 +129,7 @@ export function PreviewSummary({ preview, action }: { preview: OwnershipPreview;
                 <span className="inline-flex items-center gap-2">
                   <StatusPill tone={dependencyTone(dep)}>{dependencyLabel(dep)}</StatusPill>
                   <a
-                    href={dep.consoleUrl}
+                    href={consoleHref(dep.consoleUrl)}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center gap-0.5 text-primary hover:underline"

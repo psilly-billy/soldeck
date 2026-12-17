@@ -11,6 +11,8 @@ import { DisconnectedProjects } from '../apps/web/src/app/disconnected-projects'
 import { AccountProjects, groupProjects, summarySentence, type AccountDiscovery } from '../apps/web/src/app/account-projects';
 import { soldeckProjectName } from '../apps/web/src/app/gcp-regions';
 import { resetProjectAccessCache } from '../apps/web/src/components/project-access';
+import { ViewerContext } from '../apps/web/src/components/started-by';
+import { API_OFF_NOTES, APIS_UNREADABLE_NOTE } from '../packages/core/src/verification-notes';
 
 const mockRouter: AppRouterInstance = {
   back: vi.fn(),
@@ -397,5 +399,133 @@ describe('AccountProjects (choose your projects)', () => {
     expect(soldeckProjectName('Shop prod', 'shop-prod')).toBe('Shop prod');
     expect(soldeckProjectName('', 'shop-prod')).toBe('shop-prod');
     expect(soldeckProjectName('x'.repeat(200), 'shop-prod').length).toBeLessThanOrEqual(80);
+  });
+});
+
+describe('Project card: "Turn on the APIs Soldeck needs"', () => {
+  const ID = connectedTarget.id;
+  const ALL = ['serviceusage.googleapis.com', 'cloudresourcemanager.googleapis.com', 'storage.googleapis.com',
+    'run.googleapis.com', 'sqladmin.googleapis.com', 'secretmanager.googleapis.com'];
+  const SUMMARY = 'Your Google account has full control in acme-prod.';
+  const SERVICE_USAGE_OFF = `${APIS_UNREADABLE_NOTE} Service Usage API has not been used in project acme-prod before or it is disabled.`;
+  const TERMS = 'https://console.developers.google.com/terms/cloud';
+
+  /** The card's requests: the project list, its access, its APIs (`on`), turning one on and the connection check. */
+  function stubCard({ notes, access = full('acme-prod'), on, refuse }: {
+    notes: string[];
+    access?: ReturnType<typeof full>;
+    /** APIs on; null: the list cannot be read while Service Usage is off. */
+    on: Set<string>;
+    refuse?: (serviceName: string) => Response | null;
+  }) {
+    const enables: string[] = [];
+    const calls = stubFetch(({ url, method, body }) => {
+      if (url === '/api/cloud-targets') return Response.json([{ ...connectedTarget, diagnostics: notes }]);
+      if (url.endsWith('/access')) return Response.json({ project: { cloudTargetId: ID, projectId: 'acme-prod', name: 'Acme Production' }, access });
+      if (url === `/api/cloud-targets/${ID}/apis`) {
+        if (!on.has('serviceusage.googleapis.com')) {
+          return Response.json({ error: 'Service Usage API has not been used in project acme-prod before or it is disabled.' }, { status: 403 });
+        }
+        return Response.json({ cloudTargetId: ID, projectId: 'acme-prod', complete: true,
+          services: [...on].map(serviceName => ({ serviceName, title: serviceName, state: 'ENABLED' })) });
+      }
+      if (url === `/api/cloud-targets/${ID}/apis/enable` && method === 'POST') {
+        const serviceName = (body as { serviceName: string }).serviceName;
+        enables.push(serviceName);
+        const refused = refuse?.(serviceName) ?? null;
+        if (refused) return refused;
+        on.add(serviceName);
+        return Response.json({ status: 'enabled', serviceName });
+      }
+      if (url === `/api/cloud-targets/${ID}` && method === 'POST') return new Response(null, { status: 202 });
+      return Response.json({});
+    });
+    return { calls, enables, checks: () => calls.filter(call => call.url === `/api/cloud-targets/${ID}` && call.method === 'POST').length };
+  }
+
+  function renderCard(viewer: string | null = null) {
+    return renderWithRouter(<ViewerContext.Provider value={viewer}><CloudTargets /></ViewerContext.Provider>);
+  }
+
+  it('shows the button and what it turns on only when needed APIs are off; nothing is turned on without the click', async () => {
+    const { calls } = stubCard({
+      notes: [SUMMARY, API_OFF_NOTES['run.googleapis.com'], API_OFF_NOTES['sqladmin.googleapis.com']],
+      on: new Set(ALL.filter(name => !['run.googleapis.com', 'sqladmin.googleapis.com'].includes(name))),
+    });
+    renderCard();
+    expect(await screen.findByRole('button', { name: 'Turn on the APIs Soldeck needs' })).toBeTruthy();
+    expect(screen.getByTestId('needed-apis-line').textContent).toBe('This turns on Cloud Run and Cloud SQL in this project, one at a time.');
+    // The red lines stay: the button is offered next to them.
+    expect(screen.getByTestId('verification-problems').textContent).toContain('Cloud Run API is off');
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(calls.every(call => call.method === 'GET')).toBe(true);
+  });
+
+  it('no button when nothing Soldeck needs is off', async () => {
+    stubCard({ notes: [SUMMARY], on: new Set(ALL) });
+    renderCard();
+    expect(await screen.findByText('Full control')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Turn on the APIs Soldeck needs' })).toBeNull();
+    expect(screen.queryByTestId('turn-on-needed-apis')).toBeNull();
+  });
+
+  it('no button when the account may not turn APIs on there: it says why instead', async () => {
+    const { calls } = stubCard({ notes: [SUMMARY, API_OFF_NOTES['run.googleapis.com']], access: partial('acme-prod'), on: new Set(['serviceusage.googleapis.com']) });
+    renderCard();
+    const denied = await screen.findByTestId('needed-apis-denied');
+    expect(denied.textContent).toContain("Your Google account doesn't have serviceusage.services.enable in Acme Production.");
+    expect(screen.queryByRole('button', { name: 'Turn on the APIs Soldeck needs' })).toBeNull();
+    expect(calls.every(call => call.method === 'GET')).toBe(true);
+  });
+
+  it('Service Usage off: the click turns it on first, reads the list, turns on only the others that are off, then checks the project again', async () => {
+    const on = new Set(['cloudresourcemanager.googleapis.com', 'storage.googleapis.com']);
+    const api = stubCard({ notes: [SUMMARY, SERVICE_USAGE_OFF], on });
+    renderCard();
+    const button = await screen.findByRole('button', { name: 'Turn on the APIs Soldeck needs' });
+    expect(screen.getByTestId('needed-apis-line').textContent).toMatch(/^This turns on Service Usage first, so Soldeck can see which APIs are on/);
+    const listReads = api.calls.filter(call => call.url === '/api/cloud-targets').length;
+    await act(async () => { fireEvent.click(button); });
+    await waitFor(() => expect(api.checks()).toBe(1));
+    expect(api.enables).toEqual(['serviceusage.googleapis.com', 'run.googleapis.com', 'sqladmin.googleapis.com', 'secretmanager.googleapis.com']);
+    const lines = screen.getByTestId('setup-apis').textContent!;
+    expect(lines).toContain('Service Usage turned on');
+    expect(lines).toContain('Cloud Resource Manager was already on');
+    expect(lines).toContain('Cloud Storage was already on');
+    expect(lines).toContain('Secret Manager turned on');
+    // The card is read again once the check started.
+    await waitFor(() => expect(api.calls.filter(call => call.url === '/api/cloud-targets').length).toBeGreaterThan(listReads));
+  });
+
+  it('Google wants its terms first: the card shows the terms step with a link for the signed-in account, and tries again on return', async () => {
+    let accepted = false;
+    const api = stubCard({
+      notes: [SUMMARY, API_OFF_NOTES['run.googleapis.com']],
+      on: new Set(ALL.filter(name => name !== 'run.googleapis.com')),
+      refuse: serviceName => (accepted ? null : Response.json({
+        error: "Google Cloud needs you to accept its terms once before APIs can be turned on.", code: 'terms_not_accepted',
+        details: { serviceName, projectId: 'acme-prod', termsUrl: TERMS, tosId: 'cloud' },
+      }, { status: 400 })),
+    });
+    renderCard('new.user@example.com');
+    const button = await screen.findByRole('button', { name: 'Turn on the APIs Soldeck needs' });
+    await act(async () => { fireEvent.click(button); });
+    const terms = await screen.findByTestId('needed-apis-terms');
+    expect(within(terms).getByText("Accept Google Cloud's terms")).toBeTruthy();
+    const link = within(terms).getByRole('link', { name: /Open Google's terms page/ });
+    expect(link.getAttribute('href')).toBe(`${TERMS}?authuser=new.user%40example.com`);
+    expect(within(terms).getByTestId('google-account-note').textContent).toMatch(/^Make sure Google shows you signed in as \S+ on that page\.$/);
+    expect(api.checks()).toBe(0);
+
+    accepted = true;
+    fireEvent.click(link);
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(() => expect(api.checks()).toBe(1));
+    // Asked once before the terms and once after: focus and visibility on the way back are one retry.
+    expect(api.enables).toEqual(['run.googleapis.com', 'run.googleapis.com']);
+    expect(screen.queryByTestId('needed-apis-terms')).toBeNull();
   });
 });

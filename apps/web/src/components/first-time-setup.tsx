@@ -18,43 +18,41 @@
  *    (here, in another tab or under "Create project") is followed, never doubled; and when Soldeck
  *    does not know whether Google created the project, it sends the user to the list of projects
  *    instead of offering a new one.
- * 4. Soldeck turns on the APIs it needs in the project (first-time-setup-apis.tsx), as the summary
- *    says before the click. Google asks a new account to accept its terms when the first API is
- *    turned on: the terms step shows Google's own terms page and the APIs are asked again when the
- *    user comes back. APIs Google turns on only with billing wait for billing, said plainly. This
- *    runs in the page, so the page says to keep it open. For a project the user chooses with
- *    "Use …", nothing is turned on by that click: the setup adds it, shows which APIs are off and
- *    turns them on only on "Turn them on" (and offers nothing the account may not do there).
- *    A creation found when the setup opens (another tab, a reload) ends on a step that offers to
- *    turn the APIs on, never on a new summary or a redirect.
- * 5. The new project opens in Soldeck.
- *
- * Decisions live in lib/first-time-setup.ts.
+ * 4. Soldeck turns on the APIs it needs (first-time-setup-apis.tsx), as the summary says before the
+ *    click. Google asks a new account to accept its terms then: the terms step links Google's page
+ *    (as the signed-in account) and the APIs are asked again on return. APIs that need billing wait
+ *    for it, said plainly. It runs in the page, which says to keep it open. A project chosen with
+ *    "Use …" is only added: its APIs are turned on only on "Turn them on" (never offered when the
+ *    account may not). A creation found when the setup opens (another tab, a reload) ends on a
+ *    step that offers to turn the APIs on, never on a new summary or a redirect.
+ * 5. The new project opens in Soldeck. Decisions live in lib/first-time-setup.ts.
  */
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { CheckCircle2, ExternalLink, LoaderCircle, Sparkles } from 'lucide-react';
+import { CheckCircle2, LoaderCircle, Sparkles } from 'lucide-react';
 import {
   GOOGLE_CLOUD_BILLING_CREATE_URL, GOOGLE_CLOUD_FREE_TRIAL_URL, GOOGLE_CLOUD_TERMS_URL, randomProjectIdSuffix, suggestProjectId,
 } from '../../../../packages/core/src/project-creation';
-import { permissionGateReason, type GcpProjectAccess } from '../../../../packages/core/src/gcp-permissions';
 import {
   BILLING_WARNING, billingId, cancelCreationRequest, CreationRunningNote, dismissedId, lostTrack, rememberDismissed, StepLine, stepStates,
   type BillingOption, type CreateProjectPreset, type Creation, type CreationOptions,
 } from '@/components/create-project-dialog';
-import { ApiLines, ApisStatusLine, enabledApis, useSetupApis, type ApisRun, type ApisTarget } from '@/components/first-time-setup-apis';
+import {
+  ApiLines, ApisOutcome, ApisStatusLine, enabledApis, enableDenied, TermsSteps, useReturnRetry, useSetupApis, type ApisRun, type ApisTarget,
+} from '@/components/first-time-setup-apis';
+import { GoogleAccountNote, GoogleLink, useConsoleHref } from '@/components/google-account';
 import { Sensitive } from '@/components/sensitive';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ApiError, errorMessage, fetchJson, sendJson } from '@/lib/api';
 import {
-  allApisOn, apiList, apisOff, apisTermsWording, apisToAskAgain, billingRecheckDelay, billingSituation, billingWaitNote, creationOutcome,
-  retryOnReturn, RETURN_RETRY_MAX, SETUP_APIS_BILLING_LINE, SETUP_APIS_LINE, setupProject, stepAfterOptions, usableBillingAccounts,
+  allApisOn, apiList, apisOff, apisTermsWording, apisToAskAgain, billingRecheckDelay, billingSituation, creationOutcome,
+  SETUP_APIS_BILLING_LINE, SETUP_APIS_LINE, setupProject, stepAfterOptions, usableBillingAccounts,
   type SetupProject, type SetupStep,
 } from '@/lib/first-time-setup';
-import { projectHref, workspaceHref } from '@/lib/workspace-urls';
+import { workspaceHref } from '@/lib/workspace-urls';
 import { GCP_REGIONS, rememberedRegion, rememberRegion } from '../app/gcp-regions';
 
 const ENDPOINT = '/api/account/project-creation';
@@ -73,8 +71,7 @@ export const TERMS_TEXT =
   'Google asks everyone to accept the Google Cloud Terms of Service once, on its own page, before they can create a project. Soldeck cannot do this for you.';
 export const TERMS_APIS_TEXT = apisTermsWording('cloud').text;
 export const TERMS_AGAIN = 'Google still says the terms are not accepted. Accept them on Google\'s terms page, then continue.';
-export const TERMS_RETURN_AUTO = 'Come back to this page: Soldeck tries again by itself.';
-export const TERMS_RETURN_MANUAL = 'Come back to this page and press "I\'ve accepted them, continue".';
+export { APIS_CONFIRM_TEXT, APIS_FAILED_TEXT, APIS_UNCONFIRMED_TEXT, TERMS_RETURN_AUTO, TERMS_RETURN_MANUAL } from '@/lib/first-time-setup';
 export const ID_TAKEN_NOTE = 'The project ID Soldeck picked was taken, so it picked another one.';
 export const UNKNOWN_TITLE = 'Soldeck does not know whether the project was created';
 export const UNKNOWN_TEXT =
@@ -83,10 +80,6 @@ export const OWNED_TITLE = 'Your Google account already has a project with this 
 export const FOUND_PROJECTS_TEXT =
   'Your Google account already has a project. Google\'s free trial often makes one by itself, called "My First Project". You can use it instead of creating a new one. Using it changes nothing in it: Soldeck then shows which APIs it needs that are off there, and turns them on only if you ask.';
 export const CHARGES_LINE = 'Google charges what runs in the project to this account.';
-export const APIS_FAILED_TEXT = 'Google did not turn on every API. You can try again here, or turn them on in the project\'s APIs tab.';
-export const APIS_UNCONFIRMED_TEXT =
-  'Google did not confirm every API, and Soldeck does not see them on yet. Google may still be at it: look again in a minute in the project\'s APIs tab, or try again here.';
-export const APIS_CONFIRM_TEXT = 'Soldeck needs your confirmation for this project before it turns on APIs there.';
 /** The setup's own creation: the APIs are turned on from this page once the project exists. */
 export const KEEP_OPEN_TEXT = 'Keep this page open: Soldeck turns on the APIs next.';
 export const NOT_TURNED_ON_TEXT = 'Soldeck has not turned on the APIs it needs in this project yet.';
@@ -103,16 +96,6 @@ function regionLabel(region: string) {
     if (found) return found.label;
   }
   return region;
-}
-
-/** A link styled as a button, opening one of Google's pages in a new tab. */
-function GoogleLink({ href, onOpen, primary = false, children }: { href: string; onOpen?: () => void; primary?: boolean; children: ReactNode }) {
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer" onClick={onOpen}
-      className={buttonVariants({ variant: primary ? 'default' : 'outline', size: 'sm', className: primary ? 'primary' : 'border! border-border!' })}>
-      {children}<ExternalLink size={13} aria-hidden="true" />
-    </a>
-  );
 }
 
 export function FirstTimeSetup({
@@ -141,6 +124,7 @@ export function FirstTimeSetup({
   onUseProject?: (projectId: string, defaultRegion: string) => Promise<string | null | void> | string | null | void;
 }) {
   const router = useRouter();
+  const consoleHref = useConsoleHref();
   const ids = useId();
   const [open, setOpen] = useState(false);
   const [step, setStepState] = useState<SetupStep>('loading');
@@ -167,9 +151,6 @@ export function FirstTimeSetup({
   const [using, setUsing] = useState('');
   /** A creation request is on its way: nothing else is sent. */
   const busy = useRef(false);
-  /** Coming back from the console after a Terms of Service refusal (lib: retryOnReturn). */
-  const returnRetry = useRef<{ openedConsole: boolean; tries: number; lastTryAt: number | null }>({ openedConsole: false, tries: 0, lastTryAt: null });
-  const [autoTries, setAutoTries] = useState(0);
   const choice = useRef({ billing, skipped });
   choice.current = { billing, skipped };
   const stepNow = useRef(step);
@@ -495,31 +476,8 @@ export function FirstTimeSetup({
     }
     void create();
   }, [create, turnOn, setStep]);
-
   // After "Accept the terms": try again when the user comes back from Google's page.
-  useEffect(() => {
-    if (!open || step !== 'terms') return;
-    const back = () => {
-      if (document.visibilityState !== 'visible') return;
-      const state = returnRetry.current;
-      const now = Date.now();
-      if (!retryOnReturn({ ...state, busy: busy.current || apis.busy.current, now })) return;
-      returnRetry.current = { ...state, tries: state.tries + 1, lastTryAt: now };
-      setAutoTries(state.tries + 1);
-      continueAfterTerms();
-    };
-    window.addEventListener('focus', back);
-    document.addEventListener('visibilitychange', back);
-    return () => {
-      window.removeEventListener('focus', back);
-      document.removeEventListener('visibilitychange', back);
-    };
-  }, [open, step, continueAfterTerms, apis.busy]);
-
-  function openedConsole() {
-    // A new visit to the console: the next return tries at once (within the cap).
-    returnRetry.current = { ...returnRetry.current, openedConsole: true, lastTryAt: null };
-  }
+  const { openedConsole, autoRetryLeft } = useReturnRetry(open && step === 'terms', () => busy.current || apis.busy.current, continueAfterTerms);
 
   function chooseBilling(account: BillingOption | null) {
     setBilling(account);
@@ -592,7 +550,6 @@ export function FirstTimeSetup({
   const situation = options ? billingSituation(options) : null;
   const linked = skipped ? null : billing;
   const parentOption = options?.parents.find(option => option.name === project?.parent) ?? null;
-  const autoRetryLeft = autoTries < RETURN_RETRY_MAX;
   const offered = projects.slice(0, 3);
   const offerProjects = Boolean(onUseProject) && offered.length > 0
     && ['options_failed', 'billing_none', 'billing_unknown', 'billing_choose', 'summary'].includes(step);
@@ -607,7 +564,6 @@ export function FirstTimeSetup({
   const doneTarget = run?.cloudTargetId ?? chosen?.cloudTargetId ?? creation?.cloudTargetId ?? null;
   const doneName = run?.displayName ?? chosen?.displayName ?? creation?.displayName ?? '';
   const showCreation = creation !== null && creation.status === 'succeeded' && (!run || madeRun) && !chosen;
-  const billingNote = run?.status === 'done' ? billingWaitNote(run.results) : null;
   const apisToRetry = run?.status === 'done' && apisToAskAgain(run.results);
   const termsWording = apisTermsWording(run?.status === 'terms' ? run.tosId : 'cloud');
   /** The setup's own creation, still running: the APIs come from this page next. */
@@ -669,10 +625,11 @@ export function FirstTimeSetup({
               )}
               <div className="flex flex-wrap items-center gap-2">
                 <GoogleLink href={GOOGLE_CLOUD_FREE_TRIAL_URL} primary>Open Google&apos;s free trial page</GoogleLink>
-                <a href={GOOGLE_CLOUD_BILLING_CREATE_URL} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-primary underline">
+                <a href={consoleHref(GOOGLE_CLOUD_BILLING_CREATE_URL)} target="_blank" rel="noopener noreferrer" className="text-xs font-medium text-primary underline">
                   Used the free trial before? Make a billing account instead
                 </a>
               </div>
+              <GoogleAccountNote />
               <p className="flex items-start gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2 text-xs text-foreground" role="status"
                 data-testid="billing-wait">
                 {checksStopped
@@ -824,16 +781,8 @@ export function FirstTimeSetup({
                 </p>
               )}
               {termsRefusals > 1 && <p role="alert" className="text-[13px] text-destructive">{TERMS_AGAIN}</p>}
-              <p className="text-[13px] text-foreground" data-testid="terms-text">{run?.status === 'terms' ? termsWording.text : TERMS_TEXT}</p>
-              <ol className="grid list-decimal gap-1 pl-5 text-[13px] text-foreground">
-                <li>Open Google&apos;s terms page with the link below and accept the terms there.</li>
-                <li data-testid="terms-return">{autoRetryLeft ? TERMS_RETURN_AUTO : TERMS_RETURN_MANUAL}</li>
-              </ol>
-              <div>
-                <GoogleLink href={run?.status === 'terms' ? run.termsUrl : GOOGLE_CLOUD_TERMS_URL} onOpen={openedConsole}>
-                  Open Google&apos;s terms page
-                </GoogleLink>
-              </div>
+              <TermsSteps text={run?.status === 'terms' ? termsWording.text : TERMS_TEXT} autoRetryLeft={autoRetryLeft} onOpen={openedConsole}
+                href={run?.status === 'terms' ? run.termsUrl : GOOGLE_CLOUD_TERMS_URL} />
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => changeOpen(false)}>Close</Button>
                 {run?.status === 'terms' && (
@@ -945,25 +894,8 @@ export function FirstTimeSetup({
                 </p>
               )}
               {showCreation && creation?.note && <p role="alert" className="text-[13px] text-foreground">{creation.note}</p>}
-              {billingNote && doneTarget && (
-                <p role="status" className="grid gap-1 rounded-xl border border-border bg-muted/30 px-3 py-2 text-[13px] text-foreground" data-testid="setup-billing-wait">
-                  <span>{billingNote} Link a billing account to the project, then press &quot;Turn them on now&quot; here or turn them on in its APIs tab.</span>
-                  <Link href={projectHref(doneTarget, { tab: 'billing' })} className="text-xs font-medium text-primary underline">Open Cost &amp; Billing</Link>
-                </p>
-              )}
               {!run && <p className="text-[13px] text-foreground" data-testid="setup-apis-not-on">{NOT_TURNED_ON_TEXT}</p>}
-              {run?.results.some(result => result.state === 'failed') && (
-                <p role="alert" className="text-[13px] text-foreground">{APIS_FAILED_TEXT}</p>
-              )}
-              {run?.status === 'done' && run.results.some(result => result.state === 'pending' || result.state === 'unconfirmed') && (
-                <p role="status" className="text-[13px] text-foreground" data-testid="setup-apis-unconfirmed">{APIS_UNCONFIRMED_TEXT}</p>
-              )}
-              {run?.status === 'done' && doneTarget && run.results.some(result => result.state === 'confirm') && (
-                <p role="status" className="grid gap-1 rounded-xl border border-border bg-muted/30 px-3 py-2 text-[13px] text-foreground" data-testid="setup-apis-confirm">
-                  <span>{APIS_CONFIRM_TEXT} Turn them on in its APIs tab, where Soldeck asks you.</span>
-                  <Link href={projectHref(doneTarget, { tab: 'apis' })} className="text-xs font-medium text-primary underline">Open the APIs tab</Link>
-                </p>
-              )}
+              {run && doneTarget && <ApisOutcome run={run} cloudTargetId={doneTarget} again="Turn them on now" />}
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => changeOpen(false)}>Close</Button>
                 {doneTarget && (apisToRetry || !run) && (
@@ -1065,16 +997,3 @@ function SetupStatusLine({ creation, onShow }: { creation: Creation; onShow: () 
   );
 }
 
-/**
- * Why the account may not turn APIs on in the project (`serviceusage.services.enable` missing, as
- * the project's access check knows it), or null: it may, or Soldeck does not know (Google decides).
- */
-async function enableDenied(cloudTargetId: string, displayName: string): Promise<string | null> {
-  try {
-    const answer = await fetchJson<{ access?: GcpProjectAccess } | null>(`/api/cloud-targets/${encodeURIComponent(cloudTargetId)}/access`);
-    if (!answer?.access || !Array.isArray(answer.access.granted)) return null;
-    return permissionGateReason({ access: answer.access, permission: 'serviceusage.services.enable', project: displayName });
-  } catch {
-    return null;
-  }
-}

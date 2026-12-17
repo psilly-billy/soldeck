@@ -290,3 +290,29 @@ export function apisTermsWording(tosId: string): { title: string; text: string }
     text: `Google asks you to accept its "${tosId}" terms once, on its own page, before it turns on these APIs. Soldeck cannot do this for you.`,
   };
 }
+
+/** The terms step's second line: the APIs (or the creation) are asked again on return… */
+export const TERMS_RETURN_AUTO = 'Come back to this page: Soldeck tries again by itself.';
+/** …or, once the automatic tries are used up, on the user's click. */
+export const TERMS_RETURN_MANUAL = 'Come back to this page and press "I\'ve accepted them, continue".';
+export const APIS_FAILED_TEXT = 'Google did not turn on every API. You can try again here, or turn them on in the project\'s APIs tab.';
+export const APIS_UNCONFIRMED_TEXT =
+  'Google did not confirm every API, and Soldeck does not see them on yet. Google may still be at it: look again in a minute in the project\'s APIs tab, or try again here.';
+export const APIS_CONFIRM_TEXT = 'Soldeck needs your confirmation for this project before it turns on APIs there.';
+
+/** The button on the project card and in Settings → Connection when APIs Soldeck needs are off. */
+export const TURN_ON_NEEDED_BUTTON = 'Turn on the APIs Soldeck needs';
+
+/**
+ * The sentence by that button, naming what it turns on (`needed`: neededApisOff in
+ * packages/core). When the list could not be read, Service Usage comes first: only then can
+ * Soldeck see which of the others are off.
+ */
+export function neededApisLine(needed: { off: readonly string[]; unknown: boolean }): string {
+  if (needed.unknown) {
+    const rest = SETUP_APIS.filter(api => api.serviceName !== 'serviceusage.googleapis.com').map(api => api.label);
+    return `This turns on Service Usage first, so Soldeck can see which APIs are on, then whichever of ${apiList(rest)} are off.`;
+  }
+  const labels = SETUP_APIS.filter(api => needed.off.includes(api.serviceName)).map(api => api.label);
+  return `This turns on ${apiList(labels)} in this project, one at a time.`;
+}

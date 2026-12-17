@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApisTab } from '../apps/web/src/components/workspace/apis-tab';
 import { OverrideDialogHost } from '../apps/web/src/components/override-dialog';
 import { ProjectAccessProvider, resetProjectAccessCache } from '../apps/web/src/components/project-access';
+import { ViewerContext } from '../apps/web/src/components/started-by';
 import { accessAnswer, allBut, deniedReason, gatedReason, isBlocked } from './project-access-fixtures';
 
 afterEach(() => {
@@ -50,12 +51,14 @@ function stubFetch({ list = apisList(), granted, onDisable }: {
   return disableBodies;
 }
 
-function renderTab() {
+function renderTab(viewer: string | null = null) {
   return render(
-    <ProjectAccessProvider cloudTargetId="target-1" project="Project">
-      <OverrideDialogHost />
-      <ApisTab targetId="target-1" projectId="demo-proj" />
-    </ProjectAccessProvider>,
+    <ViewerContext.Provider value={viewer}>
+      <ProjectAccessProvider cloudTargetId="target-1" project="Project">
+        <OverrideDialogHost />
+        <ApisTab targetId="target-1" projectId="demo-proj" />
+      </ProjectAccessProvider>
+    </ViewerContext.Provider>,
   );
 }
 
@@ -212,7 +215,7 @@ describe('ApisTab & ApiMutationDialog', () => {
       if (url.endsWith('/apis')) return Response.json(apisList());
       return Response.json({});
     }));
-    renderTab();
+    renderTab('new.user@example.com');
     const quick = await screen.findByRole('button', { name: '+ Secret Manager' });
     await waitFor(() => expect(isBlocked(quick)).toBe(false));
     fireEvent.click(quick);
@@ -221,8 +224,11 @@ describe('ApisTab & ApiMutationDialog', () => {
     expect(await within(dialog).findByText(message)).toBeTruthy();
     const link = within(dialog).getByTestId('api-terms-link');
     expect(link.textContent).toBe("Open Google's terms page");
-    expect(link.getAttribute('href')).toBe('https://console.developers.google.com/terms/cloud');
+    // Opened as the account Soldeck acts as, not the browser's default Google account.
+    expect(link.getAttribute('href')).toBe('https://console.developers.google.com/terms/cloud?authuser=new.user%40example.com');
     expect(link.getAttribute('target')).toBe('_blank');
+    // The email itself is hidden until revealed (sensitive details are hidden by default).
+    expect(within(dialog).getByTestId('google-account-note').textContent).toMatch(/^Make sure Google shows you signed in as \S+ on that page\.$/);
     expect(sent).toHaveLength(1);
   });
 

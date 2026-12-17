@@ -48,6 +48,7 @@ import {
 } from './primitives';
 import { useWorkspace } from './workspace-context';
 import { ACTIVE_OPERATION_STATES } from '@/lib/active-states';
+import { useConsoleHref } from '@/components/google-account';
 
 /** Who can reach a Soldeck-configured service, as a short chip. */
 const EXPOSURE_CHIP: Record<ServiceExposure, string> = {
@@ -552,6 +553,7 @@ function RowMenu({
   onRelease: () => void;
   onAdopt: () => void;
 }) {
+  const consoleHref = useConsoleHref();
   const hasStructural = canEdit || canRelease || canAdopt || canDeleteExternal;
   const reason = canRelease ? releaseReason
     : canEdit ? structuralReason ?? deleteReason
@@ -610,7 +612,7 @@ function RowMenu({
         {hasStructural && resource.consoleUrl && <DropdownMenuSeparator />}
         {resource.consoleUrl && (
           <MenuPrimitive.LinkItem
-            href={resource.consoleUrl}
+            href={consoleHref(resource.consoleUrl)}
             target="_blank"
             rel="noreferrer"
             closeOnClick

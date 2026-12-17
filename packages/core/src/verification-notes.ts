@@ -18,3 +18,30 @@ export function splitVerificationNotes(notes: readonly string[]): { info: string
     problems: notes.filter(note => !isVerificationInfo(note)),
   };
 }
+
+/** What each API Soldeck needs is for, as the connection check's note when it is off. */
+export const API_OFF_NOTES = {
+  'serviceusage.googleapis.com': 'Service Usage API is off: needed to see and turn on APIs.',
+  'cloudresourcemanager.googleapis.com': 'Cloud Resource Manager API is off: needed to read the project and who can access it.',
+  'run.googleapis.com': 'Cloud Run API is off: needed to deploy services and jobs.',
+  'sqladmin.googleapis.com': 'Cloud SQL Admin API is off: needed for databases.',
+  'secretmanager.googleapis.com': 'Secret Manager API is off: needed for secrets.',
+  'storage.googleapis.com': 'Cloud Storage API is off: needed for buckets and for the private bucket where Soldeck keeps its records.',
+} as const;
+
+/** The check could not read the list of APIs (the Service Usage API is off, or Google did not answer). */
+export const APIS_UNREADABLE_NOTE = 'Soldeck could not see which Google Cloud APIs are on in this project.';
+/** The same, because the account may not read the list: turning APIs on is not offered for that. */
+const APIS_UNREADABLE_PERMISSION = /serviceusage\.services\.list/;
+
+/**
+ * What the connection check's notes say about the APIs Soldeck needs: `off`, the APIs it reported
+ * off; `unknown`, it could not read the list (when the Service Usage API is off nothing else can
+ * be known). Null when the notes report nothing off. A list the account may not read is not
+ * reported: someone who may not list APIs is not offered to turn them on.
+ */
+export function neededApisOff(notes: readonly string[]): { off: string[]; unknown: boolean } | null {
+  const off = Object.entries(API_OFF_NOTES).filter(([, note]) => notes.includes(note)).map(([serviceName]) => serviceName);
+  const unknown = notes.some(note => note.startsWith(APIS_UNREADABLE_NOTE) && !APIS_UNREADABLE_PERMISSION.test(note));
+  return off.length || unknown ? { off, unknown } : null;
+}

@@ -13,6 +13,7 @@ import { JobApiError, jobPostJson } from './job-api';
 import { buildJobConfirmation, isJobConfirmationComplete, JobConfirmationFields } from './job-confirmations';
 import { isOverrideCancelled } from '@/lib/api';
 import { projectHref } from '@/lib/workspace-urls';
+import { useConsoleHref } from '@/components/google-account';
 
 const SCHEDULE_TONE: Record<JobSchedule['state'], Tone> = {
   ENABLED: 'success',
@@ -33,6 +34,7 @@ export function JobSchedulePanel({
   onScheduleUpdated: (schedule: JobSchedule) => void;
   onUnknownSubmission: (correlationId: string | null, message: string) => void;
 }) {
+  const consoleHref = useConsoleHref();
   const [target, setTarget] = useState<{ schedule: JobSchedule; action: 'pause' | 'resume' } | null>(null);
   const [externalWriteConfirmed, setExternalWriteConfirmed] = useState(false);
   const [protectedInputs, setProtectedInputs] = useState<Record<string, string>>({});
@@ -152,7 +154,7 @@ export function JobSchedulePanel({
                       </GatedButton>
                     )}
                     <a
-                      href={schedule.consoleUrl}
+                      href={consoleHref(schedule.consoleUrl)}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground"
