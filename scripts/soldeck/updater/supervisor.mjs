@@ -199,25 +199,54 @@ export class Supervisor {
       const child = spawn(command, args, { cwd: this.rootDir, env, stdio: ['inherit', 'inherit', 'inherit', 'ipc'], windowsHide: false });
       // verifyTimer: the limit for `ready` (onMessage). It belongs to this child: cleared when it answers ready and
       // when it exits, and its callback acts only on this child while it is still being verified.
-      const entry = { process: child, exited: false, handoff: null, restart: false, notStarted: false, signalled: false, verifyTimer: undefined };
+      const entry = {
+        process: child, spawned: false, exited: false, handoff: null, restart: false, notStarted: false, signalled: false, verifyTimer: undefined,
+      };
       this.child = entry;
-      child.on('message', message => void this.onMessage(entry, message));
-      child.on('error', error => {
-        this.out.error(`Soldeck could not be started: ${error.message}`);
+      let settled = false;
+      const settle = result => {
+        if (settled) return;
+        settled = true;
         entry.exited = true;
         clearTimeout(entry.verifyTimer);
-        resolve({ code: 1, signal: null, handoff: null, restart: false });
+        resolve(result);
+      };
+      child.on('spawn', () => { entry.spawned = true; });
+      child.on('message', message => void this.onMessage(entry, message));
+      // 'error' means start.ts could not be started only before it ran. Once it runs, an error is about the IPC
+      // channel (an answer written as it exits: EPIPE), and its end comes with 'close', after its last messages:
+      // ending here would read the run before `not-started` or `handoff` arrived.
+      child.on('error', error => {
+        if (entry.spawned) {
+          this.log(`start.ts: ${error.message} (its end is waited for)`);
+          return;
+        }
+        this.out.error(`Soldeck could not be started: ${error.message}`);
+        settle({ code: 1, signal: null, handoff: null, restart: false, notStarted: false, signalled: entry.signalled });
       });
       child.on('exit', () => {
         entry.exited = true;
       });
       // 'close' comes once the IPC channel is closed too, so every message start.ts sent has arrived.
       child.on('close', (code, signal) => {
-        entry.exited = true;
-        clearTimeout(entry.verifyTimer);
-        resolve({ code, signal, handoff: entry.handoff, restart: entry.restart, notStarted: entry.notStarted, signalled: entry.signalled });
+        settle({ code, signal, handoff: entry.handoff, restart: entry.restart, notStarted: entry.notStarted, signalled: entry.signalled });
       });
     });
+  }
+
+  /**
+   * Sends start.ts an answer. It may be exiting at that moment: the write then fails (EPIPE), which the callback
+   * takes, so it never comes back as the child's 'error' event.
+   */
+  answer(entry, message) {
+    if (!entry.process.connected) return;
+    try {
+      entry.process.send(message, error => {
+        if (error) this.log(`start.ts did not get ${message.type}: ${error.message}`);
+      });
+    } catch (error) {
+      this.log(`start.ts did not get ${message.type}: ${error.message}`);
+    }
   }
 
   /** Whether `entry` is the start.ts that runs now, still running, while the update is in `phase`. */
@@ -238,14 +267,14 @@ export class Supervisor {
       entry.notStarted = true;
     } else if (message.type === 'committed') {
       if (!this.current(entry, 'starting_new')) {
-        try { entry.process.send({ type: 'port-free' }); } catch { /* exited */ }
+        this.answer(entry, { type: 'port-free' });
         return;
       }
       this.step({ type: 'ok', patch: { willMigrate: message.willMigrate !== false } });
       await this.closeProgressPage();
       // The new start.ts may have ended while the page closed: then the run loop settles the update from `committed`.
       if (!this.current(entry, 'committed')) return;
-      try { entry.process.send({ type: 'port-free' }); } catch { /* exited */ }
+      this.answer(entry, { type: 'port-free' });
       this.step({ type: 'ok' });
       clearTimeout(entry.verifyTimer);
       entry.verifyTimer = setTimeout(() => this.onVerifyLimit(entry), this.verifyLimitMs);

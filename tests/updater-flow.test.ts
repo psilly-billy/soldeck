@@ -50,8 +50,9 @@ if (!target) {
   process.exit(1);
 } else if (control.newStart === 'not-started') {
   // committed was sent, but no port-free came in time: nothing started.
+  // exitAfterMs: it exits later, so the supervisor's port-free reaches it alive (else it is written as it exits).
   process.send({ type: 'committed', willMigrate: control.willMigrate });
-  process.send({ type: 'not-started' }, () => process.exit(1));
+  process.send({ type: 'not-started' }, () => setTimeout(() => process.exit(1), control.exitAfterMs ?? 0));
 } else {
   // Ends by itself after lifeMs (writing .fake/lived), unless it is stopped first.
   const live = () => setTimeout(() => { writeFileSync('.fake/lived', '1'); process.exit(0); }, control.lifeMs);
@@ -313,11 +314,56 @@ describe('timers and messages that belong to one start', { timeout: 60_000 }, ()
     expect(calls.restore).toEqual([]);
   });
 
-  test('a new version that started nothing (no port-free in time) is rolled back, even after committed', async () => {
+  /**
+   * A supervisor whose child reports an IPC error (EPIPE: an answer written to a start.ts that is exiting) right
+   * before it handles the message `type`, as happens when start.ts sends its last message and exits at once.
+   */
+  function withPipeError(sup: Supervisor, type: string): Supervisor {
+    const target = sup as unknown as { onMessage(entry: { process: NodeJS.EventEmitter }, message: { type?: string }): Promise<void> };
+    const original = target.onMessage.bind(sup);
+    target.onMessage = (entry, message) => {
+      if (message?.type === type) entry.process.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }));
+      return original(entry, message);
+    };
+    return sup;
+  }
+
+  for (const [ordering, exitAfterMs] of [['exits at once after its last message', 0], ['is still running when port-free reaches it', 400]] as const) {
+    test(`a new version that started nothing (no port-free in time) is rolled back, even after committed: it ${ordering}`, async () => {
+      control({ newStart: 'not-started', willMigrate: true, exitAfterMs });
+      expect((await supervisor().run()).code).toBe(0);
+      expect(readState(root)).toMatchObject({ phase: 'rolled_back', willMigrate: false });
+      expect(calls.restore).toHaveLength(1);
+    });
+  }
+
+  test('an IPC error from a start.ts that is exiting never ends the run before its last message (not-started)', async () => {
     control({ newStart: 'not-started', willMigrate: true });
-    expect((await supervisor().run()).code).toBe(0);
+    expect((await withPipeError(supervisor(), 'committed').run()).code).toBe(0);
     expect(readState(root)).toMatchObject({ phase: 'rolled_back', willMigrate: false });
-    expect(calls.restore).toHaveLength(1);
+    expect(output.join('\n')).not.toContain('could not be started');
+  });
+
+  test('the same for handoff, restart and ready: each still counts', async () => {
+    control({ newStart: 'ok', willMigrate: true });
+    expect((await withPipeError(supervisor(), 'handoff').run()).code).toBe(0);
+    expect(readState(root)?.phase).toBe('done');
+    rmSync(join(root, '.fake', 'runs.log'), { force: true });
+    writeFileSync(join(root, '.local', 'update', 'state.json'), '{}');
+    control({ newStart: 'ok', willMigrate: true });
+    expect((await withPipeError(supervisor(), 'ready').run()).code).toBe(0);
+    expect(readState(root)?.phase).toBe('done');
+    rmSync(join(root, '.fake', 'runs.log'), { force: true });
+    control({ restart: true });
+    expect((await withPipeError(supervisor(), 'restart').run()).code).toBe(0);
+    expect(runs().map(run => run.target)).toEqual([null, null]);
+  });
+
+  test('a start.ts that cannot be started at all still ends the run with code 1', async () => {
+    control({ handoff: false });
+    const result = await supervisor({ startCommand: () => ({ command: join(root, 'no-such-program'), args: [] }) }).run();
+    expect(result.code).toBe(1);
+    expect(output.join('\n')).toContain('Soldeck could not be started');
   });
 
   test('start.ts asks for a restart when the update failed after the app stopped: the same version starts again', async () => {
