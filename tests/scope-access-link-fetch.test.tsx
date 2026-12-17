@@ -108,6 +108,7 @@ describe('access-link 401 recovery across components', () => {
       'apps/web/src/components/auth-gate.tsx': 1, // checks ACCESS_LINK_REQUIRED_CODE and calls reloadForAccessLink()
       'apps/web/src/app/api/environments/[id]/observe/route.ts': 1, // server-side outbound Google Cloud call
       'apps/web/src/external-resources-api.ts': 1, // server-side outbound Google Cloud call
+      'apps/web/src/update-api.ts': 1, // server-side outbound call to the public GitHub Releases list
     };
     const forbiddenGlobals = new Set(['XMLHttpRequest', 'EventSource']);
 

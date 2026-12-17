@@ -26,7 +26,7 @@ export interface UpdateApiDependencies {
   /** Where `.local/update/` is kept, when not in `rootDir`. */
   cacheDir?: string;
   env: Env;
-  fetch: typeof globalThis.fetch;
+  fetch: typeof fetch;
   now: () => Date;
   inspect: () => Promise<InstallInfo>;
 }
@@ -50,7 +50,7 @@ export function setUpdateApiDependencies(dependencies: Partial<UpdateApiDependen
   install = null;
 }
 
-const refusedInTests: typeof globalThis.fetch = () => Promise.reject(new Error('Tests of the update check inject their own fetch.'));
+const refusedInTests: typeof fetch = () => Promise.reject(new Error('Tests of the update check inject their own fetch.'));
 
 function dependencies(): UpdateApiDependencies {
   const rootDir = injected?.rootDir ?? soldeckFolder();
