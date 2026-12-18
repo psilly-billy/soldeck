@@ -276,6 +276,7 @@ export function LiveItemCard({ item, open, onToggle, focused = false }: {
         <div id={panelId} className="grid gap-3 px-5 pb-4 pl-10">
           <ProgressSteps steps={item.steps} attention={needsAttention} />
           <DiffChips diff={item.diff} />
+          {item.note && <InlineAlert tone="info">{item.note}</InlineAlert>}
           {item.phase === 'recovery_required' ? <RecoveryExplanation item={item} /> : item.errorMessage && (
             <InlineAlert title={item.phase === 'failed' ? 'What went wrong' : undefined}>
               <ErrorText text={item.errorMessage} lines={4} />
@@ -400,6 +401,7 @@ function PrimaryCard({ item, onViewAll, summaryOnly = false, onReviewBelow }: {
       <div className="px-4 pb-3.5 pt-3 sm:pl-[3.75rem] sm:pr-5">
         <ProgressSteps steps={item.steps} attention={needsAction || (summaryOnly && waitsForYou) || waiting} />
         {waiting && <WorkerWaitNote className="mt-2 text-xs text-muted-foreground" />}
+        {item.note && <InlineAlert tone="info" className="mt-2.5">{item.note}</InlineAlert>}
       </div>
 
       {(showDetail || confirmation || recoveryChange) && (

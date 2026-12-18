@@ -409,6 +409,8 @@ export interface LiveItem {
   startedBy?: StartedBy | null;
   /** A structural change that stopped and needs a decision: what broke, in plain words. */
   recovery?: RecoverySummary | null;
+  /** Plain words shown with the status while nothing is needed from the user (a teardown finishing by itself). */
+  note?: string | null;
 }
 
 export function isLiveActive(item: LiveItem): boolean {
@@ -791,17 +793,17 @@ export function liveItemFromTeardown(
   environment: { name: string; protectionTier: 'standard' | 'protected' },
 ): LiveItem {
   const needsApproval = environment.protectionTier === 'protected' || run.status === 'awaiting_confirmation' || run.status === 'discarded';
+  // Waiting for Google Cloud to release the free network: Soldeck finishes by itself, nothing for the user to do.
+  const finishing = isTeardownFinishing(run);
   const labels: (readonly [string, string])[] = [
     ['planning', 'Planning'],
     ...(needsApproval ? [['awaiting_confirmation', 'Approval'] as const] : []),
-    ['destroying', 'Destroying'],
+    ['destroying', finishing ? 'Waiting for Google' : 'Destroying'],
     ['auditing', 'Auditing'],
     ['done', 'Destroyed'],
   ];
   const indexOf = (key: string) => labels.findIndex(([step]) => step === key);
   const failed = run.status === 'failed';
-  // Waiting for Google Cloud to release the free network: Soldeck finishes by itself, nothing for the user to do.
-  const finishing = isTeardownFinishing(run);
   const recovery = run.status === 'recovery_required' && !finishing;
   const destroyed = run.status === 'destroyed';
   // Discarded: nothing was destroyed; it ended at the approval step.
@@ -837,6 +839,8 @@ export function liveItemFromTeardown(
       destructive: true,
       planDigest: run.planDigest ?? null,
     } : null,
+    // The same words as the Danger zone's teardown history.
+    note: finishing ? plainMessage(run.recoveryReason) : null,
   };
 }
 

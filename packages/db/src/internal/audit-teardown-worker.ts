@@ -576,10 +576,14 @@ export async function runAuditTeardownWorker(
                   });
                 if (!again) throw new Error('Environment teardown Operation could not be queued.');
                 if (!networkWaitUntil) {
-                  await appendTeardownAuditLog(client, environment, 'teardown worker', 'environment_teardown_finishing', 'waiting',
+                  await appendTeardownAuditLog(client, environment, 'teardown worker', 'environment_teardown_finishing', 'finishing_teardown',
                     { teardownId, phase: status, until: until.toISOString(), errorMessage: reason });
                 }
               });
+              console.log(`Teardown of environment ${environment.name}: ${networkWaitUntil
+                ? 'Google Cloud still holds its private network.'
+                : 'everything that costs money is deleted; waiting for Google Cloud to let go of its private network.'} `
+                + `Trying again in ${TEARDOWN_NETWORK_RETRY_MS / 60_000} minutes, until about ${until.toISOString().slice(11, 16)} UTC.`);
               return;
             }
             reason = teardownNetworkGaveUpReason();

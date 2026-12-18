@@ -700,7 +700,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
     expect(destroyAttempts.filter(id => id === env.id)).toHaveLength(1);
     const { rows: entries } = await harness.pool.query<{ outcome: string }>(`SELECT outcome FROM audit_log
       WHERE action = 'environment_teardown_finishing' AND details->>'teardownId' = $1`, [started.id]);
-    expect(entries).toEqual([{ outcome: 'waiting' }]);
+    expect(entries).toEqual([{ outcome: 'finishing_teardown' }]);
   });
 
   it('falls back to the user when Google still holds the network at the end of the wait', async () => {
