@@ -25,6 +25,7 @@ import { isApiRoute } from '../apps/web/src/api-route';
 import { MAX_BODY_LIMIT_BYTES } from '../apps/web/src/json-body';
 import { createMemoryGoogleSessionStore, setGoogleSessionDependencies } from '../apps/web/src/google-session';
 import { hasSecurityHeaders } from '../apps/web/src/security-headers';
+import { createAgentKey, revokeAgentKey } from '../packages/core/src/agent-keys';
 import { accessCookie } from './access-cookie';
 
 type Handler = (request: Request, context: { params: Promise<Record<string, string>> }) => Promise<Response> | Response;
@@ -39,6 +40,9 @@ const SETTINGS = new Set(['dynamic', 'runtime', 'revalidate', 'maxDuration', 'fe
 
 interface Route { name: string; path: string; params: Record<string, string>; module: RouteModule }
 let table: Route[] = [];
+/** The agent address takes an agent key where every other route takes the access key (tests/agent-door.test.ts). */
+const AGENT_DOOR = 'agent/mcp';
+let agentKey: { id: string; key: string } | null = null;
 
 beforeAll(async () => {
   for (const [file, load] of Object.entries(routeFiles)) {
@@ -60,9 +64,12 @@ beforeAll(async () => {
   setGoogleSessionDependencies({ accounts, store: createMemoryGoogleSessionStore(null) });
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const made = createAgentKey({ name: 'route table walk', projectId: '00000000-0000-4000-8000-00000000000b' });
+  agentKey = { id: made.record.id, key: made.key };
 }, 120_000);
 
 afterAll(() => {
+  if (agentKey) revokeAgentKey(agentKey.id);
   setGoogleSessionDependencies(null);
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -73,7 +80,8 @@ function handlers(route: Route): [string, Handler][] {
 }
 
 function call(route: Route, method: string, handler: Handler, init: { headers?: Record<string, string>; body?: BodyInit; cookie?: boolean } = {}) {
-  const headers: Record<string, string> = { host: '127.0.0.1:3999', ...(init.cookie === false ? {} : { cookie: accessCookie() }), ...init.headers };
+  const credential: Record<string, string> = route.name === AGENT_DOOR ? { authorization: `Bearer ${agentKey!.key}` } : { cookie: accessCookie() };
+  const headers: Record<string, string> = { host: '127.0.0.1:3999', ...(init.cookie === false ? {} : credential), ...init.headers };
   const request = new Request(`${BASE}/api/${route.path}`, {
     method, headers, body: init.body, ...(init.body instanceof ReadableStream ? { duplex: 'half' } : {}),
   } as RequestInit);
@@ -157,7 +165,10 @@ describe('every API route', () => {
       for (const headers of [{}, { cookie: 'soldeck_access=wrong' }] as Record<string, string>[]) {
         const response = await call(route, method, handler, { cookie: false, headers });
         const body = await response.json().catch(() => null) as { code?: unknown } | null;
-        if (response.status !== 401 || body?.code !== 'access_link_required') {
+        // The agent address asks for an agent key, and refuses any cookie outright.
+        const expected = route.name !== AGENT_DOOR ? [401, 'access_link_required']
+          : headers.cookie ? [403, 'agent_door_browser'] : [401, 'agent_key_required'];
+        if (response.status !== expected[0] || body?.code !== expected[1]) {
           return `answered a request without the access key with ${response.status} ${JSON.stringify(body)?.slice(0, 80)}`;
         }
         const missing = missingHeaders(response);

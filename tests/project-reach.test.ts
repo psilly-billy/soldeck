@@ -297,6 +297,10 @@ describe('what the lists show', () => {
              protected_confirmations, correlation_id, created_at)
           VALUES (gen_random_uuid(), $1, $2, gen_random_uuid(), 'hash', 'grant', 'failed', 'someone@example.com', 'someone@example.com',
             '[]'::jsonb, gen_random_uuid(), clock_timestamp()) RETURNING id`, [ORG, project.id]),
+        agent_proposals: await one(`INSERT INTO agent_proposals
+            (organization_id, agent_key_id, agent_name, cloud_target_id, environment_id, service_name, settings, note, status)
+          VALUES ($1, $4, 'Claude Code', $2, $3, 'api', '{"name":"api"}'::jsonb, '', 'waiting') RETURNING id`,
+        [ORG, project.id, project.environmentId, `key-${tag}`]),
       };
     };
     const inHidden = await seed(onlyA);

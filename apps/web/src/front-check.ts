@@ -22,6 +22,10 @@
  *   its literal form, and only for a plain `GET` or `POST` request. It is answered here
  *   (access-address.ts) and never handed to Next.js, so nothing behind this check has an exemption
  *   from the key;
+ * - the agent address (`/api/agent/mcp`, local-access.ts) is recognised in its literal form only,
+ *   and only there does an agent key take the place of the access key. Every other address
+ *   refuses a request that carries an `Authorization` header, so no other spelling of the agent
+ *   address reaches Next.js with an agent key;
  * - a request without a `Host` header is refused;
  * - it tells the app which address the server accepted the connection on, for the link the app
  *   prints, and answers `/api/access?proof=` so `pnpm start` and `pnpm doctor` can tell this
@@ -44,7 +48,7 @@ import {
 import { ACCESS_FORM_LIMIT_BYTES, answerAccessGet, answerAccessPost } from './access-address';
 import { newRequestId } from './json-body';
 import {
-  ACCESS_KEY_UNAVAILABLE_MESSAGE, ACCESS_LINK_REQUIRED_MESSAGE, checkThisComputerAndUser, devServerRequestRefusal, isDocumentNavigation,
+  ACCESS_KEY_UNAVAILABLE_MESSAGE, ACCESS_LINK_REQUIRED_MESSAGE, AGENT_DOOR_PATH, checkThisComputerAndUser, devServerRequestRefusal, isDocumentNavigation,
   localRefusalResponse, rememberServerAddress, signedRequestConnection,
 } from './local-access';
 import { type PeerLookup, type PeerVerdict, lookUpLoopbackPeer, peerOfConnection } from './loopback-peer';
@@ -159,7 +163,10 @@ export function frontCheck(message: IncomingMessage, env: NodeJS.ProcessEnv = pr
   const method = (message.method ?? '').toUpperCase();
   const isTheAccessAddress = event === 'request' && (method === 'GET' || method === 'POST')
     && (target === ACCESS_LINK_PATH || target.startsWith(`${ACCESS_LINK_PATH}?`));
-  const refusal = checkThisComputerAndUser(request, env, { needsNoKey: isTheAccessAddress });
+  // The agent address, as exactly this text: no query, no other spelling, a plain request. Any
+  // other address refuses a request that carries an `Authorization` header (local-access.ts).
+  const isTheAgentDoor = event === 'request' && target === AGENT_DOOR_PATH;
+  const refusal = checkThisComputerAndUser(request, env, { needsNoKey: isTheAccessAddress, agentDoor: isTheAgentDoor });
   const kind = isApiAddress(new URL(request.url).pathname) ? 'api' : 'page';
   // Before a request is asked for the key: a page view of such an address gets no "Continue" page
   // and no "link this browser" page that would lead back to it. (When Soldeck cannot work at all,

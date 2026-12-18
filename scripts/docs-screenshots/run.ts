@@ -40,7 +40,7 @@ const VIEWPORT = { width: 1440, height: 900 };
  * them, so the script stops instead of taking wrong pictures. After a migration: check those writes against
  * the new schema, then raise this number.
  */
-const WRITTEN_FOR_SCHEMA = 64;
+const WRITTEN_FOR_SCHEMA = 65;
 
 function parseArguments(argv: string[]) {
   const options = { out: path.join(ROOT_DIR, 'docs', 'images'), only: null as string[] | null, server: 'dev', keepOnFailure: false };

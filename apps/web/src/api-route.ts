@@ -15,7 +15,8 @@
  *    page for a page view), before any byte of its body is read.
  * 4. "This user": the access key (local-access.ts). 401 `access_link_required` without it. No
  *    route is exempt: the one address that needs no key is answered by the check in front of the
- *    server and has no route file (front-check.ts).
+ *    server and has no route file (front-check.ts). The agent address alone asks for an agent key
+ *    instead (`options.agentDoor`); every other route refuses a request with an agent key.
  * 5. The address must be readable: a path with a segment that is not valid percent-encoding is
  *    answered 400, the same for every account and before any account is looked at. So the
  *    account-scope guard (project-scope.ts) never has to read a path it cannot decode.
@@ -120,6 +121,13 @@ export interface ApiRouteOptions {
    * name (a Secret value of 64 KiB). Default: the body size and that it is the most the address takes.
    */
   tooLargeMessage?: string;
+  /**
+   * True for the agent address only (apps/web/src/app/api/agent/mcp/route.ts): step 4 then asks for
+   * a valid agent key and refuses the access key, a browser's headers and any cookie
+   * (`agentDoorRefusal`, local-access.ts). Every other route refuses an agent key. The route checks
+   * the key again itself. tests/agent-door-routes.test.ts fails when another route says this.
+   */
+  agentDoor?: true;
 }
 
 export { newRequestId, REQUEST_ID_HEADER } from './json-body';
@@ -247,7 +255,7 @@ export function apiRoute<Context = unknown>(
 
   async function pipeline(request: Request, context: Context, state: RequestContext): Promise<Response> {
     // Steps 2 to 4, one function. It takes no word from the request about which address needs no key.
-    const refusal = checkThisComputerAndUser(request);
+    const refusal = checkThisComputerAndUser(request, process.env, { agentDoor: options.agentDoor === true });
     if (refusal) return localRefusalResponse(request, refusal);
     if (!hasReadableAddress(request.url)) return unreadableAddressResponse()!;
     const body = await bufferBody(request, limit, options.tooLargeMessage);

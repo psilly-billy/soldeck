@@ -23,6 +23,10 @@
  * front of the server knows that address, and it answers it itself (access-address.ts); nothing
  * behind it has an exemption to give.
  *
+ * Exactly one address takes an agent key (packages/core/src/agent-keys.ts) instead of the access
+ * key: the agent address (`AGENT_DOOR_PATH`), and only when the caller says so (`agentDoor`). Every
+ * other request that carries an `Authorization` header is refused.
+ *
  * Kept free of imports from the rest of the app (no database): the proxy loads it for every request.
  */
 import { AuthorizationError } from '../../../packages/core/src/actor';
@@ -31,6 +35,7 @@ import {
   createAccessLinkTicket, DEV_TOOLS_SETTING, devServerAddressKind, devToolsWanted, readOrCreateAccessKey, safeLocalPath,
   signedAccessRequestConnection,
 } from '../../../packages/core/src/local-access-key';
+import { AGENT_KEY_PATTERN, type AgentKeyRecord, findAgentKeyByPresentedKey } from '../../../packages/core/src/agent-keys';
 import { browserOpeningUnavailable, openInBrowser } from '../../../packages/core/src/local-access-open';
 import { FRAME_ANCESTORS_NONE, newNonce } from './security-headers';
 
@@ -257,7 +262,8 @@ export type LocalRefusal =
   | { reason: 'host'; status: 403; message: string }
   | { reason: 'cross_site'; status: 403; message: string }
   | { reason: 'access_key_unavailable'; status: 503; message: string }
-  | { reason: 'access_link_required'; status: 401; message: string };
+  | { reason: 'access_link_required'; status: 401; message: string }
+  | { reason: 'agent_door'; status: 401 | 403 | 405; message: string; code: AgentDoorCode };
 
 const keyProblemHolder = globalThis as typeof globalThis & { __soldeckKeyProblem?: { message: string; at: number } };
 
@@ -335,6 +341,73 @@ export interface LocalCheckOptions {
    * so nothing behind that check can be reached without the key under any address.
    */
   needsNoKey?: boolean;
+  /**
+   * True for the agent address only (`AGENT_DOOR_PATH`): the request must then carry a valid agent
+   * key and nothing of a browser or of this user's own key (`agentDoorRefusal`), instead of the
+   * access key. The check in front of the server says so for the literal address only, the proxy
+   * for that path, and `apiRoute` only for the one route that opts in (`agentDoor: true`). Without
+   * it, a request that carries an `Authorization` header is refused, whatever else it carries.
+   */
+  agentDoor?: boolean;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * The agent address
+ * --------------------------------------------------------------------------------------------- */
+
+/** The one address an agent key opens, matched as this exact text and nothing else. */
+export const AGENT_DOOR_PATH = '/api/agent/mcp';
+
+export type AgentDoorCode = 'agent_key_required' | 'agent_key_invalid' | 'agent_door_browser' | 'agent_key_not_here' | 'agent_door_method';
+
+const AGENT_KEY_NOT_HERE_MESSAGE = 'This address does not take an Authorization header. An agent key opens the agent address only.';
+const AGENT_DOOR_BROWSER_MESSAGE =
+  'The agent address takes an agent key and nothing else: no cookie, no Origin, no Sec-Fetch headers, no Soldeck signature.';
+
+function agentDoorRefused(status: 401 | 403 | 405, code: AgentDoorCode, message: string): LocalRefusal {
+  return { reason: 'agent_door', status, code, message };
+}
+
+/**
+ * The agent key a request presents, as `Authorization: Bearer soldeck_agent_…` (one header, the
+ * scheme in any case), or null.
+ */
+function presentedAgentKey(request: Request): string | null {
+  const match = /^bearer ([^\s,]+)$/i.exec(request.headers.get('authorization') ?? '');
+  return match && AGENT_KEY_PATTERN.test(match[1]!) ? match[1]! : null;
+}
+
+/** The record of the valid agent key the request carries, or null. Reads the key file each time. */
+export function agentKeyOfRequest(request: Request): AgentKeyRecord | null {
+  const presented = presentedAgentKey(request);
+  return presented ? findAgentKeyByPresentedKey(presented) : null;
+}
+
+/**
+ * What the agent address demands, after "this computer" and "not another page" passed:
+ *
+ * - nothing a browser or this user's own tools send: no `Cookie` at all, no `Origin`, no
+ *   `Sec-Fetch-*` header, no Soldeck signature (403). Browsers send `Origin` with every POST that
+ *   is not a plain form and `Sec-Fetch-*` with every request; MCP clients (Claude Code checked)
+ *   send none of them;
+ * - a valid agent key (401 without one);
+ * - `POST` (405 otherwise; asked after the key, so the address says nothing to a caller without one).
+ */
+export function agentDoorRefusal(request: Request): LocalRefusal | null {
+  const headers = request.headers;
+  let browserHeader = headers.has('cookie') || headers.has('origin') || headers.has(ACCESS_SIGNATURE_HEADER);
+  headers.forEach((_value, name) => {
+    if (name.toLowerCase().startsWith('sec-fetch-')) browserHeader = true;
+  });
+  if (browserHeader) return agentDoorRefused(403, 'agent_door_browser', AGENT_DOOR_BROWSER_MESSAGE);
+  if (!headers.has('authorization')) {
+    return agentDoorRefused(401, 'agent_key_required', 'This address needs an agent key: Authorization: Bearer <key>.');
+  }
+  if (!agentKeyOfRequest(request)) {
+    return agentDoorRefused(401, 'agent_key_invalid', 'This agent key is not valid. It may have been revoked, or the access key was reset.');
+  }
+  if (request.method.toUpperCase() !== 'POST') return agentDoorRefused(405, 'agent_door_method', 'The agent address accepts POST only.');
+  return null;
 }
 
 /**
@@ -363,6 +436,11 @@ export function checkThisComputerAndUser(
       ? { reason: 'access_link_required', status: 401, message: ACCESS_LINK_REQUIRED_MESSAGE }
       : { reason: 'cross_site', status: 403, message: CROSS_SITE_MESSAGE };
   }
+  if (options.agentDoor === true) return agentDoorRefusal(request);
+  // Nothing of Soldeck's own sends this header to Soldeck: here it can only be an agent key sent
+  // to an address it does not open (or something sent by mistake). Refused before anything else,
+  // the address that needs no key included.
+  if (request.headers.has('authorization')) return agentDoorRefused(403, 'agent_key_not_here', AGENT_KEY_NOT_HERE_MESSAGE);
   if (options.needsNoKey === true) return null;
   try {
     if (requestCarriesAccessKey(request)) return null;
@@ -772,9 +850,12 @@ export function localRefusalResponse(request: Request, refusal: LocalRefusal, pa
     return notLinkedPage({ next: localAddress(request) });
   }
   const code = refusal.reason === 'access_link_required' ? ACCESS_LINK_REQUIRED_CODE
-    : refusal.reason === 'access_key_unavailable' ? ACCESS_KEY_UNAVAILABLE_CODE : undefined;
+    : refusal.reason === 'access_key_unavailable' ? ACCESS_KEY_UNAVAILABLE_CODE
+      : refusal.reason === 'agent_door' ? refusal.code : undefined;
   if (isApiPath(pathname) || code) {
-    return Response.json({ error: refusal.message, ...(code ? { code } : {}) }, { status: refusal.status, headers: { 'Cache-Control': NO_STORE } });
+    return Response.json({ error: refusal.message, ...(code ? { code } : {}) }, {
+      status: refusal.status, headers: { 'Cache-Control': NO_STORE, ...(refusal.status === 405 ? { Allow: 'POST' } : {}) },
+    });
   }
   return new Response(`${refusal.message}\n`, {
     status: refusal.status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': NO_STORE },
