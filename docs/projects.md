@@ -127,11 +127,10 @@ Open environment **Settings → Danger zone**.
 
 This deletes every managed resource in the environment and its data, then runs a cost scan for anything billable left. Resources marked **Existing in GCP** are never touched.
 
-1. If a database has deletion protection on, turn it off and apply that first (on a Protected environment, switch to Standard first). See [Databases](databases.md#delete-a-database).
-2. Choose **Tear down all resources**.
-3. For databases, choose whether to keep a final backup.
-4. If Soldeck's buckets hold files, confirm by name and number ("Tearing down production deletes bucket uploads with the 124 files in it…").
-5. Confirm:
+1. Choose **Tear down all resources**.
+2. For databases, choose whether to keep a final backup. For each database with deletion protection on, tick "Database `<name>` has deletion protection on. Turn it off and delete `<name>` with this teardown." Soldeck turns it off just before it deletes that database. On a Protected environment Soldeck never deletes such a database: switch to Standard first. See [Databases](databases.md#delete-a-database).
+3. If Soldeck's buckets hold files, confirm by name and number ("Tearing down production deletes bucket uploads with the 124 files in it…").
+4. Confirm:
 
 | Environment | What you do | What happens |
 |---|---|---|
@@ -217,9 +216,10 @@ The teardown API answers `remainingBillableCount: null` when the remaining resou
 | A project is not in the chooser | Add it by ID. If Soldeck says Google does not show it, check the ID and your role. |
 | **Project created, billing not linked** | Link billing in the console, then **Check again**. |
 | "Your Google account has not accepted the Google Cloud Terms of Service yet" (or "Google Cloud needs you to accept its terms once before APIs can be turned on…") | Click **Open Google's terms page** in Soldeck (or open [Google's terms page](https://console.developers.google.com/terms/cloud), making sure Google shows the account Soldeck uses), accept the terms, then try again. **Set up Google Cloud for me** walks you through it. |
-| A teardown stops with "Deletion protection is on for the database …" | Turn deletion protection off, apply, then tear down again. |
+| A teardown is refused with "Database … has deletion protection on. Nothing was deleted…" | Tick the named checkbox in the teardown dialog (or send `turnOffDeletionProtection` with the names). On a Protected environment, switch to Standard first. |
 | **Teardown recovery required** | The teardown stopped (see below). Read the reason in Activity, check Google Cloud, and choose a recovery action or **Prepare teardown again**. See [Fix a change that waits or failed: teardown](fix-changes.md#teardown). |
-| "Environment teardown is incomplete … Google advises waiting one to two hours…" | Only network pieces are left. Wait, then **Prepare teardown again**. See [Databases](databases.md#private-network-cleanup). |
+| **Finishing teardown** | Only the free private network is left, held by Google for up to about two hours after Cloud Run is deleted. Soldeck finishes by itself. See [Fix a change that waits or failed: teardown](fix-changes.md#teardown). |
+| "Environment teardown is incomplete … Google advises waiting one to two hours…" | Only network pieces are left, held by something other than a deleted Cloud Run service. Wait, then **Prepare teardown again**. See [Databases](databases.md#private-network-cleanup). |
 | An old project still shows **Not checked yet** | Choose **Check again**. |
 
 ## How it works

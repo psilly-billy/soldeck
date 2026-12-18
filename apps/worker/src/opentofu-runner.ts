@@ -130,7 +130,8 @@ import {
   assertNoStoppedDatabaseUpdate,
   assertNoWorkloadOrBucketReplacement,
   assertSqlDeletionAllowed,
-  liftedProtectionLine,
+  confirmedProtectionLifts,
+  liftedProtectionLines,
   collapseInstallLabelOnlyUpdates,
   parseOpenTofuPlan,
 } from './opentofu-plan-checks';
@@ -384,9 +385,9 @@ ${line}`).join('');
 ${describeServiceRollout(rollout)}`).join('');
       if (diff.diffSummary.toDestroy > 0 || requiresExistingNetwork ||
           planLines.some(line => /^(- Delete|-\/\+ Replace) Database( |$)/.test(line))) {
-        const lifted = assertSqlDeletionAllowed(approved, true, requiresExistingNetwork,
-          leftoverDatabases(environment.appliedDatabaseWorkloads ?? [], environment.attemptedSpecs ?? []));
-        diff.planOutput += lifted.map(name => `\n${liftedProtectionLine(name)}`).join('');
+        const leftover = leftoverDatabases(environment.appliedDatabaseWorkloads ?? [], environment.attemptedSpecs ?? []);
+        const lifted = assertSqlDeletionAllowed(approved, true, requiresExistingNetwork, leftover, confirmedProtectionLifts(environment));
+        diff.planOutput += liftedProtectionLines(approved, true, lifted, leftover).map(line => `\n${line}`).join('');
         assertNoLockedBucketDeletion(approved, true);
       }
       const iamPlan = computeDesiredCloudSqlIamMembers(environment, resources);
@@ -603,6 +604,9 @@ ${describeServiceRollout(rollout)}`).join('');
       const sqlDeletions = plannedSqlDeletions(approved);
       const sqlChoices = sqlDeletions.primaries.length
         ? requireDeletionChoices(sqlDeletions.primaries, environment.databaseDeletions) : null;
+      // Checked again before anything is deleted: only instances still allowed have their protection turned off.
+      const stillLeftover = leftoverDatabases(environment.appliedDatabaseWorkloads ?? [], environment.attemptedSpecs ?? []);
+      const unprotect = new Set(assertSqlDeletionAllowed(approved, true, false, stillLeftover, confirmedProtectionLifts(environment)));
       // Last check before acting: the state marker must not name another install.
       await assertInstallMarkerAllows(store, environment, environment.confirmedOverrides);
       // A preview made without reading (an API its resources need was off) turns the APIs on first, so
@@ -663,7 +667,7 @@ ${describeServiceRollout(rollout)}`).join('');
           heartbeat.signal.throwIfAborted();
           if (!hasLiveExecutorLease(launch)) throw new Error('The executor lease expired before OpenTofu could start.');
           applied = sqlChoices || this.connectionRemovals(approved).length
-            ? this.applyAfterSqlDeletion(environment.projectId, run, token, approved, sqlDeletions, sqlChoices ?? new Map(), heartbeat.signal, false)
+            ? this.applyAfterSqlDeletion(environment.projectId, run, token, approved, sqlDeletions, sqlChoices ?? new Map(), heartbeat.signal, false, unprotect)
             : run(['apply', '-auto-approve', '-input=false', '-lock-timeout=60s', planFile], heartbeat.signal);
         } catch (error) {
           await heartbeat.stop();

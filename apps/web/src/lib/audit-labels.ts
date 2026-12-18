@@ -81,6 +81,7 @@ const ACTION_LABELS: Record<string, string> = {
   environment_teardown_failed: 'Tear down environment',
   environment_teardown_recovery_requested: 'Request teardown recovery',
   environment_teardown_recovery_required: 'Check teardown recovery',
+  environment_teardown_finishing: 'Finish teardown when Google releases the network',
 
   // Structural changes & blueprints
   blueprint_launch: 'Launch blueprint',
@@ -325,6 +326,7 @@ const ACTION_CATEGORIES: Record<string, ActivityEventCategory> = {
   environment_teardown_failed: 'infrastructure',
   environment_teardown_recovery_requested: 'infrastructure',
   environment_teardown_recovery_required: 'infrastructure',
+  environment_teardown_finishing: 'infrastructure',
   blueprint_launch: 'infrastructure',
   blueprint_setup_completed: 'infrastructure',
   blueprint_setup_failed: 'infrastructure',
@@ -440,7 +442,8 @@ const ACTION_FILTER_GROUPS: Record<string, { label?: string; members: readonly s
     ],
   },
   environment_teardown_completed: {
-    members: ['environment_teardown_requested', 'environment_teardown_planned', 'environment_teardown_confirmed', 'environment_teardown_failed'],
+    members: ['environment_teardown_requested', 'environment_teardown_planned', 'environment_teardown_confirmed', 'environment_teardown_failed',
+      'environment_teardown_finishing'],
   },
   environment_teardown_recovery_requested: {
     label: 'Recover environment teardown', members: ['environment_teardown_recovery_required'],

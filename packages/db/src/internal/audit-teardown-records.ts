@@ -39,6 +39,11 @@ export interface TeardownJob {
   recoveries?: number;
   /** Times this teardown already waited because Google was too busy to answer (`TEARDOWN_GOOGLE_BUSY_RETRIES`). */
   waitedForGoogle?: number;
+  /**
+   * Set on the tries of a teardown that waits for Google Cloud to release its free network (with
+   * `reconcilePlanRef`): until when Soldeck tries by itself (`TEARDOWN_NETWORK_WAIT_LIMIT_MS`).
+   */
+  networkWaitUntil?: string;
 }
 
 export interface TargetEnvironment extends Environment {
@@ -338,6 +343,7 @@ export async function appendTeardownAuditLog(
     | 'environment_teardown_preview_outdated'
     | 'environment_teardown_recovery_requested'
     | 'environment_teardown_recovery_required'
+    | 'environment_teardown_finishing'
     | 'environment_teardown_completed'
     | 'environment_teardown_failed',
   outcome: string,

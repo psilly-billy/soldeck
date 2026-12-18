@@ -351,7 +351,7 @@ export function WorkspaceProvider({
   }, [base, refresh]);
 
   const removeResource = useCallback(async (resource: WorkspaceResource, nameConfirmation?: string,
-    databaseBackup?: DatabaseDeletionBackup) => {
+    databaseBackup?: DatabaseDeletionBackup, turnOffDeletionProtection = false) => {
     const result = resource.kind === 'service'
       ? await sendWithOverrides<{ deleted?: boolean }>(`${base}/services`, { serviceId: resource.id, ...DELETE_CONFIRMED }, { method: 'DELETE' })
       : resource.kind === 'bucket'
@@ -363,7 +363,10 @@ export function WorkspaceProvider({
         : resource.kind === 'database'
           ? await sendWithOverrides<{ deleted?: boolean }>(
             `${base}/databases?resourceId=${encodeURIComponent(resource.id)}`,
-            { databaseNameConfirmation: nameConfirmation ?? '', ...(databaseBackup ? { backup: databaseBackup } : {}) },
+            {
+              databaseNameConfirmation: nameConfirmation ?? '', ...(databaseBackup ? { backup: databaseBackup } : {}),
+              ...(turnOffDeletionProtection ? { turnOffDeletionProtection: true } : {}),
+            },
             { method: 'DELETE' },
           )
         : await sendWithOverrides<{ deleted?: boolean }>(
@@ -450,9 +453,14 @@ export function WorkspaceProvider({
     await refresh();
   }, [notify, refresh]);
 
-  const requestTeardown = useCallback(async (databaseBackup?: DatabaseDeletionBackup) => {
-    // An environment with databases needs the backup choice; the server refuses the teardown without it.
-    await sendWithOverrides(`${base}/teardown`, { ...(databaseBackup ? { databaseBackup } : {}), ...DELETE_CONFIRMED });
+  const requestTeardown = useCallback(async (databaseBackup?: DatabaseDeletionBackup, turnOffDeletionProtection: readonly string[] = []) => {
+    // An environment with databases needs the backup choice, and each database with deletion protection
+    // on its own confirmation; the server refuses the teardown without them.
+    await sendWithOverrides(`${base}/teardown`, {
+      ...(databaseBackup ? { databaseBackup } : {}),
+      ...(turnOffDeletionProtection.length ? { turnOffDeletionProtection } : {}),
+      ...DELETE_CONFIRMED,
+    });
     await refresh();
   }, [base, refresh]);
 

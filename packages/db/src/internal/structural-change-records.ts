@@ -323,7 +323,8 @@ export async function confirmedDatabaseDeletions(db: Pool | PoolClient, organiza
   [organizationId, environmentId]);
   return rows.flatMap(({ name, deletionChoice }): CloudSqlInstanceDeletion[] => {
     const choice = parseStoredDeletionChoice(deletionChoice);
-    return choice ? [{ instanceName: name, backup: choice.backup }] : [];
+    return choice ? [{ instanceName: name, backup: choice.backup,
+      ...(choice.turnOffDeletionProtection ? { turnOffDeletionProtection: true as const } : {}) }] : [];
   });
 }
 

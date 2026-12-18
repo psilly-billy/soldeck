@@ -56,7 +56,12 @@ describe('parsing the database delete request', () => {
     expect(() => parseDatabaseDeleteRequest({ databaseNameConfirmation: 'orders', backup: { mode: 'none', retentionDays: 3 } }, 'orders'))
       .toThrow('takes no other settings');
     expect(parseDatabaseDeleteRequest({ databaseNameConfirmation: 'orders', backup: { mode: 'final_backup', retentionDays: 365 } }, 'orders'))
-      .toEqual({ databaseNameConfirmation: 'orders', backup: { mode: 'final_backup', retentionDays: 365, keepExistingBackups: false } });
+      .toEqual({ databaseNameConfirmation: 'orders', backup: { mode: 'final_backup', retentionDays: 365, keepExistingBackups: false },
+        turnOffDeletionProtection: false });
+    expect(parseDatabaseDeleteRequest({ databaseNameConfirmation: 'orders', backup: finalBackup, turnOffDeletionProtection: true }, 'orders')
+      .turnOffDeletionProtection).toBe(true);
+    expect(() => parseDatabaseDeleteRequest({ databaseNameConfirmation: 'orders', backup: finalBackup, turnOffDeletionProtection: 'yes' }, 'orders'))
+      .toThrow('Send turnOffDeletionProtection as true or false.');
     expect(parseDatabaseDeleteRequest({ databaseNameConfirmation: 'orders', backup: { mode: 'none' } }, 'orders').backup).toEqual({ mode: 'none' });
   });
 });

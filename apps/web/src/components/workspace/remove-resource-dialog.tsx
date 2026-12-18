@@ -45,6 +45,7 @@ function RemoveForm({ resource, pending, setPending }: {
   const { askRemove, removeResource, protectedEnvironment, environment, target, locked, lockReason } = useWorkspace();
   const [typed, setTyped] = useState('');
   const [backupChoice, setBackupChoice] = useState<BackupChoiceState>(INITIAL_BACKUP_CHOICE);
+  const [turnOff, setTurnOff] = useState(false);
   const [error, setError] = useState('');
   const inputId = useId();
 
@@ -52,7 +53,11 @@ function RemoveForm({ resource, pending, setPending }: {
   const dataLoss = DATA_LOSS[resource.kind];
   const scheduled = resource.kind === 'job' && specText(resource.managed?.spec?.schedule) !== null;
   const databaseBackup = resource.kind === 'database' ? backupFromChoice(backupChoice) : null;
-  const confirmed = (!dataLoss || typed === resource.name) && (resource.kind !== 'database' || databaseBackup !== null);
+  // Deletion protection on: one named checkbox lets Soldeck turn it off and delete in one go (the server
+  // asks for it too). In a Protected environment a protected database is never deleted.
+  const deletionProtected = resource.kind === 'database' && resource.provisioned && resource.managed?.appliedSpec?.deletionProtection === true;
+  const confirmed = (!dataLoss || typed === resource.name) && (resource.kind !== 'database' || databaseBackup !== null)
+    && (!deletionProtected || protectedEnvironment || turnOff);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -60,7 +65,7 @@ function RemoveForm({ resource, pending, setPending }: {
     setPending(true);
     setError('');
     try {
-      if (resource.kind === 'database' && databaseBackup) await removeResource(resource, typed, databaseBackup);
+      if (resource.kind === 'database' && databaseBackup) await removeResource(resource, typed, databaseBackup, deletionProtected && turnOff);
       else await removeResource(resource, resource.kind === 'bucket' ? typed : undefined);
       askRemove(null);
     } catch (failure) {
@@ -109,10 +114,19 @@ function RemoveForm({ resource, pending, setPending }: {
           After the deletion, the final backup is listed under Resources, Databases, in “Backups of deleted databases”.
         </p>
       )}
-      {resource.kind === 'database' && resource.provisioned && (
+      {deletionProtected && !protectedEnvironment && (
+        <label className="flex items-start gap-2 text-[13px] leading-relaxed text-foreground" data-testid="turn-off-protection">
+          <input type="checkbox" className="mt-1" checked={turnOff} disabled={pending} onChange={event => setTurnOff(event.target.checked)} />
+          <span>
+            Database <span className="font-mono">{resource.name}</span> has deletion protection on. Turn it off and delete{' '}
+            <span className="font-mono">{resource.name}</span>.
+          </span>
+        </label>
+      )}
+      {resource.kind === 'database' && resource.provisioned && protectedEnvironment && (
         <p className="text-xs leading-relaxed text-muted-foreground">
-          If deletion protection is on, turn it off first: edit the database, untick Deletion protection and apply.
-          In a Protected environment, switch the environment to Standard first. Wait for that change to apply before removing the instance.
+          Soldeck never deletes a database with deletion protection on in a Protected environment. Switch the environment to
+          Standard first and wait for that change to apply before removing the instance.
         </p>
       )}
 

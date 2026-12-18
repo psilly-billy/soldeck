@@ -23,22 +23,33 @@ export interface DatabaseDeletionChoice {
   backup: DatabaseDeletionBackup;
   confirmedBy: string;
   confirmedAt: string;
+  /**
+   * The user confirmed, by name, that Soldeck turns this database's deletion protection off just
+   * before it deletes it (a checkbox in the delete or teardown dialog). Never set in a Protected
+   * environment, where Soldeck never deletes a database with deletion protection on.
+   */
+  turnOffDeletionProtection?: true;
 }
 
 /** One Cloud SQL instance the worker may delete, with the choice that was confirmed for it. */
 export interface CloudSqlInstanceDeletion {
   instanceName: string;
   backup: DatabaseDeletionBackup;
+  /** See `DatabaseDeletionChoice.turnOffDeletionProtection`. */
+  turnOffDeletionProtection?: true;
 }
 
 export interface DatabaseDeleteRequest {
   databaseNameConfirmation: string;
   backup: DatabaseDeletionBackup;
+  /** True when the request confirms turning deletion protection off first (`"turnOffDeletionProtection": true`). */
+  turnOffDeletionProtection: boolean;
 }
 
 export class DatabaseDeleteRequestError extends Error {
   readonly status = 400;
-  constructor(readonly code: 'database_name_confirmation_required' | 'backup_choice_required' | 'invalid_backup_choice',
+  constructor(readonly code: 'database_name_confirmation_required' | 'backup_choice_required' | 'invalid_backup_choice'
+    | 'deletion_protection_confirmation_required',
     message: string) {
     super(message);
     this.name = 'DatabaseDeleteRequestError';
@@ -89,10 +100,30 @@ export function parseDatabaseDeleteRequest(input: unknown, instanceName: string)
     throw new DatabaseDeleteRequestError('database_name_confirmation_required',
       `Enter "${instanceName}" exactly to delete this database.`);
   }
-  if (Object.keys(body).some(key => key !== 'databaseNameConfirmation' && key !== 'backup')) {
+  if (Object.keys(body).some(key => !['databaseNameConfirmation', 'backup', 'turnOffDeletionProtection'].includes(key))) {
     throw new DatabaseDeleteRequestError('invalid_backup_choice', 'The delete request has an unknown setting.');
   }
-  return { databaseNameConfirmation: instanceName, backup: parseDatabaseDeletionBackup(body.backup) };
+  if (body.turnOffDeletionProtection !== undefined && typeof body.turnOffDeletionProtection !== 'boolean') {
+    throw new DatabaseDeleteRequestError('invalid_backup_choice', 'Send turnOffDeletionProtection as true or false.');
+  }
+  return {
+    databaseNameConfirmation: instanceName, backup: parseDatabaseDeletionBackup(body.backup),
+    turnOffDeletionProtection: body.turnOffDeletionProtection === true,
+  };
+}
+
+/**
+ * The databases a teardown request confirms turning deletion protection off for
+ * (`"turnOffDeletionProtection": ["orders-db"]`). Missing means none.
+ */
+export function parseTeardownProtectionConsent(input: unknown): Set<string> {
+  const value = plainObject(input)?.turnOffDeletionProtection;
+  if (value === undefined) return new Set();
+  if (!Array.isArray(value) || value.some(name => typeof name !== 'string' || !name)) {
+    throw new DatabaseDeleteRequestError('invalid_backup_choice',
+      'Send turnOffDeletionProtection as a list of database names.');
+  }
+  return new Set(value as string[]);
 }
 
 /** Reads a stored choice back strictly; anything malformed counts as no choice. */
@@ -100,7 +131,10 @@ export function parseStoredDeletionChoice(value: unknown): DatabaseDeletionChoic
   const stored = plainObject(value);
   if (!stored || typeof stored.confirmedBy !== 'string' || typeof stored.confirmedAt !== 'string') return null;
   try {
-    return { backup: parseDatabaseDeletionBackup(stored.backup), confirmedBy: stored.confirmedBy, confirmedAt: stored.confirmedAt };
+    return {
+      backup: parseDatabaseDeletionBackup(stored.backup), confirmedBy: stored.confirmedBy, confirmedAt: stored.confirmedAt,
+      ...(stored.turnOffDeletionProtection === true ? { turnOffDeletionProtection: true as const } : {}),
+    };
   } catch {
     return null;
   }
@@ -176,14 +210,31 @@ function listNames(names: readonly string[]): string {
 }
 
 /**
- * Why a teardown is refused while a database has deletion protection on, naming each such database
- * and what to do (deletion protection stops every delete, Soldeck's included, until it is turned off).
+ * Why a teardown or a delete is refused when a database with deletion protection on was not
+ * confirmed: names each one and the confirmation that lets Soldeck turn the protection off itself.
  */
-export function deletionProtectionTeardownRefusal(databaseNames: readonly string[]): string {
+export function deletionProtectionConsentRequired(databaseNames: readonly string[], teardown: boolean): string {
   const one = databaseNames.length === 1;
-  return `Deletion protection is on for the ${one ? 'database' : 'databases'} ${listNames(databaseNames)}, so ${one ? 'it' : 'they'} `
-    + `cannot be deleted. Turn it off first: edit ${one ? 'the database' : 'each database'}, untick Deletion protection and apply. `
-    + 'Then tear down the Environment again.';
+  const names = listNames(databaseNames);
+  return `${one ? 'Database' : 'Databases'} ${names} ${one ? 'has' : 'have'} deletion protection on. Nothing was deleted. `
+    + `Confirm that Soldeck turns deletion protection off and deletes ${one ? 'it' : 'them'}`
+    + `${teardown ? ' with this teardown' : ''} (the checkbox in the dialog, or "turnOffDeletionProtection" in an API request).`;
+}
+
+/**
+ * Why a database with deletion protection on is never deleted in a Protected environment, where the
+ * protection is always on: this rule cannot be confirmed past.
+ */
+export function protectedEnvironmentDatabaseRefusal(databaseNames: readonly string[], environmentName: string): string {
+  const one = databaseNames.length === 1;
+  return `${environmentName} is a Protected environment: deletion protection is always on for its databases, and Soldeck never `
+    + `deletes ${one ? 'the database' : 'the databases'} ${listNames(databaseNames)} there. Switch the environment to Standard `
+    + '(Settings, Change protection) and wait for that change to apply first.';
+}
+
+/** The preview line for a database whose deletion protection the user confirmed Soldeck turns off. */
+export function confirmedProtectionLine(name: string): string {
+  return `Database ${name} has deletion protection on. You confirmed that Soldeck turns it off just before it deletes ${name}.`;
 }
 
 /** The data of the databases a teardown deletes, in words that agree with how many there are. */

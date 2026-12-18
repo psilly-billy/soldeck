@@ -36,7 +36,8 @@ import { isUuid } from '../../core/src/applications';
 import { databaseNameMatchesSql } from './database-targets';
 import type { DatabaseSpec } from '../../core/src/managed-extras';
 import {
-  DatabaseDeleteRequestError, type DatabaseDeletionBackup, type DatabaseDeletionChoice,
+  DatabaseDeleteRequestError, deletionProtectionConsentRequired, protectedEnvironmentDatabaseRefusal,
+  type DatabaseDeleteRequest, type DatabaseDeletionBackup, type DatabaseDeletionChoice,
 } from '../../core/src/database-deletion';
 import {
   EnvironmentLockedError, InvalidConfirmationError, InvalidManagedResource, type ChangeApproval,
@@ -667,16 +668,27 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
      * recorded in the audit entry once accepted.
      */
     removeResource(environmentId: string, resourceId: string, accepts: (resource: ManagedResource) => boolean,
-      databaseBackupFor?: (resource: ManagedResource) => DatabaseDeletionBackup, confirmOverrides?: ReadonlySet<string>,
+      databaseDeleteFor?: (resource: ManagedResource) => Pick<DatabaseDeleteRequest, 'backup' | 'turnOffDeletionProtection'>,
+      confirmOverrides?: ReadonlySet<string>,
       bucketWarnings: readonly (OverridableWarning | null)[] = [], bucketCounted?: CountedBucket) {
-      const auditDetails: { databaseBackup?: DatabaseDeletionBackup; acceptedOverrides?: string[]; bucketFiles?: AuditedBucketFiles } = {};
-      return requestChange(environmentId, 'destroy', async client => {
+      const auditDetails: {
+        databaseBackup?: DatabaseDeletionBackup; acceptedOverrides?: string[]; bucketFiles?: AuditedBucketFiles;
+        turnOffDeletionProtection?: true;
+      } = {};
+      return requestChange(environmentId, 'destroy', async (client, environment) => {
         const { appliedSpec, ...resource } = await findRemovableResource(client, environmentId, resourceId, accepts);
-        if (resource.resourceType === 'database' && appliedSpec?.deletionProtection === true) {
-          throw new InvalidManagedResource('Apply database settings with deletion protection disabled before removing the database.');
+        const request = resource.resourceType === 'database' ? databaseDeleteFor?.(resource) : undefined;
+        // Deletion protection on: deleted only when the request confirms turning it off (a checkbox in the
+        // delete dialog), and never in a Protected environment.
+        const protectedDatabase = resource.resourceType === 'database' && appliedSpec?.deletionProtection === true;
+        if (protectedDatabase && environment.protectionTier === 'protected') {
+          throw new InvalidManagedResource(protectedEnvironmentDatabaseRefusal([resource.name], environment.name));
+        }
+        if (protectedDatabase && !request?.turnOffDeletionProtection) {
+          throw new DatabaseDeleteRequestError('deletion_protection_confirmation_required', deletionProtectionConsentRequired([resource.name], false));
         }
         if (resource.resourceType === 'database') {
-          const backup = databaseBackupFor?.(resource);
+          const backup = request?.backup;
           if (!backup) {
             throw new DatabaseDeleteRequestError('backup_choice_required',
               'Choose what happens to the data: keep a final backup (and for how many days), or delete without a final backup.');
@@ -687,7 +699,11 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
             message: `${resource.name} is deleted without a final backup. Its data and all of its backups are gone for good.`,
           }]).map(warning => warning.code);
           if (accepted.length) auditDetails.acceptedOverrides = accepted;
-          const choice: DatabaseDeletionChoice = { backup, confirmedBy: actorName, confirmedAt: new Date().toISOString() };
+          const choice: DatabaseDeletionChoice = {
+            backup, confirmedBy: actorName, confirmedAt: new Date().toISOString(),
+            ...(request?.turnOffDeletionProtection && environment.protectionTier !== 'protected' ? { turnOffDeletionProtection: true as const } : {}),
+          };
+          if (choice.turnOffDeletionProtection) auditDetails.turnOffDeletionProtection = true;
           await client.query(`UPDATE managed_resources SET deletion_choice = $4
             WHERE organization_id = $1 AND environment_id = $2 AND id = $3`,
           [organizationId, environmentId, resource.id, choice]);

@@ -46,7 +46,7 @@ How the list is made:
 **Delete project** is allowed only when:
 
 1. your account holds `resourcemanager.projects.delete`;
-2. nothing Soldeck manages is left in any environment, and no change, deployment, operation, teardown or application deletion is running, queued or waiting (this protects Soldeck's records and cannot be overridden);
+2. nothing Soldeck manages is left in any environment, and no change, deployment, operation, teardown or application deletion is running, queued or waiting (this protects Soldeck's records and cannot be overridden). A teardown that shows **Finishing teardown** still counts until its network is gone, at most about 3 hours;
 3. you type the exact project ID.
 
 ### Deleted projects

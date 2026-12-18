@@ -316,7 +316,7 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
           if (resource.resourceType === 'bucket') parseManagedBucketDeleteRequest(confirmation, resource.name);
           return true;
         },
-        resource => parseDatabaseDeleteRequest(confirmation, resource.name).backup, confirmOverrides,
+        resource => parseDatabaseDeleteRequest(confirmation, resource.name), confirmOverrides,
         [bucketChecked?.warning ?? null], bucketChecked?.counted);
     },
   };
