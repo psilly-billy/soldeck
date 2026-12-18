@@ -82,7 +82,7 @@ describe('deleting a database', () => {
 
     await act(async () => { fireEvent.click(submit); });
     expect(removeResource).toHaveBeenCalledWith(database, 'orders-db',
-      { mode: 'final_backup', retentionDays: 30, keepExistingBackups: false });
+      { mode: 'final_backup', retentionDays: 30, keepExistingBackups: false }, false);
     expect(askRemove).toHaveBeenCalledWith(null);
   });
 
@@ -114,7 +114,7 @@ describe('deleting a database', () => {
     expect(submit.disabled).toBe(false);
     await act(async () => { fireEvent.click(submit); });
     expect(removeResource).toHaveBeenCalledWith(database, 'orders-db',
-      { mode: 'final_backup', retentionDays: 7, keepExistingBackups: true });
+      { mode: 'final_backup', retentionDays: 7, keepExistingBackups: true }, false);
   });
 
   it('sends an explicit no-backup choice when the user picks it', async () => {
@@ -123,7 +123,31 @@ describe('deleting a database', () => {
     expect(screen.queryByRole('textbox', { name: 'Keep it for' })).toBeNull();
     fireEvent.change(screen.getByRole('textbox', { name: /to confirm/ }), { target: { value: 'orders-db' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete database' })); });
-    expect(removeResource).toHaveBeenCalledWith(database, 'orders-db', { mode: 'none' });
+    expect(removeResource).toHaveBeenCalledWith(database, 'orders-db', { mode: 'none' }, false);
+  });
+
+  const protectedDatabase: WorkspaceResource = {
+    ...database,
+    managed: { appliedSpec: { deletionProtection: true } } as unknown as WorkspaceResource['managed'],
+  };
+
+  it('asks for one named checkbox when deletion protection is on, and sends the confirmation', async () => {
+    const removeResource = vi.fn().mockResolvedValue(undefined);
+    useWorkspaceMock.mockReturnValue({
+      removing: protectedDatabase, askRemove: vi.fn(), removeResource, protectedEnvironment: false,
+      environment: { id: 'env-1', name: 'staging', protectionTier: 'standard' },
+      target: { id: 't-1', projectId: 'example-project' }, locked: false, lockReason: null,
+    });
+    render(<RemoveResourceDialog />);
+    fireEvent.change(screen.getByRole('textbox', { name: /to confirm/ }), { target: { value: 'orders-db' } });
+    const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Delete database' });
+    expect(submit.disabled).toBe(true);
+    const turnOff = screen.getByRole('checkbox', { name: 'Database orders-db has deletion protection on. Turn it off and delete orders-db.' });
+    fireEvent.click(turnOff);
+    expect(submit.disabled).toBe(false);
+    await act(async () => { fireEvent.click(submit); });
+    expect(removeResource).toHaveBeenCalledWith(protectedDatabase, 'orders-db',
+      { mode: 'final_backup', retentionDays: 30, keepExistingBackups: false }, true);
   });
 });
 
@@ -205,7 +229,33 @@ describe('tearing down an environment with databases', () => {
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Keep it for' }), { target: { value: '45' } });
     expect(submit.disabled).toBe(false);
     await act(async () => { fireEvent.click(submit); });
-    expect(requestTeardown).toHaveBeenCalledWith({ mode: 'final_backup', retentionDays: 45, keepExistingBackups: false });
+    expect(requestTeardown).toHaveBeenCalledWith({ mode: 'final_backup', retentionDays: 45, keepExistingBackups: false }, []);
+  });
+
+  it('asks for a named checkbox per database with deletion protection on and sends their names', async () => {
+    const requestTeardown = vi.fn().mockResolvedValue(undefined);
+    useWorkspaceMock.mockReturnValue({
+      target: { id: 't-1', projectId: 'example-project' },
+      environment: { id: 'env-1', name: 'staging', protectionTier: 'standard' },
+      environments: [], protectedEnvironment: false, locked: false, lockReason: null,
+      managed: [{ id: 'db-1', name: 'orders-db', resourceType: 'database', consoleUrl: null, appliedSpec: { deletionProtection: true } }],
+      teardowns: [], requestTeardown, notify: vi.fn(), refresh: vi.fn(),
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(accessAnswer({ cloudTargetId: 't-1' }))));
+    render(<AppRouterContext.Provider value={router}><DangerZone scope="environment" /></AppRouterContext.Provider>);
+    const open = () => screen.getByRole('button', { name: 'Tear down all resources' });
+    await waitFor(() => expect(gatedReason(open())).toBeNull());
+    fireEvent.click(open());
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByRole('textbox', { name: /to confirm/ }), { target: { value: 'staging' } });
+    const submit = within(dialog).getByRole<HTMLButtonElement>('button', { name: /Tear down/ });
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(within(dialog).getByRole('checkbox', {
+      name: 'Database orders-db has deletion protection on. Turn it off and delete orders-db with this teardown.',
+    }));
+    expect(submit.disabled).toBe(false);
+    await act(async () => { fireEvent.click(submit); });
+    expect(requestTeardown).toHaveBeenCalledWith({ mode: 'final_backup', retentionDays: 30, keepExistingBackups: false }, ['orders-db']);
   });
 });
 

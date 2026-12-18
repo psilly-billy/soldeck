@@ -14,6 +14,8 @@ import {
   buildTeardownStateObjectsTarget, type CloudAuditExternalResourceInput, type CloudAuditItem,
   type CloudAuditManagedResourceInput, type CloudAuditPort, type CloudAuditReport, type EnvironmentDestroyPort,
   type EnvironmentDestroyResourceInput, TEARDOWN_GOOGLE_BUSY_RETRIES, TEARDOWN_GOOGLE_BUSY_WAIT_MS,
+  TEARDOWN_FINISHING_LEAD, TEARDOWN_NETWORK_RETRY_MS, TEARDOWN_NETWORK_WAIT_LIMIT_MS, isTeardownNetworkDelay,
+  teardownFinishingReason, teardownNetworkGaveUpReason,
 } from '../../../core/src/audit-teardown';
 import { queueLostAuditTeardownWork } from './audit-teardown-lost-work';
 import {
@@ -297,9 +299,11 @@ export async function runAuditTeardownWorker(
     ENVIRONMENT_TEARDOWN_QUEUE,
     { pollingIntervalSeconds: 1 },
     async ([job]) => {
-      const { organizationId, teardownId, reconcilePlanRef, releaseLockId, waitedForGoogle = 0 } = job.data;
+      const { organizationId, teardownId, reconcilePlanRef, releaseLockId, waitedForGoogle = 0, networkWaitUntil } = job.data;
       // What a job this run sends on carries: never the recovery count (a run that got this far moved on).
-      const ownJob: TeardownJob = { organizationId, teardownId, ...(reconcilePlanRef ? { reconcilePlanRef } : {}) };
+      const ownJob: TeardownJob = {
+        organizationId, teardownId, ...(reconcilePlanRef ? { reconcilePlanRef } : {}), ...(networkWaitUntil ? { networkWaitUntil } : {}),
+      };
       // A job picked up while the worker stops is left for the next start (pg-boss tries it again).
       if (stopping?.aborted) throw new Error('Soldeck is stopping. The teardown carries on when it starts again.');
       const token = randomUUID();
@@ -318,6 +322,13 @@ export async function runAuditTeardownWorker(
         );
         if (!teardown) {
           await retryAfterLease(client, boss, ENVIRONMENT_TEARDOWN_QUEUE, ownJob);
+          return null;
+        }
+        // A try of a teardown that finishes by itself runs only while it still does: the user may have
+        // prepared it again or checked it by hand meanwhile, which ends the waiting.
+        if (networkWaitUntil && !teardown.recoveryReason?.startsWith(TEARDOWN_FINISHING_LEAD)) {
+          await client.query(`UPDATE environment_teardowns SET worker_lease_token = NULL, worker_lease_expires_at = NULL
+            WHERE organization_id = $1 AND id = $2 AND worker_lease_token = $3`, [organizationId, teardownId, token]);
           return null;
         }
 
@@ -430,7 +441,8 @@ export async function runAuditTeardownWorker(
           managedResources: managedRows.map(({ deletionChoice: _choice, ...row }) => row), signal,
           databaseDeletions: managedRows.flatMap(row => {
             const choice = row.resourceType === 'database' ? parseStoredDeletionChoice(row.deletionChoice) : null;
-            return choice ? [{ instanceName: row.name, backup: choice.backup }] : [];
+            return choice ? [{ instanceName: row.name, backup: choice.backup,
+              ...(choice.turnOffDeletionProtection ? { turnOffDeletionProtection: true as const } : {}) }] : [];
           }),
           installId: install.installId, ownPreviousInstallIds: install.ownPreviousInstallIds, instance, confirmedOverrides,
           // A destroy preview that waits for approval changes nothing in Google Cloud.
@@ -490,7 +502,10 @@ export async function runAuditTeardownWorker(
               destroyOutput = (await destroyPort.destroyEnvironment(context, plan)).output;
             } else {
               beforeAnyDeletion = false;
-              const result = await destroyPort.reconcileEnvironmentDestroy?.(context, plan);
+              // Waiting for Google to release the network: delete what is left of the same approved plan.
+              const result = networkWaitUntil && destroyPort.finishEnvironmentDestroy
+                ? await destroyPort.finishEnvironmentDestroy(context, plan)
+                : await destroyPort.reconcileEnvironmentDestroy?.(context, plan);
               if (result?.outcome !== 'applied') {
                 throw new Error(result?.reason ?? 'This adapter cannot verify destruction. Create a fresh plan.');
               }
@@ -537,7 +552,38 @@ export async function runAuditTeardownWorker(
             });
             return;
           }
-          const reason = errorMessageOf(error, 'Environment teardown could not continue.');
+          let reason = errorMessageOf(error, 'Environment teardown could not continue.');
+          // Only Google's hold on the free network is left (or Google was busy while Soldeck waited for it):
+          // the same approved teardown tries again by itself, every few minutes, for a bounded time.
+          const waitsForNetwork = planRef && status !== 'planning'
+            && ((isTeardownNetworkDelay(error) && error.finishable) || (networkWaitUntil && unavailableReadMessage(error)));
+          if (waitsForNetwork) {
+            const until = new Date(networkWaitUntil ?? Date.now() + TEARDOWN_NETWORK_WAIT_LIMIT_MS);
+            if (Date.now() + TEARDOWN_NETWORK_RETRY_MS <= until.getTime()) {
+              await transaction(pool, async client => {
+                const updated = await client.query(
+                  `UPDATE environment_teardowns SET status = 'recovery_required', recovery_reason = $3, error_message = NULL,
+                     worker_lease_token = NULL, worker_lease_expires_at = NULL
+                   WHERE organization_id = $1 AND id = $2 AND worker_lease_token = $4
+                     AND worker_lease_expires_at > clock_timestamp()`,
+                  [organizationId, teardownId, teardownFinishingReason(until), token],
+                );
+                if (!updated.rowCount) throw new Error('Teardown worker lease lost.');
+                const again = await boss.send(ENVIRONMENT_TEARDOWN_QUEUE,
+                  { organizationId, teardownId, reconcilePlanRef: planRef!, networkWaitUntil: until.toISOString() }, {
+                    startAfter: TEARDOWN_NETWORK_RETRY_MS / 1_000, retryDelay: 300,
+                    db: { executeSql: (sql, values) => client.query(sql, values) },
+                  });
+                if (!again) throw new Error('Environment teardown Operation could not be queued.');
+                if (!networkWaitUntil) {
+                  await appendTeardownAuditLog(client, environment, 'teardown worker', 'environment_teardown_finishing', 'waiting',
+                    { teardownId, phase: status, until: until.toISOString(), errorMessage: reason });
+                }
+              });
+              return;
+            }
+            reason = teardownNetworkGaveUpReason();
+          }
           await transaction(pool, async client => {
             if (isInstallConflictError(error) && error.conflict.kind === 'state_marker') {
               await recordInstallConflict(client, {

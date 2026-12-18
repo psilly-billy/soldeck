@@ -3,15 +3,19 @@
 import { OpenTofuRunnerBase, type TeardownPlan } from './opentofu-runner-base';
 import { releaseStateLockByHand } from '@soldeck/gcp/tofu-state-lock';
 import { teardownNetworkDelay } from './tofu-command';
-import { deletionProtectionTeardownRefusal } from '../../../packages/core/src/database-deletion';
+import {
+  deletionProtectionConsentRequired, protectedEnvironmentDatabaseRefusal,
+} from '../../../packages/core/src/database-deletion';
 import {
   type ApplyCheckpoint,
   assertBackendUnlocked,
   hasLiveExecutorLease,
   managedTofuResources,
   parseTofuPlanView,
+  readBackendState,
   readBackendStateVersion,
   RemainingChangesError,
+  type TofuPlanView,
   verifyInterruptedApply,
 } from '@soldeck/gcp/structural-apply-recovery';
 import {
@@ -21,6 +25,7 @@ import {
   PreviewOutdatedError,
   TEARDOWN_GOOGLE_BUSY_RETRIES,
   TEARDOWN_GOOGLE_BUSY_WAIT_MS,
+  TeardownNetworkDelayError,
   type TeardownSavedPlan,
   unavailableReadMessage,
 } from '@soldeck/core';
@@ -39,7 +44,9 @@ import {
 import {
   assertInstallMarkerAllows,
 } from './install-marker';
-import { assertNoLockedBucketDeletion, assertSqlDeletionAllowed, liftedProtectionLine } from './opentofu-plan-checks';
+import {
+  assertNoLockedBucketDeletion, assertSqlDeletionAllowed, confirmedProtectionLifts, liftedProtectionLines,
+} from './opentofu-plan-checks';
 import { countTeardownBucketFiles, describeTeardown, plannedBucketDeletions } from './teardown-preview';
 
 /** Databases of the teardown Soldeck never recorded as applied (see `assertSqlDeletionAllowed`). */
@@ -72,7 +79,7 @@ import {
   removeServiceNetworkingPeerings,
   stateConnectionNetworks,
 } from './service-networking-peering';
-import { structuralPlanKey } from '@soldeck/gcp/structural-artifact-store';
+import { type StructuralArtifactStore, structuralPlanKey } from '@soldeck/gcp/structural-artifact-store';
 import { sleepWithSignal } from './structural-transient-retry';
 
 export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
@@ -125,7 +132,8 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
       await run(['plan', '-destroy', '-input=false', '-lock-timeout=60s', '-out=' + planFile]);
       const view = await run(['show', '-json', planFile]);
       const approved = parseTofuPlanView(view);
-      const lifted = assertSqlDeletionAllowed(approved, true, false, neverAppliedDatabases(context));
+      const neverApplied = neverAppliedDatabases(context);
+      const lifted = assertSqlDeletionAllowed(approved, true, false, neverApplied, confirmedProtectionLifts(context));
       assertNoLockedBucketDeletion(approved, true);
       const changes = (approved.resource_changes ?? []).filter(resource => resource.mode === 'managed');
       if (managedTofuResources(approved.planned_values?.root_module).length ||
@@ -143,7 +151,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
       const preview = describeTeardown({
         environmentName: context.environmentName, deletions, view: approved, managedResources: context.managedResources,
         bucketFiles, runtimeBindingCount: runtimeBindings.length, removesSqlSignIn: Boolean(this.reconcileIamUser) && iamMembers.length > 0,
-        notes: lifted.map(liftedProtectionLine),
+        notes: liftedProtectionLines(approved, true, lifted, neverApplied),
       }) + sqlPreview;
       const planRef = randomUUID();
       const prefix = structuralPlanKey(environment, planRef);
@@ -196,6 +204,10 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
     const sqlDeletions = plannedSqlDeletions(saved.bundle.approved);
     const sqlChoices = sqlDeletions.primaries.length
       ? requireDeletionChoices(sqlDeletions.primaries, context.databaseDeletions) : null;
+    // Checked again now, before anything is deleted: only what is still confirmed (and not in an
+    // environment that became Protected since the preview) has its deletion protection turned off.
+    const unprotect = new Set(assertSqlDeletionAllowed(saved.bundle.approved, true, false, neverAppliedDatabases(context),
+      confirmedProtectionLifts(context)));
     await assertSavedPlanStateCurrent(store, backend, saved.bundle.metadata.plannedState, { installId: context.installId });
     await this.run(saved.environment, saved.bundle.files, null, async (_cwd, run, token) => {
       await this.assertDestroyIamScope(context, saved.scope);
@@ -225,14 +237,16 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
         signal.throwIfAborted();
         if (!hasLiveExecutorLease(launch)) throw new Error('The executor lease expired before OpenTofu could start.');
         if (sqlChoices || this.connectionRemovals(saved.bundle.approved).length) {
-          await this.applyAfterSqlDeletion(context.projectId, run, token, saved.bundle.approved, sqlDeletions, sqlChoices ?? new Map(), signal, true);
+          await this.applyAfterSqlDeletion(context.projectId, run, token, saved.bundle.approved, sqlDeletions, sqlChoices ?? new Map(),
+            signal, true, unprotect);
         } else {
           await run(['apply', '-input=false', '-lock-timeout=60s', planFile], signal);
         }
         signal.throwIfAborted();
       } catch (caught) {
         // Applying the saved destroy plan fails like `tofu destroy` when Google still holds network pieces: said plainly.
-        const error = teardownNetworkDelay(caught) ?? caught;
+        const delay = teardownNetworkDelay(caught);
+        const error = delay ? await finishableNetworkDelay(store, backend, saved.bundle.approved, delay) : caught;
         await heartbeat.stop();
         await saved.write({ ...finished, phase: 'apply_outcome_unknown',
           recoveryReason: error instanceof Error ? error.message : 'OpenTofu destroy apply did not complete.' });
@@ -292,6 +306,67 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
     return { outcome: 'applied' as const };
   }
 
+  /**
+   * Finishes a teardown that stopped only because Google Cloud still held its private network (a Cloud
+   * Run serverless address in the subnet). Nothing new is approved here: OpenTofu plans the rest of
+   * the teardown, and Soldeck applies it only when every remaining change deletes a free network
+   * piece that the approved plan deleted too, as the same resource. Anything else left answers
+   * `recovery_required` with what to do. Then the teardown is checked as after a stopped worker.
+   */
+  async finishEnvironmentDestroy(context: Readonly<EnvironmentDestroyContext>, plan: TeardownPlan) {
+    const recovery = (reason: string) => ({ outcome: 'recovery_required' as const, reason });
+    const saved = await this.loadDestroyPlan(context, plan).catch(error => {
+      context.signal?.throwIfAborted();
+      return recovery(error instanceof Error ? error.message : 'The saved destroy plan could not be verified.');
+    });
+    if ('outcome' in saved) return saved;
+    const checkpoint = saved.checkpoint;
+    if (!checkpoint || hasLiveExecutorLease(checkpoint)) {
+      return recovery('A finished executor could not be established for this destroy plan.');
+    }
+    if (checkpoint.phase !== 'apply_outcome_unknown') return this.reconcileEnvironmentDestroy(context, plan);
+    const store = await this.store(context);
+    await assertInstallMarkerAllows(store, context, context.confirmedOverrides);
+    const backend = statePrefix(context);
+    const approved = approvedDeletions(saved.bundle.approved);
+    const outside = await this.run(saved.environment, saved.bundle.files, null, async (_cwd, run) => {
+      await assertBackendUnlocked(store, backend, { installId: context.installId });
+      const finish = 'finish-destroy.tfplan';
+      await run(['plan', '-destroy', '-input=false', '-lock-timeout=60s', '-out=' + finish]);
+      const view = parseTofuPlanView(await run(['show', '-json', finish]));
+      const remaining = (view.resource_changes ?? []).filter(change => change.mode === 'managed' && change.change.actions.join(',') !== 'no-op');
+      const unexpected = remaining.filter(change => !approvedNetworkDeletion(change, approved));
+      if (!remaining.length || unexpected.length) return unexpected;
+      const started: ApplyCheckpoint = {
+        ...checkpoint, phase: 'apply_started', runId: randomUUID(), executorStatus: 'running', recoveryReason: undefined,
+        ...leaseTimestamps(this.executorLeaseDurationMs),
+      };
+      await saved.write(started);
+      const heartbeat = startApplyExecutorHeartbeat(saved, started.runId, this.executorLeaseDurationMs, this.executorHeartbeatIntervalMs);
+      const signal = context.signal ? AbortSignal.any([context.signal, heartbeat.signal]) : heartbeat.signal;
+      const finished: ApplyCheckpoint = { ...started, executorStatus: 'finished', phase: 'apply_outcome_unknown' };
+      try {
+        await run(['apply', '-input=false', '-lock-timeout=60s', finish], signal);
+      } catch (caught) {
+        const delay = teardownNetworkDelay(caught);
+        const error = delay ? await finishableNetworkDelay(store, backend, saved.bundle.approved, delay) : caught;
+        await heartbeat.stop();
+        await saved.write({ ...finished, recoveryReason: error instanceof Error ? error.message : 'OpenTofu destroy apply did not complete.' });
+        throw error;
+      } finally {
+        await heartbeat.stop();
+      }
+      await saved.write({ ...finished, recoveryReason: 'Soldeck deleted the network pieces Google Cloud had released; checking the teardown.' });
+      return [];
+    }, context.signal);
+    if (outside.length) {
+      return recovery('This teardown was waiting for Google Cloud to release its private network, but what is left is no longer '
+        + `only that network (${outside.map(change => change.address).join(', ')}). Soldeck stopped finishing it by itself and `
+        + 'deleted nothing more. Choose "Prepare teardown again" to make a new teardown preview of what is left.');
+    }
+    return this.reconcileEnvironmentDestroy(context, plan);
+  }
+
   private async assertDestroyIamScope(
     context: Readonly<EnvironmentDestroyContext>, scope: NonNullable<PlanMetadata['teardown']>, allowRevoked = false,
   ) {
@@ -347,7 +422,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
       const state = await run(['show', '-json']);
       let lifted: string[] = [];
       if (state.trim() || !this.options.execute) {
-        lifted = assertSqlDeletionAllowed(JSON.parse(state), false, false, neverAppliedDatabases(context));
+        lifted = assertSqlDeletionAllowed(JSON.parse(state), false, false, neverAppliedDatabases(context), confirmedProtectionLifts(context));
         assertNoLockedBucketDeletion(JSON.parse(state), false);
       }
       const sqlInstances = state.trim() ? stateSqlInstances(JSON.parse(state)) : { primaries: [], replicas: [] };
@@ -389,10 +464,53 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
   }
 }
 
-/** A database with deletion protection on cannot be deleted: the teardown says which and what to do. */
+/**
+ * A database with deletion protection on is deleted only when the user confirmed by name that
+ * Soldeck turns it off, and never in a Protected environment: the teardown says which and why.
+ */
 function refuseDeletionProtected(context: Readonly<EnvironmentDestroyContext>) {
   const names = context.managedResources
     .filter(resource => resource.resourceType === 'database' && resource.spec.deletionProtection === true)
     .map(resource => String(resource.spec.name));
-  if (names.length) throw new Error(deletionProtectionTeardownRefusal(names));
+  if (!names.length) return;
+  if (context.protectionTier === 'protected') throw new Error(protectedEnvironmentDatabaseRefusal(names, context.environmentName));
+  const confirmed = confirmedProtectionLifts(context);
+  const missing = names.filter(name => !confirmed.has(name));
+  if (missing.length) throw new Error(deletionProtectionConsentRequired(missing, true));
+}
+
+/** Network pieces Google Cloud does not charge for (the environment's private network and what belongs to it). */
+const FREE_NETWORK_TYPES = new Set([
+  'google_compute_network', 'google_compute_subnetwork', 'google_compute_global_address', 'google_service_networking_connection',
+]);
+
+type PlannedChange = NonNullable<TofuPlanView['resource_changes']>[number];
+
+/** The approved plan's deletions by OpenTofu address. */
+function approvedDeletions(approved: TofuPlanView): Map<string, PlannedChange> {
+  return new Map((approved.resource_changes ?? []).flatMap(change =>
+    change.mode === 'managed' && change.change.actions.includes('delete') && !change.deposed ? [[change.address, change] as const] : []));
+}
+
+/** A remaining change that only deletes a free network piece the approved plan deleted, as the same resource. */
+function approvedNetworkDeletion(change: PlannedChange, approved: ReadonlyMap<string, PlannedChange>): boolean {
+  const before = approved.get(change.address);
+  if (!before || change.deposed || change.change.actions.join(',') !== 'delete' || !FREE_NETWORK_TYPES.has(change.type)
+    || change.type !== before.type) return false;
+  return ['id', 'name', 'self_link'].every(field => before.change.before?.[field] == null
+    || change.change.before?.[field] === before.change.before[field]);
+}
+
+/**
+ * The network delay of a teardown, marked finishable when Google held only Cloud Run's serverless
+ * address and the records now hold nothing but free network pieces the approved plan deletes:
+ * everything that costs money is gone, and Soldeck may finish the rest by itself.
+ */
+async function finishableNetworkDelay(store: StructuralArtifactStore, backend: string, approved: TofuPlanView,
+  delay: TeardownNetworkDelayError): Promise<TeardownNetworkDelayError> {
+  if (!delay.serverlessAddress) return delay;
+  const deletions = approvedDeletions(approved);
+  const left = await readBackendState(store, backend).then(state => [...state.values.keys()], () => null);
+  if (!left?.length || !left.every(address => FREE_NETWORK_TYPES.has(deletions.get(address)?.type ?? ''))) return delay;
+  return new TeardownNetworkDelayError(delay.message, delay.retryAfterSeconds, { cause: delay.cause, serverlessAddress: true, finishable: true });
 }

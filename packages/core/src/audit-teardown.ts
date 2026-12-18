@@ -349,6 +349,14 @@ export interface EnvironmentDestroyPort {
   releaseRecordsLock?(context: Readonly<EnvironmentDestroyContext>, lockId: string): Promise<void>;
   reconcileEnvironmentDestroy?(context: Readonly<EnvironmentDestroyContext>, plan: TeardownPlanIdentity):
     Promise<{ outcome: 'applied' } | { outcome: 'recovery_required'; reason: string }>;
+  /**
+   * Finishes a teardown that stopped only because Google still held its network: deletes what is
+   * left of the approved plan when that is only free network pieces the plan named, then checks as
+   * `reconcileEnvironmentDestroy` does. Throws a finishable `TeardownNetworkDelayError` while Google
+   * still holds the network; anything else left answers `recovery_required`.
+   */
+  finishEnvironmentDestroy?(context: Readonly<EnvironmentDestroyContext>, plan: TeardownPlanIdentity):
+    Promise<{ outcome: 'applied' } | { outcome: 'recovery_required'; reason: string }>;
 }
 
 export class CloudAuditNotFound extends Error {}
@@ -366,12 +374,71 @@ export const TEARDOWN_GOOGLE_BUSY_WAIT_MS = 60_000;
 
 export class TeardownNetworkDelayError extends Error {
   readonly retryAfterSeconds: number;
+  /**
+   * Only Cloud Run's serverless address held the subnet (no other network refusal), so Google
+   * releases it by itself within about two hours.
+   */
+  readonly serverlessAddress: boolean;
+  /**
+   * What is left of the approved teardown is only free network pieces it named, so Soldeck may finish
+   * it by itself (`TEARDOWN_NETWORK_WAIT_LIMIT_MS`). Set by the destroy runner after reading the records.
+   */
+  readonly finishable: boolean;
 
-  constructor(message: string, retryAfterSeconds = 20 * 60, options?: ErrorOptions) {
+  constructor(message: string, retryAfterSeconds = 20 * 60,
+    options?: ErrorOptions & { serverlessAddress?: boolean; finishable?: boolean }) {
     super(message, options);
     this.name = 'TeardownNetworkDelayError';
     this.retryAfterSeconds = retryAfterSeconds;
+    this.serverlessAddress = options?.serverlessAddress === true;
+    this.finishable = options?.finishable === true;
   }
+}
+
+/** True for a `TeardownNetworkDelayError`, also when it crossed a package boundary. */
+export function isTeardownNetworkDelay(error: unknown): error is TeardownNetworkDelayError {
+  return error instanceof TeardownNetworkDelayError
+    || (error instanceof Error && error.name === 'TeardownNetworkDelayError' && 'finishable' in error);
+}
+
+/**
+ * After the Cloud Run services of an environment are deleted, Google keeps their serverless
+ * address in its subnet for one to two hours ("wait 1-2 hours for Cloud Run to release the IP
+ * addresses before you delete the subnet",
+ * https://cloud.google.com/run/docs/configuring/vpc-direct-vpc, "Troubleshooting: Cannot delete
+ * subnet"). A teardown whose
+ * remaining pieces are only that free network tries again this often, for at most this long after
+ * the first refusal, as part of the same approved teardown; then it falls back to the user.
+ */
+export const TEARDOWN_NETWORK_RETRY_MS = 10 * 60_000;
+export const TEARDOWN_NETWORK_WAIT_LIMIT_MS = 3 * 60 * 60_000;
+
+/** How a teardown that finishes by itself starts its reason (`isTeardownFinishing`). */
+export const TEARDOWN_FINISHING_LEAD = 'Everything in this teardown that costs money is deleted.';
+
+/** "14:05 UTC" */
+function utcTime(at: Date): string {
+  return `${at.toISOString().slice(11, 16)} UTC`;
+}
+
+/** What a teardown that waits for Google to release its network says while Soldeck finishes it by itself. */
+export function teardownFinishingReason(until: Date): string {
+  return `${TEARDOWN_FINISHING_LEAD} Only its private network is left, which is free: Google Cloud keeps an address of the `
+    + 'deleted Cloud Run service in it for up to about two hours. Soldeck deletes the network by itself once Google lets go of it, '
+    + `trying again every ${TEARDOWN_NETWORK_RETRY_MS / 60_000} minutes until about ${utcTime(until)} while Soldeck runs. `
+    + 'You do not need to do anything.';
+}
+
+/** The reason when the network was still held at the end of `TEARDOWN_NETWORK_WAIT_LIMIT_MS`. */
+export function teardownNetworkGaveUpReason(): string {
+  return `Google Cloud still held an address in this environment's private network after ${TEARDOWN_NETWORK_WAIT_LIMIT_MS / 3_600_000} `
+    + 'hours, so Soldeck stopped trying by itself. Everything that costs money was already deleted; only the free network is left. '
+    + 'Choose "Prepare teardown again" to delete what is left.';
+}
+
+/** A teardown in `recovery_required` that Soldeck is finishing by itself: not a failure that needs the user. */
+export function isTeardownFinishing(run: Pick<EnvironmentTeardownRun, 'status' | 'recoveryReason'>): boolean {
+  return run.status === 'recovery_required' && !!run.recoveryReason?.startsWith(TEARDOWN_FINISHING_LEAD);
 }
 
 const PREVIEW_LABELS: Record<ManageableResourceType, string> = {

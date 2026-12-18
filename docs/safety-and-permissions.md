@@ -143,7 +143,7 @@ Each environment is either Standard or Protected. You choose when you create it,
 | Tearing the environment down | Review on: a destroy preview first, approved from **Activity**. Review off: starts as soon as you confirm. | A destroy preview first, approved from **Activity** |
 | A deploy to a service | Can take traffic right away | A deploy from Git, pushes included, always arrives as a candidate without traffic. A container image deploy arrives without traffic unless you confirm a warning. |
 | A new Git source | Used as entered | Confirmed by typing the environment name |
-| Database deletion protection | Your choice | Always on |
+| Database deletion protection | Your choice. Deleting or tearing down a database with it on asks for one more tick: "Database `<name>` has deletion protection on. Turn it off and delete `<name>`." Soldeck then turns it off just before it deletes that database. | Always on. Soldeck never deletes such a database here; switch the environment to Standard first. |
 
 ## Warnings you can confirm
 

@@ -159,7 +159,8 @@ export interface WorkspaceValue {
   saveResource: (kind: ManageableKind, spec: Record<string, unknown>) => Promise<void>;
   /** Plans removal of a Managed Resource. Rejects with the API error. */
   /** `nameConfirmation` is the typed name (Bucket, Database); a Database also needs its backup choice. */
-  removeResource: (resource: WorkspaceResource, nameConfirmation?: string, databaseBackup?: DatabaseDeletionBackup) => Promise<void>;
+  removeResource: (resource: WorkspaceResource, nameConfirmation?: string, databaseBackup?: DatabaseDeletionBackup,
+    turnOffDeletionProtection?: boolean) => Promise<void>;
   /** Tells a detail page its resource is gone, so it returns to the list. Does nothing in the workspace. */
   afterResourceRemoved: (resource: WorkspaceResource) => void;
   /** POSTs to /api/operations, tracks the Operation in the live bar. Rejects with the API error. */
@@ -169,7 +170,8 @@ export interface WorkspaceValue {
   /** Discards a structural change that waits for approval. Nothing reaches Google Cloud. Rejects with the API error. */
   discardLiveItem?: (item: LiveItem) => Promise<void>;
   /** Starts an Environment teardown. Rejects with the API error. */
-  requestTeardown: (databaseBackup?: DatabaseDeletionBackup) => Promise<void>;
+  /** `turnOffDeletionProtection`: the databases with deletion protection on that the user confirmed deleting. */
+  requestTeardown: (databaseBackup?: DatabaseDeletionBackup, turnOffDeletionProtection?: readonly string[]) => Promise<void>;
   /** Name and kind for a Managed Resource id, including resources removed earlier. */
   resourceName: (resourceId: string) => { name: string; kind: ResourceKind | null } | undefined;
 

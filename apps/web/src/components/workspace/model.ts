@@ -10,6 +10,7 @@ import type {
   AuditLogEntry, CloudAuditReport, Deployment, DeploymentSourceConfig, EnvironmentTeardownRun,
   ExternalResource, ManagedResource, OperationRecord, OwnershipChange, StartedBy, StructuralChange, StructuralChangeDiff,
 } from '@soldeck/core';
+import { isTeardownFinishing } from '@soldeck/core';
 
 import { OPERATION_TITLES } from '../../lib/activity';
 import { plainMessage } from '../../lib/plain-messages';
@@ -799,14 +800,16 @@ export function liveItemFromTeardown(
   ];
   const indexOf = (key: string) => labels.findIndex(([step]) => step === key);
   const failed = run.status === 'failed';
-  const recovery = run.status === 'recovery_required';
+  // Waiting for Google Cloud to release the free network: Soldeck finishes by itself, nothing for the user to do.
+  const finishing = isTeardownFinishing(run);
+  const recovery = run.status === 'recovery_required' && !finishing;
   const destroyed = run.status === 'destroyed';
   // Discarded: nothing was destroyed; it ended at the approval step.
   const discarded = run.status === 'discarded';
   const current = destroyed ? labels.length
     : discarded ? indexOf('awaiting_confirmation')
     : failed ? (run.postAuditItems.length > 0 ? indexOf('auditing') : indexOf('destroying'))
-      : recovery ? indexOf('destroying')
+      : recovery || finishing ? indexOf('destroying')
         : indexOf(run.status);
   return {
     id: 'teardown:' + run.id,
@@ -815,7 +818,7 @@ export function liveItemFromTeardown(
     title: `Tear down Environment ${environment.name}`,
     subject: environment.name,
     status: run.status,
-    statusLabel: TEARDOWN_LABEL[run.status],
+    statusLabel: finishing ? 'Finishing teardown' : TEARDOWN_LABEL[run.status],
     phase: failed ? 'failed' : destroyed || discarded ? 'succeeded'
       : run.status === 'awaiting_confirmation' || recovery ? 'needs_confirmation' : 'active',
     tone: failed ? 'danger' : destroyed ? 'success' : discarded ? 'neutral' : run.status === 'awaiting_confirmation' || recovery ? 'warning' : 'progress',
@@ -823,7 +826,7 @@ export function liveItemFromTeardown(
     startedAt: run.createdAt,
     completedAt: run.completedAt,
     // While planning, the message is why the preview is made again; the new preview starts with it.
-    errorMessage: run.status === 'planning' ? null : plainMessage(run.recoveryReason ?? run.errorMessage),
+    errorMessage: run.status === 'planning' || finishing ? null : plainMessage(run.recoveryReason ?? run.errorMessage),
     diff: null,
     detail: run.destroyPreview,
     detailLabel: run.destroyPreview ? 'Teardown preview' : null,

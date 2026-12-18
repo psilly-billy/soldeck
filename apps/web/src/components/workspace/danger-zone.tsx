@@ -13,7 +13,7 @@ import { useId, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, LoaderCircle, Lock, Trash2, TriangleAlert } from 'lucide-react';
 import { cn } from 'cn';
-import type { EnvironmentTeardownRun } from '@soldeck/core';
+import { isTeardownFinishing, type EnvironmentTeardownRun } from '@soldeck/core';
 import { ElapsedTime, RelativeTime } from '@/components/relative-time';
 import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
@@ -194,7 +194,11 @@ function TeardownRow({ run }: { run: EnvironmentTeardownRun }) {
               <ErrorText text={run.errorMessage} lines={4} />
             </InlineAlert>
           )}
-          {run.status === 'recovery_required' && <TeardownRecoveryControls run={run} />}
+          {isTeardownFinishing(run) ? (
+            <InlineAlert tone="info" title="Finishing teardown">
+              <span data-testid="teardown-finishing">{plainMessage(run.recoveryReason)}</span>
+            </InlineAlert>
+          ) : run.status === 'recovery_required' && <TeardownRecoveryControls run={run} />}
           {run.status === 'awaiting_confirmation' && (
             <InlineAlert tone="warning">
               Nothing has been destroyed. Approve this destroy preview from the Activity tab.
@@ -513,6 +517,7 @@ export function DangerZone({
   scope?: WorkspaceScope;
 }) {
   const { target, environment, protectedEnvironment, locked, lockReason, managed, teardowns, requestTeardown } = useWorkspace();
+  const [turnOff, setTurnOff] = useState<ReadonlySet<string>>(new Set());
   const { gate } = useProjectAccess({ cloudTargetId: target.id, project: target.displayName || target.projectId });
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
@@ -551,13 +556,19 @@ export function DangerZone({
   const teardownCaution = environment.installConflict?.reason ?? null;
   const databases = managed.filter(resource => resource.resourceType === 'database');
   const databaseBackup = databases.length ? backupFromChoice(backupChoice) : null;
-  const canSubmit = !teardownReason && !pending && (protectedEnvironment || matches) && (!databases.length || databaseBackup !== null);
+  // A database with deletion protection on needs its own named checkbox (the server asks for it too).
+  // In a Protected environment it cannot be deleted at all, so there is no checkbox.
+  const protectedDatabases = protectedEnvironment ? []
+    : databases.filter(database => database.appliedSpec?.deletionProtection === true).map(database => database.name);
+  const canSubmit = !teardownReason && !pending && (protectedEnvironment || matches) && (!databases.length || databaseBackup !== null)
+    && protectedDatabases.every(name => turnOff.has(name));
 
   function openDialog() {
     if (teardownReason) return;
     setText('');
     setError('');
     setBackupChoice(INITIAL_BACKUP_CHOICE);
+    setTurnOff(new Set());
     setOpen(true);
   }
 
@@ -567,7 +578,7 @@ export function DangerZone({
     setPending(true);
     setError('');
     try {
-      await requestTeardown(databaseBackup ?? undefined);
+      await requestTeardown(databaseBackup ?? undefined, protectedDatabases);
       setOpen(false);
     } catch (failure) {
       if (isOverrideCancelled(failure)) return;
@@ -665,10 +676,10 @@ export function DangerZone({
                 Resources marked Existing in GCP are never touched. A cost scan runs afterwards and reports anything
                 billable left behind.
               </p>
-              {managed.some(resource => resource.resourceType === 'database' && resource.consoleUrl) && (
+              {protectedEnvironment && databases.length > 0 && (
                 <p className="text-muted-foreground">
-                  If a database has deletion protection on, turn it off first: edit the database, untick Deletion protection and apply.
-                  In a Protected environment, switch it to Standard first. Wait for that change to apply before starting teardown.
+                  Soldeck never deletes a database with deletion protection on in a Protected environment. Switch it to Standard
+                  first and wait for that change to apply before starting teardown.
                 </p>
               )}
             </div>
@@ -682,6 +693,22 @@ export function DangerZone({
                 <DatabaseBackupChoice
                   value={backupChoice} onChange={setBackupChoice} disabled={pending} databaseCount={databases.length}
                 />
+                {protectedDatabases.map(name => (
+                  <label key={name} className="flex items-start gap-2 text-[13px] leading-relaxed text-foreground" data-testid="turn-off-protection">
+                    <input
+                      type="checkbox" className="mt-1" disabled={pending} checked={turnOff.has(name)}
+                      onChange={event => setTurnOff(current => {
+                        const next = new Set(current);
+                        if (event.target.checked) next.add(name); else next.delete(name);
+                        return next;
+                      })}
+                    />
+                    <span>
+                      Database <span className="font-mono">{name}</span> has deletion protection on. Turn it off and delete{' '}
+                      <span className="font-mono">{name}</span> with this teardown.
+                    </span>
+                  </label>
+                ))}
               </>
             )}
 

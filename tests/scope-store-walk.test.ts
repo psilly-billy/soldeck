@@ -140,7 +140,7 @@ const NOT_AN_ID: Record<string, string> = {
   expectedDigest: 'The image digest the page showed, compared with what the tag points to now; no id.',
   approval: 'The step and the preview token the page was shown, compared with the change the call names.',
   resolveBranch: A_CALLBACK, probe: A_CALLBACK, verifyGitHubSource: A_CALLBACK, prepareSpec: A_CALLBACK, onQueued: A_CALLBACK,
-  accepts: A_CALLBACK, databaseBackupFor: A_CALLBACK,
+  accepts: A_CALLBACK, databaseDeleteFor: A_CALLBACK,
   within: 'The transaction of a caller that has found and checked its rows already.',
   target: 'The database a caller has found already (auditAdminMutation, which only writes an entry).',
   details: 'What a caller writes into an Activity entry.',

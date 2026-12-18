@@ -235,18 +235,22 @@ export function tofuCommandStep(args: readonly string[]): string {
   return args[0] ?? 'command';
 }
 
-function networkCleanupDelays(detail: string): { messages: string[]; retryAfterSeconds: number } {
+function networkCleanupDelays(detail: string): { messages: string[]; retryAfterSeconds: number; serverlessAddress: boolean } {
   const messages: string[] = [];
   let retryAfterSeconds = 20 * 60;
-  if (/\bfailed to delete connection;\s*producer services(?:\s*\([^)]*\))?\s+are still using this connection\b/i.test(detail)) {
+  const privateServices = /\bfailed to delete connection;\s*producer services(?:\s*\([^)]*\))?\s+are still using this connection\b/i.test(detail);
+  if (privateServices) {
     messages.push('Cloud SQL can retain private service resources for four days after a Database is deleted.');
     retryAfterSeconds = 60 * 60;
   }
-  if (/\bsubnetwork(?: resource)?\s+['"][^'"]+['"]\s+is already being used by\s+['"][^'"]*\/addresses\/serverless-ipv4-cloudrun-[\w-]+['"]/i.test(detail)) {
+  // Google's words, from a live teardown (tests/teardown-network-delay.test.ts): "The subnetwork resource
+  // '…/subnetworks/…' is already being used by '…/addresses/serverless-ipv4-cloudrun-…', resourceInUseByAnotherResource".
+  const subnet = /\bsubnetwork(?: resource)?\s+['"][^'"]+['"]\s+is already being used by\s+['"][^'"]*\/addresses\/serverless-ipv4-cloudrun-[\w-]+['"]/i.test(detail);
+  if (subnet) {
     messages.push('Google advises waiting one to two hours for Cloud Run to release Direct VPC egress IP addresses after removing workloads from a subnet.');
     retryAfterSeconds = 20 * 60;
   }
-  return { messages, retryAfterSeconds };
+  return { messages, retryAfterSeconds, serverlessAddress: subnet && !privateServices };
 }
 
 /**
@@ -263,7 +267,7 @@ export function teardownNetworkDelay(failure: unknown): TeardownNetworkDelayErro
     'Environment teardown is incomplete. Billable workloads may already have been deleted, but Google Cloud still reports networking resources in use.',
     ...delays.messages,
     'Verify that the workloads using the network have been removed. Retry teardown after Google Cloud releases the network resources.',
-  ].join(' '), delays.retryAfterSeconds, { cause: failure });
+  ].join(' '), delays.retryAfterSeconds, { cause: failure, serverlessAddress: delays.serverlessAddress });
 }
 
 const REDACTED = '[redacted]';

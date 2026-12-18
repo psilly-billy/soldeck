@@ -341,3 +341,36 @@ test('a cost scan whose jobs keep failing ends as failed with a plain reason aft
     'SELECT status, error_message AS error, completed_at IS NOT NULL AS done FROM cloud_audits WHERE id = $1', [audit]);
   expect(scan).toEqual({ status: 'failed', error: costScanGaveUpReason(), done: true });
 });
+
+test('a teardown that finishes by itself and lost its next try gets it back, until its deadline, then waits for the user', async () => {
+  const { teardownFinishingReason, teardownNetworkGaveUpReason } = await import('../packages/core/src/audit-teardown');
+  const env = await environment();
+  const until = new Date(Date.now() + 60 * 60_000);
+  const planRef = randomUUID();
+  const { rows: [row] } = await harness.pool.query<{ id: string }>(`INSERT INTO environment_teardowns
+    (organization_id, environment_id, status, plan_ref, plan_digest, confirmed_plan_digest, recovery_reason)
+    VALUES ($1, $2, 'recovery_required', $5, $3, $3, $4) RETURNING id`, [ORG, env.id, 'a'.repeat(64), teardownFinishingReason(until), planRef]);
+  const teardown = row!.id;
+  // Its last try was lost (it used up its tries): the check sends the same try again, same plan, same deadline.
+  await harness.boss.send(ENVIRONMENT_TEARDOWN_QUEUE, { organizationId: ORG, teardownId: teardown, reconcilePlanRef: planRef,
+    networkWaitUntil: until.toISOString() });
+  await failLiveJobs(ENVIRONMENT_TEARDOWN_QUEUE, 'teardownId', teardown);
+  await queueLostAuditTeardownWork(harness.pool, harness.boss);
+  await queueLostAuditTeardownWork(harness.pool, harness.boss);
+  const { rows: sent } = await harness.pool.query<{ data: Record<string, unknown> }>(`SELECT data FROM pgboss.job
+    WHERE name = $1 AND data->>'teardownId' = $2 AND state = 'created'`, [ENVIRONMENT_TEARDOWN_QUEUE, teardown]);
+  expect(sent.map(job => job.data)).toEqual([expect.objectContaining({ reconcilePlanRef: planRef, networkWaitUntil: until.toISOString(), recoveries: 1 })]);
+
+  // Past the deadline: back to the user with what to do, and no more tries.
+  await harness.pool.query(`UPDATE pgboss.job SET data = data || jsonb_build_object('networkWaitUntil', $3::text)
+    WHERE name = $1 AND data->>'teardownId' = $2`, [ENVIRONMENT_TEARDOWN_QUEUE, teardown, new Date(Date.now() - 1000).toISOString()]);
+  await failLiveJobs(ENVIRONMENT_TEARDOWN_QUEUE, 'teardownId', teardown);
+  await queueLostAuditTeardownWork(harness.pool, harness.boss);
+  const { rows: [after] } = await harness.pool.query<{ reason: string }>(
+    'SELECT recovery_reason AS reason FROM environment_teardowns WHERE id = $1', [teardown]);
+  expect(after!.reason).toBe(teardownNetworkGaveUpReason());
+  const { rowCount } = await harness.pool.query(`SELECT 1 FROM pgboss.job WHERE name = $1 AND data->>'teardownId' = $2
+    AND state IN ('created', 'retry', 'active')`, [ENVIRONMENT_TEARDOWN_QUEUE, teardown]);
+  expect(rowCount).toBe(0);
+  await harness.pool.query(`UPDATE environment_teardowns SET status = 'failed', completed_at = clock_timestamp() WHERE id = $1`, [teardown]);
+});

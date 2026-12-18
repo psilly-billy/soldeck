@@ -112,15 +112,22 @@ describe('safety settings through the API', () => {
     await settled(change.id);
     const row = await stored(env.id, 'fresh');
     expect(row.spec).toMatchObject({ deletionProtection: true, pointInTimeRecovery: true });
-    // Protection does its job: deleting is refused, with what to do, until it is turned off and applied.
+    // Protection does its job: deleting is refused, with what to do, until the delete itself confirms
+    // turning it off (one trip), or it is turned off and applied first.
     const { rows: [resource] } = await harness.pool.query<{ id: string }>(
       `SELECT id FROM managed_resources WHERE environment_id = $1 AND name = 'fresh'`, [env.id]);
-    const remove = () => extras().removeManagedResource(env.id, resource.id, 'database',
-      { databaseNameConfirmation: 'fresh', backup: { mode: 'final_backup', retentionDays: 30 } });
-    await expect(remove()).rejects.toThrow('Apply database settings with deletion protection disabled before removing the database.');
-    const off = await extras().upsertDatabase(env.id, { ...base, name: 'fresh', deletionProtection: false }) as { change: StructuralChange };
-    await settled(off.change.id);
-    await expect(remove()).resolves.toBeTruthy();
+    const remove = (turnOffDeletionProtection?: boolean) => extras().removeManagedResource(env.id, resource.id, 'database',
+      { databaseNameConfirmation: 'fresh', backup: { mode: 'final_backup', retentionDays: 30 },
+        ...(turnOffDeletionProtection === undefined ? {} : { turnOffDeletionProtection }) });
+    await expect(remove()).rejects.toThrow(expect.objectContaining({ code: 'deletion_protection_confirmation_required',
+      message: 'Database fresh has deletion protection on. Nothing was deleted. Confirm that Soldeck turns deletion protection off '
+        + 'and deletes it (the checkbox in the dialog, or "turnOffDeletionProtection" in an API request).' }));
+    await expect(remove(false)).rejects.toThrow(/deletion protection on/);
+    const removal = await remove(true) as { change: StructuralChange };
+    expect(removal).toBeTruthy();
+    const { rows: [choice] } = await harness.pool.query<{ deletionChoice: Record<string, unknown> }>(
+      'SELECT deletion_choice AS "deletionChoice" FROM managed_resources WHERE id = $1', [resource.id]);
+    expect(choice.deletionChoice).toMatchObject({ turnOffDeletionProtection: true });
   });
 
   it('a database stored before the defaults keeps them off on an edit that names neither, so its preview changes neither', async () => {

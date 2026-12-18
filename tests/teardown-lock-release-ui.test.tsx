@@ -49,3 +49,21 @@ describe('a teardown that stopped on a lock Soldeck could not prove free', () =>
     expect(screen.queryByText(/resume cost scan/i)).toBeNull();
   });
 });
+
+describe('a teardown that finishes by itself while Google holds its network', () => {
+  it('shows as "Finishing teardown", in progress, not as a failure that needs the user', async () => {
+    const { liveItemFromTeardown } = await import('../apps/web/src/components/workspace/model');
+    const { teardownFinishingReason } = await import('../packages/core/src/audit-teardown');
+    const finishing = { ...run, recoveryReason: teardownFinishingReason(new Date('2026-12-18T15:40:00Z')) };
+    expect(finishing.recoveryReason).toBe('Everything in this teardown that costs money is deleted. Only its private network is left, '
+      + 'which is free: Google Cloud keeps an address of the deleted Cloud Run service in it for up to about two hours. Soldeck deletes '
+      + 'the network by itself once Google lets go of it, trying again every 10 minutes until about 15:40 UTC while Soldeck runs. '
+      + 'You do not need to do anything.');
+    expect(liveItemFromTeardown(finishing, { name: 'staging', protectionTier: 'standard' })).toMatchObject({
+      statusLabel: 'Finishing teardown', phase: 'active', tone: 'progress', errorMessage: null,
+    });
+    expect(liveItemFromTeardown(run, { name: 'staging', protectionTier: 'standard' })).toMatchObject({
+      statusLabel: 'Needs recovery', phase: 'needs_confirmation',
+    });
+  });
+});

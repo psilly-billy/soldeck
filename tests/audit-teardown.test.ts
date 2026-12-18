@@ -10,6 +10,7 @@ import {
   viewCloudTargetAudit,
 } from '../apps/web/src/audit-teardown-api';
 import {
+  TEARDOWN_FINISHING_LEAD,
   TeardownNetworkDelayError,
   type CloudAuditItem,
   type CloudAuditReport,
@@ -73,7 +74,12 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
   })();
 
   const delayedDestroyAttempts = new Map<string, number>();
+  /** Environments whose teardown stops on Google's hold on the free network, then needs this many more tries. */
+  const networkHeld = new Map<string, number>();
+  const finishTries: string[] = [];
   const destroyAttempts: string[] = [];
+  const networkDelay = () => new TeardownNetworkDelayError('Environment teardown is incomplete. The subnetwork resource is already '
+    + 'being used by a serverless-ipv4-cloudrun address.', 1200, { serverlessAddress: true, finishable: true });
   let holdPlanning: Promise<void> | undefined;
   const destroyAdapter = new (class extends FakeEnvironmentDestroyAdapter {
     override async planEnvironmentDestroy(context: Readonly<EnvironmentDestroyContext>) {
@@ -83,6 +89,7 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
 
     override async destroyEnvironment(context: Readonly<EnvironmentDestroyContext>, plan?: TeardownSavedPlanIdentity) {
       destroyAttempts.push(context.environmentId);
+      if (networkHeld.has(context.environmentId)) throw networkDelay();
       const remaining = delayedDestroyAttempts.get(context.environmentId) ?? 0;
       if (remaining > 0) {
         delayedDestroyAttempts.set(context.environmentId, remaining - 1);
@@ -92,6 +99,17 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
         );
       }
       return super.destroyEnvironment(context, plan);
+    }
+
+    async finishEnvironmentDestroy(context: Readonly<EnvironmentDestroyContext>, _plan: TeardownSavedPlanIdentity) {
+      finishTries.push(context.environmentId);
+      const left = networkHeld.get(context.environmentId) ?? 0;
+      if (left > 0) {
+        networkHeld.set(context.environmentId, left - 1);
+        throw networkDelay();
+      }
+      networkHeld.delete(context.environmentId);
+      return { outcome: 'applied' as const };
     }
   })();
   const discoveryAdapter = new FakeExternalResourceDiscoveryAdapter();
@@ -338,16 +356,37 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
     expect((await waitForAudit(id, 'succeeded')).completedAt).toBeTruthy();
   });
 
-  it('blocks Standard teardown while an applied database still has deletion protection', async () => {
+  it('tears down a database with deletion protection on only after its own named confirmation, never in a Protected environment', async () => {
     const env = await createEnvironment('protected-database');
-    await harness.pool.query(`INSERT INTO managed_resources
+    const { rows: [database] } = await harness.pool.query<{ id: string }>(`INSERT INTO managed_resources
       (organization_id, environment_id, resource_type, name, spec, applied_spec, status)
-      VALUES ($1, $2, 'database', 'protected-db', $3, $4, 'healthy')`,
+      VALUES ($1, $2, 'database', 'protected-db', $3, $4, 'healthy') RETURNING id`,
     [DEFAULT_ORGANIZATION_ID, env.id, { deletionProtection: false }, { deletionProtection: true }]);
     const service = cloudAuditsAndTeardown(harness.pool, harness.boss, DEFAULT_ORGANIZATION_ID);
-    await expect(service.requestTeardown(env.id, undefined, new Set(['permanent_delete']))).rejects.toThrow(
-      'Deletion protection is on for the database protected-db, so it cannot be deleted. Turn it off first: edit the database, '
-      + 'untick Deletion protection and apply. Then tear down the Environment again.');
+    const confirmed = new Set(['permanent_delete']);
+    const databaseBackup = { mode: 'final_backup', retentionDays: 7 };
+    await expect(service.requestTeardown(env.id, { databaseBackup }, confirmed)).rejects.toThrow(
+      'Database protected-db has deletion protection on. Nothing was deleted. Confirm that Soldeck turns deletion protection off '
+      + 'and deletes it with this teardown (the checkbox in the dialog, or "turnOffDeletionProtection" in an API request).');
+    await expect(service.requestTeardown(env.id, { databaseBackup, turnOffDeletionProtection: ['other-db'] }, confirmed))
+      .rejects.toThrow('other-db is not a database that this teardown deletes. Nothing was deleted.');
+    // The confirmation is recorded with this database's deletion choice, for the worker, and in Activity.
+    const started = await service.requestTeardown(env.id, { databaseBackup, turnOffDeletionProtection: ['protected-db'] }, confirmed);
+    const { rows: [choice] } = await harness.pool.query<{ deletionChoice: Record<string, unknown> }>(
+      'SELECT deletion_choice AS "deletionChoice" FROM managed_resources WHERE id = $1', [database.id]);
+    expect(choice.deletionChoice).toMatchObject({ backup: { mode: 'final_backup', retentionDays: 7 }, turnOffDeletionProtection: true });
+    const { rows: [entry] } = await harness.pool.query<{ details: Record<string, unknown> }>(`SELECT details FROM audit_log
+      WHERE action = 'environment_teardown_requested' AND details->>'teardownId' = $1`, [started.id]);
+    expect(entry.details.turnOffDeletionProtection).toEqual(['protected-db']);
+
+    // A Protected environment keeps its hard refusal, confirmation or not.
+    const guarded = await createEnvironment('protected-tier-db', 'protected');
+    await harness.pool.query(`INSERT INTO managed_resources
+      (organization_id, environment_id, resource_type, name, spec, applied_spec, status)
+      VALUES ($1, $2, 'database', 'guarded-db', $3, $3, 'healthy')`, [DEFAULT_ORGANIZATION_ID, guarded.id, { deletionProtection: true }]);
+    await expect(service.requestTeardown(guarded.id, { databaseBackup, turnOffDeletionProtection: ['guarded-db'] }, confirmed))
+      .rejects.toThrow('protected-tier-db is a Protected environment: deletion protection is always on for its databases, and Soldeck '
+        + 'never deletes the database guarded-db there.');
   });
 
   it('executes 1-click Standard Environment teardown through destroying -> auditing -> destroyed without touching External Resources or other Environments', async () => {
@@ -620,6 +659,67 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
       { timeout: WAIT_TIME_MS }).toMatch(/Create a fresh plan/);
     expect(destroyAttempts.filter(id => id === env.id)).toHaveLength(1);
     expect((await service.getTeardown(started.id)).confirmedPlanDigest).toBe(failed.planDigest);
+  });
+
+  /** Lets the next waiting job of this teardown run now instead of in ten minutes. */
+  async function runWaitingTryNow(teardownId: string) {
+    const { rows } = await harness.pool.query<{ data: Record<string, unknown>; startAfter: Date }>(`SELECT data, start_after AS "startAfter"
+      FROM pgboss.job WHERE name = $1 AND data->>'teardownId' = $2 AND state = 'created'`, [ENVIRONMENT_TEARDOWN_QUEUE, teardownId]);
+    expect(rows).toHaveLength(1);
+    await harness.pool.query(`UPDATE pgboss.job SET start_after = now() WHERE name = $1 AND data->>'teardownId' = $2 AND state = 'created'`,
+      [ENVIRONMENT_TEARDOWN_QUEUE, teardownId]);
+    return rows[0];
+  }
+
+  it('finishes by itself, without a new approval, when only Google\'s hold on the free network is left', async () => {
+    const env = await createEnvironment('network-held');
+    const other = await createEnvironment('network-neighbour');
+    networkHeld.set(env.id, 1);
+    const service = await getService();
+    const started = await service.requestTeardown(env.id, undefined, new Set(['permanent_delete']));
+    await expect.poll(async () => (await service.getTeardown(started.id)).recoveryReason, { timeout: WAIT_TIME_MS })
+      .toMatch(new RegExp(`^${TEARDOWN_FINISHING_LEAD.replace('.', '\\.')}`));
+    const waiting = await service.getTeardown(started.id);
+    expect(waiting).toMatchObject({ status: 'recovery_required', errorMessage: null });
+    expect(waiting.recoveryReason).toMatch(/Google Cloud keeps an address of the deleted Cloud Run service in it for up to about two hours/);
+    expect(waiting.recoveryReason).toMatch(/You do not need to do anything\.$/);
+    // The rest of the project is not held up: another environment of it still takes changes.
+    await provisionManagedService(other.id, 'neighbour-api');
+
+    const firstTry = await runWaitingTryNow(started.id);
+    expect(firstTry.data).toMatchObject({ reconcilePlanRef: waiting.planRef, networkWaitUntil: expect.any(String) });
+    expect(firstTry.startAfter.getTime()).toBeGreaterThan(Date.now() + 9 * 60_000);
+    // Google still holds it: the same teardown waits again, with the same deadline, and says so only once in Activity.
+    await expect.poll(() => finishTries.filter(id => id === env.id).length, { timeout: WAIT_TIME_MS }).toBe(1);
+    await expect.poll(async () => (await harness.pool.query(`SELECT 1 FROM pgboss.job WHERE name = $1 AND data->>'teardownId' = $2
+      AND state = 'created'`, [ENVIRONMENT_TEARDOWN_QUEUE, started.id])).rowCount, { timeout: WAIT_TIME_MS }).toBe(1);
+    const secondTry = await runWaitingTryNow(started.id);
+    expect(secondTry.data.networkWaitUntil).toBe(firstTry.data.networkWaitUntil);
+    const finished = await waitForTeardown(env.id, started.id, 'destroyed');
+    expect(finished.confirmedPlanDigest).toBe(waiting.planDigest);
+    expect(destroyAttempts.filter(id => id === env.id)).toHaveLength(1);
+    const { rows: entries } = await harness.pool.query<{ outcome: string }>(`SELECT outcome FROM audit_log
+      WHERE action = 'environment_teardown_finishing' AND details->>'teardownId' = $1`, [started.id]);
+    expect(entries).toEqual([{ outcome: 'waiting' }]);
+  });
+
+  it('falls back to the user when Google still holds the network at the end of the wait', async () => {
+    const env = await createEnvironment('network-held-long');
+    networkHeld.set(env.id, 5);
+    const service = await getService();
+    const started = await service.requestTeardown(env.id, undefined, new Set(['permanent_delete']));
+    await expect.poll(async () => (await service.getTeardown(started.id)).recoveryReason, { timeout: WAIT_TIME_MS })
+      .toMatch(/^Everything in this teardown/);
+    // The deadline is about to pass when the next try runs.
+    await harness.pool.query(`UPDATE pgboss.job SET data = data || jsonb_build_object('networkWaitUntil', $3::text)
+      WHERE name = $1 AND data->>'teardownId' = $2 AND state = 'created'`,
+    [ENVIRONMENT_TEARDOWN_QUEUE, started.id, new Date(Date.now() + 60_000).toISOString()]);
+    await runWaitingTryNow(started.id);
+    await expect.poll(async () => (await service.getTeardown(started.id)).recoveryReason, { timeout: WAIT_TIME_MS })
+      .toMatch(/stopped trying by itself\. Everything that costs money was already deleted; only the free network is left\. Choose "Prepare teardown again"/);
+    const { rowCount } = await harness.pool.query(`SELECT 1 FROM pgboss.job WHERE name = $1 AND data->>'teardownId' = $2
+      AND state = 'created'`, [ENVIRONMENT_TEARDOWN_QUEUE, started.id]);
+    expect(rowCount).toBe(0);
   });
 
   it('reverifies a completed destroy after an ambiguous failure and resumes the post-teardown audit', async () => {
@@ -1063,9 +1163,10 @@ describe('Cloud Target resource/cost audit & 1-click Environment teardown', () =
 
 describe('the deletion protection refusal of a teardown', () => {
   it('names every protected database, with grammar that agrees with how many', async () => {
-    const { deletionProtectionTeardownRefusal, teardownDatabaseWords } = await import('../packages/core/src/database-deletion');
-    expect(deletionProtectionTeardownRefusal(['a-db', 'b-db', 'c-db'])).toBe('Deletion protection is on for the databases a-db, b-db and c-db, '
-      + 'so they cannot be deleted. Turn it off first: edit each database, untick Deletion protection and apply. Then tear down the Environment again.');
+    const { deletionProtectionConsentRequired, teardownDatabaseWords } = await import('../packages/core/src/database-deletion');
+    expect(deletionProtectionConsentRequired(['a-db', 'b-db', 'c-db'], true)).toBe('Databases a-db, b-db and c-db have deletion protection on. '
+      + 'Nothing was deleted. Confirm that Soldeck turns deletion protection off and deletes them with this teardown '
+      + '(the checkbox in the dialog, or "turnOffDeletionProtection" in an API request).');
     expect(teardownDatabaseWords(['one'])).toEqual({ names: 'one', their: 'its', Their: 'Its' });
     expect(teardownDatabaseWords(['one', 'two'])).toEqual({ names: 'one and two', their: 'their', Their: 'Their' });
   });

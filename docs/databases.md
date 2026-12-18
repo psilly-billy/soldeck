@@ -7,7 +7,7 @@ This page helps you create a Cloud SQL for PostgreSQL database, connect services
 > - A new database is private (no public IP address, encrypted connections only) and starts with **Deletion protection** and **Point-in-time recovery** on.
 > - Connect a service or job by ticking it under **Bound workloads** on the database.
 > - Back up, restore, clone and move data on the **Backups & restore** tab; manage users on **Connections**.
-> - To delete a database, turn deletion protection off and apply that first. You choose whether to keep a final backup.
+> - To delete a database, type its name and choose whether to keep a final backup. With deletion protection on, also tick that Soldeck may turn it off.
 
 A **managed database** is a Cloud SQL instance Soldeck created. An **external database** was found in the project and is labelled **Existing in GCP** (see [Existing resources](existing-resources.md)). Internals: [Database recovery](database-recovery.md), [Database replicas](database-replicas.md), [Database observability](database-observability.md).
 
@@ -94,8 +94,8 @@ A read replica is a read-only copy that stays in sync with the primary. Edit the
 
 Cloud SQL deletes an instance's backups with it, unless you keep them.
 
-1. If **Deletion protection** is on: on a Protected environment switch it to Standard first, then edit the database, untick **Deletion protection** and apply that change.
-2. Open **Settings → Delete database** (needs `cloudsql.instances.delete`) and type the database name.
+1. On a Protected environment with **Deletion protection** on, switch the environment to Standard first: Soldeck never deletes such a database there.
+2. Open **Settings → Delete database** (needs `cloudsql.instances.delete`) and type the database name. With deletion protection on, also tick "Database `<name>` has deletion protection on. Turn it off and delete `<name>`." Soldeck turns it off (and on its read replicas) just before it deletes the instance, and the preview says so.
 3. Under **What happens to the data**, choose:
    - **Keep a final backup (recommended)**: kept `1` to `365` days (default `30`), billed as backup storage (about $0.08 per GB a month). You can also tick **Also keep the existing automated and on-demand backups** (only while the database runs).
    - **Delete without a final backup**: Soldeck asks once more. All data and backups are gone for good.
@@ -106,7 +106,7 @@ The delete dialog defaults to keeping a final backup and lets you choose how man
 
 Kept backups appear under **Resources → Databases → Backups of deleted databases**. Expand **How to restore** for the `gcloud sql backups restore` command; Soldeck does not restore them itself, and a restored instance shows as **Existing in GCP**. To remove one, choose **Delete** and type the deleted instance name (needs `cloudsql.backupRuns.delete`).
 
-The same deletion protection rule applies before tearing down the environment or deleting the application (see [Projects](projects.md#tearing-down-or-deleting-an-environment)).
+Tearing down the environment asks the same tick for each protected database (see [Projects](projects.md#tearing-down-or-deleting-an-environment)).
 
 ## Reference
 
@@ -148,10 +148,11 @@ The same deletion protection rule applies before tearing down the environment or
 
 | Symptom | Fix |
 |---|---|
-| "Deletion protection is on for the database demo-db, so it cannot be deleted…" | Edit the database, untick **Deletion protection**, apply, then delete or tear down again. On a Protected environment switch to Standard first. |
+| "Database demo-db has deletion protection on. Nothing was deleted…" | Tick the named checkbox in the delete or teardown dialog. On a Protected environment switch to Standard first. |
 | `micro` is refused | The region offers no shared vCPU machines (asia-southeast4, us-west8). Choose `small`. |
 | A larger disk is refused | It would pass the storage growth limit. Raise the limit in the same edit. |
 | The database went offline with a full disk | Raise the storage growth limit (or set `0`). |
+| A teardown shows **Finishing teardown** | Only network pieces are left, and they cost nothing. Soldeck deletes them by itself once Google releases the address. See below. |
 | A teardown stops with "Environment teardown is incomplete … Google advises waiting one to two hours…" | Only network pieces are left, and they cost nothing. Wait, then choose **Prepare teardown again**. See below. |
 | Delete controls are disabled | Your account lacks `compute.networks.removePeering` (needed when the last managed database goes). |
 
@@ -161,7 +162,7 @@ More: [Fix a change that waits or failed: teardown](fix-changes.md#teardown).
 
 ### A database whose first change failed
 
-If the first change of a new database fails after Google created the instance, the instance exists with deletion protection on, but Soldeck never recorded it as applied. Save the database again to finish it, or delete it from Soldeck: Soldeck then turns protection off just before it deletes the instance, with the backup choice you make, and the preview says so. The same holds in a teardown. A database Soldeck did apply follows the normal rule: turn protection off and apply that first. Another change that would remove such an instance stops and asks you to delete the database from Soldeck first.
+If the first change of a new database fails after Google created the instance, the instance exists with deletion protection on, but Soldeck never recorded it as applied. Save the database again to finish it, or delete it from Soldeck: Soldeck then turns protection off just before it deletes the instance, with the backup choice you make, and the preview says so. The same holds in a teardown. A database Soldeck did apply follows the normal rule: the delete or teardown dialog asks you to tick that Soldeck turns protection off. Another change that would remove such an instance stops and asks you to delete the database from Soldeck first.
 
 ### Changes made outside Soldeck
 
@@ -175,7 +176,7 @@ Soldeck changes only the flags it sets (the ones in the form, and **IAM database
 
 When the last managed database of an environment is deleted (also in a teardown or an application deletion), Soldeck removes the `servicenetworking-googleapis-com` peering from the network's side (`compute.networks.removePeering`). For hours or days after an instance is deleted, Google's Service Networking API refuses to delete that connection; removing it from the network's side is accepted at once, so the change can go on to delete the address range and the network. This step is best effort: if Google refuses, the change goes on and reports what is in the way.
 
-A service connected to a database takes an address in the environment's subnet. After the service is deleted, Google keeps that address for one to two hours and refuses to delete the subnet and network until then. That is why a teardown can stop with only network pieces left. Deleting an external database touches no network and needs no extra permission.
+A service connected to a database takes an address in the environment's subnet. After the service is deleted, Google keeps that address for one to two hours and refuses to delete the subnet and network until then. That is why a teardown can stop with only network pieces left. When that address is the only thing in the way, the teardown shows **Finishing teardown** and Soldeck retries the approved network deletions every 10 minutes for up to 3 hours, then falls back to **Prepare teardown again**. Deleting an external database touches no network and needs no extra permission.
 
 ## Related pages
 

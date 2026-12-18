@@ -10,7 +10,8 @@ import type { ManageableResourceType } from '../../core/src/external-resources';
 import type { BucketsPort } from '../../core/src/buckets';
 import { bucketCountsForAudit, countBuckets, teardownBucketsWarning, type CountedBucket } from './bucket-deletion-contents';
 import {
-  DatabaseDeleteRequestError, deletionProtectionTeardownRefusal, parseDatabaseDeletionBackup, teardownDatabaseWords,
+  DatabaseDeleteRequestError, deletionProtectionConsentRequired, parseDatabaseDeletionBackup, parseTeardownProtectionConsent,
+  protectedEnvironmentDatabaseRefusal, teardownDatabaseWords,
   type DatabaseDeletionBackup, type DatabaseDeletionChoice,
 } from '../../core/src/database-deletion';
 import {
@@ -183,11 +184,28 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
           [organizationId, environmentId],
         );
 
-        const protectedDatabases = resources.filter(resource => resource.resourceType === 'database' && resource.deletionProtected);
-        if (protectedDatabases.length) {
-          throw new TeardownInvalidStateError(deletionProtectionTeardownRefusal(protectedDatabases.map(database => database.name)));
-        }
         const databases = resources.filter(resource => resource.resourceType === 'database');
+        // A database with deletion protection on is deleted only when the request names it in
+        // `turnOffDeletionProtection` (a checkbox per database in the dialog), never in a Protected environment.
+        let turnOff: Set<string>;
+        try {
+          turnOff = parseTeardownProtectionConsent(input);
+        } catch (error) {
+          if (error instanceof DatabaseDeleteRequestError) throw new TeardownInvalidStateError(error.message);
+          throw error;
+        }
+        const unknown = [...turnOff].filter(name => !databases.some(database => database.name === name));
+        if (unknown.length) {
+          throw new TeardownInvalidStateError(`${unknown.join(', ')} ${unknown.length === 1 ? 'is not a database' : 'are not databases'} `
+            + `that this teardown deletes. Nothing was deleted.`);
+        }
+        const protectedNames = databases.filter(database => database.deletionProtected).map(database => database.name);
+        if (protectedNames.length && environment.protectionTier === 'protected') {
+          throw new TeardownInvalidStateError(protectedEnvironmentDatabaseRefusal(protectedNames, environment.name));
+        }
+        const unconfirmed = protectedNames.filter(name => !turnOff.has(name));
+        if (unconfirmed.length) throw new TeardownInvalidStateError(deletionProtectionConsentRequired(unconfirmed, true));
+        if (environment.protectionTier === 'protected') turnOff = new Set();
         const words = teardownDatabaseWords(databases.map(database => database.name));
         let databaseBackup: DatabaseDeletionBackup | undefined;
         // Nothing is torn down by a bare request: the flag must be explicit.
@@ -220,9 +238,12 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
               + `${words.Their} data and all of ${words.their} backups are gone for good.`,
           }]).map(warning => warning.code)];
           const choice: DatabaseDeletionChoice = { backup: databaseBackup, confirmedBy: actorName, confirmedAt: new Date().toISOString() };
-          await client.query(`UPDATE managed_resources SET deletion_choice = $3
-            WHERE organization_id = $1 AND environment_id = $2 AND resource_type = 'database' AND id = ANY($4::uuid[])`,
-          [organizationId, environmentId, choice, databases.map(database => database.id)]);
+          for (const database of databases) {
+            await client.query(`UPDATE managed_resources SET deletion_choice = $4
+              WHERE organization_id = $1 AND environment_id = $2 AND resource_type = 'database' AND id = $3`,
+            [organizationId, environmentId, database.id,
+              turnOff.has(database.name) ? { ...choice, turnOffDeletionProtection: true } : choice]);
+          }
         }
 
         const { rows: [teardown] } = await client.query<EnvironmentTeardownRun>(
@@ -244,6 +265,7 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
             protectionTier: environment.protectionTier,
             managedResourceCount: resources.length,
             ...(databaseBackup ? { databaseBackup, databases: databases.map(database => database.name) } : {}),
+            ...(turnOff.size ? { turnOffDeletionProtection: [...turnOff].sort() } : {}),
             ...(counted?.length ? { buckets: bucketCountsForAudit(counted) } : {}),
             ...(acceptedOverrides.length ? { acceptedOverrides } : {}),
           },

@@ -4,6 +4,7 @@ import { planNameMap, planResourceLabel, planResourceName } from './plan-names';
 import { plannedSettingsByAddress, type ServiceSentencesByAddress } from './plan-setting-changes';
 import { SETTING_LINE_INDENT } from '../../../packages/core/src/setting-change-words';
 import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
+import { confirmedProtectionLine } from '../../../packages/core/src/database-deletion';
 
 interface PlanEvent {
   type?: string;
@@ -216,28 +217,26 @@ export function assertNoLockedBucketDeletion(show: {
  * it, which is refused), so refusing would leave the user with no way forward but the Google Cloud
  * console. Soldeck deletes primaries itself, with the user's confirmed backup choice
  * (cloud-sql-instance-deletion.ts), and turns the protection off just before for the instances
- * answered here. A database that was applied keeps the rule: turn the protection off first.
+ * answered here. A database that was applied keeps the rule unless `confirmed` names it: the user
+ * confirmed by name, in the delete or teardown dialog, that Soldeck turns its protection off and
+ * deletes it (never in a Protected environment: the caller passes no names there). A read replica of
+ * such a primary has the same protection and is let go with it.
  */
-export function assertSqlDeletionAllowed(show: {
-  resource_changes?: { type: string; change: { actions: string[]; before?: SqlDeletionValues } }[];
-  values?: { root_module?: { resources?: { type: string; values?: SqlDeletionValues }[] } };
-}, savedPlan: boolean, requireExistingNetwork = false, neverApplied: ReadonlySet<string> = new Set()): string[] {
+export function assertSqlDeletionAllowed(show: SqlDeletionShow, savedPlan: boolean, requireExistingNetwork = false,
+  neverApplied: ReadonlySet<string> = new Set(), confirmed: ReadonlySet<string> = new Set()): string[] {
   const changes = show.resource_changes ?? [];
   if (requireExistingNetwork && changes.some(resource =>
     ['google_compute_network', 'google_compute_subnetwork'].includes(resource.type) &&
     resource.change.actions.includes('create'))) {
     throw new Error('Private-only external databases require an existing Soldeck VPC and subnet. Apply managed networking first or enable a public Cloud SQL endpoint.');
   }
-  const candidates = savedPlan
-    ? changes.filter(resource => resource.change.actions.includes('delete'))
-      .map(resource => ({ type: resource.type, values: resource.change.before }))
-    : show.values?.root_module?.resources ?? [];
   const lifted: string[] = [];
-  for (const resource of candidates) {
-    if (resource.type !== 'google_sql_database_instance') continue;
+  for (const resource of sqlCandidates(show, savedPlan)) {
     const before = resource.values;
     if (before?.deletion_protection === true || before?.settings?.[0]?.deletion_protection_enabled === true) {
-      if (before.name && !before.master_instance_name && neverApplied.has(before.name)) {
+      // Google may name the primary as `project:name`.
+      const primary = before.master_instance_name?.split(':').pop();
+      if (before.name && (primary ? confirmed.has(primary) : neverApplied.has(before.name) || confirmed.has(before.name))) {
         lifted.push(before.name);
         continue;
       }
@@ -247,10 +246,49 @@ export function assertSqlDeletionAllowed(show: {
   return lifted;
 }
 
+type SqlDeletionShow = {
+  resource_changes?: { type: string; change: { actions: string[]; before?: SqlDeletionValues } }[];
+  values?: { root_module?: { resources?: { type: string; values?: SqlDeletionValues }[] } };
+};
+
+function sqlCandidates(show: SqlDeletionShow, savedPlan: boolean) {
+  const candidates = savedPlan
+    ? (show.resource_changes ?? []).filter(resource => resource.change.actions.includes('delete'))
+      .map(resource => ({ type: resource.type, values: resource.change.before }))
+    : show.values?.root_module?.resources ?? [];
+  return candidates.filter(resource => resource.type === 'google_sql_database_instance');
+}
+
+/** The preview lines for the instances `assertSqlDeletionAllowed` let go, each with why. */
+export function liftedProtectionLines(show: SqlDeletionShow, savedPlan: boolean, lifted: readonly string[],
+  neverApplied: ReadonlySet<string>): string[] {
+  const primaryOf = new Map(sqlCandidates(show, savedPlan).flatMap(resource =>
+    resource.values?.name && resource.values.master_instance_name
+      ? [[resource.values.name, resource.values.master_instance_name.split(':').pop()!] as const] : []));
+  return lifted.map(name => {
+    const primary = primaryOf.get(name);
+    if (primary) {
+      return `Read replica ${name} of ${primary} has deletion protection on too. Soldeck turns it off just before it deletes ${name}.`;
+    }
+    return neverApplied.has(name) ? liftedProtectionLine(name) : confirmedProtectionLine(name);
+  });
+}
+
 /** The preview line for an instance whose protection Soldeck turns off before it deletes it. */
 export function liftedProtectionLine(name: string): string {
   return `${name} was created by a change that did not finish, with deletion protection on. `
     + 'Soldeck never recorded it as applied, so it turns that protection off just before it deletes it.';
+}
+
+/**
+ * The databases whose deletion protection the user confirmed Soldeck turns off (stored with their
+ * deletion choice), and none in a Protected environment: there that rule cannot be confirmed past.
+ */
+export function confirmedProtectionLifts(context: {
+  protectionTier?: string; databaseDeletions?: readonly { instanceName: string; turnOffDeletionProtection?: true }[];
+}): Set<string> {
+  if (context.protectionTier === 'protected') return new Set();
+  return new Set((context.databaseDeletions ?? []).flatMap(choice => choice.turnOffDeletionProtection ? [choice.instanceName] : []));
 }
 
 /** Primary instances an approved plan deletes with deletion protection on (allowed by the check above when planned). */

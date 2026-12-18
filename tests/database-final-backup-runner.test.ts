@@ -350,6 +350,63 @@ describe('a protected database left by a change that did not finish', () => {
     }));
 });
 
+describe('a database with deletion protection on that the user confirmed deleting', () => {
+  const confirmedChoice = { ...finalBackup(7), turnOffDeletionProtection: true as const };
+  const teardown = (overrides: Partial<EnvironmentDestroyContext> = {}): EnvironmentDestroyContext => ({
+    teardownId: '00000000-0000-4000-8000-000000000001', organizationId: 'org-1', environmentId: 'env-1',
+    environmentName: 'dev', cloudTargetId: 'target-1', projectId: 'example-project', region: 'us-central1',
+    managedResources: [{ id: 'db', resourceType: 'database', name: 'orders-db', spec: { name: 'orders-db', deletionProtection: true }, applied: true }],
+    databaseDeletions: [confirmedChoice], ...overrides,
+  });
+
+  it('is deleted in one teardown: the preview names it, Soldeck turns the protection off, then deletes it', () =>
+    withFixture([deleteProtectedPrimary], [], async ({ adapter, fake }) => {
+      fake.current = fakeSql({ state: 'RUNNABLE', deletionProtectionEnabled: true });
+      const plan = await adapter.planEnvironmentDestroy(teardown());
+      expect(plan.preview).toContain('Database orders-db has deletion protection on. You confirmed that Soldeck turns it off just before it deletes orders-db.');
+      await adapter.destroyEnvironment(teardown(), plan);
+      expect(fake.current.calls.filter(call => call.method !== 'GET').map(call => [call.method, call.body ?? null])).toEqual([
+        ['PATCH', { settings: { deletionProtectionEnabled: false } }], ['DELETE', null],
+      ]);
+    }));
+
+  it('is refused without that confirmation, and always in a Protected environment', () =>
+    withFixture([deleteProtectedPrimary], [], async ({ adapter, fake }) => {
+      fake.current = fakeSql({ state: 'RUNNABLE', deletionProtectionEnabled: true });
+      await expect(adapter.planEnvironmentDestroy(teardown({ databaseDeletions: [finalBackup(7)] })))
+        .rejects.toThrow('Database orders-db has deletion protection on. Nothing was deleted.');
+      await expect(adapter.planEnvironmentDestroy(teardown({ protectionTier: 'protected' })))
+        .rejects.toThrow('dev is a Protected environment: deletion protection is always on for its databases');
+      // Protected in Google Cloud only (set outside Soldeck): the plan refuses it too, unless confirmed.
+      const outside = { managedResources: [{ id: 'db', resourceType: 'database' as const, name: 'orders-db', spec: { name: 'orders-db' }, applied: true }] };
+      await expect(adapter.planEnvironmentDestroy(teardown({ ...outside, databaseDeletions: [finalBackup(7)] })))
+        .rejects.toThrow(/deletion protection disabled before deleting Cloud SQL instance orders-db/);
+      // Checked again before anything is deleted: without the confirmation by then, nothing is deleted.
+      const plan = await adapter.planEnvironmentDestroy(teardown());
+      await expect(adapter.destroyEnvironment(teardown({ databaseDeletions: [finalBackup(7)] }), plan))
+        .rejects.toThrow(/deletion protection disabled before deleting Cloud SQL instance orders-db/);
+      expect(fake.current.calls.filter(call => call.method !== 'GET')).toEqual([]);
+    }));
+
+  it('is deleted from its own page in one change, with its read replica', () =>
+    withFixture([deleteProtectedPrimary, { ...deleteReplica, change: { actions: ['delete'], before: {
+      ...deleteReplica.change.before, master_instance_name: 'orders-db', deletion_protection: true,
+      settings: [{ deletion_protection_enabled: true }] } } }], [], async ({ adapter, fake }) => {
+      fake.current = fakeSql({ state: 'RUNNABLE', deletionProtectionEnabled: true });
+      const confirmed = { ...environment, databaseDeletions: [confirmedChoice], appliedDatabaseWorkloads: [attemptedDatabase] } as unknown as OpenTofuEnvironment;
+      const plan = await adapter.planEnvironment(confirmed, []);
+      expect(plan.planOutput).toContain('Database orders-db has deletion protection on. You confirmed');
+      expect(plan.planOutput).toContain('Read replica orders-db-r1 of orders-db has deletion protection on too.');
+      await adapter.applyEnvironment(confirmed, plan.planRef);
+      expect(fake.current.calls.filter(call => call.method !== 'GET').map(call => [call.method, call.url.pathname.split('/').at(-1)])).toEqual([
+        // The fake keeps one protection flag for both instances, so the primary reads as unprotected by then.
+        ['PATCH', 'orders-db-r1'], ['DELETE', 'orders-db-r1'], ['DELETE', 'orders-db'],
+      ]);
+      await expect(adapter.planEnvironment({ ...confirmed, protectionTier: 'protected' }, []))
+        .rejects.toThrow(/deletion protection disabled before deleting Cloud SQL instance/);
+    }));
+});
+
 describe('environment teardown with databases', () => {
   const context = (databaseDeletions?: CloudSqlInstanceDeletion[]): EnvironmentDestroyContext => ({
     teardownId: '00000000-0000-4000-8000-000000000001', organizationId: 'org-1', environmentId: 'env-1',

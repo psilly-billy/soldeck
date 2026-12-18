@@ -6,6 +6,7 @@ import {
   CLOUD_TARGET_AUDIT_QUEUE, ENVIRONMENT_TEARDOWN_QUEUE, type CloudAuditJob, type TeardownJob, transaction,
   findEnvironment, appendTeardownAuditLog,
 } from './audit-teardown-records';
+import { TEARDOWN_FINISHING_LEAD, teardownNetworkGaveUpReason } from '../../../core/src/audit-teardown';
 
 /**
  * Cost scans and teardowns in progress with no job waiting or running: their job was lost (a
@@ -40,7 +41,16 @@ async function workWithoutJob(client: PoolClient, hiddenCloudTargetIds: readonly
     ${newestJob('teardownId')}
     WHERE x.status IN ('planning', 'destroying', 'auditing') AND ${noLiveJob('teardownId')}
       AND NOT (e.cloud_target_id = ANY($2::uuid[]))`, [ENVIRONMENT_TEARDOWN_QUEUE, hidden]);
-  return { audits, teardowns };
+  // A teardown that finishes by itself while Google holds its network, whose next try was lost.
+  const { rows: finishing } = await client.query<TeardownJob & LostWork & { environmentId: string; planRef: string }>(`SELECT
+      x.organization_id AS "organizationId", x.id AS "teardownId", x.environment_id AS "environmentId", x.plan_ref AS "planRef",
+      newest.data->>'networkWaitUntil' AS "networkWaitUntil", ${lostColumns}
+    FROM environment_teardowns x JOIN environments e ON (e.organization_id, e.id) = (x.organization_id, x.environment_id)
+    ${newestJob('teardownId')}
+    WHERE x.status = 'recovery_required' AND x.plan_ref IS NOT NULL AND starts_with(x.recovery_reason, $3)
+      AND ${noLiveJob('teardownId')} AND NOT (e.cloud_target_id = ANY($2::uuid[]))`,
+  [ENVIRONMENT_TEARDOWN_QUEUE, hidden, TEARDOWN_FINISHING_LEAD]);
+  return { audits, teardowns, finishing };
 }
 
 /**
@@ -109,6 +119,29 @@ export async function queueLostAuditTeardownWork(pool: Pool, boss: PgBoss, hidde
       if (!await boss.send(ENVIRONMENT_TEARDOWN_QUEUE, { organizationId, teardownId, recoveries: nextCount(work) }, {
         retryDelay: 300, db: { executeSql: (sql, values) => client.query(sql, values) },
       })) {
+        throw new Error('Environment teardown Operation could not be queued.');
+      }
+    }
+    for (const { organizationId, teardownId, environmentId, planRef, networkWaitUntil, ...work } of lost.finishing) {
+      const until = Date.parse(networkWaitUntil ?? '');
+      if (!Number.isFinite(until) || until <= Date.now() || (!work.leaseHeld && work.recoveries >= LOST_WORK_RECOVERY_LIMIT)) {
+        // Out of time (or its tries kept failing): back to the user, as before Soldeck finished teardowns by itself.
+        const reason = teardownNetworkGaveUpReason();
+        const updated = await client.query(`UPDATE environment_teardowns SET error_message = $3, recovery_reason = $3,
+            worker_lease_token = NULL, worker_lease_expires_at = NULL
+          WHERE organization_id = $1 AND id = $2 AND status = 'recovery_required' AND starts_with(recovery_reason, $4)`,
+        [organizationId, teardownId, reason, TEARDOWN_FINISHING_LEAD]);
+        if (updated.rowCount) {
+          const environment = await findEnvironment(client, organizationId, environmentId);
+          await appendTeardownAuditLog(client, environment, 'teardown worker', 'environment_teardown_recovery_required',
+            'failed', { teardownId, phase: 'recovery_required', errorMessage: reason, ...(work.lastError ? { lastError: work.lastError } : {}) });
+        }
+        continue;
+      }
+      if (!await boss.send(ENVIRONMENT_TEARDOWN_QUEUE,
+        { organizationId, teardownId, reconcilePlanRef: planRef, networkWaitUntil, recoveries: nextCount(work) }, {
+          retryDelay: 300, db: { executeSql: (sql, values) => client.query(sql, values) },
+        })) {
         throw new Error('Environment teardown Operation could not be queued.');
       }
     }
