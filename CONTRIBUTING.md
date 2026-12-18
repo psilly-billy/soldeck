@@ -181,7 +181,7 @@ Deletes without a typed-name confirmation require the `permanent_delete` overrid
 - Put each migration in `packages/db/src/migrations/NNN-short-name.ts`, following `047-install-id.ts`: take the advisory lock, check `soldeck_migrations` for the version, run the SQL and insert the version in one transaction.
 - Register it at the end of the migration list in `packages/db/src/index.ts` and bump `DATABASE_SCHEMA_VERSION` in `packages/db/src/schema-version.ts`. Update any tests or docs that name the current version.
 - Prefer additive changes (new tables, new nullable columns) and keep older stored rows readable. Never rewrite existing rows just to change UI copy.
-- A migration must upgrade every older schema. `tests/schema-upgrade.test.ts` checks that `DATABASE_SCHEMA_VERSION` matches the newest migration, upgrades a real version-44 database (`tests/fixtures/schema-v44-6fd81a9.sql`), and verifies that a database from a newer version is refused before anything changes. See [docs/upgrading.md](docs/upgrading.md) for the user upgrade flow.
+- A migration must upgrade every older schema. `tests/schema-upgrade.test.ts` checks that `DATABASE_SCHEMA_VERSION` matches the newest migration and verifies that a database from a newer version is refused before anything changes. The first public release shipped schema version 64, so that is the oldest schema an install can have: the first migration after it must add a test that upgrades a version-64 database. See [docs/upgrading.md](docs/upgrading.md) for the user upgrade flow.
 
 ### Linting
 

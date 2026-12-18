@@ -1,7 +1,8 @@
-import { expect, test, vi } from 'vitest';
+import { describe, expect, it, test, vi } from 'vitest';
 import { FakeBucketsAdapter } from '../packages/gcp/src/fakes/gcp-buckets';
 import { BucketError } from '../packages/core/src/buckets';
 import { observeBucket } from '../packages/db/src/buckets';
+import { locationTypeLabel, publicAccessPreventionLabel, storageClassLabel } from '../apps/web/src/lib/bucket-labels';
 import { bucketMetadata, objectVersion, projectId } from './bucket-fixtures';
 
 const metadata = bucketMetadata();
@@ -39,5 +40,19 @@ test('distinguishes known empty, truncated, and unavailable object listings', as
     hasObjects: null, hasNoncurrentVersions: null, sampledObjectCount: 0, sampledBytes: '0',
     truncated: false, status: 'unavailable', errorCode: 'provider_permission_denied',
   } });
+});
+
+describe('bucket overview labels', () => {
+  it('turns raw enums into plain words', () => {
+    expect(storageClassLabel('STANDARD')).toBe('Standard');
+    expect(storageClassLabel('NEARLINE')).toMatch(/^Nearline/);
+    expect(storageClassLabel(null)).toBe('Unknown');
+    expect(storageClassLabel('SOMETHING_NEW')).toBe('Something new');
+    expect(publicAccessPreventionLabel('enforced')).toBe('On: nothing in this bucket can be public');
+    expect(publicAccessPreventionLabel('inherited')).toBe('Follows the project setting');
+    expect(publicAccessPreventionLabel(undefined)).toBe('Follows the project setting');
+    expect(locationTypeLabel('multi-region')).toBe('multiple regions');
+    expect(locationTypeLabel(null)).toBeNull();
+  });
 });
 

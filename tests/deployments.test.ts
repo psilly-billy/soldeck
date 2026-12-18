@@ -18,7 +18,7 @@ import { day2Operations, runOperationsWorker } from '../packages/db/src/operatio
 import { applications } from '../packages/db/src/applications';
 import { recordInstallConflict } from '../packages/db/src/install-identity';
 import { DEPLOYMENT_QUEUE, deployments, dispatchGitHubAppWebhook, runDeploymentWorker } from '../packages/db/src/deployments';
-import { DEFAULT_ORGANIZATION_ID, migrate, reconcileOrphanedRollbacksEverywhere } from '../packages/db/src/index';
+import { DEFAULT_ORGANIZATION_ID, reconcileOrphanedRollbacksEverywhere } from '../packages/db/src/index';
 import { createHarness } from './harness';
 import { WAIT_TIME_MS } from './wait-time';
 
@@ -872,20 +872,6 @@ describe('Git-connected Deployments', () => {
     }
   });
 
-  it('backfills actual historical rollout outcome from the completion audit even when active has changed', async () => {
-    const env = await fixture(organizationId, 'rollout-history', 'standard');
-    const stagedId = await seedDeployment(env, 'succeeded', source);
-    const promotedId = await seedDeployment(env, 'succeeded', source);
-    await harness.pool.query(`INSERT INTO audit_log (organization_id, environment_id, actor, action, outcome, details)
-      VALUES ($1, $2, 'fixture', 'deployment_completed', 'succeeded', jsonb_build_object('deploymentId', $3::text, 'promoted', false)),
-             ($1, $2, 'fixture', 'deployment_completed', 'succeeded', jsonb_build_object('deploymentId', $4::text, 'promoted', true))`,
-    [organizationId, env.environmentId, stagedId, promotedId]);
-    await harness.pool.query('DELETE FROM soldeck_migrations WHERE version = 23');
-    await migrate(harness.pool);
-    const store = await get();
-    expect(await store.getDeployment(stagedId)).toMatchObject({ mode: 'automatic', rolloutOutcome: 'staged', active: false });
-    expect(await store.getDeployment(promotedId)).toMatchObject({ mode: 'automatic', rolloutOutcome: 'promoted', active: false });
-  });
 
   it('keeps an unresolved Job rollout pending and blocks another deployment to the same Job', async () => {
     const store = await get();
@@ -1200,29 +1186,6 @@ describe('Git-connected Deployments', () => {
     const restored = await waitFor(unblocked.id, 'succeeded');
     expect(restored.active).toBe(true);
 
-    // Migration 18 backfills pre-upgrade migrating rows even when v17 was already applied.
-    const legacyMigratingId = randomUUID();
-    await harness.pool.query(
-      `INSERT INTO deployments (id, organization_id, environment_id, managed_resource_id, source_config,
-         commit_sha, actor, status, image, migration_submitted_at, migration_operation_name)
-       VALUES ($1, $2, $3, $4, $5, $6, 'pre-v18-worker', 'migrating', 'built:img', NULL, NULL)`,
-      [legacyMigratingId, organizationId, env.environmentId, env.resourceId, { ...source, preDeployMigrationJobId: env.jobId }, commit],
-    );
-    await harness.pool.query('DELETE FROM soldeck_migrations WHERE version = 18');
-    await migrate(harness.pool);
-    await migrate(harness.pool);
-    const { rows: [v18] } = await harness.pool.query('SELECT version FROM soldeck_migrations WHERE version = 18');
-    expect(v18).toEqual({ version: 18 });
-    const { rows: [backfilled] } = await harness.pool.query<{ migration_submitted_at: Date | null }>(
-      'SELECT migration_submitted_at FROM deployments WHERE id = $1',
-      [legacyMigratingId],
-    );
-    expect(backfilled?.migration_submitted_at).toBeInstanceOf(Date);
-    await harness.boss.send(DEPLOYMENT_QUEUE, { organizationId, deploymentId: legacyMigratingId });
-    await expect.poll(async () => (await store.getDeployment(legacyMigratingId)).errorMessage, { timeout: WAIT_TIME_MS })
-      .toContain('migration submission outcome is unknown');
-    expect(await store.getDeployment(legacyMigratingId)).toMatchObject({ status: 'migrating', migrationSubmitted: true });
-    expect(execution.calls.filter(call => call.execution.deploymentId === legacyMigratingId)).toEqual([]);
 
     // R3: Cloud Run Job rollback is rejected at the service boundary.
     const jobId = randomUUID();

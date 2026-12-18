@@ -14,7 +14,7 @@ import { createHarness } from './harness';
  * Soldeck's own resources: deleting or emptying one of its buckets is an overridable
  * warning on the server, whatever the UI shows (admission and the worker step re-check against
  * what the user accepted). Adoption refusals (B1) are further down. IAM warnings are in
- * iam.test.ts and iam-member-access.test.ts.
+ * iam.test.ts.
  */
 let harness: Awaited<ReturnType<typeof createHarness>>;
 const port = new FakeBucketsAdapter();

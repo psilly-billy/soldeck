@@ -19,9 +19,11 @@ import { launchBlueprint } from '../apps/web/src/blueprints-api';
 import { registerCloudTarget } from '../apps/web/src/cloud-target-api';
 import { databaseAdminHandler } from '../apps/web/src/database-admin-api';
 import { postDeployment } from '../apps/web/src/deployments-api';
+import { updateDiscoverySchedule } from '../apps/web/src/drift-review-api';
 import { deleteExternalResource } from '../apps/web/src/external-resources-api';
 import { postGitHubDeploy } from '../apps/web/src/github-deploy-api';
 import { iamRoute } from '../apps/web/src/iam-api';
+import { installRoute } from '../apps/web/src/install-api';
 import { InvalidJsonBody, JsonBodyTooLarge, readJsonBody, requestJson } from '../apps/web/src/json-body';
 import { managedExtrasRoute } from '../apps/web/src/managed-extras-api';
 import { upsertService } from '../apps/web/src/managed-resources-api';
@@ -31,6 +33,7 @@ import { projectDeletionRoutes } from '../apps/web/src/project-deletion-api';
 import { handleOwnershipRequest } from '../apps/web/src/resource-adoption-api';
 import { deleteDeletedDatabaseBackup } from '../apps/web/src/retained-backups-api';
 import { hasSecurityHeaders } from '../apps/web/src/security-headers';
+import { createServiceDomainHandlers } from '../apps/web/src/service-domains-api';
 import { stateLocationRoute } from '../apps/web/src/state-location-api';
 import { linkedRequest } from './access-cookie';
 
@@ -68,12 +71,15 @@ function findSyntaxErrorMappers(sources: Record<string, string>, excluded: Reado
       .map(({ at, line }) => `${at}  ${line.trim()}`));
 }
 
-function findBareRequestJsonCalls(sources: Record<string, string>, excluded: ReadonlySet<string>): string[] {
+/** `request.json(` in any form, or JSON parsed straight from `request.text()`. */
+const OWN_BODY_READ = /\brequest\.json\(|JSON\.parse\(\s*await\s+request\.text\(\)/;
+
+function findOwnBodyReads(sources: Record<string, string>, excluded: ReadonlySet<string>): string[] {
   return Object.entries(sources)
     .filter(([path]) => !excluded.has(path))
     .flatMap(([path, source]) => stripComments(source).split(/\r?\n/)
       .map((line, index) => ({ line, at: `${path}:${index + 1}` }))
-      .filter(({ line }) => /\brequest\.json\(\)(?!\s*\.catch\s*\()/.test(line))
+      .filter(({ line }) => OWN_BODY_READ.test(line))
       .map(({ at, line }) => `${at}  ${line.trim()}`));
 }
 
@@ -523,13 +529,61 @@ describe('an internal SyntaxError inside a handler is an unexpected error, not a
   });
 });
 
+describe('a body that is not UTF-8 is not JSON, in each of the five modules', () => {
+  /** `before` + one byte that is not UTF-8 (0xFF) + `after`: valid JSON only if read loosely. */
+  const notUtf8 = (before: string, after: string): Uint8Array<ArrayBuffer> => new Uint8Array([
+    ...new TextEncoder().encode(before), 0xff, ...new TextEncoder().encode(after),
+  ]);
+  const bodyRequest = (path: string, body: Uint8Array<ArrayBuffer>, method = 'POST') => new Request(`${BASE}${path}`, {
+    method, headers: { 'content-type': 'application/json' }, body,
+  });
+  const answerOf = async (response: Response) => ({ status: response.status, ...await response.json() as { error: string; code?: string } });
+
+  test('drift-review-api: "A JSON object is required."', async () => {
+    const response = await updateDiscoverySchedule(ID, bodyRequest(`/api/cloud-targets/${ID}/discovery-schedule`,
+      notUtf8('{"enabled":true,"x":"', '"}'), 'PATCH'), unusedService);
+    expect(await answerOf(response)).toMatchObject({ status: 400, error: 'A JSON object is required.' });
+  });
+
+  test('install-api: "Invalid JSON body."', async () => {
+    const answerCopy = vi.fn();
+    const response = await installRoute(async () => ({ answerCopy }) as never)
+      .copyAnswer(bodyRequest('/api/install/copy-answer', notUtf8('{"answer":"copy', '"}')));
+    expect(await answerOf(response)).toMatchObject({ status: 400, error: 'Invalid JSON body.' });
+    expect(answerCopy).not.toHaveBeenCalled();
+  });
+
+  test('managed-services-api: the service id in an unreadable body is not used', async () => {
+    const response = await deleteService(ID, bodyRequest(`/api/environments/${ID}/services`, notUtf8('{"serviceId":"', '"}'), 'DELETE'), unusedService);
+    expect(await answerOf(response)).toMatchObject({ status: 400, error: 'Choose a Managed Service to delete.' });
+  });
+
+  test('managed-extras-api: warnings "accepted" in an unreadable body are not accepted', async () => {
+    const removeManagedResource = vi.fn(async () => ({ operation: { id: ID_2 } }));
+    const response = await managedExtrasRoute('secret', async () => ({ removeManagedResource }) as never).DELETE(
+      bodyRequest(`/api/environments/${ID}/secrets?resourceId=${ID_2}`, notUtf8('{"confirmOverrides":["', '"]}'), 'DELETE'),
+      { params: Promise.resolve({ id: ID }) },
+    );
+    expect(response.status).toBe(202);
+    expect(removeManagedResource).toHaveBeenCalledTimes(1);
+    const confirmed = (removeManagedResource.mock.calls[0] as unknown[])[4] as ReadonlySet<string>;
+    expect([...confirmed]).toEqual([]);
+  });
+
+  test('service-domains-api: "Provide a JSON object body."', async () => {
+    const response = await createServiceDomainHandlers(unusedService).POST(
+      bodyRequest(`/api/services/managed/${ID}/domains`, notUtf8('{"confirmed":true,"domain":"', '.example.com"}')),
+      { params: Promise.resolve({ origin: 'managed', id: ID }) },
+    );
+    expect(await answerOf(response)).toMatchObject({ status: 400, code: 'invalid_request', error: 'Provide a JSON object body.' });
+  });
+});
+
 describe('source guards for apps/web/src', () => {
   const sources = import.meta.glob<string>('../apps/web/src/**/*.{ts,tsx}', {
     query: '?raw', import: 'default', eager: true,
   });
   const JSON_BODY_MODULE = new Set(['../apps/web/src/json-body.ts']);
-  // No other exception: every module reads bodies through json-body.ts (see request-body-reader.test.ts).
-  const BARE_JSON_EXCLUDED = new Set(['../apps/web/src/json-body.ts']);
 
   test('the source files under apps/web/src were found', () => {
     expect(Object.keys(sources).length).toBeGreaterThan(100);
@@ -542,26 +596,30 @@ describe('source guards for apps/web/src', () => {
     expect(offenders, 'parse request bodies through requestJson() or readJsonBody() instead of mapping SyntaxError').toEqual([]);
   });
 
-  test('no file under apps/web/src (outside json-body.ts) calls request.json() without handling it in the same expression', () => {
-    const offenders = findBareRequestJsonCalls(sources, BARE_JSON_EXCLUDED);
-    expect(offenders, 'use requestJson(request), readJsonBody(request), or request.json().catch(...)').toEqual([]);
+  test('no file under apps/web/src (outside json-body.ts) parses a request body itself', () => {
+    const offenders = findOwnBodyReads(sources, JSON_BODY_MODULE);
+    expect(offenders, 'use requestJson(request) or readJsonBody(request) from json-body.ts').toEqual([]);
   });
 
-  test('the source guards catch regressions and ignore comments and inline .catch() handlers', () => {
+  test('the source guards catch regressions and ignore comments', () => {
     const synthetic = {
       '../apps/web/src/bad-mapper.ts': 'if (error instanceof SyntaxError) return Response.json({ error: "Invalid JSON body." }, { status: 400 });\n',
       '../apps/web/src/bad-bare.ts': 'const body = await request.json();\n',
+      '../apps/web/src/bad-catch.ts': 'const a = await request.json().catch(() => null);\n',
+      '../apps/web/src/bad-text.ts': 'body = JSON.parse(await request.text());\n',
       '../apps/web/src/good.ts': [
         '// request.json() in a comment and instanceof SyntaxError in a comment',
         '/* block comment: request.json() and instanceof SyntaxError */',
-        'const a = await request.json().catch(() => null);',
         'const b = await requestJson(request);',
         'const c = await response.clone().json();',
       ].join('\n'),
     };
     expect(findSyntaxErrorMappers(synthetic, JSON_BODY_MODULE)).toHaveLength(1);
     expect(findSyntaxErrorMappers(synthetic, JSON_BODY_MODULE)[0]).toContain('bad-mapper.ts:1');
-    expect(findBareRequestJsonCalls(synthetic, JSON_BODY_MODULE)).toHaveLength(1);
-    expect(findBareRequestJsonCalls(synthetic, JSON_BODY_MODULE)[0]).toContain('bad-bare.ts:1');
+    expect(findOwnBodyReads(synthetic, JSON_BODY_MODULE).map(line => line.split(':')[0])).toEqual([
+      '../apps/web/src/bad-bare.ts',
+      '../apps/web/src/bad-catch.ts',
+      '../apps/web/src/bad-text.ts',
+    ]);
   });
 });

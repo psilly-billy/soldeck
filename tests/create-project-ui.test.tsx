@@ -11,6 +11,9 @@ import {
   BILLING_WARNING, CreateProject, type Creation, type CreationOptions,
 } from '../apps/web/src/components/create-project-dialog';
 import { resetProjectAccessCache } from '../apps/web/src/components/project-access';
+import {
+  UNKNOWN_OUTCOME_MESSAGE, WAITING_FOR_GOOGLE, WAITING_FOR_WORKER,
+} from '../packages/db/src/project-creation';
 import { SensitiveProvider } from '../apps/web/src/components/sensitive';
 
 const mockRouter: AppRouterInstance = {
@@ -530,5 +533,72 @@ describe('Create project: hiding sensitive details', () => {
     expect(billingRadio.checked).toBe(false);
     fireEvent.click(billingRadio);
     expect(billingRadio.checked).toBe(true);
+  });
+});
+
+describe('Create project: a creation the worker carries', () => {
+  it('a creation queued before the worker runs says it waits for the worker, and shows no step as started', async () => {
+    stubApi({ current: creation({ step: 'queued', waiting: WAITING_FOR_WORKER }), polls: [creation({ step: 'queued', waiting: WAITING_FOR_WORKER })] });
+    renderWithRouter(<CreateProject />);
+    const status = await screen.findByTestId('creation-status');
+    expect(status.textContent).toContain(`Creating project My shop… ${WAITING_FOR_WORKER}`);
+    fireEvent.click(within(status).getByRole('button', { name: 'Show progress' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByTestId('creation-waiting').textContent).toBe(WAITING_FOR_WORKER);
+    expect(within(dialog).getAllByLabelText('Not started')).toHaveLength(2);
+    expect(within(dialog).queryByLabelText('In progress')).toBeNull();
+    expect(within(dialog).getByText(/You can close this window or the browser/)).toBeTruthy();
+  });
+
+  it('opened again after the browser was closed: follows the running creation to its end without starting another', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const calls = stubApi({
+      current: creation({ step: 'creating', waiting: WAITING_FOR_GOOGLE }),
+      polls: [
+        creation({ step: 'adding', project: 'created' }),
+        creation({ status: 'succeeded', step: 'adding', project: 'created', cloudTargetId: CLOUD_TARGET_ID, finishedAt: '2026-12-07T10:02:00.000Z' }),
+      ],
+    });
+    renderWithRouter(<CreateProject />);
+    const status = await screen.findByTestId('creation-status');
+    expect(status.textContent).toContain(WAITING_FOR_GOOGLE);
+    fireEvent.click(within(status).getByRole('button', { name: 'Show progress' }));
+    const dialog = await screen.findByRole('dialog');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(within(dialog).getByTestId('creation-steps').textContent).toContain('Google created the project');
+    expect(within(dialog).queryByTestId('creation-waiting')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(await within(dialog).findByText('Project created')).toBeTruthy();
+    expect(calls.some(call => call.method === 'POST')).toBe(false);
+  });
+
+  it('when Soldeck does not know whether Google created the project, it says that, not "was not created"', async () => {
+    stubApi({ current: creation({
+      status: 'failed', project: 'unknown', finishedAt: '2026-12-07T10:31:00.000Z',
+      error: { message: UNKNOWN_OUTCOME_MESSAGE, kind: 'unknown', field: null },
+    }) });
+    renderWithRouter(<CreateProject />);
+    const status = await screen.findByTestId('creation-status');
+    expect(status.textContent).toContain(`Soldeck does not know whether project My shop was created. ${UNKNOWN_OUTCOME_MESSAGE}`);
+    expect(status.textContent).not.toContain('was not created');
+  });
+
+  it('a creation started here that Google refuses later goes back to the form with the reason on its field', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    stubApi({
+      onCreate: body => Response.json({ creation: creation({ ...(body as Partial<Creation>), step: 'queued' }) }, { status: 202 }),
+      polls: [creation({
+        status: 'failed', project: 'not_created', finishedAt: '2026-12-07T10:00:05.000Z',
+        error: { message: 'That project ID is already taken. Project IDs are unique across all of Google Cloud. Try another one.', kind: 'id_taken', field: 'projectId' },
+      })],
+    });
+    renderWithRouter(<CreateProject />);
+    const dialog = await openDialog();
+    typeName(dialog, 'My shop');
+    await toSummary(dialog);
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Create project' })); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+    expect(await within(dialog).findByText(/That project ID is already taken/)).toBeTruthy();
+    expect(idInput(dialog).getAttribute('aria-invalid')).toBe('true');
   });
 });

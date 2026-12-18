@@ -286,6 +286,24 @@ describe('state location resolver', () => {
     expect(location).toMatchObject({ bucket: null, source: null, error: { code: 'permission_denied', message: 'Grant Soldeck storage access.' } });
   });
 
+  it('marks the backfill done on the first start even when no project is connected yet', async () => {
+    const fresh = await createHarness();
+    try {
+      await expect(backfillLegacyStateBuckets(fresh.pool, 'shared-bucket')).resolves.toBe(0);
+      const { rows } = await fresh.pool.query(`SELECT organization_id AS "organizationId", details FROM audit_log
+        WHERE action = 'state_bucket_legacy_backfill'`);
+      expect(rows).toEqual([{ organizationId: org, details: expect.objectContaining({ bucket: 'shared-bucket', projects: 0 }) }]);
+
+      const projectId = `fresh-${randomUUID().slice(0, 6)}`;
+      const registered = await fresh.targets.register({ projectId, displayName: projectId, defaultRegion: 'europe-west1' });
+      await expect(backfillLegacyStateBuckets(fresh.pool, 'shared-bucket')).resolves.toBe(0);
+      expect(await findTargetStateRow(fresh.pool, org, registered.id)).toMatchObject({ bucket: null, source: null });
+      expect((await fresh.pool.query(`SELECT 1 FROM audit_log WHERE action = 'state_bucket_legacy_backfill'`)).rowCount).toBe(1);
+    } finally {
+      await fresh.close();
+    }
+  });
+
   it('backfills existing unrecorded targets as legacy once, never overwrites a recorded one, and leaves later targets alone', async () => {
     const recorded = await target('bf-recorded', 'already-here');
     const empty = await target('bf-empty', null);

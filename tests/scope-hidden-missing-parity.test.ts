@@ -1081,8 +1081,12 @@ describe('an address that names nothing is answered exactly like the address of 
       expect(await get(randomUUID())).toEqual(whileHidden);
       expect(await callRoute(environment, 'GET', `/api/environments/${world.visible.rows.environments}`, { id: world.visible.rows.environments! }, { query: `somethingId=${randomUUID()}` }))
         .toEqual(whileHidden);
-      // And what was hidden is simply there.
+      // And what was hidden is simply there, with its list entry and history.
       expect((await get(world.hidden.rows.environments!)).status).toBe(200);
+      const targetsRoute = (await routeModules['../apps/web/src/app/api/cloud-targets/route.ts']!()).GET!;
+      expect((await callRoute(targetsRoute, 'GET', '/api/cloud-targets', {})).body).toContain(world.hidden.projectId);
+      const auditRoute = (await routeModules['../apps/web/src/app/api/audit-log/[id]/route.ts']!()).GET!;
+      expect((await callRoute(auditRoute, 'GET', `/api/audit-log/${world.hidden.auditEntry}`, { id: world.hidden.auditEntry })).status).toBe(200);
     } finally {
       await world.setHiddenReachable(false);
     }
@@ -1405,5 +1409,323 @@ describe('what is not refused', () => {
     expect(await guard('/api/activity', { query: `projectId=${world.hidden.projectId}` })).toBe('Not found.');
     expect(await guard('/api/activity', { query: 'q=example-parity-nowhere-0001' })).toBe('answered by the handler');
     expect(await guard('/api/activity', { query: `q=${world.visible.projectId}` })).toBe('answered by the handler');
+  });
+});
+
+describe('alternate spellings, body encodings, install conflicts, account switching, and schema completeness', () => {
+  const BODY_KINDS = ['json', 'json sent as text/plain', 'URL-encoded form', 'multipart form'] as const;
+  type BodyKind = typeof BODY_KINDS[number];
+
+  function bodyInit(kind: BodyKind, body: Record<string, unknown>): { headers: Record<string, string>; body: BodyInit } {
+    if (kind === 'json') return { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+    if (kind === 'json sent as text/plain') return { headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) };
+    const fields = Object.entries(body).map(([key, value]) => [key, typeof value === 'string' ? value : JSON.stringify(value)] as [string, string]);
+    if (kind === 'URL-encoded form') {
+      return { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields).toString() };
+    }
+    const form = new FormData();
+    for (const [key, value] of fields) form.set(key, value);
+    // The multipart content type, with its boundary, is set by `Request` itself.
+    return { headers: {}, body: form };
+  }
+
+  const leaks = (text: string) => marksOf(world.hidden).filter(marker => text.includes(marker));
+
+  test('an id written in another spelling the database reads as the same id gets the same 404', async () => {
+    const digits = (id: string) => id.replace(/-/g, '');
+    const spellings: [string, (id: string) => string][] = [
+      ['without hyphens', digits],
+      ['in upper case without hyphens', id => digits(id).toUpperCase()],
+      ['with a hyphen after every four digits', id => digits(id).match(/.{4}/g)!.join('-')],
+      ['in braces', id => `{${id}}`],
+    ];
+    const ids: [string, string][] = [
+      ['project', world.hidden.rows.cloud_targets!],
+      ['environment', world.hidden.rows.environments!],
+      ['managed resource', world.hidden.rows.managed_resources!],
+    ];
+    const failures: string[] = [];
+    const used = new Map<string, number>();
+    let calls = 0;
+    for (const { template, load } of routes) {
+      if (!segmentsOf(template).includes('id')) continue;
+      const module = await load();
+      for (const method of METHODS) {
+        const handler = module[method];
+        if (!handler) continue;
+        for (const [kind, id] of ids) {
+          // One spelling per call, in turn: the check is the same for every route, and every spelling is used often.
+          const [label, spell] = spellings[calls % spellings.length]!;
+          used.set(label, (used.get(label) ?? 0) + 1);
+          const origin = id === world.hidden.rows.managed_resources ? 'managed' : 'external';
+          const { pathname, params } = addressOf(template, { id: spell(id), origin });
+          const answer = await callRoute(handler, method, pathname, params);
+          calls++;
+          if (answer.status !== 404 || answer.body !== UNIFORM) {
+            failures.push(`${method} ${template} with the hidden ${kind} ${label}: ${answer.status} ${answer.body.slice(0, 160)}`);
+          }
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+    expect(calls).toBeGreaterThan(200);
+    for (const [label] of spellings) expect(used.get(label), label).toBeGreaterThan(40);
+
+    // In the path with every character percent-escaped, in the usual spelling and without hyphens.
+    const { authorizeRequest } = await import('../apps/web/src/auth');
+    const escaped = (value: string) => [...value].map(character => `%${character.charCodeAt(0).toString(16).padStart(2, '0')}`).join('');
+    for (const spelled of [world.hidden.rows.environments!, digits(world.hidden.rows.environments!)]) {
+      const request = new Request(`${BASE}/api/environments/${escaped(spelled)}/services`, { headers: { cookie } });
+      expect(new URL(request.url).pathname).not.toContain(spelled.slice(0, 8));
+      await expect(authorizeRequest(request), spelled).rejects.toMatchObject({ name: 'NotVisibleToAccountError' });
+    }
+    // The reachable Environment in the same spellings passes.
+    for (const spelled of [digits(world.visible.rows.environments!), escaped(world.visible.rows.environments!)]) {
+      const request = new Request(`${BASE}/api/environments/${spelled}/services`, { headers: { cookie } });
+      await expect(authorizeRequest(request), spelled).resolves.toMatchObject({ actor: ACCOUNT });
+    }
+  }, 240_000);
+
+  test('routes that name a hidden project on purpose answer alike for every body encoding and never leak it', async () => {
+    // Earlier tests temporarily made the hidden project reachable to this account; reset its seen_at so
+    // it is strictly another account's project (this account cannot disconnect it unseen).
+    await world.pool.query(
+      `UPDATE account_project_reach SET seen_at = NULL, reachable = false WHERE account = $1 AND project_id = $2`,
+      [ACCOUNT, world.hidden.projectId],
+    );
+    await world.pool.query(`INSERT INTO account_project_reach (account, project_id, reachable, checked_at, seen_at)
+      VALUES ('other@example.com', $1, true, clock_timestamp(), clock_timestamp())
+      ON CONFLICT (account, project_id) DO UPDATE SET reachable = true, checked_at = clock_timestamp(), seen_at = clock_timestamp()`,
+    [world.hidden.projectId]);
+    const stable = (text: string) => text
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<id>')
+      .replace(REQUEST_ID, '"requestId":"<request>"')
+      .replace(ISO_TIME, '<time>');
+    const named = {
+      cloudTargetId: world.hidden.rows.cloud_targets!,
+      environmentId: world.hidden.rows.environments!,
+      applicationId: world.hidden.rows.applications!,
+      projectId: world.hidden.projectId,
+    };
+    const failures: string[] = [];
+    for (const entry of Object.keys(BODY_NAMES_A_HIDDEN_PROJECT_ON_PURPOSE)) {
+      const [method, template] = entry.split(' ') as [Method, string];
+      const handler = (await routeModules[`../apps/web/src/app${template}/route.ts`]!())[method]!;
+      for (const [key, value] of Object.entries(named)) {
+        const nothing = key === 'projectId' ? 'example-nothing-0001' : randomUUID();
+        for (const bodyKind of BODY_KINDS) {
+          const send = async (payload: Record<string, unknown>) => {
+            const sent = bodyInit(bodyKind, payload);
+            const request = new Request(`${BASE}${template}`, { method, headers: { ...sent.headers, cookie }, body: sent.body });
+            const response = await handler(request, { params: Promise.resolve({}) });
+            return { status: response.status, body: await response.text() };
+          };
+          const response = await send({ [key]: value });
+          const other = await send({ [key]: nothing });
+          if (leaks(response.body.replaceAll(value, '')).length) {
+            failures.push(`${entry} with ${key} in a ${bodyKind} body shows ${leaks(response.body.replaceAll(value, '')).join(', ')}`);
+          }
+          if (response.status !== other.status || stable(response.body.replaceAll(value, '<x>')) !== stable(other.body.replaceAll(nothing, '<x>'))) {
+            failures.push(`${entry} with ${key} in a ${bodyKind} body: hidden ${response.status} ${response.body.slice(0, 160)} vs missing ${other.status} ${other.body.slice(0, 160)}`);
+          }
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
+  test('a body the handler has already read is still looked at, inside the route wrapper', async () => {
+    const { apiRoute } = await import('../apps/web/src/api-route');
+    const { authorizeRequest } = await import('../apps/web/src/auth');
+    // A handler that reads the body first, and only then asks who is asking.
+    const route = apiRoute(async request => {
+      await request.text();
+      await authorizeRequest(request);
+      return Response.json({ reached: true });
+    });
+    for (const bodyKind of BODY_KINDS) {
+      const sent = bodyInit(bodyKind, { environmentId: world.hidden.rows.environments! });
+      const response = await route(new Request(`${BASE}/api/anything`, {
+        method: 'POST', headers: { ...sent.headers, cookie }, body: sent.body,
+      }));
+      expect(response.status, bodyKind).toBe(404);
+      expect(await response.json(), bodyKind).toEqual({ error: 'Not found.' });
+    }
+    const visibleOne = await route(new Request(`${BASE}/api/anything`, {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', cookie },
+      body: new URLSearchParams({ environmentId: world.visible.rows.environments! }).toString(),
+    }));
+    expect(visibleOne.status).toBe(200);
+  });
+
+  test('an id written in the escapes of its body type is found, as the handler would read it', async () => {
+    const { authorizeRequest } = await import('../apps/web/src/auth');
+    const id = world.hidden.rows.environments!;
+    const hiddenProject = world.hidden.projectId;
+    const hex = (character: string) => character.charCodeAt(0).toString(16).padStart(2, '0');
+    const percentEncoded = (value: string) => [...value].map(character => `%${hex(character)}`).join('');
+    const jsonEscaped = (value: string) => [...value].map(character => `${String.fromCharCode(92)}u00${hex(character)}`).join('');
+    const bodies: [string, string, string][] = [
+      // A form field with every character percent-encoded: `formData()` gives the handler the id.
+      ['a percent-encoded form field', 'application/x-www-form-urlencoded', `environmentId=${percentEncoded(id)}`],
+      // The same without a content type that says "form".
+      ['a percent-encoded form field sent as text', 'text/plain', `environmentId=${percentEncoded(id)}`],
+      // A JSON string with every character as a unicode escape: `json()` gives the handler the id.
+      ['an escaped JSON string', 'text/plain', `{"environmentId":"${jsonEscaped(id)}"}`],
+      // The id as an object key, escaped the same way.
+      ['an escaped JSON object key', 'application/json', `{"${jsonEscaped(id)}":true}`],
+      // Ten containers deep, escaped: the walk through the body stops at a depth, and what lies deeper is still read.
+      ['an escaped JSON string ten containers deep', 'application/json', `${'{"a":['.repeat(5)}"${jsonEscaped(id)}"${']}'.repeat(5)}`],
+      ['an escaped JSON object key ten containers deep', 'application/json', `${'{"a":['.repeat(5)}{"${jsonEscaped(id)}":1}${']}'.repeat(5)}`],
+      // The hidden project's own id, as an escaped object key and escaped deep inside.
+      ['the project id as an escaped JSON object key', 'application/json', `{"${jsonEscaped(hiddenProject)}":true}`],
+      ['the project id escaped ten containers deep', 'application/json', `${'{"a":['.repeat(5)}"${jsonEscaped(hiddenProject)}"${']}'.repeat(5)}`],
+      ['the project id as an escaped key ten containers deep', 'application/json', `${'{"a":['.repeat(5)}{"${jsonEscaped(hiddenProject)}":1}${']}'.repeat(5)}`],
+    ];
+    for (const [label, contentType, body] of bodies) {
+      expect(body, label).not.toContain(id.slice(0, 8));
+      expect(body, label).not.toContain(hiddenProject);
+      const request = new Request(`${BASE}/api/anything`, { method: 'POST', headers: { 'Content-Type': contentType }, body });
+      await expect(authorizeRequest(request), label).rejects.toMatchObject({ name: 'NotVisibleToAccountError' });
+    }
+    // A multipart field holding the id, and a multipart file holding it.
+    for (const value of [id, new File([`environment ${id}`], 'notes.txt', { type: 'text/plain' })]) {
+      const form = new FormData();
+      form.set('target', value);
+      const request = new Request(`${BASE}/api/anything`, { method: 'POST', body: form });
+      await expect(authorizeRequest(request)).rejects.toMatchObject({ name: 'NotVisibleToAccountError' });
+    }
+    // The same shape naming the reachable environment passes.
+    const visibleForm = new Request(`${BASE}/api/anything`, {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `environmentId=${percentEncoded(world.visible.rows.environments!)}`,
+    });
+    await expect(authorizeRequest(visibleForm)).resolves.toMatchObject({ actor: ACCOUNT });
+  });
+
+  test('outside the route wrapper, a body over the largest limit is refused before it is parsed', async () => {
+    const { authorizeRequest } = await import('../apps/web/src/auth');
+    const { MAX_BODY_LIMIT_BYTES } = await import('../apps/web/src/json-body');
+    const request = new Request(`${BASE}/api/anything`, { method: 'POST', body: 'x'.repeat(MAX_BODY_LIMIT_BYTES + 1) });
+    await expect(authorizeRequest(request)).rejects.toMatchObject({ name: 'RequestBodyTooLarge', status: 413 });
+  });
+
+  test('outside the route wrapper, a body that was already read is refused, never skipped', async () => {
+    const { authorizeRequest } = await import('../apps/web/src/auth');
+    const request = new Request(`${BASE}/api/anything`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ environmentId: world.hidden.rows.environments! }),
+    });
+    await request.text();
+    await expect(authorizeRequest(request)).rejects.toThrow('The request body was read before the account check');
+  });
+
+  test("the hidden project's own id is matched as a whole word, in any body", async () => {
+    expect(scope.mentionsProjectId('{"parent":"projects/prod/secrets/x"}', 'prod')).toBe(true);
+    expect(scope.mentionsProjectId('project=prod&x=1', 'prod')).toBe(true);
+    expect(scope.mentionsProjectId('PROD', 'prod')).toBe(true);
+    for (const text of ['production', 'example-prod', 'prod-eu', 'prod_copy', 'reprod', '']) {
+      expect(scope.mentionsProjectId(text, 'prod'), text).toBe(false);
+    }
+    // In a request: a visible environment named after the hidden project's prefix is not refused.
+    const { authorizeRequest } = await import('../apps/web/src/auth');
+    const text = (body: string) => new Request(`${BASE}/api/anything`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body });
+    await expect(authorizeRequest(text(`deploy to ${world.hidden.projectId} now`))).rejects.toMatchObject({ name: 'NotVisibleToAccountError' });
+    await expect(authorizeRequest(text(`deploy to ${world.hidden.projectId}-copy now`))).resolves.toMatchObject({ actor: ACCOUNT });
+  });
+
+  test('answering "is this install a copy?" names no environment of that project', async () => {
+    // Both projects' environments came from another install's database: both are in conflict.
+    const other = randomUUID();
+    const hiddenEnv = world.hidden.rows.environments!;
+    const visibleEnv = world.visible.rows.environments!;
+    await world.pool.query('UPDATE environments SET install_id = $2 WHERE organization_id = $1 AND id = ANY($3::uuid[])',
+      [world.organizationId, other, [hiddenEnv, visibleEnv]]);
+    try {
+      const installGet = (await routeModules['../apps/web/src/app/api/install/route.ts']!()).GET!;
+      const copyAnswerPost = (await routeModules['../apps/web/src/app/api/install/copy-answer/route.ts']!()).POST!;
+      const takeOverPost = (await routeModules['../apps/web/src/app/api/install/take-over/route.ts']!()).POST!;
+      const summary = await callRoute(installGet, 'GET', '/api/install', {});
+      expect(leaks(summary.body)).toEqual([]);
+      for (const answer of ['ask_again', 'copy', 'ask_again']) {
+        const response = await callRoute(copyAnswerPost, 'POST', '/api/install/copy-answer', {}, { body: JSON.stringify({ answer }) });
+        expect(response.status, response.body).toBe(200);
+        expect(leaks(response.body), `copy-answer ${answer}`).toEqual([]);
+        expect(response.body).toContain(world.visible.names[0]!);
+      }
+      // The hidden project's environment came from a second install, which stays in conflict after
+      // the first one is taken over: the answer to the take-over must not name it either.
+      await world.pool.query('UPDATE environments SET install_id = $2 WHERE organization_id = $1 AND id = $3',
+        [world.organizationId, randomUUID(), hiddenEnv]);
+      const before = await callRoute(installGet, 'GET', '/api/install', {});
+      expect(leaks(before.body)).toEqual([]);
+      const takeOver = await callRoute(takeOverPost, 'POST', '/api/install/take-over', {}, { body: JSON.stringify({ previousInstallId: other }) });
+      expect(takeOver.status, takeOver.body).toBe(200);
+      expect(leaks(takeOver.body)).toEqual([]);
+      // The check above is not empty: asked without the account's limits, the same summary names the environment.
+      const { installIdentitySummary } = await import('../packages/db/src/install-identity');
+      expect(leaks(JSON.stringify(await installIdentitySummary(world.pool, world.organizationId)))).toContain(world.hidden.names[0]!);
+    } finally {
+      await world.pool.query('UPDATE environments SET install_id = (SELECT install_id FROM soldeck_install) WHERE organization_id = $1 AND id = ANY($2::uuid[])',
+        [world.organizationId, [hiddenEnv, visibleEnv]]);
+    }
+  });
+
+  test('signing in as another account switches what is shown at once, and an account with no project sees an empty Soldeck', async () => {
+    const { FakeAccountAccessAdapter } = await import('../packages/core/src/fakes/gcp-permissions');
+    const { createMemoryGoogleSessionStore } = await import('../apps/web/src/google-session');
+    const get = async (name: string) => {
+      const handler = (await routeModules[`../apps/web/src/app/api/${name}/route.ts`]!()).GET!;
+      const answer = await callRoute(handler, 'GET', `/api/${name}`, {});
+      return { status: answer.status, text: answer.body };
+    };
+    const envGet = (await routeModules['../apps/web/src/app/api/environments/[id]/route.ts']!()).GET!;
+    const signInAs = async (account: string, reachable: string[]) => {
+      const accounts = new FakeAccountAccessAdapter();
+      accounts.account = account;
+      session.setGoogleSessionDependencies({ accounts, store: createMemoryGoogleSessionStore(account) });
+      await world.setReachableProjects(account, reachable);
+    };
+    const lists = ['cloud-targets', 'applications', 'activity', 'audit-log', 'operations', 'external-resources', 'account/discovery'];
+    const visibleMarkers = marksOf(world.visible);
+    try {
+      // The other account reaches exactly the project the first one cannot.
+      await signInAs('other@example.com', [world.hidden.projectId]);
+      for (const name of lists) {
+        const { status, text } = await get(name);
+        expect(status, name).toBe(200);
+        for (const marker of visibleMarkers) {
+          expect(text.includes(marker), `${name} shows ${marker} of the previous account`).toBe(false);
+        }
+      }
+      expect((await get('cloud-targets')).text).toContain(world.hidden.projectId);
+      expect((await get('activity')).text).toContain(world.hidden.names[0]!);
+      expect((await callRoute(envGet, 'GET', `/api/environments/${world.visible.rows.environments}`, { id: world.visible.rows.environments! })).status).toBe(404);
+      expect((await callRoute(envGet, 'GET', `/api/environments/${world.hidden.rows.environments}`, { id: world.hidden.rows.environments! })).status).toBe(200);
+
+      // An account that reaches none of the stored projects: no list names anything.
+      await signInAs('nobody@example.com', []);
+      for (const name of lists) {
+        const { status, text } = await get(name);
+        expect(status, name).toBe(200);
+        expect(leaks(text), name).toEqual([]);
+        expect(text.includes(world.visible.projectId) || text.includes(world.visible.rows.cloud_targets!), name).toBe(false);
+      }
+      expect(JSON.parse((await get('cloud-targets')).text)).toEqual([]);
+      expect(JSON.parse((await get('applications')).text)).toEqual([]);
+    } finally {
+      session.setGoogleSessionDependencies(null);
+      await world.setReachableProjects(ACCOUNT, [world.visible.projectId]);
+    }
+  });
+
+  test('every table whose rows belong to a project is one the id lookup knows', async () => {
+    const { PROJECT_SCOPED_ID_TABLES } = await import('../packages/db/src/project-reach');
+    const { rows } = await world.pool.query<{ table_name: string }>(`
+      SELECT DISTINCT c.table_name FROM information_schema.columns c
+      JOIN information_schema.columns i ON i.table_schema = c.table_schema AND i.table_name = c.table_name
+        AND i.column_name IN ('id', 'discovery_id') AND i.data_type = 'uuid'
+      WHERE c.table_schema = 'public' AND c.column_name IN ('cloud_target_id', 'environment_id', 'application_id', 'operation_id')`);
+    const unknown = rows.map(row => row.table_name).filter(name => !(PROJECT_SCOPED_ID_TABLES as readonly string[]).includes(name));
+    expect(unknown).toEqual([]);
   });
 });
