@@ -34,7 +34,7 @@
  * deleted from Soldeck, which Google no longer shows to the account, is on the deleted list; reading
  * the list must not record it as deleted for good (Google answers the same for a lost role).
  */
-import { afterAll, beforeAll, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, expect, inject, test, vi } from 'vitest';
 import { accessCookie } from './access-cookie';
 import {
   ASYNC_NOT_RUN, asyncServerComponentNames, fakeGitHubApp, mainPathAddress, mainPathQuery, REDIRECTING_PAGES, renderServerTree, seedMainPathRows,
@@ -122,7 +122,7 @@ let world: ScopeWorld;
 /** A change stuck in "planning" whose job is gone, and an orphaned rollback (see the header). */
 const deadWork = { change: '', rollback: '', ownership: '', expiredPreview: '', environment: '' };
 beforeAll(async () => {
-  world = await startScopeWorld('readonly', await createTestDatabase());
+  world = await startScopeWorld('readonly', await createTestDatabase({ template: inject('soldeckTemplateDatabase') }));
   nav.state.cookie = accessCookie();
   const { rows: [{ environment_id: environmentId, organization_id: organizationId }] } = await world.pool.query<{
     environment_id: string; organization_id: string;

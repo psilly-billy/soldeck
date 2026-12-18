@@ -9,7 +9,7 @@
  * this poll reads, and a database the account reaches is the control.
  */
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, test } from 'vitest';
 import { accessCookie } from './access-cookie';
 import { startScopeWorld, type ScopeWorld } from './scope-fixtures';
 import { createTestDatabase } from './test-database';
@@ -21,7 +21,7 @@ const databases: Record<'seen' | 'veiled', { managed: string; existing: string }
 };
 
 beforeAll(async () => {
-  world = await startScopeWorld('dbstates', await createTestDatabase());
+  world = await startScopeWorld('dbstates', await createTestDatabase({ template: inject('soldeckTemplateDatabase') }));
   for (const [name, project] of [['seen', world.visible], ['veiled', world.hidden]] as const) {
     const { rows: [managed] } = await world.pool.query<{ id: string }>(`INSERT INTO managed_resources
         (organization_id, environment_id, resource_type, name, spec, applied_spec, status)

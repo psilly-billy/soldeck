@@ -12,7 +12,7 @@
  * `projects.get`: 200 with `state: ACTIVE` or `DELETE_REQUESTED`, and 403/404 (both read as
  * `NOT_VISIBLE`) for a project that does not exist or that the account may not see.
  */
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, test, vi } from 'vitest';
 import type { Pool } from 'pg';
 import type { FakeProjectLifecycleAdapter } from '../packages/core/src/fakes/project-deletion';
 import { accessCookie } from './access-cookie';
@@ -40,7 +40,7 @@ async function count(sql: string, values: unknown[] = []): Promise<number> {
 }
 
 beforeAll(async () => {
-  database = await createTestDatabase();
+  database = await createTestDatabase({ template: inject('soldeckTemplateDatabase') });
   vi.stubEnv('DATABASE_URL', database.url);
   vi.stubEnv('SOLDECK_USE_FAKE_CLOUD', 'true');
   const runtime = await import('../apps/web/src/runtime');

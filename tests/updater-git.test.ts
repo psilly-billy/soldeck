@@ -7,13 +7,14 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import {
   applyRelease, hardenedGitConfig, parseTag, prepareRelease, ReleaseError, restoreCheckout, UPDATE_REF_PREFIX,
 } from '../scripts/soldeck/updater/git-release.mjs';
 import { GitWorld, skipReason, sshKeygen } from './updater-git-fixture';
 
 const CURRENT = '0.1.0-alpha.1';
+let template: GitWorld;
 let world: GitWorld;
 
 async function refusal(promise: Promise<unknown>): Promise<string> {
@@ -30,11 +31,19 @@ const prepare = (version: string, extra: Partial<Parameters<typeof prepareReleas
   rootDir: world.install, version, current: CURRENT, remote: world.remote, sshKeygen: sshKeygen!, ...extra,
 });
 
-// Each test starts git and ssh-keygen a few dozen times: seconds on Windows.
+// Each test starts git and ssh-keygen: generate the SSH keys and base repositories once, then copy
+// them per test so mutations never leak between tests.
 describe.skipIf(skipReason !== null)(`releases fetched with git and checked with ssh-keygen${skipReason ? ` (skipped: ${skipReason})` : ''}`, { timeout: 90_000 }, () => {
+  beforeAll(() => {
+    template = new GitWorld();
+    template.setUp(CURRENT);
+    template.key('stranger');
+  }, 90_000);
+
+  afterAll(() => template?.remove());
+
   beforeEach(() => {
-    world = new GitWorld();
-    world.setUp(CURRENT);
+    world = GitWorld.cloneFrom(template);
   }, 90_000);
 
   afterEach(() => world.remove());

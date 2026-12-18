@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from 'vitest';
+import { afterAll, beforeAll, expect, inject, test } from 'vitest';
 import { cloudTargets, createDatabase, DEFAULT_ORGANIZATION_ID, migrate } from '../packages/db/src/index';
 import {
   deleteProjectAccess, findAccessProject, isProjectAccessFresh, listProjectAccess, PROJECT_ACCESS_ERROR_TTL_MS,
@@ -17,10 +17,11 @@ let pool: ReturnType<typeof createDatabase>;
 const boss = { createQueue: async () => undefined, send: async () => 'job' } as never;
 
 beforeAll(async () => {
-  database = await createTestDatabase();
+  const created = await createTestDatabase({ template: inject('soldeckTemplateDatabase') });
+  database = created;
   pool = createDatabase(database.url);
   pool.options.max = 2;
-  await migrate(pool);
+  if (!created.migrated) await migrate(pool);
 });
 
 afterAll(async () => {

@@ -24,7 +24,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, test, vi } from 'vitest';
 import { accessCookie } from './access-cookie';
 import {
   AllowList, ASYNC_NOT_RUN, asyncServerComponentNames, mainPathQuery, mainPathSegment, REDIRECTING_PAGES, renderServerTree, seedMainPathRows, type MainPathRows,
@@ -311,7 +311,7 @@ let updateApi: typeof import('../apps/web/src/update-api');
 let cookie: string;
 
 beforeAll(async () => {
-  world = await startScopeWorld('parity', await createTestDatabase());
+  world = await startScopeWorld('parity', await createTestDatabase({ template: inject('soldeckTemplateDatabase') }));
   mainPath = await seedMainPathRows(world, 'parity');
   scope = await import('../apps/web/src/project-scope');
   session = await import('../apps/web/src/google-session');

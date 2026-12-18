@@ -56,15 +56,18 @@ for (const file of testFiles('tests')) groups[groupOf(path.join(rootDir, file))]
 
 /**
  * Files that run side by side in each group, at most. The groups run one after another (quickest
- * first), so these do not add up. Two processor threads are left for PostgreSQL and whatever else
- * runs on the computer (a dev server, usually), and a small machine, such as a CI runner, gets two
- * files at a time as before. Database files each own PostgreSQL and pg-boss connections: five files
- * use about 20 to 40 of the 100 connections the local PostgreSQL allows.
+ * first), so these do not add up. Locally, two processor threads are left for PostgreSQL and
+ * whatever else runs on the computer (a dev server, usually). On a dedicated CI runner (4 CPUs),
+ * `unit` and `ui` never touch PostgreSQL and can use all CPUs, while `database` leaves one CPU for
+ * PostgreSQL (3 workers on 4-CPU CI, keeping total connections well below PostgreSQL's default
+ * max_connections = 100 even when multiple getRuntime() files run together).
  */
-const spare = Math.max(2, os.availableParallelism() - 2);
-const workers: Record<Group, number> = {
-  unit: Math.min(6, spare), ui: Math.min(6, spare), database: Math.min(5, spare),
-};
+const cpus = os.availableParallelism();
+const isCi = Boolean(process.env.CI);
+const spare = Math.max(2, cpus - 2);
+const workers: Record<Group, number> = isCi
+  ? { unit: Math.min(6, cpus), ui: Math.min(6, cpus), database: Math.min(5, Math.max(2, cpus - 1)) }
+  : { unit: Math.min(6, spare), ui: Math.min(6, spare), database: Math.min(5, spare) };
 const order: Group[] = ['unit', 'ui', 'database'];
 /** Per test and per hook in the database group (see below and tests/wait-time.ts). */
 const DATABASE_TEST_TIMEOUT_MS = DATABASE_TEST_TIME_MS;

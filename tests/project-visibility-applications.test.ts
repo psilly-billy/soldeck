@@ -4,7 +4,7 @@
  * something in it answers 404).
  */
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, test, vi } from 'vitest';
 import type { Pool } from 'pg';
 import type { ActorContext } from '../packages/core/src/actor';
 import type { ApplicationDeletionPreview, ApplicationDeletionRun } from '../packages/core/src/application-deletion';
@@ -115,7 +115,7 @@ async function addResource(environmentId: string, resourceType: string, name: st
 }
 
 beforeAll(async () => {
-  database = await createTestDatabase();
+  database = await createTestDatabase({ template: inject('soldeckTemplateDatabase') });
   vi.stubEnv('DATABASE_URL', database.url);
   vi.stubEnv('SOLDECK_USE_FAKE_CLOUD', 'true');
   const { getRuntime } = await import('../apps/web/src/runtime');

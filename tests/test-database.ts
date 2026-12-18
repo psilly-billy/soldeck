@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Pool } from 'pg';
 import { createDatabase, LOCAL_DATABASE_URL, migrate, startQueue } from '../packages/db/src/index';
+import { ensureInstallIdentity } from '../packages/db/src/install-identity';
 import { ADMIN_APPLICATION_NAME, TEST_DATABASE_PREFIX, undroppedTestDatabases } from './database-guard';
 
 /**
@@ -83,12 +84,27 @@ export interface TestDatabase {
 }
 
 /**
+ * A database copied from the migrated template carries the template's install id and fingerprint,
+ * which Soldeck would rightly treat as a copied database. Give it the identity a freshly migrated
+ * database has: a new install id and instance id, then the same last step `migrate()` ends with.
+ */
+export async function resetCopiedTemplateIdentity(pool: Pool): Promise<void> {
+  await pool.query(`UPDATE soldeck_install SET install_id = gen_random_uuid(), db_fingerprint = NULL,
+    created_at = clock_timestamp(), updated_at = clock_timestamp() WHERE singleton`);
+  await pool.query(`UPDATE soldeck_install_instance SET instance_id = gen_random_uuid(), db_fingerprint = NULL,
+    others_stopped_at = NULL, updated_at = clock_timestamp() WHERE singleton`);
+  await ensureInstallIdentity(pool);
+}
+
+/**
  * Creates a throw-away database; the caller must call `drop()`. Without `template` it is empty and the
  * caller migrates it if needed. With `template` (the name the global setup provides) it is a copy of
  * the migrated template; `migrated` says whether the copy worked. When it did not (the template is
  * gone, or something is connected to it), the database is empty and the caller migrates it.
  */
-export async function createTestDatabase(options: { template?: string | null } = {}): Promise<TestDatabase & { migrated: boolean }> {
+export async function createTestDatabase(
+  options: { template?: string | null; resetIdentity?: boolean } = {},
+): Promise<TestDatabase & { migrated: boolean }> {
   const server = adminDatabaseUrl();
   const admin = createAdminConnection(server);
   const name = testDatabaseName();
@@ -122,6 +138,17 @@ export async function createTestDatabase(options: { template?: string | null } =
     }
   })();
   undropped.set(name, () => dropAgain(server, name));
+  if (migrated && options.resetIdentity !== false) {
+    const pool = createDatabase(url.href, { max: 1 });
+    try {
+      await resetCopiedTemplateIdentity(pool);
+    } catch (error) {
+      await pool.end().catch(() => {});
+      await drop().catch(() => {});
+      throw error;
+    }
+    await pool.end();
+  }
   return { name, url: url.href, migrated, drop };
 }
 

@@ -1,7 +1,7 @@
 // A small world for the updater's git tests: an "official" bare repository with signed release tags, made with
 // real git and real ssh-keygen, and an installed clone of it. Nothing is fetched from the network.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findSshKeygen, RELEASE_PRINCIPAL } from '../scripts/soldeck/updater/git-release.mjs';
@@ -47,6 +47,26 @@ export class GitWorld {
     if (made.status !== 0) throw new Error(`ssh-keygen failed: ${made.stderr}`);
     this.keys[name] = { name, private: file, public: readFileSync(`${file}.pub`, 'utf8').trim() };
     return this.keys[name];
+  }
+
+  /**
+   * Copies an already set-up world (bare remote, maker, install) and shares its read-only SSH keys.
+   * Avoids spawning ssh-keygen and git init/commit/tag/clone in every test while giving each test
+   * its own isolated repositories to mutate freely.
+   */
+  static cloneFrom(template: GitWorld): GitWorld {
+    const world = new GitWorld();
+    cpSync(template.remote, world.remote, { recursive: true });
+    cpSync(template.maker, world.maker, { recursive: true });
+    cpSync(template.install, world.install, { recursive: true });
+    Object.assign(world.keys, template.keys);
+    const remoteUrl = world.remote.replaceAll('\\', '/');
+    for (const repo of [world.maker, world.install]) {
+      const configPath = join(repo, '.git', 'config');
+      const config = readFileSync(configPath, 'utf8');
+      writeFileSync(configPath, config.replace(/^(\s*url\s*=\s*).*$/m, `$1${remoteUrl}`));
+    }
+    return world;
   }
 
   /** The official repository with its first release, `version`, signed with key `a`; and the installed clone of it. */

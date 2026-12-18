@@ -7,7 +7,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { Pool } from 'pg';
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, test, vi } from 'vitest';
 import type { GoogleProjectLifecycle } from '../packages/core/src/project-deletion';
 import { accessCookie } from './access-cookie';
 import { createTestDatabase, type TestDatabase } from './test-database';
@@ -61,7 +61,7 @@ const workspace = (environmentId: string, headers?: Record<string, string>) => e
 const operationsRoute = () => call(() => import('../apps/web/src/app/api/operations/route'), '/api/operations?limit=100', {});
 
 beforeAll(async () => {
-  database = await createTestDatabase();
+  database = await createTestDatabase({ template: inject('soldeckTemplateDatabase') });
   vi.stubEnv('DATABASE_URL', database.url);
   vi.stubEnv('SOLDECK_USE_FAKE_CLOUD', 'true');
   const { getRuntime } = await import('../apps/web/src/runtime');

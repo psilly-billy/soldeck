@@ -17,7 +17,7 @@
  * ACTIVE, 403/404 read as NOT_VISIBLE, and UNKNOWN for a 429, a 5xx, a timeout or no network). The
  * signed-in account is the test default, you@example.com.
  */
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, test, vi } from 'vitest';
 import type { Pool } from 'pg';
 import type { FakeProjectLifecycleAdapter } from '../packages/core/src/fakes/project-deletion';
 import { accessCookie } from './access-cookie';
@@ -74,7 +74,7 @@ async function google(projectId: string, state: 'ACTIVE' | 'NOT_VISIBLE' | 'UNKN
 }
 
 beforeAll(async () => {
-  database = await createTestDatabase();
+  database = await createTestDatabase({ template: inject('soldeckTemplateDatabase') });
   vi.stubEnv('DATABASE_URL', database.url);
   vi.stubEnv('SOLDECK_USE_FAKE_CLOUD', 'true');
   const runtime = await import('../apps/web/src/runtime');

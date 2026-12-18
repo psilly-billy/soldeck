@@ -217,6 +217,7 @@ test('reconciles stuck verification after exhausted pg-boss retries and handles 
       .toMatchObject({ status: 'healthy', diagnostics: [] });
 
     // 2. Disconnect during queued verification does not produce a stale verified audit entry
+    await freshHarness.boss.offWork('verify-cloud-target');
     const t2 = await freshHarness.targets.register({
       projectId: 'inflight-disc-02',
       displayName: 'Inflight Target',
@@ -226,6 +227,7 @@ test('reconciles stuck verification after exhausted pg-boss retries and handles 
     const { rows: [{ verification_id: t2JobId }] } = await freshHarness.pool.query<{ verification_id: string }>(
       'SELECT verification_id FROM cloud_targets WHERE id = $1', [t2.id]);
     await freshHarness.targets.disconnect(t2.id);
+    await freshHarness.startWorker();
 
     // Wait until the worker has dealt with the queued check (or it is gone), instead of a fixed pause.
     await expect.poll(async () => {
