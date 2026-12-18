@@ -5,6 +5,8 @@ services:
     # it here and in .github/workflows/ci.yml. A new digest makes `docker compose up` (pnpm
     # setup:local) recreate the container; the data stays in the postgres-data volume.
     image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    # Comes back when Docker starts (after a restart of the computer), unless it was stopped with `docker stop`.
+    restart: unless-stopped
     environment:
       POSTGRES_USER: soldeck
       # Random, from SOLDECK_DB_PASSWORD in the repo-root .env (`pnpm setup:local` writes it).

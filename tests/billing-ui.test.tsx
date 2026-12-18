@@ -101,6 +101,13 @@ describe('BillingTab', () => {
     expect(screen.getByText('api-svc')).toBeTruthy();
     expect(screen.getByText('Monthly Guardrail')).toBeTruthy();
     expect(screen.getByText(/Billing exports update throughout the day/)).toBeTruthy();
+    const trialNote = screen.getByTestId('free-trial-note');
+    expect(trialNote.textContent).toContain("If you are on Google's free trial");
+    expect(trialNote.textContent).toContain('90 days');
+    expect(trialNote.textContent).toContain('$300');
+    expect(trialNote.textContent).toContain('30 days');
+    expect(screen.getByRole('link', { name: /Google's free trial details/ }).getAttribute('href'))
+      .toBe('https://docs.cloud.google.com/free/docs/free-cloud-features');
     const refresh = screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh actual costs' });
     // Refreshing only reads billing data as the signed-in account: never gated on a Soldeck role.
     expect(refresh.getAttribute('aria-disabled')).toBeNull();

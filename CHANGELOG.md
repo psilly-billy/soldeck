@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Soldeck now says that Google's free trial ends: after 90 days or when the $300 credit is used, resources stop, and Google deletes them unless you upgrade to a paid account within 30 days. The note is in **Set up Google Cloud for me**, on **Cost & Billing** and in [Check what your project costs](docs/billing-and-cost.md#googles-free-trial).
+- `pnpm start` now starts Soldeck's own database container when it is stopped, for example after a restart of the computer, instead of sending you to `pnpm setup:local`. If Docker is not running, it says so. The container also comes back by itself when Docker starts; existing installs get this the next time the container is recreated, and the data stays.
+- When Soldeck's database stops while Soldeck runs, pages say "Soldeck's database is not running" and what to do, instead of "Something went wrong". System health shows Google sign-in as unknown instead of "Signed out", and the terminal prints one line when the database goes and one when it is back.
+- The README has an **Is Soldeck for you?** section and no longer says there is no released version; the install steps check out the newest release tag instead of running `main`. Advice that said `git pull` now points to updating by hand to a release tag.
+
 ## 0.1.0-alpha.3 — 2026-12-18
 
 This release makes Soldeck work for someone who has a Google account but has never used Google Cloud, and shortens the time Soldeck is stopped during an update. Coming from 0.1.0-alpha.2, update from **Settings → Updates**. The shorter stop starts with the update after this one, because this update is still installed by 0.1.0-alpha.2.

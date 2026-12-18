@@ -148,6 +148,7 @@ Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm sta
 
 ### What pnpm start does
 
+- Starts this folder's database container first when it is stopped, for example after a restart of the computer while Docker was not running yet. It only starts the container that `pnpm setup:local` made here; a folder that uses another folder's database container leaves it alone. If Docker itself is not running, it says so and stops.
 - Builds the web app first when its files changed since the last build (after installing, updating or `pnpm install`; one to three minutes, output in `.local/logs/web-build.log`).
 - Then runs the web app's production build and the worker in one terminal, with lines prefixed `[web]` and `[worker]`.
 - Prints "Soldeck is ready" when up, with a one-time link that opens Soldeck and links your browser to it. While no browser is linked yet, it also opens that link in your default browser.

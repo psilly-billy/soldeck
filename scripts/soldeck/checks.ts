@@ -818,7 +818,7 @@ export async function checkDatabase(connectionString: string, rootDir: string, c
     if (version < DATABASE_SCHEMA_VERSION) {
       return { title, status: 'warn', need: 'now', detail: `${where}, schema version ${version}; this checkout expects ${DATABASE_SCHEMA_VERSION}`, fix: [OLDER_SCHEMA_FIX] };
     }
-    return { title, status: 'fail', need: 'now', detail: `${where}, schema version ${version} is newer than this checkout (${DATABASE_SCHEMA_VERSION})`, fix: ['git pull and pnpm install to update this checkout, or restore the backup you took before upgrading (docs/upgrading.md)'] };
+    return { title, status: 'fail', need: 'now', detail: `${where}, schema version ${version} is newer than this checkout (${DATABASE_SCHEMA_VERSION})`, fix: ['Update this checkout to the newest release by hand (docs/upgrading.md, "Update by hand"), or restore the backup you took before upgrading'] };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const wrongPassword = ['28P01', '28000'].includes(String((error as { code?: unknown }).code));

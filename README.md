@@ -4,6 +4,15 @@ Soldeck is a control panel for your own Google Cloud projects, for one person on
 
 ![One environment in Soldeck: its services, job, database, bucket and secrets](docs/images/overview.png)
 
+## Is Soldeck for you?
+
+- **Good fit:** one person running Cloud Run services and jobs, PostgreSQL on Cloud SQL, buckets and secrets in their own Google Cloud, who wants a plain-words preview and an approximate monthly price before every change, with no platform fee and nobody else holding their credentials.
+- **Use something else if:**
+  - you work in a team (Soldeck has no user accounts, no roles of its own and no second-person approval);
+  - anything must deploy while your computer is off (Soldeck runs only on your computer);
+  - you are happy with the Google Cloud console, plain OpenTofu or Terraform, or a hosted platform such as Render or Railway, or need resources outside the list below.
+- **Release status:** Soldeck is in public alpha (newest release: [`v0.1.0-alpha.3`](https://github.com/psilly-billy/soldeck/releases)). Read the [known limits](docs/known-limits.md) first.
+
 ## What Soldeck manages
 
 Soldeck creates, changes and deletes these, as your Google account:
@@ -16,12 +25,6 @@ Soldeck creates, changes and deletes these, as your Google account:
 - in a project: who has which role, service accounts, and which APIs are on; also new projects and their billing link
 
 Soldeck does not manage virtual machines, GKE clusters, load balancers, DNS, Pub/Sub topics, MySQL or SQL Server databases, budgets, or anything outside Google Cloud. The project map shows networks, load balancers, virtual machines, GKE clusters and DNS, read-only. Resources in your projects that Soldeck did not create are listed: you can run day-to-day actions on them or delete them, but not change their settings. See [Known limits](docs/known-limits.md).
-
-## Who it is for
-
-- **A good fit:** one person with a few projects that use Cloud Run, Cloud SQL for PostgreSQL, Cloud Storage and Secret Manager. It gives you one place to see and change them.
-- **Not a fit:** a team. Soldeck has no user accounts, no roles of its own and no second-person approval. It does not replace Terraform, `gcloud` or the Google Cloud console for resources outside the list above.
-- **Know before you start:** there is no released version yet; you run it from a clone of this repository. Read the [known limits](docs/known-limits.md) first.
 
 ## What it does
 
@@ -92,12 +95,15 @@ Everything in this list works today. Each line links to its guide.
 
 ## Install
 
-You need [Node.js 24](https://nodejs.org/en/download) (22.13 or later works too), [Docker](https://docs.docker.com/get-docker/), the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and [OpenTofu](https://opentofu.org/docs/intro/install/). The installer checks for them and, on Windows and macOS, offers to install what is missing.
+You need [Git](https://git-scm.com/downloads), [Node.js 24](https://nodejs.org/en/download) (22.13 or later works too), [Docker](https://docs.docker.com/get-docker/), the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and [OpenTofu](https://opentofu.org/docs/intro/install/). After you clone the repository, the installer checks for everything except Git and, on Windows and macOS, offers to install what is missing.
 
 ```sh
 git clone https://github.com/psilly-billy/soldeck.git soldeck
 cd soldeck
+git checkout v0.1.0-alpha.3
 ```
+
+Replace `v0.1.0-alpha.3` with the newest release on the [releases page](https://github.com/psilly-billy/soldeck/releases) so you do not run unreleased code from `main`. Checking out a tag leaves you on a detached HEAD, which Soldeck handles. To check the tag's signature first, run `git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0-alpha.3` (see [Upgrade Soldeck](docs/upgrading.md#3-get-the-new-version)).
 
 ```sh
 # Windows

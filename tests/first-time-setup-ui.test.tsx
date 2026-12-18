@@ -15,7 +15,8 @@ import {
   BILLING_WARNING, CreateProject, type BillingOption, type Creation, type CreationOptions,
 } from '../apps/web/src/components/create-project-dialog';
 import {
-  APIS_CONFIRM_TEXT, APIS_FAILED_TEXT, APIS_UNCONFIRMED_TEXT, CHARGES_LINE, FirstTimeSetup, FOUND_PROJECTS_TEXT, ID_TAKEN_NOTE, KEEP_OPEN_TEXT,
+  APIS_CONFIRM_TEXT, APIS_FAILED_TEXT, APIS_UNCONFIRMED_TEXT, CHARGES_LINE, FirstTimeSetup, FOUND_PROJECTS_TEXT,
+  FREE_TRIAL_CONDITIONAL_TEXT, FREE_TRIAL_ENDS_TEXT, ID_TAKEN_NOTE, KEEP_OPEN_TEXT,
   NOT_TURNED_ON_TEXT, NO_BILLING_TEXT, OWNED_TITLE, SETUP_BUTTON, SETUP_SENTENCE, TERMS_AGAIN,
   TERMS_APIS_TEXT, TERMS_RETURN_AUTO, TERMS_RETURN_MANUAL, TERMS_TEXT, UNKNOWN_TITLE, type SetupExistingProject,
 } from '../apps/web/src/components/first-time-setup';
@@ -25,8 +26,8 @@ import { SensitiveProvider } from '../apps/web/src/components/sensitive';
 import { ViewerContext } from '../apps/web/src/components/started-by';
 import { ALL_CHECKED_PERMISSIONS, summarizeProjectAccess, type GcpProjectAccess } from '../packages/core/src/gcp-permissions';
 import {
-  GOOGLE_CLOUD_BILLING_CREATE_URL, GOOGLE_CLOUD_FREE_TRIAL_URL, GOOGLE_CLOUD_TERMS_URL, PROJECT_ID_OWNED_MESSAGE, PROJECT_ID_TAKEN_MESSAGE,
-  TERMS_NOT_ACCEPTED_MESSAGE,
+  GOOGLE_CLOUD_BILLING_CREATE_URL, GOOGLE_CLOUD_FREE_TRIAL_DOCS_URL, GOOGLE_CLOUD_FREE_TRIAL_URL, GOOGLE_CLOUD_TERMS_URL,
+  PROJECT_ID_OWNED_MESSAGE, PROJECT_ID_TAKEN_MESSAGE, TERMS_NOT_ACCEPTED_MESSAGE,
 } from '../packages/core/src/project-creation';
 
 const mockRouter: AppRouterInstance = {
@@ -310,6 +311,9 @@ describe('billing', () => {
     const api = stubApi({ options: [options(), options(), options([account(A, 'My Billing Account')])] });
     const dialog = await openSetup();
     expect(within(dialog).getByTestId('no-billing-text').textContent).toBe(NO_BILLING_TEXT);
+    const trialEnds = within(dialog).getByTestId('free-trial-ends-note');
+    expect(trialEnds.textContent).toContain(FREE_TRIAL_ENDS_TEXT);
+    expect(within(trialEnds).getByRole('link', { name: /Google's free trial details/ }).getAttribute('href')).toBe(GOOGLE_CLOUD_FREE_TRIAL_DOCS_URL);
     const trial = within(dialog).getByRole('link', { name: /Open Google's free trial page/ });
     expect(trial.getAttribute('href')).toBe(`${GOOGLE_CLOUD_FREE_TRIAL_URL}?${AS_VIEWER}`);
     expect(trial.getAttribute('target')).toBe('_blank');
@@ -824,6 +828,7 @@ describe('turning on the APIs Soldeck needs', () => {
     expect(wait.textContent).toContain('Cloud Run, Cloud SQL and Secret Manager turn on once the project has billing.');
     expect(within(wait).getByRole('link', { name: 'Open Cost & Billing' }).getAttribute('href')).toContain(`/projects/${CLOUD_TARGET_ID}`);
     expect(within(dialog).queryByText(APIS_FAILED_TEXT)).toBeNull();
+    expect(within(dialog).queryByTestId('free-trial-ready-note')).toBeNull();
     expect(mockRouter.push).not.toHaveBeenCalled();
     expect(within(dialog).getByRole('link', { name: 'Open project' }).getAttribute('href')).toBe(`/projects/${CLOUD_TARGET_ID}`);
 
@@ -848,6 +853,9 @@ describe('turning on the APIs Soldeck needs', () => {
     expect(lines).toContain('Cloud SQL not turned on');
     expect(lines).toContain("Your Google account doesn't have serviceusage.services.enable.");
     expect(lines).toContain('Secret Manager turned on');
+    const trialReady = within(dialog).getByTestId('free-trial-ready-note');
+    expect(trialReady.textContent).toContain(FREE_TRIAL_CONDITIONAL_TEXT);
+    expect(within(trialReady).getByRole('link', { name: /Google's free trial details/ }).getAttribute('href')).toBe(GOOGLE_CLOUD_FREE_TRIAL_DOCS_URL);
     expect(within(dialog).getByText(APIS_FAILED_TEXT)).toBeTruthy();
     expect(mockRouter.push).not.toHaveBeenCalled();
   });

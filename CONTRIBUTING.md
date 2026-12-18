@@ -13,6 +13,7 @@ Guide for human contributors: local development setup, test infrastructure, CI j
 
 You need:
 
+- **Git**, to clone the repository and work with branches.
 - **Node.js** 24, or 22.13 or later in the Node 22 line (`"engines": { "node": "^22.13.0 || ^24.0.0" }` in `package.json`).
 - **pnpm** 11 (`"packageManager": "pnpm@11.2.2"`). `corepack enable` gives you the right version.
 - **Docker** with Compose v2, for the local PostgreSQL. Or your own PostgreSQL via `DATABASE_URL`.

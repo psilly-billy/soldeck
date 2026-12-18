@@ -33,7 +33,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CheckCircle2, LoaderCircle, Sparkles } from 'lucide-react';
 import {
-  GOOGLE_CLOUD_BILLING_CREATE_URL, GOOGLE_CLOUD_FREE_TRIAL_URL, GOOGLE_CLOUD_TERMS_URL, randomProjectIdSuffix, suggestProjectId,
+  GOOGLE_CLOUD_BILLING_CREATE_URL, GOOGLE_CLOUD_FREE_TRIAL_DOCS_URL, GOOGLE_CLOUD_FREE_TRIAL_URL, GOOGLE_CLOUD_TERMS_URL,
+  randomProjectIdSuffix, suggestProjectId,
 } from '../../../../packages/core/src/project-creation';
 import {
   BILLING_WARNING, billingId, cancelCreationRequest, CreationRunningNote, dismissedId, lostTrack, rememberDismissed, StepLine, stepStates,
@@ -48,8 +49,10 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ApiError, errorMessage, fetchJson, sendJson } from '@/lib/api';
 import {
-  allApisOn, apiList, apisOff, apisTermsWording, apisToAskAgain, billingRecheckDelay, billingSituation, creationOutcome,
-  SETUP_APIS_BILLING_LINE, SETUP_APIS_LINE, setupProject, stepAfterOptions, usableBillingAccounts,
+  allApisOn, apiList, apisOff, apisTermsWording, apisToAskAgain, billingRecheckDelay, billingSituation, CHARGES_LINE, creationOutcome,
+  FOUND_PROJECTS_TEXT, FREE_TRIAL_CONDITIONAL_TEXT, FREE_TRIAL_ENDS_TEXT, ID_TAKEN_NOTE, KEEP_OPEN_TEXT, NO_BILLING_TEXT,
+  NOT_TURNED_ON_TEXT, OWNED_TITLE, SETUP_APIS_BILLING_LINE, SETUP_APIS_LINE, SETUP_BUTTON, SETUP_SENTENCE, setupProject,
+  showFreeTrialReadyNote, stepAfterOptions, TERMS_AGAIN, TERMS_TEXT, UNKNOWN_TEXT, UNKNOWN_TITLE, usableBillingAccounts,
   type SetupProject, type SetupStep,
 } from '@/lib/first-time-setup';
 import { workspaceHref } from '@/lib/workspace-urls';
@@ -62,27 +65,12 @@ const WAITING_STEPS: readonly SetupStep[] = ['loading', 'options_failed', 'billi
 /** The steps from which opening the setup again starts over. */
 const RESTART_STEPS: readonly SetupStep[] = ['done', 'failed', 'unknown', 'id_owned', 'loading', 'options_failed'];
 
-export const SETUP_BUTTON = 'Set up Google Cloud for me';
-export const SETUP_SENTENCE =
-  'Soldeck helps you get a billing account, creates your first project and opens it. You only do the parts Google keeps on its own pages.';
-export const NO_BILLING_TEXT =
-  'Deploying anything to Google Cloud needs a billing account, and Google only lets you make one on its own page. New accounts get free credit with the free trial; Google asks for a card.';
-export const TERMS_TEXT =
-  'Google asks everyone to accept the Google Cloud Terms of Service once, on its own page, before they can create a project. Soldeck cannot do this for you.';
 export const TERMS_APIS_TEXT = apisTermsWording('cloud').text;
-export const TERMS_AGAIN = 'Google still says the terms are not accepted. Accept them on Google\'s terms page, then continue.';
-export { APIS_CONFIRM_TEXT, APIS_FAILED_TEXT, APIS_UNCONFIRMED_TEXT, TERMS_RETURN_AUTO, TERMS_RETURN_MANUAL } from '@/lib/first-time-setup';
-export const ID_TAKEN_NOTE = 'The project ID Soldeck picked was taken, so it picked another one.';
-export const UNKNOWN_TITLE = 'Soldeck does not know whether the project was created';
-export const UNKNOWN_TEXT =
-  'Check your list of projects before you try again: if Google created it, it appears there. Creating it again could make a second project.';
-export const OWNED_TITLE = 'Your Google account already has a project with this ID';
-export const FOUND_PROJECTS_TEXT =
-  'Your Google account already has a project. Google\'s free trial often makes one by itself, called "My First Project". You can use it instead of creating a new one. Using it changes nothing in it: Soldeck then shows which APIs it needs that are off there, and turns them on only if you ask.';
-export const CHARGES_LINE = 'Google charges what runs in the project to this account.';
-/** The setup's own creation: the APIs are turned on from this page once the project exists. */
-export const KEEP_OPEN_TEXT = 'Keep this page open: Soldeck turns on the APIs next.';
-export const NOT_TURNED_ON_TEXT = 'Soldeck has not turned on the APIs it needs in this project yet.';
+export {
+  APIS_CONFIRM_TEXT, APIS_FAILED_TEXT, APIS_UNCONFIRMED_TEXT, CHARGES_LINE, FOUND_PROJECTS_TEXT, FREE_TRIAL_CONDITIONAL_TEXT,
+  FREE_TRIAL_ENDS_TEXT, ID_TAKEN_NOTE, KEEP_OPEN_TEXT, NO_BILLING_TEXT, NOT_TURNED_ON_TEXT, OWNED_TITLE, SETUP_BUTTON,
+  SETUP_SENTENCE, TERMS_AGAIN, TERMS_RETURN_AUTO, TERMS_RETURN_MANUAL, TERMS_TEXT, UNKNOWN_TEXT, UNKNOWN_TITLE,
+} from '@/lib/first-time-setup';
 
 /** A project the account sees and Soldeck does not manage yet: offered instead of creating a new one. */
 export interface SetupExistingProject {
@@ -620,6 +608,10 @@ export function FirstTimeSetup({
                 <p role="alert" className="text-[13px] text-foreground">{situation.note}</p>
               )}
               <p className="text-[13px] text-foreground" data-testid="no-billing-text">{NO_BILLING_TEXT}</p>
+              <p className="text-xs text-muted-foreground" data-testid="free-trial-ends-note">
+                {FREE_TRIAL_ENDS_TEXT}{' '}
+                <a href={GOOGLE_CLOUD_FREE_TRIAL_DOCS_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline">Google&apos;s free trial details</a>.
+              </p>
               {situation?.kind === 'none' && situation.unusable > 0 && (
                 <p className="text-xs text-muted-foreground">Your Google account has billing accounts, but they are closed or it may not link them to projects.</p>
               )}
@@ -896,6 +888,12 @@ export function FirstTimeSetup({
               {showCreation && creation?.note && <p role="alert" className="text-[13px] text-foreground">{creation.note}</p>}
               {!run && <p className="text-[13px] text-foreground" data-testid="setup-apis-not-on">{NOT_TURNED_ON_TEXT}</p>}
               {run && doneTarget && <ApisOutcome run={run} cloudTargetId={doneTarget} again="Turn them on now" />}
+              {showFreeTrialReadyNote({ billing: showCreation ? creation?.billing : null, results: run?.results }) && (
+                <p className="text-xs text-muted-foreground" data-testid="free-trial-ready-note">
+                  {FREE_TRIAL_CONDITIONAL_TEXT}{' '}
+                  <a href={GOOGLE_CLOUD_FREE_TRIAL_DOCS_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline">Google&apos;s free trial details</a>.
+                </p>
+              )}
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => changeOpen(false)}>Close</Button>
                 {doneTarget && (apisToRetry || !run) && (

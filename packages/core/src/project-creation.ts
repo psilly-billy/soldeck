@@ -164,6 +164,8 @@ export type ProjectCreationRefusalKind =
 export const GOOGLE_CLOUD_CONSOLE_URL = 'https://console.cloud.google.com/';
 /** Google's free trial sign-up: accepts the terms and makes a billing account (a card is needed). */
 export const GOOGLE_CLOUD_FREE_TRIAL_URL = 'https://console.cloud.google.com/freetrial';
+/** Google's documentation explaining free trial limits, end conditions and the 30-day grace period. */
+export const GOOGLE_CLOUD_FREE_TRIAL_DOCS_URL = 'https://docs.cloud.google.com/free/docs/free-cloud-features';
 /** Google's page to make a billing account, for an account that already accepted the terms. */
 export const GOOGLE_CLOUD_BILLING_CREATE_URL = 'https://console.cloud.google.com/billing/create';
 

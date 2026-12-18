@@ -9,24 +9,25 @@ import { readGoogleSessionState } from './google-session';
 type HealthPool = ReturnType<typeof createDatabase>;
 let pool: HealthPool | undefined;
 
-/** Someone is signed in to Google in Soldeck: then Soldeck can provision, as that account. */
-async function googleSignedIn(): Promise<boolean> {
+/** Someone is signed in to Google in Soldeck: then Soldeck can provision, as that account. Null: not known. */
+async function googleSignedIn(): Promise<boolean | null> {
   try {
     return (await readGoogleSessionState()).signedIn;
   } catch {
-    return false;
+    return null;
   }
 }
 
 /**
  * Readiness, statuses only. `authentication` is `misconfigured` when Soldeck is started in a way
  * that could reach beyond this computer (see `assertLocalOnlyConfiguration`). `provisioning` is
- * `configured` while a Google account is signed in (Soldeck acts as that account).
+ * `configured` while a Google account is signed in (Soldeck acts as that account), and `unknown` while the
+ * sign-in, kept in the database, cannot be read.
  */
 export async function checkHealth(
   db: HealthPool,
   env: NodeJS.ProcessEnv = process.env,
-  isSignedIn: () => Promise<boolean> = googleSignedIn,
+  isSignedIn: () => Promise<boolean | null> = googleSignedIn,
 ) {
   let authentication: 'configured' | 'misconfigured' = 'misconfigured';
   try {
@@ -63,7 +64,8 @@ export async function checkHealth(
     // Keep successful checks and leave the failed component unknown.
   }
 
-  const provisioningConfigured = await isSignedIn();
+  // The sign-in is kept in the database: while it is down, whether somebody is signed in is not known.
+  const signedIn = database === 'up' ? await isSignedIn() : null;
   const ready = database === 'up' && schema === 'current' && worker === 'fresh' && authentication === 'configured';
   return jsonNoStore({
     status: ready ? 'ready' : 'not_ready',
@@ -71,7 +73,7 @@ export async function checkHealth(
     schema: { status: schema, expectedVersion: DATABASE_SCHEMA_VERSION, actualVersion },
     worker: { status: worker, freshnessThresholdSeconds: WORKER_FRESHNESS_THRESHOLD_SECONDS },
     authentication: { status: authentication },
-    provisioning: { status: provisioningConfigured ? 'configured' : 'unconfigured' },
+    provisioning: { status: signedIn === null ? 'unknown' : signedIn ? 'configured' : 'unconfigured' },
   }, { status: ready ? 200 : 503 });
 }
 
