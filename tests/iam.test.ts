@@ -11,7 +11,7 @@ const auditConfigs = [{ service: 'allServices', auditLogConfigs: [{ logType: 'AD
 const policy = { etag: 'initial-etag', version: 3, auditConfigs,
   bindings: [conditional, { role: 'roles/owner', members: ['user:owner@example.com'] },
     { role: 'roles/editor', members: ['serviceAccount:operator@example.com'] }] };
-const legacyOperator = `soldeck-operator@${projectId}.iam.gserviceaccount.com`;
+const webhookAccount = `soldeck-github-webhook@${projectId}.iam.gserviceaccount.com`;
 
 async function setup() {
   const harness = await createHarness();
@@ -219,16 +219,16 @@ test('Soldeck service accounts and Protected Environments are warnings, confirme
   const service = iam(pool, actor, port);
   const etag = async () => (await port.getProjectPolicy(projectId)).etag;
   try {
-    // The account older Soldeck versions used: a system_resource warning saying it is no longer used.
-    const operator = binding({ action: 'revoke', member: `serviceAccount:${legacyOperator}` });
-    await expect(service.mutateBinding(id, operator)).rejects.toMatchObject({
+    // The GitHub push receiver's account: a system_resource warning.
+    const receiver = binding({ action: 'revoke', member: `serviceAccount:${webhookAccount}` });
+    await expect(service.mutateBinding(id, receiver)).rejects.toMatchObject({
       status: 409, code: 'confirmation_required',
-      warnings: [expect.objectContaining({ code: 'system_resource', message: expect.stringContaining('no longer uses it') })],
+      warnings: [expect.objectContaining({ code: 'system_resource' })],
     });
-    await expect(service.mutateBinding(id, { ...operator, confirmOverrides: ['system_resource'] }))
+    await expect(service.mutateBinding(id, { ...receiver, confirmOverrides: ['system_resource'] }))
       .resolves.toMatchObject({ status: 'no_change' });
-    const disable = { action: 'disable', confirmation: { email: legacyOperator }, requestId: randomUUID(), expectedUniqueId: '12345' };
-    await expect(service.setServiceAccountState(id, legacyOperator, disable)).rejects.toMatchObject({
+    const disable = { action: 'disable', confirmation: { email: webhookAccount }, requestId: randomUUID(), expectedUniqueId: '12345' };
+    await expect(service.setServiceAccountState(id, webhookAccount, disable)).rejects.toMatchObject({
       code: 'confirmation_required', warnings: [expect.objectContaining({ code: 'system_resource' })],
     });
 
@@ -348,9 +348,9 @@ test('the first-visit check runs once under concurrency, and again when the snap
     await service.get(id);
     expect(port.calls).toHaveLength(callsAfterSettle);
 
-    // A snapshot the old operator account wrote is not this account's: read again, never shown.
+    // A snapshot another principal wrote is not this account's: read again, never shown.
     await pool.query(`UPDATE target_capability_checks SET execution_principal = $1, next_check_at = NULL`,
-      [`serviceAccount:${legacyOperator}`]);
+      [`serviceAccount:${webhookAccount}`]);
     const again = await service.get(id);
     expect(again).toMatchObject({ checking: true, policy: { data: null } });
     expect(pending).toHaveLength(2);

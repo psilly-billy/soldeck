@@ -304,7 +304,7 @@ export async function migrate(pool: Pool) {
 
 export async function startQueue(connectionString: string, maxConnections?: number) {
   const boss = new PgBoss({ connectionString, ...(maxConnections === undefined ? {} : { max: maxConnections }) });
-  boss.on('error', error => reachability.error(error, 'Cloud Target verification queue error'));
+  boss.on('error', error => reachability.error(error, 'Project connection check queue error'));
   await boss.start();
   try {
     await boss.createQueue(queue);

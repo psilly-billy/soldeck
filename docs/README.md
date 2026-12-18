@@ -67,7 +67,7 @@ Find the page you need: start from the path for what you want to do, or look a p
 | [Sign in, and link your browser to Soldeck](signing-in.md) | Signing in with Google, linking your browser with the access key, who can reach Soldeck |
 | [Settings, commands and environment variables](settings.md) | The `.env` file, every variable, every command, settings in the app, running a second copy |
 | [Back up and restore Soldeck's database](backup-and-restore.md) | What to back up, `pnpm backup`, restoring |
-| [Upgrade Soldeck to a newer version](upgrading.md) | Moving to a newer version, rolling back, moving from the service-account model of earlier versions |
+| [Upgrade Soldeck to a newer version](upgrading.md) | Moving to a newer version and rolling back |
 | [Run more than one Soldeck install](multiple-installs.md) | Two installs on the same project, two folders, two installs in one browser |
 | [After a restore or copy of Soldeck's database](copied-database.md) | How a copy is detected, the take-over question, what Soldeck refuses until you answer |
 | [Rebuild an environment from its records copy](rebuild-from-records.md) | After a lost database: bring environments back from the records bucket |

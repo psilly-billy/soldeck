@@ -7,7 +7,7 @@
  * Preferences that say nothing about a project stay: the theme, the default region and
  * "Hide sensitive details".
  */
-const ACCOUNT_KEY_PREFIXES = ['soldeck-legacy-operator-dismissed:', 'soldeck-project-creation-dismissed'];
+const ACCOUNT_KEY_PREFIXES = ['soldeck-project-creation-dismissed'];
 
 /** Call when signing out and when signing in. Never throws (private mode, blocked storage). */
 export function forgetAccountLocalState(storage: Pick<Storage, 'length' | 'key' | 'removeItem'> | undefined =

@@ -4,7 +4,6 @@
  * The project's access summary on the Overview: what the signed-in Google account can
  * do in this project (its level and one chip per capability), "Check my access again", and a link
  * to the Access tab. Soldeck acts as the user's own account, so there is nothing to set up here.
- * Projects connected by an older Soldeck also show the legacy `soldeck-operator` note.
  * Data comes from `useProjectAccess()` (the workspace's `ProjectAccessProvider`).
  */
 import { useState } from 'react';
@@ -12,7 +11,6 @@ import Link from 'next/link';
 import { CheckCircle2, LoaderCircle, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { cn } from 'cn';
 import { AccessLevelBadge, CapabilityChips } from '@/components/capability-chips';
-import { LegacyOperatorNote } from '@/components/legacy-operator-note';
 import { useProjectAccess } from '@/components/project-access';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Panel } from './primitives';
@@ -38,7 +36,7 @@ export function OnboardingCard({
   onOpenAccess?: () => void;
   className?: string;
 }) {
-  const { access, loading, error, refresh, cloudTargetId, project } = useProjectAccess();
+  const { access, loading, error, refresh, cloudTargetId } = useProjectAccess();
   const [rechecking, setRechecking] = useState(false);
 
   // A disconnected project cannot be checked; the workspace already says it is disconnected.
@@ -125,7 +123,6 @@ export function OnboardingCard({
         </div>
         {access && !access.error && <CapabilityChips access={access} />}
       </Panel>
-      {access && <LegacyOperatorNote cloudTargetId={cloudTargetId} projectId={access.projectId} project={project} />}
     </div>
   );
 }

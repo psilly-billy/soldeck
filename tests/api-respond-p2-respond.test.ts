@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { jobDetailHandler } from '../apps/web/src/jobs-api';
-import { legacyOperatorRoutes } from '../apps/web/src/legacy-operator-api';
 import { managedExtrasRoute } from '../apps/web/src/managed-extras-api';
 import { listServices, upsertService } from '../apps/web/src/managed-resources-api';
 import { deleteService } from '../apps/web/src/managed-services-api';
@@ -54,22 +53,6 @@ const cases: ModuleCase[] = [
     ),
     failure: 'The Job request failed.',
     code: 'internal_error',
-  },
-  {
-    name: 'legacy-operator-api (GET)',
-    invoke: () => legacyOperatorRoutes(throwing).GET(
-      new Request(`http://127.0.0.1/api/cloud-targets/${UUID}/legacy-operator`),
-      { params: Promise.resolve({ id: UUID }) },
-    ),
-    failure: 'Soldeck could not check for the old service account. Try again.',
-  },
-  {
-    name: 'legacy-operator-api (REMOVE)',
-    invoke: () => legacyOperatorRoutes(throwing).REMOVE(
-      jsonPost(`http://127.0.0.1/api/cloud-targets/${UUID}/legacy-operator/remove`, { confirm: true }),
-      { params: Promise.resolve({ id: UUID }) },
-    ),
-    failure: 'Soldeck could not finish removing the old service account. Check it in Google Cloud, then try again.',
   },
   {
     name: 'managed-extras-api (GET)',

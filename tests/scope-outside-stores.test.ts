@@ -1,8 +1,7 @@
 /**
  * The second check of hidden projects (docs/adr/0006) where the web app reads the database itself,
- * outside the stores of packages/db: what the account may do in a project, the old operator
- * account of a project, a resource's live view, a Deployment's diagnostics and a Service's logs and
- * metrics.
+ * outside the stores of packages/db: what the account may do in a project, a resource's live view,
+ * a Deployment's diagnostics and a Service's logs and metrics.
  *
  * In front of each of these the request check refuses an id of a project the account cannot reach.
  * Here that check is taken away (the sign-in answers with the actor and looks at nothing), so only
@@ -102,26 +101,6 @@ describe('outside the stores, a row of a project the account cannot reach is ans
     expectNothingShown(byProjectId.replaceAll(hidden.projectId, ''));
     expect(byProjectId.replaceAll(hidden.projectId, 'the-project')).toBe(
       (await access('example-outside-unknown-1')).replaceAll('example-outside-unknown-1', 'the-project'));
-  });
-
-  test('the old operator account of a project', async () => {
-    const { legacyOperatorRoutes } = await import('../apps/web/src/legacy-operator-api');
-    const asked: string[] = [];
-    const routes = legacyOperatorRoutes(async () => ({
-      pool,
-      describe: async (projectId: string) => { asked.push(projectId); throw new Error('This test reaches no cloud.'); },
-      remove: async (projectId: string) => { asked.push(projectId); throw new Error('This test reaches no cloud.'); },
-      sharedStateBucket: () => null,
-    }));
-    const read = (id: string) => ending(() => routes.GET(request(`/api/cloud-targets/${id}/legacy-operator`), { params: Promise.resolve({ id }) }));
-    const forNothing = await read(randomUUID());
-    const forHidden = await read(hidden.rows.cloud_targets!);
-    expect(forHidden).toBe(forNothing);
-    expectNothingShown(forHidden);
-    expect(asked).toEqual([]);
-    // The control: the project the account reaches gets as far as asking Google.
-    await read(visible.rows.cloud_targets!);
-    expect(asked).toEqual([visible.projectId]);
   });
 
   test('the live view of a Managed Resource', async () => {

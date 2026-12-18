@@ -50,7 +50,7 @@ function HealthStatusView({ health }: { health: HealthState }) {
         description="Whether Soldeck itself is ready: its database, schema, background worker, sign-in configuration, and Google sign-in."
       />
       <SectionHeader
-        title="Control plane readiness"
+        title="Soldeck readiness"
         icon={<Activity size={16} aria-hidden="true" />}
         description="Live readiness checks for PostgreSQL connectivity, schema version, worker heartbeat freshness, and authentication configuration. Refreshes every 30 seconds."
         actions={
@@ -76,7 +76,7 @@ function HealthStatusView({ health }: { health: HealthState }) {
       {loading && !report && !networkError && (
         <Panel className="flex items-center gap-2.5 p-6 text-sm text-muted-foreground" aria-busy="true">
           <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-          Checking control plane readiness…
+          Checking whether Soldeck is ready…
         </Panel>
       )}
 

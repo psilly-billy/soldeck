@@ -27,7 +27,7 @@ import {
   activityEventFromEntries, activityGroupId, activityRefOf, categoryAuditFilter, entryMatchesFilter, lookupMissingTargets,
   withRemovedLinks, type ActivityEvent, type ActivityPage, type ActivityTargetFinder,
 } from './lib/activity';
-import { actionsWithSameLabel, isActivityCategory, type ActivityCategory } from './lib/audit-labels';
+import { INTERNAL_APPLICATION_ACTIONS, actionsWithSameLabel, isActivityCategory, type ActivityCategory } from './lib/audit-labels';
 
 /** The part of the audit explorer the Activity endpoint reads. */
 export interface ActivityAuditSource {
@@ -66,6 +66,7 @@ export function parseActivityQuery(params: URLSearchParams): ActivityQuery {
   }
   const category: ActivityCategory = rawCategory ? rawCategory as ActivityCategory : 'all';
   const rawParam = params.get('raw')?.trim() ?? '';
+  const raw = rawParam === '1' || rawParam === 'true';
   const { limit, cursor, action, ...rest } = base;
   const categoryFilter = categoryAuditFilter(category);
   // The Action filter offers each label once: "Check connection" matches its request and its result.
@@ -75,12 +76,18 @@ export function parseActivityQuery(params: URLSearchParams): ActivityQuery {
     const inCategory = categoryFilter.actions ? categoryFilter.actions.filter(item => sameLabel.includes(item)) : sameLabel;
     // An action outside the chosen category matches nothing.
     actionFilter = { ...categoryFilter, actions: inCategory.length ? inCategory : ['__no_matching_action__'] };
+  } else if (!raw && !actionFilter.actions) {
+    // Hide implicit application_* bookkeeping rows from the merged timeline (raw mode still shows every step).
+    actionFilter = {
+      ...actionFilter,
+      excludeActions: [...new Set([...(actionFilter.excludeActions ?? []), ...INTERNAL_APPLICATION_ACTIONS])],
+    };
   }
   return {
     filter: { ...rest, ...actionFilter },
     limit: limit ?? 25,
     ...(cursor ? { cursor } : {}),
-    raw: rawParam === '1' || rawParam === 'true',
+    raw,
     category,
   };
 }

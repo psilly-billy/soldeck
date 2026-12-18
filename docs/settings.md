@@ -25,7 +25,7 @@ Because of this, a value in `apps/web/.env.local` wins over the root `.env` for 
 
 ## Environment variables
 
-Every `SOLDECK_` variable you can set is listed below; the last table names the few that Soldeck sets for itself or that only its tests read. When a `SOLDECK_` variable is set that Soldeck does not read (a typo, a made-up name, or one an earlier version read), `pnpm start`, `pnpm doctor` and a worker started on its own print a warning that it has no effect, with the setting you probably meant. For example, there is no setting that only skips the daily backup: `SOLDECK_AUTO_BACKUP=off` turns off the automatic backups.
+Every `SOLDECK_` variable you can set is listed below; the last table names the few that Soldeck sets for itself or that only its tests read. When a `SOLDECK_` variable is set that Soldeck does not read (a typo or a made-up name), `pnpm start`, `pnpm doctor` and a worker started on its own print a warning that it has no effect, with the setting you probably meant. For example, there is no setting that only skips the daily backup: `SOLDECK_AUTO_BACKUP=off` turns off the automatic backups.
 
 ### Everyday
 
@@ -46,7 +46,6 @@ Every `SOLDECK_` variable you can set is listed below; the last table names the 
 #### The database password
 
 - PostgreSQL reads `SOLDECK_DB_PASSWORD` only when it creates its data. Changed by hand, the database keeps the password it has and Soldeck could no longer sign in.
-- Installs from before this setting keep the old shared password (`soldeck`) until you run `pnpm setup:local` with Soldeck stopped. That changes the database's password to a new random one and keeps your data, and writes the password to `.env` only once the database has it; `pnpm doctor` warns until then.
 - A value set only in your shell is written to `.env` too.
 - When the database belongs to another Soldeck folder's Compose project, change it from that folder and copy the line.
 
@@ -71,12 +70,10 @@ You only need these for deploys from GitHub. See [GitHub App](github-app.md) and
 
 The webhook secret itself is never in `.env`: the worker reads it from the Secret Manager version that `SOLDECK_GITHUB_WEBHOOK_SECRET_VERSION` (or `SOLDECK_GITHUB_APP_WEBHOOK_SECRET_VERSION`) names, and the receiver gets it as `GITHUB_WEBHOOK_SECRET` from Secret Manager.
 
-### Advanced and legacy
+### Advanced
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SOLDECK_STATE_BUCKET` | unset | For installs started before each project had its own records bucket. Leave unset on a new install. When set, projects connected before the worker first started with it keep using this shared bucket; projects added later get their own. |
-| `SOLDECK_PLAN_DIR` | `soldeck-plans` in the system temp folder | Legacy. Earlier versions kept a local record of workload access bindings here. The worker reads it once if a project's records bucket has no such record yet. Change previews are kept in the records bucket, not here. |
 | `SOLDECK_WORK_DIR` | `soldeck-work` in the system temp folder | Folder where the worker creates the temporary working folder for each OpenTofu run. |
 | `SOLDECK_ARTIFACT_REPOSITORY` | `soldeck` | The Artifact Registry repository Soldeck builds images into. Soldeck also lists it as "Soldeck system". |
 | `SOLDECK_GITHUB_WEBHOOK_SERVICE` | `soldeck-github-webhook` | Comma-separated Cloud Run service names to list as "Soldeck system". |
@@ -88,11 +85,9 @@ The webhook secret itself is never in `.env`: the worker reads it from the Secre
 | `SOLDECK_DEV_TOOLS` | off | Only for work on Soldeck's own code. The web server behind Soldeck can start the Node debugger and open a file in a code editor when one of its own addresses is asked. Soldeck refuses both (HTTP 403) unless this is `1`; then they answer scripts of Soldeck's own pages only. Leave it off otherwise: once the debugger runs, any user of the computer can connect to it and run code as you. |
 | `SOLDECK_ACCESS_DIR` | your user account's settings folder | Folder that holds Soldeck's access key, unused one-time links and a mark that a browser has been linked. Set it only to keep the key somewhere else; the folder must be readable by you alone. On Linux and macOS Soldeck makes it so or refuses to work; on Windows `pnpm setup:local` and `pnpm start` tighten the folder's access list and `pnpm doctor` warns if it stays open. See [Link your browser once](signing-in.md#link-your-browser-once). |
 
-Resources listed as "Soldeck system" belong to Soldeck itself. Soldeck asks you to confirm before deleting, emptying, adopting or revoking them. This always includes every records bucket, the GitHub source bucket, and the service account that earlier versions acted through.
+Resources listed as "Soldeck system" belong to Soldeck itself. Soldeck asks you to confirm before deleting, emptying, adopting or revoking them. This always includes every records bucket and the GitHub source bucket.
 
 Soldeck also refuses to work (HTTP 503) when the web app was started without `pnpm start` or `pnpm dev` (for example with `next start` or `next dev` by hand), because its request check is then not in place. `pnpm start` and `pnpm dev` refuse to start on an address other than `127.0.0.1`, `::1` or `localhost`. Always start it with `pnpm start`.
-
-For settings from earlier versions that are now ignored, see [Signing in](signing-in.md#settings-that-no-longer-exist) and [Upgrading](upgrading.md).
 
 ### Tests and development
 

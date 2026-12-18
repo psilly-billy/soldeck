@@ -327,4 +327,15 @@ describe('GET /api/activity', () => {
     expect(page.events[0].entries.map(item => item.action)).toEqual(['operation_completed', 'operation_confirmed', 'operation_requested']);
     expect(source.calls.some(call => call.detailRefs?.[0]?.key === 'operationId')).toBe(true);
   });
+
+  it('omits internal application_* rows from merged Activity while keeping them in raw mode', async () => {
+    const withApp = [
+      entry('environment_created', 'succeeded', { name: 'default' }),
+      entry('application_created', 'succeeded', { name: 'alpha-prod' }, { cloudTargetId: null, environmentId: null }),
+    ];
+    const merged = await loadActivityPage(fakeSource(withApp), parseActivityQuery(new URLSearchParams()));
+    expect(merged.events.map(event => event.action)).toEqual(['environment_created']);
+    const raw = await loadActivityPage(fakeSource(withApp), parseActivityQuery(new URLSearchParams('raw=1')));
+    expect(raw.events.map(event => event.action)).toEqual(['application_created', 'environment_created']);
+  });
 });

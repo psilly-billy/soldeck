@@ -20,17 +20,15 @@ Do not use it while the install that wrote the records is still running. Two ins
 
 1. Connect the project in the new install, with the same default region as before.
 2. Open the project's **Settings → Connection**. Under **Records from another install**, choose **Read records bucket**. Soldeck reads the records bucket only when you ask; it never reads it on page load.
-3. The list shows each records copy for an environment this install does not have: application, environment, region, the install that wrote it (short id), when it was written, and whether that install was seen running. When a copy of one environment is in more than one bucket, only the newest is offered and the list names the other buckets. Copies of other projects (in a legacy bucket shared by several projects) are counted, not listed.
+3. The list shows each records copy for an environment this install does not have: application, environment, region, the install that wrote it (short id), when it was written, and whether that install was seen running. When a copy of one environment is in more than one bucket, only the newest is offered and the list names the other buckets.
 4. Choose **Rebuild this environment here** on one copy and confirm. When the OpenTofu state changed after the copy was written, the dialog says so and you tick a box to go on (see "The state next to the copy" below).
 5. The environment appears in the project. It still names the install that wrote the records, so every change asks you first, as for a copied database. When that install is gone for good, open **Settings → Install** and choose **This install replaces the original** (see [After a restore or copy](copied-database.md#after-a-restore-or-copy-one-question)). From then on, the environment is this install's own, and the next sync shows all its resources as managed by this install.
 
 ## What Soldeck reads
 
-The worker reads, as your Google account, the project's records bucket (`<project>-soldeck-state`, or the bucket this install has recorded for the project) and, if `SOLDECK_STATE_BUCKET` is set, the shared legacy bucket. It lists `soldeck/` and reads each `records.json`, `install.json`, `moved.json` and `default.tfstate` it finds, and the time of the `default.tflock` lock object. It needs `storage.objects.list` and `storage.objects.get` on those buckets. It never creates a bucket and never writes, moves or deletes an object there.
+The worker reads, as your Google account, the project's records bucket (`<project>-soldeck-state`, or the bucket this install has recorded for the project). It lists `soldeck/` and reads each `records.json`, `install.json` and `default.tfstate` it finds, and the time of the `default.tflock` lock object. It needs `storage.objects.list` and `storage.objects.get` on that bucket. It never creates a bucket and never writes, moves or deletes an object there.
 
 A copy that cannot be used is listed with the reason instead: an object that is not a records copy, a copy written by a newer version of Soldeck (a newer records format or a newer database schema; update Soldeck first), or a copy that names another environment than the place it is in.
-
-**Move state to this project** copies an environment's records to the project's own bucket and keeps the originals in the shared bucket. It leaves a note (`moved.json`) beside the copy it moved away from, naming the new bucket. Soldeck never offers or rebuilds that left-behind copy: it is no longer kept up to date. When no other copy of the environment is found, the list says the state was moved and names the bucket it was moved to.
 
 ## What a rebuild does
 
@@ -75,7 +73,6 @@ Each refusal is one sentence, and nothing is rebuilt:
 - the copy belongs to another project, or this project's default region here differs from the one the environment's resources were made in;
 - this install keeps the project's records in another bucket than the one the environment's state is in (Soldeck never moves state during a rebuild);
 - the copy changed or was removed since you read the list (read it again);
-- the copy was left behind in the shared bucket when the project's state was moved to its own bucket;
 - a newer copy of the environment is in another bucket of this project (read the list again and rebuild from that one), or one of the project's buckets could not be read, so a newer copy may be there;
 - the OpenTofu state next to the copy holds resources the copy does not know, cannot be read, or is missing although the copy says resources were applied (see "The state next to the copy");
 - the bucket could not be read.

@@ -31,7 +31,7 @@ The short version of this page is in [SECURITY.md](../SECURITY.md). How approvin
 | Syncing | Nothing: read-only. It also lists Cloud Scheduler jobs in every location. A region Google answers as closed counts as empty only when no organisation policy limits locations (Soldeck reads that policy once, `getEffectiveOrgPolicy`); otherwise it is named as not read. From a schedule that calls a web address, Soldeck stores the address without query string, user or password, never headers or body. It deletes a schedule it did not create only when you confirm. |
 | Looking up images, cost estimates, the Access page | Nothing. Image lookups only read (see [Images and image cleanup](#images-and-image-cleanup)); cost estimates use a bundled price table with no Google call; the Access page changes IAM only when you ask it to. |
 
-Soldeck never deletes its records bucket on its own. Projects connected by earlier versions may still have the service account those versions acted through; Soldeck no longer uses it and never removes it on its own (see [upgrading from the service-account model](upgrading.md#upgrading-from-the-service-account-model)).
+Soldeck never deletes its records bucket on its own.
 
 ### Deleting a project
 

@@ -99,21 +99,19 @@ Soldeck has one signed-in Google account at a time. When somebody signs in as an
 
 ### What a hidden project can still give away
 
-Six things are known and kept, because closing them would break something more important:
+Five things are known and kept, because closing them would break something more important:
 
 1. **Unique names.** A grouping name is unique in the install, an environment name within its grouping. A name taken in a hidden project is refused with "already exists", without saying where.
 2. **A project ID you already know.** A request naming the project ID of a stored hidden project gets `404 Not found.`, while an ID never stored is ordinary text. A guessed project ID can so be confirmed as stored. Soldeck's own ids are random.
 3. **A Soldeck id you already hold.** Where an id addresses or filters (and in listed fields whose values are not stored things, such as a request id or an id Google gave), hidden and missing are answered alike. Anywhere else (a free-text field, an unknown field, a body that is not JSON), a request holding a hidden thing's id is still refused while an unknown id is not. Somebody who kept such an id from earlier access can confirm it still exists, and learns nothing else. The refusal stays so no part of Soldeck can act on a hidden thing through a field nobody listed.
-4. **A shared records bucket.** A bucket in a reachable project that still holds another, hidden project's records shows as "Soldeck still keeps records in this bucket", without saying whose. Hiding it would invite deleting live records.
-5. **Taking over a copied database.** The take-over covers more than the account can see:
+4. **Taking over a copied database.** The take-over covers more than the account can see:
    - The question names and counts only reachable environments, and "No, this is a copy" answers only for those, recorded per project.
    - "Yes, take over" covers the whole install, because the install id is written next to each environment's records in Google Cloud. It also covers the same original install's environments in hidden projects, without naming them, and ends any "No, this is a copy" recorded for them.
    - Soldeck always asks first when a take-over covers environments out of reach, or another install was seen working on one recently.
    - It records one Activity entry per covered project. An account that reaches several sees one entry counting only what it reaches, and Activity narrowed to one project shows that project's part.
    - Every other account that reaches those projects gets a notice (not the account that took over). The notice is kept per account on the server and shown in every browser until that account closes it; closing is recorded in Activity. A later take-over of something else does not end it; it ends without being closed only when the same project is taken over again or the install gets a new id.
-   - An answer recorded by an older version, which named no project, is not shown to an account with any hidden project.
    - A take-over or later copy ends earlier copy answers, so a new copy asks again.
-6. **A deletion you cannot see can block yours.** A project cannot be deleted while an unfinished deletion of a grouping still has work in it. When that deletion covers a hidden project, Soldeck says so without naming it.
+5. **A deletion you cannot see can block yours.** A project cannot be deleted while an unfinished deletion of a grouping still has work in it. When that deletion covers a hidden project, Soldeck says so without naming it.
 
 ### Not a protection against people who can use this computer
 

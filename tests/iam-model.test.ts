@@ -40,7 +40,6 @@ describe('iam-model helpers', () => {
     expect(isGoogleServiceAgent('service-99@gcp-sa-run.iam.gserviceaccount.com')).toBe(true);
 
     // Must NOT match user-created service accounts, default compute/App Engine SAs, or human principals
-    expect(isGoogleServiceAgent('serviceAccount:soldeck-operator@my-project.iam.gserviceaccount.com')).toBe(false);
     expect(isGoogleServiceAgent('serviceAccount:my-worker@my-project.iam.gserviceaccount.com')).toBe(false);
     expect(isGoogleServiceAgent('serviceAccount:service-worker@my-project.iam.gserviceaccount.com')).toBe(false);
     expect(isGoogleServiceAgent('serviceAccount:123456789012-compute@developer.gserviceaccount.com')).toBe(false);

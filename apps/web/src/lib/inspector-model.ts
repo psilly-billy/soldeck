@@ -505,12 +505,12 @@ const KIND_NOUN: Record<InspectKind, string> = {
   activity: 'activity entry',
 };
 
-/** Text for an id that is malformed, unknown, or not visible to this organization. */
+/** Text for an id that is malformed, unknown, or not available. */
 export function inspectorNotFound(kind: InspectKind | null): { title: string; description: string } {
   const noun = kind ? KIND_NOUN[kind] : 'item';
   return {
     title: `This ${noun} was not found`,
-    description: `The link may be wrong or out of date, or the ${noun} belongs to another organization.`,
+    description: `The link may be wrong or out of date, or this ${noun} is no longer available.`,
   };
 }
 

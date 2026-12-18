@@ -54,7 +54,6 @@ export const FAKE_OR_REAL_CHOOSERS = [
   'apps/web/src/app/api/environments/[id]/observe/route.ts',
   'apps/worker/src/main.ts',
   'apps/worker/src/records-rebuild-worker.ts',
-  'packages/gcp/src/gcp-legacy-operator-google.ts',
 ];
 
 const isFake = file => /(^|\/)fakes\//.test(file);

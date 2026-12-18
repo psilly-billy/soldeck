@@ -167,8 +167,8 @@ describe('locks', () => {
   });
 
   it('only cautions before revoking a Google agent or a Soldeck account: nothing is locked', () => {
-    const system = [{ email: 'soldeck-operator@proj.iam.gserviceaccount.com', reason: 'Soldeck uses this account.' }];
-    expect(memberCaution('serviceAccount:SOLDECK-operator@proj.iam.gserviceaccount.com', system)).toBe('Soldeck uses this account.');
+    const system = [{ email: 'soldeck-github-webhook@proj.iam.gserviceaccount.com', reason: 'Soldeck uses this account.' }];
+    expect(memberCaution('serviceAccount:SOLDECK-github-webhook@proj.iam.gserviceaccount.com', system)).toBe('Soldeck uses this account.');
     expect(memberCaution('serviceAccount:123456789012@cloudservices.gserviceaccount.com', system)).toBe(GOOGLE_AGENT_CAUTION);
     expect(memberCaution('user:bob@example.com', system)).toBeNull();
   });

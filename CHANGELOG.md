@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Removed leftover wording from the time Soldeck had organizations: no **Organization** badge while signed out, **System health** now reads **Soldeck readiness**, and **Activity** no longer shows a second **Create environment** row when a project is added.
+- Removed the note and **Remove it for me** button for the `soldeck-operator` service account of pre-release versions, and the upgrade notes for installs older than 0.1.0-alpha.1. No public release created that account or needs those notes.
 - Soldeck now says that Google's free trial ends: after 90 days or when the $300 credit is used, resources stop, and Google deletes them unless you upgrade to a paid account within 30 days. The note is in **Set up Google Cloud for me**, on **Cost & Billing** and in [Check what your project costs](docs/billing-and-cost.md#googles-free-trial).
 - `pnpm start` now starts Soldeck's own database container when it is stopped, for example after a restart of the computer, instead of sending you to `pnpm setup:local`. If Docker is not running, it says so. The container also comes back by itself when Docker starts; existing installs get this the next time the container is recreated, and the data stays.
 - When Soldeck's database stops while Soldeck runs, pages say "Soldeck's database is not running" and what to do, instead of "Something went wrong". System health shows Google sign-in as unknown instead of "Signed out", and the terminal prints one line when the database goes and one when it is back.

@@ -20,7 +20,7 @@ A restored backup or copied database keeps the **same environment ids** as the o
 
 ## How Soldeck detects a copied database
 
-Every install has an **install id**. This is a random id created on first start and stored in its database (from schema version 47). You can see it under **Settings → Install** (the Settings link in the sidebar, `/settings`), and `pnpm doctor` prints it too.
+Every install has an **install id**. This is a random id created on first start and stored in its database. You can see it under **Settings → Install** (the Settings link in the sidebar, `/settings`), and `pnpm doctor` prints it too.
 
 - **Startup check.** Each install stores a fingerprint of its Postgres database (the server's system identifier and the database's oid, or object identifier). If a later start sees a different fingerprint, the database was copied or restored. The install creates a **new** install id, keeps the old id in its history, and records "New install id (database copied)" in Activity. Existing environments in the database keep the id of the install that created them, so Soldeck knows they came from a copy.
 - **Labels.** New resources also get `soldeck-install=<install id>` (through the OpenTofu variable `install_id`). Existing resources receive this label the next time their environment is applied for another reason. Soldeck never runs an apply only to add the label, and a missing label is not shown as drift or a pending change. Cloud Run revision templates keep the old three labels, so adding the label never triggers a new revision. Cloud SQL instances are an exception: they receive the label only when created. Cloud SQL rejects settings changes on stopped instances, so adding the label later could fail a whole apply. Existing databases keep their original labels and are still matched by their environment id.
@@ -83,15 +83,11 @@ This deletes only Soldeck's local records for that environment: its resource lis
 
 Every other action on a copied environment (apply, deploy, teardown, ordinary delete and so on) asks you to confirm first. **Forget this environment** is refused for environments that did not come from another install's database; for those, tear down their resources first, then delete the environment. If you forget the last environment of a connected project, the project page offers to create a new `default` environment.
 
-## Existing databases and the install label
-
-Databases created before install ids existed (schema version 47) do not get the `soldeck-install` label added to existing resources for this alone. This is intentional: Soldeck never runs an apply solely to add a label, and existing resources are matched by their `soldeck-env` label instead (see "Labels" above). They receive the label the next time their environment is applied for another reason, except Cloud SQL instances, which keep their original labels.
-
 ## Refusals
 
 Any request acting on a copied environment returns HTTP 409 with code `confirmation_required` and warning `copied_database` until you send it again with `confirmOverrides: ["copied_database"]`. The database's guard trigger allows a confirmed request through and still blocks an unconfirmed one (HTTP 409, code `install_conflict`).
 
-Soldeck stores your confirmation with the work it starts (the change, teardown, deployment, operation, database administration step or ownership change; added in schema version 51). That way, neither the worker nor the OpenTofu runner's state-marker check refuses what you already confirmed. Work started before the environment entered conflict, and never confirmed afterwards, is refused by the worker with the message shown above. Automatic work that nobody can confirm interactively (such as a deploy triggered by a GitHub push) is also refused.
+Soldeck stores your confirmation with the work it starts (the change, teardown, deployment, operation, database administration step or ownership change). That way, neither the worker nor the OpenTofu runner's state-marker check refuses what you already confirmed. Work started before the environment entered conflict, and never confirmed afterwards, is refused by the worker with the message shown above. Automatic work that nobody can confirm interactively (such as a deploy triggered by a GitHub push) is also refused.
 
 ## Limits
 
