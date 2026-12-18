@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Tear down** and **Delete database** can now delete a database that has deletion protection on in one go: tick the checkbox that names it, and Soldeck turns protection off just before it deletes the database. Without the tick nothing is deleted, and a Protected environment still never deletes such a database.
+- A teardown that is held up only because Google keeps an address of the deleted Cloud Run service in the environment's network now shows **Finishing teardown** and completes by itself, trying again every 10 minutes for up to 3 hours. Everything that costs money is already deleted by then.
 - The **n8n automation** blueprint now works as an automation server: it stays running by default so schedules and triggers fire (**Stop when idle** is the cheaper choice), and Soldeck sets n8n's webhook and editor address to the service's own address at launch. Tested on Google Cloud: a one-minute schedule kept firing through 20 idle minutes, and a webhook answered at its real address.
 - The cost estimate for a service that is kept running with CPU always allocated now uses Google's instance-based price (about $58 a month for n8n in a Tier 1 region) instead of the lower idle price. The confirmation for expensive changes and the project cost scan use it too.
 - Removed five blueprints that did not provide what their names promised: **Internal admin tool**, **API with async worker**, **Webhook receiver**, **Static site / SPA** and **AI RAG service**. Environments launched from them keep working as ordinary resources. The cards of **Web app with PostgreSQL** and **Scheduled ETL** now say that they launch starter infrastructure with a placeholder image.
