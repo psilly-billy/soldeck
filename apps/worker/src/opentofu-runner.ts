@@ -605,8 +605,8 @@ ${describeServiceRollout(rollout)}`).join('');
       const sqlChoices = sqlDeletions.primaries.length
         ? requireDeletionChoices(sqlDeletions.primaries, environment.databaseDeletions) : null;
       // Checked again before anything is deleted: only instances still allowed have their protection turned off.
-      const unprotect = new Set(assertSqlDeletionAllowed(approved, true, false,
-        leftoverDatabases(environment.appliedDatabaseWorkloads ?? [], environment.attemptedSpecs ?? []), confirmedProtectionLifts(environment)));
+      const stillLeftover = leftoverDatabases(environment.appliedDatabaseWorkloads ?? [], environment.attemptedSpecs ?? []);
+      const unprotect = new Set(assertSqlDeletionAllowed(approved, true, false, stillLeftover, confirmedProtectionLifts(environment)));
       // Last check before acting: the state marker must not name another install.
       await assertInstallMarkerAllows(store, environment, environment.confirmedOverrides);
       // A preview made without reading (an API its resources need was off) turns the APIs on first, so
@@ -667,8 +667,7 @@ ${describeServiceRollout(rollout)}`).join('');
           heartbeat.signal.throwIfAborted();
           if (!hasLiveExecutorLease(launch)) throw new Error('The executor lease expired before OpenTofu could start.');
           applied = sqlChoices || this.connectionRemovals(approved).length
-            ? this.applyAfterSqlDeletion(environment.projectId, run, token, approved, sqlDeletions, sqlChoices ?? new Map(), heartbeat.signal,
-              false, unprotect)
+            ? this.applyAfterSqlDeletion(environment.projectId, run, token, approved, sqlDeletions, sqlChoices ?? new Map(), heartbeat.signal, false, unprotect)
             : run(['apply', '-auto-approve', '-input=false', '-lock-timeout=60s', planFile], heartbeat.signal);
         } catch (error) {
           await heartbeat.stop();
