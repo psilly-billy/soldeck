@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
@@ -12,6 +11,7 @@ import {
   reconcileOwnedRuntimeBindings,
   readOwnedRuntimeBindings,
   schedulerServiceAccountId,
+  writeOwnedCloudSqlIamMembers,
   workloadRuntimeServiceAccountEmail,
   workloadRuntimeServiceAccountId,
 } from '../packages/gcp/src/runtime-iam-reconciler';
@@ -157,7 +157,7 @@ describe('Per-workload runtime IAM & Cloud SQL IAM reconciliation', () => {
       const options = {
         stateBucket: 'soldeck-state',
         workDirectory: join(root, 'runs'),
-        planDirectory: join(root, 'plans'), artifactStore: new InMemoryStructuralArtifactStore(),
+        artifactStore: new InMemoryStructuralArtifactStore(),
         accessToken: async () => 'tok',
         execute: async (args: readonly string[], { cwd }: { cwd: string }) => {
           events.push(`tofu:${args[0]}`);
@@ -341,55 +341,45 @@ describe('Per-workload runtime IAM & Cloud SQL IAM reconciliation', () => {
 });
 
 
-it('migrates v1 instanceUser ownership and preserves pre-existing client grants across duplicate bindings', async () => {
-  const directory = await mkdtemp(join(dirname(fileURLToPath(import.meta.url)), '.iam-ledger-'));
+it('preserves pre-existing client grants across duplicate bindings', async () => {
   const member = 'serviceAccount:' + workloadRuntimeServiceAccountEmail(
     env.organizationId, env.environmentId, 'service', 'svc-a', env.projectId);
   const store = new InMemoryStructuralArtifactStore();
-  const ledger = join(directory, 'runtime-iam-ledger');
-  const digest = createHash('sha256').update(
-    `${env.organizationId}/${env.environmentId}/${env.projectId}`).digest('hex').slice(0, 32);
-  try {
-    await mkdir(ledger);
-    await writeFile(join(ledger, digest + '.json'), JSON.stringify({ ...env, version: 1, ownedMembers: [member] }));
-    expect(await readOwnedRuntimeBindings(store, env, directory)).toEqual([
-      { member, role: 'roles/cloudsql.instanceUser', state: 'owned' },
+  await writeOwnedCloudSqlIamMembers(store, env, [member]);
+  expect(await readOwnedRuntimeBindings(store, env)).toEqual([
+    { member, role: 'roles/cloudsql.instanceUser', state: 'owned' },
+  ]);
+  const client = { role: 'roles/cloudsql.client', members: [member] };
+  const condition = { title: 'retained', expression: 'true' };
+  const conditional = { role: 'roles/cloudsql.instanceUser', members: [member], condition };
+  let policy = { version: 3, etag: 'etag', bindings: [
+    client, conditional,
+    { role: 'roles/cloudsql.instanceUser', members: [member] },
+    { role: 'roles/cloudsql.instanceUser', members: [`deleted:${member}?uid=123`, 'user:other@example.com'] },
+  ] };
+  const fetchImpl: typeof fetch = async (url, init) => {
+    if (String(url).endsWith(':getIamPolicy')) return Response.json(policy);
+    expect(await readOwnedRuntimeBindings(store, env)).toEqual([
+      { member, role: 'roles/cloudsql.instanceUser', state: 'revoke_pending' },
     ]);
-    await rm(ledger, { recursive: true });
-    const client = { role: 'roles/cloudsql.client', members: [member] };
-    const condition = { title: 'retained', expression: 'true' };
-    const conditional = { role: 'roles/cloudsql.instanceUser', members: [member], condition };
-    let policy = { version: 3, etag: 'etag', bindings: [
-      client, conditional,
-      { role: 'roles/cloudsql.instanceUser', members: [member] },
-      { role: 'roles/cloudsql.instanceUser', members: [`deleted:${member}?uid=123`, 'user:other@example.com'] },
-    ] };
-    const fetchImpl: typeof fetch = async (url, init) => {
-      if (String(url).endsWith(':getIamPolicy')) return Response.json(policy);
-      expect(await readOwnedRuntimeBindings(store, env)).toEqual([
-        { member, role: 'roles/cloudsql.instanceUser', state: 'revoke_pending' },
-      ]);
-      policy = JSON.parse(String(init?.body)).policy;
-      return Response.json(policy);
-    };
-    await reconcileOwnedRuntimeBindings(store, env, [{ member, role: 'roles/cloudsql.client' }], {
-      fetchImpl, resolveToken: async () => 'test',
-    });
-    expect(policy.bindings).toEqual([client, conditional,
-      { role: 'roles/cloudsql.instanceUser', members: ['user:other@example.com'] }]);
-    expect(await readOwnedRuntimeBindings(store, env)).toEqual([]);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+    policy = JSON.parse(String(init?.body)).policy;
+    return Response.json(policy);
+  };
+  await reconcileOwnedRuntimeBindings(store, env, [{ member, role: 'roles/cloudsql.client' }], {
+    fetchImpl, resolveToken: async () => 'test',
+  });
+  expect(policy.bindings).toEqual([client, conditional,
+    { role: 'roles/cloudsql.instanceUser', members: ['user:other@example.com'] }]);
+  expect(await readOwnedRuntimeBindings(store, env)).toEqual([]);
 });
 
-it('does not import a legacy ledger when the remote read fails', async () => {
+it('writes no ledger when the remote read fails', async () => {
   const key = runtimeIamLedgerKey(env);
   const store = new InMemoryStructuralArtifactStore((operation, path) =>
     operation === 'get' && path === key ? new Error('GCS access denied') : undefined);
   const fetchImpl = vi.fn<typeof fetch>();
   const put = vi.spyOn(store, 'put');
-  await expect(reconcileOwnedRuntimeBindings(store, env, [], { fetchImpl }, 'legacy-directory'))
+  await expect(reconcileOwnedRuntimeBindings(store, env, [], { fetchImpl }))
     .rejects.toThrow('GCS access denied');
   expect(put).not.toHaveBeenCalled();
   expect(fetchImpl).not.toHaveBeenCalled();

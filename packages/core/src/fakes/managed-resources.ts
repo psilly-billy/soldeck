@@ -2,7 +2,7 @@
 import { describePlanCosts } from '../cost-estimate';
 import type { OpenTofuEnvironment, OpenTofuExecutionPort, OpenTofuPlan, PlannedResource, StructuralRecoveryCommand, StructuralRecoveryResult } from '../managed-resources';
 import { fakeCreateLines, fakeKindLabel, fakeSettingLines } from './plan-setting-lines';
-import { StructuralRecoveryConflictError, serviceInvokers } from '../managed-resources';
+import { StructuralRecoveryConflictError, serviceInvokers, serviceOwnUrlEnv } from '../managed-resources';
 
 export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
   readonly plans: string[] = [];
@@ -112,6 +112,11 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
     }
     this.saved.set(environment.changeId, structuredClone({ environment, resources }));
     lines.push(`Plan: ${diffSummary.toAdd} to add, ${diffSummary.toChange} to change, ${diffSummary.toDestroy} to destroy.`);
+    // As the real preview (service-env.ts): a new Service's variables set to its own address.
+    for (const { id, spec, resourceType } of resources) {
+      const own = resourceType === 'service' && !previous?.has(id) ? serviceOwnUrlEnv(spec) : [];
+      if (own.length) lines.push(`Service ${spec.name}, environment variables: adds ${own.map(name => `${name} (the address of this service)`).join(', ')}.`);
+    }
     // The same cost lines as the real runner's preview.
     lines.push(...describePlanCosts(environment.appliedDatabaseWorkloads ?? [...previous?.values() ?? []], resources, environment.region));
     return { planRef: environment.changeId, planOutput: lines.join('\n'), diffSummary };

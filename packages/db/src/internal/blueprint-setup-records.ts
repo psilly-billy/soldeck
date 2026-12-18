@@ -358,7 +358,7 @@ export async function queueBlueprintSetupAfterApply(client: PoolClient, boss: Pg
  * connected it, that an image waits for the setup. Null for any other change.
  */
 export async function blueprintSetupPlanNote(client: PoolClient, organizationId: string, changeId: string): Promise<string | null> {
-  const { rows: [launch] } = await client.query<{ id: string; blueprintId: BlueprintId }>(`SELECT id, blueprint_id AS "blueprintId"
+  const { rows: [launch] } = await client.query<{ id: string; blueprintId: string }>(`SELECT id, blueprint_id AS "blueprintId"
     FROM blueprint_launches WHERE organization_id = $1 AND structural_change_id = $2`, [organizationId, changeId]);
   if (!launch) {
     const { rows: [change] } = await client.query<{ environmentId: string; resourceId: string }>(`SELECT environment_id AS "environmentId",

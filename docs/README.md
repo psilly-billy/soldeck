@@ -57,7 +57,7 @@ Find the page you need: start from the path for what you want to do, or look a p
 | [Check what your project costs](billing-and-cost.md) | The cost scan estimate, budgets, and actual spend from a billing export |
 | [Deploy from GitHub](github-deploys.md) | Deploying a repository, what a build creates, how Soldeck picks up pushes |
 | [Read the project map](project-map.md) | The diagram of a project and how to read it |
-| [Blueprints: launch a ready-made set of resources](blueprints.md) | The nine ready-made sets of resources and what each creates |
+| [Blueprints: launch a ready-made set of resources](blueprints.md) | The four ready-made sets of resources and what each creates |
 | [Work with resources Soldeck did not create](existing-resources.md) | External resources, taking over a service, another install's resources, outside changes |
 
 ## Running Soldeck

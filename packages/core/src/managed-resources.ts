@@ -40,6 +40,15 @@ export interface ServiceSpec {
    */
   invokers?: string[];
   /**
+   * Variables, by name, sorted, in which Soldeck gives the service its own address: its
+   * deterministic run.app URL, `https://<name>-<project number>.<region>.run.app`, known before the
+   * service exists (https://docs.cloud.google.com/run/docs/triggering/https-request#deterministic).
+   * Missing means none. Not in the service form: a Blueprint sets it (n8n reads its
+   * public address from N8N_WEBHOOK_URL and N8N_EDITOR_BASE_URL). A save that leaves it out keeps
+   * the stored names (`withKeptOwnUrlEnv`); a plain variable may not take one of these names.
+   */
+  ownUrlEnv?: string[];
+  /**
    * CPU stays allocated while an instance runs, also between requests (Cloud Run instance-based
    * billing). Missing means false: CPU only while a request is handled (request-based billing), as
    * every service had before this field existed. Apps that work in the background, such as n8n,
@@ -59,6 +68,24 @@ export const MAX_SERVICE_INVOKERS = 20;
  */
 export function serviceUrlEnvVarName(serviceName: string): string {
   return 'SOLDECK_SERVICE_URL_' + serviceName.replace(/-/g, '_').toUpperCase();
+}
+
+/** The variables in which a Service spec gets its own address (its `ownUrlEnv`), or none. */
+export function serviceOwnUrlEnv(spec: unknown): string[] {
+  const names = spec && typeof spec === 'object' ? (spec as { ownUrlEnv?: unknown }).ownUrlEnv : undefined;
+  return Array.isArray(names) ? names.filter((name): name is string => typeof name === 'string') : [];
+}
+
+/**
+ * The spec a save stores: when the request leaves `ownUrlEnv` out (the service form never sends
+ * it), the stored names are kept, so editing the service never drops them. An explicit list, empty
+ * included, replaces them. Checked again with the request's variables.
+ */
+export function withKeptOwnUrlEnv(spec: ServiceSpec, input: unknown, stored: unknown): ServiceSpec {
+  const sent = input && typeof input === 'object' && (input as { ownUrlEnv?: unknown }).ownUrlEnv !== undefined;
+  const kept = serviceOwnUrlEnv(stored);
+  if (sent || !kept.length) return spec;
+  return parseServiceSpec({ ...spec, ownUrlEnv: kept });
 }
 
 /** The services that may call a Service spec (its `invokers`), or none. */
@@ -660,6 +687,7 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
     throw new InvalidManagedResource('A Public service must accept traffic from the internet. Choose public ingress, or turn off access without sign-in.');
   }
   const invokers = parseServiceInvokers((input as { invokers?: unknown }).invokers, name, ingress);
+  const ownUrlEnv = parseOwnUrlEnv((input as { ownUrlEnv?: unknown }).ownUrlEnv, env);
   const { cpuAlwaysAllocated } = input as Partial<ServiceSpec>;
   if (cpuAlwaysAllocated !== undefined && typeof cpuAlwaysAllocated !== 'boolean') {
     throw new InvalidManagedResource('Set cpuAlwaysAllocated to true or false.');
@@ -675,10 +703,39 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
     ...(env ? { env } : {}),
     // Stored only when there are some, so specs stored before this field existed compare equal.
     ...(invokers ? { invokers } : {}),
+    // Stored only when there are some, so specs stored before this field existed compare equal.
+    ...(ownUrlEnv ? { ownUrlEnv } : {}),
     // Stored only when true, so specs stored before this field existed compare equal.
     ...(cpuAlwaysAllocated === true ? { cpuAlwaysAllocated: true } : {}),
     computeDriver,
   };
+}
+
+/** How many variables may hold a service's own address. */
+export const MAX_OWN_URL_ENV = 10;
+
+/**
+ * The variables that get the service's own address: valid names a plain variable could have, each
+ * once, sorted, none also set as a plain variable. Undefined when there are none.
+ */
+function parseOwnUrlEnv(input: unknown, env: readonly WorkloadEnvVar[] | undefined): string[] | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (!Array.isArray(input) || input.length > MAX_OWN_URL_ENV || input.some(item => typeof item !== 'string')) {
+    throw new InvalidManagedResource(`List up to ${MAX_OWN_URL_ENV} variable names that get the service's own address.`);
+  }
+  const names = [...new Set(input as string[])].sort();
+  for (const name of names) {
+    const problem = workloadEnvVarNameProblem(name);
+    if (problem) throw new InvalidManagedResource(problem);
+  }
+  const clash = env?.find(variable => names.includes(variable.name));
+  if (clash) throw new InvalidManagedResource(ownUrlEnvClash(clash.name));
+  return names.length ? names : undefined;
+}
+
+/** The message when a plain variable takes the name of a variable Soldeck sets to the service's own address. */
+export function ownUrlEnvClash(name: string): string {
+  return `Soldeck sets ${name} to this service's own address. Remove the variable ${name} from the environment variables.`;
 }
 
 /**

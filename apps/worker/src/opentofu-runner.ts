@@ -789,7 +789,7 @@ ${describeServiceRollout(rollout)}`).join('');
   }
 
   private async legacyOwnership(environment: OpenTofuEnvironment, plan: PlanMetadata) {
-    const previouslyOwned = await readOwnedCloudSqlIamMembers(await this.store(environment), environment, this.options.planDirectory);
+    const previouslyOwned = await readOwnedCloudSqlIamMembers(await this.store(environment), environment);
     const ownedBefore = [...new Set([
       ...previouslyOwned, ...plan.allWorkloadMembers, ...plan.desiredCloudSqlIamMembers, plan.legacyRuntimeMember,
     ])].sort();
@@ -828,9 +828,9 @@ ${describeServiceRollout(rollout)}`).join('');
       await this.reconcileRoles(environment, plan.desiredRuntimeSqlBindings, false);
       if (this.reconcileIamUser) {
         const { ownedBefore } = await this.legacyOwnership(environment, plan);
-        await writeOwnedCloudSqlIamMembers(store, environment, ownedBefore, this.options.planDirectory);
+        await writeOwnedCloudSqlIamMembers(store, environment, ownedBefore);
         await this.reconcileIamUser(environment, plan.desiredCloudSqlIamMembers, ownedBefore);
-        await writeOwnedCloudSqlIamMembers(store, environment, plan.desiredCloudSqlIamMembers, this.options.planDirectory);
+        await writeOwnedCloudSqlIamMembers(store, environment, plan.desiredCloudSqlIamMembers);
       }
       // Last: each service whose settings changed gets its traffic like a deploy of the same image.
       if (plan.serviceRollouts?.length && this.serviceRollout) {

@@ -173,7 +173,7 @@ test('a new service may take the webhook receiver name only outside the project 
       code: 'confirmation_required', message: expect.stringContaining('replaces it'),
     });
     // A Blueprint cannot name its service that way: the prefix would also give its secret a reserved variable name.
-    const blueprint = { blueprintId: 'webhook-receiver', params: { stackPrefix: 'soldeck-github' } };
+    const blueprint = { blueprintId: 'web-app-postgres', params: { stackPrefix: 'soldeck-github' } };
     const signedIn = managedResources(harness.pool, harness.boss, { organizationId: DEFAULT_ORGANIZATION_ID, actor: 'someone@example.test' });
     await expect(signedIn.previewBlueprint(host.environment.id, blueprint)).rejects.toMatchObject({
       code: 'invalid_blueprint_params', message: expect.stringContaining('Choose another stack prefix'),

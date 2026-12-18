@@ -1,6 +1,4 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { OpenTofuEnvironment, PlannedResource } from '@soldeck/core';
 import { getUserAccessToken } from './gcp-user-credentials';
 import { artifactJson, readArtifact, runtimeIamLedgerKey, writtenGeneration, type StructuralArtifactStore } from './structural-artifact-store';
@@ -197,19 +195,9 @@ function isRuntimeWorkloadMember(target: RuntimeIamTarget, member: string): bool
   return member.endsWith(suffix) && /^serviceAccount:sdw-[0-9a-f]{26}$/.test(member.slice(0, -suffix.length));
 }
 
-function ledgerPath(stateDirectory: string, target: RuntimeIamTarget): string {
-  const hash = createHash('sha256')
-    .update(`${target.organizationId}/${target.environmentId}/${target.projectId}`, 'utf8')
-    .digest('hex')
-    .slice(0, 32);
-  return join(stateDirectory, 'runtime-iam-ledger', `${hash}.json`);
-}
-
-function parseLedger(raw: string, target: RuntimeIamTarget, allowV1: boolean): OwnedRuntimeBinding[] {
+function parseLedger(raw: string, target: RuntimeIamTarget): OwnedRuntimeBinding[] {
   const parsed = JSON.parse(raw);
-  const members = allowV1 && parsed?.version === 1 && Array.isArray(parsed.ownedMembers)
-    ? parsed.ownedMembers.map((member: unknown) => ({ role: CLOUDSQL_INSTANCE_USER_ROLE, member, state: 'owned' }))
-    : parsed?.version === 2 ? parsed.bindings : null;
+  const members = parsed?.version === 2 ? parsed.bindings : null;
   const legacy = 'serviceAccount:' + legacyEnvironmentRuntimeServiceAccountEmail(
     target.organizationId, target.environmentId, target.projectId,
   );
@@ -225,7 +213,7 @@ function parseLedger(raw: string, target: RuntimeIamTarget, allowV1: boolean): O
   return members;
 }
 
-async function openLedger(store: StructuralArtifactStore, target: RuntimeIamTarget, legacyDirectory?: string) {
+async function openLedger(store: StructuralArtifactStore, target: RuntimeIamTarget) {
   const key = runtimeIamLedgerKey(target);
   const object = await readArtifact(store, key);
   const { organizationId, environmentId, projectId } = target;
@@ -234,29 +222,24 @@ async function openLedger(store: StructuralArtifactStore, target: RuntimeIamTarg
     generation = writtenGeneration(await store.put(key,
       artifactJson({ version: 2, organizationId, environmentId, projectId, bindings }), generation));
   };
-  if (object) return { bindings: parseLedger(object.bytes.toString(), target, false), write };
-  const raw = legacyDirectory ? await readFile(ledgerPath(legacyDirectory, target), 'utf8').catch(error => {
-    if (error.code === 'ENOENT') return undefined;
-    throw error;
-  }) : undefined;
-  const bindings = raw === undefined ? [] : parseLedger(raw, target, true);
-  await write(bindings);
-  return { bindings, write };
+  if (object) return { bindings: parseLedger(object.bytes.toString(), target), write };
+  await write([]);
+  return { bindings: [], write };
 }
 
-export async function readOwnedRuntimeBindings(store: StructuralArtifactStore, target: RuntimeIamTarget, legacyDirectory?: string) {
-  return (await openLedger(store, target, legacyDirectory)).bindings;
+export async function readOwnedRuntimeBindings(store: StructuralArtifactStore, target: RuntimeIamTarget) {
+  return (await openLedger(store, target)).bindings;
 }
 
-export async function readOwnedCloudSqlIamMembers(store: StructuralArtifactStore, target: RuntimeIamTarget, legacyDirectory?: string): Promise<string[]> {
-  return [...new Set((await readOwnedRuntimeBindings(store, target, legacyDirectory))
+export async function readOwnedCloudSqlIamMembers(store: StructuralArtifactStore, target: RuntimeIamTarget): Promise<string[]> {
+  return [...new Set((await readOwnedRuntimeBindings(store, target))
     .filter(binding => binding.role === CLOUDSQL_INSTANCE_USER_ROLE).map(binding => binding.member))].sort();
 }
 
 export async function writeOwnedCloudSqlIamMembers(
-  store: StructuralArtifactStore, target: RuntimeIamTarget, members: readonly string[], legacyDirectory?: string,
+  store: StructuralArtifactStore, target: RuntimeIamTarget, members: readonly string[],
 ) {
-  const ledger = await openLedger(store, target, legacyDirectory);
+  const ledger = await openLedger(store, target);
   const retained = ledger.bindings.filter(binding => binding.role !== CLOUDSQL_INSTANCE_USER_ROLE);
   await ledger.write([
     ...retained, ...[...new Set(members)].sort().map(member => ({ role: CLOUDSQL_INSTANCE_USER_ROLE as RuntimeSqlRole, member, state: 'owned' as const })),
@@ -265,12 +248,12 @@ export async function writeOwnedCloudSqlIamMembers(
 
 export async function reconcileOwnedRuntimeBindings(
   store: StructuralArtifactStore, target: RuntimeIamTarget, desired: readonly RuntimeSqlBinding[],
-  options: ReconcileRuntimeCloudSqlIamOptions = {}, legacyDirectory?: string,
+  options: ReconcileRuntimeCloudSqlIamOptions = {},
 ) {
   if (desired.some(binding => !roles.includes(binding.role) || !isRuntimeWorkloadMember(target, binding.member))) {
     throw new Error('Runtime Cloud SQL IAM grants require a workload Service Account in the target project.');
   }
-  const journal = await openLedger(store, target, legacyDirectory);
+  const journal = await openLedger(store, target);
   let ledger = journal.bindings;
   for (const role of roles) {
     const wanted = new Set(desired.filter(binding => binding.role === role).map(binding => binding.member));

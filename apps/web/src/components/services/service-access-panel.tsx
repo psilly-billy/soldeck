@@ -1,6 +1,6 @@
 'use client';
 
-import { serviceInvokers, serviceUrlEnvVarName } from '@soldeck/core';
+import { serviceInvokers, serviceOwnUrlEnv, serviceUrlEnvVarName } from '@soldeck/core';
 import { Panel, StatusPill } from '@/components/workspace/primitives';
 import { EXPOSURE_REACH, exposureFromSpec } from './service-exposure';
 import {
@@ -30,6 +30,8 @@ export function ServiceAccessPanel({ origin, isAdopted, managedSpec, appliedSpec
   const callers = appliedCallers.filter(name => chosenCallers.includes(name));
   const pendingCallers = chosenCallers.filter(name => !appliedCallers.includes(name));
   const leavingCallers = appliedCallers.filter(name => !chosenCallers.includes(name));
+  // Variables in which Soldeck gives the service its own address (set by a Blueprint, such as n8n's).
+  const ownUrlEnv = configuredExposure ? serviceOwnUrlEnv(managedSpec) : [];
   const authInfo = overview?.authentication;
   const authStyle = accessPresentation(authInfo?.state ?? 'unknown', authInfo?.evidence);
   const AuthIcon = authStyle.Icon;
@@ -76,6 +78,16 @@ export function ServiceAccessPanel({ origin, isAdopted, managedSpec, appliedSpec
                 None. Choose services of this environment that may call it in Settings.
               </p>
             )}
+          </div>
+        )}
+        {ownUrlEnv.length > 0 && (
+          <div className="rounded-xl border border-border bg-muted/30 p-3.5" data-testid="service-own-url-env">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Its own address (Soldeck setting)</p>
+            <p className="mt-1 break-all font-mono text-sm font-medium text-foreground">{ownUrlEnv.join(', ')}</p>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+              Soldeck sets {ownUrlEnv.length === 1 ? 'this variable' : 'these variables'} to the service&apos;s run.app address,{' '}
+              <span className="font-mono">https://{serviceName}-&lt;project number&gt;.&lt;region&gt;.run.app</span>. A custom domain is not used.
+            </p>
           </div>
         )}
         <div className="rounded-xl border border-border bg-muted/30 p-3.5">

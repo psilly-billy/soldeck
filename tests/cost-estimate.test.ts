@@ -48,6 +48,8 @@ describe('bundled price table', () => {
       expect(expected, `${region} has no known Cloud Run tier`).not.toBeNull();
       const rate = expected === 1 ? 0.0000025 : 0.0000035;
       expect([p.runIdleVcpuSecond, p.runIdleGibSecond], region).toEqual([rate, rate]);
+      // Instance-based billing (CPU always allocated), from the same page, read 2026-12-18.
+      expect([p.runInstanceVcpuSecond, p.runInstanceGibSecond], region).toEqual(expected === 1 ? [0.000018, 0.000002] : [0.0000216, 0.0000024]);
     }
   });
 
@@ -253,11 +255,22 @@ describe('approximate monthly cost', () => {
       const cost = blueprintCost(resources, 'us-central1');
       expect(cost.incomplete).toBe(false);
       const hasDatabase = resources.some(resource => resource.resourceType === 'database');
-      // Services start at zero instances: only a database (and a schedule) has a fixed charge.
       if (hasDatabase) expect(cost.totalMonthlyUsd, blueprint.id).toBeGreaterThan(9);
       else expect(cost.totalMonthlyUsd, blueprint.id).toBeLessThan(1);
       expect(blueprint.costEstimate.notes).not.toMatch(/incurs charges/);
     }
+    // n8n keeps 1 instance running by default (CPU always allocated: ~$58 at the instance-based rate, plus the
+    // database); "Stop when idle" drops it to 0.
+    const n8nRunning = blueprintCost(expandBlueprint('n8n-automation', { stackPrefix: 'demo' }, '00000000-0000-4000-8000-000000000001'), 'us-central1');
+    const n8nIdle = blueprintCost(expandBlueprint('n8n-automation', { stackPrefix: 'demo', keepRunning: false }, '00000000-0000-4000-8000-000000000001'), 'us-central1');
+    expect(n8nRunning.totalMonthlyUsd).toBeCloseTo(n8nIdle.totalMonthlyUsd + 57.82, 2);
+    const n8nServiceRunning = priced(n8nRunning.resources.find(item => item.resourceType === 'service')!);
+    const n8nServiceIdle = priced(n8nIdle.resources.find(item => item.resourceType === 'service')!);
+    expect(n8nServiceRunning.lines).toEqual([{ label: '1 instance kept running (1 vCPU, 2Gi), CPU always allocated', monthlyUsd: 57.82 }]);
+    expect(n8nServiceRunning.byUse).not.toContain('cost more than shown');
+    expect(n8nServiceRunning.byUse).not.toContain('stops an instance within about 15 minutes');
+    expect(n8nServiceIdle.monthlyUsd).toBe(0);
+    expect(n8nServiceIdle.byUse).toContain('stops an instance within about 15 minutes');
   });
 });
 

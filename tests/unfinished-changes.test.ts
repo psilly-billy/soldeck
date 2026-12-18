@@ -112,7 +112,7 @@ describe('the preview of the plan above', () => {
     try {
       const adapter = new GcpOpenTofuStructuralAdapter({
         stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root,
-        planDirectory: join(root, 'plans'), accessToken: async () => 'token', execute,
+        accessToken: async () => 'token', execute,
       });
       return await adapter.planEnvironment({
         organizationId: 'org-1', environmentId: '00000000-0000-4000-8000-0000000000e1', projectId: 'example-project',

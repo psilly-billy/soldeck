@@ -8,21 +8,14 @@ export const BLUEPRINT_CATEGORY_LABELS: Record<'all' | BlueprintCategory, string
   all: 'All',
   applications: 'Web apps',
   automation: 'Automation',
-  content: 'Content',
   analytics: 'Analytics',
-  ai: 'AI',
 };
 
 export const BLUEPRINT_DESCRIPTIONS: Record<BlueprintId, string> = {
-  'web-app-postgres': 'Cloud Run web service, PostgreSQL database with its own user and DATABASE_URL, and a secret for app configuration.',
-  'api-async-worker': 'Cloud Run API service, a worker service only the API may call, and a configuration secret.',
-  'scheduled-etl': 'Scheduled Cloud Run job, Cloud Storage data bucket, and configuration secret.',
-  'internal-admin-tool': 'Cloud Run admin service for signed-in callers only, PostgreSQL database with its own user and DATABASE_URL, and configuration secret.',
+  'web-app-postgres': 'Starter infrastructure with a placeholder image (deploy your own image): Cloud Run web service, PostgreSQL database with its own user and DATABASE_URL, and a configuration secret.',
+  'scheduled-etl': 'Starter infrastructure with a placeholder image (deploy your own image): scheduled Cloud Run job, Cloud Storage data bucket, and configuration secret.',
   'n8n-automation': 'Cloud Run service running the n8n image, connected to its own PostgreSQL database, with a generated encryption key, for workflow automation.',
   'self-hosted-analytics': 'Cloud Run service running the Umami analytics image, connected to its own PostgreSQL database, with a generated app secret.',
-  'static-site-spa': 'Cloud Run web service paired with a Cloud Storage bucket for static site assets.',
-  'webhook-receiver': 'Cloud Run webhook service, a processor service only the webhook may call, and a signing key secret.',
-  'ai-rag-service': 'Cloud Run API service, PostgreSQL database with its own user and DATABASE_URL, document storage bucket, and config secret.',
 };
 
 export function blueprintDescription(blueprint: BlueprintDefinition): string {
@@ -51,6 +44,7 @@ export function defaultBlueprintParams(blueprint: BlueprintDefinition, region?: 
   const params: BlueprintParams = { stackPrefix: '' };
   for (const param of blueprint.parameters) {
     if (param.key === 'exposure') params.exposure = param.default;
+    if (param.key === 'keepRunning') params.keepRunning = param.default;
     if (param.key === 'databaseTier') params.databaseTier = blueprintTierIn(param.default, region);
     if (param.key === 'pointInTimeRecovery') params.pointInTimeRecovery = param.default;
     if (param.key === 'schedule') params.schedule = param.default;
@@ -75,9 +69,8 @@ export function blueprintResourceSummary(resource: BlueprintResource, filled: Re
         name: resource.spec.name,
         kindLabel: 'Cloud Run Service',
         detail: `${reach} · ${resource.spec.cpuPreset} vCPU · ${resource.spec.memoryPreset}` +
-          ((resource.spec as { cpuAlwaysAllocated?: boolean }).cpuAlwaysAllocated === true ? ' · CPU always allocated' : '') +
-          // The permission the launch grants: each caller's service account may invoke this service.
-          (resource.spec.invokers?.length ? ` · ${resource.spec.invokers.join(', ')} may call it (Cloud Run invoker on this service)` : ''),
+          (resource.spec.minInstances > 0 ? ` · min ${resource.spec.minInstances} instance${resource.spec.minInstances === 1 ? '' : 's'}` : '') +
+          ((resource.spec as { cpuAlwaysAllocated?: boolean }).cpuAlwaysAllocated === true ? ' · CPU always allocated' : ''),
       };
     }
     case 'job':

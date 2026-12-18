@@ -170,15 +170,19 @@ export async function lockWaitingChange(client: PoolClient, organizationId: stri
   return waiting;
 }
 
-/** A Service's plain variable must not take the variable name a Secret bound to it is given under. */
+/**
+ * A Service's plain variable, or a variable that gets its own address (`ownUrlEnv`), must not take
+ * the variable name a Secret bound to it is given under.
+ */
 export async function assertNoBoundSecretEnvClash(db: Pool | PoolClient, organizationId: string, environmentId: string,
-  spec: { name: string; env?: { name: string }[] }) {
-  if (!spec.env?.length) return;
+  spec: { name: string; env?: { name: string }[]; ownUrlEnv?: string[] }) {
+  const env = [...(spec.env ?? []), ...(spec.ownUrlEnv ?? []).map(name => ({ name }))];
+  if (!env.length) return;
   const { rows } = await db.query<{ name: string; boundWorkloads: unknown; variables: unknown }>(`SELECT name,
       spec->'boundWorkloads' AS "boundWorkloads", spec->'variables' AS variables FROM managed_resources
     WHERE organization_id = $1 AND environment_id = $2 AND resource_type = 'secret' AND released_at IS NULL
       AND spec->'boundWorkloads' ? $3 ORDER BY name`, [organizationId, environmentId, spec.name]);
-  const clash = workloadEnvClash({ kind: 'Service', name: spec.name, env: spec.env }, rows);
+  const clash = workloadEnvClash({ kind: 'Service', name: spec.name, env }, rows);
   if (clash) throw new InvalidManagedResource(clash);
 }
 

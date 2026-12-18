@@ -1,11 +1,9 @@
-import { inject, expect, test, describe } from 'vitest';
-import { createDatabase } from '../packages/db/src/index';
+import { expect, test, describe } from 'vitest';
 import {
-  checkContainerAddress, checkDatabasePassword, checkDatabaseUrlSetting, composeDataVolume, composeProjectResult, databasePortResult, DB_PASSWORD_SETTING,
-  ensureBundledDatabasePassword, LEGACY_DB_PASSWORD, loginToBundledDatabase, newDatabasePassword, scramSha256Verifier, setEnvLine,
+  checkContainerAddress, checkDatabasePassword, checkDatabaseUrlSetting, composeDataVolume, composeProjectResult, databasePortResult,
+  ensureBundledDatabasePassword, newDatabasePassword, setEnvLine,
   type CommandResult, type DatabasePortFacts, type LoginAnswer, type PasswordSetupSteps,
 } from '../scripts/soldeck/checks';
-import { createTestDatabase } from './test-database';
 import { join } from 'node:path';
 
 /**
@@ -14,8 +12,7 @@ import { join } from 'node:path';
  * a new container takes the password Compose gives it, and an existing one keeps its own.
  */
 function fakeInstall(input: {
-  envText: string; existingPassword?: string; setFails?: boolean | ((call: number) => boolean); appReadsSetting?: boolean;
-  composeFails?: boolean; volume?: 'new' | 'existing' | 'unknown';
+  envText: string; existingPassword?: string; composeFails?: boolean; volume?: 'new' | 'existing' | 'unknown';
   /** A sign-in answer that is not about the password (a timeout, a reset connection), by attempt number. */
   loginError?: (attempt: number, password: string) => string | null;
 }) {
@@ -24,7 +21,6 @@ function fakeInstall(input: {
   const writes: string[] = [];
   const events: string[] = [];
   let logins = 0;
-  let sets = 0;
   const steps: PasswordSetupSteps = {
     readEnvFile: () => envText,
     writeEnvFile: text => { envText = text; writes.push(text); },
@@ -41,23 +37,11 @@ function fakeInstall(input: {
       if (error) return { error };
       return (password === dbPassword ? 'ok' : 'wrong_password') as LoginAnswer;
     },
-    setPassword: async password => {
-      events.push('set');
-      sets += 1;
-      const fails = typeof input.setFails === 'function' ? input.setFails(sets) : input.setFails;
-      if (fails) return { ok: false, error: 'psql: connection refused' };
-      dbPassword = password;
-      return { ok: true };
-    },
-    connectionString: env => input.appReadsSetting === false
-      ? 'postgres://soldeck:soldeck@127.0.0.1:5439/soldeck'
-      : `postgres://soldeck:${encodeURIComponent(env[DB_PASSWORD_SETTING] || 'soldeck')}@127.0.0.1:5439/soldeck`,
-    print: () => undefined,
     pause: async () => undefined,
   };
   const envPassword = () => /^SOLDECK_DB_PASSWORD=(.*)$/m.exec(envText)?.[1];
-  /** What Soldeck would sign in with (the .env value, else the old default) is what the database has. */
-  const agree = () => (envPassword() ?? LEGACY_DB_PASSWORD) === dbPassword;
+  /** What Soldeck would sign in with (the .env value) is what the database has. */
+  const agree = () => envPassword() === dbPassword;
   return { steps, get envText() { return envText; }, get dbPassword() { return dbPassword; }, writes, events, envPassword, agree };
 }
 
@@ -74,34 +58,7 @@ describe('pnpm setup:local: the bundled database password', () => {
     expect(JSON.stringify(outcome.results)).not.toContain(password);
   });
 
-  test('install from before the setting: the old shared password is replaced, the data stays', async () => {
-    const install = fakeInstall({ envText: 'SOLDECK_DB_PORT=5440\n', existingPassword: LEGACY_DB_PASSWORD });
-    const outcome = await ensureBundledDatabasePassword({ SOLDECK_DB_PORT: '5440' }, install.steps);
-    expect(outcome.results[0]).toMatchObject({ status: 'pass', detail: expect.stringContaining('replaced the password of older versions') });
-    expect(install.dbPassword).toBe(install.envPassword());
-    expect(install.dbPassword).not.toBe(LEGACY_DB_PASSWORD);
-    expect(install.events).toEqual(['up', 'set']);
-  });
-
-  test('all or nothing: when the change fails, .env is put back and the old password still works', async () => {
-    const original = 'SOLDECK_DB_PORT=5440\n';
-    const install = fakeInstall({ envText: original, existingPassword: LEGACY_DB_PASSWORD, setFails: true });
-    const outcome = await ensureBundledDatabasePassword({}, install.steps);
-    expect(outcome.results[0]).toMatchObject({ status: 'fail', need: 'now' });
-    expect(outcome.results[0].detail).toContain('keeps the password of older versions');
-    expect(install.envText).toBe(original);
-    expect(install.dbPassword).toBe(LEGACY_DB_PASSWORD);
-  });
-
-  test('an interrupted run (password in .env, database still on the old one) is finished by the next run', async () => {
-    const install = fakeInstall({ envText: 'SOLDECK_DB_PASSWORD=from-an-earlier-run_0123456789abc\n', existingPassword: LEGACY_DB_PASSWORD });
-    const outcome = await ensureBundledDatabasePassword({ SOLDECK_DB_PASSWORD: 'from-an-earlier-run_0123456789abc' }, install.steps);
-    expect(outcome.results[0].status).toBe('pass');
-    expect(install.dbPassword).toBe('from-an-earlier-run_0123456789abc');
-    expect(install.writes).toEqual([]);
-  });
-
-  test('a database that takes neither password is not changed', async () => {
+  test('a database that does not take the password is not changed', async () => {
     const original = 'X=1\n';
     const install = fakeInstall({ envText: original, existingPassword: 'something-the-user-chose' });
     const outcome = await ensureBundledDatabasePassword({}, install.steps);
@@ -119,54 +76,40 @@ describe('pnpm setup:local: the bundled database password', () => {
     expect(install.events).toEqual(['up']);
   });
 
-  test('never locks Soldeck out: when Soldeck does not read the setting, nothing is changed', async () => {
-    const install = fakeInstall({ envText: '', existingPassword: LEGACY_DB_PASSWORD, appReadsSetting: false });
-    const outcome = await ensureBundledDatabasePassword({}, install.steps);
-    expect(outcome.results[0].status).toBe('warn');
-    expect(install.writes).toEqual([]);
-    expect(install.dbPassword).toBe(LEGACY_DB_PASSWORD);
-    // A new container then also gets the password Soldeck uses.
-    const fresh = fakeInstall({ envText: '', appReadsSetting: false });
-    await ensureBundledDatabasePassword({}, fresh.steps);
-    expect(fresh.dbPassword).toBe(LEGACY_DB_PASSWORD);
-  });
-
-  test('DATABASE_URL on the bundled port: its password is given to Compose; the old shared one is a warning', async () => {
+  test('DATABASE_URL on the bundled port: its password is given to Compose', async () => {
     const install = fakeInstall({ envText: '' });
     const env = { DATABASE_URL: 'postgres://soldeck:soldeck@127.0.0.1:5439/soldeck' };
     const outcome = await ensureBundledDatabasePassword(env, install.steps);
     expect(install.dbPassword).toBe('soldeck');
     expect(install.writes).toEqual([]);
-    expect(outcome.results[0]).toMatchObject({ status: 'warn', title: 'Database password' });
+    expect(outcome.results[0]).toMatchObject({ status: 'pass', title: 'Database password' });
   });
 });
 
 describe('.env and the database always agree', () => {
-  test('old install, `docker compose up` fails: .env is not changed', async () => {
+  test('existing data, `docker compose up` fails: .env is not changed', async () => {
     const original = 'SOLDECK_WEB_PORT=3000\n';
-    const install = fakeInstall({ envText: original, existingPassword: LEGACY_DB_PASSWORD, composeFails: true });
+    const install = fakeInstall({ envText: original, existingPassword: 'their-password', composeFails: true });
     const outcome = await ensureBundledDatabasePassword({}, install.steps);
     expect(outcome.started).toBe(false);
     expect(install.envText).toBe(original);
-    expect(install.agree()).toBe(true);
   });
 
-  test('old install, the first sign-in keeps failing for another reason than the password: nothing changes', async () => {
+  test('existing data, the first sign-in keeps failing for another reason than the password: nothing changes', async () => {
     const original = 'SOLDECK_WEB_PORT=3000\n';
-    const install = fakeInstall({ envText: original, existingPassword: LEGACY_DB_PASSWORD, loginError: () => 'Connection terminated unexpectedly' });
+    const install = fakeInstall({ envText: original, existingPassword: 'their-password', loginError: () => 'Connection terminated unexpectedly' });
     const outcome = await ensureBundledDatabasePassword({}, install.steps);
     expect(outcome.results[0]).toMatchObject({ status: 'fail', detail: expect.stringContaining('nothing was changed') });
     expect(install.envText).toBe(original);
     expect(install.events).toEqual(['up']);
-    expect(install.agree()).toBe(true);
   });
 
-  test('a database that is still starting is asked again, then the change goes through', async () => {
-    const install = fakeInstall({ envText: '', existingPassword: LEGACY_DB_PASSWORD, loginError: attempt => attempt <= 2 ? 'the database system is starting up' : null });
-    const outcome = await ensureBundledDatabasePassword({}, install.steps);
+  test('a database that is still starting is asked again', async () => {
+    const install = fakeInstall({ envText: 'SOLDECK_DB_PASSWORD=abc_123456\n', existingPassword: 'abc_123456',
+      loginError: attempt => attempt <= 2 ? 'the database system is starting up' : null });
+    const outcome = await ensureBundledDatabasePassword({ SOLDECK_DB_PASSWORD: 'abc_123456' }, install.steps);
     expect(outcome.results[0].status).toBe('pass');
     expect(install.agree()).toBe(true);
-    expect(install.dbPassword).not.toBe(LEGACY_DB_PASSWORD);
   });
 
   test('unknown volume and the database was in fact new: it is created with the password, then .env gets it', async () => {
@@ -183,54 +126,8 @@ describe('.env and the database always agree', () => {
     expect(install.envPassword()).toMatch(/^[A-Za-z0-9_-]{32}$/);
   });
 
-  test('the proof sign-in cannot be tried after the change: .env gets the password the database now has', async () => {
-    let afterChange = false;
-    const install = fakeInstall({
-      envText: '', existingPassword: LEGACY_DB_PASSWORD,
-      loginError: (_attempt, password) => afterChange && password !== LEGACY_DB_PASSWORD ? 'timeout expired' : null,
-      setFails: () => { afterChange = true; return false; },
-    });
-    const outcome = await ensureBundledDatabasePassword({}, install.steps);
-    expect(outcome.results[0]).toMatchObject({ status: 'warn', detail: expect.stringContaining('could not be tried') });
-    expect(install.envPassword()).toBe(install.dbPassword);
-    expect(install.events).toEqual(['up', 'set']);
-  });
-
-  test('the new password is refused after the change and putting the old one back fails: .env gets the new one, never loses it', async () => {
-    let changed = false;
-    const install = fakeInstall({
-      envText: '', existingPassword: LEGACY_DB_PASSWORD,
-      // After the change the database refuses every sign-in with the new password (as if it did not take).
-      loginError: () => null,
-      setFails: call => call === 2,
-    });
-    const login = install.steps.login;
-    install.steps.login = async password => {
-      if (changed && password !== LEGACY_DB_PASSWORD) return 'wrong_password';
-      return login(password);
-    };
-    const set = install.steps.setPassword;
-    install.steps.setPassword = async password => { const result = await set(password); if (result.ok) changed = true; return result; };
-    const outcome = await ensureBundledDatabasePassword({}, install.steps);
-    expect(outcome.results[0]).toMatchObject({ status: 'fail', detail: expect.stringContaining('putting the old one back failed') });
-    expect(install.envPassword()).toBe(install.dbPassword);
-  });
-
-  test('the new password is refused after the change and the old one is put back: .env is not changed', async () => {
-    let changed = false;
-    const install = fakeInstall({ envText: 'X=1\n', existingPassword: LEGACY_DB_PASSWORD });
-    const login = install.steps.login;
-    install.steps.login = async password => (changed && password !== LEGACY_DB_PASSWORD ? 'wrong_password' : login(password));
-    const set = install.steps.setPassword;
-    install.steps.setPassword = async password => { const result = await set(password); if (result.ok && password !== LEGACY_DB_PASSWORD) changed = true; return result; };
-    const outcome = await ensureBundledDatabasePassword({}, install.steps);
-    expect(outcome.results[0]).toMatchObject({ status: 'fail', detail: expect.stringContaining('the old one was put back') });
-    expect(install.envText).toBe('X=1\n');
-    expect(install.dbPassword).toBe(LEGACY_DB_PASSWORD);
-  });
-
   test('a password only in the shell is written to .env too', async () => {
-    const install = fakeInstall({ envText: 'X=1\n', existingPassword: LEGACY_DB_PASSWORD });
+    const install = fakeInstall({ envText: 'X=1\n', existingPassword: 'from-the-shell_123456' });
     const outcome = await ensureBundledDatabasePassword({ SOLDECK_DB_PASSWORD: 'from-the-shell_123456' }, install.steps);
     expect(outcome.results[0].status).toBe('pass');
     expect(install.envPassword()).toBe('from-the-shell_123456');
@@ -246,7 +143,7 @@ describe('.env and the database always agree', () => {
 
   test('Soldeck running: the password is not changed and the container is not restarted', async () => {
     const original = 'X=1\n';
-    const install = fakeInstall({ envText: original, existingPassword: LEGACY_DB_PASSWORD });
+    const install = fakeInstall({ envText: original, existingPassword: 'their-password' });
     const outcome = await ensureBundledDatabasePassword({}, install.steps, { soldeckRunning: true });
     expect(outcome.results[0]).toMatchObject({ status: 'warn', fix: [expect.stringContaining('Stop Soldeck')] });
     expect(install.events).toEqual([]);
@@ -335,11 +232,11 @@ describe('helpers', () => {
     expect(newDatabasePassword()).not.toBe(a);
   });
 
-  test('doctor: says when the old shared password is still in use, never shows a password', () => {
+  test('doctor: says when SOLDECK_DB_PASSWORD is not set, never shows a password', () => {
     expect(checkDatabasePassword({})).toMatchObject({ status: 'warn', fix: [expect.stringContaining('pnpm setup:local')] });
     expect(checkDatabasePassword({ SOLDECK_DB_PASSWORD: 'Zy_secret' })).toMatchObject({ status: 'pass' });
     expect(JSON.stringify(checkDatabasePassword({ SOLDECK_DB_PASSWORD: 'Zy_secret' }))).not.toContain('Zy_secret');
-    expect(checkDatabasePassword({ DATABASE_URL: 'postgres://soldeck:soldeck@127.0.0.1:5439/soldeck' })?.status).toBe('warn');
+    expect(checkDatabasePassword({ DATABASE_URL: 'postgres://soldeck:soldeck@127.0.0.1:5439/soldeck' })?.status).toBe('pass');
     expect(checkDatabasePassword({ DATABASE_URL: 'postgres://u:p@db.internal:5432/x' })).toBeNull();
   });
 
@@ -356,32 +253,4 @@ describe('helpers', () => {
     expect(compose).not.toMatch(/POSTGRES_PASSWORD:\s*soldeck/);
     expect(compose).toMatch(/- "127\.0\.0\.1:\$\{SOLDECK_DB_PORT:-5439\}:5432"/);
   });
-});
-
-test('the SCRAM verifier is one PostgreSQL accepts: sign in with the password it was made from', async () => {
-  const database = await createTestDatabase({ template: inject('soldeckTemplateDatabase') });
-  // Roles belong to the whole server: this one is made and dropped through the throw-away database.
-  const admin = createDatabase(database.url, { max: 1 });
-  const role = `soldeck_pw_test_${Date.now()}`;
-  const password = newDatabasePassword();
-  try {
-    await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${scramSha256Verifier(password)}'`);
-    const stored = (await admin.query<{ p: string }>('SELECT rolpassword AS p FROM pg_authid WHERE rolname = $1', [role])).rows[0]?.p;
-    expect(stored).toMatch(/^SCRAM-SHA-256\$4096:/);
-    const login = async (secret: string) => {
-      const signedIn = new URL(database.url);
-      signedIn.username = role;
-      signedIn.password = secret;
-      const pool = createDatabase(signedIn.href, { max: 1, connectionTimeoutMillis: 5_000 });
-      try { await pool.query('SELECT 1'); return 'ok'; } catch (error) { return (error as { code?: string }).code; } finally { await pool.end().catch(() => undefined); }
-    };
-    expect(await login(password)).toBe('ok');
-    expect(await login('wrong')).toBe('28P01');
-    // loginToBundledDatabase reads the same answer as 'wrong_password' (here: no such user on that port).
-    expect(await loginToBundledDatabase(join(__dirname, '..'), 9, 'x')).toMatchObject({ error: expect.any(String) });
-  } finally {
-    await admin.query(`DROP ROLE IF EXISTS ${role}`);
-    await admin.end();
-    await database.drop();
-  }
 });

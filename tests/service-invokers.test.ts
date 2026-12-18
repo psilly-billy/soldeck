@@ -1,7 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import { describe, expect, it, test } from 'vitest';
 import {
-  InvalidManagedResource, parseServiceSpec, serviceUrlEnvVarName,
+  InvalidManagedResource, parseServiceSpec, serviceUrlEnvVarName, withKeptOwnUrlEnv,
   type OpenTofuEnvironment, type PlannedResource, type ServiceSpec,
 } from '../packages/core/src/managed-resources';
 import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
@@ -116,27 +115,20 @@ test('fake cloud: the preview names each permission to call a service, and its r
   expect(second.planOutput).toContain('- Delete Permission to call (Cloud Run invoker) Service shop-worker for Service shop-api');
 });
 
-test('a launched "API with async worker" lets only the API call the worker, and a Service accepts only services of its environment', async () => {
+test('a Service accepts only services of its environment as callers and plans their invoker permission', async () => {
   const { pool, boss, targets, close } = await createHarness();
   try {
     const target = await targets.register({ projectId: 'service-invokers-test', displayName: 'Test', defaultRegion: 'us-central1' });
     const organizationId = DEFAULT_ORGANIZATION_ID;
     const apps = applications(pool, organizationId);
     const app = await apps.createApplication({ name: 'Test app' });
-    const env = await apps.createEnvironment(app.id, { name: 'Protected', cloudTargetId: target.id, protectionTier: 'protected' });
+    const env = await apps.createEnvironment(app.id, { reviewChanges: false, name: 'Protected', cloudTargetId: target.id, protectionTier: 'standard' }, new Set(['review_changes_off']));
     const other = await apps.createEnvironment(app.id, { reviewChanges: false, name: 'Other', cloudTargetId: target.id, protectionTier: 'standard' }, new Set(['review_changes_off']));
     const service = managedResources(pool, boss, { actor: 'Admin', organizationId });
-
-    const preview = await service.previewBlueprint(env.id, { blueprintId: 'api-async-worker', params: { stackPrefix: 'shop' } });
-    expect(preview.resources.find(resource => resource.key === 'worker')?.spec).toMatchObject({ ingress: 'public', invokers: ['shop-api'] });
-    expect(preview.resources.find(resource => resource.key === 'worker')?.spec).not.toHaveProperty('allowUnauthenticated');
-
-    const launch = await service.launchBlueprint(env.id, { blueprintId: 'api-async-worker', params: { stackPrefix: 'shop' }, requestId: randomUUID() });
     await runStructuralWorker(pool, boss, new FakeOpenTofuExecutionAdapter());
-    await expect.poll(async () => (await service.getChange(launch.change.id)).status, { timeout: WAIT_TIME_MS, interval: 100 })
-      .toBe('awaiting_confirmation');
-    expect((await service.getChange(launch.change.id)).planOutput)
-      .toContain('+ Create Permission to call (Cloud Run invoker) Service shop-worker for Service shop-api');
+
+    const shopApi = await service.upsertService(env.id, { ...authenticated, name: 'shop-api' });
+    await expect.poll(async () => (await service.getChange(shopApi.change.id)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('succeeded');
 
     // Edit configuration: a caller must be a service Soldeck created in this environment.
     const spec = { ...authenticated, name: 'lonely' };
@@ -211,6 +203,131 @@ test('a caller must be a service Soldeck manages here now, and a deleted caller\
     await expect(service.upsertService(adoptedEnv.id, { ...authenticated, name: 'callee', invokers: ['adopted'] }))
       .rejects.toThrow(/adopted is not a service Soldeck created in this environment/);
 
+  } finally {
+    await close();
+  }
+});
+
+// A service's own address: the variables a Blueprint lists in `ownUrlEnv` (n8n's N8N_WEBHOOK_URL and
+// N8N_EDITOR_BASE_URL) get the service's deterministic run.app URL, built by the OpenTofu module.
+describe('the service\'s own address', () => {
+  const n8n = (extra: Record<string, unknown> = {}): PlannedResource => ({
+    id: 'n8n', resourceType: 'service', spec: parseServiceSpec({ ...authenticated, name: 'demo-n8n', ...extra }),
+  });
+
+  it('keeps the variable names each once and sorted, and refuses a reserved name or a plain variable of the same name', () => {
+    expect(parseServiceSpec({ ...authenticated, name: 'w', ownUrlEnv: ['N8N_WEBHOOK_URL', 'N8N_EDITOR_BASE_URL', 'N8N_WEBHOOK_URL'] }).ownUrlEnv)
+      .toEqual(['N8N_EDITOR_BASE_URL', 'N8N_WEBHOOK_URL']);
+    expect(parseServiceSpec({ ...authenticated, name: 'w', ownUrlEnv: [] })).not.toHaveProperty('ownUrlEnv');
+    for (const ownUrlEnv of ['A', [1], ['1A'], ['PORT'], ['SOLDECK_X'], Array.from({ length: 11 }, (_, index) => `V${index}`)]) {
+      expect(() => parseServiceSpec({ ...authenticated, name: 'w', ownUrlEnv })).toThrow(InvalidManagedResource);
+    }
+    expect(() => parseServiceSpec({ ...authenticated, name: 'w', ownUrlEnv: ['N8N_WEBHOOK_URL'], env: [{ name: 'N8N_WEBHOOK_URL', value: 'x' }] }))
+      .toThrow(/Soldeck sets N8N_WEBHOOK_URL to this service's own address/);
+  });
+
+  it('is kept when a save leaves it out (the service form), replaced when a save sends it, and still refuses a clashing variable', () => {
+    const stored = n8n({ ownUrlEnv: ['N8N_WEBHOOK_URL'] }).spec;
+    const edit = { ...authenticated, name: 'demo-n8n', env: [{ name: 'MINE', value: 'x' }] };
+    const kept = withKeptOwnUrlEnv(parseServiceSpec(edit), edit, stored);
+    expect(kept).toEqual(parseServiceSpec({ ...edit, ownUrlEnv: ['N8N_WEBHOOK_URL'] }));
+    // Same key order as a spec parsed with it, so an unchanged save compares equal.
+    expect(JSON.stringify(withKeptOwnUrlEnv(parseServiceSpec(stored), { ...stored, ownUrlEnv: undefined }, stored))).toBe(JSON.stringify(stored));
+    const cleared = { ...edit, ownUrlEnv: [] };
+    expect(withKeptOwnUrlEnv(parseServiceSpec(cleared), cleared, stored)).not.toHaveProperty('ownUrlEnv');
+    const clash = { ...authenticated, name: 'demo-n8n', env: [{ name: 'N8N_WEBHOOK_URL', value: 'https://example.com' }] };
+    expect(() => withKeptOwnUrlEnv(parseServiceSpec(clash), clash, stored)).toThrow(/Soldeck sets N8N_WEBHOOK_URL/);
+  });
+
+  it('is passed to OpenTofu, and left out for a service without any', () => {
+    const variables = buildOpenTofuVariables(environment, [api, n8n({ ownUrlEnv: ['N8N_WEBHOOK_URL', 'N8N_EDITOR_BASE_URL'] })]);
+    expect(variables.services.n8n).toMatchObject({ own_url_env: ['N8N_EDITOR_BASE_URL', 'N8N_WEBHOOK_URL'] });
+    expect(variables.services.api).not.toHaveProperty('own_url_env');
+  });
+
+  it('is Soldeck\'s own variable: never kept as set outside Soldeck, also while it is being dropped', () => {
+    const live = new Map([['n8n', [{ name: 'N8N_WEBHOOK_URL', value: 'https://demo-n8n-1.us-central1.run.app' }, { name: 'MINE', value: 'x' }]]]);
+    const keptNames = (resource: PlannedResource) => (resource.spec as ServiceSpec & { keptEnv?: { name: string }[] }).keptEnv?.map(item => item.name);
+    expect(keptNames(keepOutsideServiceEnv([n8n({ ownUrlEnv: ['N8N_WEBHOOK_URL'] })], [], live)[0])).toEqual(['MINE']);
+    expect(keptNames(keepOutsideServiceEnv([n8n()], [n8n({ ownUrlEnv: ['N8N_WEBHOOK_URL'] })], live)[0])).toEqual(['MINE']);
+    // Without it, a variable of that name was set outside Soldeck and is kept.
+    expect(keptNames(keepOutsideServiceEnv([n8n()], [], live)[0])).toEqual(['N8N_WEBHOOK_URL', 'MINE']);
+  });
+
+  it('says in the preview that the variable holds the service\'s address, and sets it back when changed outside Soldeck', () => {
+    const container = (env: unknown[]) => ({
+      template: [{ labels: {}, scaling: [{ min_instance_count: 0, max_instance_count: 3 }], containers: [{ env }], volumes: [] }],
+    });
+    const view = (before: unknown[], after: unknown[]): TofuPlanView => ({
+      format_version: '1.2', planned_values: { root_module: { resources: [] } },
+      resource_changes: [{
+        address: 'google_cloud_run_v2_service.services["n8n"]', type: 'google_cloud_run_v2_service', mode: 'managed',
+        name: 'services', index: 'n8n', change: { actions: ['update'], before: container(before), after: container(after) },
+      } as never],
+    });
+    const address = { name: 'N8N_WEBHOOK_URL', value: 'https://demo-n8n-1.us-central1.run.app', value_source: [] };
+    const withIt = n8n({ ownUrlEnv: ['N8N_WEBHOOK_URL'] });
+    const added = describeServiceChanges(view([], [address]), [withIt], [n8n()]);
+    expect(added.lines).toEqual(['Service demo-n8n, environment variables: adds N8N_WEBHOOK_URL (the address of this service).']);
+    expect(added.outsideChanges).toEqual([]);
+    // Unchanged: nothing to say, so it never reads as changed outside Soldeck.
+    expect(describeServiceChanges(view([address], [address]), [withIt], [withIt]).lines).toEqual([]);
+    const changed = describeServiceChanges(view([{ ...address, value: 'https://elsewhere.example' }], [address]), [withIt], [withIt]);
+    expect(changed.outsideChanges).toEqual(['Service demo-n8n: the variable N8N_WEBHOOK_URL was changed outside Soldeck. This change sets it back to the address of this service.']);
+    const removed = describeServiceChanges(view([address], []), [n8n()], [withIt]);
+    expect(removed.lines).toEqual(['Service demo-n8n, environment variables: removes N8N_WEBHOOK_URL (the address of this service).']);
+    expect(removed.outsideChanges).toEqual([]);
+  });
+
+  it('is named in the preview of the first creation too, in the real and the fake preview', async () => {
+    // A create has no "before", and its create line lists no variables: the Service sentence names them.
+    const created: TofuPlanView = {
+      format_version: '1.2', planned_values: { root_module: { resources: [] } },
+      resource_changes: [{
+        address: 'google_cloud_run_v2_service.services["n8n"]', type: 'google_cloud_run_v2_service', mode: 'managed',
+        name: 'services', index: 'n8n', change: { actions: ['create'], before: null, after: { template: [{ containers: [{ env: [] }] }] } },
+      } as never],
+    };
+    const both = n8n({ ownUrlEnv: ['N8N_WEBHOOK_URL', 'N8N_EDITOR_BASE_URL'] });
+    const line = 'Service demo-n8n, environment variables: adds N8N_EDITOR_BASE_URL (the address of this service), '
+      + 'N8N_WEBHOOK_URL (the address of this service).';
+    expect(describeServiceChanges(created, [both], [])).toMatchObject({ lines: [line], outsideChanges: [] });
+    expect(describeServiceChanges(created, [n8n()], []).lines).toEqual([]);
+    const tofu = new FakeOpenTofuExecutionAdapter();
+    const first = await tofu.planEnvironment({ ...environment, changeId: 'own-1', resourceId: 'n8n' }, [both]);
+    expect(first.planOutput.split('\n')).toContain(line);
+    // Once it exists, an edit that leaves the variables as they are says nothing about them.
+    await tofu.applyEnvironment({ ...environment, changeId: 'own-1', resourceId: 'n8n' }, first.planRef);
+    expect((await tofu.planEnvironment({ ...environment, changeId: 'own-2', resourceId: 'n8n' }, [both])).planOutput).not.toContain('the address of this service');
+  });
+});
+
+test('saving a service keeps the variables that get its own address, and refuses a plain variable or a Secret of the same name', async () => {
+  const { pool, boss, targets, close } = await createHarness();
+  try {
+    const target = await targets.register({ projectId: 'service-own-url-test', displayName: 'Test', defaultRegion: 'us-central1' });
+    const organizationId = DEFAULT_ORGANIZATION_ID;
+    const apps = applications(pool, organizationId);
+    const app = await apps.createApplication({ name: 'Own address app' });
+    const env = await apps.createEnvironment(app.id, { reviewChanges: false, name: 'Own', cloudTargetId: target.id, protectionTier: 'standard' }, new Set(['review_changes_off']));
+    const service = managedResources(pool, boss, { actor: 'Admin', organizationId });
+    await runStructuralWorker(pool, boss, new FakeOpenTofuExecutionAdapter());
+    const settled = (changeId: string) => expect.poll(async () => (await service.getChange(changeId)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('succeeded');
+    const stored = async () => (await service.listForEnvironment(env.id)).find(resource => resource.name === 'demo-n8n')!.spec;
+
+    const created = await service.upsertService(env.id, { ...authenticated, name: 'demo-n8n', ownUrlEnv: ['N8N_WEBHOOK_URL', 'N8N_EDITOR_BASE_URL'] });
+    await settled(created.change.id);
+    // Edit configuration sends the variables without ownUrlEnv: it is kept.
+    const edited = await service.upsertService(env.id, { ...authenticated, name: 'demo-n8n', env: [{ name: 'MINE', value: 'x' }] });
+    await settled(edited.change.id);
+    expect(await stored()).toMatchObject({ env: [{ name: 'MINE', value: 'x' }], ownUrlEnv: ['N8N_EDITOR_BASE_URL', 'N8N_WEBHOOK_URL'] });
+    await expect(service.upsertService(env.id, { ...authenticated, name: 'demo-n8n', env: [{ name: 'N8N_WEBHOOK_URL', value: 'x' }] }))
+      .rejects.toThrow(/Soldeck sets N8N_WEBHOOK_URL to this service's own address/);
+    // A Secret bound to it under one of these names is refused too.
+    await pool.query(`INSERT INTO managed_resources (organization_id, environment_id, resource_type, name, spec, status)
+      VALUES ($1, $2, 'secret', 'n8n-webhook-url', $3, 'healthy')`,
+    [organizationId, env.id, { name: 'n8n-webhook-url', boundWorkloads: ['demo-n8n'], hasValue: true }]);
+    await expect(service.upsertService(env.id, { ...authenticated, name: 'demo-n8n' })).rejects.toThrow(/N8N_WEBHOOK_URL/);
   } finally {
     await close();
   }

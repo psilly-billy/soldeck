@@ -40,7 +40,7 @@ import {
 } from '../../core/src/database-deletion';
 import {
   EnvironmentLockedError, InvalidConfirmationError, InvalidManagedResource, type ChangeApproval,
-  StructuralRecoveryConflictError, ManagedResourceNotFound, parseServiceSpec, serviceInvokers, authorizePublicAccess,
+  StructuralRecoveryConflictError, ManagedResourceNotFound, parseServiceSpec, serviceInvokers, withKeptOwnUrlEnv, authorizePublicAccess,
   exposureServiceFields, serviceExposure, withoutPlainEnv, withEnvNamesOnly, DEFAULT_SERVICE_EXPOSURE,
   type ServiceExposure, type ManagedResource, type ManagedResourceType, type StructuralChange,
   type StructuralRecoveryAccepted,
@@ -591,16 +591,18 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
      * placeholder. The image is checked here with the same rules as "Deploy image" on a service.
      */
     async upsertService(environmentId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
-      const spec = parseServiceSpec(input);
+      const parsed = parseServiceSpec(input);
       const confirmPublicAccess = (input as { confirmPublicAccess?: unknown }).confirmPublicAccess;
       const requestedImage = (input as { firstImage?: unknown }).firstImage;
       // The Environment is found for the account before any registry is asked about the image.
       const located = requestedImage !== undefined ? await findEnvironment(pool, scope, environmentId) : undefined;
       // A ghcr.io or quay.io image runs from Soldeck's remote repository in the environment's project and region.
       const firstImage = await parseFirstImageRequest(requestedImage, options.imageResolver, located);
-      const isPublic = spec.allowUnauthenticated === true;
+      const isPublic = parsed.allowUnauthenticated === true;
       let intent: FirstImageDeployIntent | undefined;
-      return upsertResource(environmentId, 'service', spec.name, spec.computeDriver, async (environment, existing, confirm) => {
+      return upsertResource(environmentId, 'service', parsed.name, parsed.computeDriver, async (environment, existing, confirm) => {
+        // The service form never sends the variables that get the service's own address: they are kept.
+        const spec = withKeptOwnUrlEnv(parsed, input, existing?.spec);
         // Keeping an already-Public service Public (any later edit) needs no new confirmation.
         authorizePublicAccess({ wasPublic: serviceExposure(existing?.spec) === 'public', isPublic, confirmPublicAccess });
         if (firstImage) {

@@ -22,6 +22,10 @@ import { GcpApiError, isClosedRegionAnswer } from './gcp-api-error';
 
 const CONCRETE_REGION_PATTERN = /^[a-z]+-[a-z]+[0-9]+$/;
 
+function cpuAlwaysAllocated(container: { resources?: { cpuIdle?: boolean } } | undefined): boolean {
+  return container?.resources !== undefined && container.resources.cpuIdle !== true;
+}
+
 export async function scanProjectResources(
   tokenProvider: GcpReads,
   projectId: string,
@@ -110,6 +114,9 @@ export async function scanProjectResources(
         images: service.template?.containers?.flatMap(container => container.image ? [container.image] : []),
         cpu: (service.template?.containers?.[0] as { resources?: { limits?: { cpu?: string } } } | undefined)?.resources?.limits?.cpu,
         memory: (service.template?.containers?.[0] as { resources?: { limits?: { memory?: string } } } | undefined)?.resources?.limits?.memory,
+        // Cloud Run answers `cpuIdle: true` for CPU only during requests; with `resources` set, a missing value
+        // is CPU always allocated (instance-based billing), which the cost of minimum instances depends on.
+        cpuAlwaysAllocated: cpuAlwaysAllocated(service.template?.containers?.[0] as { resources?: { cpuIdle?: boolean } } | undefined),
         ingress: service.ingress,
         serviceAccount: service.template?.serviceAccount,
         concurrency: service.template?.maxInstanceRequestConcurrency,

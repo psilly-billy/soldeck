@@ -10,6 +10,7 @@ import {
   type JobSpec,
 } from '../../../../../packages/core/src/managed-extras';
 import type { JobBucketValues, KeyValueRow } from './job-bucket-fields';
+import { ownUrlEnvClash, serviceOwnUrlEnv } from '../../../../../packages/core/src/managed-resources';
 import { cronScheduleProblem } from '../../../../../packages/core/src/cron-schedule';
 import { databaseTierProblem } from '../../../../../packages/core/src/cloud-sql-tiers';
 import { errorMessage } from '@/lib/api';
@@ -92,6 +93,11 @@ export interface FormValues extends JobBucketValues {
   externalDatabaseIds: string[];
   /** Services of this Environment that may call this service (`invokers`). */
   invokers: string[];
+  /**
+   * Service only: variables Soldeck sets to the service's own address (`ownUrlEnv`, set by a
+   * Blueprint). Shown, never edited or sent: the server keeps them when a save leaves them out.
+   */
+  ownUrlEnv: string[];
   /** Secret only: the variable name chosen for each bound workload; empty or missing means the default. */
   variables: Record<string, string>;
 }
@@ -191,6 +197,7 @@ export function initialValues(resource?: WorkspaceResource): FormValues {
     boundWorkloads: [...new Set(specList(spec.boundWorkloads))],
     externalDatabaseIds: [...new Set(specList(spec.externalDatabaseIds))],
     invokers: [...new Set(specList(spec.invokers))],
+    ownUrlEnv: serviceOwnUrlEnv(spec),
     cpuAlwaysAllocated: spec.cpuAlwaysAllocated === true,
     variables: spec.variables && typeof spec.variables === 'object' && !Array.isArray(spec.variables)
       ? Object.fromEntries(Object.entries(spec.variables as Record<string, unknown>).flatMap(([workload, name]) =>
@@ -390,6 +397,8 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
     // The server's own rules for variable names and values (shared with the Deploy forms).
     const envProblem = serviceEnvProblem(values.env, databaseContext?.secretEnvNames);
     if (envProblem) return envProblem;
+    const ownAddress = serviceEnvFromRows(values.env).find(variable => values.ownUrlEnv.includes(variable.name));
+    if (ownAddress) return ownUrlEnvClash(ownAddress.name);
   }
   if ((kind === 'service' || kind === 'job') && values.cpuPreset === '1' && values.memoryPreset === '4Gi') {
     return '4Gi of memory needs 2 vCPU. Choose 2 vCPU or less memory.';

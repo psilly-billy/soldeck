@@ -60,7 +60,8 @@ function priced(resource: CostedResource | null, region: string): ResourceCost |
 function costShape(resource: CostedResource): string {
   const spec = (resource.spec && typeof resource.spec === 'object' ? resource.spec : {}) as Record<string, unknown>;
   const keys = resource.resourceType === 'database' ? ['tierPreset', 'availabilityType', 'storageGb', 'readReplicas']
-    : resource.resourceType === 'service' ? ['minInstances', 'cpuPreset', 'memoryPreset'] : [];
+    // CPU always allocated prices the minimum instances at the instance-based rate instead of the idle one.
+    : resource.resourceType === 'service' ? ['minInstances', 'cpuPreset', 'memoryPreset', 'cpuAlwaysAllocated'] : [];
   return JSON.stringify(keys.map(key => spec[key] ?? null));
 }
 

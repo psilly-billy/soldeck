@@ -134,7 +134,7 @@ async function planWithRunner(plan: PlanViewWithDrift, resources: PlannedResourc
   try {
     const adapter = new GcpOpenTofuStructuralAdapter({
       stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root,
-      planDirectory: join(root, 'plans'), accessToken: async () => 'token', execute,
+      accessToken: async () => 'token', execute,
       readServiceEnv: async () => [{ name: 'OUTSIDE_FLAG', value: 'set-by-gcloud' }, { name: 'APP_MANAGED_VAR', value: 'from-soldeck' }],
     });
     return await adapter.planEnvironment({ ...environment, appliedDatabaseWorkloads: applied, ...overrides }, resources);

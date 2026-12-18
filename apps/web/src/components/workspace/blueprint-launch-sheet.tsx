@@ -391,8 +391,23 @@ export function BlueprintLaunchSheet({
                       confirmPublic={publicConfirmed}
                       onConfirmPublicChange={setPublicConfirmed}
                       publicWarning={blueprint.publicExposureWarning}
-                      help="Applies to the main service. Authenticated is the default: the service gets a URL, and callers must sign in with Google Cloud permission to call it. You can change it later on the service page."
+                      help={param.help ?? 'Applies to the main service. Authenticated is the default: the service gets a URL, and callers must sign in with Google Cloud permission to call it. You can change it later on the service page.'}
                     />
+                  );
+                }
+                if (param.key === 'keepRunning') {
+                  const running = params.keepRunning ?? param.default;
+                  return (
+                    <fieldset key={param.key} disabled={submitting || !selectedEnv} className="grid gap-1.5 text-foreground">
+                      <legend className="mb-1 font-medium">{param.label}</legend>
+                      {([[true, param.onLabel], [false, param.offLabel]] as const).map(([value, label]) => (
+                        <label key={String(value)} className="flex cursor-pointer items-start gap-2 rounded-lg border border-border px-3 py-2">
+                          <input type="radio" name="blueprint-keep-running" className="mt-0.5 shrink-0 accent-primary"
+                            checked={running === value} onChange={() => updateParams({ keepRunning: value })} />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </fieldset>
                   );
                 }
                 if (param.key === 'databaseTier') {

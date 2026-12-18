@@ -88,8 +88,6 @@ export interface OpenTofuRunnerOptions {
   stateLocation?: StateLocationResolver;
   stateBucket?: string;
   artifactStore?: StructuralArtifactStore;
-  /** Optional directory to import a legacy IAM ledger from. */
-  planDirectory?: string;
   /** Parent of isolated, disposable CLI working directories. */
   workDirectory: string;
   moduleDirectory?: string;
@@ -249,7 +247,7 @@ export abstract class OpenTofuRunnerBase {
     if (this.options.reconcileRuntimeIam) {
       await this.options.reconcileRuntimeIam(target, bindings, revokeOnly);
     } else if (!this.options.execute && !this.reconcileIamUser) {
-      await reconcileOwnedRuntimeBindings(await this.store(target), target, bindings, { revokeOnly }, this.options.planDirectory);
+      await reconcileOwnedRuntimeBindings(await this.store(target), target, bindings, { revokeOnly });
     }
   }
 

@@ -18,7 +18,6 @@ import {
   requiredApisForResources,
 } from '../apps/worker/src/opentofu-google-apis';
 import { buildOpenTofuVariables } from '../apps/worker/src/opentofu-variables';
-import { hasIamAuthDatabaseBinding, reconcileRuntimeCloudSqlIamUser, runtimeServiceAccountEmail } from '../apps/worker/src/opentofu-runtime-iam';
 import { parseOpenTofuPlan } from '../apps/worker/src/opentofu-plan-checks';
 
 import { artifactDigest, artifactJson, readArtifact, structuralPlanKey } from '../packages/gcp/src/structural-artifact-store';
@@ -652,7 +651,7 @@ describe('OpenTofu structural adapter', () => {
     });
     try {
       const adapter = new GcpOpenTofuStructuralAdapter({
-        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root, planDirectory: join(root, 'plans'),
+        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root,
         accessToken: async () => 'test', execute, inspectExternalDatabase,
       });
       const { planRef } = await adapter.planEnvironment(execution, resourcesWithExternal);
@@ -679,7 +678,7 @@ describe('OpenTofu structural adapter', () => {
     const countBucketFiles = vi.fn(async () => new Map([['example-assets', { count: 12, more: false }]]));
     try {
       const adapter = new GcpOpenTofuStructuralAdapter({
-        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root, planDirectory: join(root, 'plans'),
+        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root,
         accessToken: async () => 'test', execute, countBucketFiles,
       });
       const kept: PlannedResource[] = [];
@@ -738,7 +737,6 @@ describe('OpenTofu structural adapter', () => {
       const options = {
         stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(),
         workDirectory: join(root, 'runs'),
-        planDirectory: join(root, 'plans'),
         accessToken: vi.fn(async () => 'user-access-token'),
         describeCredentials: async () => ({ path: '/example/signed-in.json' }),
         execute: async (args: readonly string[], { cwd, env }: { cwd: string; env: Readonly<Record<string, string>> }) => {
@@ -834,7 +832,7 @@ describe('OpenTofu structural adapter', () => {
         return args[0] === 'show' ? showPlan() : '';
       });
       const options = {
-        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: join(root, 'runs'), planDirectory: join(root, 'plans'),
+        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: join(root, 'runs'),
         accessToken: async () => 'mock-token', execute, reconcileIamUser, runtimeSqlUserPort,
       };
       const adapter = new GcpOpenTofuStructuralAdapter(options);
@@ -864,7 +862,7 @@ describe('OpenTofu structural adapter', () => {
     try {
       const reconcileIamUser = vi.fn();
       const options = {
-        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: join(root, 'runs'), planDirectory: join(root, 'plans'),
+        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: join(root, 'runs'),
         accessToken: async () => 'mock-token', reconcileIamUser,
         execute: async (args: readonly string[], { cwd }: { cwd: string }) => {
           if (args[0] === 'init') await writeFile(join(cwd, '.terraform.lock.hcl'), 'pinned provider');
@@ -1070,7 +1068,7 @@ describe('OpenTofu structural adapter', () => {
             'ya29.test-token Bearer other-token GOOGLE_OAUTH_ACCESS_TOKEN="debug-token" supplied-token');
       });
       const adapter = new GcpOpenTofuStructuralAdapter({
-        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root, planDirectory: join(root, 'plans'),
+        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root,
         accessToken: async () => 'supplied-token',
         describeCredentials: async () => ({ path: '/example/adc.json' }),
         checkApis: async () => {},
@@ -1106,7 +1104,7 @@ describe('OpenTofu structural adapter', () => {
         callback(Object.assign(new Error('CLI failed'), { code: 1 }), '', `\u001b[31m${stderr}\u001b[0m\nBearer leaked-token supplied-token`);
       });
       const adapter = new GcpOpenTofuStructuralAdapter({
-        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root, planDirectory: join(root, 'plans'),
+        stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root,
         accessToken: async () => 'supplied-token',
         describeCredentials: async () => ({ path: '/example/adc.json' }),
         reconcileIamUser: async () => {},
@@ -1217,7 +1215,6 @@ describe('OpenTofu structural adapter', () => {
     const adapter = new GcpOpenTofuStructuralAdapter({
       stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(),
       workDirectory: 'unused',
-      planDirectory: 'unused',
       accessToken: async () => 'user-token',
       execute,
       checkApis: async (projectId, apis, token) => checkRequiredGcpApis(projectId, apis, token, { fetchImpl: deniedFetch, pollIntervalMs: 0 }),
@@ -1269,7 +1266,7 @@ describe('OpenTofu structural adapter', () => {
     expect(files[2].slice(files[2].indexOf('resource "google_cloud_run_v2_job" "jobs"'))).not.toContain('cpu_idle');
   });
 
-  it('derives collision-free secret env var names, least-privilege IAM SQL GRANTs, and scoped runtime cloudsql.instanceUser', async () => {
+  it('derives collision-free secret env var names and least-privilege IAM SQL GRANTs', async () => {
     expect(secretEnvVarName('db-password')).toBe('DB_PASSWORD');
     expect(secretEnvVarName('port')).toBe('SOLDECK_SECRET_PORT');
     expect(secretEnvVarName('soldeck-secret-port')).toBe('SOLDECK_SECRET_SOLDECK_SECRET_PORT');
@@ -1287,46 +1284,6 @@ describe('OpenTofu structural adapter', () => {
     const migrationSql = iamUserGrantSql('soldeck-sa@my-proj.iam', 'migrations', 'migrator');
     expect(migrationSql).toContain('GRANT USAGE, CREATE ON SCHEMA public TO "soldeck-sa@my-proj.iam";');
     expect(migrationSql).toContain('ALTER DEFAULT PRIVILEGES FOR ROLE "migrator" IN SCHEMA public');
-
-    const iamBoundResources: PlannedResource[] = [
-      resources[0],
-      {
-        id: 'db',
-        resourceType: 'database',
-        spec: {
-          name: 'postgres',
-          postgresVersion: 'POSTGRES_16',
-          tierPreset: 'small',
-          storageGb: 20,
-          privateNetworking: true,
-          iamAuthEnabled: true,
-          boundWorkloads: ['public-api'],
-        },
-      },
-    ];
-    expect(hasIamAuthDatabaseBinding(iamBoundResources)).toBe(true);
-    expect(hasIamAuthDatabaseBinding(resources)).toBe(false);
-
-    // Scoped reconciliation grants/revokes ONLY roles/cloudsql.instanceUser on the runtime SA.
-    const expectedMember = `serviceAccount:${runtimeServiceAccountEmail('org-1', 'env-1', 'example-project')}`;
-    let bindings: Array<{ role: string; members: string[] }> = [];
-    const iamFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      if (url.includes(':getIamPolicy')) {
-        return new Response(JSON.stringify({ etag: 'e1', bindings }), { status: 200 });
-      }
-      if (url.includes(':setIamPolicy')) {
-        bindings = (JSON.parse(String(init?.body)) as { policy: { bindings: Array<{ role: string; members: string[] }> } }).policy.bindings;
-        return new Response(JSON.stringify({ etag: 'e2', bindings }), { status: 200 });
-      }
-      return new Response('not found', { status: 404 });
-    }) as unknown as typeof fetch;
-
-    await reconcileRuntimeCloudSqlIamUser(environment, true, { fetchImpl: iamFetch, resolveToken: async () => 'owner-token' });
-    expect(bindings).toEqual([{ role: 'roles/cloudsql.instanceUser', members: [expectedMember] }]);
-
-    await reconcileRuntimeCloudSqlIamUser(environment, false, { fetchImpl: iamFetch, resolveToken: async () => 'owner-token' });
-    expect(bindings).toEqual([]);
   });
 
   it('pins fetchGoogleApi headers to Authorization (and optional Content-Type) with no quota-project header', async () => {

@@ -1791,6 +1791,66 @@ run "reject_service_invoking_itself" {
   expect_failures = [var.services]
 }
 
+run "service_gets_its_own_address" {
+  command = plan
+
+  variables {
+    services = {
+      n8n = {
+        name        = "demo-n8n", port = 5678, cpu = "1", memory = "2Gi", min_instances = 1, max_instances = 1, ingress = "public"
+        env         = [{ name = "N8N_PORT", value = "5678" }]
+        own_url_env = ["N8N_WEBHOOK_URL", "N8N_EDITOR_BASE_URL"]
+      }
+      other = { name = "other", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public" }
+    }
+  }
+
+  assert {
+    condition = (
+      length(data.google_project.current) == 1 &&
+      toset([for e in google_cloud_run_v2_service.services["n8n"].template[0].containers[0].env : { name = e.name, value = e.value }]) == toset([
+        { name = "N8N_PORT", value = "5678" },
+        { name = "N8N_EDITOR_BASE_URL", value = "https://demo-n8n-123456789012.us-central1.run.app" },
+        { name = "N8N_WEBHOOK_URL", value = "https://demo-n8n-123456789012.us-central1.run.app" },
+      ]) &&
+      length(google_cloud_run_v2_service.services["other"].template[0].containers[0].env) == 0 &&
+      length(google_cloud_run_v2_service_iam_member.service_invoker) == 0
+    )
+    error_message = "The service gets its own deterministic address in each variable it names, and no other service gets it."
+  }
+}
+
+run "reject_plain_variable_named_like_own_address" {
+  command = plan
+
+  variables {
+    services = {
+      n8n = {
+        name        = "demo-n8n", port = 5678, cpu = "1", memory = "2Gi", min_instances = 1, max_instances = 1, ingress = "public"
+        env         = [{ name = "N8N_WEBHOOK_URL", value = "https://elsewhere.example" }]
+        own_url_env = ["N8N_WEBHOOK_URL"]
+      }
+    }
+  }
+
+  expect_failures = [google_cloud_run_v2_service.services]
+}
+
+run "reject_reserved_own_address_variable" {
+  command = plan
+
+  variables {
+    services = {
+      api = {
+        name        = "api", port = 8080, cpu = "1", memory = "512Mi", min_instances = 0, max_instances = 1, ingress = "public"
+        own_url_env = ["SOLDECK_SERVICE_URL_API"]
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
 run "reject_kept_variable_named_like_service_address" {
   command = plan
 

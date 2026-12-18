@@ -57,7 +57,22 @@ describe('CPU always allocated on a service', () => {
     const off = estimateResourceCost({ resourceType: 'service', spec: base }, 'europe-west1');
     expect((off as { byUse: string }).byUse).toBe('Requests, and CPU and memory while instances handle them, are charged by use. It scales to zero when idle.');
     const warm = estimateResourceCost({ resourceType: 'service', spec: { ...base, minInstances: 1, cpuAlwaysAllocated: true } }, 'europe-west1');
-    expect((warm as { byUse: string }).byUse).toContain('cost more than shown');
+    expect((warm as { byUse: string }).byUse).not.toContain('cost more than shown');
+  });
+
+  it('prices kept-running instances at the instance-based rate for the whole month, not the idle rate', () => {
+    // n8n's main service: 1 vCPU, 2 GiB, one instance, CPU always allocated. Tier 1 (europe-west1):
+    // (0.000018 + 2 × 0.000002) × 730 × 3600 = $57.82; Tier 2 (europe-west2): (0.0000216 + 2 × 0.0000024) × 730 × 3600 = $69.38.
+    const n8n = { ...base, minInstances: 1, cpuAlwaysAllocated: true };
+    expect(estimateResourceCost({ resourceType: 'service', spec: n8n }, 'europe-west1')).toMatchObject({
+      monthlyUsd: 57.82, lines: [{ label: '1 instance kept running (1 vCPU, 2Gi), CPU always allocated', monthlyUsd: 57.82 }],
+    });
+    expect(estimateResourceCost({ resourceType: 'service', spec: { ...n8n, minInstances: 2 } }, 'europe-west2'))
+      .toMatchObject({ monthlyUsd: 138.76, lines: [{ label: '2 instances kept running (1 vCPU, 2Gi), CPU always allocated' }] });
+    // Without CPU always allocated a minimum instance is still priced at the idle rate: 3 × 0.0000025 × 730 × 3600.
+    expect(estimateResourceCost({ resourceType: 'service', spec: { ...base, minInstances: 1 } }, 'europe-west1')).toMatchObject({
+      monthlyUsd: 19.71, lines: [{ label: '1 minimum instance kept warm (1 vCPU, 2Gi), while idle' }],
+    });
   });
 
   it("is named in the fake preview's create line as the real one names it, and only when on", () => {

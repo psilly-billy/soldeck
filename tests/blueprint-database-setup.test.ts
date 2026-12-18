@@ -232,7 +232,7 @@ describe('a Blueprint launch sets up its database user and secrets', () => {
 
   it('a stopped database: nothing is created, Activity says to start it', async () => {
     const env = await environment('stopped');
-    const launched = await store().launchBlueprint(env.id, { blueprintId: 'internal-admin-tool', params: { stackPrefix: 'ops' },
+    const launched = await store().launchBlueprint(env.id, { blueprintId: 'web-app-postgres', params: { stackPrefix: 'ops' },
       requestId: crypto.randomUUID(), confirmOverrides: ['high_cost'] });
     await expect.poll(() => status(launched.change.id), { timeout: WAIT_TIME_MS }).toBe('succeeded');
     const stopped = new class extends RecordingDatabaseAdmin {
@@ -242,7 +242,7 @@ describe('a Blueprint launch sets up its database user and secrets', () => {
     expect(stopped.mutations).toEqual([]);
     expect(stopped.written.size).toBe(0);
     expect((await audits(env.id, 'blueprint_setup_failed'))[0]!.errorMessage)
-      .toMatch(/^The database setup of ops-admin stopped: The database ops-db is not running \(Cloud SQL says STOPPED\)\. Start it/);
+      .toMatch(/^The database setup of ops-web stopped: The database ops-db is not running \(Cloud SQL says STOPPED\)\. Start it/);
   });
 
   it('a launch made before Blueprints set up their database is never set up', async () => {

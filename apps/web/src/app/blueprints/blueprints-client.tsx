@@ -16,7 +16,7 @@ import { fetchJson } from '@/lib/api';
 import { deployHref, legacyEnvironmentHref, workspaceHref } from '@/lib/workspace-urls';
 
 const CATEGORIES: readonly ('all' | BlueprintCategory)[] = [
-  'all', 'applications', 'automation', 'content', 'analytics', 'ai',
+  'all', 'applications', 'automation', 'analytics',
 ];
 
 export function BlueprintsClient({

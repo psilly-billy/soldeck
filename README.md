@@ -75,7 +75,7 @@ Everything in this list works today. Each line links to its guide.
 
 - Lists the resources Soldeck did not create, without changing them. It can take over a Cloud Run service, rebuild another install's environments from their records copy, and delete a resource after you confirm. [Guide](docs/existing-resources.md)
 - Shows changes that were made outside Soldeck. [Guide](docs/existing-resources.md#outside-changes-drift)
-- Starts a set of resources from one of nine blueprints, for example a web app with PostgreSQL. A blueprint with a database also creates its database user and fills its secrets. [Guide](docs/blueprints.md)
+- Starts a set of resources from one of four blueprints, for example a web app with PostgreSQL or n8n. A blueprint with a database also creates its database user and fills its secrets. [Guide](docs/blueprints.md)
 - Keeps a history of every change under Activity. [Guide](docs/projects.md#activity)
 
 ## Why you might like it

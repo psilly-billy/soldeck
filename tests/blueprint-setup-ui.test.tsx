@@ -38,6 +38,6 @@ describe('Blueprint launch form: database setup', () => {
   });
 
   it('a Blueprint without a database has no setup', () => {
-    expect(blueprintSetup('static-site-spa', expandBlueprint('static-site-spa', { stackPrefix: 'p' }, randomUUID()))).toBeNull();
+    expect(blueprintSetup('scheduled-etl', expandBlueprint('scheduled-etl', { stackPrefix: 'p' }, randomUUID()))).toBeNull();
   });
 });

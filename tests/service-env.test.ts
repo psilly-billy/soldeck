@@ -268,7 +268,7 @@ describe('planning a Service with the real runner', () => {
     try {
       const adapter = new GcpOpenTofuStructuralAdapter({
         stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root,
-        planDirectory: join(root, 'plans'), accessToken: async () => 'token', execute, readServiceEnv,
+        accessToken: async () => 'token', execute, readServiceEnv,
       });
       const result = await adapter.planEnvironment({ ...environment, appliedDatabaseWorkloads: applied }, resources)
         .catch((error: unknown) => error as Error);

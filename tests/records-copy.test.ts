@@ -148,7 +148,7 @@ const ALLOWED_PATHS = new Set([
       // service
       'externalDatabaseIds', 'externalDatabaseIds[]', 'name', 'port', 'cpuPreset', 'memoryPreset', 'maxConcurrency',
       'requestTimeoutSeconds', 'minInstances', 'maxInstances', 'ingress', 'allowUnauthenticated', 'env', 'env[]',
-      'env[].name', 'env[].value', 'invokers', 'invokers[]', 'cpuAlwaysAllocated', 'computeDriver',
+      'env[].name', 'env[].value', 'invokers', 'invokers[]', 'ownUrlEnv', 'ownUrlEnv[]', 'cpuAlwaysAllocated', 'computeDriver',
       // job
       'command', 'command[]', 'args', 'args[]', 'schedule', 'maxRetries', 'taskTimeoutSeconds',
       // database
@@ -226,7 +226,7 @@ function fullyPopulatedSource(): EnvironmentRecordsSource {
         spec: {
           externalDatabaseIds: [EXT_DB], name: 'api', port: 8080, cpuPreset: '1', memoryPreset: '512Mi', maxConcurrency: 80,
           requestTimeoutSeconds: 300, minInstances: 0, maxInstances: 3, ingress: 'public', allowUnauthenticated: true,
-          env, invokers: ['worker'], cpuAlwaysAllocated: true, computeDriver: 'cloud_run', ...junk,
+          env, invokers: ['worker'], ownUrlEnv: ['N8N_WEBHOOK_URL'], cpuAlwaysAllocated: true, computeDriver: 'cloud_run', ...junk,
         },
         appliedSpec: { name: 'api', port: 8080, env, ...junk },
         adoption: {
@@ -353,6 +353,8 @@ describe('the records copy format', () => {
       1: '13a6ea2a59a07819e7ec1d374c35ad17d9a45eaede0c4a32117add1b27687ffc',
       // A Secret's chosen variable names (`variables`) and a Service's CPU always allocated (`cpuAlwaysAllocated`).
       2: '7922f8209f8ee40d140d6588eae57922fd60189d4f2e6f1b8c99f7d1c7857190',
+      // The variables that get a Service's own address (`ownUrlEnv`).
+      3: '2eba322aaac5fa8e048ccdc08e7222a09a4bb49f3f45ad53a652e5152f8d4997',
     };
     const digest = createHash('sha256').update(JSON.stringify({
       fields: environmentRecordsFieldPaths(), copy: [...ALLOWED_PATHS].sort(),

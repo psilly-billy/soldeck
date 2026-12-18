@@ -103,7 +103,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
 
   private async destroyRuntimeBindings(context: Readonly<EnvironmentDestroyContext>) {
     if (this.options.execute && !this.options.reconcileRuntimeIam) return [];
-    const bindings = await readOwnedRuntimeBindings(await this.store(context), context, this.options.planDirectory);
+    const bindings = await readOwnedRuntimeBindings(await this.store(context), context);
     return [...new Set(bindings.map(binding => `${binding.role} ${binding.member}`))].sort();
   }
 
@@ -216,7 +216,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
         signal.throwIfAborted();
         if (this.reconcileIamUser && saved.scope.iamMembers.length) {
           const reconcileIamUser = this.reconcileIamUser;
-          await writeOwnedCloudSqlIamMembers(store, context, saved.scope.iamMembers, this.options.planDirectory);
+          await writeOwnedCloudSqlIamMembers(store, context, saved.scope.iamMembers);
           signal.throwIfAborted();
           await this.whileGoogleBusy(() => reconcileIamUser(context, [], saved.scope.iamMembers, { revokeOnly: true }), signal);
         }
@@ -309,14 +309,14 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
     const reconcileIamUser = this.reconcileIamUser;
     if (reconcileIamUser) {
       await this.whileGoogleBusy(() => reconcileIamUser(context, [], ownedToRevoke), context.signal);
-      await writeOwnedCloudSqlIamMembers(await this.store(context), context, [], this.options.planDirectory);
+      await writeOwnedCloudSqlIamMembers(await this.store(context), context, []);
     }
   }
 
   private async destroyIamMembers(context: Readonly<EnvironmentDestroyContext>) {
     const store = await this.store(context);
     const previouslyOwned = this.reconcileIamUser
-      ? await readOwnedCloudSqlIamMembers(store, context, this.options.planDirectory)
+      ? await readOwnedCloudSqlIamMembers(store, context)
       : [];
     const fromContext = context.managedResources
       .filter(r => r.resourceType === 'service' || r.resourceType === 'job')
@@ -356,7 +356,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
       await this.whileGoogleBusy(() => this.reconcileRoles(context, [], true), context.signal);
       const reconcileIamUser = this.reconcileIamUser;
       if (reconcileIamUser && ownedToRevoke.length > 0) {
-        await writeOwnedCloudSqlIamMembers(store, context, ownedToRevoke, this.options.planDirectory);
+        await writeOwnedCloudSqlIamMembers(store, context, ownedToRevoke);
         await this.whileGoogleBusy(() => reconcileIamUser(context, [], ownedToRevoke, { revokeOnly: true }), context.signal);
       }
       context.signal?.throwIfAborted();
@@ -383,7 +383,7 @@ export abstract class OpenTofuDestroyRunner extends OpenTofuRunnerBase {
     if (reconcileIamUser) {
       // Verify and revoke any remaining active or deleted-principal bindings before clearing the ledger.
       await this.whileGoogleBusy(() => reconcileIamUser(context, [], ownedToRevoke), context.signal);
-      await writeOwnedCloudSqlIamMembers(store, context, [], this.options.planDirectory);
+      await writeOwnedCloudSqlIamMembers(store, context, []);
     }
     return this.destroyResult(context);
   }
