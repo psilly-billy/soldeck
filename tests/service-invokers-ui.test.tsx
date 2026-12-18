@@ -185,3 +185,32 @@ function stubService() {
     });
   }));
 }
+
+describe('the variables that get the service\'s own address (set by a Blueprint)', () => {
+  beforeEach(() => access());
+
+  test('Settings shows them read-only, never sends them, and refuses a plain variable of the same name', async () => {
+    const saveResource = renderForm({ ownUrlEnv: ['N8N_EDITOR_BASE_URL', 'N8N_WEBHOOK_URL'] });
+    expect(screen.getByTestId('own-url-env').textContent).toContain('N8N_EDITOR_BASE_URL, N8N_WEBHOOK_URL');
+    submit();
+    await waitFor(() => expect(saveResource).toHaveBeenCalledTimes(1));
+    // Left out: the server keeps the stored names.
+    expect(saveResource.mock.calls[0][1]).not.toHaveProperty('ownUrlEnv');
+
+    fireEvent.click(screen.getByRole('button', { name: /Add variable/ }));
+    fireEvent.change(screen.getAllByLabelText(/Variable name/).at(-1)!, { target: { value: 'N8N_WEBHOOK_URL' } });
+    fireEvent.change(screen.getAllByLabelText(/Variable value/).at(-1)!, { target: { value: 'https://example.com' } });
+    submit();
+    expect(await screen.findByText(/Soldeck sets N8N_WEBHOOK_URL to this service's own address/)).toBeTruthy();
+    expect(saveResource).toHaveBeenCalledTimes(1);
+  });
+
+  test('the Service page lists them with the address they hold', async () => {
+    stubService();
+    const spec = specOf('shop-worker', { ownUrlEnv: ['N8N_WEBHOOK_URL'] });
+    renderPage(spec, spec);
+    const own = await screen.findByTestId('service-own-url-env');
+    expect(own.textContent).toContain('N8N_WEBHOOK_URL');
+    expect(own.textContent).toContain('https://shop-worker-<project number>.<region>.run.app');
+  });
+});

@@ -31,12 +31,15 @@ export function serviceEnvProblem(rows: readonly KeyValueRow[], secretEnvNames?:
   return clash ? secretEnvClash.variable(clash.name, secretEnvNames!.get(clash.name)!) : null;
 }
 
-export function ServiceEnvFields({ rows, onChange, disabled }: {
+export function ServiceEnvFields({ rows, onChange, disabled, ownUrlEnv = [] }: {
   rows: KeyValueRow[];
   onChange: (rows: KeyValueRow[]) => void;
   disabled: boolean;
+  /** Variables Soldeck sets to the service's own address (`ownUrlEnv`): shown, not editable. */
+  ownUrlEnv?: readonly string[];
 }) {
   return (
+    <>
     <KeyValueRows
       legend="Environment variables"
       hint={<>
@@ -55,5 +58,12 @@ export function ServiceEnvFields({ rows, onChange, disabled }: {
       max={WORKLOAD_ENV_LIMITS.maxEnvVars}
       disabled={disabled}
     />
+    {ownUrlEnv.length > 0 && (
+      <p className="text-xs leading-relaxed text-muted-foreground" data-testid="own-url-env">
+        Set by Soldeck to this service&apos;s address (https://{'<name>-<project number>.<region>'}.run.app), not editable here:{' '}
+        <span className="break-all font-mono text-foreground">{ownUrlEnv.join(', ')}</span>.
+      </p>
+    )}
+    </>
   );
 }

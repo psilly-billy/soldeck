@@ -316,7 +316,7 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
     expect(stopIdle.checked).toBe(false);
     expect(previewBodies.at(-1)?.params).toMatchObject({ keepRunning: true });
     expect(screen.getByText(/Outside webhook senders need Public; the n8n editor then relies on n8n's own login/)).toBeTruthy();
-    expect(screen.getByText(/set N8N_WEBHOOK_URL to it/i)).toBeTruthy();
+    expect(screen.getByText(/Soldeck sets N8N_WEBHOOK_URL and N8N_EDITOR_BASE_URL to the service's address/)).toBeTruthy();
 
     fireEvent.click(stopIdle);
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });

@@ -56,6 +56,7 @@ Before each change Soldeck reads the live service. It changes only the environme
 - the ones listed on the service in Soldeck;
 - the ones it injects for secrets bound to this service;
 - `SOLDECK_SERVICE_URL_<NAME>` for each service it may call, and the external databases variable;
+- the variables a blueprint asked to hold the service's own address (n8n's `N8N_WEBHOOK_URL` and `N8N_EDITOR_BASE_URL`);
 - one Soldeck tried to set in an apply that failed, stopped or was abandoned, until the next successful apply.
 
 Every other variable, for example one added with `gcloud run services update --update-env-vars`, is passed back unchanged. A variable named like a secret bound to a *different* service is kept too. To take over such a variable, add it in Soldeck with the same name. A variable Soldeck injects from a bound secret that was changed in Google Cloud is named in the preview, which sets it back to the secret.

@@ -404,7 +404,7 @@ export function ResourceForm({ state, submitting, setSubmitting }: {
                     className={MONO_INPUT}
                   />
                 </Field>
-                <ServiceEnvFields rows={values.env} onChange={rows => set('env', rows)} disabled={submitting} />
+                <ServiceEnvFields rows={values.env} onChange={rows => set('env', rows)} disabled={submitting} ownUrlEnv={values.ownUrlEnv} />
                 <ExternalDatabaseBindings
                   options={externalDatabaseOptions}
                   selected={values.externalDatabaseIds}

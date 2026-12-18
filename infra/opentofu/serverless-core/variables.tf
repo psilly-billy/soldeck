@@ -61,6 +61,9 @@ variable "services" {
     # in SOLDECK_SERVICE_URL_<NAME>. Requires public ingress: internal ingress refuses calls from
     # another Cloud Run service. A name with no service in this Environment grants nothing.
     invokers = optional(set(string), [])
+    # Variables, by name, that get this service's own address: its deterministic run.app URL, known
+    # before the service exists (an app such as n8n reads its public address from them).
+    own_url_env = optional(set(string), [])
     # The name of the revision the template has now (a Soldeck deploy names it). Set by the runner
     # only for a service whose plan would otherwise clear just that name; null in every other case.
     revision = optional(string)
@@ -104,9 +107,11 @@ variable "services" {
         && length(service.env) == length(toset([for variable in service.env : variable.name]))
         && alltrue([for variable in service.env : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", variable.name)) && upper(variable.name) != "PORT" && !startswith(upper(variable.name), "SOLDECK_") && !startswith(upper(variable.name), "CLOUD_RUN_") && !startswith(upper(variable.name), "K_") && !startswith(upper(variable.name), "X_GOOGLE_")])
         && alltrue([for variable in service.kept_env : (variable.secret == null) != (variable.value == null)])
+        && length(service.own_url_env) <= 10
+        && alltrue([for name in service.own_url_env : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", name)) && upper(name) != "PORT" && !startswith(upper(name), "SOLDECK_") && !startswith(upper(name), "CLOUD_RUN_") && !startswith(upper(name), "K_") && !startswith(upper(name), "X_GOOGLE_")])
       )
     ])
-    error_message = "Service environment variables must be unique, valid names that Cloud Run and Soldeck do not reserve, and each kept variable must be either a value or a secret reference."
+    error_message = "Service environment variables must be unique, valid names that Cloud Run and Soldeck do not reserve, each kept variable must be either a value or a secret reference, and at most 10 variables may get the service's own address."
   }
 }
 

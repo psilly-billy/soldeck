@@ -79,8 +79,10 @@ locals {
     }
   ]...)
 
-  # The project number, read only when a service may call another: it is part of a service's address.
-  project_number = one(data.google_project.current[*].number)
+  # The project number, read only when a service gets an address (another service's or its own): it
+  # is part of a service's address.
+  needs_project_number = length(local.service_invoker_bindings) > 0 || anytrue([for service in values(var.services) : length(service.own_url_env) > 0])
+  project_number       = one(data.google_project.current[*].number)
 
   # The address of each service a service may call, by variable name. The address is the service's
   # deterministic run.app URL, known before the service exists, so two services may call each other.
@@ -92,14 +94,22 @@ locals {
     }
   }
 
-  # Every variable name each service gets: plain, kept from outside Soldeck, bound Secrets and the
-  # addresses of the services it may call.
+  # A service's own address, in each variable named in its `own_url_env`: the same deterministic URL.
+  own_url_env = {
+    for id, service in var.services : id => {
+      for name in service.own_url_env : name => "https://${service.name}-${local.project_number}.${var.region}.run.app"
+    }
+  }
+
+  # Every variable name each service gets: plain, kept from outside Soldeck, bound Secrets, the
+  # addresses of the services it may call and its own address.
   service_env_names = {
     for id, service in var.services : id => concat(
       [for variable in service.env : variable.name],
       [for variable in service.kept_env : variable.name],
       [for secret in values(local.injectable_secrets) : lookup(secret.variables, service.name, secret.env_name) if contains(secret.bound_workloads, service.name)],
       keys(local.service_url_env[id]),
+      keys(local.own_url_env[id]),
     )
   }
 
@@ -278,6 +288,14 @@ resource "google_cloud_run_v2_service" "services" {
           value = env.value
         }
       }
+      # The service's own address, in the variables its `own_url_env` names. None: no block.
+      dynamic "env" {
+        for_each = local.own_url_env[each.key]
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
     }
 
     dynamic "vpc_access" {
@@ -299,7 +317,7 @@ resource "google_cloud_run_v2_service" "services" {
 
     precondition {
       condition     = length(local.service_env_names[each.key]) == length(toset(local.service_env_names[each.key]))
-      error_message = "A plain environment variable of service ${each.value.name} has the same name as a bound Secret, a variable set outside Soldeck, or the address of a service it may call. Rename the variable or unbind the Secret."
+      error_message = "A plain environment variable of service ${each.value.name} has the same name as a bound Secret, a variable set outside Soldeck, the address of a service it may call, or a variable that gets its own address. Rename the variable or unbind the Secret."
     }
   }
 
@@ -328,7 +346,7 @@ resource "google_cloud_run_v2_service_iam_member" "service_invoker" {
 }
 
 data "google_project" "current" {
-  count      = length(local.service_invoker_bindings) > 0 ? 1 : 0
+  count      = local.needs_project_number ? 1 : 0
   project_id = var.project_id
 }
 

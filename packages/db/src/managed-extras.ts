@@ -12,7 +12,7 @@ import {
 import {
   assertEditRisksConfirmed, bucketEditRisks, jobEditRisks, parseConfirmedRisks, sameManagedSpec,
 } from '../../core/src/managed-edits';
-import { InvalidManagedResource, ManagedResourceNotFound, type ManagedResource } from '../../core/src/managed-resources';
+import { InvalidManagedResource, ManagedResourceNotFound, serviceOwnUrlEnv, type ManagedResource } from '../../core/src/managed-resources';
 import { managedResources } from './managed-resources';
 import { secretValueWrites } from './managed-extras-secret-value';
 import { findBucket } from './buckets';
@@ -144,8 +144,8 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
     const changed = spec.boundWorkloads.filter(workload => !previouslyBound.includes(workload)
       || secretVariableName(spec, workload) !== secretVariableName({ name: spec.name, variables: previous?.variables }, workload));
     if (!changed.length) return;
-    const { rows: workloads } = await pool.query<{ resourceType: 'service' | 'job'; name: string; env: unknown }>(
-      `SELECT resource_type AS "resourceType", name, spec->'env' AS env FROM managed_resources
+    const { rows: workloads } = await pool.query<{ resourceType: 'service' | 'job'; name: string; env: unknown; ownUrlEnv: unknown }>(
+      `SELECT resource_type AS "resourceType", name, spec->'env' AS env, spec->'ownUrlEnv' AS "ownUrlEnv" FROM managed_resources
         WHERE organization_id = $1 AND environment_id = $2 AND resource_type IN ('service', 'job')
           AND released_at IS NULL AND status <> 'destroyed' AND name = ANY($3::text[])
         ORDER BY resource_type DESC, name`,
@@ -160,6 +160,8 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
       const workload = byName.get(name);
       const env = Array.isArray(workload?.env) ? (workload.env as unknown[]).flatMap(item =>
         item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string' ? [{ name: (item as { name: string }).name }] : []) : [];
+      // The variables that get a Service's own address are taken too.
+      env.push(...serviceOwnUrlEnv({ ownUrlEnv: workload?.ownUrlEnv }).map(variable => ({ name: variable })));
       // This Secret last, so a clash with another Secret names the other one.
       const clash = workloadEnvClash({ kind: workload?.resourceType === 'job' ? 'Job' : 'Service', name, env }, [...others, spec], 'secret');
       if (clash) throw new InvalidManagedResource(clash);

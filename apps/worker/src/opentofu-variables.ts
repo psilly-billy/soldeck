@@ -112,6 +112,8 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           ...(keptEnvVariables(spec).length ? { kept_env: keptEnvVariables(spec) } : {}),
           // Services that may call this one (each gets the invoker role on it). Left out when none.
           ...(spec.invokers?.length ? { invokers: [...spec.invokers] } : {}),
+          // Variables that get the service's own address. Left out when none.
+          ...(spec.ownUrlEnv?.length ? { own_url_env: [...spec.ownUrlEnv] } : {}),
           // CPU between requests too. Left out when off, so every other Service plans exactly as before.
           ...(spec.cpuAlwaysAllocated === true ? { cpu_always_allocated: true } : {}),
         };

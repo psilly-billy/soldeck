@@ -309,7 +309,10 @@ const setupPermissions = ['cloudsql.users.update', 'secretmanager.versions.add']
  *   https://docs.n8n.io/deploy/host-n8n/configure-n8n/basic-configuration/configuration-examples/configure-webhook-urls-with-reverse-proxy/):
  *   listens on 5678; Cloud Run reserves `/healthz`, so n8n's health check moves to `/health`
  *   (`N8N_ENDPOINT_HEALTH=health`); reached over https (`N8N_PROTOCOL=https`) behind Cloud Run's
- *   reverse proxy (`N8N_PROXY_HOPS=1`); 2Gi of memory; a single instance, because n8n without queue
+ *   reverse proxy (`N8N_PROXY_HOPS=1`); its public address in `N8N_WEBHOOK_URL` (webhook addresses;
+ *   it replaces `WEBHOOK_URL`, deprecated from 2.35.0) and `N8N_EDITOR_BASE_URL` (OAuth callbacks,
+ *   emails), both the service's run.app address, which Soldeck sets at launch (`ownUrlEnv`). Behind
+ *   a proxy n8n does not build its address from `N8N_HOST`, so that is left at its default; 2Gi of memory; a single instance, because n8n without queue
  *   mode is not built to run as several; CPU always allocated (`--no-cpu-throttling` in n8n's guide):
  *   with CPU only during requests, n8n's start-up work, task runner and database connections stall
  *   between requests, and it never becomes usable (seen in a real project: database connection
@@ -323,7 +326,7 @@ const setupPermissions = ['cloudsql.users.update', 'secretmanager.versions.add']
 const blueprintImages: Partial<Record<BlueprintId, BlueprintImage & {
   service: {
     port: number; memoryPreset: ServiceSpec['memoryPreset']; minInstances?: number; maxInstances: number; env?: { name: string; value: string }[];
-    cpuAlwaysAllocated?: boolean;
+    cpuAlwaysAllocated?: boolean; ownUrlEnv?: string[];
   };
   limitations: string[];
   /** The app's first visit (owner account, first sign-in), as it reads for each choice of who can reach it. */
@@ -344,6 +347,8 @@ const blueprintImages: Partial<Record<BlueprintId, BlueprintImage & {
         { name: 'N8N_ENDPOINT_HEALTH', value: 'health' },
         { name: 'GENERIC_TIMEZONE', value: 'UTC' },
       ],
+      // The service's own address, so n8n shows webhook addresses on it instead of localhost.
+      ownUrlEnv: ['N8N_EDITOR_BASE_URL', 'N8N_WEBHOOK_URL'],
     },
     limitations: [
       'Deploys the n8n image docker.io/n8nio/n8n:3.6.4 once the database is connected. Soldeck pins the tag to its digest at launch, so what runs never changes on its own.',
@@ -524,8 +529,8 @@ export function blueprintPostDeploySteps(id: BlueprintId, context: BlueprintStep
     ...(secret && !app && !generated.has(secret) ? [{ text: `Set the value of <prefix>-${secret} from its Secret page (Set value) if your app needs it.` }] : []),
     ...proxy,
     ...(app ? [{ text: app.firstVisit[exposure ?? DEFAULT_SERVICE_EXPOSURE] }] : [{ text: 'Deploy and configure your application or workload.' }]),
-    ...(id === 'n8n-automation' ? [{ text: 'For webhooks, copy the service address from the service page and set N8N_WEBHOOK_URL to it under '
-      + 'Edit configuration → Environment variables (and N8N_EDITOR_BASE_URL if you use OAuth or emails), so n8n shows real webhook addresses instead of localhost.' }] : []),
+    ...(id === 'n8n-automation' ? [{ text: 'Webhook addresses: Soldeck sets N8N_WEBHOOK_URL and N8N_EDITOR_BASE_URL to the service\'s address '
+      + '(https://<prefix>-n8n-<project number>.<region>.run.app), so n8n shows webhook addresses on it. Nothing to do by hand.' }] : []),
   ];
 }
 

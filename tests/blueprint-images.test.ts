@@ -48,6 +48,8 @@ describe('Blueprint application images', () => {
       { name: 'N8N_ENDPOINT_HEALTH', value: 'health' },
       { name: 'GENERIC_TIMEZONE', value: 'UTC' },
     ]);
+    // Its public address, set at launch: webhook addresses (N8N_WEBHOOK_URL) and the editor's (N8N_EDITOR_BASE_URL).
+    expect(service.spec.ownUrlEnv).toEqual(['N8N_EDITOR_BASE_URL', 'N8N_WEBHOOK_URL']);
     const stopWhenIdle = expandBlueprint('n8n-automation', { stackPrefix: 'demo', keepRunning: false }, randomUUID())
       .find(resource => resource.key === 'n8n');
     expect(stopWhenIdle?.resourceType === 'service' && stopWhenIdle.spec.minInstances).toBe(0);
@@ -58,7 +60,9 @@ describe('Blueprint application images', () => {
     // Its data is in the database the launch connects: no manual steps for the database or the key.
     expect(definition.limitations.join(' ')).toMatch(/keeps workflows and credentials in the PostgreSQL database the launch creates/);
     expect(definition.postDeploySteps.join(' ')).toMatch(/Nothing to do by hand/);
-    expect(definition.postDeploySteps.join(' ')).toMatch(/N8N_WEBHOOK_URL/);
+    // Soldeck sets the webhook address itself: no step asks for it by hand.
+    expect(definition.postDeploySteps.join(' ')).toMatch(/Soldeck sets N8N_WEBHOOK_URL and N8N_EDITOR_BASE_URL to the service's address/);
+    expect(definition.postDeploySteps.join(' ')).not.toMatch(/Edit configuration|set N8N_WEBHOOK_URL/);
     expect(definition.postDeploySteps.join(' ')).toMatch(/outside webhook senders.*Public|Public.*outside webhook senders/is);
     expect(definition.postDeploySteps.join(' ')).not.toMatch(/create a secret/i);
     expect(definition.setup?.secrets.map(secret => secret.variable)).toEqual(['N8N_ENCRYPTION_KEY', 'DB_POSTGRESDB_PASSWORD']);
