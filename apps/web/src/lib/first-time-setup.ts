@@ -328,6 +328,43 @@ export const NEEDED_APIS_UNREADABLE_TEXT =
 export const APIS_LIST_UNREAD_TEXT =
   'Service Usage is on, but Google did not say yet which of the other APIs are on, so Soldeck stopped there. Check again in a minute: the project card then names the ones still off.';
 
+export const SETUP_BUTTON = 'Set up Google Cloud for me';
+export const SETUP_SENTENCE =
+  'Soldeck helps you get a billing account, creates your first project and opens it. You only do the parts Google keeps on its own pages.';
+export const NO_BILLING_TEXT =
+  'Deploying anything to Google Cloud needs a billing account, and Google only lets you make one on its own page. New accounts get free credit with the free trial; Google asks for a card.';
+export const FREE_TRIAL_ENDS_TEXT =
+  'The free trial ends after 90 days or when the $300 credit is used, whichever comes first: resources then stop, and are permanently deleted unless you upgrade to a paid account within 30 days.';
+export const FREE_TRIAL_CONDITIONAL_TEXT =
+  "If you are on Google's free trial, it ends after 90 days or when the $300 credit is used, whichever comes first: resources then stop, and are permanently deleted unless you upgrade to a paid account within 30 days.";
+export const TERMS_TEXT =
+  'Google asks everyone to accept the Google Cloud Terms of Service once, on its own page, before they can create a project. Soldeck cannot do this for you.';
+export const TERMS_AGAIN = 'Google still says the terms are not accepted. Accept them on Google\'s terms page, then continue.';
+export const ID_TAKEN_NOTE = 'The project ID Soldeck picked was taken, so it picked another one.';
+export const UNKNOWN_TITLE = 'Soldeck does not know whether the project was created';
+export const UNKNOWN_TEXT =
+  'Check your list of projects before you try again: if Google created it, it appears there. Creating it again could make a second project.';
+export const OWNED_TITLE = 'Your Google account already has a project with this ID';
+export const FOUND_PROJECTS_TEXT =
+  'Your Google account already has a project. Google\'s free trial often makes one by itself, called "My First Project". You can use it instead of creating a new one. Using it changes nothing in it: Soldeck then shows which APIs it needs that are off there, and turns them on only if you ask.';
+export const CHARGES_LINE = 'Google charges what runs in the project to this account.';
+export const KEEP_OPEN_TEXT = 'Keep this page open: Soldeck turns on the APIs next.';
+export const NOT_TURNED_ON_TEXT = 'Soldeck has not turned on the APIs it needs in this project yet.';
+
+/**
+ * Whether "Your project is ready" should remind the user that Google's free trial ends: shown when
+ * the project has (or may have) a linked billing account, because Soldeck cannot tell a trial
+ * billing account from a paid one. Hidden when the project has no billing or APIs wait for billing.
+ */
+export function showFreeTrialReadyNote(input: {
+  billing?: Creation['billing'] | null;
+  results?: readonly SetupApiResult[] | null;
+}): boolean {
+  if (input.billing === 'none' || input.billing === 'not_linked') return false;
+  if (input.results && billingWaitNote(input.results) !== null) return false;
+  return true;
+}
+
 /**
  * Whether the connection check should run again after the button's run: something was turned
  * on, or everything turned out on already (the notes were old). Not when nothing changed (all

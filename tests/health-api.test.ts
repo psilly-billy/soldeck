@@ -51,6 +51,7 @@ test('readiness requires a contiguous schema, fresh worker and valid auth while 
   } finally {
     await close();
   }
+  // The sign-in is kept in the database: while it is down, nobody is claimed to be signed out.
   const offline = await checkHealth(pool, env, async () => false);
   expect(offline.status).toBe(503);
   expect(await offline.json()).toEqual({
@@ -59,6 +60,6 @@ test('readiness requires a contiguous schema, fresh worker and valid auth while 
     schema: { status: 'unknown', expectedVersion: DATABASE_SCHEMA_VERSION, actualVersion: null },
     worker: { status: 'unknown', freshnessThresholdSeconds: 60 },
     authentication: { status: 'configured' },
-    provisioning: { status: 'unconfigured' },
+    provisioning: { status: 'unknown' },
   });
 });

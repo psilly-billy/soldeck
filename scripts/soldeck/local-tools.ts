@@ -1,7 +1,8 @@
 // The few local-tool helpers that taking a backup needs (backup-run.ts), kept apart from checks.ts so the web
 // app can take the backup before a schema upgrade (apps/web/src/migration-backup.ts) without bundling all of
-// pnpm doctor. checks.ts re-exports them; import them from either.
-import { execFile } from 'node:child_process';
+// pnpm doctor. checks.ts re-exports them; import them from either. Starting the database container is here too,
+// shared by `pnpm setup:local` and `pnpm start`.
+import { execFile, spawnSync } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
 import type { CheckResult } from './checks';
@@ -103,6 +104,57 @@ export async function composeContainerState(docker: string, composeDir: string,
   const mapped = await run(docker, ['compose', '--project-directory', composeDir, 'port', COMPOSE_SERVICE, '5432']);
   if (!mapped.ok) return { state: 'running', host: '', port: null };
   return { state: 'running', ...parsePublishedPort(mapped.stdout) };
+}
+
+/**
+ * `docker compose up -d --wait` in `composeDir`: starts this folder's database container (creating it from its
+ * volume when needed) and waits until its health check passes. `pnpm setup:local` shows Compose's output;
+ * `quiet` keeps it for the caller (`pnpm start` shows it only when starting failed).
+ */
+export function composeUpDatabase(docker: string, composeDir: string, options: { extraEnv?: Record<string, string>; quiet?: boolean } = {}): { ok: boolean; output: string } {
+  const result = spawnSync(docker, ['compose', 'up', '-d', '--wait'], {
+    cwd: composeDir, stdio: options.quiet ? 'pipe' : 'inherit', windowsHide: true, encoding: 'utf8',
+    env: { ...process.env, ...options.extraEnv },
+  });
+  return { ok: result.status === 0, output: `${result.stdout ?? ''}${result.stderr ?? ''}`.trim() || (result.error?.message ?? '') };
+}
+
+/** What `pnpm start` asks before it starts this folder's database container, which does not answer on its port. */
+export interface StoppedDatabaseSteps {
+  /** Why Docker cannot start it (not installed, not running, not answering), or null when Docker runs. */
+  dockerProblem: () => Promise<CheckResult | null>;
+  /** The folder whose container this folder's Compose project name belongs to, when it is another folder's. */
+  otherFolder: () => Promise<string | null>;
+  /** This folder's database container or its data volume exists: `pnpm setup:local` was run here. */
+  ownDatabaseExists: () => Promise<boolean>;
+  composeUp: () => { ok: boolean; output: string };
+}
+
+/**
+ * `pnpm start` with this folder's own Compose database stopped (after a restart of the computer, or
+ * `docker stop`): starts that container and nothing else (no password, no other setup step). It never
+ * starts another folder's container, and never creates a database that did not exist. `lines` says why
+ * it did not start, and what to do.
+ */
+export async function startStoppedDatabase(address: string, steps: StoppedDatabaseSteps,
+  print: (line: string) => void): Promise<{ ok: true } | { ok: false; lines: string[] }> {
+  const problem = await steps.dockerProblem();
+  if (problem) {
+    const fix = (problem.fix ?? []).map(step => step.replace(/run this command again$/, 'run pnpm start again'));
+    return { ok: false, lines: [`PostgreSQL is not running on ${address}, and Soldeck cannot start it without Docker. ${problem.title}: ${problem.detail}.`, ...fix] };
+  }
+  const other = await steps.otherFolder();
+  if (other) {
+    return { ok: false, lines: [`PostgreSQL is not running on ${address}. This folder uses the database container of ${other}, so it is not started from here. Run pnpm start in that folder first, then here again.`] };
+  }
+  if (!await steps.ownDatabaseExists()) {
+    return { ok: false, lines: [`PostgreSQL is not running on ${address}, and this folder has no database container yet. Run pnpm setup:local first. (If this folder uses the database of another Soldeck folder, run pnpm start in that folder first.)`] };
+  }
+  print(`PostgreSQL was not running on ${address}: starting this folder's database container (docker compose up -d --wait).`);
+  const up = steps.composeUp();
+  if (up.ok) return { ok: true };
+  const tail = up.output.split(/\r?\n/).map(line => line.trim()).filter(Boolean).slice(-5);
+  return { ok: false, lines: ['The database container did not start:', ...tail, 'See docker compose logs postgres, then run pnpm start again.'] };
 }
 
 /**

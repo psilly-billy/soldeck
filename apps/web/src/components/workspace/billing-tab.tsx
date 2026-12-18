@@ -6,10 +6,12 @@ import {
   RefreshCw, ScanSearch, type LucideProps,
 } from 'lucide-react';
 import { cn } from 'cn';
-import type {
-  ApiMutationResult, BillingApiError, CloudAuditArtifactKind, CloudAuditItem, CloudAuditReport, CloudTargetBilling,
-  OperationRecord,
+import {
+  GOOGLE_CLOUD_FREE_TRIAL_DOCS_URL,
+  type ApiMutationResult, type BillingApiError, type CloudAuditArtifactKind, type CloudAuditItem, type CloudAuditReport,
+  type CloudTargetBilling, type OperationRecord,
 } from '@soldeck/core';
+import { FREE_TRIAL_CONDITIONAL_TEXT } from '@/lib/first-time-setup';
 import { ElapsedTime, RelativeTime } from '@/components/relative-time';
 import { Sensitive } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
@@ -687,6 +689,14 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
                   {conn.observedAt && <> · Observed by Soldeck <RelativeTime value={conn.observedAt} /></>}
                 </p>
               )}
+
+              <p className="text-xs text-muted-foreground" data-testid="free-trial-note">
+                {FREE_TRIAL_CONDITIONAL_TEXT}{' '}
+                <a href={GOOGLE_CLOUD_FREE_TRIAL_DOCS_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-primary underline">
+                  Google&apos;s free trial details
+                </a>
+                .
+              </p>
 
               {conn?.error && renderSectionError(
                 'connection',

@@ -4,7 +4,6 @@
 // install from before that setting gets one, its data stays), 4. prints the next step.
 // The only change it makes to an existing .env is adding SOLDECK_DB_PASSWORD when it is missing.
 // (Not called `pnpm setup`: that name is a built-in pnpm command.)
-import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { loadRootEnv } from './env.mjs';
@@ -14,6 +13,7 @@ import {
   portInUse, rootDirFrom, setBundledDatabasePassword, usesComposeDatabase, webPort, type CheckResult,
 } from './checks';
 import { databaseUrlFromEnv, localDatabasePort } from '../../packages/db/src/local-database-url';
+import { composeUpDatabase } from './local-tools';
 import { secureEnvFile } from './env-privacy';
 import { securePrivateFolders } from './folder-privacy';
 
@@ -99,9 +99,7 @@ if (!composeDb) {
     },
     dataVolume: () => composeDataVolume(dockerProgram, rootDir),
     // Compose reads .env itself; the password is also given directly, so a value from the shell cannot differ.
-    composeUp: async password => spawnSync(dockerProgram, ['compose', 'up', '-d', '--wait'], {
-      cwd: rootDir, stdio: 'inherit', windowsHide: true, env: { ...process.env, [DB_PASSWORD_SETTING]: password },
-    }).status === 0,
+    composeUp: async password => composeUpDatabase(dockerProgram, rootDir, { extraEnv: { [DB_PASSWORD_SETTING]: password } }).ok,
     login: password => loginToBundledDatabase(rootDir, localDatabasePort(env), password),
     setPassword: password => setBundledDatabasePassword(dockerProgram, rootDir, password),
     connectionString: databaseUrlFromEnv,

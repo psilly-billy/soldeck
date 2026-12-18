@@ -7,7 +7,7 @@ import type { BillingOption, CreationOptions } from '../apps/web/src/components/
 import {
   allApisOn, apiList, apiRefusal, apisOff, apisTermsWording, apisToAskAgain, apisUnconfirmed, billingRecheckDelay, billingSituation,
   billingWaitNote, creationOutcome, defaultParent, FIRST_PROJECT_NAME, plannedApis, recheckedApis, retryOnReturn, RETURN_RETRY_GAP_MS,
-  RETURN_RETRY_MAX, SETUP_APIS_BILLING_LINE, SETUP_APIS_LINE, setupProject, stepAfterOptions, termsIdOf,
+  RETURN_RETRY_MAX, SETUP_APIS_BILLING_LINE, SETUP_APIS_LINE, setupProject, showFreeTrialReadyNote, stepAfterOptions, termsIdOf,
 } from '../apps/web/src/lib/first-time-setup';
 import { requiredGcpApis } from '../packages/core/src';
 import { SETUP_APIS } from '../packages/core/src/apis';
@@ -192,6 +192,11 @@ describe('the APIs the setup turns on', () => {
     expect(billingWaitNote(billed.map(result => (result.serviceName === 'run.googleapis.com' ? result : { ...result, state: 'turned_on' as const }))))
       .toBe('Cloud Run turns on once the project has billing.');
     expect(billingWaitNote(planned)).toBeNull();
+    expect(showFreeTrialReadyNote({ billing: 'linked', results: planned })).toBe(true);
+    expect(showFreeTrialReadyNote({ billing: 'none', results: planned })).toBe(false);
+    expect(showFreeTrialReadyNote({ billing: 'not_linked', results: planned })).toBe(false);
+    expect(showFreeTrialReadyNote({ billing: null, results: billed })).toBe(false);
+    expect(showFreeTrialReadyNote({ billing: null, results: planned })).toBe(true);
     expect(allApisOn(planned)).toBe(false);
     expect(allApisOn(planned.map(result => ({ ...result, state: 'turned_on' as const })))).toBe(true);
     expect(allApisOn([])).toBe(false);

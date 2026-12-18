@@ -105,6 +105,17 @@ Things to keep in mind:
 - Soldeck reads the billing link and the budgets again after 15 minutes. A manual refresh is accepted once every 5 minutes.
 - A pill reading **May be out of date** marks data that could not be refreshed.
 
+## Google's free trial
+
+Soldeck cannot tell whether a project's billing account is a Google Cloud free trial or a paid account. If you are on Google's free trial:
+
+- The trial ends after 90 days or when the $300 credit is used, whichever comes first. Google does not charge you automatically when it ends.
+- Unless you upgrade to a paid billing account before it ends, Google closes the trial billing account, disables billing on the project and stops all resources created during the trial.
+- Your account then enters a 30-day grace period: if you upgrade to a paid billing account within those 30 days, you might be able to recover your stopped resources and data. After 30 days without upgrading, Google permanently deletes them.
+- Upgrading before the trial ends keeps your resources running without interruption, and any unused credit stays available until 90 days after you signed up.
+
+See [Google's free trial documentation](https://docs.cloud.google.com/free/docs/free-cloud-features) for the current terms and how to upgrade to a paid billing account.
+
 ## Reference
 
 ### Two views, two sources

@@ -151,4 +151,8 @@ describe('CI', () => {
     expect(ci).toContain("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}");
     expect(ci).toContain("group: ci-${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}");
   });
+  test('the install steps in README and Get started name the version in package.json', () => {
+    const tag = `git checkout v${JSON.parse(readFileSync('package.json', 'utf8')).version}`;
+    for (const file of ['README.md', 'docs/getting-started.md']) expect(readFileSync(file, 'utf8'), file).toContain(tag);
+  });
 });

@@ -5,7 +5,7 @@
 #   ./install.sh --yes    installs missing tools without asking
 #
 # What it does:
-#   1. Checks for Node.js (24, or 22.13 and later), pnpm 11, Docker, the Google Cloud CLI and OpenTofu.
+#   1. Checks for Node.js (24, 26, or 22.13 and later), pnpm 11, Docker, the Google Cloud CLI and OpenTofu.
 #      On macOS, missing tools are installed with Homebrew, after you agree.
 #      On Linux, it prints the official install page for each missing tool,
 #      because the right command depends on your distribution.
@@ -66,8 +66,8 @@ install_tool() {
 
 node_ok() {
   has node || return 1
-  # package.json "engines": ^22.13.0 || ^24.0.0
-  node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit((a===22 && b>=13) || a===24 ? 0 : 1)'
+  # package.json "engines": ^22.13.0 || ^24.0.0 || ^26.0.0
+  node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit((a===22 && b>=13) || a===24 || a===26 ? 0 : 1)'
 }
 
 echo
@@ -76,7 +76,7 @@ echo "Step 1 of 3: tools"
 if node_ok; then
   echo "  ok       Node.js $(node --version)"
 elif has node; then
-  echo "  wrong    Node.js $(node --version) found. Soldeck needs Node.js 24, or 22.13 or later in the Node 22 line."
+  echo "  wrong    Node.js $(node --version) found. Soldeck needs Node.js 24 (recommended), Node.js 26, or 22.13 or later in the Node 22 line."
   echo "           Install Node.js 24 (https://nodejs.org/en/download, or 'nvm install 24') and run this script again."
   exit 1
 else

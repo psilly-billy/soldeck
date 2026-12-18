@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { PageHeading } from '@/components/page-heading';
 import { InlineAlert, Panel, SectionHeader, StatusPill } from '@/components/workspace/primitives';
 import type { Tone } from '@/components/workspace/model';
-import { HealthProvider, useHealth, workerStoppedText, type HealthReport, type HealthState } from './worker-status';
+import { DATABASE_DOWN_TEXT, HealthProvider, useHealth, workerStoppedText, type HealthReport, type HealthState } from './worker-status';
 
 export type { HealthReport } from './worker-status';
 
@@ -102,7 +102,7 @@ function HealthStatusView({ health }: { health: HealthState }) {
                 <StatusPill tone={toneForCheck(report.database.status)}>{labelForCheck(report.database.status)}</StatusPill>
               </div>
               <p className="text-xs text-muted-foreground">
-                {report.database.status === 'up' ? 'Database connection succeeded.' : 'Database could not be reached.'}
+                {report.database.status === 'up' ? 'Database connection succeeded.' : DATABASE_DOWN_TEXT}
               </p>
             </Panel>
 
@@ -153,13 +153,15 @@ function HealthStatusView({ health }: { health: HealthState }) {
                     Google sign-in
                   </span>
                   <StatusPill tone={report.provisioning.status === 'configured' ? 'success' : 'warning'}>
-                    {report.provisioning.status === 'configured' ? 'Signed in' : 'Signed out'}
+                    {report.provisioning.status === 'configured' ? 'Signed in' : report.provisioning.status === 'unknown' ? 'Unknown' : 'Signed out'}
                   </StatusPill>
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {report.provisioning.status === 'configured'
                     ? 'Soldeck works as your Google account and can make changes it is allowed to make.'
-                    : 'Nobody is signed in. Sign in with Google to let Soldeck read and change your projects.'}
+                    : report.provisioning.status === 'unknown'
+                      ? 'Not known until the database check passes: Soldeck keeps the sign-in in its database.'
+                      : 'Nobody is signed in. Sign in with Google to let Soldeck read and change your projects.'}
                 </p>
               </Panel>
             )}

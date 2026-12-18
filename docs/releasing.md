@@ -27,6 +27,7 @@ Maintainer guide for cutting a Soldeck release, verifying the draft release, and
 2. **Bump the version and update the changelog:**
    - Update `"version"` in root `package.json` to the new version `X` (for example `0.1.0-alpha.2` or `0.1.0`).
    - In [CHANGELOG.md](../CHANGELOG.md), move the entries under `## Unreleased` into a new dated heading `## X — YYYY-MM-DD`, leaving an empty `## Unreleased` heading at the top.
+   - Change the tag in the install steps of `README.md` and `docs/getting-started.md` to `vX` (a test fails until you do).
    - Run `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build`.
 
 3. **Open and merge the release pull request:**

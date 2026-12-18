@@ -4,6 +4,8 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HealthStatus } from '../apps/web/src/components/health-status';
+import { HealthProvider } from '../apps/web/src/components/worker-status';
+import AppError from '../apps/web/src/app/error';
 
 afterEach(() => {
   cleanup();
@@ -53,5 +55,43 @@ describe('HealthStatus', () => {
     vi.stubGlobal('fetch', vi.fn(async () => report('unconfigured')));
     render(<HealthStatus />);
     expect(await screen.findByText('Signed out')).toBeTruthy();
+  });
+
+  it('while the database is down, says what to do and does not claim that nobody is signed in', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      status: 'not_ready',
+      database: { status: 'down' },
+      schema: { status: 'unknown', expectedVersion: 64, actualVersion: null },
+      worker: { status: 'unknown', freshnessThresholdSeconds: 60 },
+      authentication: { status: 'configured' },
+      provisioning: { status: 'unknown' },
+    }, { status: 503 })));
+    render(<HealthStatus />);
+    expect(await screen.findByText(/Soldeck's database is not running or cannot be reached\. Check that Docker is running/)).toBeTruthy();
+    const panel = screen.getByText('Google sign-in').closest('section, div, li')!.parentElement!;
+    expect(panel.textContent).toContain('Not known until the database check passes');
+    expect(screen.queryByText('Signed out')).toBeNull();
+  });
+
+  it('the error page says the database is down, from the health check, never from the error text', async () => {
+    const health = (database: 'up' | 'down') => vi.fn(async () => Response.json({
+      status: 'not_ready', database: { status: database },
+      schema: { status: 'unknown', expectedVersion: 64, actualVersion: null },
+      worker: { status: 'unknown', freshnessThresholdSeconds: 60 },
+      authentication: { status: 'configured' },
+    }, { status: 503 }));
+    const failure = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5439'), { digest: '333329139' });
+    vi.stubGlobal('fetch', health('down'));
+    const { unmount } = render(<HealthProvider><AppError error={failure} reset={() => undefined} /></HealthProvider>);
+    expect(await screen.findByText("Soldeck's database is not running")).toBeTruthy();
+    expect(screen.getByText(/stop Soldeck \(Ctrl-C where pnpm start runs\) and run pnpm start again/)).toBeTruthy();
+    expect(screen.getByText('Reference: 333329139')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('ECONNREFUSED');
+    unmount();
+
+    vi.stubGlobal('fetch', health('up'));
+    render(<HealthProvider><AppError error={failure} reset={() => undefined} /></HealthProvider>);
+    expect(await screen.findByText('Something went wrong')).toBeTruthy();
+    expect(document.body.textContent).not.toContain('ECONNREFUSED');
   });
 });

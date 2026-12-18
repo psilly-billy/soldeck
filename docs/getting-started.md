@@ -30,7 +30,8 @@ flowchart TD
 
 | Tool | Version | What it is for |
 |---|---|---|
-| [Node.js](https://nodejs.org/en/download) | 24, or 22.13 or later in the Node 22 line | Runs the web app and the worker. Soldeck refuses any other major version, Node 23 and 25 included. |
+| [Git](https://git-scm.com/downloads) | any current version | Clones the repository and checks out a release tag. Soldeck's in-app updater uses it too. |
+| [Node.js](https://nodejs.org/en/download) | 24 (recommended), 26, or 22.13 or later in the Node 22 line | Runs the web app and the worker. Soldeck refuses any other major version, Node 23 and 25 included. |
 | [pnpm](https://pnpm.io/installation) | 11 | Installs packages and runs Soldeck's commands. Another major version shows a warning instead of failing. Run `corepack enable` to get the right version (on Linux with a system-wide Node.js, `sudo corepack enable`). |
 | [Docker](https://docs.docker.com/get-docker/) with Compose v2 | any current version | Runs the local PostgreSQL database. Docker must be running. On Linux, your user must be in the `docker` group. Not needed if you set `DATABASE_URL` to your own PostgreSQL (see [Settings](settings.md)). |
 | [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) (`gcloud`) | any current version | Signs you in with Google. You do not need to sign in before you start. |
@@ -41,12 +42,15 @@ You do not need to create a service account (a Google Cloud identity for apps or
 
 ## Install
 
-1. Clone the repository:
+1. Clone the repository and check out the newest release tag (see the [releases page](https://github.com/psilly-billy/soldeck/releases)):
 
    ```sh
    git clone https://github.com/psilly-billy/soldeck.git soldeck
    cd soldeck
+   git checkout v0.1.0-alpha.3
    ```
+
+   Replace `v0.1.0-alpha.3` with the newest release tag so you do not run unreleased code from `main`. Checking out a tag leaves you on a "detached HEAD", which Soldeck handles. To check the tag's signature first, run `git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0-alpha.3` (see [Upgrade Soldeck](upgrading.md#3-get-the-new-version)).
 
 2. Run the installer:
 
@@ -122,7 +126,7 @@ If your Google account has no Google Cloud projects yet, the start page shows a 
 
 Google keeps two steps on its own pages, so Soldeck cannot do them for you. Each link opens Google as the account Soldeck uses, and notes underneath: "Make sure Google shows you signed in as `<email>` on that page."
 
-1. **Create a billing account.** Deploying services or databases to Google Cloud needs a billing account. If your account does not have one yet, click **Open Google's free trial page** (Google's free trial gives new accounts free credit and asks for a card). Soldeck checks by itself until the new billing account appears and moves on to the summary. You can click **Skip for now: create the project without billing** to look around first, though Google usually refuses Cloud Run and Secret Manager until billing is linked; Soldeck shows which.
+1. **Create a billing account.** Deploying services or databases to Google Cloud needs a billing account. If your account does not have one yet, click **Open Google's free trial page** (Google's free trial gives new accounts free credit and asks for a card). The free trial ends after 90 days or when the $300 credit is used, whichever comes first: resources then stop, and are permanently deleted unless you upgrade to a paid account within 30 days (see [Google's free trial](billing-and-cost.md#googles-free-trial)). Soldeck checks by itself until the new billing account appears and moves on to the summary. You can click **Skip for now: create the project without billing** to look around first, though Google usually refuses Cloud Run and Secret Manager until billing is linked; Soldeck shows which.
 
    ![The Set up billing first step: link to Google's free trial page, automatic check status, Skip for now, and Check now](images/first-time-setup-billing.png)
 

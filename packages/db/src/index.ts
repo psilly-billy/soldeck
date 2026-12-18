@@ -161,9 +161,44 @@ interface VerificationJob {
   verificationId: string;
 }
 
+/** The error says PostgreSQL cannot be reached: it is not running, is restarting, or the connection dropped. */
+export function isDatabaseUnreachable(error: unknown): boolean {
+  const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
+  if (typeof code === 'string' && (/^(ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|EPIPE|57P0[123])$/.test(code) || code.startsWith('08'))) return true;
+  return typeof message === 'string' && /Connection terminated|timeout exceeded when trying to connect/i.test(message);
+}
+
+/**
+ * What the web app and the worker print while their database cannot be reached: one line when it goes, one when
+ * it is back (a pool connects again), instead of a line for every failed query of the queues. Other errors are
+ * printed as before.
+ */
+export function databaseReachabilityLog(log: (line: string) => void = line => console.error(line), now: () => number = Date.now) {
+  let goneSince: number | null = null;
+  return {
+    error(error: unknown, otherwise: string) {
+      if (!isDatabaseUnreachable(error)) return log(otherwise);
+      if (goneSince !== null) return;
+      goneSince = now();
+      log("Soldeck's database cannot be reached. Queued work waits until it is back. Check that Docker is running; "
+        + 'if the database does not come back, stop Soldeck (Ctrl-C) and run pnpm start again: it starts the database container.');
+    },
+    reached() {
+      if (goneSince === null) return;
+      log(`Soldeck's database can be reached again (it could not be reached for ${Math.round((now() - goneSince) / 1000)} s).`);
+      goneSince = null;
+    },
+  };
+}
+
+// One per process: the web app's build can load this module more than once.
+const reachability = ((globalThis as { __soldeckDatabaseReachability?: ReturnType<typeof databaseReachabilityLog> })
+  .__soldeckDatabaseReachability ??= databaseReachabilityLog());
+
 export function createDatabase(connectionString: string, options?: Omit<PoolConfig, 'connectionString'>) {
   const pool = new Pool({ ...options, connectionString });
-  pool.on('error', () => console.error('PostgreSQL connection error'));
+  pool.on('error', error => reachability.error(error, 'PostgreSQL connection error'));
+  pool.on('connect', () => reachability.reached());
   return pool;
 }
 
@@ -269,7 +304,7 @@ export async function migrate(pool: Pool) {
 
 export async function startQueue(connectionString: string, maxConnections?: number) {
   const boss = new PgBoss({ connectionString, ...(maxConnections === undefined ? {} : { max: maxConnections }) });
-  boss.on('error', () => console.error('Cloud Target verification queue error'));
+  boss.on('error', error => reachability.error(error, 'Cloud Target verification queue error'));
   await boss.start();
   try {
     await boss.createQueue(queue);

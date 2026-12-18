@@ -26,11 +26,15 @@ export interface HealthReport {
   schema: { status: 'current' | 'mismatch' | 'unknown'; expectedVersion: number; actualVersion: number | null };
   worker: { status: 'fresh' | 'stale' | 'missing' | 'unknown'; freshnessThresholdSeconds: number };
   authentication: { status: 'configured' | 'misconfigured' };
-  /** `configured` while a Google account is signed in: Soldeck acts as that account. */
-  provisioning?: { status: 'configured' | 'unconfigured' };
+  /** `configured` while a Google account is signed in: Soldeck acts as that account. `unknown` while the database is down. */
+  provisioning?: { status: 'configured' | 'unconfigured' | 'unknown' };
 }
 
 export type WorkerStatus = HealthReport['worker']['status'];
+
+/** What to do while Soldeck's own database is down: System health and the error page say it. */
+export const DATABASE_DOWN_TEXT = "Soldeck's database is not running or cannot be reached. Check that Docker is running. "
+  + 'If the database does not come back, stop Soldeck (Ctrl-C where pnpm start runs) and run pnpm start again: it starts the database container.';
 
 export interface HealthState {
   report: HealthReport | null;

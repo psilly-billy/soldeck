@@ -1,5 +1,6 @@
 // pnpm start — builds the web app when needed, then runs its production server and the worker together with
 // prefixed output. Ctrl-C stops both (a second Ctrl-C forces it; while a change in Google Cloud runs, the first one warns first).
+// First, when this folder's own database container is stopped (a restart of the computer), it starts it (local-tools.ts).
 // Before that, when the web app and worker would upgrade the database's schema, it backs the database up
 // (backup-run.ts) and does not start when that backup fails (SOLDECK_SKIP_BACKUP=1 starts without it).
 // The build: when there is no production build yet, or it was made from other files than the ones in this
@@ -32,7 +33,11 @@ import { basename, dirname, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import { loadRootEnv } from './env.mjs';
 import { unknownSettingLines } from './known-settings';
-import { describeDatabaseUrl, fetchHealth, newAccessLink, portInUse, rootDirFrom, usesComposeDatabase, webPort } from './checks';
+import {
+  checkComposeProject, checkDocker, composeDataVolume, describeDatabaseUrl, fetchHealth, inspectDocker, newAccessLink, portInUse, rootDirFrom, runDocker,
+  usesComposeDatabase, webPort,
+} from './checks';
+import { composeUpDatabase, startStoppedDatabase } from './local-tools';
 import {
   buildState, buildLogPath, lastLines, noteRunningStart, otherRunningStarts, sourceFingerprint, startsDir, writeBuildStamp,
 } from './start-build';
@@ -86,9 +91,22 @@ if (!launcher?.target && await portInUse(port)) {
     : `Port ${port} is already in use. Set SOLDECK_WEB_PORT to a free port in .env, or run pnpm start --port <free port>.`);
   process.exit(1);
 }
+// This folder's own database container is stopped (after a restart of the computer, or `docker stop`): start it.
 if (usesComposeDatabase(env) && !await portInUse(localDatabasePort(env))) {
-  console.error(`PostgreSQL is not running on 127.0.0.1:${localDatabasePort(env)}. Run pnpm setup:local first.`);
-  process.exit(1);
+  const docker = await inspectDocker(env);
+  const dockerProgram = docker.docker!;
+  const started = await startStoppedDatabase(`127.0.0.1:${localDatabasePort(env)}`, {
+    dockerProblem: async () => checkDocker(docker, true).find(result => result.status !== 'pass') ?? null,
+    // The other folder's database is not running, so this folder's settings cannot sign in to it now.
+    otherFolder: async () => (await checkComposeProject(docker, rootDir, env, async () => ({ error: 'not running' })))?.notOurs?.folder ?? null,
+    ownDatabaseExists: async () => !!(await runDocker(dockerProgram, ['compose', '--project-directory', rootDir, 'ps', '-a', '-q'])).stdout
+      || await composeDataVolume(dockerProgram, rootDir) === 'existing',
+    composeUp: () => composeUpDatabase(dockerProgram, rootDir, { quiet: true }),
+  }, line => console.log(line));
+  if (!started.ok) {
+    for (const line of started.lines) console.error(line);
+    process.exit(1);
+  }
 }
 
 const color = !!process.stdout.isTTY && !process.env.NO_COLOR;

@@ -1,6 +1,6 @@
 import { inject, expect, test } from 'vitest';
 import { heartbeatErrorReason, heartbeatFailureLog, startHeartbeat } from '../apps/worker/src/heartbeat';
-import { createDatabase, migrate } from '../packages/db/src/index';
+import { createDatabase, databaseReachabilityLog, isDatabaseUnreachable, migrate } from '../packages/db/src/index';
 import { createTestDatabase } from './test-database';
 import { WAIT_TIME_MS } from './wait-time';
 
@@ -77,4 +77,27 @@ test('a running heartbeat says why it fails, once, and says when it works again'
     await admin.end();
     await database.drop();
   }
+});
+
+test('a database that cannot be reached is one line when it goes and one when it is back, not a line per failed query', () => {
+  let clock = 1_000_000;
+  const lines: string[] = [];
+  const log = databaseReachabilityLog(line => lines.push(line), () => clock);
+  const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5439'), { code: 'ECONNREFUSED' });
+  log.reached();
+  expect(lines).toEqual([]);
+  for (let i = 0; i < 50; i++) log.error(refused, 'Cloud Target verification queue error');
+  log.error(new Error('Connection terminated unexpectedly'), 'PostgreSQL connection error');
+  expect(lines).toEqual(["Soldeck's database cannot be reached. Queued work waits until it is back. Check that Docker is running; "
+    + 'if the database does not come back, stop Soldeck (Ctrl-C) and run pnpm start again: it starts the database container.']);
+  expect(lines[0]).not.toContain('5439');
+  clock += 42_000;
+  log.reached();
+  log.reached();
+  expect(lines.slice(1)).toEqual(["Soldeck's database can be reached again (it could not be reached for 42 s)."]);
+  // Other errors are printed as before.
+  log.error(Object.assign(new Error('relation "x" does not exist'), { code: '42P01' }), 'Cloud Target verification queue error');
+  expect(lines.at(-1)).toBe('Cloud Target verification queue error');
+  expect([57, 'admin', null].map(isDatabaseUnreachable)).toEqual([false, false, false]);
+  expect(isDatabaseUnreachable(Object.assign(new Error('terminating connection due to administrator command'), { code: '57P01' }))).toBe(true);
 });

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { samePath } from '../scripts/soldeck/checks';
 import { buildCommand, startCommands } from '../scripts/soldeck/start-commands';
+import { startStoppedDatabase, type StoppedDatabaseSteps } from '../scripts/soldeck/local-tools';
 
 const rootDir = join(__dirname, '..');
 const script = (app: string, name: string) =>
@@ -60,5 +61,59 @@ describe('samePath (Compose working_dir vs this checkout)', () => {
   test('POSIX paths compare exactly', () => {
     expect(samePath('/home/me/soldeck/', '/home/me/soldeck', 'linux')).toBe(true);
     expect(samePath('/home/me/Soldeck', '/home/me/soldeck', 'linux')).toBe(false);
+  });
+});
+
+describe('pnpm start with the database container stopped (after a restart of the computer)', () => {
+  const address = '127.0.0.1:5439';
+  const run = async (overrides: Partial<StoppedDatabaseSteps>) => {
+    const calls: string[] = [];
+    const printed: string[] = [];
+    const answer = await startStoppedDatabase(address, {
+      dockerProblem: async () => null,
+      otherFolder: async () => null,
+      ownDatabaseExists: async () => true,
+      composeUp: () => { calls.push('up'); return { ok: true, output: '' }; },
+      ...overrides,
+    }, line => printed.push(line));
+    return { answer, calls, printed };
+  };
+
+  test("starts this folder's container, says so in one line, and goes on", async () => {
+    const { answer, calls, printed } = await run({});
+    expect(answer).toEqual({ ok: true });
+    expect(calls).toEqual(['up']);
+    expect(printed).toEqual(["PostgreSQL was not running on 127.0.0.1:5439: starting this folder's database container (docker compose up -d --wait)."]);
+  });
+
+  test('says when Docker is not running, and what to do, without starting anything', async () => {
+    const { answer, calls } = await run({
+      dockerProblem: async () => ({
+        title: 'Docker', status: 'fail', detail: 'installed but the Docker daemon is not running',
+        fix: ['Start Docker Desktop (Linux: `sudo systemctl start docker`), then run this command again'],
+      }),
+    });
+    expect(calls).toEqual([]);
+    expect(answer).toEqual({ ok: false, lines: [
+      'PostgreSQL is not running on 127.0.0.1:5439, and Soldeck cannot start it without Docker. Docker: installed but the Docker daemon is not running.',
+      'Start Docker Desktop (Linux: `sudo systemctl start docker`), then run pnpm start again',
+    ] });
+  });
+
+  test("never starts another folder's container, and never creates a database that was not set up", async () => {
+    const shared = await run({ otherFolder: async () => '/home/ada/soldeck' });
+    expect(shared.calls).toEqual([]);
+    expect(shared.answer.ok || shared.answer.lines[0]).toContain('uses the database container of /home/ada/soldeck, so it is not started from here');
+    const never = await run({ ownDatabaseExists: async () => false });
+    expect(never.calls).toEqual([]);
+    expect(never.answer.ok || never.answer.lines[0]).toContain('Run pnpm setup:local first');
+  });
+
+  test("a container that does not start shows the end of Compose's output", async () => {
+    const { answer } = await run({ composeUp: () => ({ ok: false, output: 'Container x  Starting\nError response from daemon: port is already allocated' }) });
+    expect(answer).toEqual({ ok: false, lines: [
+      'The database container did not start:', 'Container x  Starting', 'Error response from daemon: port is already allocated',
+      'See docker compose logs postgres, then run pnpm start again.',
+    ] });
   });
 });
