@@ -20,7 +20,9 @@ const recorded = before as Record<string, { requests: number; seen: unknown }>;
 describe('one sync reads each listing once and shows what it showed before', () => {
   test.each(Object.keys(SYNC_SCENARIOS))('%s', async name => {
     const { seen, sent, failed } = await runSync(code, SYNC_SCENARIOS[name]!);
-    expect(seen).toEqual(corrected(recorded[name]!.seen, SYNC_SCENARIOS[name]!));
+    // `cpuAlwaysAllocated` of a service is read since the recording (the cost of minimum instances needs it).
+    const comparable = JSON.parse(JSON.stringify(seen, (key, value) => key === 'cpuAlwaysAllocated' ? undefined : value));
+    expect(comparable).toEqual(corrected(recorded[name]!.seen, SYNC_SCENARIOS[name]!));
     // No listing is asked twice, apart from one Google failed in a way a retry may mend (503 here):
     // the other scan asks again, as it would have alone (and each retry counts).
     const repeated = sent.filter((request, index) => sent.indexOf(request) !== index);
