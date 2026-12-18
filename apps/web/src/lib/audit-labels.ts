@@ -3,6 +3,9 @@
  * Filter values sent to the API always stay the raw database enum strings.
  */
 
+/** Internal grouping actions written behind the scenes; omitted from Activity's merged timeline and Action filter. */
+export const INTERNAL_APPLICATION_ACTIONS = ['application_created', 'application_renamed', 'application_deleted'] as const;
+
 const ACTION_LABELS: Record<string, string> = {
   // Projects (cloud targets)
   registered: 'Connect project',
@@ -50,10 +53,10 @@ const ACTION_LABELS: Record<string, string> = {
   cloud_audit_requested: 'Request cost scan',
   cloud_audit_completed: 'Run cost scan',
 
-  // Environments (legacy application_* entries map to Environment labels)
-  application_created: 'Create environment',
-  application_renamed: 'Rename environment',
-  application_deleted: 'Delete environment',
+  // Environments (internal application_* entries stay distinct from environment_* when raw steps are shown)
+  application_created: 'Create environment group',
+  application_renamed: 'Rename environment group',
+  application_deleted: 'Delete environment group',
   environment_created: 'Create environment',
   environment_renamed: 'Rename environment',
   environment_deleted: 'Delete environment',

@@ -134,7 +134,7 @@ export function environmentStatePrefix(
   target: Pick<EnvironmentStateArtifactScope, 'organizationId' | 'environmentId'>,
 ): string {
   if (![target.organizationId, target.environmentId].every(id => /^[a-zA-Z0-9_-]+$/.test(id))) {
-    throw new Error('Invalid Soldeck Organization or Environment ID.');
+    throw new Error('Invalid Soldeck record scope or Environment ID.');
   }
   return `soldeck/${target.organizationId}/${target.environmentId}`;
 }

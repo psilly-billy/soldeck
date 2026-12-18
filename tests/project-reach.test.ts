@@ -401,7 +401,7 @@ describe('the browser', () => {
   test('keys that carry a project are forgotten when the account changes; preferences stay', () => {
     const data = new Map<string, string>([
       ['soldeck-theme', 'dark'], ['soldeck-default-region', 'europe-west1'], ['soldeck-sensitive', '{}'],
-      ['soldeck-legacy-operator-dismissed:example-only-a', '1'], ['soldeck-project-creation-dismissed', randomUUID()],
+      ['soldeck-project-creation-dismissed', randomUUID()],
     ]);
     const storage = {
       get length() { return data.size; },

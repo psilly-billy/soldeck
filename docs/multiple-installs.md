@@ -31,7 +31,7 @@ flowchart TD
 When you create an environment, Soldeck gives it a random id. That id is the only thing that keeps two installs apart. The organisation id is the same fixed value on every install.
 
 - **State paths.** Soldeck stores OpenTofu state (the record of what it deployed), state locks, saved change previews and the IAM ledger under the environment id (`soldeck/<org>/<environment>/…` and `soldeck-artifacts/…/<environment>/…`). Two separate installs never write to the same object.
-- **Labels.** Every resource Soldeck creates carries `managed-by=soldeck`, `soldeck-org`, `soldeck-env=<environment id>` and (from schema version 47) `soldeck-install=<install id>`. When `soldeck-install` is present, it decides which install owns the resource.
+- **Labels.** Every resource Soldeck creates carries `managed-by=soldeck`, `soldeck-org`, `soldeck-env=<environment id>` and `soldeck-install=<install id>`. When `soldeck-install` is present, it decides which install owns the resource.
 - **Locks and history.** Every Soldeck lock, operation, audit entry and API lock lives inside that install's own database. There is no shared lock between installs. Project and bucket IAM writes are protected only by GCP etags (version tags that prevent conflicting updates).
 
 ## What they share

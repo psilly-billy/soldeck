@@ -145,14 +145,6 @@ The launch form lists the setup under **Database setup**, and the preview says i
 
 **Cost of the secrets.** The first 6 active secret versions in a billing account are free, then about $0.06 a month each. The launch keeps one version per secret it fills, and the cost estimate counts them.
 
-### Blueprints launched before this version
-
-Blueprints launched with an older version of Soldeck are not changed: their database has no app user, and their secrets stay empty. To connect one by hand:
-
-1. On `<prefix>-db`, open **Connections** and create a user and a logical database.
-2. Create a secret with the value the app reads (the password, or a `DATABASE_URL` as above), bind it to the main service and give it the **Variable name** the app reads, for example `DB_POSTGRESDB_PASSWORD` or `DATABASE_URL` ([Secrets](secrets.md)).
-3. n8n: give `<prefix>-encryption-key` a long random value under `N8N_ENCRYPTION_KEY`, set the plain variables from the table above on `<prefix>-n8n`, and turn on **CPU always allocated** ([Services](services.md)). Umami: end its `DATABASE_URL` with `?sslmode=require&uselibpqcompat=true`, create a secret with a long random value under `APP_SECRET`, then deploy the image with **Stage image**.
-
 ### How the main service calls the second one
 
 In "API with async worker" and "Webhook receiver", the main service finds the second one's address in `SOLDECK_SERVICE_URL_<PREFIX>_WORKER` (`_PROCESSOR` for "Webhook receiver"), for example `SOLDECK_SERVICE_URL_SHOP_WORKER` for the prefix `shop`. The value is `https://<name>-<project number>.<region>.run.app`.

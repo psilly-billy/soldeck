@@ -62,7 +62,7 @@ How coverage errors are recorded:
 
 - Coverage entries separate an explicitly disabled API (`api_disabled`) from a denied request, an unavailable endpoint and a failed request. An API that is off shows only as disabled, for every source, Cloud Run's regional sources included, whichever error format Google answers in.
 - Regional failures keep their scope and reason, while regions that succeed still add their resources to the map.
-- Raw provider error bodies are never saved in the snapshot. Older snapshots without structured reasons keep showing their original coverage messages until the next sync.
+- Raw provider error bodies are never saved in the snapshot.
 
 ### Regions that answer "Permission denied"
 
@@ -72,8 +72,6 @@ Google answers some regions with "Permission denied on 'locations/REGION' (or it
 
 - When no location policy applies, those regions are read as complete and empty. On the map they show as "Not opened to this project by Google" and are not a gap.
 - When a location policy applies, or Soldeck cannot read it, each such region is a named gap: "Closed by a location policy", with "Not read: closed to this project by a location policy." The source counts as not fully read, resources found there earlier are kept, and "Delete project" says it may not show everything.
-
-Maps saved before this rule keep the label they had, "Not available under organisation policy", until the next sync.
 
 Enabling APIs or changing IAM is separate from syncing the map.
 

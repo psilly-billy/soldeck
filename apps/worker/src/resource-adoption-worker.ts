@@ -83,7 +83,7 @@ async function currentEnvironment(client: PoolClient, change: OwnershipChange) {
   const environment = await readOwnershipEnvironment(client, change.organizationId, change.environmentId, true);
   if (environment.disconnected || environment.target !== change.cloudTargetId ||
       environment.project !== change.identity.projectId || environment.region !== change.identity.region) {
-    throw new StaleOwnershipPreview('The Cloud Target changed. Request a new preview.');
+    throw new StaleOwnershipPreview('The project changed. Request a new preview.');
   }
   return environment;
 }

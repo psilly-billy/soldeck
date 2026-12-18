@@ -68,7 +68,7 @@ export function unknownSoldeckSettings(env: Env): string[] {
 export function unknownSettingLines(env: Env): string[] {
   return unknownSoldeckSettings(env).map(name => {
     if (REMOVED_SOLDECK_SETTINGS.includes(name)) {
-      return `Warning: ${name} is set, but this version of Soldeck no longer reads it, so it has no effect. You can remove it (see docs/upgrading.md).`;
+      return `Warning: ${name} is set, but this version of Soldeck no longer reads it, so it has no effect. You can remove it.`;
     }
     const near = closest(name);
     const hint = near.length ? ` Did you mean ${near.join(' or ')}?` : '';

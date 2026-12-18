@@ -18,7 +18,7 @@ import {
   EMPTY_ACTIVITY_FILTERS, activityPageQuery, type ActivityFilters, type ActivityPage,
 } from '@/lib/activity';
 import {
-  actionsForCategory, actionsWithSameLabel, auditActionCategory, auditActionFilterLabel, auditOutcomeLabel, type ActivityCategory,
+  INTERNAL_APPLICATION_ACTIONS, actionsForCategory, actionsWithSameLabel, auditActionCategory, auditActionFilterLabel, auditOutcomeLabel, type ActivityCategory,
 } from '@/lib/audit-labels';
 import {
   INSPECT_PARAM, LEGACY_OPERATION_PARAM, parseInspectParam, readableInspectQuery, serializeInspectTarget,
@@ -28,7 +28,7 @@ import { InspectorSheet } from './inspector';
 import { useActivityFeed } from './use-activity-feed';
 import { inspectEvent, isEventInspected, useInspector } from './use-inspector';
 
-const LEGACY_INTERNAL_ACTIONS = new Set(['application_created', 'application_renamed', 'application_deleted']);
+const LEGACY_INTERNAL_ACTIONS = new Set<string>(INTERNAL_APPLICATION_ACTIONS);
 
 type ProjectOption = AuditLogFilterOptions['cloudTargets'][number];
 

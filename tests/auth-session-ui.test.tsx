@@ -54,12 +54,13 @@ describe('AppShell: the signed-in Google account', () => {
     expect(within(primaryNav).queryByRole('link', { name: /health|status/i })).toBeNull();
   });
 
-  it('shows no account menu while signed out', async () => {
+  it('shows no account menu or organization badge while signed out', async () => {
     const calls = stubFetch(() => Response.json({ ...SESSION, signedIn: false }));
     render(<AppShell><div>Body</div></AppShell>);
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     await act(async () => {});
     expect(screen.queryByRole('button', { name: /Account menu/ })).toBeNull();
+    expect(screen.queryByText(/Organization/i)).toBeNull();
   });
 
   it('the menu offers Sign out, Switch account and Revoke', async () => {

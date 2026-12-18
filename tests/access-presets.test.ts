@@ -150,8 +150,8 @@ describe('parseIamMemberAccessRequest', () => {
 });
 
 describe('buildAccessMembers', () => {
-  const execution = 'serviceAccount:soldeck-operator@proj.iam.gserviceaccount.com';
-  const system = [{ email: 'soldeck-operator@proj.iam.gserviceaccount.com', reason: 'Soldeck uses this account.' }];
+  const execution = 'serviceAccount:soldeck-github-webhook@proj.iam.gserviceaccount.com';
+  const system = [{ email: 'soldeck-github-webhook@proj.iam.gserviceaccount.com', reason: 'Soldeck uses this account.' }];
   const rows = buildAccessMembers([
     { role: 'roles/viewer', members: ['user:zed@example.com', 'group:team@example.com', 'serviceAccount:app@proj.iam.gserviceaccount.com'] },
     { role: 'roles/run.admin', members: [execution, 'serviceAccount:service-123@gcp-sa-run.iam.gserviceaccount.com'] },
@@ -165,7 +165,7 @@ describe('buildAccessMembers', () => {
       ['people', 'team@example.com'],
       ['people', 'zed@example.com'],
       ['serviceAccounts', 'app@proj.iam.gserviceaccount.com'],
-      ['serviceAccounts', 'soldeck-operator@proj.iam.gserviceaccount.com'],
+      ['serviceAccounts', 'soldeck-github-webhook@proj.iam.gserviceaccount.com'],
       ['google', 'service-123@gcp-sa-run.iam.gserviceaccount.com'],
     ]);
   });
@@ -174,7 +174,7 @@ describe('buildAccessMembers', () => {
     const byName = Object.fromEntries(rows.map(row => [row.name, row]));
     expect(byName['zed@example.com']).toMatchObject({ presetLabel: 'Viewer', kind: 'user', removeOnly: false, caution: null });
     expect(byName['owner@example.com']).toMatchObject({ presetLabel: 'Owner', isOwner: true, removeOnly: false });
-    expect(byName['soldeck-operator@proj.iam.gserviceaccount.com'])
+    expect(byName['soldeck-github-webhook@proj.iam.gserviceaccount.com'])
       .toMatchObject({ system: true, removeOnly: false, caution: 'Soldeck uses this account.' });
     expect(byName['service-123@gcp-sa-run.iam.gserviceaccount.com']).toMatchObject({ removeOnly: false, caution: expect.stringMatching(/Managed by Google/) });
     expect(rows.every(row => !('lockReason' in row))).toBe(true);

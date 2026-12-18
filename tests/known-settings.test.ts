@@ -26,7 +26,7 @@ describe('a SOLDECK_ setting Soldeck does not read', () => {
 
   test('a removed setting says it is no longer read', () => {
     expect(unknownSettingLines({ SOLDECK_AUTH_MODE: 'oidc' })).toEqual(['Warning: SOLDECK_AUTH_MODE is set, but this version of '
-      + 'Soldeck no longer reads it, so it has no effect. You can remove it (see docs/upgrading.md).']);
+      + 'Soldeck no longer reads it, so it has no effect. You can remove it.']);
   });
 
   test('a worker started on its own warns; under pnpm start (which warned already) it does not', async () => {

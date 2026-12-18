@@ -98,7 +98,7 @@ export async function runDeploymentWorker(pool: Pool, boss: PgBoss, deployPort: 
               const installation = await client.query('SELECT 1 FROM github_app_installations WHERE id = $1 AND organization_id = $2',
                 [githubInstallationId, organizationId]);
               if (!installation.rowCount || !githubRepositoryId) {
-                throw new DeploymentConflict('The GitHub App installation is no longer connected to this organization.');
+                throw new DeploymentConflict('The GitHub App installation is no longer connected to Soldeck.');
               }
             }
             const current = await findEnvironment(client, organizationId, deployment.environmentId);

@@ -27,8 +27,6 @@ export const SOLDECK_SYSTEM_LABEL = 'soldeck-system';
 export const SOLDECK_STATE_BUCKET_PURPOSE = 'soldeck-state';
 /** `capability.code` of a bucket detail that is part of Soldeck (information for the UI; never a refusal). */
 export const SOLDECK_SYSTEM_RESOURCE_CODE = 'soldeck_system_resource';
-/** The service account id older Soldeck versions used; kept here as well as in index.ts to avoid an import cycle. */
-const OPERATOR_SERVICE_ACCOUNT_ID = 'soldeck-operator';
 
 export type SystemResourceRole = 'state_bucket' | 'github_source_bucket' | 'artifact_repository' | 'service_account'
   /** Any other resource carrying a `soldeck-system` or `soldeck-purpose` label. */
@@ -79,7 +77,7 @@ export interface SystemResourceConfig {
   githubSourceBucket: string | null;
   /** `SOLDECK_ARTIFACT_REPOSITORY`, default `soldeck`. */
   artifactRepository: string;
-  /** Service account ids (the part before `@`): the operator plus the GitHub receivers, plus `SOLDECK_SYSTEM_SERVICE_ACCOUNTS`. */
+  /** Service account ids (the part before `@`): the GitHub receivers, plus `SOLDECK_SYSTEM_SERVICE_ACCOUNTS`. */
   serviceAccountIds: string[];
   /** `SOLDECK_GITHUB_WEBHOOK_SERVICE` (comma-separated), default `soldeck-github-webhook`: Cloud Run service names. */
   githubWebhookServices: string[];
@@ -132,7 +130,7 @@ export function systemResourceConfigFromEnv(env: Env = process.env): SystemResou
     stateBucket: env.SOLDECK_STATE_BUCKET?.trim() || null,
     githubSourceBucket: env.SOLDECK_GITHUB_APP_SOURCE_BUCKET?.trim() || null,
     artifactRepository: soldeckArtifactRepository(env),
-    serviceAccountIds: [...new Set([OPERATOR_SERVICE_ACCOUNT_ID, ...githubReceivers, ...list(env.SOLDECK_SYSTEM_SERVICE_ACCOUNTS)])],
+    serviceAccountIds: [...new Set([...githubReceivers, ...list(env.SOLDECK_SYSTEM_SERVICE_ACCOUNTS)])],
     githubWebhookServices: githubWebhookServices(env),
     githubWebhookProjects: githubWebhookProjects(env),
   };
@@ -185,10 +183,6 @@ export function stateBucketStillInUseReason(movedTo: string | null): string {
   return `${movedTo ? `Soldeck's records for this project moved to ${movedTo}. ` : ''}`
     + 'Soldeck still keeps records in this bucket, so deleting or emptying it would break Soldeck.';
 }
-
-/** The account older Soldeck versions worked through. Recognised so the Access page can say what it is. */
-const LEGACY_OPERATOR_REASON = 'Older versions of Soldeck used this service account to work in this project. '
-  + 'Soldeck no longer uses it. Remove it once nothing else needs it.';
 
 function system(role: SystemResourceRole): SystemResource {
   return { role, label: role === 'holds_state' ? HOLDS_SOLDECK_STATE_LABEL : SYSTEM_RESOURCE_LABEL, reason: reasons[role] };
@@ -275,7 +269,6 @@ export function classifySystemResource(subject: SystemResourceSubject, config: S
   }
   if (kind === 'service_account') {
     const id = serviceAccountIdOf(name);
-    if (id === OPERATOR_SERVICE_ACCOUNT_ID) return { ...system('service_account'), reason: LEGACY_OPERATOR_REASON };
     if (id && config.serviceAccountIds.includes(id)) return system('service_account');
     return hasSystemLabel(labels) ? system('service_account') : null;
   }
@@ -326,6 +319,5 @@ export function systemResourceWarning(resource: SystemResource, action: string, 
     };
   }
   if (RECORD_ROLES.has(resource.role)) return { code: 'state_bucket', message: resource.reason };
-  if (resource.reason === LEGACY_OPERATOR_REASON) return { code: 'system_resource', message: resource.reason };
   return { code: 'system_resource', message: `This is part of Soldeck. ${resource.reason} Are you sure you want to ${action}?` };
 }

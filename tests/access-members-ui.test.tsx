@@ -16,7 +16,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const execution = 'serviceAccount:soldeck-operator@example-project.iam.gserviceaccount.com';
+const execution = 'serviceAccount:soldeck-github-webhook@example-project.iam.gserviceaccount.com';
 const agent = 'serviceAccount:service-123456789012@gcp-sa-run.iam.gserviceaccount.com';
 const observed = '2026-12-02T12:00:00.000Z';
 
@@ -24,7 +24,7 @@ const baseIam: CloudTargetIam = {
   cloudTargetId: 'target-1',
   projectId: 'example-project',
   systemServiceAccounts: [{
-    email: 'soldeck-operator@example-project.iam.gserviceaccount.com', role: 'service_account', label: 'Soldeck system',
+    email: 'soldeck-github-webhook@example-project.iam.gserviceaccount.com', role: 'service_account', label: 'Soldeck system',
     reason: 'Soldeck uses this account. Removing its access can stop Soldeck from working.',
   }],
   onboardingRequired: false,

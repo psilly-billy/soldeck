@@ -5,9 +5,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  Activity, Building2, ChevronDown, Cloud, Eye, EyeOff, History, Layers, LogOut, Moon, RefreshCw, Settings, ShieldCheck, ShieldOff, Sun, UserCheck,
+  Activity, ChevronDown, Cloud, Eye, EyeOff, History, Layers, LogOut, Moon, RefreshCw, Settings, ShieldCheck, ShieldOff, Sun, UserCheck,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import {
@@ -312,11 +311,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             {dark ? <Sun size={13} aria-hidden="true" /> : <Moon size={13} aria-hidden="true" />}
             <span className="collapsible-label">{dark ? 'Light' : 'Night'}</span>
           </Button>
-          {session ? (
-            <AccountMenu session={session} />
-          ) : (
-            <Badge variant="outline" className="gap-2 px-3 py-1.5 font-normal"><Building2 size={13} aria-hidden="true" /><span className="sr-only">Organization: </span>Soldeck</Badge>
-          )}
+          {session && <AccountMenu session={session} />}
         </div>
       </header>
       <WorkerStoppedNotice />

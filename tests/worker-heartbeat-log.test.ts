@@ -86,7 +86,7 @@ test('a database that cannot be reached is one line when it goes and one when it
   const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5439'), { code: 'ECONNREFUSED' });
   log.reached();
   expect(lines).toEqual([]);
-  for (let i = 0; i < 50; i++) log.error(refused, 'Cloud Target verification queue error');
+  for (let i = 0; i < 50; i++) log.error(refused, 'Project connection check queue error');
   log.error(new Error('Connection terminated unexpectedly'), 'PostgreSQL connection error');
   expect(lines).toEqual(["Soldeck's database cannot be reached. Queued work waits until it is back. Check that Docker is running; "
     + 'if the database does not come back, stop Soldeck (Ctrl-C) and run pnpm start again: it starts the database container.']);
@@ -96,8 +96,8 @@ test('a database that cannot be reached is one line when it goes and one when it
   log.reached();
   expect(lines.slice(1)).toEqual(["Soldeck's database can be reached again (it could not be reached for 42 s)."]);
   // Other errors are printed as before.
-  log.error(Object.assign(new Error('relation "x" does not exist'), { code: '42P01' }), 'Cloud Target verification queue error');
-  expect(lines.at(-1)).toBe('Cloud Target verification queue error');
+  log.error(Object.assign(new Error('relation "x" does not exist'), { code: '42P01' }), 'Project connection check queue error');
+  expect(lines.at(-1)).toBe('Project connection check queue error');
   expect([57, 'admin', null].map(isDatabaseUnreachable)).toEqual([false, false, false]);
   expect(isDatabaseUnreachable(Object.assign(new Error('terminating connection due to administrator command'), { code: '57P01' }))).toBe(true);
 });

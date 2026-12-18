@@ -9,11 +9,11 @@ const config = systemResourceConfigFromEnv({
 } as unknown as NodeJS.ProcessEnv);
 
 describe('Soldeck system resources', () => {
-  it('reads the configuration from the environment, always including the operator account', () => {
+  it('reads the configuration from the environment', () => {
     expect(config.stateBucket).toBe('acme-soldeck-state');
     expect(config.artifactRepository).toBe('soldeck');
     expect(config.serviceAccountIds).toEqual(expect.arrayContaining([
-      'soldeck-operator', 'soldeck-github-webhook', 'soldeck-github-app-receiver',
+      'soldeck-github-webhook', 'soldeck-github-app-receiver',
     ]));
     const custom = systemResourceConfigFromEnv({
       SOLDECK_ARTIFACT_REPOSITORY: 'images',
@@ -21,7 +21,7 @@ describe('Soldeck system resources', () => {
       SOLDECK_SYSTEM_SERVICE_ACCOUNTS: 'extra-system-sa',
     } as unknown as NodeJS.ProcessEnv);
     expect(custom.artifactRepository).toBe('images');
-    expect(custom.serviceAccountIds).toEqual(expect.arrayContaining(['soldeck-operator', 'hook-receiver-sa', 'extra-system-sa']));
+    expect(custom.serviceAccountIds).toEqual(expect.arrayContaining(['hook-receiver-sa', 'extra-system-sa']));
     expect(custom.serviceAccountIds).not.toContain('soldeck-github-webhook');
     expect(soldeckArtifactRepository({} as unknown as NodeJS.ProcessEnv)).toBe('soldeck');
   });
@@ -48,7 +48,6 @@ describe('Soldeck system resources', () => {
     expect(classifySystemResource({ projectId: 'p', kind: 'service', name: 'api', labels: { 'soldeck-system': '' } }, config)?.role)
       .toBe('labelled');
     expect(classifySystemResource({ projectId: 'p', kind: 'bucket', name: 'uploads', labels: { team: 'web' } }, config)).toBeNull();
-    expect(classifySystemResource({ projectId: 'p', kind: 'service', name: 'soldeck-operator' }, config)).toBeNull();
   });
 
   it('recognises the artifact repository and system service accounts by id', () => {
@@ -57,7 +56,7 @@ describe('Soldeck system resources', () => {
     }, config)?.role).toBe('artifact_repository');
     expect(classifySystemResource({ projectId: 'p', kind: 'artifact_repository', name: 'web-images' }, config)).toBeNull();
     for (const member of [
-      'serviceAccount:soldeck-operator@my-project.iam.gserviceaccount.com',
+      'serviceAccount:soldeck-github-webhook@my-project.iam.gserviceaccount.com',
       'soldeck-github-webhook@other-project.iam.gserviceaccount.com',
       'projects/p/serviceAccounts/soldeck-github-app-receiver@my-project.iam.gserviceaccount.com',
     ]) {
@@ -67,7 +66,7 @@ describe('Soldeck system resources', () => {
       projectId: 'p', kind: 'service_account', name: 'serviceAccount:web-runtime@my-project.iam.gserviceaccount.com',
     }, config)).toBeNull();
     // A user that merely shares the name is not a service account.
-    expect(serviceAccountIdOf('user:soldeck-operator@example.com')).toBeNull();
+    expect(serviceAccountIdOf('user:soldeck-github-webhook@example.com')).toBeNull();
   });
 
   it('recognises the GitHub webhook Cloud Run service by its exact configured name', () => {
@@ -163,14 +162,5 @@ describe('Soldeck system resources', () => {
     for (const warning of [systemResourceWarning(bucket, 'x', 'p'), systemResourceWarning(repository, 'x')]) {
       expect(warning.message).not.toMatch(/—|can't|refuse/i);
     }
-  });
-
-  it('describes soldeck-operator as the account older versions used, no longer used', () => {
-    const operator = classifySystemResource({
-      projectId: 'p', kind: 'service_account', name: 'serviceAccount:soldeck-operator@my-project.iam.gserviceaccount.com',
-    }, config)!;
-    expect(operator.reason).toBe('Older versions of Soldeck used this service account to work in this project. '
-      + 'Soldeck no longer uses it. Remove it once nothing else needs it.');
-    expect(systemResourceWarning(operator, 'remove its access')).toEqual({ code: 'system_resource', message: operator.reason });
   });
 });

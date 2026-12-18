@@ -111,7 +111,6 @@ function guardedWriteSites(source: string): number {
 
 const GUARDED_WRITES: Record<string, { sites: number; why: string }> = {
   'packages/gcp/src/gcp-iam.ts': { sites: 1, why: "setProjectPolicy: the etag of the policy the IAM page showed; 409/412 is 'Project IAM policy changed. Refresh and retry.'" },
-  'packages/gcp/src/gcp-legacy-operator.ts': { sites: 2, why: 'project and bucket policy: read first, refused without an etag; 409/412 reads again and recomputes (POLICY_ATTEMPTS)' },
   'packages/gcp/src/gcp-day2-operations-adapter.ts': { sites: 2, why: 'bucket grants (read first, refused without an etag, 409/412 reads again) and the Cloud Run traffic change (etag of the prepared read; 409/412 is "the Service changed. Refresh")' },
   'packages/gcp/src/gcp-deployment-adapter.ts': { sites: 1, why: 'rollout traffic steps: the same requestJson and etag rule as the Cloud Run traffic change' },
   'packages/gcp/src/image-cleanup.ts': { sites: 1, why: 'old revision delete: no etag (Cloud Run ignores one there); guarded by a fresh read of its service right before it and by Cloud Run refusing the latest or a serving revision; a retry that finds it gone (404) counts it as deleted' },

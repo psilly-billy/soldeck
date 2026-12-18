@@ -26,7 +26,7 @@ A new database starts with **Deletion protection** and **Point-in-time recovery*
 - **Deletion protection**: while it is on, Google Cloud refuses to delete the database and its read replicas, whoever asks (Soldeck, the Cloud Console or gcloud). You can turn it off when you create the database.
 - **Point-in-time recovery**: lets you restore or clone the database as it was at any moment of the last few days, not only at the last daily backup. No extra monthly charge: since January 2023 Google keeps the recovery logs in Cloud Storage at no added cost; a few copies also stay on the database disk you already pay for. It needs automated backups (a new database without backups gets it off). Turning it on or off on a running database restarts it. Source: Google's [Restore an instance](https://cloud.google.com/sql/docs/postgres/backup-recovery/restore) page, "Log storage for point-in-time recovery".
 
-A database created before these defaults keeps what it has. Saving it from the form keeps the values the form shows, and an API request that leaves either setting out keeps the stored value.
+Saving an existing database from the form keeps the values the form shows, and an API request that leaves either setting out keeps the stored value.
 
 ### Storage growth limit
 
@@ -35,7 +35,6 @@ Cloud SQL storage can grow but never shrink. Without a limit, a runaway (a log t
 - Change the limit at any time, or set `0` for no limit. The form and preview show what the disk costs at the limit.
 - When the disk reaches the limit it stops growing. A database whose disk is full can go offline, so raise the limit in time; the database page shows the disk size.
 - An edit that does not name a limit keeps the database's own. An edit that makes the disk larger than its limit is refused; raise the limit too.
-- A database created before this default with no limit keeps none. Every change preview of its environment says so ("storage increases on its own with no limit, as before"), and so does the database page.
 - Read replicas grow with their primary, up to the same limit (or their own size when larger).
 - A clone gets the limit you enter under **Clone to a new instance**, or by default twice the clone's disk size, at least 100 GB. Enter `0` for no limit. The clone's preview names it.
 

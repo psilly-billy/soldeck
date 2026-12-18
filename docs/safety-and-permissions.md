@@ -56,7 +56,7 @@ Soldeck keeps the answer for 15 minutes. After someone grants you a role, click 
 
 ## Reviewing and approving changes
 
-Each environment has the setting **Review changes to resources before they are applied**: on by default for new environments, always on for Protected ones. Change it in the environment's **Settings** under **Change protection**; turning it off asks you to confirm, and Activity records it. An environment made before this setting existed keeps applying at once until you turn it on.
+Each environment has the setting **Review changes to resources before they are applied**: on by default for new environments, always on for Protected ones. Change it in the environment's **Settings** under **Change protection**; turning it off asks you to confirm, and Activity records it.
 
 ### Approve a change
 

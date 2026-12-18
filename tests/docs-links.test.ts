@@ -49,7 +49,8 @@ function markdownUnder(base: string, directory: string, only?: string): string[]
 function checkedFiles(): string[] {
   return [
     ...TOP_LEVEL.filter(file => existsSync(join(root, file))),
-    ...markdownUnder(root, 'docs'),
+    // Archived pre-release history stays as written and may link to sections removed from live docs.
+    ...markdownUnder(root, 'docs').filter(file => !file.startsWith('docs/history/')),
     ...markdownUnder(root, 'infra', 'README.md'),
   ].sort();
 }

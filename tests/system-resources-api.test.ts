@@ -24,7 +24,7 @@ const SYSTEM = { status: 409, code: 'confirmation_required', warnings: [expect.o
 
 function configFor(stateBucket: string | null): SystemResourceConfig {
   return {
-    stateBucket, githubSourceBucket: null, artifactRepository: 'soldeck', serviceAccountIds: ['soldeck-operator'],
+    stateBucket, githubSourceBucket: null, artifactRepository: 'soldeck', serviceAccountIds: ['soldeck-github-webhook'],
     githubWebhookServices: ['soldeck-github-webhook'],
   };
 }

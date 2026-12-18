@@ -83,7 +83,7 @@ Soldeck takes two kinds of backup by itself, with the same `pg_dump` that `pnpm 
 - `v<N>` in a pre-upgrade backup is the schema version the backup holds. Restore it with a Soldeck version that uses that schema version.
 - A backup you took with `pnpm backup` counts as the day's backup, so the worker does not take another one on top.
 - Old automatic backups are deleted after each new automatic backup, and only among the backups of the database Soldeck uses now (its install id).
-- An upgrade that fails and is started again does not push out the backup you need to go back: of each schema version Soldeck keeps the first pre-upgrade backup and the latest one. A start retried within 10 minutes takes no new backup of the same version and prints `No new backup before the schema upgrade: backups/... was taken 4 minutes ago at the same schema version (62) ...`.
+- An upgrade that fails and is started again does not push out the backup you need to go back: of each schema version Soldeck keeps the first pre-upgrade backup and the latest one. A start retried within 10 minutes takes no new backup of the same version and prints `No new backup before the schema upgrade: backups/... was taken 4 minutes ago at the same schema version (64) ...`.
 - The dump gives up after 60 seconds when another session holds a lock on a table, and is stopped after 10 minutes. A file that cannot be written (a full disk, no access) fails the backup the same way and never stops the worker.
 - A backup whose name is dated more than an hour in the future (a wrong clock, or a renamed file) does not count as the newest and is never deleted. `pnpm doctor` and **System health** name it.
 - Each backup is written under a temporary name ending in `.partial` and renamed only when it is complete and not empty. A leftover `.partial` file is deleted after six hours.
@@ -95,8 +95,8 @@ Soldeck takes two kinds of backup by itself, with the same `pg_dump` that `pnpm 
 When a newer Soldeck starts for the first time, the web app and the worker upgrade the database schema. Just before that, `pnpm start` backs the database up and prints, for example:
 
 ```text
-Backing up the database before upgrading its schema from version 62 to 63...
-Backed up the database before upgrading its schema from version 62 to 63: backups/soldeck-soldeck-20261214-090905-before-upgrade-v62-install-1a2b3c4d.dump (2.3 MB, 1.4 s).
+Backing up the database before upgrading its schema from version 64 to 65...
+Backed up the database before upgrading its schema from version 64 to 65: backups/soldeck-soldeck-20261214-090905-before-upgrade-v64-install-1a2b3c4d.dump (2.3 MB, 1.4 s).
 ```
 
 It takes no backup when nothing changes: the database is new and empty, or its schema is already current.
@@ -104,9 +104,9 @@ It takes no backup when nothing changes: the database is new and empty, or its s
 If the backup fails, Soldeck does not start and does not change the database. It says why and what to do, for example:
 
 ```text
-Soldeck did not start: it backs up its database before upgrading the schema (from version 62 to 63), and that backup failed.
+Soldeck did not start: it backs up its database before upgrading the schema (from version 64 to 65), and that backup failed.
   Reason: Soldeck's database is 127.0.0.1:5439/soldeck, but this checkout's database container is not running, and no other running container publishes 127.0.0.1:5439. ...
-  Then run pnpm start again. Nothing was changed: the database is still at schema version 62.
+  Then run pnpm start again. Nothing was changed: the database is still at schema version 64.
 ```
 
 Fix the cause and run `pnpm start` again. If the backup cannot be taken and you have another backup, or accept the risk, start once without it:

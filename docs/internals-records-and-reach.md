@@ -26,7 +26,7 @@ The provider cache, locks and recovery after a stopped worker are in [Soldeck in
 - **Another running copy.** Each database has its own random instance id, which a take-over does not move. The marker and the copy carry it next to the install id. When they show another database under the same install id that wrote since this one became that install, two copies of the install are running. Soldeck stops writing for that environment and says so. Stop the copy that should not run, then say in Settings that it is stopped.
 - **A sign of life.** Every 3 hours the worker rewrites the small install file (`install.json`) of each environment it holds with the time (`lastSeenAt`), even when nothing changed. Another install can then tell a running install from one that stopped: a running one was seen within the last 24 hours.
 - **A failure** is tried again later and never holds up other work. The environment's **Records copy** line says why it could not be saved and what to do.
-- **What removes it.** Tearing an environment down deletes it with the state. Moving the state to the project's own bucket copies it there; the old copy stays in the shared bucket with a note beside it (`moved.json`), so it is never used for a rebuild.
+- **What removes it.** Tearing an environment down deletes it with the state.
 
 ## Reads and resends to Google Cloud
 

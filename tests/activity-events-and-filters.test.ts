@@ -153,7 +153,9 @@ describe('Activity Action filter groups a request with its result', () => {
       expect(parseActivityQuery(new URLSearchParams(`action=${old}`)).filter.actions).toEqual(['discovered', 'discovery_requested']);
     }
     expect(canonicalAction('discovery_requested')).toBe(canonicalAction('discovered'));
+    // Creating an environment matches only environment_created, not the implicit application_created row.
+    expect(actionsWithSameLabel('environment_created')).toEqual(['environment_created']);
     // Ungrouped actions still group by label.
-    expect(actionsWithSameLabel('environment_created')).toEqual(['application_created', 'environment_created']);
+    expect(actionsWithSameLabel('verified')).toEqual(['verification_requested', 'verified']);
   });
 });

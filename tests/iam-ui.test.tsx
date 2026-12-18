@@ -19,7 +19,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const SOLDECK_SA = 'soldeck-operator@example-project.iam.gserviceaccount.com';
+const SOLDECK_SA = 'soldeck-github-webhook@example-project.iam.gserviceaccount.com';
 const SOLDECK_REASON = 'Soldeck uses this account. Removing its access can stop Soldeck from working.';
 
 const sampleIam: CloudTargetIam = {

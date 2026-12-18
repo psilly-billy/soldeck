@@ -114,14 +114,6 @@ A request Soldeck accepts acts as you. So Soldeck serves only the computer it ru
 
 Do not put a reverse proxy or tunnel in front of Soldeck for other people.
 
-## Settings that no longer exist
-
-Earlier versions could be opened over a network with operator tokens or a Google OIDC sign-in, and could limit which projects could be connected. Those features are gone. These settings are ignored if they are still in `.env`; delete them:
-
-`SOLDECK_AUTH_MODE`, `SOLDECK_OPERATOR_TOKENS`, `SOLDECK_SESSION_SECRET`, `SOLDECK_OIDC_GOOGLE_CLIENT_ID`, `SOLDECK_OIDC_GOOGLE_CLIENT_SECRET`, `SOLDECK_OIDC_IDENTITIES`, `SOLDECK_PUBLIC_ORIGIN`, `SOLDECK_ORGANIZATION_ID`, `SOLDECK_WEBHOOK_ORGANIZATION_ID`, `SOLDECK_ORG_ALLOWED_PROJECTS`.
-
-See [Upgrading](upgrading.md#google-sign-in-is-the-only-way-in).
-
 ## What can go wrong
 
 | Symptom | What to do |

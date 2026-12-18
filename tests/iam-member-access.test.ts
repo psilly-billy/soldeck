@@ -97,13 +97,13 @@ test('keeps the hard guards (etag, confirmed diff, disconnected) and asks before
     await expect(service.mutateMemberAccess(id, { ...removeOwner, confirmOverrides: ['basic_role', 'own_access'] }))
       .resolves.toMatchObject({ status: 'succeeded', revokedRoles: ['roles/owner'] });
 
-    // The service account older Soldeck versions used: a system_resource warning.
-    const legacy = `serviceAccount:soldeck-operator@${projectId}.iam.gserviceaccount.com`;
-    const removeLegacy = removal(legacy, [], await etag());
-    await expect(service.mutateMemberAccess(id, removeLegacy)).rejects.toMatchObject({
+    // The GitHub push receiver's account: a system_resource warning.
+    const receiver = `serviceAccount:soldeck-github-webhook@${projectId}.iam.gserviceaccount.com`;
+    const removeReceiver = removal(receiver, [], await etag());
+    await expect(service.mutateMemberAccess(id, removeReceiver)).rejects.toMatchObject({
       code: 'confirmation_required', warnings: [expect.objectContaining({ code: 'system_resource' })],
     });
-    await expect(service.mutateMemberAccess(id, { ...removeLegacy, confirmOverrides: ['system_resource'] }))
+    await expect(service.mutateMemberAccess(id, { ...removeReceiver, confirmOverrides: ['system_resource'] }))
       .resolves.toMatchObject({ status: 'no_change' });
     // A Google service agent: google_service_agent.
     const agent = 'serviceAccount:service-123456789012@gcp-sa-run.iam.gserviceaccount.com';

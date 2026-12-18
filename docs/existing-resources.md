@@ -89,14 +89,13 @@ The same button also appears for a resource labelled with **this** install's id 
 
 **When it is safe.** Claim a resource only when the install that created it will never run again. If that install is still running, both installs will try to control the same resource (two OpenTofu states would own it) and one can destroy what the other runs.
 
-**What Soldeck checks.** The web app records the claim (who requested it, the typed name checked on the server, the target environment, and the resource's `soldeck-env` and `soldeck-install` labels). Before building the preview and again right before importing, the worker checks `soldeck/<org>/<soldeck-env>/install.json` in the project's state bucket (and in this install's legacy `SOLDECK_STATE_BUCKET`, if set):
+**What Soldeck checks.** The web app records the claim (who requested it, the typed name checked on the server, the target environment, and the resource's `soldeck-env` and `soldeck-install` labels). Before building the preview and again right before importing, the worker checks `soldeck/<org>/<soldeck-env>/install.json` in the project's state bucket:
 
 - A marker naming another install: **refused**, with "Another Soldeck install (install `<short id>`, last applied `<date>`) still manages this resource's environment. Claim it only after that install is shut down for good. An install gives up an environment when it tears that environment down." There is no override.
 - An unreadable object at that path, or a bucket Soldeck cannot read: **refused**. Soldeck never claims blind.
 - A records copy of that environment (`records.json`) in the bucket that can be rebuilt here: **refused**, pointing to **Rebuild this environment here**. A claim would leave the service owned by two OpenTofu states; a rebuild brings back the whole environment. When a marker of another install also refuses the claim, its sentence says the same.
 - A records copy that cannot be rebuilt here (written by a newer Soldeck, for another region or another records bucket, and so on): the claim is allowed, because it is then the only way back for the service. The preview says why the rebuild is not possible.
 - Another install's label with no marker: allowed. The preview notes that no live install was detected.
-- No install label and no marker (created before install ids existed): allowed. The preview notes that Soldeck cannot tell whether the original install is still running.
 - A marker naming this install: allowed.
 - That environment's `default.tfstate` still existing in the bucket is **not** a refusal (a deleted install leaves its state behind). The preview mentions it.
 - The worker also checks that the live service still has the exact same labels the claim recorded.
@@ -113,7 +112,7 @@ Resources Soldeck itself uses appear in their own **Soldeck system** group under
 
 - the records bucket and the GitHub source bucket (see [Buckets](buckets.md#soldecks-own-buckets));
 - the GitHub webhook receiver's Cloud Run service;
-- Soldeck's own service accounts: the push receivers' accounts, the legacy `soldeck-operator` account and any named in `SOLDECK_SYSTEM_SERVICE_ACCOUNTS`. They come from the **Access & setup** read, so they show once Soldeck has checked access. Your services' and jobs' accounts are not among them;
+- Soldeck's own service accounts: the push receivers' accounts and any named in `SOLDECK_SYSTEM_SERVICE_ACCOUNTS`. They come from the **Access & setup** read, so they show once Soldeck has checked access. Your services' and jobs' accounts are not among them;
 - any resource labelled `soldeck-system` or `soldeck-purpose`.
 
 | Badge | Meaning |

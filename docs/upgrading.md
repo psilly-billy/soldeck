@@ -10,7 +10,7 @@ Soldeck notifies you in the sidebar and under **Settings → Updates** when a ne
 > - To go back after a database upgrade, stop Soldeck, return to the old code, restore the backup, and answer the take-over question.
 > - Upgrading never changes the resources or data in your Google Cloud projects.
 
-Coming from a version that acted through a `soldeck-operator` service account, also read [Upgrading from the service-account model](#upgrading-from-the-service-account-model). What changed in each version, with any upgrade notes, is in the [changelog](../CHANGELOG.md) from 0.1.0-alpha.1 on; changes from before the first alpha are in the [pre-release changelog](history/pre-release-changelog.md).
+What changed in each version, with any upgrade notes, is in the [changelog](../CHANGELOG.md) from 0.1.0-alpha.1 on; changes from before the first alpha are in the [pre-release changelog](history/pre-release-changelog.md).
 
 ## Update from the app
 
@@ -101,7 +101,7 @@ flowchart TD
 - **Know what needs a backup.** Soldeck's own PostgreSQL database is the only copy of your projects, environments, settings and history; see [Backup and restore](backup-and-restore.md#what-the-local-database-holds). Back up your `.env` file and any file it points to (for example the GitHub App key in `SOLDECK_GITHUB_APP_CREDENTIALS_FILE`) once, yourself. Your Google Cloud resources, the records bucket in each project and Cloud SQL's own backups stay in Google Cloud and need no backup from Soldeck.
 - **Wait for running work to finish.** In **Activity**, nothing should be applying, deploying or tearing down. Work waiting for your approval can stay.
 - **Note your current version**, so you can go back to it: run `git rev-parse --short HEAD`, or keep the folder of the release you unpacked.
-- **Note your schema version** (the version of Soldeck's database layout): `pnpm doctor` prints, for example, `Database: 127.0.0.1:5439/soldeck, schema version 62 (current)`.
+- **Note your schema version** (the version of Soldeck's database layout): `pnpm doctor` prints, for example, `Database: 127.0.0.1:5439/soldeck, schema version 64 (current)`.
 
 ### 1. Back up the database
 
@@ -115,8 +115,8 @@ It reads the database and never changes it, writes a file to `backups/` in the S
 Backing up 127.0.0.1:5439/soldeck (the bundled PostgreSQL container)...
 
 Backup written: backups/soldeck-soldeck-20261205-221530-install-1a2b3c4d.dump
-Size: 2.1 MB, took 3.3 s, schema version 62.
-Restore it with a Soldeck version that uses schema version 62 (the one you have now), not an older one.
+Size: 2.1 MB, took 3.3 s, schema version 64.
+Restore it with a Soldeck version that uses schema version 64 (the one you have now), not an older one.
 ```
 
 `pnpm start` also backs the database up by itself before it upgrades the schema (step 5). This one is still worth having: it is taken by the version you have now, while nothing runs, and Soldeck never deletes it. Copy it somewhere safe if your computer itself might fail. If the backup fails, it says why; see [Take a backup](backup-and-restore.md#take-a-backup).
@@ -138,7 +138,6 @@ Replace `v0.1.0-alpha.2` with the release you are updating to (see the [releases
 
 To check that the release is signed, run `git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0-alpha.2`; it prints `Good "git" signature for soldeck-release@users.noreply.github.com`. (Updating from the app checks this against the keys of the version you already run, which is stronger.)
 
-- If `git merge` stops with `The following untracked working tree files would be overwritten by merge` and names `infra/opentofu/serverless-core/.terraform.lock.hcl` or `infra/opentofu/adopted-service/.terraform.lock.hcl`, delete those files and run `git merge` again. They exist only if you once ran `tofu init` in those folders yourself; the repository now carries its own copy.
 - You can also download the new release and unpack it. If you unpack it into a **new folder**, copy your `.env` file into it and keep the same Docker Compose project name: Compose names the database container and its data volume after the folder, so a folder with another name starts a new, empty database. Add `COMPOSE_PROJECT_NAME=<the old folder name>` to `.env` (for example `COMPOSE_PROJECT_NAME=soldeck`), or give the new folder the old folder's name.
 
 ### 4. Install
@@ -150,8 +149,8 @@ pnpm doctor
 ```
 
 - `--frozen-lockfile` installs exactly the versions in `pnpm-lock.yaml` and stops if the file does not match `package.json`.
-- Run `pnpm setup:local` with Soldeck stopped. It downloads the pinned PostgreSQL image if Docker does not have it yet and recreates the database container when it ran another image; the data stays in its Docker volume. On an install from before each database had its own password, it gives the database a random one, keeps it in `.env` (`SOLDECK_DB_PASSWORD`) and keeps all your data. If anything fails, it puts everything back as it was.
-- `pnpm doctor` checks Node, pnpm, Docker and the rest against what the new version needs. When the new version changes the schema, it reports, for example, `schema version 62; this checkout expects 63`, with the fix "Restart the worker or web app (pnpm start); they apply migrations at startup, and pnpm start backs the database up first (backups/)". That is expected.
+- Run `pnpm setup:local` with Soldeck stopped. It downloads the pinned PostgreSQL image if Docker does not have it yet and recreates the database container when it ran another image; the data stays in its Docker volume.
+- `pnpm doctor` checks Node, pnpm, Docker and the rest against what the new version needs. When the new version changes the schema, it reports, for example, `schema version 64; this checkout expects 65`, with the fix "Restart the worker or web app (pnpm start); they apply migrations at startup, and pnpm start backs the database up first (backups/)". That is expected.
 
 ### 5. Start
 
@@ -160,14 +159,14 @@ pnpm start
 ```
 
 1. **It builds.** The web app was built from the old files, so `pnpm start` builds it again first: `Soldeck's files changed since it was last built … building it again` (or `Building Soldeck for its first start`), a line every 30 seconds, then `Built in … s`. If the build fails, Soldeck does not start and names the log, `.local/logs/web-build.log`. The usual cause is a skipped `pnpm install`. A `pnpm start` that has to build refuses while another `pnpm start` of the same folder still runs, and names that process.
-2. **It backs up.** When the schema will change, it prints, for example, `Backing up the database before upgrading its schema from version 62 to 63...` and then the file it wrote. If that backup fails, Soldeck does not start and does not change the database; it says why and how to start once without the backup (`SOLDECK_SKIP_BACKUP=1`). See [Before a schema upgrade](backup-and-restore.md#before-a-schema-upgrade). If the database cannot be read at all, it stops with, for example, `Soldeck did not start: the database could not be read (connection refused).`: start the database (`pnpm setup:local`) and try again.
-3. **It upgrades the schema.** The worker applies every missing migration (database update step) as soon as it starts, before anything else; the web app does the same on the first page that needs the database. Each step runs in its own transaction and is recorded, so an interrupted start continues where it left off. It takes a few seconds. Every migration since the first is still in the code, so older databases upgrade the same way.
+2. **It backs up.** When the schema will change, it prints, for example, `Backing up the database before upgrading its schema from version 64 to 65...` and then the file it wrote. If that backup fails, Soldeck does not start and does not change the database; it says why and how to start once without the backup (`SOLDECK_SKIP_BACKUP=1`). See [Before a schema upgrade](backup-and-restore.md#before-a-schema-upgrade). If the database cannot be read at all, it stops with, for example, `Soldeck did not start: the database could not be read (connection refused).`: start the database (`pnpm setup:local`) and try again.
+3. **It upgrades the schema.** The worker applies every missing migration (database update step) as soon as it starts, before anything else; the web app does the same on the first page that needs the database. Each step runs in its own transaction and is recorded, so an interrupted start continues where it left off. It takes a few seconds.
 
 Soldeck refuses two kinds of database instead of changing them: one from a newer version of Soldeck (see [roll back](#if-something-goes-wrong-roll-back)), and one that already has tables but was never set up by Soldeck ("This database already has N tables but was never set up by Soldeck, so Soldeck will not add its own tables to it."), which usually means `DATABASE_URL` points at the wrong database.
 
 ### 6. Check that it works
 
-- `pnpm doctor` finishes with no failed checks. It prints `[ ok ] Database: 127.0.0.1:5439/soldeck, schema version 63 (current)`, `Web app: http://127.0.0.1:3000 is ready` (or the port in `SOLDECK_WEB_PORT`) and `Worker: running (fresh heartbeat)`.
+- `pnpm doctor` finishes with no failed checks. It prints `[ ok ] Database: 127.0.0.1:5439/soldeck, schema version 65 (current)`, `Web app: http://127.0.0.1:3000 is ready` (or the port in `SOLDECK_WEB_PORT`) and `Worker: running (fresh heartbeat)`.
 - The **Projects** page lists your projects, and each environment opens with its resources.
 - **Settings → Install** shows the same install id as before. A plain upgrade never asks "This database was restored or copied. Is this install replacing the original?".
 - Optional: the health endpoint answers `"status": "ready"` (HTTP 200). Until the worker reports in, it answers `"not_ready"` with `"worker": { "status": "stale" }` (HTTP 503); wait a few seconds. From a terminal:
@@ -177,19 +176,19 @@ Soldeck refuses two kinds of database instead of changing them: one from a newer
   ```
 
   ```json
-  { "status": "ready", "schema": { "status": "current", "expectedVersion": 63, "actualVersion": 63 }, ... }
+  { "status": "ready", "schema": { "status": "current", "expectedVersion": 65, "actualVersion": 65 }, ... }
   ```
 
 ## If something goes wrong: roll back
 
 An upgrade adds tables, columns and rules to the database. Older code does not know them and would run without newer safety checks, so **do not run old code on an upgraded database**. Soldeck checks this itself: an older version stops at startup with
 
-> This database was last used by a newer version of Soldeck (database schema version 63; this version
-> of Soldeck knows versions up to 62). An older Soldeck cannot run on a newer database. Update this
+> This database was last used by a newer version of Soldeck (database schema version 65; this version
+> of Soldeck knows versions up to 64). An older Soldeck cannot run on a newer database. Update this
 > copy of Soldeck to the latest release (docs/upgrading.md), or restore the backup you took before upgrading and
 > run the version that made it. See docs/upgrading.md.
 
-and `pnpm doctor` reports `schema version 63 is newer than this checkout (62)`. Versions from before this check do not warn.
+and `pnpm doctor` reports `schema version 65 is newer than this checkout (64)`.
 
 To roll back:
 
@@ -199,95 +198,6 @@ To roll back:
 4. Run `pnpm start` and answer the take-over question: **Yes, this install replaces the original**. See [After a restore or copy: one question](copied-database.md#after-a-restore-or-copy-one-question).
 
 Anything done in Soldeck after the backup is lost from Soldeck's records. Changes made in Google Cloud meanwhile stay there; Soldeck sees them as changes made outside Soldeck, or stops changing that environment until you decide (see [After a restore or copy](copied-database.md#when-soldeck-stops-changing-an-environment-until-you-decide)).
-
-## Upgrading from an older version
-
-Most upgrades need only the six steps. These older changes need one step of their own.
-
-### Settings to delete
-
-Soldeck ignores these settings now, and `pnpm start` and `pnpm doctor` warn while one is still set. Delete them from `.env`:
-
-| Setting | Ignored since |
-|---|---|
-| `SOLDECK_AUTH_MODE`, `SOLDECK_OPERATOR_TOKENS`, `SOLDECK_SESSION_SECRET` | Google sign-in became the only way in |
-| `SOLDECK_OIDC_GOOGLE_CLIENT_ID`, `SOLDECK_OIDC_GOOGLE_CLIENT_SECRET`, `SOLDECK_OIDC_IDENTITIES`, `SOLDECK_PUBLIC_ORIGIN` | Google sign-in became the only way in |
-| `SOLDECK_ORGANIZATION_ID`, `SOLDECK_WEBHOOK_ORGANIZATION_ID`, `SOLDECK_ORG_ALLOWED_PROJECTS`, `SOLDECK_WORKER_HEARTBEAT_FILE` | Google sign-in became the only way in |
-| `SOLDECK_PRINCIPAL_EMAIL`, `SOLDECK_RUNTIME_TOKEN` | Soldeck acts as your own Google login |
-| `SOLDECK_ALLOWED_DEV_ORIGINS` | `pnpm start` serves a production build |
-| `SOLDECK_GITHUB_WEBHOOK_SECRET` | The webhook secret is read from Secret Manager (`SOLDECK_GITHUB_WEBHOOK_SECRET_VERSION`), never from `.env` |
-
-`pnpm start` also no longer reads `apps/web/.env.development` or `apps/web/.env.development.local`, and says so when either holds a setting: move it to `.env`.
-
-### Google sign-in is the only way in
-
-An install that used operator tokens or Google OIDC sign-in, or ran on a server: Soldeck now answers only the computer it runs on, and the Docker Compose packaging for servers is gone. Started any other way than `pnpm start` or `pnpm dev`, the web app answers every request with HTTP 503. Move the install to your own computer: back up the database (`pnpm backup`), restore it there ([Restore a backup](backup-and-restore.md#restore-a-backup)), answer the take-over question, sign in with Google and start it with `pnpm start`. Your projects and history move with the database.
-
-For GitHub deploys, `SOLDECK_GITHUB_APP_BASE_URL` must match the address you open Soldeck at on this computer (`http://127.0.0.1:3000` by default), and the GitHub App's setup and callback URLs must use it too. See [GitHub App](github-app.md).
-
-### Staged database deletions
-
-A database removal or teardown that you staged **before** Soldeck asked for a backup choice has no recorded choice. Soldeck refuses it and deletes nothing, with:
-
-> Soldeck will not delete the Cloud SQL instance `<name>` without a confirmed backup choice. Delete
-> the database again from Soldeck, type its name and choose whether to keep a final backup.
-
-Delete the database again (or request the teardown again) and choose whether to keep a final backup. To avoid the error, cancel staged database deletions before you upgrade and delete the databases again afterwards. Approving them before the upgrade deletes them the old way: no final backup is taken, and Cloud SQL deletes their backups with them.
-
-### Upgrading from the service-account model
-
-Earlier versions acted in each project through a service account called `soldeck-operator`, which your login impersonated. Soldeck now acts as the Google account you sign in with and can do only what that account can do.
-
-- **Sign in once.** The first page after the upgrade is **Sign in with Google**. Soldeck uses gcloud's application sign-in (`gcloud auth application-default login`), not the `gcloud auth login` that older versions used, so it may ask even if gcloud already works in your terminal.
-- **Your projects keep working.** Every connected project switches to your identity. Nothing to reconnect, and nothing changes in your projects.
-- **Soldeck can now do what your account can do.** If you relied on the operator account's roles, some controls are turned off with "Your Google account doesn't have `<permission>` in `<project>`." Ask whoever manages access to grant your account the roles you need, then choose **Check my access again**.
-- **Safety checks are now confirmations.** Actions that earlier versions blocked (such as deleting a bucket that is part of Soldeck, making changes in a Protected environment, or granting Owner) now ask "Are you sure?".
-- **The `soldeck-operator` service account stays.** Soldeck never deletes it or its role bindings (IAM permission grants) by itself. It also leaves the bindings it once gave your own account: Token Creator on the operator account, and Storage Object Admin on the records bucket.
-
-#### Remove the old service account
-
-Every project that still has `soldeck-operator` shows a notice with **Remove it for me** and **Dismiss**.
-
-**Remove it for me** first lists everything it will remove. Then, acting as you, it removes the account's project role bindings and its bindings on every records bucket Soldeck used for the project (the project's own, and the shared `SOLDECK_STATE_BUCKET` if the install set one), and deletes the account. It touches nothing else in your IAM policies. If the account was already deleted while it held roles, Google keeps entries like `deleted:serviceAccount:soldeck-operator@PROJECT_ID.iam.gserviceaccount.com?uid=NUMBER`. They grant nobody access; the notice stays, and **Remove it for me** cleans them up too.
-
-To do it by hand, replace `PROJECT_ID` and run:
-
-1. List the roles the account holds:
-
-   ```sh
-   SA="serviceAccount:soldeck-operator@PROJECT_ID.iam.gserviceaccount.com"
-   gcloud projects get-iam-policy PROJECT_ID --flatten="bindings[].members" \
-     --filter="bindings.members:$SA" --format="value(bindings.role)"
-   ```
-
-2. Remove each project role binding (`--all` also removes conditional bindings for that role):
-
-   ```sh
-   for role in $(gcloud projects get-iam-policy PROJECT_ID --flatten="bindings[].members" \
-       --filter="bindings.members:$SA" --format="value(bindings.role)"); do
-     gcloud projects remove-iam-policy-binding PROJECT_ID --member="$SA" --role="$role" --all
-   done
-   ```
-
-3. Remove its bindings on the records bucket, if any (check with `gcloud storage buckets get-iam-policy gs://PROJECT_ID-soldeck-state`), and on a shared `SOLDECK_STATE_BUCKET` if your install used one. If your records bucket has another name (a suffix was added when the plain name was taken), use that name:
-
-   ```sh
-   gcloud storage buckets remove-iam-policy-binding gs://PROJECT_ID-soldeck-state \
-     --member="$SA" --role=ROLE
-   ```
-
-4. Remove any `deleted:serviceAccount:soldeck-operator@` entry with the exact member string from the policy, in quotes (on the project, use `gcloud projects remove-iam-policy-binding PROJECT_ID` with the same `--member`):
-
-   ```sh
-   gcloud storage buckets remove-iam-policy-binding gs://BUCKET --role=ROLE \
-     --member='deleted:serviceAccount:soldeck-operator@PROJECT_ID.iam.gserviceaccount.com?uid=NUMBER'
-   ```
-
-5. Delete the service account. This also removes who could act as it, so no separate Token Creator clean-up is needed:
-
-   ```sh
-   gcloud iam service-accounts delete soldeck-operator@PROJECT_ID.iam.gserviceaccount.com --project=PROJECT_ID
-   ```
 
 ## Related pages
 

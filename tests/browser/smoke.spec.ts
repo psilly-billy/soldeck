@@ -110,16 +110,9 @@ test('link the browser, sign in, add a project and open the main screens', async
   });
 
   await test.step('open the project and its environment tabs', async () => {
-    // The overview asks whether the project still has the old operator account. The fake cloud
-    // answers that too: nothing in the fake cloud mode asks real Google.
-    const legacyOperator = page.waitForResponse(response =>
-      /^\/api\/cloud-targets\/[0-9a-f-]{36}\/legacy-operator$/.test(new URL(response.url()).pathname));
     await page.getByRole('link', { name: PROJECT_ID }).click();
     await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}\/environments\/[0-9a-f-]{36}/);
     await expectScreen(page, PROJECT_ID);
-    const legacyAnswer = await legacyOperator;
-    expect(legacyAnswer.status()).toBe(200);
-    expect((await legacyAnswer.json() as { legacyOperator: { exists: boolean } }).legacyOperator.exists).toBe(false);
     for (const tab of ['Resources', 'Deployments', 'Activity', 'Settings', 'Overview']) {
       const sections = page.getByRole('tablist', { name: 'Environment sections' });
       await sections.getByRole('tab', { name: tab, exact: true }).click();

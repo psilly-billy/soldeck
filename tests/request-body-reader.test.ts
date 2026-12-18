@@ -1,7 +1,7 @@
 /**
  * One reader for request bodies in apps/web: `requestJson` / `readJsonBody` (json-body.ts).
  *
- * Six modules used to parse bodies themselves (`request.json()`, or `JSON.parse(await request.text())`).
+ * Five modules used to parse bodies themselves (`request.json()`, or `JSON.parse(await request.text())`).
  * Those read bytes that are not UTF-8 as the replacement character "�" and went on with a value the
  * person never sent. Through the shared reader such a body is not JSON, and each module gives its own
  * answer for a body it cannot read. The guard keeps every module on the shared reader.
@@ -9,7 +9,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from 'vitest';
 import { updateDiscoverySchedule } from '../apps/web/src/drift-review-api';
 import { installRoute } from '../apps/web/src/install-api';
-import { legacyOperatorRoutes } from '../apps/web/src/legacy-operator-api';
 import { managedExtrasRoute } from '../apps/web/src/managed-extras-api';
 import { deleteService } from '../apps/web/src/managed-services-api';
 import { createServiceDomainHandlers } from '../apps/web/src/service-domains-api';
@@ -34,7 +33,7 @@ let errorSpy: MockInstance<typeof console.error>;
 beforeEach(() => { errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined); });
 afterEach(() => { errorSpy.mockRestore(); });
 
-describe('a body that is not UTF-8 is not JSON, in each of the six modules', () => {
+describe('a body that is not UTF-8 is not JSON, in each of the five modules', () => {
   test('drift-review-api: "A JSON object is required."', async () => {
     const response = await updateDiscoverySchedule(ID, bodyRequest(`/api/cloud-targets/${ID}/discovery-schedule`,
       notUtf8('{"enabled":true,"x":"', '"}'), 'PATCH'), unused);
@@ -47,12 +46,6 @@ describe('a body that is not UTF-8 is not JSON, in each of the six modules', () 
       .copyAnswer(bodyRequest('/api/install/copy-answer', notUtf8('{"answer":"copy', '"}')));
     expect(await answerOf(response)).toMatchObject({ status: 400, error: 'Invalid JSON body.' });
     expect(answerCopy).not.toHaveBeenCalled();
-  });
-
-  test('legacy-operator-api: "Invalid JSON body."', async () => {
-    const response = await legacyOperatorRoutes(unused).REMOVE(bodyRequest(`/api/cloud-targets/${ID}/legacy-operator`,
-      notUtf8('{"confirm":true,"x":"', '"}'), 'DELETE'), { params: Promise.resolve({ id: ID }) });
-    expect(await answerOf(response)).toMatchObject({ status: 400, error: 'Invalid JSON body.' });
   });
 
   test('managed-services-api: the service id in an unreadable body is not used', async () => {

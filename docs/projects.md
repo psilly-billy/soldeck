@@ -9,8 +9,6 @@ This page helps you add Google Cloud projects to Soldeck, create new ones, organ
 > - **Disconnect project** leaves everything running in Google Cloud. **Delete project** deletes the whole Google Cloud project.
 > - **Tear down all resources** deletes everything Soldeck created in one environment, data included.
 
-In Soldeck a connected Google Cloud project is also called a **Cloud Target**, and an **application** groups environments (see [CONTEXT.md](../CONTEXT.md)).
-
 ## Add a project
 
 When you have no projects yet, Soldeck opens the project chooser (**Choose your projects**). Later, choose **Add projects** on the **Projects** page.
@@ -235,10 +233,6 @@ The worker saves each step. If it stops halfway, it carries on from the last ste
 - It runs as the account that asked, checked before every request. When another account or nobody is signed in, it waits. If Soldeck had already asked Google and that account does not come back within 24 hours, it ends with what Soldeck knows.
 - It waits for Google up to 30 minutes from its first request, retrying with longer waits (up to 4 minutes apart), then ends as "does not know".
 - In Activity, a creation that added no project is shown only to the account that asked. One that added its project is shown to accounts that reach the project, and to others without the billing account ID.
-
-### Checks of older projects
-
-Projects added by an older version may still show **Not checked yet**. When the worker starts, it queues the check once for each one your signed-in account reaches (Activity shows "Soldeck at start"). A project your account does not reach is left alone, because the result is stored for every account. Nothing is checked while nobody is signed in.
 
 ### Teardown recovery
 
