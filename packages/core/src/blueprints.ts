@@ -3,7 +3,7 @@ import { cronScheduleProblem } from './cron-schedule';
 import { aboutUsd, estimateCosts, type CostEstimate } from './cost-estimate';
 import { POINT_IN_TIME_RECOVERY_COST, PRICED_REGIONS, regionPrices } from './gcp-prices';
 import {
-  DEFAULT_SERVICE_EXPOSURE, exposureServiceFields, parseServiceSpec, serviceUrlEnvVarName,
+  DEFAULT_SERVICE_EXPOSURE, exposureServiceFields, parseServiceSpec,
   type ManagedResource, type ServiceExposure, type ServiceSpec, type StructuralChange,
 } from './managed-resources';
 import {
@@ -13,18 +13,13 @@ import {
 
 const entries = [
   ['web-app-postgres', 'Web app with PostgreSQL', 'applications', 'web', 'db', '', 'config'],
-  ['api-async-worker', 'API with async worker', 'applications', 'api', '', '', 'config', 'worker'],
   ['scheduled-etl', 'Scheduled ETL', 'automation', 'etl', '', 'data', 'config'],
-  ['internal-admin-tool', 'Internal admin tool', 'applications', 'admin', 'db', '', 'config'],
   ['n8n-automation', 'n8n automation', 'automation', 'n8n', 'db', '', 'encryption-key'],
   ['self-hosted-analytics', 'Self-hosted analytics', 'analytics', 'analytics', 'db', '', 'app-secret'],
-  ['static-site-spa', 'Static site / SPA', 'content', 'site', '', 'assets', ''],
-  ['webhook-receiver', 'Webhook receiver', 'automation', 'webhook', '', '', 'signing-key', 'processor'],
-  ['ai-rag-service', 'AI RAG service', 'ai', 'api', 'db', 'documents', 'config'],
 ] as const;
 
 export type BlueprintId = typeof entries[number][0];
-export type BlueprintCategory = 'applications' | 'automation' | 'content' | 'analytics' | 'ai';
+export type BlueprintCategory = 'applications' | 'automation' | 'analytics';
 
 export interface BlueprintCostEstimate {
   currency: 'USD';
@@ -36,7 +31,8 @@ export interface BlueprintCostEstimate {
 export type BlueprintParameter =
   | { key: 'stackPrefix'; label: string; required: true; maxLength: 32 }
   /** "Who can reach it" of the primary service, as for a Deploy. Public needs `confirmPublicAccess`. */
-  | { key: 'exposure'; label: string; options: readonly ServiceExposure[]; default: ServiceExposure }
+  | { key: 'exposure'; label: string; options: readonly ServiceExposure[]; default: ServiceExposure; help?: string }
+  | { key: 'keepRunning'; label: string; default: boolean; onLabel: string; offLabel: string }
   | { key: 'databaseTier'; label: string; options: readonly ['micro', 'small', 'medium']; default: 'micro' }
   /** Point-in-time recovery of the database: on by default, as for any new database (`databaseDefaults`). */
   | { key: 'pointInTimeRecovery'; label: string; default: boolean; help: string }
@@ -214,6 +210,7 @@ export type BlueprintResource = { key: string } & (
 export interface BlueprintParams {
   stackPrefix: string;
   exposure?: ServiceExposure;
+  keepRunning?: boolean;
   databaseTier?: 'micro' | 'small' | 'medium';
   pointInTimeRecovery?: boolean;
   schedule?: string;
@@ -271,6 +268,11 @@ const cheapestDatabase = Math.min(...PRICED_REGIONS.map(region => {
   return prices.sqlMicro + 10 * prices.sqlSsdGib;
 }));
 
+/** The lowest idle minimum-instance estimate for n8n (1 vCPU, 2Gi, min 1) across all priced regions. */
+const cheapestN8nService = Math.min(...PRICED_REGIONS.map(region =>
+  estimateCosts([{ resourceType: 'service', spec: { name: 'n8n', cpuPreset: '1', memoryPreset: '2Gi', minInstances: 1, cpuAlwaysAllocated: true } }], region).totalMonthlyUsd,
+));
+
 /** The approximate monthly cost of a Blueprint's resources in `region`. */
 export function blueprintCost(resources: readonly BlueprintResource[], region: string): CostEstimate {
   return estimateCosts(resources, region);
@@ -300,28 +302,27 @@ const createPermission = {
  */
 const setupPermissions = ['cloudsql.users.update', 'secretmanager.versions.add'];
 
-/** The permission to grant access to a Cloud Run service (Public, or another service allowed to call it). */
-export const INVOKER_GRANT_PERMISSION = 'run.services.setIamPolicy';
-
 /**
  * The application images, checked against each image's documentation:
  *
- * - n8n (https://docs.n8n.io/hosting/installation/server-setups/google-cloud-run/): listens on 5678;
- *   Cloud Run reserves `/healthz`, so n8n's health check moves to `/health`
- *   (`N8N_ENDPOINT_HEALTH=health`); reached over https (`N8N_PROTOCOL=https`); 2Gi of memory; a
- *   single instance, because n8n without queue mode is not built to run as several; CPU always
- *   allocated (`--no-cpu-throttling` in n8n's guide): with CPU only during requests, n8n's start-up
- *   work, task runner and database connections stall between requests, and it never becomes usable
- *   (seen in a real project: database connection time-outs and an expired task runner token). Its database
- *   settings (https://docs.n8n.io/hosting/configuration/environment-variables/database/) are set by
- *   the launch's database setup (`blueprintSetups`).
+ * - n8n (https://docs.n8n.io/deploy/host-n8n/install-options/use-a-cloud-provider/deploy-to-google-cloud-run/,
+ *   https://docs.n8n.io/deploy/host-n8n/configure-n8n/basic-configuration/configuration-examples/configure-webhook-urls-with-reverse-proxy/):
+ *   listens on 5678; Cloud Run reserves `/healthz`, so n8n's health check moves to `/health`
+ *   (`N8N_ENDPOINT_HEALTH=health`); reached over https (`N8N_PROTOCOL=https`) behind Cloud Run's
+ *   reverse proxy (`N8N_PROXY_HOPS=1`); 2Gi of memory; a single instance, because n8n without queue
+ *   mode is not built to run as several; CPU always allocated (`--no-cpu-throttling` in n8n's guide):
+ *   with CPU only during requests, n8n's start-up work, task runner and database connections stall
+ *   between requests, and it never becomes usable (seen in a real project: database connection
+ *   time-outs and an expired task runner token). Its database settings
+ *   (https://docs.n8n.io/deploy/host-n8n/configure-n8n/basic-configuration/use-environment-variables/database/)
+ *   are set by the launch's database setup (`blueprintSetups`).
  * - Umami (https://docs.umami.is/docs): the PostgreSQL build listens on `PORT` (Cloud Run sets it to the
  *   container port, 3000) and needs `DATABASE_URL` and `APP_SECRET` before it starts; the launch's
  *   database setup fills both, so it deploys once they are set.
  */
 const blueprintImages: Partial<Record<BlueprintId, BlueprintImage & {
   service: {
-    port: number; memoryPreset: ServiceSpec['memoryPreset']; maxInstances: number; env?: { name: string; value: string }[];
+    port: number; memoryPreset: ServiceSpec['memoryPreset']; minInstances?: number; maxInstances: number; env?: { name: string; value: string }[];
     cpuAlwaysAllocated?: boolean;
   };
   limitations: string[];
@@ -333,12 +334,13 @@ const blueprintImages: Partial<Record<BlueprintId, BlueprintImage & {
     resourceKey: 'n8n',
     reference: 'docker.io/n8nio/n8n:3.6.4',
     deployOnLaunch: true,
-    documentation: 'https://docs.n8n.io/hosting/installation/server-setups/google-cloud-run/',
+    documentation: 'https://docs.n8n.io/deploy/host-n8n/install-options/use-a-cloud-provider/deploy-to-google-cloud-run/',
     service: {
-      port: 5678, memoryPreset: '2Gi', maxInstances: 1, cpuAlwaysAllocated: true,
+      port: 5678, memoryPreset: '2Gi', minInstances: 1, maxInstances: 1, cpuAlwaysAllocated: true,
       env: [
         { name: 'N8N_PORT', value: '5678' },
         { name: 'N8N_PROTOCOL', value: 'https' },
+        { name: 'N8N_PROXY_HOPS', value: '1' },
         { name: 'N8N_ENDPOINT_HEALTH', value: 'health' },
         { name: 'GENERIC_TIMEZONE', value: 'UTC' },
       ],
@@ -346,15 +348,16 @@ const blueprintImages: Partial<Record<BlueprintId, BlueprintImage & {
     limitations: [
       'Deploys the n8n image docker.io/n8nio/n8n:3.6.4 once the database is connected. Soldeck pins the tag to its digest at launch, so what runs never changes on its own.',
       'n8n keeps workflows and credentials in the PostgreSQL database the launch creates, encrypted with a key the launch generates. Deleting <prefix>-encryption-key makes the stored credentials unreadable.',
-      'The service runs at most one instance: n8n without queue mode does not run as several. Its CPU stays allocated while the instance runs, as n8n needs, so the instance is charged for all the time it runs, not only while it handles requests. With no minimum instance Cloud Run stops it within about 15 minutes of the last request, and schedules and polling triggers run only while it runs.',
+      'The service runs at most one instance: n8n without queue mode does not run as several. Its CPU stays allocated while the instance runs, as n8n needs, so it is charged for all the time it runs, not only during requests. With "Keep it running" (the default, minimum 1 instance), schedules and polling triggers keep running; with "Stop when idle" (minimum 0), Cloud Run stops it about 15 minutes after the last request and schedules and polling triggers do not run while it is stopped.',
     ],
     firstVisit: {
-      authenticated: 'Through the proxy, open n8n and create its owner account. Until you do, the first person who opens n8n can create it, so do this before you make the service Public.',
-      public: 'Open the service address at once and create n8n\'s owner account: until you do, anyone who finds the address can create it and take over n8n.',
-      internal: 'Internal: only the project\'s own network can reach n8n, so you cannot open it from your browser. To create n8n\'s owner account, change Who can reach it to Authenticated on the service page and open it with gcloud run services proxy.',
+      authenticated: 'Through the proxy, open n8n and create its owner account. Until you do, the first person who opens n8n can create it, so do this before you make the service Public. Outside webhook senders get 403 Forbidden while it is Authenticated; switch Who can reach it to Public on the service page once the owner account exists (the editor then relies on n8n\'s own login).',
+      public: 'Open the service address at once and create n8n\'s owner account: until you do, anyone who finds the address can create it and take over n8n. Public lets outside webhook senders reach n8n; the editor relies on n8n\'s own login.',
+      internal: 'Internal: only the project\'s own network can reach n8n, so you cannot open it from your browser and outside webhook senders cannot reach it. To create n8n\'s owner account, change Who can reach it to Authenticated on the service page and open it with gcloud run services proxy.',
     },
     publicWarning: 'n8n\'s owner account is created by the first person who opens it. If n8n is Public before you create it, anyone who finds the address can claim it. '
-      + 'Safer: launch as Authenticated, create the owner account through gcloud run services proxy, then make the service Public.',
+      + 'Safer: launch as Authenticated, create the owner account through gcloud run services proxy, then make the service Public. '
+      + 'Once Public, outside webhook senders can reach n8n and the editor relies on n8n\'s own login.',
   },
   'self-hosted-analytics': {
     resourceKey: 'analytics',
@@ -375,28 +378,12 @@ const blueprintImages: Partial<Record<BlueprintId, BlueprintImage & {
   },
 };
 
-const appDatabase = (secret: BlueprintSetupSecret): BlueprintSetupDescription => ({
-  logicalDatabase: 'app', user: 'app', secrets: [secret], variables: [],
-});
-
-/**
- * The database setup of each Blueprint with a database (`BlueprintSetupDescription`). Every secret
- * here is a resource of the launch, bound to the main service under `variable`.
- *
- * Soldeck connects a database to a service over the database's private IP address: the service
- * sends its traffic into the environment's private network (Direct VPC egress), and the database
- * has no public address. Cloud SQL accepts only encrypted connections there (`ENCRYPTED_ONLY`) with
- * its own certificate authority, so clients encrypt without checking the certificate against a public one:
- *
- * - n8n: `DB_POSTGRESDB_SSL_ENABLED=true` with `DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED=false`.
- * - Umami (Prisma with node-postgres): `sslmode=require&uselibpqcompat=true`, which node-postgres reads
- *   as libpq does (encrypted, certificate not checked); without `uselibpqcompat` it would check it.
- * - The others: `sslmode=require`, the libpq meaning most PostgreSQL clients follow.
- */
 export const blueprintSetups: Partial<Record<BlueprintId, BlueprintSetupDescription & { urlOptions?: string }>> = {
-  'web-app-postgres': appDatabase({ key: 'database-url', variable: 'DATABASE_URL', value: 'database-url' }),
-  'internal-admin-tool': appDatabase({ key: 'database-url', variable: 'DATABASE_URL', value: 'database-url' }),
-  'ai-rag-service': appDatabase({ key: 'database-url', variable: 'DATABASE_URL', value: 'database-url' }),
+  'web-app-postgres': {
+    logicalDatabase: 'app', user: 'app',
+    secrets: [{ key: 'database-url', variable: 'DATABASE_URL', value: 'database-url' }],
+    variables: [],
+  },
   'n8n-automation': {
     logicalDatabase: 'n8n', user: 'n8n',
     secrets: [
@@ -454,17 +441,20 @@ export function setupVariableLabel(variable: BlueprintSetupVariable): string {
 }
 
 /**
- * The setup of one launch with its resource names, or null for a Blueprint without one. `resources`
- * are the launch's (`expandBlueprint`); a launch made before Blueprints set up their database lacks
- * the secrets, and has none.
+ * The setup of one launch with its resource names, or null for a Blueprint without one (including
+ * a removed Blueprint whose id is still stored on an existing environment). `resources` are the
+ * launch's (`expandBlueprint`); a launch made before Blueprints set up their database lacks the
+ * secrets, and has none.
  */
-export function blueprintSetup(id: BlueprintId, resources: readonly BlueprintResource[]): BlueprintSetupPreview | null {
-  const setup = blueprintSetups[id];
-  const [, , , primary, database] = entries.find(entry => entry[0] === id)!;
+export function blueprintSetup(id: string, resources: readonly BlueprintResource[]): BlueprintSetupPreview | null {
+  const entry = entries.find(item => item[0] === id);
+  const setup = entry ? blueprintSetups[entry[0]] : undefined;
+  if (!entry || !setup) return null;
+  const [, , , primary, database] = entry;
   const byKey = (key: string) => resources.find(resource => resource.key === key);
   const db = byKey(database);
   const service = byKey(primary);
-  if (!setup || !db || !service) return null;
+  if (!db || !service) return null;
   const secrets = setup.secrets.map(secret => ({ resource: byKey(secret.key), secret }));
   if (secrets.some(({ resource }) => resource?.resourceType !== 'secret')) return null;
   return {
@@ -492,34 +482,20 @@ export function blueprintSetup(id: BlueprintId, resources: readonly BlueprintRes
  * The resources as they are once the launch has filled its secrets, for the cost estimate: a secret
  * the setup fills holds one stored version.
  */
-export function blueprintCostResources(id: BlueprintId, resources: readonly BlueprintResource[]): BlueprintResource[] {
+export function blueprintCostResources(id: string, resources: readonly BlueprintResource[]): BlueprintResource[] {
   const filled = new Set((blueprintSetup(id, resources)?.secrets ?? []).map(secret => secret.name));
   return resources.map(resource => resource.resourceType === 'secret' && filled.has(resource.spec.name)
     ? { ...resource, spec: { ...resource.spec, hasValue: true } } : resource);
 }
 
-/** The main service of these is fixed; the others offer "Who can reach it". */
-const fixedExposure: Partial<Record<BlueprintId, ServiceExposure>> = {
-  // Authenticated, not Internal: Internal accepts requests only from the project's own network, so
-  // nobody could open the tool from a browser or with `gcloud run services proxy`. Callers still
-  // need a Google account allowed to invoke it.
-  'internal-admin-tool': 'authenticated',
-};
-
 /** The resource key of a blueprint's main service or job (`<prefix>-<key>` is its name). */
-export function blueprintMainResourceKey(id: BlueprintId): string | undefined {
+export function blueprintMainResourceKey(id: string): string | undefined {
   return entries.find(item => item[0] === id)?.[3];
 }
 
 /** A step as one line of text, its command after it. */
 function stepText(step: BlueprintStep): string {
   return step.command ? `${step.text} ${step.command}` : step.text;
-}
-
-/** Who can reach the main service of a blueprint: its fixed setting, the chosen one, or none for a job. */
-function stepExposure(id: BlueprintId, chosen: ServiceExposure | undefined): ServiceExposure | null {
-  if (id === 'scheduled-etl') return null;
-  return fixedExposure[id] ?? chosen ?? DEFAULT_SERVICE_EXPOSURE;
 }
 
 /**
@@ -531,11 +507,11 @@ function stepExposure(id: BlueprintId, chosen: ServiceExposure | undefined): Ser
 export function blueprintPostDeploySteps(id: BlueprintId, context: BlueprintStepContext = {}): BlueprintStep[] {
   const entry = entries.find(item => item[0] === id);
   if (!entry) return [];
-  const [, , , primary, , , secret, secondary] = entry as readonly string[];
+  const [, , , primary, , , secret] = entry;
   const app = blueprintImages[id];
   const setup = blueprintSetups[id];
   const generated = new Set(setup?.secrets.map(item => item.key));
-  const exposure = stepExposure(id, context.exposure);
+  const exposure = id === 'scheduled-etl' ? null : context.exposure ?? DEFAULT_SERVICE_EXPOSURE;
   const proxy = exposure === 'authenticated'
     ? [{ text: AUTHENTICATED_PROXY_NOTE, command: serviceProxyCommand(
       context.serviceName || `<prefix>-${primary}`, context.region || '<region>', context.projectId || '<project>') }]
@@ -548,22 +524,30 @@ export function blueprintPostDeploySteps(id: BlueprintId, context: BlueprintStep
     ...(secret && !app && !generated.has(secret) ? [{ text: `Set the value of <prefix>-${secret} from its Secret page (Set value) if your app needs it.` }] : []),
     ...proxy,
     ...(app ? [{ text: app.firstVisit[exposure ?? DEFAULT_SERVICE_EXPOSURE] }] : [{ text: 'Deploy and configure your application or workload.' }]),
-    ...(secondary ? [{ text: `The main service calls the ${secondary} service at the address in ${serviceUrlEnvVarName('<prefix>-' + secondary)}, ` +
-      'with a Google ID token for that address in the Authorization header (Bearer). On Cloud Run the token comes from the ' +
-      'metadata server: http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=<the address>, ' +
-      'with the header Metadata-Flavor: Google.' }] : []),
-    ...(fixedExposure[id] === 'authenticated'
-      ? [{ text: 'Callers sign in with a Google account allowed to invoke the service.' }]
-      : []),
+    ...(id === 'n8n-automation' ? [{ text: 'For webhooks, copy the service address from the service page and set N8N_WEBHOOK_URL to it under '
+      + 'Edit configuration → Environment variables (and N8N_EDITOR_BASE_URL if you use OAuth or emails), so n8n shows real webhook addresses instead of localhost.' }] : []),
   ];
 }
 
-export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([id, name, category, , db, bucket, secret, secondary]) => {
+export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([id, name, category, , db, bucket, secret]) => {
   const parameters: BlueprintParameter[] = [{ key: 'stackPrefix', label: 'Stack prefix', required: true, maxLength: 32 }];
   const job = id === 'scheduled-etl';
-  if (!job && !fixedExposure[id]) {
+  const n8n = id === 'n8n-automation';
+  if (!job) {
     parameters.push({
       key: 'exposure', label: 'Who can reach it', options: ['internal', 'authenticated', 'public'], default: DEFAULT_SERVICE_EXPOSURE,
+      ...(n8n ? {
+        help: 'Applies to the n8n service. Authenticated (the default) answers 403 Forbidden to outside webhook senders. '
+          + 'Outside webhook senders need Public; the n8n editor then relies on n8n\'s own login, so create the owner account first (or right away). '
+          + 'You can change it later on the service page.',
+      } : {}),
+    });
+  }
+  if (n8n) {
+    parameters.push({
+      key: 'keepRunning', label: 'When idle', default: true,
+      onLabel: 'Keep it running, so schedules and triggers work',
+      offLabel: 'Stop when idle (cheaper; schedules and triggers do not run while it is stopped)',
     });
   }
   if (db) {
@@ -577,8 +561,6 @@ export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([i
   if (db) requiredPermissions.push(createPermission.database);
   if (bucket) requiredPermissions.push(createPermission.bucket);
   if (secret) requiredPermissions.push(createPermission.secret);
-  // The main service may call the second one: a Cloud Run invoker grant on it, which Public needs too.
-  if (secondary) requiredPermissions.push(INVOKER_GRANT_PERMISSION);
   const app = blueprintImages[id];
   const setup = blueprintSetups[id];
   // The database setup: the logical database, the user and its password, and the secrets' new versions.
@@ -594,17 +576,20 @@ export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([i
     } } : {}),
     limitations: [
       ...(app ? app.limitations : ['Provisions infrastructure only. Application software is not installed.']),
-      ...(secondary ? [`The ${secondary} service is Authenticated and has no public access: only the main service may call it ` +
-        '(it gets the Cloud Run invoker role on this one service), and anyone else needs a Google account allowed to invoke it. ' +
-        'No queue or topic is created between them.'] : []),
       ...(bucket ? ['The bucket name ends in five characters chosen for this launch, because bucket names are unique across all of Google Cloud.'] : []),
     ],
     postDeploySteps: blueprintPostDeploySteps(id).map(stepText),
     ...(app ? { publicExposureWarning: app.publicWarning } : {}),
-    costEstimate: { currency: 'USD', period: 'month', notes: db
+    costEstimate: { currency: 'USD', period: 'month', notes: n8n
       ? `The Cloud SQL database is charged all month, from ${aboutUsd(cheapestDatabase)} a month (micro, 10 GB) depending on the region. `
-        + 'The launch form shows the estimate for the project\'s region. Services, buckets and traffic are charged by use.'
-      : 'Charged by use: nothing is kept running when idle. The launch form shows the estimate for the project\'s region.' },
+        + `With "Keep it running" (default), n8n also keeps 1 instance running all month with CPU always allocated `
+        + `(more than the idle rate of ${aboutUsd(cheapestN8nService)} a month: Google charges its instance-based price). `
+        + 'With "Stop when idle", n8n is charged for all the time it runs until Cloud Run stops it after about 15 minutes idle. '
+        + 'The launch form shows the estimate for the project\'s region.'
+      : db
+        ? `The Cloud SQL database is charged all month, from ${aboutUsd(cheapestDatabase)} a month (micro, 10 GB) depending on the region. `
+          + 'The launch form shows the estimate for the project\'s region. Services, buckets and traffic are charged by use.'
+        : 'Charged by use: nothing is kept running when idle. The launch form shows the estimate for the project\'s region.' },
   };
 });
 
@@ -643,12 +628,16 @@ function requestedExposure(fields: Record<string, unknown>): ServiceExposure | u
 
 function parseParams(blueprint: BlueprintDefinition, input: unknown): BlueprintParams {
   const hasExposure = blueprint.parameters.some(parameter => parameter.key === 'exposure');
+  const hasKeepRunning = blueprint.parameters.some(parameter => parameter.key === 'keepRunning');
   const fields = object(input, [...blueprint.parameters.map(parameter => parameter.key), ...(hasExposure ? ['ingress'] : [])]);
-  const { stackPrefix, databaseTier, schedule, pointInTimeRecovery } = fields;
+  const { stackPrefix, keepRunning, databaseTier, schedule, pointInTimeRecovery } = fields;
   if (typeof stackPrefix !== 'string' || !/^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/.test(stackPrefix) || stackPrefix.trim() !== stackPrefix) {
     throw new BlueprintError('invalid_blueprint_params', 'Use 1 to 32 lowercase letters, numbers or hyphens for the stack prefix. Start with a letter and end with a letter or number.');
   }
   const exposure = hasExposure ? requestedExposure(fields) : undefined;
+  if (keepRunning !== undefined && typeof keepRunning !== 'boolean') {
+    throw new BlueprintError('invalid_blueprint_params', 'Set keepRunning to true or false.');
+  }
   if (databaseTier !== undefined && databaseTier !== 'micro' && databaseTier !== 'small' && databaseTier !== 'medium') {
     throw new BlueprintError('invalid_blueprint_params', 'Choose a micro, small or medium database tier.');
   }
@@ -661,6 +650,7 @@ function parseParams(blueprint: BlueprintDefinition, input: unknown): BlueprintP
   return {
     stackPrefix,
     ...(hasExposure ? { exposure: exposure ?? DEFAULT_SERVICE_EXPOSURE } : {}),
+    ...(hasKeepRunning ? { keepRunning: keepRunning ?? true } : {}),
     ...(blueprint.parameters.some(parameter => parameter.key === 'databaseTier') ? { databaseTier: databaseTier ?? 'micro' } : {}),
     ...(blueprint.parameters.some(parameter => parameter.key === 'pointInTimeRecovery')
       ? { pointInTimeRecovery: pointInTimeRecovery ?? databaseDefaults.pointInTimeRecovery } : {}),
@@ -736,25 +726,22 @@ function assertGoogleAcceptsBucketName(bucketName: string) {
  */
 export function expandBlueprint(id: BlueprintId, input: unknown, requestId: string): BlueprintResource[] {
   const blueprint = requireBlueprint(id);
-  const { stackPrefix, exposure, databaseTier, schedule, pointInTimeRecovery } = parseParams(blueprint, input);
-  const [, , , primary, database, bucket, secret, secondary] = entries.find(entry => entry[0] === blueprint.id)!;
+  const { stackPrefix, exposure, keepRunning, databaseTier, schedule, pointInTimeRecovery } = parseParams(blueprint, input);
+  const [, , , primary, database, bucket, secret] = entries.find(entry => entry[0] === blueprint.id)!;
   const name = (key: string) => stackPrefix + '-' + key;
   const workload = { cpuPreset: '1', memoryPreset: '512Mi' };
   // The main service of a Blueprint with an application image gets the port, memory and variables that image needs.
   const app = blueprintImages[blueprint.id];
-  const service = (key: string, access: ServiceExposure, invokers?: string[]): BlueprintResource => ({
+  const service = (key: string, access: ServiceExposure): BlueprintResource => ({
     key, resourceType: 'service', spec: parseServiceSpec({
       ...workload, name: name(key), port: 8080, minInstances: 0, maxInstances: 3, ...exposureServiceFields(access),
-      ...(invokers ? { invokers } : {}),
       ...(app && app.resourceKey === key ? app.service : {}),
+      ...(keepRunning !== undefined && key === primary ? { minInstances: keepRunning ? 1 : 0 } : {}),
     }),
   });
   const resources: BlueprintResource[] = blueprint.id === 'scheduled-etl'
     ? [{ key: primary, resourceType: 'job', spec: parseJobSpec({ ...workload, name: name(primary), schedule }) }]
-    : [service(primary, fixedExposure[blueprint.id] ?? exposure ?? 'internal')];
-  // The background worker or processor: Authenticated with no public access, and only the main
-  // service may call it. Internal would refuse the main service's calls, which come over the internet.
-  if (secondary) resources.push(service(secondary, 'authenticated', [name(primary)]));
+    : [service(primary, exposure ?? 'internal')];
   if (database) resources.push({ key: database, resourceType: 'database', spec: parseDatabaseSpec({
     name: name(database), postgresVersion: 'POSTGRES_16', tierPreset: databaseTier, storageGb: 10,
     boundWorkloads: [name(primary)], pointInTimeRecovery,
@@ -781,7 +768,7 @@ export function expandBlueprint(id: BlueprintId, input: unknown, requestId: stri
     const filled = setup?.secrets.find(entry => entry.key === key);
     resources.push({ key, resourceType: 'secret', spec: parseSecretMetadata({
       name: name(key), hasValue: false,
-      boundWorkloads: secondary && !filled ? [name(primary), name(secondary)] : [name(primary)],
+      boundWorkloads: [name(primary)],
       ...(filled ? { variables: { [name(primary)]: filled.variable } } : {}),
     }) });
   }

@@ -6,6 +6,7 @@ import {
 import { ALL_CHECKED_PERMISSIONS } from '../packages/core/src/gcp-permissions';
 import { POINT_IN_TIME_RECOVERY_COST } from '../packages/core/src/gcp-prices';
 import {
+  BLUEPRINT_DESCRIPTIONS,
   blueprintPermissions,
   blueprintResourceSummary,
   defaultBlueprintParams,
@@ -13,9 +14,9 @@ import {
 
 describe('blueprints-model', () => {
   it('names the GCP permissions a blueprint needs, each one a permission Soldeck checks', () => {
-    const withAll = BLUEPRINT_CATALOG.find(blueprint => blueprint.id === 'ai-rag-service')!;
-    expect(blueprintPermissions(withAll)).toEqual([
-      'run.services.create', 'cloudsql.instances.create', 'storage.buckets.create', 'secretmanager.secrets.create',
+    const webApp = BLUEPRINT_CATALOG.find(blueprint => blueprint.id === 'web-app-postgres')!;
+    expect(blueprintPermissions(webApp)).toEqual([
+      'run.services.create', 'cloudsql.instances.create', 'secretmanager.secrets.create',
       'cloudsql.users.update', 'secretmanager.versions.add',
     ]);
     const etl = BLUEPRINT_CATALOG.find(blueprint => blueprint.id === 'scheduled-etl')!;
@@ -40,6 +41,18 @@ describe('blueprints-model', () => {
       stackPrefix: '',
       schedule: '0 * * * *',
     });
+
+    const n8n = BLUEPRINT_CATALOG.find(item => item.id === 'n8n-automation')!;
+    expect(defaultBlueprintParams(n8n)).toEqual({
+      stackPrefix: '',
+      exposure: 'authenticated',
+      keepRunning: true,
+      databaseTier: 'micro',
+      pointInTimeRecovery: true,
+    });
+
+    expect(BLUEPRINT_DESCRIPTIONS['web-app-postgres']).toMatch(/placeholder image.*deploy your own/i);
+    expect(BLUEPRINT_DESCRIPTIONS['scheduled-etl']).toMatch(/placeholder image.*deploy your own/i);
   });
 
   it('summarizes all five managed resource kinds', () => {
@@ -151,7 +164,11 @@ describe('blueprints-model', () => {
 
     const service = expandBlueprint('n8n-automation', { stackPrefix: 'demo' }, randomUUID())
       .find(resource => resource.resourceType === 'service')!;
+    expect(blueprintResourceSummary(service).detail).toContain('min 1 instance');
     expect(blueprintResourceSummary(service).detail).toContain('CPU always allocated');
+    const idleService = expandBlueprint('n8n-automation', { stackPrefix: 'demo', keepRunning: false }, randomUUID())
+      .find(resource => resource.resourceType === 'service')!;
+    expect(blueprintResourceSummary(idleService).detail).not.toContain('min 1 instance');
     const web = expandBlueprint('web-app-postgres', { stackPrefix: 'demo' }, randomUUID())
       .find(resource => resource.resourceType === 'service')!;
     expect(blueprintResourceSummary(web).detail).not.toContain('CPU always allocated');

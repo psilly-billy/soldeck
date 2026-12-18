@@ -104,11 +104,13 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
     expect(screen.queryByText('web-app-postgres')).toBeNull();
     expect(screen.getByRole('button', { name: 'Web apps' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Applications' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Content' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'AI' })).toBeNull();
     expect(screen.getAllByRole('button', { name: /Configure & launch/i })).toHaveLength(BLUEPRINT_CATALOG.length);
     expect(screen.queryByText(/WordPress/)).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'AI' }));
-    expect(screen.getByText('AI RAG service')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Analytics' }));
+    expect(screen.getByText('Self-hosted analytics')).toBeTruthy();
     expect(screen.queryByText('Web app with PostgreSQL')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
@@ -287,13 +289,15 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
     })]);
   });
 
-  it('shows n8n\'s proxy command while Authenticated and its own risk in the Public confirmation', async () => {
+  it('shows n8n\'s idle choice, webhook exposure note, proxy command while Authenticated, and Public risk', async () => {
     vi.useFakeTimers();
-    vi.stubGlobal('fetch', vi.fn((input: string | URL) => {
+    const previewBodies: Array<{ params?: Record<string, unknown> }> = [];
+    vi.stubGlobal('fetch', vi.fn((input: string | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes('/access')) return Promise.resolve(jsonResponse(accessAnswer({ granted: allBut() })));
       if (url === '/api/blueprints') return Promise.resolve(jsonResponse({ blueprints: BLUEPRINT_CATALOG }));
       if (url.endsWith('/blueprints/preview')) {
+        previewBodies.push(JSON.parse(String(init?.body)));
         return Promise.resolve(jsonResponse({ blueprint: BLUEPRINT_CATALOG[0], resources: [], canLaunch: true, blockers: [] }));
       }
       return Promise.resolve(jsonResponse({ error: 'Not checked' }, 503));
@@ -305,6 +309,18 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     fireEvent.change(screen.getByLabelText('Name prefix'), { target: { value: 'demo' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+
+    const keepRunning = screen.getByRole('radio', { name: /Keep it running, so schedules and triggers work/ }) as HTMLInputElement;
+    const stopIdle = screen.getByRole('radio', { name: /Stop when idle \(cheaper; schedules and triggers do not run while it is stopped\)/ }) as HTMLInputElement;
+    expect(keepRunning.checked).toBe(true);
+    expect(stopIdle.checked).toBe(false);
+    expect(previewBodies.at(-1)?.params).toMatchObject({ keepRunning: true });
+    expect(screen.getByText(/Outside webhook senders need Public; the n8n editor then relies on n8n's own login/)).toBeTruthy();
+    expect(screen.getByText(/set N8N_WEBHOOK_URL to it/i)).toBeTruthy();
+
+    fireEvent.click(stopIdle);
+    await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+    expect(previewBodies.at(-1)?.params).toMatchObject({ keepRunning: false });
 
     expect(screen.getByLabelText('Database tier')).toBeTruthy();
     const command = screen.getByTestId('blueprint-proxy-command');

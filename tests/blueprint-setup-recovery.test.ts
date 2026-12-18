@@ -369,7 +369,7 @@ describe('the setup sweep when the worker starts', () => {
     const app = await workspace.createApplication({ name: 'slow' });
     const env = await workspace.createEnvironment(app.id, { name: 'slow', protectionTier: 'standard', cloudTargetId: target.id,
       reviewChanges: false }, new Set(['review_changes_off']));
-    const launched = await store().launchBlueprint(env.id, { blueprintId: 'internal-admin-tool', params: { stackPrefix: 'slow' },
+    const launched = await store().launchBlueprint(env.id, { blueprintId: 'web-app-postgres', params: { stackPrefix: 'slow' },
       requestId: crypto.randomUUID(), confirmOverrides: ['high_cost'] });
     await expect.poll(async () => (await store().getChange(launched.change.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
     let answer!: () => void;

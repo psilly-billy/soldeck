@@ -253,11 +253,20 @@ describe('approximate monthly cost', () => {
       const cost = blueprintCost(resources, 'us-central1');
       expect(cost.incomplete).toBe(false);
       const hasDatabase = resources.some(resource => resource.resourceType === 'database');
-      // Services start at zero instances: only a database (and a schedule) has a fixed charge.
       if (hasDatabase) expect(cost.totalMonthlyUsd, blueprint.id).toBeGreaterThan(9);
       else expect(cost.totalMonthlyUsd, blueprint.id).toBeLessThan(1);
       expect(blueprint.costEstimate.notes).not.toMatch(/incurs charges/);
     }
+    // n8n keeps 1 minimum instance by default (~$20 idle rate + database); "Stop when idle" drops it to 0.
+    const n8nRunning = blueprintCost(expandBlueprint('n8n-automation', { stackPrefix: 'demo' }, '00000000-0000-4000-8000-000000000001'), 'us-central1');
+    const n8nIdle = blueprintCost(expandBlueprint('n8n-automation', { stackPrefix: 'demo', keepRunning: false }, '00000000-0000-4000-8000-000000000001'), 'us-central1');
+    expect(n8nRunning.totalMonthlyUsd).toBeGreaterThan(n8nIdle.totalMonthlyUsd + 15);
+    const n8nServiceRunning = priced(n8nRunning.resources.find(item => item.resourceType === 'service')!);
+    const n8nServiceIdle = priced(n8nIdle.resources.find(item => item.resourceType === 'service')!);
+    expect(n8nServiceRunning.byUse).toContain('cost more than shown');
+    expect(n8nServiceRunning.byUse).not.toContain('stops an instance within about 15 minutes');
+    expect(n8nServiceIdle.monthlyUsd).toBe(0);
+    expect(n8nServiceIdle.byUse).toContain('stops an instance within about 15 minutes');
   });
 });
 

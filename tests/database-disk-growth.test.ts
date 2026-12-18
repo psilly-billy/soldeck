@@ -235,7 +235,6 @@ test('GcpOpenTofuStructuralAdapter reads live primary and replica disk sizes, pe
       artifactStore: store,
       stateBucket: 'soldeck-state',
       workDirectory: join(root, 'runs'),
-      planDirectory: join(root, 'plans'),
       accessToken: async () => 'access-token',
       readDatabaseDiskSize: readDisk,
       execute: async (args, { cwd }) => {
@@ -303,7 +302,6 @@ test('GcpOpenTofuStructuralAdapter reads live primary and replica disk sizes, pe
       artifactStore: store,
       stateBucket: 'soldeck-state',
       workDirectory: join(root, 'runs-fail'),
-      planDirectory: join(root, 'plans-fail'),
       accessToken: async () => 'access-token',
       readDatabaseDiskSize: async (_projectId, instanceName) => {
         if (instanceName === 'orders-read-existing') {

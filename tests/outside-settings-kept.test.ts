@@ -253,7 +253,7 @@ describe('planning with the real runner', () => {
     try {
       const adapter = new GcpOpenTofuStructuralAdapter({
         stateBucket: 'soldeck-state', artifactStore: store, workDirectory: root,
-        planDirectory: join(root, 'plans'), accessToken: async () => 'token', execute, ...adapterOptions,
+        accessToken: async () => 'token', execute, ...adapterOptions,
       });
       const result = await adapter.planEnvironment(target, resources);
       return { result, tfvars };
@@ -539,7 +539,7 @@ describe('zero conditions of kept lifecycle rules', () => {
     try {
       const adapter = new GcpOpenTofuStructuralAdapter({
         stateBucket: 'soldeck-state', artifactStore: new InMemoryStructuralArtifactStore(), workDirectory: root,
-        planDirectory: join(root, 'plans'), accessToken: async () => 'token', execute, readBucketLifecycle,
+        accessToken: async () => 'token', execute, readBucketLifecycle,
       });
       await adapter.planEnvironment({ ...environment, resourceId: 'bkt-1', appliedDatabaseWorkloads: [bucketResource()] }, [bucketResource({ lifecycle: { deleteAfterDays: 45 } })]);
     } finally {

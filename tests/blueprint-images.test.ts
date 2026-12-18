@@ -34,19 +34,23 @@ describe('Blueprint application images', () => {
     }
   });
 
-  it('n8n gets the port, health path, memory and single instance its Cloud Run guide asks for, and deploys at launch', () => {
+  it('n8n gets the port, health path, memory, proxy hops and single instance its Cloud Run guide asks for, and deploys at launch', () => {
     const resources = expandBlueprint('n8n-automation', { stackPrefix: 'demo' }, randomUUID());
     const service = resources.find(resource => resource.key === 'n8n');
     expect(service?.resourceType).toBe('service');
     if (service?.resourceType !== 'service') return;
-    expect(service.spec).toMatchObject({ name: 'demo-n8n', port: 5678, memoryPreset: '2Gi', maxInstances: 1, minInstances: 0 });
+    expect(service.spec).toMatchObject({ name: 'demo-n8n', port: 5678, memoryPreset: '2Gi', maxInstances: 1, minInstances: 1 });
     expect(service.spec.env).toEqual([
       { name: 'N8N_PORT', value: '5678' },
       { name: 'N8N_PROTOCOL', value: 'https' },
+      { name: 'N8N_PROXY_HOPS', value: '1' },
       // Cloud Run reserves /healthz, so n8n's health check moves to /health.
       { name: 'N8N_ENDPOINT_HEALTH', value: 'health' },
       { name: 'GENERIC_TIMEZONE', value: 'UTC' },
     ]);
+    const stopWhenIdle = expandBlueprint('n8n-automation', { stackPrefix: 'demo', keepRunning: false }, randomUUID())
+      .find(resource => resource.key === 'n8n');
+    expect(stopWhenIdle?.resourceType === 'service' && stopWhenIdle.spec.minInstances).toBe(0);
     expect(blueprintLaunchImage('n8n-automation', resources)).toEqual({
       resourceKey: 'n8n', serviceName: 'demo-n8n', reference: 'docker.io/n8nio/n8n:3.6.4',
     });
@@ -54,8 +58,12 @@ describe('Blueprint application images', () => {
     // Its data is in the database the launch connects: no manual steps for the database or the key.
     expect(definition.limitations.join(' ')).toMatch(/keeps workflows and credentials in the PostgreSQL database the launch creates/);
     expect(definition.postDeploySteps.join(' ')).toMatch(/Nothing to do by hand/);
+    expect(definition.postDeploySteps.join(' ')).toMatch(/N8N_WEBHOOK_URL/);
+    expect(definition.postDeploySteps.join(' ')).toMatch(/outside webhook senders.*Public|Public.*outside webhook senders/is);
     expect(definition.postDeploySteps.join(' ')).not.toMatch(/create a secret/i);
     expect(definition.setup?.secrets.map(secret => secret.variable)).toEqual(['N8N_ENCRYPTION_KEY', 'DB_POSTGRESDB_PASSWORD']);
+    expect(definition.costEstimate.notes).not.toMatch(/charged by use/i);
+    expect(definition.costEstimate.notes).toMatch(/Keep it running.*Stop when idle/s);
   });
 
   it('Umami listens on 3000 and deploys at launch once the setup gave it DATABASE_URL and APP_SECRET', () => {

@@ -141,10 +141,9 @@ See [Deploys from GitHub](github-deploys.md).
 
 ## Blueprints
 
-- **Most blueprints install no application.** Their services run a placeholder image. "n8n automation" and "Self-hosted analytics" deploy the public n8n and Umami images instead.
-- **Secrets without a value stay empty until you set one.** A blueprint with a database fills the secrets its database setup makes; the others, such as `-config` and `-signing-key`, are created empty.
+- **Starter blueprints install no application.** "Web app with PostgreSQL" and "Scheduled ETL" run a placeholder image until you deploy your own. "n8n automation" and "Self-hosted analytics" deploy the public n8n and Umami images instead.
+- **Secrets without a value stay empty until you set one.** A blueprint with a database fills the secrets its database setup makes; `-config` is created empty.
 - **No WordPress blueprint.** WordPress needs MySQL or MariaDB; Soldeck creates PostgreSQL only.
-- **No queue or topic** in "API with async worker" and "Webhook receiver".
 
 See [Launch a blueprint](blueprints.md).
 

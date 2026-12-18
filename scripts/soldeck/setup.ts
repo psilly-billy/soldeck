@@ -1,7 +1,7 @@
 // pnpm setup:local — first-run setup for a local Soldeck. Safe to run again at any time.
 // 1. checks prerequisites, 2. creates .env from .env.example when it is missing,
-// 3. starts the local PostgreSQL container with a random password kept in .env (SOLDECK_DB_PASSWORD; an
-// install from before that setting gets one, its data stays), 4. prints the next step.
+// 3. starts the local PostgreSQL container with a random password kept in .env (SOLDECK_DB_PASSWORD),
+// 4. prints the next step.
 // The only change it makes to an existing .env is adding SOLDECK_DB_PASSWORD when it is missing.
 // (Not called `pnpm setup`: that name is a built-in pnpm command.)
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { loadRootEnv } from './env.mjs';
 import {
   checkAccessKey, checkComposeProject, checkDatabase, checkDatabasePort, checkDatabaseUrlSetting, checkDocker, composeDataVolume, dockerWaitText, checkGcloud, checkGoogleSignIn, checkNode, checkPnpm, checkTofu, checkWebPort,
   DB_PASSWORD_SETTING, ensureBundledDatabasePassword, formatResult, formatSummary, inspectDocker, inspectGcloud, inspectGoogleSignIn, loginToBundledDatabase,
-  portInUse, rootDirFrom, setBundledDatabasePassword, usesComposeDatabase, webPort, type CheckResult,
+  portInUse, rootDirFrom, usesComposeDatabase, webPort, type CheckResult,
 } from './checks';
 import { databaseUrlFromEnv, localDatabasePort } from '../../packages/db/src/local-database-url';
 import { composeUpDatabase } from './local-tools';
@@ -101,9 +101,6 @@ if (!composeDb) {
     // Compose reads .env itself; the password is also given directly, so a value from the shell cannot differ.
     composeUp: async password => composeUpDatabase(dockerProgram, rootDir, { extraEnv: { [DB_PASSWORD_SETTING]: password } }).ok,
     login: password => loginToBundledDatabase(rootDir, localDatabasePort(env), password),
-    setPassword: password => setBundledDatabasePassword(dockerProgram, rootDir, password),
-    connectionString: databaseUrlFromEnv,
-    print: line => console.log(line),
   }, { soldeckRunning: web.running !== null });
   incomplete = !!outcome.incomplete;
   if (outcome.started) {

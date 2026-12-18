@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
-  REMOVED_SOLDECK_SETTINGS, SOLDECK_SETTINGS, unknownSettingLines, unknownSoldeckSettings,
+  SOLDECK_SETTINGS, unknownSettingLines, unknownSoldeckSettings,
 } from '../scripts/soldeck/known-settings';
 import { startAutomaticBackups } from '../apps/worker/src/automatic-backups';
 
@@ -22,11 +22,6 @@ describe('a SOLDECK_ setting Soldeck does not read', () => {
     expect(unknownSettingLines(env)).toEqual(['Warning: SOLDECK_SKIP_AUTO_BACKUP is set, but Soldeck has no setting with that name, '
       + 'so it has no effect. Did you mean SOLDECK_AUTO_BACKUP or SOLDECK_SKIP_BACKUP? The settings are listed in docs/settings.md.']);
     expect(unknownSettingLines({ SOLDECK_SECRET_WORD: 'hunter2-value' }).join('\n')).not.toContain('hunter2-value');
-  });
-
-  test('a removed setting says it is no longer read', () => {
-    expect(unknownSettingLines({ SOLDECK_AUTH_MODE: 'oidc' })).toEqual(['Warning: SOLDECK_AUTH_MODE is set, but this version of '
-      + 'Soldeck no longer reads it, so it has no effect. You can remove it.']);
   });
 
   test('a worker started on its own warns; under pnpm start (which warned already) it does not', async () => {
@@ -49,14 +44,6 @@ describe('a SOLDECK_ setting Soldeck does not read', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
-
-  test('a setting older versions used, which docs/upgrading.md says to delete, is named as such and not as required', () => {
-    for (const name of ['SOLDECK_PRINCIPAL_EMAIL', 'SOLDECK_RUNTIME_TOKEN', 'SOLDECK_ORGANIZATION_ID', 'SOLDECK_WEBHOOK_ORGANIZATION_ID']) {
-      expect(unknownSettingLines({ [name]: 'x' })).toEqual([expect.stringContaining('no longer reads it')]);
-    }
-    const doctor = readFileSync(join(root, 'scripts', 'soldeck', 'doctor.ts'), 'utf8');
-    expect(doctor).not.toMatch(/title: 'Settings', status: 'warn', need:/);
   });
 
   test('pnpm start and pnpm doctor warn about such names', () => {
@@ -87,11 +74,10 @@ describe('the list of known settings', () => {
     expect([...read].filter(name => !SOLDECK_SETTINGS.includes(name)).sort()).toEqual([]);
   });
 
-  test('holds every setting docs/settings.md documents, and no removed one', () => {
+  test('holds every setting docs/settings.md documents', () => {
     const docs = readFileSync(join(root, 'docs', 'settings.md'), 'utf8');
     const documented = new Set([...docs.matchAll(/`(SOLDECK_[A-Z0-9_]*[A-Z0-9])`/g)].map(match => match[1]!));
     expect([...documented].filter(name => !SOLDECK_SETTINGS.includes(name))).toEqual([]);
-    expect(SOLDECK_SETTINGS.filter(name => REMOVED_SOLDECK_SETTINGS.includes(name))).toEqual([]);
   });
 });
 

@@ -3,23 +3,23 @@
 This page helps you create a ready-made set of resources in one go, for example a service with a database and secrets, and tells you what is left to do afterwards.
 
 > **In short**
-> - Choose **Blueprints**, then **Configure & launch** on one of the nine blueprints. Everything it creates comes in one change.
-> - Most blueprints create infrastructure only: their services run a placeholder image. "n8n automation" and "Self-hosted analytics" also deploy the public n8n and Umami images.
+> - Choose **Blueprints**, then **Configure & launch** on one of the four blueprints. Everything it creates comes in one change.
+> - "Web app with PostgreSQL" and "Scheduled ETL" are starter infrastructure with a placeholder image; you deploy your own image. "n8n automation" and "Self-hosted analytics" deploy the public n8n and Umami images.
 > - A blueprint with a database sets it up for you: a database user with a long random password, the secrets the app needs, and the connection to the main service.
 > - Afterwards every resource is an ordinary managed resource that you edit, deploy to or delete on its own.
-> - A database is charged all month from the moment it exists. The launch form shows about how much.
+> - A database (and n8n when kept running) is charged all month from the moment it exists. The launch form shows about how much.
 
 ## Before you start
 
 - A connected project with an environment.
 - Permission to create each kind of resource in the blueprint. Soldeck checks these before launch, the same ones as for adding each resource on its own: `run.services.create` (service), `run.jobs.create` (the job of "Scheduled ETL"), `cloudsql.instances.create` (database), `storage.buckets.create` (bucket) and `secretmanager.secrets.create` (secret).
-- A blueprint with a database also needs `cloudsql.users.update` and `secretmanager.versions.add` for its setup. "API with async worker" and "Webhook receiver" also need `run.services.setIamPolicy`, because the main service gets permission to call the second one.
+- A blueprint with a database also needs `cloudsql.users.update` and `secretmanager.versions.add` for its setup. Making a service **Public** needs `run.services.setIamPolicy`.
 
 If one is missing, **Launch blueprint** is disabled with the reason. Google checks the rest (service accounts, the schedule, the database user and logical database) when the change and the setup run.
 
 ## Launch a blueprint
 
-1. Choose **Blueprints** in the navigation. Filter by **All**, **Web apps**, **Automation**, **Content**, **Analytics** or **AI** if you like.
+1. Choose **Blueprints** in the navigation. Filter by **All**, **Web apps**, **Automation** or **Analytics** if you like.
 2. Choose **Configure & launch** on a blueprint.
 3. Pick the **Destination GCP project** and the **Destination Environment**. Only connected projects appear.
 4. Fill in the [parameters](#parameters).
@@ -51,10 +51,10 @@ While a blueprint with a database waits for its launch change, **Resources** sho
 The launch sheet lists these under **Scope & post-deploy steps**:
 
 1. In a Protected environment, review the preview and confirm it. The database setup and the follow-up change come by themselves.
-2. If the blueprint created a `-config` or `-signing-key` secret, give it a value with **Set value** if your app needs it (see [Secrets](secrets.md)).
+2. If the blueprint created a `-config` secret, give it a value with **Set value** if your app needs it (see [Secrets](secrets.md)).
 3. Deploy your application (see [Services](services.md) and [Deploys from GitHub](github-deploys.md)). For n8n and Umami the image deploys by itself; sign in as described in [Blueprints with an application image](#blueprints-with-an-application-image).
-4. When the main service is **Authenticated** (the default), a plain browser visit gets 403 Forbidden. The list gives the command that opens it from your computer as your Google account, ready to copy: `gcloud run services proxy <prefix>-<service> --region=<region> --project=<project>`, then open `http://localhost:8080`. The service page shows the same command. "Internal admin tool" is always Authenticated: callers sign in with a Google account allowed to invoke it.
-5. "API with async worker" and "Webhook receiver" only: the main service calls the second one as described in [How the main service calls the second one](#how-the-main-service-calls-the-second-one).
+4. When the main service is **Authenticated** (the default), a plain browser visit gets 403 Forbidden. The list gives the command that opens it from your computer as your Google account, ready to copy: `gcloud run services proxy <prefix>-<service> --region=<region> --project=<project>`, then open `http://localhost:8080`. The service page shows the same command.
+5. For **n8n automation**, once the service has its address, set `N8N_WEBHOOK_URL` to that address under **Edit configuration → Environment variables** on the service page so n8n shows real webhook addresses instead of `localhost`.
 
 To run another public image later, including one from ghcr.io or quay.io, use **Stage image** on the main service's page ([Choose an image to deploy](images-and-registries.md)).
 
@@ -62,23 +62,18 @@ To remove what a blueprint created, delete the resources one by one on **Resourc
 
 ## Reference
 
-### The nine blueprints
+### The four blueprints
 
 ![The Blueprints page](images/blueprints.png)
 
-Names are built from your prefix. With `shop`, "Web app with PostgreSQL" creates `shop-web`, `shop-db`, `shop-config` and `shop-database-url`. A bucket name also ends in five letters and digits chosen per launch (for example `shop-assets-k3x9q`), because bucket names must be unique across all of Google Cloud; the preview shows the exact name.
+Names are built from your prefix. With `shop`, "Web app with PostgreSQL" creates `shop-web`, `shop-db`, `shop-config` and `shop-database-url`. A bucket name also ends in five letters and digits chosen per launch (for example `reports-data-k3x9q`), because bucket names must be unique across all of Google Cloud; the preview shows the exact name.
 
 | Blueprint | Category | Services or job | Database | Bucket | Secrets |
 |---|---|---|---|---|---|
 | Web app with PostgreSQL | Web apps | `-web` | `-db` | | `-config`, `-database-url` |
-| API with async worker | Web apps | `-api`, `-worker` | | | `-config` |
-| Internal admin tool | Web apps | `-admin` | `-db` | | `-config`, `-database-url` |
 | Scheduled ETL | Automation | job `-etl` with a schedule | | `-data-` and five characters | `-config` |
 | n8n automation | Automation | `-n8n` | `-db` | | `-encryption-key`, `-db-password` |
-| Webhook receiver | Automation | `-webhook`, `-processor` | | | `-signing-key` |
-| Static site / SPA | Content | `-site` | | `-assets-` and five characters | |
 | Self-hosted analytics | Analytics | `-analytics` | `-db` | | `-app-secret`, `-database-url` |
-| AI RAG service | AI | `-api` | `-db` | `-documents-` and five characters | `-config`, `-database-url` |
 
 What every blueprint uses:
 
@@ -86,25 +81,22 @@ What every blueprint uses:
 |---|---|
 | Services | Port 8080, 1 CPU, 512Mi, 0 to 3 instances, placeholder image from Google. The main service of n8n and Umami gets what its image needs instead. |
 | Databases | PostgreSQL 16, 10 GB, connected to the main service. |
-| Buckets | Standard storage class, connected to the main service or job. |
-| `-config`, `-signing-key` | Empty, connected to the main service or job and to the second service if any. |
+| Buckets | Standard storage class, connected to the job. |
+| `-config` | Empty, connected to the main service or job. |
 | Secrets the setup fills | Connected to the main service only, under the variable the app reads. |
-| Second services (`-worker`, `-processor`) | Authenticated, no public access. Only the main service may call them: its service account gets the Cloud Run invoker role on the second service only. |
 
 Good to know before choosing:
 
 - There is no WordPress blueprint: WordPress needs MySQL or MariaDB, and Soldeck creates PostgreSQL only.
-- "API with async worker" and "Webhook receiver" create no queue or topic. For work that must survive a restart, add Cloud Tasks or Pub/Sub yourself.
-- "Static site / SPA" creates a Cloud Run service and a bucket, not a website hosted from the bucket.
-- "Internal admin tool" is always Authenticated: it has a URL, and only callers signed in with an allowed Google account get through. An internal service could not be opened from a browser at all.
-- A blueprint with a bucket refuses a prefix that starts with `goog` or contains `google`.
+- "Scheduled ETL" refuses a prefix that starts with `goog` or contains `google`, because Google refuses bucket names like that.
 
 ### Parameters
 
 | Parameter | Applies to | Values |
 |---|---|---|
 | **Name prefix** | All | 1 to 32 lower-case letters, numbers and hyphens; starts with a letter, ends with a letter or number. |
-| **Who can reach it** | The main service; not for Scheduled ETL or Internal admin tool | Internal, authenticated (default) or public. Public asks for a confirmation. "Authenticated" means callers sign in with a Google Cloud permission to call it. Change it later on the service page. |
+| **Who can reach it** | The main service; not for Scheduled ETL | Internal, authenticated (default) or public. Public asks for a confirmation. "Authenticated" means callers sign in with a Google Cloud permission to call it. For n8n, outside webhook senders need **Public** (the editor then relies on n8n's own login). Change it later on the service page. |
+| **When idle** | n8n automation | **Keep it running, so schedules and triggers work** (default, minimum 1 instance) or **Stop when idle (cheaper; schedules and triggers do not run while it is stopped)** (minimum 0 instances). |
 | **Database tier** | Blueprints with a database | `micro` (default), `small` or `medium`. No `micro` in asia-southeast4 and us-west8: the form starts on `small` there. |
 | **Point-in-time recovery** | Blueprints with a database | On (default) or off. Restore to any moment of the last days. No extra charge for the logs; a few copies stay on the database disk. The resource list and preview say which you chose. |
 | **Schedule (UTC)** | Scheduled ETL | Five-field cron, same rules as a job's **Schedule** ([cron rules](jobs-and-schedules.md#adding-and-managing-a-schedule)). Default `0 * * * *`, every hour. |
@@ -115,19 +107,19 @@ Two blueprints name a public Docker Hub image by a fixed tag. As for any image (
 
 | Blueprint | Image | Main service settings |
 |---|---|---|
-| n8n automation | `docker.io/n8nio/n8n:3.6.4` | Port 5678, 2Gi, **CPU always allocated**, at most 1 instance; `N8N_PORT=5678`, `N8N_PROTOCOL=https`, `N8N_ENDPOINT_HEALTH=health`, `GENERIC_TIMEZONE=UTC` |
+| n8n automation | `docker.io/n8nio/n8n:3.6.4` | Port 5678, 2Gi, **CPU always allocated**, 1 minimum instance by default (0 with **Stop when idle**), at most 1 instance; `N8N_PORT=5678`, `N8N_PROTOCOL=https`, `N8N_PROXY_HOPS=1`, `N8N_ENDPOINT_HEALTH=health`, `GENERIC_TIMEZONE=UTC` |
 | Self-hosted analytics | `docker.io/umamisoftware/umami:3.5.1` | Port 3000, 1Gi |
 
 Both deploy once the follow-up change has connected the service to the database.
 
-- **n8n** ([n8n on Cloud Run](https://docs.n8n.io/hosting/installation/server-setups/google-cloud-run/)): Cloud Run keeps `/healthz` for itself, so n8n's health check moves to `/health`. Without queue mode n8n runs as one instance. Its credentials are encrypted with the key in `<prefix>-encryption-key`: deleting that secret makes them unreadable. It needs **CPU always allocated** (as n8n's own guide does), so the instance is charged for all the time it runs; with no minimum instance Cloud Run stops it within about 15 minutes of the last request, and schedules and polling triggers run only while it runs. The first start creates its tables and takes a few minutes ("n8n is starting up. Please wait"). Then create n8n's owner account: through `gcloud run services proxy` while the service is Authenticated, or at the service address if you chose Public. Until you do, the first person who opens n8n can create it, so create it before you make n8n Public; the Public confirmation says so.
+- **n8n** ([n8n on Cloud Run](https://docs.n8n.io/deploy/host-n8n/install-options/use-a-cloud-provider/deploy-to-google-cloud-run/), [webhook URLs behind a reverse proxy](https://docs.n8n.io/deploy/host-n8n/configure-n8n/basic-configuration/configuration-examples/configure-webhook-urls-with-reverse-proxy/)): Cloud Run keeps `/healthz` for itself, so n8n's health check moves to `/health`, and `N8N_PROXY_HOPS=1` tells n8n it sits behind Cloud Run's proxy. Without queue mode n8n runs as one instance. Its credentials are encrypted with the key in `<prefix>-encryption-key`: deleting that secret makes them unreadable. It needs **CPU always allocated** (as n8n's own guide does), so it is charged for all the time an instance runs. By default **Keep it running** sets 1 minimum instance so schedules and polling triggers keep firing; **Stop when idle** sets 0 minimum instances so Cloud Run stops it about 15 minutes after the last request (cheaper, but schedules and polling triggers do not run while it is stopped). The first start creates its tables and takes a few minutes ("n8n is starting up. Please wait"). Then create n8n's owner account: through `gcloud run services proxy` while the service is Authenticated, or at the service address if you chose Public. Until you do, the first person who opens n8n can create it, so create it before you make n8n Public; the Public confirmation says so. Outside webhook senders get 403 Forbidden while the service is Authenticated and need **Public** (the editor then relies on n8n's own login). Once the service has its Cloud Run address on the service page, set `N8N_WEBHOOK_URL` to that address under **Edit configuration → Environment variables** (and `N8N_EDITOR_BASE_URL` if you use OAuth or emails), because Cloud Run only assigns the address after the service exists; `N8N_WEBHOOK_URL` is the n8n 3.x variable name (replacing the deprecated `WEBHOOK_URL`).
 - **Umami** ([Umami documentation](https://docs.umami.is/docs)): open-source web analytics on PostgreSQL. It does not start without `DATABASE_URL` and `APP_SECRET`; the setup fills both first. Sign in with `admin` / `umami` and change the password at once, through `gcloud run services proxy` while the service is Authenticated. Anyone can sign in with that published password while it is unchanged, so change it before you make Umami Public; the Public confirmation says so.
 
 ### The database setup
 
 The launch form lists the setup under **Database setup**, and the preview says it again; neither shows a value.
 
-1. Soldeck creates a logical database and a built-in database user (one that signs in with a password): `n8n` for n8n, `umami` for Umami, `app` for the others. Cloud SQL gives every user it creates the role `cloudsqlsuperuser`, which can do more than an app needs; to narrow it, grant a smaller role yourself.
+1. Soldeck creates a logical database and a built-in database user (one that signs in with a password): `n8n` for n8n, `umami` for Umami, `app` for Web app with PostgreSQL. Cloud SQL gives every user it creates the role `cloudsqlsuperuser`, which can do more than an app needs; to narrow it, grant a smaller role yourself.
 2. It makes a long random password on your computer and sets it.
 3. It writes the values the app needs as new versions of the secrets below. Random keys are made on your computer too.
 4. It requests the follow-up change that connects the main service: each secret under its variable, and the plain variables.
@@ -137,7 +129,7 @@ The launch form lists the setup under **Database setup**, and the preview says i
 |---|---|---|
 | n8n automation | `-encryption-key` → `N8N_ENCRYPTION_KEY` (random), `-db-password` → `DB_POSTGRESDB_PASSWORD` | `DB_TYPE=postgresdb`, `DB_POSTGRESDB_HOST` (the database's private IP), `DB_POSTGRESDB_PORT=5432`, `DB_POSTGRESDB_DATABASE=n8n`, `DB_POSTGRESDB_USER=n8n`, `DB_POSTGRESDB_SSL_ENABLED=true`, `DB_POSTGRESDB_SSL_REJECT_UNAUTHORIZED=false` |
 | Self-hosted analytics | `-database-url` → `DATABASE_URL`, `-app-secret` → `APP_SECRET` (random) | none |
-| Web app with PostgreSQL, Internal admin tool, AI RAG service | `-database-url` → `DATABASE_URL` | none |
+| Web app with PostgreSQL | `-database-url` → `DATABASE_URL` | none |
 
 `DATABASE_URL` looks like `postgresql://USER:PASSWORD@PRIVATE_IP:5432/DATABASE?sslmode=require` (for Umami `?sslmode=require&uselibpqcompat=true`).
 
@@ -145,22 +137,9 @@ The launch form lists the setup under **Database setup**, and the preview says i
 
 **Cost of the secrets.** The first 6 active secret versions in a billing account are free, then about $0.06 a month each. The launch keeps one version per secret it fills, and the cost estimate counts them.
 
-### How the main service calls the second one
-
-In "API with async worker" and "Webhook receiver", the main service finds the second one's address in `SOLDECK_SERVICE_URL_<PREFIX>_WORKER` (`_PROCESSOR` for "Webhook receiver"), for example `SOLDECK_SERVICE_URL_SHOP_WORKER` for the prefix `shop`. The value is `https://<name>-<project number>.<region>.run.app`.
-
-Each request needs a Google ID token for that address in the `Authorization: Bearer <token>` header. On Cloud Run, get one from the metadata server:
-
-```
-GET http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=<the address>
-Metadata-Flavor: Google
-```
-
-Google's client libraries do the same, for example `google.oauth2.id_token.fetch_id_token` in Python or `GoogleAuth.getIdTokenClient` in Node.js. A request without a token, or with one for another account, gets 401 or 403. This is the service setting [Services that may call it](services.md#services-that-may-call-it).
-
 ### Cost
 
-Once you choose a project and a prefix, the launch form shows the approximate monthly cost per resource and in total, for that region. Services start at zero instances and, like buckets, are charged by use. The database is the main fixed cost, charged from the moment it exists, with its storage growth limit and the disk cost at that size. The preview names it again. The blueprint list shows a short note instead: with a database, the lowest monthly price of the smallest database in any region Soldeck has prices for; without one, that everything is charged by use. Afterwards, **Run cost scan** shows what the project holds. See [Billing and cost](billing-and-cost.md#approximate-cost-before-you-create-something).
+Once you choose a project and a prefix, the launch form shows the approximate monthly cost per resource and in total, for that region. Most services start at zero instances and, like buckets, are charged by use. **n8n automation** keeps 1 minimum instance running by default with **CPU always allocated**, so the estimate includes the minimum instance (and notes that Google's instance-based price is higher than the idle rate in the price table); switching to **Stop when idle** drops the minimum instance to 0 so n8n is only billed while it runs. The database is the other fixed cost, charged from the moment it exists, with its storage growth limit and the disk cost at that size. The preview names it again. The blueprint list shows a short note instead. Afterwards, **Run cost scan** shows what the project holds. See [Billing and cost](billing-and-cost.md#approximate-cost-before-you-create-something).
 
 ## What can go wrong
 

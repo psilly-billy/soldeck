@@ -132,7 +132,6 @@ const opsAdapter = useFake
 const openTofuAdapter = !useFake
   ? new GcpOpenTofuStructuralAdapter({
       stateLocation,
-      planDirectory: process.env.SOLDECK_PLAN_DIR ?? join(tmpdir(), 'soldeck-plans'),
       workDirectory: process.env.SOLDECK_WORK_DIR ?? join(tmpdir(), 'soldeck-work'),
     })
   : null;

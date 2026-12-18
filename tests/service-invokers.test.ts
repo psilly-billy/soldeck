@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { describe, expect, it, test } from 'vitest';
 import {
   InvalidManagedResource, parseServiceSpec, serviceUrlEnvVarName,
@@ -116,27 +115,20 @@ test('fake cloud: the preview names each permission to call a service, and its r
   expect(second.planOutput).toContain('- Delete Permission to call (Cloud Run invoker) Service shop-worker for Service shop-api');
 });
 
-test('a launched "API with async worker" lets only the API call the worker, and a Service accepts only services of its environment', async () => {
+test('a Service accepts only services of its environment as callers and plans their invoker permission', async () => {
   const { pool, boss, targets, close } = await createHarness();
   try {
     const target = await targets.register({ projectId: 'service-invokers-test', displayName: 'Test', defaultRegion: 'us-central1' });
     const organizationId = DEFAULT_ORGANIZATION_ID;
     const apps = applications(pool, organizationId);
     const app = await apps.createApplication({ name: 'Test app' });
-    const env = await apps.createEnvironment(app.id, { name: 'Protected', cloudTargetId: target.id, protectionTier: 'protected' });
+    const env = await apps.createEnvironment(app.id, { reviewChanges: false, name: 'Protected', cloudTargetId: target.id, protectionTier: 'standard' }, new Set(['review_changes_off']));
     const other = await apps.createEnvironment(app.id, { reviewChanges: false, name: 'Other', cloudTargetId: target.id, protectionTier: 'standard' }, new Set(['review_changes_off']));
     const service = managedResources(pool, boss, { actor: 'Admin', organizationId });
-
-    const preview = await service.previewBlueprint(env.id, { blueprintId: 'api-async-worker', params: { stackPrefix: 'shop' } });
-    expect(preview.resources.find(resource => resource.key === 'worker')?.spec).toMatchObject({ ingress: 'public', invokers: ['shop-api'] });
-    expect(preview.resources.find(resource => resource.key === 'worker')?.spec).not.toHaveProperty('allowUnauthenticated');
-
-    const launch = await service.launchBlueprint(env.id, { blueprintId: 'api-async-worker', params: { stackPrefix: 'shop' }, requestId: randomUUID() });
     await runStructuralWorker(pool, boss, new FakeOpenTofuExecutionAdapter());
-    await expect.poll(async () => (await service.getChange(launch.change.id)).status, { timeout: WAIT_TIME_MS, interval: 100 })
-      .toBe('awaiting_confirmation');
-    expect((await service.getChange(launch.change.id)).planOutput)
-      .toContain('+ Create Permission to call (Cloud Run invoker) Service shop-worker for Service shop-api');
+
+    const shopApi = await service.upsertService(env.id, { ...authenticated, name: 'shop-api' });
+    await expect.poll(async () => (await service.getChange(shopApi.change.id)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('succeeded');
 
     // Edit configuration: a caller must be a service Soldeck created in this environment.
     const spec = { ...authenticated, name: 'lonely' };

@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { expect, test, vi } from 'vitest';
-import { applications, DEFAULT_ORGANIZATION_ID, managedResources, migrate } from '../packages/db/src';
+import { blueprintSetup } from '../packages/core/src/blueprints';
+import { FakeCloudAuditAdapter, FakeEnvironmentDestroyAdapter } from '../packages/core/src/fakes/audit-teardown';
+import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
+import {
+  applications, cloudAuditsAndTeardown, DEFAULT_ORGANIZATION_ID, managedExtras, managedResources, migrate,
+  runAuditTeardownWorker, runStructuralWorker,
+} from '../packages/db/src';
+import { blueprintSetupPlanNote, pendingBlueprintSetups } from '../packages/db/src/internal/blueprint-setup-records';
 import { createHarness } from './harness';
+import { WAIT_TIME_MS } from './wait-time';
 
 test('preview is read-only and concurrent replay creates one complete launch', async () => {
   const { pool, boss, targets, close } = await createHarness();
@@ -118,12 +126,12 @@ test('a Blueprint service is Authenticated by default and Public only for an acc
     const operator = managedResources(pool, boss, { actor: 'Operator', organizationId });
     const spec = async (id: string) => (await pool.query('SELECT spec FROM managed_resources WHERE id = $1', [id])).rows[0].spec;
 
-    const standard = await operator.launchBlueprint(env.id, { blueprintId: 'static-site-spa', params: { stackPrefix: 'auth' }, requestId: randomUUID() });
+    const standard = await operator.launchBlueprint(env.id, { blueprintId: 'web-app-postgres', params: { stackPrefix: 'auth' }, requestId: randomUUID() });
     const authenticated = await spec(standard.resources[0].id);
     expect(authenticated).toMatchObject({ ingress: 'public' });
     expect(authenticated).not.toHaveProperty('allowUnauthenticated');
 
-    const publicPreview = { blueprintId: 'static-site-spa', params: { stackPrefix: 'open', exposure: 'public' } };
+    const publicPreview = { blueprintId: 'web-app-postgres', params: { stackPrefix: 'open', exposure: 'public' } };
     // Any signed-in account may launch a Public service; only the explicit confirmation is needed.
     await expect(operator.previewBlueprint(open.id, publicPreview)).resolves.toMatchObject({ canLaunch: true, blockers: [] });
     await expect(operator.launchBlueprint(open.id, { ...publicPreview, requestId: randomUUID() }))
@@ -151,10 +159,10 @@ test('the database refuses a Blueprint member or launch that belongs to another 
     const other = await createEnvironment('Other');
     const service = managedResources(pool, boss, { actor: 'you@example.com', organizationId });
     const launch = await service.launchBlueprint(env.id, {
-      blueprintId: 'static-site-spa', params: { stackPrefix: 'schema' }, requestId: randomUUID(),
+      blueprintId: 'scheduled-etl', params: { stackPrefix: 'schema' }, requestId: randomUUID(),
     });
     const otherLaunch = await service.launchBlueprint(other.id, {
-      blueprintId: 'static-site-spa', params: { stackPrefix: 'schema-other' }, requestId: randomUUID(),
+      blueprintId: 'scheduled-etl', params: { stackPrefix: 'schema-other' }, requestId: randomUUID(),
     });
     expect((await pool.query('SELECT DISTINCT environment_id FROM blueprint_launch_resources WHERE launch_id = $1', [launch.launchId])).rows)
       .toEqual([{ environment_id: env.id }]);
@@ -188,10 +196,10 @@ test('migration 041 backfills the Environment of existing Blueprint members and 
     const other = await createEnvironment('Other');
     const service = managedResources(pool, boss, { actor: 'you@example.com', organizationId });
     const launch = await service.launchBlueprint(env.id, {
-      blueprintId: 'static-site-spa', params: { stackPrefix: 'migration' }, requestId: randomUUID(),
+      blueprintId: 'scheduled-etl', params: { stackPrefix: 'migration' }, requestId: randomUUID(),
     });
     const otherLaunch = await service.launchBlueprint(other.id, {
-      blueprintId: 'static-site-spa', params: { stackPrefix: 'migration-other' }, requestId: randomUUID(),
+      blueprintId: 'scheduled-etl', params: { stackPrefix: 'migration-other' }, requestId: randomUUID(),
     });
     // Back to the shape before migration 041: members carry no Environment and nothing ties a launch to its change's Environment.
     await pool.query(`
@@ -247,17 +255,17 @@ test('a second launch with the same prefix in another project works, and the pre
     };
     const first = await environmentIn('blueprint-bucket-one');
     const second = await environmentIn('blueprint-bucket-two');
-    const request = { blueprintId: 'static-site-spa', params: { stackPrefix: 'demo' } };
+    const request = { blueprintId: 'scheduled-etl', params: { stackPrefix: 'demo' } };
     const bucketOf = (resources: Array<{ resourceType: string; spec: { name: string } } | { resourceType: string; name: string }>) =>
       resources.map(resource => 'spec' in resource ? resource.spec.name : resource.name)
-        .find(name => /^demo-assets-/.test(name));
+        .find(name => /^demo-data-/.test(name));
 
     // The preview made for a requestId names exactly the bucket the launch with that requestId creates.
     const requestId = randomUUID();
     const preview = await service.previewBlueprint(first.id, { ...request, requestId });
     expect(preview).toMatchObject({ requestId, canLaunch: true, blockers: [] });
     const launched = await service.launchBlueprint(first.id, { ...request, requestId });
-    expect(bucketOf(launched.resources)).toMatch(/^demo-assets-[0-9a-z]{5}$/);
+    expect(bucketOf(launched.resources)).toMatch(/^demo-data-[0-9a-z]{5}$/);
     expect(bucketOf(launched.resources)).toBe(bucketOf(preview.resources));
     // A preview without a requestId gets one, and says which.
     expect((await service.previewBlueprint(second.id, request)).requestId).toMatch(/^[0-9a-f-]{36}$/);
@@ -266,10 +274,71 @@ test('a second launch with the same prefix in another project works, and the pre
     const again = { ...request, requestId: randomUUID() };
     await expect(service.previewBlueprint(second.id, again)).resolves.toMatchObject({ canLaunch: true, blockers: [] });
     const secondLaunch = await service.launchBlueprint(second.id, again);
-    expect(bucketOf(secondLaunch.resources)).toMatch(/^demo-assets-[0-9a-z]{5}$/);
+    expect(bucketOf(secondLaunch.resources)).toMatch(/^demo-data-[0-9a-z]{5}$/);
     expect(bucketOf(secondLaunch.resources)).not.toBe(bucketOf(launched.resources));
     // A repeated request is answered with the same launch and the same names.
     await expect(service.launchBlueprint(second.id, again)).resolves.toMatchObject({ replayed: true, launchId: secondLaunch.launchId });
+  } finally {
+    await close();
+  }
+});
+
+test('an environment launched from a removed blueprint still loads, can be changed and can be torn down', async () => {
+  const { pool, boss, targets, close } = await createHarness();
+  try {
+    const target = await targets.register({ projectId: 'blueprint-removed-test', displayName: 'Removed', defaultRegion: 'us-central1' });
+    const organizationId = DEFAULT_ORGANIZATION_ID;
+    const actor = { actor: 'Operator', organizationId };
+    const apps = applications(pool, actor);
+    const app = await apps.createApplication({ name: 'Legacy app' });
+    const env = await apps.createEnvironment(app.id, { name: 'legacy', cloudTargetId: target.id, protectionTier: 'standard', reviewChanges: false },
+      new Set(['review_changes_off']));
+    const service = managedResources(pool, boss, actor);
+    const extras = managedExtras(pool, boss, actor);
+    await runStructuralWorker(pool, boss, new FakeOpenTofuExecutionAdapter());
+    await runAuditTeardownWorker(pool, boss, new FakeCloudAuditAdapter(), new FakeEnvironmentDestroyAdapter());
+
+    const launched = await service.launchBlueprint(env.id, {
+      blueprintId: 'web-app-postgres', params: { stackPrefix: 'ops' }, requestId: randomUUID(), confirmOverrides: ['high_cost'],
+    });
+    await expect.poll(async () => (await service.getChange(launched.change.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
+
+    // Simulate an install upgraded after `internal-admin-tool` was removed from the catalog.
+    await pool.query(`UPDATE blueprint_launches SET blueprint_id = 'internal-admin-tool' WHERE id = $1`, [launched.launchId]);
+    await pool.query(`INSERT INTO audit_log (organization_id, application_id, environment_id, cloud_target_id, actor, action, outcome, details)
+      VALUES ($1, $2, $3, $4, 'Operator', 'blueprint_launch', 'queued', $5)`,
+    [organizationId, app.id, env.id, target.id, { launchId: launched.launchId, blueprintId: 'internal-admin-tool', blueprintVersion: 1 }]);
+
+    // Stored removed blueprint ids never crash setup lookups or plan notes, and show no pending setup banner.
+    expect(blueprintSetup('internal-admin-tool', [])).toBeNull();
+    const client = await pool.connect();
+    try {
+      expect(await blueprintSetupPlanNote(client, organizationId, launched.change.id)).toBeNull();
+    } finally {
+      client.release();
+    }
+    expect(await service.blueprintSetups(env.id)).toEqual({ setups: [] });
+    expect(await pendingBlueprintSetups(pool, { environmentId: env.id })).toEqual([]);
+
+    // The environment, its Activity history and its ordinary managed resources all still load.
+    const overview = await apps.getEnvironmentOverview(env.id);
+    expect(overview.recentAuditEntries.some(entry => entry.action === 'blueprint_launch' && entry.details.blueprintId === 'internal-admin-tool')).toBe(true);
+    const listed = await service.listForEnvironment(env.id);
+    expect(listed.map(resource => resource.name).sort()).toEqual(['ops-config', 'ops-database-url', 'ops-db', 'ops-web']);
+
+    // Its resources can still be edited normally.
+    const web = listed.find(resource => resource.name === 'ops-web')!;
+    const editedWeb = await service.upsertService(env.id, { ...web.spec, maxInstances: 5 });
+    await expect.poll(async () => (await service.getChange(editedWeb.change.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
+    const db = listed.find(resource => resource.name === 'ops-db')!;
+    const editedDb = await extras.upsertDatabase(env.id, { ...db.spec, deletionProtection: false });
+    await expect.poll(async () => (await service.getChange(editedDb.change!.id)).status, { timeout: WAIT_TIME_MS }).toBe('succeeded');
+
+    // And the environment tears down cleanly.
+    const teardowns = cloudAuditsAndTeardown(pool, boss, actor);
+    const teardown = await teardowns.requestTeardown(env.id, { databaseBackup: { mode: 'none' } },
+      new Set(['permanent_delete', 'skip_safety_step']));
+    await expect.poll(async () => (await teardowns.getTeardown(teardown.id)).status, { timeout: WAIT_TIME_MS }).toBe('destroyed');
   } finally {
     await close();
   }

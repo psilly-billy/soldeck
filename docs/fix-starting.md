@@ -45,9 +45,8 @@ Each install's bundled database has its own random password, kept in `.env` as `
 |---|---|
 | `pnpm doctor`: "cannot connect to 127.0.0.1:5439/soldeck (password authentication failed for user "soldeck")" | The password in `.env` is not the database's password, for example after `SOLDECK_DB_PASSWORD` was changed by hand. Set `SOLDECK_DB_PASSWORD` back to the database's password, or change the password inside the container (next row). |
 | `pnpm setup:local`: "the database does not take the password in .env" | The database's password was changed outside Soldeck. Nothing was changed. If you know it, set `SOLDECK_DB_PASSWORD=<that password>` in `.env`. Otherwise change it from inside the container (`docker compose exec postgres psql -U soldeck -d soldeck`, then `\password soldeck`) to the value of `SOLDECK_DB_PASSWORD`. Then run `pnpm setup:local` again. |
-| `pnpm setup:local`: "could not change the database password (...); nothing was changed" or "could not sign in to the database to check its password (...)" | Nothing was changed: `.env` is as it was and Soldeck keeps working with the old password. Setup writes the new password to `.env` only after the database has it. Fix the cause it names, then run `pnpm setup:local` again. |
-| `pnpm setup:local`: "Database password: not changed while Soldeck is running" | Open connections hold the old password, so it changes only while Soldeck is stopped. Stop Soldeck (Ctrl+C where `pnpm start` runs), run `pnpm setup:local` again, then start Soldeck. |
-| `pnpm setup:local`: "... putting the old one back failed ..." or "... signing in with it could not be tried ..." | The database was given the new password and `.env` holds it, so the two agree. Run `pnpm doctor` to check that Soldeck signs in. |
+| `pnpm setup:local`: "could not sign in to the database to check its password (...)" | Nothing was changed: `.env` is as it was. Setup writes the password to `.env` only after the database takes it. Fix the cause it names, then run `pnpm setup:local` again. |
+| `pnpm setup:local`: "Database password: not changed while Soldeck is running" | Setup would restart the database container under the running Soldeck. Stop Soldeck (Ctrl+C where `pnpm start` runs), run `pnpm setup:local` again, then start Soldeck. |
 
 ## Soldeck's own database
 

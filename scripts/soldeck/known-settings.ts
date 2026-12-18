@@ -17,7 +17,7 @@ export const SOLDECK_SETTINGS: readonly string[] = [
   'SOLDECK_GITHUB_WEBHOOK_SUBSCRIPTION', 'SOLDECK_GITHUB_WEBHOOK_SECRET_VERSION', 'SOLDECK_GITHUB_WEBHOOK_URL', 'SOLDECK_GITHUB_WEBHOOK_REPOSITORY',
   'SOLDECK_GITHUB_TOKEN',
   // Advanced and legacy
-  'SOLDECK_STATE_BUCKET', 'SOLDECK_PLAN_DIR', 'SOLDECK_WORK_DIR', 'SOLDECK_ARTIFACT_REPOSITORY', 'SOLDECK_GITHUB_WEBHOOK_SERVICE',
+  'SOLDECK_STATE_BUCKET', 'SOLDECK_WORK_DIR', 'SOLDECK_ARTIFACT_REPOSITORY', 'SOLDECK_GITHUB_WEBHOOK_SERVICE',
   'SOLDECK_GITHUB_WEBHOOK_SERVICE_ACCOUNTS', 'SOLDECK_GITHUB_WEBHOOK_PROJECT', 'SOLDECK_SYSTEM_SERVICE_ACCOUNTS', 'SOLDECK_LOCAL_BIND_ADDRESS',
   'SOLDECK_OPEN_BROWSER', 'SOLDECK_DEV_TOOLS', 'SOLDECK_ACCESS_DIR',
   // Tests and development
@@ -31,16 +31,6 @@ export const SOLDECK_SETTINGS: readonly string[] = [
 
 /** Families of names: the opt-in live tests read more `SOLDECK_LIVE_*` variables (each test file names its own). */
 const SETTING_PREFIXES = ['SOLDECK_LIVE_'];
-
-/** Settings earlier versions read and this one ignores (docs/upgrading.md). */
-export const REMOVED_SOLDECK_SETTINGS: readonly string[] = [
-  'SOLDECK_AUTH_MODE', 'SOLDECK_OPERATOR_TOKENS', 'SOLDECK_SESSION_SECRET', 'SOLDECK_OIDC_GOOGLE_CLIENT_ID',
-  'SOLDECK_OIDC_GOOGLE_CLIENT_SECRET', 'SOLDECK_OIDC_IDENTITIES', 'SOLDECK_PUBLIC_ORIGIN', 'SOLDECK_ORG_ALLOWED_PROJECTS',
-  'SOLDECK_WORKER_HEARTBEAT_FILE', 'SOLDECK_ALLOWED_DEV_ORIGINS', 'SOLDECK_ORGANIZATION_ID', 'SOLDECK_WEBHOOK_ORGANIZATION_ID',
-  'SOLDECK_PRINCIPAL_EMAIL', 'SOLDECK_RUNTIME_TOKEN',
-  // The webhook secret is read from Secret Manager (SOLDECK_GITHUB_WEBHOOK_SECRET_VERSION), never from .env.
-  'SOLDECK_GITHUB_WEBHOOK_SECRET',
-];
 
 const words = (name: string) => name.replace(/^SOLDECK_/, '').split('_').filter(Boolean);
 
@@ -67,9 +57,6 @@ export function unknownSoldeckSettings(env: Env): string[] {
  */
 export function unknownSettingLines(env: Env): string[] {
   return unknownSoldeckSettings(env).map(name => {
-    if (REMOVED_SOLDECK_SETTINGS.includes(name)) {
-      return `Warning: ${name} is set, but this version of Soldeck no longer reads it, so it has no effect. You can remove it.`;
-    }
     const near = closest(name);
     const hint = near.length ? ` Did you mean ${near.join(' or ')}?` : '';
     return `Warning: ${name} is set, but Soldeck has no setting with that name, so it has no effect.${hint} `

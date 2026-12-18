@@ -1,8 +1,8 @@
 // Prerequisite and health checks shared by `pnpm setup:local` and `pnpm doctor`.
 // Every check here is read-only; the one exception is the bundled database's password at the end
 // (`ensureBundledDatabasePassword`), which only setup uses. Pure helpers are unit tested in tests/local-tooling.test.ts.
-import { execFile, spawn } from 'node:child_process';
-import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { Agent, request as httpRequest } from 'node:http';
 import { createRequire } from 'node:module';
 import { createConnection, createServer, type Socket } from 'node:net';
@@ -1102,26 +1102,10 @@ export async function takeOverFromTerminal(connectionString: string, rootDir: st
 export const DB_PASSWORD_SETTING = 'SOLDECK_DB_PASSWORD';
 /** The user and database of the bundled PostgreSQL (docker-compose.yml). */
 export const BUNDLED_DB_USER = 'soldeck';
-/** The password every install had before `SOLDECK_DB_PASSWORD`: the same on every computer. */
-export const LEGACY_DB_PASSWORD = 'soldeck';
 
 /** 32 random characters from A-Z, a-z, 0-9, - and _: nothing that needs quoting in .env, a URL or a shell. */
 export function newDatabasePassword(): string {
   return randomBytes(24).toString('base64url');
-}
-
-/**
- * The SCRAM-SHA-256 verifier PostgreSQL stores for `password` (RFC 5802, RFC 7677). `ALTER ROLE ...
- * PASSWORD '<verifier>'` sets the password without the password itself reaching the server, so it
- * cannot end up in a server log. Only for passwords of printable ASCII (SASLprep leaves them as they are).
- */
-export function scramSha256Verifier(password: string, salt: Buffer = randomBytes(16), iterations = 4096): string {
-  if (!/^[\x21-\x7e]+$/.test(password)) throw new Error('The database password must be printable ASCII without spaces.');
-  const salted = pbkdf2Sync(password, salt, iterations, 32, 'sha256');
-  const clientKey = createHmac('sha256', salted).update('Client Key').digest();
-  const storedKey = createHash('sha256').update(clientKey).digest();
-  const serverKey = createHmac('sha256', salted).update('Server Key').digest();
-  return `SCRAM-SHA-256$${iterations}:${salt.toString('base64')}$${storedKey.toString('base64')}:${serverKey.toString('base64')}`;
 }
 
 /**
@@ -1148,25 +1132,13 @@ export function urlPassword(raw: string | undefined): string | null {
   }
 }
 
-/** Doctor: whether the bundled database still has the password that is the same on every computer. Pure; never shows a password. */
+/** Doctor: whether the bundled database's password is set. Pure; never shows a password. */
 export function checkDatabasePassword(env: Env): CheckResult | null {
   if (!usesComposeDatabase(env)) return null;
   const title = 'Database password';
-  if (env.DATABASE_URL?.trim()) {
-    return urlPassword(env.DATABASE_URL) === LEGACY_DB_PASSWORD
-      ? {
-          title, status: 'warn',
-          detail: 'DATABASE_URL uses the password the bundled database had in older versions, which is the same on every computer',
-          fix: ['Remove DATABASE_URL from .env, then run pnpm setup:local: it gives the bundled database a random password and keeps your data'],
-        }
-      : { title, status: 'pass', detail: 'from DATABASE_URL' };
-  }
+  if (env.DATABASE_URL?.trim()) return { title, status: 'pass', detail: 'from DATABASE_URL' };
   if (!env[DB_PASSWORD_SETTING]) {
-    return {
-      title, status: 'warn',
-      detail: 'the bundled database still has the password of older versions, which is the same on every computer',
-      fix: ['pnpm setup:local   (replaces it with a random password kept in .env; your data stays)'],
-    };
+    return { title, status: 'warn', detail: `${DB_PASSWORD_SETTING} is not set in .env`, fix: ['pnpm setup:local'] };
   }
   return { title, status: 'pass', detail: `a random password (${DB_PASSWORD_SETTING} in .env)` };
 }
@@ -1197,11 +1169,6 @@ export interface PasswordSetupSteps {
   composeUp(password: string): Promise<boolean>;
   /** Signs in to the bundled database over TCP, as Soldeck does. */
   login(password: string): Promise<LoginAnswer>;
-  /** Sets the password of the database user from inside the container (no password needed there). */
-  setPassword(password: string): Promise<{ ok: true } | { ok: false; error: string }>;
-  /** Builds Soldeck's connection string from settings (the app's own `databaseUrlFromEnv`). */
-  connectionString(env: Env): string;
-  print(line: string): void;
   /** Waits between sign-in attempts (tests pass a function that does not wait). */
   pause?(ms: number): Promise<void>;
 }
@@ -1227,12 +1194,10 @@ const LOGIN_ATTEMPTS = 4;
  *
  * - New install (no data volume yet): the password is written to .env first, so PostgreSQL creates
  *   its data with it.
- * - Install from before this setting (data volume exists): nothing is written until the database's
- *   password has been changed (from inside the container) and the change is proved by signing in.
- *   If any step fails before that, .env stays as it was and the database keeps the old password.
- * - Soldeck must not be running while the password changes: its open connections hold the old one.
+ * - Data volume exists: .env is written only once signing in with the password works.
+ * - Soldeck must not be running while the container may be restarted with a new password.
  * - A password only in the shell's environment is written to .env too, so every reader agrees.
- * - A database that takes neither password is not changed: the message says what to do.
+ * - A database that does not take the password is not changed: the message says what to do.
  */
 export async function ensureBundledDatabasePassword(
   env: Env, steps: PasswordSetupSteps, options: { soldeckRunning?: boolean } = {},
@@ -1260,18 +1225,6 @@ export async function ensureBundledDatabasePassword(
     const check = checkDatabasePassword(env);
     return { started, results: started && check ? [check] : [] };
   }
-  // Soldeck must read the setting, or a new password would lock it out of its own database.
-  const probe = 'probe-Value_1';
-  if (urlPassword(steps.connectionString({ ...env, [DB_PASSWORD_SETTING]: probe })) !== probe) {
-    const started = await steps.composeUp(LEGACY_DB_PASSWORD);
-    return {
-      started,
-      results: [{
-        title, status: 'warn', detail: `this version of Soldeck does not read ${DB_PASSWORD_SETTING}, so the database keeps the password of older versions`,
-      }],
-    };
-  }
-
   const original = steps.readEnvFile();
   const inFile = parseEnvText(original)[DB_PASSWORD_SETTING] ?? '';
   const inShell = env[DB_PASSWORD_SETTING] ?? '';
@@ -1322,41 +1275,8 @@ export async function ensureBundledDatabasePassword(
     return fail(`could not sign in to the database to check its password (${first.error}); nothing was changed`,
       ['docker compose logs postgres', 'Then run pnpm setup:local again']);
   }
-  const legacy = await login(LEGACY_DB_PASSWORD);
-  if (legacy !== 'ok') {
-    return fail(inFile
-      ? `the database does not take the password in .env (${DB_PASSWORD_SETTING}), and not the password of older versions either; nothing was changed`
-      : `the database takes neither the password of older versions nor ${inShell ? `the ${DB_PASSWORD_SETTING} from your shell` : 'a new one'}; nothing was changed`);
-  }
-  steps.print('The database still has the password of older versions. Giving it the random password (your data stays)...');
-  const changed = await steps.setPassword(password);
-  if (!changed.ok) {
-    return fail(`could not change the database password (${changed.error}); nothing was changed, the database keeps the password of older versions`);
-  }
-  // From here the database has the new password (psql confirmed the change).
-  const proved = await login(password);
-  if (proved === 'wrong_password') {
-    // The change did not take: put the old one back, and keep .env as it was only if that worked.
-    const back = await steps.setPassword(LEGACY_DB_PASSWORD);
-    if (back.ok) {
-      return fail('the new database password was refused right after it was set, so the old one was put back; nothing was changed');
-    }
-    writeEnv();
-    return fail(`the new database password was refused right after it was set, and putting the old one back failed (${back.error}). `
-      + `${DB_PASSWORD_SETTING} in .env holds the password the database was given`);
-  }
-  writeEnv();
-  if (proved !== 'ok') {
-    return {
-      started: true,
-      results: [{
-        title, status: 'warn',
-        detail: `the database was given a new random password, kept in .env (${DB_PASSWORD_SETTING}), but signing in with it could not be tried (${proved.error})`,
-        fix: ['pnpm doctor   (checks that Soldeck signs in to the database)'],
-      }],
-    };
-  }
-  return { started: true, results: [{ title, status: 'pass', detail: `replaced the password of older versions with a random one, kept in .env (${DB_PASSWORD_SETTING})` }] };
+  return fail(`the database does not take ${inFile ? `the password in .env (${DB_PASSWORD_SETTING})`
+    : inShell ? `the ${DB_PASSWORD_SETTING} from your shell` : 'a new password: it already has data with another one'}; nothing was changed`);
 }
 
 const FIX_PASSWORD = [
@@ -1414,26 +1334,3 @@ export async function composeDataVolume(docker: string, composeDir: string,
   return /no such volume/i.test(volume.stderr) ? 'new' : 'unknown';
 }
 
-/**
- * Sets the bundled database user's password from inside this checkout's container, where the local
- * socket needs no password. The statement goes in on stdin (never a command-line argument) and
- * carries only the SCRAM verifier, not the password.
- */
-export function setBundledDatabasePassword(docker: string, composeDir: string, password: string): Promise<{ ok: true } | { ok: false; error: string }> {
-  const sql = `ALTER ROLE ${BUNDLED_DB_USER} WITH PASSWORD '${scramSha256Verifier(password)}';\n`;
-  return new Promise(resolve => {
-    const child = spawn(docker, ['compose', '--project-directory', composeDir, 'exec', '-T', COMPOSE_SERVICE,
-      'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '--username', BUNDLED_DB_USER, '--dbname', BUNDLED_DB_USER], {
-      stdio: ['pipe', 'ignore', 'pipe'], windowsHide: true,
-    });
-    let errors = '';
-    const timer = setTimeout(() => child.kill(), DOCKER_TIMEOUT_MS);
-    child.stderr!.on('data', chunk => { errors += String(chunk); });
-    child.on('error', error => { clearTimeout(timer); resolve({ ok: false, error: error.message }); });
-    child.on('close', code => {
-      clearTimeout(timer);
-      resolve(code === 0 ? { ok: true } : { ok: false, error: firstLine(errors) || `psql exited with code ${code}` });
-    });
-    child.stdin!.end(sql);
-  });
-}

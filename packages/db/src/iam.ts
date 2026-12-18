@@ -41,8 +41,7 @@ const services = [...requiredGcpApis, 'iam.googleapis.com', 'cloudbilling.google
 const snapshotKey = 'organization_id = $1 AND cloud_target_id = $2';
 /**
  * `target_capability_checks.catalog_version` of every snapshot the signed-in account wrote (policy, service
- * accounts and APIs as one Google account reads them; no operator capability check). Older rows
- * belong to the operator account and never match the signed-in account's principal.
+ * accounts and APIs as one Google account reads them).
  */
 const SNAPSHOT_FORMAT = 4;
 const leaseMs = 90_000;

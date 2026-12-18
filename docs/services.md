@@ -104,8 +104,6 @@ The caller sends a Google ID token for that address in the `Authorization: Beare
 - When a caller is deleted, its preview names the permission that goes with it, and Soldeck takes its name off every list in the environment. A new service with the same name gets nothing until you choose it again.
 - The service page lists callers under **Access & networking**; a caller in a change not yet applied is shown as pending.
 
-The blueprints "API with async worker" and "Webhook receiver" use this setting.
-
 ## Configuration and bindings
 
 | What | How it reaches the service |
