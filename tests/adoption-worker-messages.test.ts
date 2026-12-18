@@ -70,7 +70,11 @@ function liveService(name: string, labels?: Record<string, string>) {
   };
 }
 
-function googleStandIn(input: string | URL | Request): Promise<Response> {
+/** A test can hold Google's answers back until it is ready for what the worker does next. */
+let readsHeld: Promise<void> = Promise.resolve();
+
+async function googleStandIn(input: string | URL | Request): Promise<Response> {
+  await readsHeld;
   const url = String(input instanceof Request ? input.url : input);
   const match = /^https:\/\/run\.googleapis\.com\/v2\/projects\/[^/]+\/locations\/[^/]+\/services\/([^/?]+)$/.exec(url);
   if (!match) return Promise.reject(new Error(`The test made an unexpected request to ${url}`));
@@ -199,6 +203,9 @@ describe('a failed "This is mine" shows what Google said', () => {
 
   it('records the failure and its Activity entry together: a failed claim is never read without its entry', async () => {
     const subject = await setup('mine-held', { read: { status: 403, body: PERMISSION_DENIED } }, true);
+    // The worker picks the claim up at once; Google's answer waits until the lock below is held.
+    let answer = () => {};
+    readsHeld = new Promise(resolve => { answer = resolve; });
     const change = await subject.request();
     // Hold every new Activity entry back until the worker is waiting to write this claim's. Its own
     // connections: the harness pool (two) is busy with the worker and the reads below.
@@ -208,12 +215,14 @@ describe('a failed "This is mine" shows what Google said', () => {
     try {
       await holder.query('BEGIN');
       await holder.query('LOCK TABLE audit_log IN EXCLUSIVE MODE');
+      answer();
       await expect.poll(async () => (await side.query(`SELECT 1 FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
         WHERE l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
           AND c.relname = 'audit_log' AND NOT l.granted`)).rowCount, { timeout: WAIT_TIME_MS }).toBeGreaterThan(0);
       // The entry cannot be written yet, so the outcome is not visible yet either.
       expect((await subject.service.read(change.id)).status).toBe('planning');
     } finally {
+      answer();
       await holder.query('COMMIT');
       holder.release();
       await side.end();
