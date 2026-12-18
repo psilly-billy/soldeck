@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The **n8n automation** blueprint now works as an automation server: it stays running by default so schedules and triggers fire (**Stop when idle** is the cheaper choice), and Soldeck sets n8n's webhook and editor address to the service's own address at launch. Tested on Google Cloud: a one-minute schedule kept firing through 20 idle minutes, and a webhook answered at its real address.
+- The cost estimate for a service that is kept running with CPU always allocated now uses Google's instance-based price (about $58 a month for n8n in a Tier 1 region) instead of the lower idle price. The confirmation for expensive changes and the project cost scan use it too.
+- Removed five blueprints that did not provide what their names promised: **Internal admin tool**, **API with async worker**, **Webhook receiver**, **Static site / SPA** and **AI RAG service**. Environments launched from them keep working as ordinary resources. The cards of **Web app with PostgreSQL** and **Scheduled ETL** now say that they launch starter infrastructure with a placeholder image.
+- `pnpm setup:local` no longer converts the shared database password of versions before 0.1.0-alpha.1, and settings from those versions get the general "no setting with that name" warning.
 - Removed leftover wording from the time Soldeck had organizations: no **Organization** badge while signed out, **System health** now reads **Soldeck readiness**, and **Activity** no longer shows a second **Create environment** row when a project is added.
 - Removed the note and **Remove it for me** button for the `soldeck-operator` service account of pre-release versions, and the upgrade notes for installs older than 0.1.0-alpha.1. No public release created that account or needs those notes.
 - Soldeck now says that Google's free trial ends: after 90 days or when the $300 credit is used, resources stop, and Google deletes them unless you upgrade to a paid account within 30 days. The note is in **Set up Google Cloud for me**, on **Cost & Billing** and in [Check what your project costs](docs/billing-and-cost.md#googles-free-trial).

@@ -29,7 +29,13 @@ test('the cost scan prices databases and warm services from the price table', as
         {
           name: `projects/${PROJECT}/locations/us-central1/services/warm`,
           conditions: [{ type: 'Ready', state: 'CONDITION_SUCCEEDED' }],
-          template: { scaling: { minInstanceCount: 1 }, containers: [{ image: 'us-docker.pkg.dev/cloudrun/container/hello', resources: { limits: { cpu: '1', memory: '512Mi' } } }] },
+          template: { scaling: { minInstanceCount: 1 }, containers: [{ image: 'us-docker.pkg.dev/cloudrun/container/hello', resources: { limits: { cpu: '1', memory: '512Mi' }, cpuIdle: true } }] },
+        },
+        {
+          // CPU always allocated: Cloud Run leaves `cpuIdle` out when it is false.
+          name: `projects/${PROJECT}/locations/us-central1/services/running`,
+          conditions: [{ type: 'Ready', state: 'CONDITION_SUCCEEDED' }],
+          template: { scaling: { minInstanceCount: 1 }, containers: [{ image: 'docker.io/n8nio/n8n', resources: { limits: { cpu: '1', memory: '2Gi' } } }] },
         },
         {
           name: `projects/${PROJECT}/locations/us-central1/services/idle`,
@@ -63,6 +69,9 @@ test('the cost scan prices databases and warm services from the price table', as
   expect(byName.get('orders')?.estimatedMonthlyUsd).toBeCloseTo(204.05, 1);
   // One warm instance, 1 vCPU and 0.5 GiB idle all month: about $10, not a fixed $12.
   expect(byName.get('warm')?.estimatedMonthlyUsd).toBeCloseTo(9.86, 1);
+  // One instance with CPU always allocated, 1 vCPU and 2 GiB at the instance-based rate all month: about $58.
+  expect(byName.get('running')?.estimatedMonthlyUsd).toBeCloseTo((p.runInstanceVcpuSecond + 2 * p.runInstanceGibSecond) * 730 * 3600, 1);
+  expect(byName.get('running')?.estimatedMonthlyUsd).toBeCloseTo(57.82, 1);
   // Charged by use: billable, but no made-up amount.
   expect(byName.get('idle')).toMatchObject({ billable: true });
   expect(byName.get('idle')?.estimatedMonthlyUsd).toBeUndefined();

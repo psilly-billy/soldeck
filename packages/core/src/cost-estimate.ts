@@ -1,7 +1,7 @@
 /**
  * Approximate monthly cost of what Soldeck creates, from the bundled price table (gcp-prices.ts).
  * Only fixed charges get a number: a Cloud SQL instance and its disk, Cloud Run minimum instances
- * kept warm, a Cloud Scheduler job, a stored secret version. Everything else is "charged by use".
+ * kept warm (or kept running, with CPU always allocated), a Cloud Scheduler job, a stored secret version. Everything else is "charged by use".
  * It is an estimate for deciding, not a bill: see docs/adr/0011.
  */
 import {
@@ -178,21 +178,29 @@ function estimateService(spec: Record<string, unknown>, region: string): Resourc
   if (!prices) return { resourceType: 'service', name, unpricedRegion: region };
   const cpu = Number(spec.cpuPreset) || 1;
   const memory = memoryGib(spec.memoryPreset);
+  const size = `${cpu} vCPU, ${String(spec.memoryPreset ?? '512Mi')}`;
+  const plural = minInstances === 1 ? '' : 's';
+  if (spec.cpuAlwaysAllocated === true) {
+    // Instance-based billing: the minimum instances run all month and are charged its rate for every second.
+    const monthlyUsd = round2(minInstances * instanceBasedMonthly(prices, cpu, memory));
+    return {
+      resourceType: 'service', name, monthlyUsd,
+      lines: [{ label: `${minInstances} instance${plural} kept running (${size}), CPU always allocated`, monthlyUsd }],
+      byUse: 'Instances started above the minimum are charged the same way for all the time they run, also between requests, because CPU stays allocated.',
+    };
+  }
   const each = (cpu * prices.runIdleVcpuSecond + memory * prices.runIdleGibSecond) * SECONDS_PER_MONTH;
   const monthlyUsd = round2(minInstances * each);
   return {
     resourceType: 'service', name, monthlyUsd,
-    lines: [{
-      label: `${minInstances} minimum instance${minInstances === 1 ? '' : 's'} kept warm (${cpu} vCPU, ${String(spec.memoryPreset ?? '512Mi')}), while idle`,
-      monthlyUsd,
-    }],
-    // The price list has the idle price of a minimum instance only; with CPU always allocated Google
-    // charges the instance-based price for that time, which is higher. Said, not hidden.
-    byUse: spec.cpuAlwaysAllocated === true
-      ? 'CPU and memory are charged for all the time an instance runs, also between requests, because its CPU stays allocated.'
-        + ' The minimum instances stay running and cost more than shown: with CPU always allocated Google charges them its instance-based price, not the idle price.'
-      : 'Requests, and CPU and memory while instances handle them, are charged by use.',
+    lines: [{ label: `${minInstances} minimum instance${plural} kept warm (${size}), while idle`, monthlyUsd }],
+    byUse: 'Requests, and CPU and memory while instances handle them, are charged by use.',
   };
+}
+
+/** One Cloud Run instance with instance-based billing (CPU always allocated), running a whole month. */
+function instanceBasedMonthly(prices: RegionPrices, cpu: number, memory: number): number {
+  return (cpu * prices.runInstanceVcpuSecond + memory * prices.runInstanceGibSecond) * SECONDS_PER_MONTH;
 }
 
 function estimateJob(spec: Record<string, unknown>): ResourceCost {
@@ -474,7 +482,11 @@ export function estimateScannedCost(resource: ScannedCostInput): ScannedCost {
       if (!Number.isFinite(minInstances) || minInstances <= 0) return {};
       const prices = regionPrices(resource.region);
       if (!prices) return unpricedRegion;
-      const each = (cpuCount(metadata.cpu) * prices.runIdleVcpuSecond + memoryGib(metadata.memory) * prices.runIdleGibSecond) * SECONDS_PER_MONTH;
+      const [cpu, memory] = [cpuCount(metadata.cpu), memoryGib(metadata.memory)];
+      // CPU always allocated (instance-based billing): the minimum instances are charged its rate all month.
+      const each = metadata.cpuAlwaysAllocated === true
+        ? instanceBasedMonthly(prices, cpu, memory)
+        : (cpu * prices.runIdleVcpuSecond + memory * prices.runIdleGibSecond) * SECONDS_PER_MONTH;
       return { monthlyUsd: round2(minInstances * each) };
     }
     case 'job':

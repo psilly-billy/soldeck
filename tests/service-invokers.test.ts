@@ -278,6 +278,28 @@ describe('the service\'s own address', () => {
     expect(removed.lines).toEqual(['Service demo-n8n, environment variables: removes N8N_WEBHOOK_URL (the address of this service).']);
     expect(removed.outsideChanges).toEqual([]);
   });
+
+  it('is named in the preview of the first creation too, in the real and the fake preview', async () => {
+    // A create has no "before", and its create line lists no variables: the Service sentence names them.
+    const created: TofuPlanView = {
+      format_version: '1.2', planned_values: { root_module: { resources: [] } },
+      resource_changes: [{
+        address: 'google_cloud_run_v2_service.services["n8n"]', type: 'google_cloud_run_v2_service', mode: 'managed',
+        name: 'services', index: 'n8n', change: { actions: ['create'], before: null, after: { template: [{ containers: [{ env: [] }] }] } },
+      } as never],
+    };
+    const both = n8n({ ownUrlEnv: ['N8N_WEBHOOK_URL', 'N8N_EDITOR_BASE_URL'] });
+    const line = 'Service demo-n8n, environment variables: adds N8N_EDITOR_BASE_URL (the address of this service), '
+      + 'N8N_WEBHOOK_URL (the address of this service).';
+    expect(describeServiceChanges(created, [both], [])).toMatchObject({ lines: [line], outsideChanges: [] });
+    expect(describeServiceChanges(created, [n8n()], []).lines).toEqual([]);
+    const tofu = new FakeOpenTofuExecutionAdapter();
+    const first = await tofu.planEnvironment({ ...environment, changeId: 'own-1', resourceId: 'n8n' }, [both]);
+    expect(first.planOutput.split('\n')).toContain(line);
+    // Once it exists, an edit that leaves the variables as they are says nothing about them.
+    await tofu.applyEnvironment({ ...environment, changeId: 'own-1', resourceId: 'n8n' }, first.planRef);
+    expect((await tofu.planEnvironment({ ...environment, changeId: 'own-2', resourceId: 'n8n' }, [both])).planOutput).not.toContain('the address of this service');
+  });
 });
 
 test('saving a service keeps the variables that get its own address, and refuses a plain variable or a Secret of the same name', async () => {

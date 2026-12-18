@@ -284,6 +284,16 @@ export function describeServiceChanges(
   };
   for (const change of view.resource_changes ?? []) {
     if (change.mode !== 'managed' || change.type !== 'google_cloud_run_v2_service') continue;
+    if (change.change.actions.join(',') === 'create') {
+      // A new Service: its create line lists no variables, so the ones Soldeck sets to its own address are
+      // named here, as an update names them.
+      const created = resources.find(item => item.id === (change as { index?: unknown }).index && item.resourceType === 'service');
+      const own = created ? serviceOwnUrlEnv(created.spec) : [];
+      if (created && own.length) {
+        lines.push(`Service ${(created.spec as PlannedServiceSpec).name}, environment variables: adds ${names(own.map(name => `${name} (the address of this service)`))}.`);
+      }
+      continue;
+    }
     if (change.change.actions.join(',') !== 'update') continue;
     address = change.address;
     // Variables are always described here (by name only), never by the general check.

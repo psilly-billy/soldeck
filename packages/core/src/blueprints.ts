@@ -268,7 +268,7 @@ const cheapestDatabase = Math.min(...PRICED_REGIONS.map(region => {
   return prices.sqlMicro + 10 * prices.sqlSsdGib;
 }));
 
-/** The lowest idle minimum-instance estimate for n8n (1 vCPU, 2Gi, min 1) across all priced regions. */
+/** The lowest estimate for n8n kept running (1 vCPU, 2Gi, min 1, CPU always allocated) across all priced regions. */
 const cheapestN8nService = Math.min(...PRICED_REGIONS.map(region =>
   estimateCosts([{ resourceType: 'service', spec: { name: 'n8n', cpuPreset: '1', memoryPreset: '2Gi', minInstances: 1, cpuAlwaysAllocated: true } }], region).totalMonthlyUsd,
 ));
@@ -587,8 +587,8 @@ export const BLUEPRINT_CATALOG: readonly BlueprintDefinition[] = entries.map(([i
     ...(app ? { publicExposureWarning: app.publicWarning } : {}),
     costEstimate: { currency: 'USD', period: 'month', notes: n8n
       ? `The Cloud SQL database is charged all month, from ${aboutUsd(cheapestDatabase)} a month (micro, 10 GB) depending on the region. `
-        + `With "Keep it running" (default), n8n also keeps 1 instance running all month with CPU always allocated `
-        + `(more than the idle rate of ${aboutUsd(cheapestN8nService)} a month: Google charges its instance-based price). `
+        + `With "Keep it running" (default), n8n also keeps 1 instance running all month with CPU always allocated, `
+        + `from ${aboutUsd(cheapestN8nService)} a month depending on the region. `
         + 'With "Stop when idle", n8n is charged for all the time it runs until Cloud Run stops it after about 15 minutes idle. '
         + 'The launch form shows the estimate for the project\'s region.'
       : db
