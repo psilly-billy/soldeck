@@ -44,6 +44,7 @@ import type {
 } from './workspace-types';
 import {
   ACTIVE_TEARDOWN,
+  withoutTornDownResources,
   FAST_POLL_MS,
   byNewest,
   WAIT_ATTEMPTS,
@@ -179,10 +180,10 @@ export function WorkspaceProvider({
     environment: resources,
     unassigned: unassignedResources,
     all: allResources,
-  } = useMemo(
-    () => splitResourcesByEnvironment(managed, external, changes, target.defaultRegion, environment.id, ownershipChanges),
-    [changes, environment.id, external, managed, ownershipChanges, target.defaultRegion],
-  );
+  } = useMemo(() => {
+    const split = splitResourcesByEnvironment(managed, external, changes, target.defaultRegion, environment.id, ownershipChanges);
+    return { ...split, environment: withoutTornDownResources(split.environment, teardowns) };
+  }, [changes, environment.id, external, managed, ownershipChanges, target.defaultRegion, teardowns]);
 
   const liveItems = useMemo(() => {
     const scope = { name: environment.name, protectionTier: environment.protectionTier, reviewChanges: environment.reviewChanges };

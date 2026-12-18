@@ -1,12 +1,12 @@
 import type { Dispatch, SetStateAction } from 'react';
-import type {
-  DiscoveryPhaseStatus, DiscoveryRun, ExternalResource,
+import {
+  isTeardownFinishing, type DiscoveryPhaseStatus, type DiscoveryRun, type EnvironmentTeardownRun, type ExternalResource,
 } from '@soldeck/core';
 import { fetchJson } from '@/lib/api';
 import { parseTimestamp } from '@/lib/time';
 import type { ArchitectureSummary } from '@/lib/architecture-summary';
 import type { InventoryCoverageSummary } from '../../../../../packages/db/src/external-resources';
-import type { LiveItem } from './model';
+import type { LiveItem, WorkspaceResource } from './model';
 import type { LiveDatabaseState, Toast } from './workspace-types';
 
 /** Sent by the delete and teardown dialogs, which already asked: the server deletes nothing without it. */
@@ -18,6 +18,17 @@ export const SLOW_REFRESH_MS = 60000;
 export const WAIT_ATTEMPTS = 90;
 
 export const ACTIVE_TEARDOWN = new Set<string>(['planning', 'awaiting_confirmation', 'destroying', 'auditing', 'recovery_required']);
+
+/**
+ * The environment's resources as its pages list them. While a teardown finishes by itself, every
+ * Managed Resource is already deleted in Google Cloud (only the free network is left), so they are
+ * not listed, counted or flagged; resources Soldeck does not manage stay.
+ */
+export function withoutTornDownResources(
+  resources: WorkspaceResource[], teardowns: readonly Pick<EnvironmentTeardownRun, 'status' | 'recoveryReason'>[],
+): WorkspaceResource[] {
+  return teardowns.some(isTeardownFinishing) ? resources.filter(resource => resource.origin !== 'managed') : resources;
+}
 /** Managed Resources in the order the workspace lists them. */
 export const MANAGED_ORDER = ['service', 'job', 'database', 'secret', 'bucket'] as const;
 const TERMINAL_DISCOVERY_STATUS = new Set<DiscoveryPhaseStatus>(['succeeded', 'partial', 'failed', 'skipped']);
