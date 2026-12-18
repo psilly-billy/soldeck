@@ -31,7 +31,7 @@ flowchart TD
 | Tool | Version | What it is for |
 |---|---|---|
 | [Git](https://git-scm.com/downloads) | any current version | Clones the repository and checks out a release tag. Soldeck's in-app updater uses it too. |
-| [Node.js](https://nodejs.org/en/download) | 24 (recommended), 26, or 22.13 or later in the Node 22 line | Runs the web app and the worker. Soldeck refuses any other major version, Node 23 and 25 included. |
+| [Node.js](https://nodejs.org/en/download) | 24, or 22.13 or later in the Node 22 line | Runs the web app and the worker. Soldeck refuses any other major version, Node 23 and 25 included. |
 | [pnpm](https://pnpm.io/installation) | 11 | Installs packages and runs Soldeck's commands. Another major version shows a warning instead of failing. Run `corepack enable` to get the right version (on Linux with a system-wide Node.js, `sudo corepack enable`). |
 | [Docker](https://docs.docker.com/get-docker/) with Compose v2 | any current version | Runs the local PostgreSQL database. Docker must be running. On Linux, your user must be in the `docker` group. Not needed if you set `DATABASE_URL` to your own PostgreSQL (see [Settings](settings.md)). |
 | [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) (`gcloud`) | any current version | Signs you in with Google. You do not need to sign in before you start. |

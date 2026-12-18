@@ -95,7 +95,7 @@ Everything in this list works today. Each line links to its guide.
 
 ## Install
 
-You need [Git](https://git-scm.com/downloads), [Node.js 24](https://nodejs.org/en/download) (22.13 or later in the Node 22 line and Node 26 work too), [Docker](https://docs.docker.com/get-docker/), the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and [OpenTofu](https://opentofu.org/docs/intro/install/). After you clone the repository, the installer checks for everything except Git and, on Windows and macOS, offers to install what is missing.
+You need [Git](https://git-scm.com/downloads), [Node.js 24](https://nodejs.org/en/download) (22.13 or later works too), [Docker](https://docs.docker.com/get-docker/), the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install) and [OpenTofu](https://opentofu.org/docs/intro/install/). After you clone the repository, the installer checks for everything except Git and, on Windows and macOS, offers to install what is missing.
 
 ```sh
 git clone https://github.com/psilly-billy/soldeck.git soldeck

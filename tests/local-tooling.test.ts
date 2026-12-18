@@ -77,17 +77,15 @@ describe('versions', () => {
     expect(parseVersion('none')).toBeNull();
   });
 
-  test('Node must be 22.13+ within Node 22, Node 24, or Node 26', () => {
+  test('Node must be 22.13+ within Node 22, or Node 24', () => {
     expect(nodeVersionSupported('22.13.0')).toBe(true);
     expect(nodeVersionSupported('22.23.2')).toBe(true);
     expect(nodeVersionSupported('v24.0.0')).toBe(true);
     expect(nodeVersionSupported('24.24.0')).toBe(true);
-    expect(nodeVersionSupported('v26.0.0')).toBe(true);
-    expect(nodeVersionSupported('26.1.0')).toBe(true);
     expect(nodeVersionSupported('22.12.9')).toBe(false);
     expect(nodeVersionSupported('23.1.0')).toBe(false);
     expect(nodeVersionSupported('25.0.0')).toBe(false);
-    expect(nodeVersionSupported('27.0.0')).toBe(false);
+    expect(nodeVersionSupported('26.1.0')).toBe(false);
     expect(nodeVersionSupported('20.18.0')).toBe(false);
     expect(checkNode('20.1.0').status).toBe('fail');
   });

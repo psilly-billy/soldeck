@@ -4,7 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File install.ps1 -Yes     installs missing tools without asking
 #
 # What it does:
-#   1. Checks for Node.js (24, 26, or 22.13 and later), pnpm 11, Docker, the Google Cloud CLI and OpenTofu.
+#   1. Checks for Node.js (24, or 22.13 and later), pnpm 11, Docker, the Google Cloud CLI and OpenTofu.
 #      Missing tools are installed with winget, after you agree.
 #   2. Runs `pnpm install --frozen-lockfile` (the project's own dependencies, exactly the versions in
 #      pnpm-lock.yaml; they are not part of the repository).
@@ -69,11 +69,11 @@ Write-Host ''
 Write-Host 'Step 1 of 3: tools'
 
 $node = Get-NodeVersion
-# package.json "engines": ^22.13.0 || ^24.0.0 || ^26.0.0
-if ($node -and (($node.Major -eq 22 -and $node -ge [version]'22.13.0') -or $node.Major -eq 24 -or $node.Major -eq 26)) {
+# package.json "engines": ^22.13.0 || ^24.0.0
+if ($node -and (($node.Major -eq 22 -and $node -ge [version]'22.13.0') -or $node.Major -eq 24)) {
   Write-Host "  ok       Node.js $node"
 } elseif ($node) {
-  Write-Host "  wrong    Node.js $node found. Soldeck needs Node.js 24 (recommended), Node.js 26, or 22.13 or later in the Node 22 line."
+  Write-Host "  wrong    Node.js $node found. Soldeck needs Node.js 24, or 22.13 or later in the Node 22 line."
   Write-Host '           Install Node.js 24 (https://nodejs.org/en/download, or `nvm install 24`) and run this script again.'
   exit 1
 } else {

@@ -33,7 +33,7 @@ Running `pnpm doctor` changes nothing. It prints one line per check, marked `[ o
 
 | Section | What it checks |
 |---|---|
-| Tools | Node.js (24, 26, or 22.13 or later in the Node 22 line), pnpm (11), Docker with Compose v2 and a running daemon, the Google Cloud CLI, and OpenTofu. A Docker that does not answer within 90 seconds is reported as such, not as stopped. Each warning says whether the tool is required to run Soldeck, needed before connecting a GCP project, or needed only to deploy. |
+| Tools | Node.js (24, or 22.13 or later in the Node 22 line), pnpm (11), Docker with Compose v2 and a running daemon, the Google Cloud CLI, and OpenTofu. A Docker that does not answer within 90 seconds is reported as such, not as stopped. Each warning says whether the tool is required to run Soldeck, needed before connecting a GCP project, or needed only to deploy. |
 | Google sign-in | Which Google account Soldeck acts as, or that you are not signed in yet. |
 | Database | Whether the database answers, its schema version compared with what this checkout expects, the install id, and whether the database looks restored or copied. For the bundled database also whether it still has the password of older versions, and that its container listens on this computer only. |
 | Web app and worker | Whether the web app answers on its port, and whether the worker has reported in recently. |

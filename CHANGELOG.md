@@ -6,7 +6,6 @@
 - `pnpm start` now starts Soldeck's own database container when it is stopped, for example after a restart of the computer, instead of sending you to `pnpm setup:local`. If Docker is not running, it says so. The container also comes back by itself when Docker starts; existing installs get this the next time the container is recreated, and the data stays.
 - When Soldeck's database stops while Soldeck runs, pages say "Soldeck's database is not running" and what to do, instead of "Something went wrong". System health shows Google sign-in as unknown instead of "Signed out", and the terminal prints one line when the database goes and one when it is back.
 - The README has an **Is Soldeck for you?** section and no longer says there is no released version; the install steps check out the newest release tag instead of running `main`. Advice that said `git pull` now points to updating by hand to a release tag.
-- Soldeck accepts Node.js 26, alongside Node.js 24 (recommended) and 22.13 or later.
 
 ## 0.1.0-alpha.3 — 2026-12-18
 

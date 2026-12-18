@@ -14,7 +14,7 @@ Guide for human contributors: local development setup, test infrastructure, CI j
 You need:
 
 - **Git**, to clone the repository and work with branches.
-- **Node.js** 24 (recommended), 26, or 22.13 or later in the Node 22 line (`"engines": { "node": "^22.13.0 || ^24.0.0 || ^26.0.0" }` in `package.json`).
+- **Node.js** 24, or 22.13 or later in the Node 22 line (`"engines": { "node": "^22.13.0 || ^24.0.0" }` in `package.json`).
 - **pnpm** 11 (`"packageManager": "pnpm@11.2.2"`). `corepack enable` gives you the right version.
 - **Docker** with Compose v2, for the local PostgreSQL. Or your own PostgreSQL via `DATABASE_URL`.
 - **Google Cloud CLI** (`gcloud`), if you want to use a real Google account. Soldeck's start page signs you in through it (`gcloud auth application-default login`).
@@ -56,7 +56,7 @@ pnpm build                              # typecheck, then the production web bui
 
 Every pull request and push to `main` runs `.github/workflows/ci.yml` in four jobs (no Google credentials or secrets needed, so fork pull requests run all checks):
 
-- **Typecheck, build and test (Linux, Node 22, 24 and 26):** `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint` (Node 24), production web build (started once to verify it answers), `pnpm test` against a PostgreSQL service container matching `docker-compose.yml`, and the browser smoke test (Node 24).
+- **Typecheck, build and test (Linux, Node 22 and 24):** `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint` (Node 24), production web build (started once to verify it answers), `pnpm test` against a PostgreSQL service container matching `docker-compose.yml`, and the browser smoke test (Node 24).
 - **Typecheck, build and test on Windows (Node 24):** The same install, typecheck, build and `pnpm test`, using pinned EnterpriseDB PostgreSQL 16 binaries verified by `PG_VERSION` and `PG_SHA256`. Windows-only tests (`it.runIf(process.platform === 'win32')`), such as `tests/private-path-windows.test.ts`, run for real here.
 - **Dependency audit:** `pnpm audit --prod --audit-level high`. Fails on known high or critical advisories in runtime dependencies.
 - **OpenTofu modules:** `tofu fmt -check -recursive -diff infra/opentofu`, then `tofu init -backend=false -input=false -lockfile=readonly`, `tofu validate` and `tofu test` for `serverless-core` and `adopted-service` with OpenTofu 1.13.9.

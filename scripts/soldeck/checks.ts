@@ -39,8 +39,8 @@ const DEFAULT_ORGANIZATION_ID = '00000000-0000-4000-8000-000000000001';
 
 export const DEFAULT_WEB_PORT = 3000;
 export const MIN_NODE = { major: 22, minor: 13, patch: 0 };
-/** The Node.js lines Soldeck is tested on (CI), with the lowest release of each: package.json engines "^22.13.0 || ^24.0.0 || ^26.0.0". */
-export const SUPPORTED_NODE_LINES = [MIN_NODE, { major: 24, minor: 0, patch: 0 }, { major: 26, minor: 0, patch: 0 }] as const;
+/** The Node.js lines Soldeck is tested on (CI), with the lowest release of each: package.json engines "^22.13.0 || ^24.0.0". */
+export const SUPPORTED_NODE_LINES = [MIN_NODE, { major: 24, minor: 0, patch: 0 }] as const;
 export const PNPM_MAJOR = 11;
 
 export type CheckStatus = 'pass' | 'warn' | 'fail' | 'skip';
@@ -79,7 +79,7 @@ export function formatVersion(v: Version): string {
   return `${v.major}.${v.minor}.${v.patch}`;
 }
 
-/** package.json engines: "^22.13.0 || ^24.0.0 || ^26.0.0". */
+/** package.json engines: "^22.13.0 || ^24.0.0". */
 export function nodeVersionSupported(version: string): boolean {
   const v = parseVersion(version);
   return !!v && SUPPORTED_NODE_LINES.some(line => v.major === line.major && compareVersions(v, line) >= 0);
@@ -330,7 +330,7 @@ export function checkNode(version = process.versions.node): CheckResult {
   const ok = nodeVersionSupported(version);
   return {
     title: 'Node.js', status: ok ? 'pass' : 'fail', need: 'now',
-    detail: ok ? version : `${version} found; Soldeck needs Node.js 24 (recommended), Node.js 26, or 22.13 or later in the Node 22 line`,
+    detail: ok ? version : `${version} found; Soldeck needs Node.js 24, or 22.13 or later in the Node 22 line`,
     fix: ['Install Node.js 24: https://nodejs.org/en/download (or `nvm install 24` / `fnm install 24`)'],
   };
 }
