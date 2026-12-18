@@ -8,6 +8,7 @@ import {
   parseServiceSpec, StructuralApplyOutcomeUnknownError, StructuralRecoveryConflictError,
   type OpenTofuEnvironment, type StructuralRecoveryRequest,
 } from '../packages/core/src/managed-resources';
+import { WaitingForChangeError } from '../packages/core/src/waiting-for-change';
 import { FakeOpenTofuExecutionAdapter } from '../packages/core/src/fakes/managed-resources';
 import { FakeDatabaseAdminAdapter } from '../packages/gcp/src/fakes/gcp-database-admin';
 import { databaseAdministration } from '../packages/db/src/database-admin';
@@ -206,8 +207,11 @@ describe('Managed Service provisioning', () => {
       recoveryService().reconcileChange(change.id, { ...resume, confirmationText: env.name })));
     expect(requests).toEqual(expect.arrayContaining([
       { status: 'fulfilled', value: { change: expect.objectContaining({ id: change.id }), recoveryAction: resume.action } },
-      { status: 'rejected', reason: expect.any(StructuralRecoveryConflictError) },
+      expect.objectContaining({ status: 'rejected' }),
     ]));
+    // The second request loses either to the first request or to the recovery it already started.
+    const refused = requests.find(request => request.status === 'rejected')!.reason as Error;
+    expect(refused instanceof StructuralRecoveryConflictError || refused instanceof WaitingForChangeError).toBe(true);
     await waitForChange(env.id, change.id, 'succeeded');
     await expect(recoveryService().reconcileChange(change.id, { ...resume, confirmationText: env.name }))
       .rejects.toThrow('not awaiting recovery');
