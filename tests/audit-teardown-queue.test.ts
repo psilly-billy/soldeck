@@ -177,19 +177,19 @@ test('a teardown job failed by a stale heartbeat while its run is alive does not
   const teardown = await teardownWithoutJob('planning');
   try {
     await runAuditTeardownWorker(harness.pool, harness.boss, new FakeCloudAuditAdapter(), destroy);
-    await expect.poll(() => destroy.started, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(1);
+    await expect.poll(() => destroy.started, { timeout: WAIT_TIME_MS, interval: 25 }).toBe(1);
     // What pg-boss's supervisor does to a job whose heartbeat is older than its limit (the computer
     // slept for three minutes): it fails the job while the worker is still at work.
     await harness.boss.fail(ENVIRONMENT_TEARDOWN_QUEUE, jobId!);
     // The worker's next refresh finds the claim gone and aborts pg-boss's job signal.
-    await expect.poll(() => jobSignal?.aborted, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(true);
-    await new Promise(resolve => setTimeout(resolve, 1_500));
+    await expect.poll(() => jobSignal?.aborted, { timeout: WAIT_TIME_MS, interval: 25 }).toBe(true);
+    await new Promise(resolve => setTimeout(resolve, 250));
     // The teardown's own lease is still held, so its command goes on.
     expect(destroy.stoppedWith).toBeNull();
     expect(await teardownRow(teardown)).toMatchObject({ status: 'planning', leaseHeld: true, reason: null });
 
     destroy.release();
-    await expect.poll(async () => (await teardownRow(teardown)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('destroyed');
+    await expect.poll(async () => (await teardownRow(teardown)).status, { timeout: WAIT_TIME_MS, interval: 25 }).toBe('destroyed');
     expect(destroy.started).toBe(1);
   } finally {
     boss.work = work;
@@ -201,11 +201,11 @@ test('a teardown job failed by a stale heartbeat while its run is alive does not
 test('a teardown still running at its time limit is stopped and says why in plain words', async () => {
   const destroy = new LongPlan();
   const teardown = await teardownWithoutJob('planning');
-  const options: AuditTeardownWorkerOptions = { teardownTimeLimitMs: 1_500 };
+  const options: AuditTeardownWorkerOptions = { teardownTimeLimitMs: 250 };
   try {
     await runAuditTeardownWorker(harness.pool, harness.boss, new FakeCloudAuditAdapter(), destroy, options);
-    await expect.poll(async () => (await teardownRow(teardown)).status, { timeout: WAIT_TIME_MS, interval: 100 }).toBe('recovery_required');
-    const reason = teardownTimeLimitReason(1_500);
+    await expect.poll(async () => (await teardownRow(teardown)).status, { timeout: WAIT_TIME_MS, interval: 25 }).toBe('recovery_required');
+    const reason = teardownTimeLimitReason(250);
     expect(reason).toMatch(/^Soldeck stopped this teardown because it was still running after 1 minute\./);
     expect(destroy.stoppedWith).toBe(reason);
     expect(await teardownRow(teardown)).toEqual({ status: 'recovery_required', leaseHeld: false, reason });
@@ -225,12 +225,15 @@ test('a teardown running when the worker stops keeps its status and one job, and
   const stopping = new AbortController();
   try {
     await runAuditTeardownWorker(harness.pool, harness.boss, new FakeCloudAuditAdapter(), destroy, { stopping: stopping.signal });
-    await expect.poll(() => destroy.started, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(1);
+    await expect.poll(() => destroy.started, { timeout: WAIT_TIME_MS, interval: 25 }).toBe(1);
     stopping.abort();
-    await expect.poll(async () => (await teardownRow(teardown)).leaseHeld, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(false);
+    await expect.poll(async () => (await teardownRow(teardown)).leaseHeld, { timeout: WAIT_TIME_MS, interval: 25 }).toBe(false);
     expect(destroy.stoppedWith).not.toBeNull();
     expect(await teardownRow(teardown)).toEqual({ status: 'planning', leaseHeld: false, reason: null });
-    await new Promise(resolve => setTimeout(resolve, 1_500));
+    // Wait until the handed-back job is picked up by the stopping worker and deferred to `retry`
+    // rather than starting the destroy again.
+    await expect.poll(async () => (await liveJobs(teardown)).map(job => job.state),
+      { timeout: WAIT_TIME_MS, interval: 25 }).toEqual(['retry']);
     expect(await liveJobs(teardown)).toHaveLength(1);
     expect(destroy.started).toBe(1);
   } finally {
@@ -246,17 +249,23 @@ test('the check every minute gives a teardown whose job ran out of tries one job
     // Lost after the worker started: its last try failed.
     const teardown = await teardownWithoutJob('planning');
     await harness.boss.send(AUDIT_TEARDOWN_RECOVERY_QUEUE, {});
-    await expect.poll(() => destroy.planned, { timeout: WAIT_TIME_MS, interval: 100 }).toBe(1);
+    await expect.poll(() => destroy.planned, { timeout: WAIT_TIME_MS, interval: 25 }).toBe(1);
     expect(await jobsOf(ENVIRONMENT_TEARDOWN_QUEUE, 'teardownId', teardown)).toHaveLength(1);
 
     // Checks at the same moment, and while the job runs: still one job.
-    await Promise.all([queueLostAuditTeardownWork(harness.pool, harness.boss), queueLostAuditTeardownWork(harness.pool, harness.boss),
-      harness.boss.send(AUDIT_TEARDOWN_RECOVERY_QUEUE, {})]);
-    await new Promise(resolve => setTimeout(resolve, 1_500));
+    const [, , recoveryJobId] = await Promise.all([
+      queueLostAuditTeardownWork(harness.pool, harness.boss),
+      queueLostAuditTeardownWork(harness.pool, harness.boss),
+      harness.boss.send(AUDIT_TEARDOWN_RECOVERY_QUEUE, {}),
+    ]);
+    await expect.poll(
+      async () => (await harness.boss.getJobById(AUDIT_TEARDOWN_RECOVERY_QUEUE, recoveryJobId!))?.state,
+      { timeout: WAIT_TIME_MS, interval: 25 },
+    ).toBe('completed');
     expect(await jobsOf(ENVIRONMENT_TEARDOWN_QUEUE, 'teardownId', teardown)).toHaveLength(1);
 
     destroy.release();
-    await expect.poll(() => teardownStatus(teardown), { timeout: WAIT_TIME_MS, interval: 100 }).toBe('destroyed');
+    await expect.poll(() => teardownStatus(teardown), { timeout: WAIT_TIME_MS, interval: 25 }).toBe('destroyed');
   } finally {
     destroy.release();
     await stopWorkers();
@@ -270,11 +279,21 @@ test('checks at the same moment send one job for a teardown that has none', asyn
   checks.options.max = 3;
   const holder = await checks.connect();
   try {
-    // Hold every insert into the queue for a moment, so both checks have looked before either has sent.
+    // Hold every insert into the queue until the first check is blocked on pgboss.job and the
+    // second check is waiting behind it on the advisory lock.
     await holder.query('BEGIN');
     await holder.query('LOCK TABLE pgboss.job IN EXCLUSIVE MODE');
     const both = Promise.all([queueLostAuditTeardownWork(checks, harness.boss), queueLostAuditTeardownWork(checks, harness.boss)]);
-    await new Promise(resolve => setTimeout(resolve, 1_000));
+    await expect.poll(async () => {
+      const { rows: [counts] } = await harness.pool.query<{ jobWaiters: number; advisoryWaiters: number }>(`
+        SELECT
+          count(*) FILTER (WHERE locktype = 'relation' AND relation IN (
+            SELECT 'pgboss.job'::regclass UNION SELECT inhrelid FROM pg_inherits WHERE inhparent = 'pgboss.job'::regclass
+          ))::int AS "jobWaiters",
+          count(*) FILTER (WHERE locktype = 'advisory')::int AS "advisoryWaiters"
+        FROM pg_locks WHERE NOT granted`);
+      return counts;
+    }, { timeout: WAIT_TIME_MS, interval: 25 }).toEqual({ jobWaiters: 1, advisoryWaiters: 1 });
     await holder.query('COMMIT');
     await both;
     expect(await jobsOf(ENVIRONMENT_TEARDOWN_QUEUE, 'teardownId', teardown)).toHaveLength(1);

@@ -4,7 +4,7 @@
  * asked about in advance, belongs to no capability, and gates the controls that reach that cleanup.
  * An answer cached before the permission was asked about never reads as "permission missing".
  */
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, test } from 'vitest';
 import { createDatabase, migrate } from '../packages/db/src/index';
 import {
   isProjectAccessFresh, readCachedProjectAccess, resolveProjectAccess, upsertProjectAccess,
@@ -112,10 +112,11 @@ describe('an answer cached before the permission was asked about', () => {
   let pool: ReturnType<typeof createDatabase>;
 
   beforeAll(async () => {
-    database = await createTestDatabase();
+    const created = await createTestDatabase({ template: inject('soldeckTemplateDatabase') });
+    database = created;
     pool = createDatabase(database.url);
     pool.options.max = 2;
-    await migrate(pool);
+    if (!created.migrated) await migrate(pool);
   });
 
   afterAll(async () => {

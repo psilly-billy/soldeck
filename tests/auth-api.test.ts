@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, inject, test, vi } from 'vitest';
 import {
   applications,
   cloudTargets,
@@ -254,9 +254,10 @@ describe('Audit attribution and row isolation (PostgreSQL)', () => {
   let orgAOpId = '';
 
   beforeAll(async () => {
-    database = await createTestDatabase();
+    const created = await createTestDatabase({ template: inject('soldeckTemplateDatabase') });
+    database = created;
     pool = createDatabase(database.url);
-    await migrate(pool);
+    if (!created.migrated) await migrate(pool);
     await pool.query(`INSERT INTO organizations (id, name) VALUES ($1, 'Org B') ON CONFLICT (id) DO NOTHING`, [ORG_B]);
 
     const targetsA = cloudTargets(pool, boss, ORG_A);

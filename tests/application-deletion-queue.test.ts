@@ -17,7 +17,6 @@ let harness: Awaited<ReturnType<typeof createHarness>>;
 beforeAll(async () => { harness = await createHarness(); });
 afterAll(async () => { await harness?.close(); });
 
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /**
  * A running deletion whose stored plan the worker cannot read, so every step fails inside Soldeck
@@ -40,7 +39,7 @@ async function jobsOf(deletionId: string) {
 const live = (jobs: { state: string }[]) => jobs.filter(job => ['created', 'retry', 'active'].includes(job.state));
 
 const startWorker = () => runApplicationDeletionWorker(harness.pool, harness.boss, new FakeCloudAuditAdapter(),
-  new FakeGoogleResourceDeletionAdapter(), { pollSeconds: 1, maxUnexpectedFailures: 1_000 });
+  new FakeGoogleResourceDeletionAdapter(), { pollSeconds: 0.1, maxUnexpectedFailures: 1_000 });
 /** A worker that stops and starts again: one handler at a time, as in Soldeck. */
 async function restartWorker() {
   await harness.boss.offWork(APPLICATION_DELETION_QUEUE);
@@ -59,14 +58,14 @@ test('a running deletion keeps one job across its checks and across worker resta
     expect(first).toBeTruthy();
 
     // Several checks go by, one second apart: still that same single job.
-    await expect.poll(steps, { timeout: WAIT_TIME_MS, interval: 200 }).toBeGreaterThanOrEqual(3);
+    await expect.poll(steps, { timeout: WAIT_TIME_MS, interval: 50 }).toBeGreaterThanOrEqual(3);
     expect((await jobsOf(deletionId)).map(job => job.id)).toEqual([first!.id]);
 
     // The worker starts again twice: no second job.
     await restartWorker();
     await restartWorker();
     const before = steps();
-    await expect.poll(steps, { timeout: WAIT_TIME_MS, interval: 200 }).toBeGreaterThanOrEqual(before + 2);
+    await expect.poll(steps, { timeout: WAIT_TIME_MS, interval: 50 }).toBeGreaterThanOrEqual(before + 2);
     expect((await jobsOf(deletionId)).map(job => job.id)).toEqual([first!.id]);
     await harness.boss.offWork(APPLICATION_DELETION_QUEUE);
 
@@ -90,21 +89,33 @@ test('a run held by a step that died comes back once the hold runs out, and extr
     // A worker stopped in the middle of a step: its hold on the run lasts a few more seconds (long
     // enough that a slow start of the worker below still begins inside it).
     await harness.pool.query(`UPDATE application_deletions SET worker_lease_token = gen_random_uuid(),
-      worker_lease_expires_at = clock_timestamp() + interval '10 seconds' WHERE id = $1`, [deletionId]);
+      worker_lease_expires_at = clock_timestamp() + interval '30 seconds' WHERE id = $1`, [deletionId]);
     // Three jobs for the same run, as an older version left them after restarts.
     for (let index = 0; index < 3; index++) {
       await harness.boss.send(APPLICATION_DELETION_QUEUE, { organizationId: ORG, deletionId });
     }
     await startWorker();
-    // While the hold lasts, nothing runs; the run is not dropped either.
-    await sleep(2_000);
+    // Wait until the worker has checked all three jobs while the hold is active: the two extras
+    // end and the remaining job is put back with a later start_after, without running any step.
+    await expect.poll(async () => {
+      const { rows } = await harness.pool.query<{ start_after: Date; created_on: Date }>(
+        `SELECT start_after, created_on FROM pgboss.job
+         WHERE name = $1 AND data->>'deletionId' = $2 AND state IN ('created', 'retry', 'active')`,
+        [APPLICATION_DELETION_QUEUE, deletionId],
+      );
+      return rows.length === 1 && rows[0]!.start_after.getTime() > rows[0]!.created_on.getTime();
+    }, { timeout: WAIT_TIME_MS, interval: 50 }).toBe(true);
     expect(steps()).toBe(0);
     expect(live(await jobsOf(deletionId)).length).toBeGreaterThanOrEqual(1);
-    // Once the hold runs out the run is looked at again, and one job is left.
-    await expect.poll(steps, { timeout: WAIT_TIME_MS, interval: 200 }).toBeGreaterThanOrEqual(2);
-    await expect.poll(async () => live(await jobsOf(deletionId)).length, { timeout: WAIT_TIME_MS, interval: 200 }).toBe(1);
+    // Let the hold run out now, then verify the run is looked at again and one job is left.
+    await harness.pool.query(
+      `UPDATE application_deletions SET worker_lease_expires_at = clock_timestamp() - interval '1 second' WHERE id = $1`,
+      [deletionId],
+    );
+    await expect.poll(steps, { timeout: WAIT_TIME_MS, interval: 50 }).toBeGreaterThanOrEqual(2);
+    await expect.poll(async () => live(await jobsOf(deletionId)).length, { timeout: WAIT_TIME_MS, interval: 50 }).toBe(1);
     const before = steps();
-    await expect.poll(steps, { timeout: WAIT_TIME_MS, interval: 200 }).toBeGreaterThanOrEqual(before + 2);
+    await expect.poll(steps, { timeout: WAIT_TIME_MS, interval: 50 }).toBeGreaterThanOrEqual(before + 2);
     expect(live(await jobsOf(deletionId))).toHaveLength(1);
     await harness.boss.offWork(APPLICATION_DELETION_QUEUE);
     await harness.pool.query(`UPDATE application_deletions SET status = 'cancelled' WHERE id = $1`, [deletionId]);

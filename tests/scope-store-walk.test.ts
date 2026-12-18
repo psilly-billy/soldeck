@@ -34,7 +34,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, test, vi } from 'vitest';
 import type { ActorContext } from '../packages/core/src/actor';
 import { marksOf, seedProject, type SeededProject } from './scope-fixtures';
 import { createTestDatabase, type TestDatabase } from './test-database';
@@ -332,7 +332,7 @@ let hidden: SeededProject;
 let restricted: ActorContext;
 
 beforeAll(async () => {
-  database = await createTestDatabase();
+  database = await createTestDatabase({ template: inject('soldeckTemplateDatabase') });
   vi.stubEnv('DATABASE_URL', database.url);
   vi.stubEnv('SOLDECK_USE_FAKE_CLOUD', 'true');
   const { getRuntime } = await import('../apps/web/src/runtime');

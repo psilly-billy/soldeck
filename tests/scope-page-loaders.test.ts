@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, test, vi } from 'vitest';
 import type { ActorContext } from '../packages/core/src/actor';
 import { cacheForActor, deserializeActorKey, serializeActorKey } from '@/lib/cached-actor';
 import { accessCookie } from './access-cookie';
@@ -62,7 +62,7 @@ let veiled: Record<string, string>;
 let hiddenMarks: string[];
 
 beforeAll(async () => {
-  world = await startScopeWorld('pages', await createTestDatabase());
+  world = await startScopeWorld('pages', await createTestDatabase({ template: inject('soldeckTemplateDatabase') }));
   nav.state.cookie = accessCookie();
   const { pool, organizationId: org, visible, hidden } = world;
   const one = async (sql: string, values: unknown[]) => String((await pool.query<{ id: string }>(sql, values)).rows[0]!.id);

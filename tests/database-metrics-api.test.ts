@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, test, vi } from 'vitest';
 import {
   applications,
   cloudTargets,
@@ -35,10 +35,11 @@ describe('GET /api/databases/[id]/metrics authorization, isolation, and pool non
   let disconnectedDbId = '';
 
   beforeAll(async () => {
-    database = await createTestDatabase();
+    const created = await createTestDatabase({ template: inject('soldeckTemplateDatabase') });
+    database = created;
     pool = createDatabase(database.url);
     singleConnPool = createDatabase(database.url, { max: 1 });
-    await migrate(pool);
+    if (!created.migrated) await migrate(pool);
     await pool.query(
       `INSERT INTO organizations (id, name) VALUES ($1, 'Metrics Org A'), ($2, 'Metrics Org B') ON CONFLICT (id) DO NOTHING`,
       [ORG_A, ORG_B],

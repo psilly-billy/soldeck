@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, test, vi } from 'vitest';
 import type { ActorContext } from '../packages/core/src/actor';
 import {
   ALL_CHECKED_PERMISSIONS, summarizeProjectAccess, type GcpAccountHierarchy, type GcpProjectAccess,
@@ -19,10 +19,11 @@ let database: TestDatabase;
 let pool: ReturnType<typeof createDatabase>;
 
 beforeAll(async () => {
-  database = await createTestDatabase();
+  const created = await createTestDatabase({ template: inject('soldeckTemplateDatabase') });
+  database = created;
   pool = createDatabase(database.url);
   pool.options.max = 3;
-  await migrate(pool);
+  if (!created.migrated) await migrate(pool);
 });
 
 afterAll(async () => {

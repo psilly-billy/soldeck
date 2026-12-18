@@ -34,6 +34,7 @@ function queuedFetch(answer: () => Response) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.unstubAllGlobals();
   pathname = '/projects/example';
@@ -63,46 +64,55 @@ test('without a mounted notice the 409 is returned as is, with the full sentence
 });
 
 test('shows the sentence, keeps sending the same request, and carries on by itself when the change is done', async () => {
+  vi.useFakeTimers();
   render(<ChangeWaitHost />);
   const { fetchMock, bodies, free } = queuedFetch(() => Response.json({ status: 'succeeded' }));
   let result: Promise<unknown> | null = null;
   act(() => { result = sendJson('/api/cloud-targets/t/iam/members', { requestId: 'r1', member: 'user:ana@example.com' }); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
-  const dialog = await screen.findByRole('dialog');
+  const dialog = screen.getByRole('dialog');
   expect(within(dialog).getByText('Waiting for another change')).toBeTruthy();
   expect(within(dialog).getByRole('status').textContent).toContain('Waiting for the change that adds the database orders-db');
   expect(within(dialog).getByRole('link', { name: /orders-db/ }).getAttribute('href')).toBe(href);
   expect(within(dialog).getByText(/Nothing has been changed yet/)).toBeTruthy();
   const stop = within(dialog).getByRole('button', { name: 'Stop waiting' });
-  await waitFor(() => expect(document.activeElement).toBe(stop));
+  await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+  expect(document.activeElement).toBe(stop);
 
   // It retries on its own while the dialog stays open.
-  await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3));
+  await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+  expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3);
   free();
+  await act(async () => { await vi.advanceTimersByTimeAsync(50); });
   await expect(result).resolves.toEqual({ status: 'succeeded' });
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.queryByRole('dialog')).toBeNull();
   // Every attempt was the same request (same request id).
   expect(new Set(bodies.map(body => JSON.stringify(body))).size).toBe(1);
   const calls = fetchMock.mock.calls.length;
-  await new Promise(resolve => setTimeout(resolve, 200));
+  await act(async () => { await vi.advanceTimersByTimeAsync(200); });
   expect(fetchMock).toHaveBeenCalledTimes(calls);
 });
 
 test('Stop waiting stops the retries; callers treat it like Cancel', async () => {
+  vi.useFakeTimers();
   render(<ChangeWaitHost />);
   const { fetchMock } = queuedFetch(() => Response.json({ ok: true }));
   let result: Promise<unknown> | null = null;
   act(() => { result = sendWithOverrides('/api/x', { a: 1 }); });
-  const dialog = await screen.findByRole('dialog');
+  const settled = result!.then(() => null, failure => failure as unknown);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  const dialog = screen.getByRole('dialog');
   fireEvent.click(within(dialog).getByRole('button', { name: 'Stop waiting' }));
-  const error = await result!.then(() => null, failure => failure as unknown);
+  const error = await settled;
   expect(error).toBeInstanceOf(WaitingStoppedError);
   expect(isWaitingStopped(error)).toBe(true);
   expect(isOverrideCancelled(error)).toBe(true);
   expect((error as Error).message).toBe('Stopped waiting. Nothing was changed.');
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(screen.queryByRole('dialog')).toBeNull();
   const calls = fetchMock.mock.calls.length;
-  await new Promise(resolve => setTimeout(resolve, 250));
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
   expect(fetchMock).toHaveBeenCalledTimes(calls);
 });
 
@@ -116,16 +126,19 @@ test('Escape stops waiting', async () => {
 });
 
 test('leaving the page stops waiting: an action never happens after its page is gone', async () => {
+  vi.useFakeTimers();
   const { rerender } = render(<ChangeWaitHost />);
   const { fetchMock } = queuedFetch(() => Response.json({ ok: true }));
   let second: Promise<unknown> | null = null;
   act(() => { second = fetchWhenFree('/api/x', { method: 'POST' }); });
-  await screen.findByRole('dialog');
+  const rejected = expect(second).rejects.toBeInstanceOf(WaitingStoppedError);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  screen.getByRole('dialog');
   pathname = '/activity';
   rerender(<ChangeWaitHost />);
-  await expect(second).rejects.toBeInstanceOf(WaitingStoppedError);
+  await rejected;
   const calls = fetchMock.mock.calls.length;
-  await new Promise(resolve => setTimeout(resolve, 250));
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
   expect(fetchMock).toHaveBeenCalledTimes(calls);
 });
 
