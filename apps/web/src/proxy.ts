@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { newRequestId, REQUEST_ID_HEADER } from './json-body';
-import { checkThisComputerAndUser, localRefusalResponse } from './local-access';
+import { AGENT_DOOR_PATH, checkThisComputerAndUser, localRefusalResponse } from './local-access';
 import {
   apiAddressHasOwnPage, applySecurityHeaders, newNonce, NONCE_HEADER, pageContentSecurityPolicy, type ResponseKind,
 } from './security-headers';
@@ -48,7 +48,10 @@ export function proxy(request: NextRequest): Response {
   const kind: ResponseKind = isApiPath(pathname) ? 'api' : 'page';
   const requestId = newRequestId();
 
-  const refusal = checkThisComputerAndUser(request, process.env);
+  // The agent address takes an agent key instead of the access key. Only that literal address
+  // reaches here with one: the check in front of the server refuses every other address that
+  // carries an `Authorization` header, and the route checks the key once more.
+  const refusal = checkThisComputerAndUser(request, process.env, { agentDoor: pathname === AGENT_DOOR_PATH });
   if (refusal) return finish(localRefusalResponse(request, refusal, pathname), kind, requestId);
 
   const method = request.method.toUpperCase();

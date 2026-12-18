@@ -51,6 +51,8 @@ export const ACCESS_LINK_TTL_MS = 10 * 60 * 1000;
 /** The one address that needs no cookie: it is where a browser gets it. */
 export const ACCESS_LINK_PATH = '/api/access';
 export const ACCESS_KEY_FILE = 'access-key';
+/** The agent keys (agent-keys.ts), next to the access key. A reset of the access key deletes it. */
+export const AGENT_KEYS_FILE = 'agents.json';
 const LINKS_FOLDER = 'links';
 
 /** 32 random bytes as base64url: 43 characters. */
@@ -106,7 +108,7 @@ function pause(ms: number) {
  * checked by `pnpm doctor`). Elsewhere a folder that other users can open or write to is
  * refused: someone who can write to `links/` could make a link of their own.
  */
-function ensurePrivateFolder(folder: string): void {
+export function ensurePrivateFolder(folder: string): void {
   try {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     if (!isPosix()) return;
@@ -118,7 +120,7 @@ function ensurePrivateFolder(folder: string): void {
 }
 
 /** Writes `content` to a new file only this user can read. Throws when the file exists. */
-function writeNewPrivateFile(file: string, content: string): void {
+export function writeNewPrivateFile(file: string, content: string): void {
   const handle = openSync(file, 'wx', 0o600);
   try {
     writeSync(handle, content);
@@ -239,10 +241,18 @@ export function readOrCreateAccessKey(folder: string = accessDirectory()): strin
   }
 }
 
-/** Replaces the key and forgets every link not yet used. Every browser must be linked again. */
+/**
+ * Replaces the key and forgets every link not yet used. Every browser must be linked again, and
+ * every agent key is deleted first (whoever might hold the old key might hold those too).
+ */
 export function resetAccessKey(folder: string = accessDirectory()): void {
   try {
     ensurePrivateFolder(folder);
+    try {
+      unlinkSync(join(folder, AGENT_KEYS_FILE));
+    } catch (error) {
+      if (errorCode(error) !== 'ENOENT') throw error;
+    }
     const file = join(folder, ACCESS_KEY_FILE);
     const temporary = join(folder, `.${ACCESS_KEY_FILE}.${process.pid}.${randomBytes(6).toString('hex')}`);
     writeNewPrivateFile(temporary, `${newSecret()}\n`);

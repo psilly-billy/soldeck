@@ -268,6 +268,7 @@ const BODY_NAMES_NOT_SENT_AS_ROW_IDS: Record<string, string> = {
  */
 const ROUTES_WITHOUT_THE_ACCOUNT_CHECK: Record<string, string> = {
   'GET /api/health': 'Says whether the server and the database are up. Reads no stored row of a project.',
+  'POST /api/agent/mcp': "The agent address. It takes an agent key, never the access cookie this walk sends, and every read is bound to that key's one project, with an id of another project answered like an id of nothing (tests/agent-read-tools.test.ts).",
   'GET /api/backup-status': "Says how old the newest backup of Soldeck's own database is. Reads files, no stored row of a project.",
   'GET /api/update/status': 'Says whether a newer release of Soldeck is out. Reads files and the public release list, no stored row of a project.',
   'POST /api/update/check': 'Looks for a newer release of Soldeck now. Reads no body and no stored row of a project.',
@@ -403,6 +404,7 @@ const REACHABLE_NON_SUCCESS: Record<string, { answer: number; why: string }> = {
   'GET /api/buckets/[origin]/[id]/observe': { answer: 404, why: 'it reads the bucket from Google Cloud, and the fake cloud holds no bucket of that name; the answer says the bucket is missing' },
   'GET /api/jobs/[origin]/[id]/executions/[executionName]/logs': { answer: 404, why: 'the execution name is made up: the fake cloud has no execution of that name' },
   // Changes, sent an empty body.
+  'POST /api/agent/mcp': { answer: 403, why: 'the agent address refuses the access cookie: it takes an agent key only (tests/agent-door.test.ts)' },
   'POST /api/github/app/start': { answer: 503, why: 'no GitHub App is set up here; the answer says how to set one up' },
   'POST /api/audit-log': { answer: 405, why: 'Activity is never changed; the answer says so' },
   'PUT /api/audit-log': { answer: 405, why: 'Activity is never changed; the answer says so' },

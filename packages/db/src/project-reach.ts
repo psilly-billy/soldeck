@@ -262,6 +262,7 @@ async function resolveEntityTargets(pool: Pool | PoolClient, organizationId: str
        UNION ALL SELECT d.cloud_target_id, FALSE FROM discovery_runs d WHERE d.discovery_id = w.id AND d.organization_id = $1
        UNION ALL SELECT a.cloud_target_id, FALSE FROM cloud_audits a WHERE a.id = w.id AND a.organization_id = $1
        UNION ALL SELECT i.cloud_target_id, FALSE FROM iam_mutation_requests i WHERE i.id = w.id AND i.organization_id = $1
+       UNION ALL SELECT p.cloud_target_id, FALSE FROM agent_proposals p WHERE p.id = w.id AND p.organization_id = $1
      ) x ON true`,
     [organizationId, [...new Set(ids)]],
   );
@@ -292,7 +293,7 @@ export const PROJECT_SCOPED_ID_TABLES = [
   'cloud_targets', 'environments', 'applications', 'application_deletions', 'managed_resources', 'external_resources',
   'operations', 'operation_transfer_grants', 'deployments', 'structural_changes', 'environment_teardowns', 'blueprint_launches',
   'resource_ownership_changes', 'database_admin_mutations', 'database_backups', 'drift_review_items', 'discovery_runs',
-  'cloud_audits', 'iam_mutation_requests',
+  'cloud_audits', 'iam_mutation_requests', 'agent_proposals',
   // Keyed by the sync's `discovery_id`, which `discovery_runs` answers for.
   'discovery_snapshots', 'discovery_comparisons',
 ] as const;
@@ -305,7 +306,7 @@ export const SCOPED_ROW_TABLES = [
   'cloud_targets', 'environments', 'applications', 'application_deletions', 'managed_resources', 'external_resources',
   'operations', 'operation_transfer_grants', 'deployments', 'structural_changes', 'environment_teardowns', 'blueprint_launches',
   'resource_ownership_changes', 'database_admin_mutations', 'database_backups', 'drift_review_items', 'discovery_runs',
-  'cloud_audits', 'iam_mutation_requests',
+  'cloud_audits', 'iam_mutation_requests', 'agent_proposals',
 ] as const satisfies readonly (typeof PROJECT_SCOPED_ID_TABLES)[number][];
 
 export type ScopedRowTable = (typeof SCOPED_ROW_TABLES)[number];
