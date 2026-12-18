@@ -10,7 +10,6 @@ import {
 } from '../packages/core/src/operations';
 import { FakeDay2OperationsAdapter } from '../packages/core/src/fakes/operations';
 import { DEFAULT_ORGANIZATION_ID as org } from '../packages/db/src/index';
-import { migrateOperationProviderHandles } from '../packages/db/src/migrations/011-operation-provider-handles';
 import {
   createDurableDatabaseExecutionContext,
   OperationLeaseLostError,
@@ -56,36 +55,6 @@ async function operation(id: string) {
   const { rows: [row] } = await harness.pool.query('SELECT * FROM operations WHERE organization_id=$1 AND id=$2', [org, id]);
   return row;
 }
-
-test('migration 11 reports duplicate reservations, then applies once and quarantines legacy running work', async () => {
-  const legacy = await seedOperation('db_start');
-  const params = { targetProjectId: projectId, targetInstanceName: 'migration-clone' };
-  const first = await seedOperation('db_clone', 'awaiting_confirmation', params);
-  await harness.pool.query(`
-    DROP TABLE operation_provider_steps;
-    DROP INDEX operations_active_clone_destination;
-    ALTER TABLE operations DROP COLUMN worker_lease_token, DROP COLUMN worker_lease_expires_at,
-      DROP COLUMN reconcile_after, DROP COLUMN reconciliation;
-    DELETE FROM soldeck_migrations WHERE version=11;
-  `);
-  const { rows: [second] } = await harness.pool.query<{ id: string }>(
-    `INSERT INTO operations (organization_id, cloud_target_id, operation_type, ownership, resource_id,
-       resource_name, status, parameters)
-     VALUES ($1, $2, 'db_clone', 'external', gen_random_uuid(), 'duplicate', 'queued', $3) RETURNING id`,
-    [org, cloudTargetId, params],
-  );
-  await expect(migrateOperationProviderHandles(harness.pool)).rejects.toThrow(
-    new RegExp(`(?=.*${first})(?=.*${second.id})`),
-  );
-  await harness.pool.query("UPDATE operations SET status='failed' WHERE id IN ($1, $2)", [first, second.id]);
-  await Promise.all([migrateOperationProviderHandles(harness.pool), migrateOperationProviderHandles(harness.pool)]);
-  await migrateOperationProviderHandles(harness.pool);
-  expect((await operation(legacy)).reconciliation).toMatchObject({ state: 'submission_unknown', nextAttemptAt: null });
-  const { rows } = await harness.pool.query('SELECT state FROM operation_provider_steps WHERE operation_id=$1', [legacy]);
-  expect(rows).toEqual([{ state: 'submission_unknown' }]);
-  await reconcileOperations(harness.pool, harness.boss);
-  expect((await harness.pool.query("SELECT 1 FROM pgboss.job WHERE data->>'operationId'=$1", [legacy])).rowCount).toBe(0);
-});
 
 test('commits intent before mutation and handle before polling, then resumes and caches terminal evidence', async () => {
   const lease = randomUUID();

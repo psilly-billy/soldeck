@@ -1,9 +1,16 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { randomUUID } from 'node:crypto';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BLUEPRINT_CATALOG } from '../packages/core/src/blueprints';
+import {
+  BLUEPRINT_CATALOG, blueprintSetup, expandBlueprint, type BlueprintSetupStatus,
+} from '../packages/core/src/blueprints';
 import type { BlueprintTargetOptions } from '../apps/web/src/blueprint-targets';
 import { BlueprintsClient } from '../apps/web/src/app/blueprints/blueprints-client';
+import { BlueprintImageNote } from '../apps/web/src/components/workspace/blueprint-image';
+import { BlueprintSetupNote } from '../apps/web/src/components/workspace/blueprint-setup';
+import { BlueprintSetupStatusList } from '../apps/web/src/components/workspace/blueprint-setup-status';
+import { blueprintResourceSummary } from '../apps/web/src/components/workspace/blueprints-model';
 import { resetProjectAccessCache } from '../apps/web/src/components/project-access';
 import { accessAnswer, allBut, deniedReason } from './project-access-fixtures';
 
@@ -365,5 +372,136 @@ describe('Standalone BlueprintsClient & BlueprintLaunchSheet', () => {
     const command = screen.getByTestId('blueprint-proxy-command').textContent ?? '';
     expect(command).toContain('gcloud run services proxy acme-n8n --region=<region> --project=');
     expect(command).not.toContain('--project=acme');
+  });
+});
+
+describe('Blueprint launch form: database setup', () => {
+  const resources = expandBlueprint('n8n-automation', { stackPrefix: 'flow' }, randomUUID());
+  const setup = blueprintSetup('n8n-automation', resources)!;
+
+  it('lists each secret with the variable the service reads it as, each plain variable, and the Secret Manager cost', () => {
+    render(<BlueprintSetupNote setup={setup} />);
+    expect(screen.getByText('flow-encryption-key')).toBeTruthy();
+    expect(screen.getByText('N8N_ENCRYPTION_KEY')).toBeTruthy();
+    expect(screen.getByText('DB_POSTGRESDB_PASSWORD')).toBeTruthy();
+    expect(screen.getByText('DB_POSTGRESDB_HOST')).toBeTruthy();
+    expect(screen.getByText(/the database's private IP address, read once the database exists/)).toBeTruthy();
+    expect(screen.getByText(/Approving the launch approves that change too/)).toBeTruthy();
+    expect(screen.getByText(/first 6 active secret versions in a billing account are free/)).toBeTruthy();
+  });
+
+  it('says which secrets the launch fills and the variable each binding uses', () => {
+    const secret = resources.find(resource => resource.key === 'db-password')!;
+    expect(blueprintResourceSummary(secret, new Set(setup.secrets.map(entry => entry.name))).detail)
+      .toBe('Filled by the launch once the database exists · bound to flow-n8n as DB_POSTGRESDB_PASSWORD');
+  });
+
+  it('says the image deploys once the service is connected to the database', () => {
+    const image = BLUEPRINT_CATALOG.find(blueprint => blueprint.id === 'n8n-automation')!.image!;
+    render(<BlueprintImageNote image={image} projectId={null} serviceName="flow-n8n" afterDatabase />);
+    expect(screen.getByText(/deploys it to flow-n8n once the service is connected to the database/)).toBeTruthy();
+  });
+
+  it('a Blueprint without a database has no setup', () => {
+    expect(blueprintSetup('scheduled-etl', expandBlueprint('scheduled-etl', { stackPrefix: 'p' }, randomUUID()))).toBeNull();
+  });
+});
+
+describe('Resources tab: Blueprint database setup', () => {
+  const LAUNCH = '6f1c1b3e-2a4d-4c5e-9f60-7a8b9c0d1e2f';
+  const stopped: BlueprintSetupStatus = {
+    launchId: LAUNCH, blueprintId: 'n8n-automation', service: 'flow-n8n', database: 'flow-db', state: 'follow_up_stopped',
+    message: 'The change that connects flow-n8n to its database failed, so flow-n8n is not connected to its database.',
+    nextAttemptAt: null, canRetry: true, imageWaiting: true,
+  };
+
+  function serve(answers: { setups: BlueprintSetupStatus[] }, retried: BlueprintSetupStatus) {
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      const body = init?.method === 'POST' ? retried : answers;
+      return new Response(JSON.stringify(body), { status: init?.method === 'POST' ? 202 : 200, headers: { 'content-type': 'application/json' } });
+    }));
+    return calls;
+  }
+
+  it('shows an unfinished setup, and "Try setup again" asks first, then sends the launch', async () => {
+    const calls = serve({ setups: [stopped, { ...stopped, launchId: 'b2b2b2b2-2a4d-4c5e-9f60-7a8b9c0d1e2f', service: 'other', state: 'done' }] },
+      { ...stopped, state: 'pending', canRetry: false, message: 'Soldeck sets up the database of flow-n8n within a minute.' });
+    render(<BlueprintSetupStatusList environmentId="env-1" refreshKey="a" />);
+    expect(await screen.findByText('Service not connected to its database: flow-n8n')).toBeTruthy();
+    // A finished setup is not shown.
+    expect(screen.queryByText(/: other$/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try setup again' }));
+    expect(screen.getByText(/requests the change that connects flow-n8n to flow-db again, with the values already in its secrets and the launch's image/))
+      .toBeTruthy();
+    expect(calls.filter(call => call.method === 'POST')).toEqual([]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Try setup again' }).at(-1)!);
+    await waitFor(() => expect(screen.getByText('Setting up the database: flow-n8n')).toBeTruthy());
+    expect(calls.find(call => call.method === 'POST')).toEqual({
+      url: '/api/environments/env-1/blueprints/setup', method: 'POST', body: { launchId: LAUNCH },
+    });
+  });
+
+  it('shows nothing when every setup is done', async () => {
+    const calls = serve({ setups: [{ ...stopped, state: 'done', canRetry: false }] }, stopped);
+    const { container } = render(<BlueprintSetupStatusList environmentId="env-1" refreshKey="a" />);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(container.textContent).toBe('');
+  });
+});
+
+describe('Blueprint launch: application image', () => {
+  const DIGEST = `sha256:${'c2539249dee5'.padEnd(64, '0')}`;
+  const n8n = BLUEPRINT_CATALOG.find(blueprint => blueprint.id === 'n8n-automation')!.image!;
+  const umami = BLUEPRINT_CATALOG.find(blueprint => blueprint.id === 'self-hosted-analytics')!.image!;
+
+  it('shows the tag, what it resolves to now, and that the launch pins and deploys it', async () => {
+    const fetchMock = vi.fn(async () => Response.json({
+      canonical: `docker.io/n8nio/n8n@${DIGEST}`, registry: 'docker-hub', repository: 'docker.io/n8nio/n8n', tag: '3.6.4',
+      digest: DIGEST, platforms: ['linux/amd64', 'linux/arm64'],
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BlueprintImageNote image={n8n} projectId="target-1" serviceName="demo-n8n" />);
+    expect(await screen.findByText('Now: docker.io/n8nio/n8n:3.6.4 → digest sha256:c2539249dee5… (linux/amd64)')).toBeTruthy();
+    expect(screen.getByText(/pins this tag to its digest when you launch, and deploys it to demo-n8n once the service is set up/)).toBeTruthy();
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0]))
+      .toBe('/api/images/resolve?ref=docker.io%2Fn8nio%2Fn8n%3A3.6.4&projectId=target-1');
+  });
+
+  it('says the launch does not deploy an image that needs your settings first, and shows a failed check as the server says it', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(
+      { error: 'rate_limited', message: 'Docker Hub is limiting requests from this computer. Wait a few minutes and try again.' }, { status: 429 })));
+    render(<BlueprintImageNote image={{ ...umami, deployOnLaunch: false }} projectId="target-1" />);
+    expect(await screen.findByText('Docker Hub is limiting requests from this computer. Wait a few minutes and try again.')).toBeTruthy();
+    expect(screen.getByText(/The launch does not deploy it/)).toBeTruthy();
+  });
+
+  it('reads nothing before a project is chosen', () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BlueprintImageNote image={n8n} projectId={null} />);
+    expect(screen.getByText('docker.io/n8nio/n8n:3.6.4')).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('says a launch cannot deploy a ghcr.io image (the server refuses it), and shows no such line for Docker Hub', async () => {
+    const fetchMock = vi.fn(async () => Response.json({
+      canonical: `ghcr.io/acme/app@${DIGEST}`, registry: 'ghcr', repository: 'ghcr.io/acme/app', tag: 'v1', digest: DIGEST,
+      platforms: ['linux/amd64'],
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    render(<BlueprintImageNote image={{ ...n8n, reference: 'ghcr.io/acme/app:v1' }} projectId="target-1" />);
+    expect(await screen.findByText('Now: ghcr.io/acme/app:v1 → digest sha256:c2539249dee5… (linux/amd64)')).toBeTruthy();
+    expect(screen.getByTestId('image-pull-through').textContent).toBe(
+      'A Blueprint launch cannot deploy an image from ghcr.io: it would need a repository in your project that the launch does not create.');
+    // No question about a repository the launch would never create.
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe('/api/images/resolve?ref=ghcr.io%2Facme%2Fapp%3Av1&projectId=target-1');
+    cleanup();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ canonical: `docker.io/n8nio/n8n@${DIGEST}`, registry: 'docker-hub',
+      repository: 'docker.io/n8nio/n8n', tag: '3.6.4', digest: DIGEST, platforms: [] })));
+    render(<BlueprintImageNote image={n8n} projectId="target-1" />);
+    await screen.findByText(/^Now:/);
+    expect(screen.queryByTestId('image-pull-through')).toBeNull();
   });
 });

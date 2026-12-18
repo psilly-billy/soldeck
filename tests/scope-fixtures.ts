@@ -34,6 +34,8 @@ export interface ScopeWorld {
   googleCalls: () => number;
   /** Makes the hidden project reachable or not for the signed-in account, from the next request on. */
   setHiddenReachable: (reachable: boolean) => Promise<void>;
+  /** Sets exactly which stored projects Google reports as ACTIVE, expiring cached reach for `account`. */
+  setReachableProjects: (account: string, projectIds: readonly string[]) => Promise<void>;
   stop: () => Promise<void>;
 }
 
@@ -155,6 +157,14 @@ export async function startScopeWorld(tag: string, database: TestDatabase): Prom
       states.set(hidden.projectId, reachable ? 'ACTIVE' : 'NOT_VISIBLE');
       const { expireProjectReach } = await import('../packages/db/src/project-reach');
       await expireProjectReach(pool, ACCOUNT);
+      scope.resetProjectScopeRechecks();
+    },
+    setReachableProjects: async (account, projectIds) => {
+      for (const projectId of [visible.projectId, hidden.projectId]) {
+        states.set(projectId, projectIds.includes(projectId) ? 'ACTIVE' : 'NOT_VISIBLE');
+      }
+      const { expireProjectReach } = await import('../packages/db/src/project-reach');
+      await expireProjectReach(pool, account);
       scope.resetProjectScopeRechecks();
     },
     stop: async () => {

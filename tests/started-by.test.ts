@@ -127,8 +127,10 @@ describe('who started an Operation or Deployment', () => {
     await expect(service.getOperation(await insert(null, {}))).resolves.toMatchObject({ startedBy: null });
   });
 
-  it('rejects an unknown kind at the database', async () => {
+  it('rejects an unknown kind or non-object details at the database', async () => {
     await expect(harness.pool.query(`UPDATE deployments SET started_by_kind = 'admin' WHERE managed_resource_id = $1`, [serviceId]))
+      .rejects.toMatchObject({ code: '23514' });
+    await expect(harness.pool.query(`UPDATE deployments SET started_by_details = '"text"' WHERE managed_resource_id = $1`, [serviceId]))
       .rejects.toMatchObject({ code: '23514' });
     await expect(harness.pool.query(`UPDATE operations SET started_by_kind = 'admin' WHERE resource_id = $1`, [databaseId]))
       .rejects.toMatchObject({ code: '23514' });

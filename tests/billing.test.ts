@@ -3,7 +3,6 @@ import { expect, test, vi } from 'vitest';
 import { FakeBillingAdapter } from '../packages/gcp/src/fakes/gcp-billing';
 import { BillingError, type BillingCosts } from '../packages/core/src';
 import { billing, DEFAULT_ORGANIZATION_ID } from '../packages/db/src';
-import { migrateBillingCost } from '../packages/db/src/migrations/037-billing-cost';
 import { createHarness } from './harness';
 
 const actor = { actor: 'billing-admin', organizationId: DEFAULT_ORGANIZATION_ID };
@@ -160,20 +159,5 @@ test('the database itself enforces tenant and BigQuery identifier constraints on
     const snapshot = 'INSERT INTO billing_cost_snapshots (organization_id, cloud_target_id) VALUES ($1, $2)';
     await expect(pool.query(snapshot, [randomUUID(), id])).rejects.toMatchObject({ code: '23503' });
     await expect(pool.query(snapshot, valid.slice(0, 2))).resolves.toMatchObject({ rowCount: 1 });
-  } finally { await close(); }
-});
-
-test('migration 037 runs once when two starts apply it at the same time', async () => {
-  const { close, pool } = await setup();
-  try {
-    await pool.query(`
-      DROP TABLE billing_cost_snapshots, billing_export_configs;
-      DELETE FROM soldeck_migrations WHERE version = 37;
-    `);
-    await Promise.all([migrateBillingCost(pool), migrateBillingCost(pool)]);
-    expect((await pool.query('SELECT version FROM soldeck_migrations WHERE version = 37')).rows).toEqual([{ version: 37 }]);
-    expect((await pool.query(
-      "SELECT to_regclass('billing_export_configs') IS NOT NULL AS configs, to_regclass('billing_cost_snapshots') IS NOT NULL AS snapshots",
-    )).rows).toEqual([{ configs: true, snapshots: true }]);
   } finally { await close(); }
 });

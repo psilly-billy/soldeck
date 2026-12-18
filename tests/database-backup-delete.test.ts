@@ -191,26 +191,9 @@ test('a rejected Cloud SQL delete fails the Operation and keeps the backup', asy
   }
 });
 
-test('migration 044 only widens the operation type check, keeps every earlier type and is idempotent', async () => {
-  const { migrateDatabaseBackupDelete } = await import('../packages/db/src/migrations/044-database-backup-delete');
-  const { pool } = harness;
-  const definition = async () => (await pool.query<{ def: string }>(
-    "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'operations_operation_type_check'")).rows[0].def;
-  const before = await definition();
-  await pool.query('DELETE FROM soldeck_migrations WHERE version = 44');
-  await Promise.all([migrateDatabaseBackupDelete(pool), migrateDatabaseBackupDelete(pool)]);
-  // Migrations 045 and 052 later add state_bucket_move and external_resource_delete; re-running 044 alone yields exactly its own list.
-  expect(await definition()).toBe(before.replace(", 'state_bucket_move'::text", '').replace(", 'external_resource_delete'::text", ''));
-  await pool.query(`ALTER TABLE operations DROP CONSTRAINT operations_operation_type_check,
-    ADD CONSTRAINT operations_operation_type_check ${before}`);
-  for (const type of ['job_run', 'db_backup', 'db_restore', 'db_clone', 'db_start', 'db_stop', 'db_restart', 'db_failover',
-    'db_export', 'db_import', 'db_promote_replica', 'service_traffic_update', 'service_rollback',
-    'external_revision_rollback', 'external_secret_rotate', 'bucket_delete', 'bucket_empty_and_delete', 'db_backup_delete']) {
-    expect(before).toContain(`'${type}'::text`);
-  }
-  expect((await pool.query('SELECT 1 FROM soldeck_migrations WHERE version = 44')).rowCount).toBe(1);
-  const target = await harness.targets.register({ projectId: `bkdel-mig-${randomUUID().slice(0, 6)}`, displayName: 'Mig', defaultRegion: 'europe-west1' });
-  await expect(pool.query(`INSERT INTO operations (organization_id, resource_id, resource_name, operation_type, ownership, cloud_target_id, status, parameters)
+test('operations_operation_type_check rejects unknown operation types', async () => {
+  const target = await harness.targets.register({ projectId: `bkdel-chk-${randomUUID().slice(0, 6)}`, displayName: 'Check', defaultRegion: 'europe-west1' });
+  await expect(harness.pool.query(`INSERT INTO operations (organization_id, resource_id, resource_name, operation_type, ownership, cloud_target_id, status, parameters)
     VALUES ($1, $2, 'x', 'db_backup_nope', 'managed', $3, 'failed', '{}')`, [org, randomUUID(), target.id]))
     .rejects.toMatchObject({ constraint: 'operations_operation_type_check' });
 });

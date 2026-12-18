@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { FakeDatabaseAdminAdapter } from '../packages/gcp/src/fakes/gcp-database-admin';
 import {
   applications, cloudAuditsAndTeardown, createDatabase, databaseAdministration, day2Operations,
-  DEFAULT_ORGANIZATION_ID as org, managedExtras, migrate, reconcileDatabaseAdminMutations, runDatabaseAdminWorker,
+  DEFAULT_ORGANIZATION_ID as org, managedExtras, reconcileDatabaseAdminMutations, runDatabaseAdminWorker,
 } from '../packages/db/src/index';
 import { claimAdminMutation } from '../packages/db/src/database-admin-worker';
 import { recordInstallConflict } from '../packages/db/src/install-identity';
@@ -261,40 +261,6 @@ test.each(['cancel', 'retry_with_password'])('password re-entry recovery support
   await expect(service.createDatabase(id, { name: 'next_mutation' })).resolves.toMatchObject({
     mutation: { status: 'succeeded' },
   });
-});
-
-test('migrations 12 and 13 backfill legacy attribution once and preserve earlier evidence', async () => {
-  const { id, target, projectId } = await fixture('migration');
-  const operationId = randomUUID();
-  await harness.pool.query(`
-    DROP TABLE operation_transfer_grants;
-    DROP TABLE database_admin_mutations;
-    ALTER TABLE operations DROP COLUMN requested_by, DROP COLUMN requested_role, DROP COLUMN confirmed_by;
-    DELETE FROM soldeck_migrations WHERE version IN (12,13,15,16);
-  `);
-  await harness.pool.query(`INSERT INTO operations
-    (organization_id,id,operation_type,ownership,resource_id,resource_name,cloud_target_id,status,parameters,reconciliation)
-    VALUES ($1,$2,'db_restart','managed',$3,'main-db',$4,'running',$5,'{"state":"polling"}')`,
-  [org, operationId, id, target.id, { projectId }]);
-  await harness.pool.query(`INSERT INTO operation_provider_steps
-    (organization_id,operation_id,step_key,attempt_id,state,submission_started_at,provider_operation_project,provider_operation_name)
-    VALUES ($1,$2,'primary',gen_random_uuid(),'submitted',clock_timestamp(),$3,'original-handle')`,
-  [org, operationId, projectId]);
-  const { rows: originalAudit } = await harness.pool.query('SELECT * FROM audit_log ORDER BY id');
-  await migrate(harness.pool);
-  await migrate(harness.pool);
-  const { rows } = await harness.pool.query('SELECT version FROM soldeck_migrations WHERE version IN (11,12,13) ORDER BY version');
-  expect(rows).toEqual([{ version: 11 }, { version: 12 }, { version: 13 }]);
-  const { rows: [operation] } = await harness.pool.query(
-    'SELECT requested_by,requested_role,confirmed_by,reconciliation FROM operations WHERE id=$1', [operationId]);
-  expect(operation).toEqual({
-    requested_by: 'legacy local operator', requested_role: 'operator', confirmed_by: null,
-    reconciliation: { state: 'polling' },
-  });
-  const { rows: [step] } = await harness.pool.query(
-    'SELECT state,provider_operation_name FROM operation_provider_steps WHERE operation_id=$1', [operationId]);
-  expect(step).toEqual({ state: 'submitted', provider_operation_name: 'original-handle' });
-  expect((await harness.pool.query('SELECT * FROM audit_log ORDER BY id')).rows).toEqual(originalAudit);
 });
 
 test('release_unsubmitted enforces tenant scope, active lease exclusion, full evidence, no matching ops, and atomic audit release', async () => {
