@@ -3,6 +3,7 @@
 ## Unreleased
 
 - New guide: [Connect an AI agent to Soldeck](docs/ai-agents.md).
+- **Settings → AI agents** now sets up Claude Code, Codex CLI or Antigravity CLI for you: choose the tool in **Connect an agent** and Soldeck adds the connection to that tool's own settings, so you never copy the key or run a command. Revoking the key removes the connection again. **Another tool** shows the key and commands as before.
 - The Codex CLI setup command in **Settings → AI agents** now names the key variable `AGENT_KEY_FOR_SOLDECK`. The earlier name started with `SOLDECK_`, so `pnpm start` warned about an unknown setting once it was set.
 - [Upgrade Soldeck](docs/upgrading.md): the manual update now checks the release signature before merging, and the steps match the real order (backup, then build).
 

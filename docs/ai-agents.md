@@ -7,7 +7,8 @@ This page helps you connect an AI agent on your computer to Soldeck (experimenta
 > - The agent can read a reduced view of that project and leave proposals for Cloud Run services. A proposal changes nothing and blocks nothing.
 > - Review each proposal card on the environment page, then click **Use this proposal** to open the usual form and approve it yourself, or click **Dismiss**.
 > - This is not a barrier against an agent that can run commands on your computer: such an agent can still run `gcloud` or read Soldeck's own access key.
-> - Tested with Claude Code, Codex CLI and Antigravity CLI. Revoke a key in **Settings → AI agents** at any time; resetting Soldeck's access key removes all agent keys.
+> - Tested with Claude Code, Codex CLI and Antigravity CLI. Soldeck sets these up for you: you choose the tool and never copy the key.
+> - Revoke a key in **Settings → AI agents** at any time; resetting Soldeck's access key removes all agent keys.
 
 ## What this is (experimental)
 
@@ -41,20 +42,28 @@ This guide is for connecting an AI agent to your running Soldeck. For the rules 
 2. Click **Connect an agent**.
 3. Fill in **Agent name** (1 to 40 plain characters, shown on proposals and in **Activity**).
 4. Choose one **Project**. The key sees only that project.
-5. Under **Optional read access**, choose whether to tick either box (both start off):
+5. Choose the **Agent tool**: **Claude Code**, **Codex CLI** or **Antigravity CLI**. A tool Soldeck cannot find on this computer (its command is not on your `PATH`) shows **not found on this computer** and cannot be chosen. Choose **Another tool (I will set it up myself)** for any other tool, or to set one up by hand.
+6. Under **Optional read access**, choose whether to tick either box (both start off):
    - **May read variable values**: exposes plain environment variable values on services and jobs to the agent, and therefore to its AI provider. Secret values are never shared.
    - **May read logs**: lets the agent read up to 200 recent log lines of a service (up to 24 hours back). Log lines go to the agent's AI provider and can hold text written by people or programs that called your service.
-6. Click **Create key**.
-7. Copy the key or command from **Agent key created** right away. Soldeck shows the key once (it starts with `soldeck_agent_`) and cannot show it again, because it stores only a SHA-256 hash (a one-way fingerprint) of the key. Click **Done** when finished.
+7. Click **Create key**.
 
-### Setup commands for tested tools
+With a tool chosen, Soldeck creates the key and adds a connection named `soldeck` to that tool's own settings for your user on this computer. **Agent connected** then says so: start a new session of the tool, and Soldeck's tools appear as `soldeck`. The key never reaches your browser, clipboard or terminal history. The key list shows **Set up in** with the tool's name, and **Activity** records which tool was set up.
+
+- **One Soldeck connection per tool.** Connecting again in the same tool replaces the `soldeck` connection there (for example after a revoke, or for another project). To give one tool two projects, set the second up by hand under another name.
+- **Where it is saved.** Claude Code: your user settings (`~/.claude.json`, user scope, available in every folder; never a project's `.mcp.json`). Codex CLI: `~/.codex/config.toml` (or `CODEX_HOME/config.toml`), where Soldeck adds one `[mcp_servers.soldeck]` table at the end and leaves the rest of the file as it was. Antigravity CLI: `~/.gemini/config/mcp_config.json`.
+- **If it fails.** Soldeck revokes the new key again, so nothing is left half done, and says what failed. You can then choose **Another tool** and set the tool up by hand with the commands below.
+
+### Set up a tool by hand (Another tool)
+
+With **Another tool**, **Agent key created** shows the key once (it starts with `soldeck_agent_`) and the setup command for each tested tool. Copy what you need right away: Soldeck cannot show the key again, because it stores only a SHA-256 hash (a one-way fingerprint) of the key. Click **Done** when finished.
 
 Replace `<address>` with the address Soldeck is open at in your browser (for example `http://127.0.0.1:3000`), and `<key>` with the key Soldeck showed. **Agent key created** fills both in for you with a **Copy command** button for each tool.
 
 **Claude Code**
 
 ```sh
-claude mcp add --transport http soldeck <address>/api/agent/mcp --header "Authorization: Bearer <key>"
+claude mcp add --transport http --scope user soldeck <address>/api/agent/mcp --header "Authorization: Bearer <key>"
 ```
 
 **Codex CLI**
@@ -76,8 +85,8 @@ agy mcp add --header "Authorization: Bearer <key>" soldeck <address>/api/agent/m
 
 ### Keep the key out of git, and know where it is saved
 
-- Run the command so the connection is saved in your own user settings on this computer. Never put an agent key in a project's `.mcp.json` file, because that file is committed to git.
-- Running a command with `<key>` saves it in your terminal's command history, and the agent tool writes it into its own settings files and any backups of them. For Codex CLI, `AGENT_KEY_FOR_SOLDECK` is stored in your shell profile or Windows user environment settings.
+- Whether Soldeck sets the tool up or you do, the connection belongs in your own user settings on this computer. Never put an agent key in a project's `.mcp.json` file, because that file is committed to git.
+- The agent tool keeps the key in its own settings file, and may keep it in backups of that file. When you set a tool up by hand, running a command with `<key>` also saves it in your terminal's command history, and for Codex CLI `AGENT_KEY_FOR_SOLDECK` is stored in your shell profile or Windows user environment settings.
 - Revoking the key in **Settings → AI agents** makes every saved copy useless right away.
 
 ## Review a proposal on the environment page
@@ -124,6 +133,8 @@ Click **Dismiss**, and ask the agent to look again if you still want a change.
 2. Click **Revoke** next to the key, then **Revoke key**.
 
 The key stops working on the next request, and any waiting proposals from it are dismissed right away. Both are recorded in **Activity**.
+
+For a key Soldeck set up in a tool, Soldeck also removes the `soldeck` connection from that tool. If it cannot, the revoke still happens and Soldeck says so: the tool may then still list a `soldeck` connection that no longer works, which you can remove in the tool (for example `claude mcp remove --scope user soldeck`, `codex mcp remove soldeck` or `agy mcp remove soldeck`). Resetting the access key does not touch the tools; their connections simply stop working.
 
 Agent keys are stored as SHA-256 hashes in `agents.json` in your private settings folder next to the access key, not in Soldeck's database, so restoring an older database backup cannot bring a revoked key back.
 
@@ -186,7 +197,7 @@ Every refusal below comes from Soldeck's agent address (`/api/agent/mcp`) or its
 
 | Status / code | Message | Cause and fix |
 |---|---|---|
-| `401` `agent_key_required` | "This address needs an agent key: Authorization: Bearer `<key>`." | No `Authorization` header was sent. Re-run the setup command. For Codex CLI, check `AGENT_KEY_FOR_SOLDECK` is set in that terminal. |
+| `401` `agent_key_required` | "This address needs an agent key: Authorization: Bearer `<key>`." | No `Authorization` header was sent. Connect the agent again in **Settings → AI agents**, or re-run the setup command. For Codex CLI set up by hand, check `AGENT_KEY_FOR_SOLDECK` is set in that terminal. |
 | `401` `agent_key_invalid` | "This agent key is not valid. It may have been revoked, or the access key was reset." | Key is mistyped, revoked or removed by an access-key reset (or `agents.json` cannot be read, for example open permissions on macOS/Linux). Create a new key in **Settings → AI agents**. |
 | `403` `agent_door_browser` | "The agent address takes an agent key and nothing else: no cookie, no Origin, no Sec-Fetch headers, no Soldeck signature." | Request carried a `Cookie`, `Origin`, `Sec-Fetch-*` or Soldeck signature header. Do not open `/api/agent/mcp` in a browser, and make sure the MCP client sends no cookie or `Origin`. |
 | `403` `agent_key_not_here` | "This address does not take an Authorization header. An agent key opens the agent address only." | Request went to another address, or `/api/agent/mcp` with a trailing slash, query string or wrong case. Soldeck matches `/api/agent/mcp` literally. |

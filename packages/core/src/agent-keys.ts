@@ -14,6 +14,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync, renameSync, unlinkSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
+import { isAgentToolId, type AgentToolId } from './agent-tools';
 import { accessDirectory, AGENT_KEYS_FILE, ensurePrivateFolder, isPrivateFile, writeNewPrivateFile } from './local-access-key';
 
 export interface AgentKeyRecord {
@@ -28,6 +29,13 @@ export interface AgentKeyRecord {
   /** SHA-256 of the key, hex. */
   keyHash: string;
   createdAt: string;
+  /**
+   * The agent tool Soldeck registered this key in itself, if it did (agent-tool-setup.ts in the
+   * web app). Revoking the key then removes that registration too. At most one key holds each tool:
+   * a newer registration replaces the tool's `soldeck` entry, so the older key loses the field.
+   * Older records do not have it.
+   */
+  setUpIn?: AgentToolId;
 }
 
 export type AgentKeySummary = Omit<AgentKeyRecord, 'keyHash'>;
@@ -70,7 +78,8 @@ function isRecord(value: unknown): value is AgentKeyRecord {
     && typeof entry.projectId === 'string' && UUID_PATTERN.test(entry.projectId)
     && typeof entry.mayReadVariableValues === 'boolean' && typeof entry.mayReadLogs === 'boolean'
     && typeof entry.keyHash === 'string' && HASH_PATTERN.test(entry.keyHash)
-    && typeof entry.createdAt === 'string';
+    && typeof entry.createdAt === 'string'
+    && (entry.setUpIn === undefined || isAgentToolId(entry.setUpIn));
 }
 
 /**
@@ -98,6 +107,7 @@ function readRecords(folder: string): AgentKeyRecord[] {
     return parsed.keys.map(entry => ({
       id: entry.id, name: entry.name, projectId: entry.projectId, mayReadVariableValues: entry.mayReadVariableValues,
       mayReadLogs: entry.mayReadLogs, keyHash: entry.keyHash, createdAt: entry.createdAt,
+      ...(entry.setUpIn ? { setUpIn: entry.setUpIn } : {}),
     }));
   } catch (error) {
     throw new AgentKeyError('The agent keys file is damaged. Delete it or reset the access key.', { cause: error });
@@ -152,6 +162,24 @@ export function revokeAgentKey(id: string, folder: string = accessDirectory()): 
   const kept = records.filter(record => record.id !== id);
   if (kept.length === records.length) return false;
   writeRecords(folder, kept);
+  return true;
+}
+
+/**
+ * Notes that Soldeck registered this key in `tool`. Any other key noted for the same tool loses
+ * the note, because the tool's one `soldeck` entry now holds this key: revoking the older key must
+ * not remove the newer key's registration. False when the key no longer exists.
+ */
+export function recordAgentKeySetUp(id: string, tool: AgentToolId, folder: string = accessDirectory()): boolean {
+  if (!isAgentToolId(tool)) throw new AgentKeyError('Unknown agent tool.');
+  const records = readRecords(folder);
+  if (!records.some(record => record.id === id)) return false;
+  writeRecords(folder, records.map(record => {
+    if (record.id === id) return { ...record, setUpIn: tool };
+    if (record.setUpIn !== tool) return record;
+    const { setUpIn: _replaced, ...rest } = record;
+    return rest;
+  }));
   return true;
 }
 

@@ -4,6 +4,9 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { Bot, Check, Copy, KeyRound, LoaderCircle, Plus, RefreshCw } from 'lucide-react';
 import type { CloudTarget } from '@soldeck/core';
 import type { AgentKeySummary } from '../../../../../packages/core/src/agent-keys';
+import {
+  AGENT_TOOL_LABELS, isAgentToolId, type AgentToolId, type AgentToolStatus,
+} from '../../../../../packages/core/src/agent-tools';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { RelativeTime } from '@/components/relative-time';
 import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
@@ -24,11 +27,27 @@ const FALLBACK_ORIGIN = 'http://127.0.0.1:3000';
 
 interface AgentKeysResponse {
   keys: AgentKeySummary[];
+  /** Which agent tools Soldeck found on this computer. */
+  tools?: AgentToolStatus[];
 }
 
 interface CreatedAgentKey {
   key: string;
   record: AgentKeySummary;
+}
+
+/** Soldeck registered the key in the tool itself: the key never reaches the browser. */
+interface ConnectedAgentKey {
+  record: AgentKeySummary;
+  setUpIn: AgentToolId;
+}
+
+/** The dialog's tool choice: a tool Soldeck sets up itself, or "Another tool" (the key and commands shown once). */
+type ToolChoice = AgentToolId | 'manual';
+
+function isToolStatus(value: unknown): value is AgentToolStatus {
+  const status = value as Partial<AgentToolStatus> | null;
+  return typeof status === 'object' && status !== null && isAgentToolId(status.id) && typeof status.found === 'boolean';
 }
 
 /** The agent address of this Soldeck. */
@@ -49,7 +68,7 @@ export function antigravityCommand(origin: string, key: string): string {
 /** Exact Claude Code command for adding this Soldeck instance with a newly created agent key. */
 export function claudeCodeCommand(origin: string, key: string): string {
   const address = origin.trim().replace(/\/+$/, '') || FALLBACK_ORIGIN;
-  return `claude mcp add --transport http soldeck ${address}/api/agent/mcp --header "Authorization: Bearer ${key}"`;
+  return `claude mcp add --transport http --scope user soldeck ${address}/api/agent/mcp --header "Authorization: Bearer ${key}"`;
 }
 
 function currentSoldeckOrigin(override?: string): string {
@@ -192,6 +211,10 @@ export function AgentSettings({ soldeckOrigin }: {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
   const [created, setCreated] = useState<CreatedAgentKey | null>(null);
+  const [tools, setTools] = useState<AgentToolStatus[]>([]);
+  const [toolChoice, setToolChoice] = useState<ToolChoice>('manual');
+  const [connected, setConnected] = useState<ConnectedAgentKey | null>(null);
+  const toolSelectId = useId();
 
   const [revoking, setRevoking] = useState<AgentKeySummary | null>(null);
 
@@ -206,6 +229,7 @@ export function AgentSettings({ soldeckOrigin }: {
     if (keysResult.status === 'fulfilled') {
       if (keysResult.value && Array.isArray(keysResult.value.keys)) {
         setKeys(keysResult.value.keys.filter(isAgentKeySummary));
+        setTools(Array.isArray(keysResult.value.tools) ? keysResult.value.tools.filter(isToolStatus) : []);
         setKeysError('');
       } else {
         setKeysError('Could not read the list of agent keys. Try again.');
@@ -246,6 +270,8 @@ export function AgentSettings({ soldeckOrigin }: {
     setMayReadLogs(false);
     setCreateError('');
     setCreated(null);
+    setConnected(null);
+    setToolChoice(tools.find(tool => tool.found)?.id ?? 'manual');
   }
 
   function openConnectDialog() {
@@ -258,6 +284,7 @@ export function AgentSettings({ soldeckOrigin }: {
     if (creating) return;
     setDialogOpen(false);
     setCreated(null);
+    setConnected(null);
     setCreateError('');
   }
 
@@ -265,7 +292,8 @@ export function AgentSettings({ soldeckOrigin }: {
   const nameHasInvalidChars = CONTROL_CHARS.test(trimmedName);
   const nameValid = trimmedName.length >= 1 && trimmedName.length <= AGENT_KEY_NAME_MAX && !nameHasInvalidChars;
   const projectValid = projects.some(project => project.id === projectId);
-  const canCreate = !creating && nameValid && projectValid;
+  const toolValid = toolChoice === 'manual' || tools.some(tool => tool.id === toolChoice && tool.found);
+  const canCreate = !creating && nameValid && projectValid && toolValid;
 
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -278,15 +306,25 @@ export function AgentSettings({ soldeckOrigin }: {
       setCreateError('Choose one project for this agent.');
       return;
     }
+    if (!toolValid) {
+      setCreateError('Choose an agent tool that is on this computer, or Another tool.');
+      return;
+    }
     setCreating(true);
     setCreateError('');
     try {
-      const response = await sendJson<CreatedAgentKey>('/api/agent-keys', {
-        name: trimmedName,
-        projectId,
-        mayReadVariableValues,
-        mayReadLogs,
-      });
+      const body = { name: trimmedName, projectId, mayReadVariableValues, mayReadLogs };
+      if (toolChoice !== 'manual') {
+        // Soldeck adds the connection to the tool itself; the answer holds no key.
+        const response = await sendJson<ConnectedAgentKey>('/api/agent-keys', { ...body, tool: toolChoice });
+        if (!response || response.setUpIn !== toolChoice || !isAgentKeySummary(response.record)) {
+          throw new Error('Soldeck set up the agent, but returned an unexpected response. Reload the page to see it.');
+        }
+        setKeys(current => [...current, response.record]);
+        setConnected(response);
+        return;
+      }
+      const response = await sendJson<CreatedAgentKey>('/api/agent-keys', body);
       if (!response || typeof response.key !== 'string' || !response.key || !isAgentKeySummary(response.record)) {
         throw new Error('Soldeck created the key, but returned an unexpected response.');
       }
@@ -302,15 +340,21 @@ export function AgentSettings({ soldeckOrigin }: {
   async function confirmRevoke() {
     if (!revoking) return;
     const target = revoking;
+    let answer: { ok: boolean; setUpIn?: unknown; toolConnectionRemoved?: unknown } | null;
     try {
-      await fetchJson<{ ok: boolean }>(`/api/agent-keys/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
+      answer = await fetchJson<{ ok: boolean; setUpIn?: unknown; toolConnectionRemoved?: unknown }>(
+        `/api/agent-keys/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
     } catch (err) {
       throw new Error(errorMessage(err, 'Could not revoke this agent key. Try again.'), { cause: err });
     }
     setKeys(current => current.filter(item => item.id !== target.id));
     setCreated(current => (current?.record.id === target.id ? null : current));
     setRevoking(null);
-    setNotice(`Revoked "${target.name}". Any waiting proposals from it were dismissed.`);
+    const tool = isAgentToolId(answer?.setUpIn) ? AGENT_TOOL_LABELS[answer.setUpIn] : null;
+    setNotice(`Revoked "${target.name}". Any waiting proposals from it were dismissed.${
+      !tool ? ''
+        : answer?.toolConnectionRemoved === true ? ` Soldeck also removed its connection from ${tool}.`
+          : ` Soldeck could not remove its connection from ${tool}, so ${tool} may still list a soldeck connection that no longer works.`}`);
   }
 
   const command = created ? claudeCodeCommand(currentSoldeckOrigin(soldeckOrigin), created.key) : '';
@@ -426,6 +470,12 @@ export function AgentSettings({ soldeckOrigin }: {
                       <dd className="min-w-0">{agentKeyReadSummary(item)}</dd>
                       <dt className="font-medium text-foreground/80">Created</dt>
                       <dd><RelativeTime value={item.createdAt} /></dd>
+                      {item.setUpIn && isAgentToolId(item.setUpIn) && (
+                        <>
+                          <dt className="font-medium text-foreground/80">Set up in</dt>
+                          <dd>{AGENT_TOOL_LABELS[item.setUpIn]}</dd>
+                        </>
+                      )}
                     </dl>
                   </div>
                   <Button
@@ -464,7 +514,28 @@ export function AgentSettings({ soldeckOrigin }: {
 
       <Dialog open={dialogOpen} onOpenChange={open => { if (!open) closeConnectDialog(); }}>
         <DialogContent className={created ? 'max-w-xl' : 'max-w-lg'}>
-          {created ? (
+          {connected ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>Agent connected</DialogTitle>
+                <DialogDescription>
+                  Soldeck added this agent to {AGENT_TOOL_LABELS[connected.setUpIn]} on this computer for you.
+                </DialogDescription>
+              </DialogHeader>
+              <InlineAlert tone="success" title={`Connected to ${AGENT_TOOL_LABELS[connected.setUpIn]}`}>
+                <p data-testid="agent-connected-check">
+                  Start a new {AGENT_TOOL_LABELS[connected.setUpIn]} session; Soldeck&apos;s tools appear as soldeck.
+                </p>
+                <p>
+                  The key is kept in {AGENT_TOOL_LABELS[connected.setUpIn]}&apos;s own settings for your user, never in a
+                  project folder. Revoking it here also removes the connection there.
+                </p>
+              </InlineAlert>
+              <DialogFooter>
+                <Button type="button" onClick={closeConnectDialog}>Done</Button>
+              </DialogFooter>
+            </>
+          ) : created ? (
             <>
               <DialogHeader>
                 <DialogTitle>Agent key created</DialogTitle>
@@ -537,7 +608,7 @@ export function AgentSettings({ soldeckOrigin }: {
               <DialogHeader>
                 <DialogTitle>Connect an agent</DialogTitle>
                 <DialogDescription>
-                  Create a key for an AI agent on this computer. It can only read one project and leave service change
+                  Connect an AI agent on this computer. Its key can only read one project and leave service change
                   proposals for you to review.
                 </DialogDescription>
               </DialogHeader>
@@ -580,6 +651,31 @@ export function AgentSettings({ soldeckOrigin }: {
                         {projectOptionLabel(project, hideProjectIds)}
                       </NativeSelectOption>
                     ))}
+                  </NativeSelect>
+                </Field>
+
+                <Field
+                  label="Agent tool"
+                  hint={toolChoice === 'manual'
+                    ? 'Soldeck shows the key and the setup commands once, for you to set it up yourself.'
+                    : 'Soldeck adds the connection to this tool for you, so you never copy the key. Each tool holds one Soldeck connection, so connecting again replaces the one there.'}
+                >
+                  <NativeSelect
+                    id={toolSelectId}
+                    value={toolChoice}
+                    disabled={creating}
+                    onChange={event => {
+                      const value = event.target.value;
+                      setToolChoice(isAgentToolId(value) ? value : 'manual');
+                      if (createError) setCreateError('');
+                    }}
+                  >
+                    {tools.map(tool => (
+                      <NativeSelectOption key={tool.id} value={tool.id} disabled={!tool.found}>
+                        {tool.found ? tool.label : `${tool.label} (not found on this computer)`}
+                      </NativeSelectOption>
+                    ))}
+                    <NativeSelectOption value="manual">Another tool (I will set it up myself)</NativeSelectOption>
                   </NativeSelect>
                 </Field>
 
@@ -640,7 +736,9 @@ export function AgentSettings({ soldeckOrigin }: {
         open={revoking !== null}
         onOpenChange={open => { if (!open) setRevoking(null); }}
         title={revoking ? `Revoke "${revoking.name}"?` : 'Revoke agent key?'}
-        description="This agent stops working right away, and any waiting proposals it left are dismissed. You can connect a new key later."
+        description={`This agent stops working right away, and any waiting proposals it left are dismissed.${
+          revoking?.setUpIn && isAgentToolId(revoking.setUpIn) ? ` Soldeck also removes its connection from ${AGENT_TOOL_LABELS[revoking.setUpIn]}.` : ''
+        } You can connect a new key later.`}
         confirmLabel="Revoke key"
         pendingLabel="Revoking…"
         destructive
