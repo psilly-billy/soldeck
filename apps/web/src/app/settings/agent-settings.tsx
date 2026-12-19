@@ -31,6 +31,21 @@ interface CreatedAgentKey {
   record: AgentKeySummary;
 }
 
+/** The agent address of this Soldeck. */
+function agentAddress(origin: string): string {
+  return `${origin.replace(/\/+$/, '')}/api/agent/mcp`;
+}
+
+/** Codex CLI: it takes the key from an environment variable, not from the command. */
+export function codexCommand(origin: string): string {
+  return `codex mcp add soldeck --url ${agentAddress(origin)} --bearer-token-env-var SOLDECK_AGENT_KEY`;
+}
+
+/** Antigravity CLI (the successor of Gemini CLI). */
+export function antigravityCommand(origin: string, key: string): string {
+  return `agy mcp add --header "Authorization: Bearer ${key}" soldeck ${agentAddress(origin)}`;
+}
+
 /** Exact Claude Code command for adding this Soldeck instance with a newly created agent key. */
 export function claudeCodeCommand(origin: string, key: string): string {
   const address = origin.trim().replace(/\/+$/, '') || FALLBACK_ORIGIN;
@@ -299,6 +314,8 @@ export function AgentSettings({ soldeckOrigin }: {
   }
 
   const command = created ? claudeCodeCommand(currentSoldeckOrigin(soldeckOrigin), created.key) : '';
+  const codex = created ? codexCommand(currentSoldeckOrigin(soldeckOrigin)) : '';
+  const antigravity = created ? antigravityCommand(currentSoldeckOrigin(soldeckOrigin), created.key) : '';
   const connectDisabled = loading || Boolean(projectsError) || projects.length === 0;
 
   return (
@@ -474,14 +491,38 @@ export function AgentSettings({ soldeckOrigin }: {
                   testId="claude-code-command"
                 />
 
+                <CopyableSecretBox
+                  label="Codex CLI command"
+                  value={codex}
+                  buttonLabel="Copy command"
+                  copyAriaLabel="Copy Codex CLI command"
+                  multiline
+                  testId="codex-command"
+                />
+                <p className="text-xs text-muted-foreground" data-testid="codex-key-note">
+                  Codex reads the key from a setting of your computer named SOLDECK_AGENT_KEY. Set it to the key above
+                  before you start Codex: on Windows run <code className="font-mono">setx SOLDECK_AGENT_KEY "the key"</code>{' '}
+                  and open a new terminal; on macOS or Linux add{' '}
+                  <code className="font-mono">export SOLDECK_AGENT_KEY="the key"</code> to your shell profile.
+                </p>
+
+                <CopyableSecretBox
+                  label="Antigravity CLI command (replaces Gemini CLI)"
+                  value={antigravity}
+                  buttonLabel="Copy command"
+                  copyAriaLabel="Copy Antigravity CLI command"
+                  multiline
+                  testId="antigravity-command"
+                />
+
                 <InlineAlert tone="warning" title="Keep this key out of git">
                   <p>
-                    Run this command to save the connection in your own settings on this computer. Never put this key
+                    Run the command for your agent to save the connection in your own settings on this computer. Never put this key
                     in a project&apos;s <code className="font-mono">.mcp.json</code> file, because that file is saved to
                     git.
                   </p>
                   <p data-testid="command-history-note">
-                    Running it also saves the key in your terminal&apos;s command history, and Claude Code may keep it in
+                    Running it also saves the key in your terminal&apos;s command history, and the agent tool may keep it in
                     backups of its own settings. Revoking the key here makes any saved copy useless.
                   </p>
                 </InlineAlert>
