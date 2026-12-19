@@ -8,7 +8,9 @@ import type { AgentKeySummary } from '../packages/core/src/agent-keys';
 import {
   AgentSettings,
   agentKeyReadSummary,
+  antigravityCommand,
   claudeCodeCommand,
+  codexCommand,
 } from '../apps/web/src/app/settings/agent-settings';
 
 afterEach(() => {
@@ -80,6 +82,12 @@ function stubFetch(handler: (url: string, init?: RequestInit) => Response | Prom
 
 describe('Settings -> AI agents helpers', () => {
   test('builds the exact Claude Code command for the current address', () => {
+    expect(codexCommand('http://127.0.0.1:4123/')).toBe(
+      'codex mcp add soldeck --url http://127.0.0.1:4123/api/agent/mcp --bearer-token-env-var SOLDECK_AGENT_KEY',
+    );
+    expect(antigravityCommand('http://127.0.0.1:4123/', SAMPLE_SECRET_KEY)).toBe(
+      `agy mcp add --header "Authorization: Bearer ${SAMPLE_SECRET_KEY}" soldeck http://127.0.0.1:4123/api/agent/mcp`,
+    );
     expect(claudeCodeCommand('http://127.0.0.1:4123/', SAMPLE_SECRET_KEY)).toBe(
       `claude mcp add --transport http soldeck http://127.0.0.1:4123/api/agent/mcp --header "Authorization: Bearer ${SAMPLE_SECRET_KEY}"`,
     );
@@ -241,7 +249,7 @@ describe('AgentSettings', () => {
     expect(screen.getByText(/\.mcp\.json/)).toBeTruthy();
     expect(screen.getByText(/saved to git/i)).toBeTruthy();
     expect(screen.getByTestId('command-history-note').textContent).toBe("Running it also saves the key in your terminal's command history, "
-      + 'and Claude Code may keep it in backups of its own settings. Revoking the key here makes any saved copy useless.');
+      + 'and the agent tool may keep it in backups of its own settings. Revoking the key here makes any saved copy useless.');
 
     // Verify exact POST body sent.
     expect(calls).toContainEqual({

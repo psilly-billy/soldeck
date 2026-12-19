@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.4 — 2026-12-19
+
+This release adds a first, experimental way for an AI agent on your computer to work through Soldeck, fixes teardown of protected databases, and removes blueprints that did not work. Coming from 0.1.0-alpha.3, update from **Settings → Updates**. The database gets one new table.
+
+**AI agents (experimental)**
+
+- **Settings → AI agents** connects an AI agent on this computer (tested with Claude Code, Codex CLI and Antigravity CLI) to ONE project with its own key. The agent can read a reduced view of that project and leave proposals for one Cloud Run service. It cannot start, approve or block anything, and it never sees secret values, your email or other projects. Variable values and logs are shown to it only if you tick them for that key.
+- A proposal changes nothing. The environment page shows it as a card with every setting, current and proposed, and risky rows marked. **Use this proposal** opens the usual service form filled in, and you save and approve it as your own change. **Dismiss** removes it.
+- An agent may propose CPU, memory, instances, port, who can reach the service and plain variables, and for a new service an image from the project's own Artifact Registry. It cannot put new code on an existing service, and Protected environments take no proposals.
+- This does not hold back an agent that can run commands on your computer: such an agent can use `gcloud` or read Soldeck's own key. For it this is the reviewable path you tell it to use, not a wall. Resetting the access key removes all agent keys.
+
+**Other changes**
+
 - **Tear down** and **Delete database** can now delete a database that has deletion protection on in one go: tick the checkbox that names it, and Soldeck turns protection off just before it deletes the database. Without the tick nothing is deleted, and a Protected environment still never deletes such a database.
 - A teardown that is held up only because Google keeps an address of the deleted Cloud Run service in the environment's network now shows **Finishing teardown** and completes by itself, trying again every 10 minutes for up to 3 hours. Everything that costs money is already deleted by then.
 - While a teardown shows **Finishing teardown**, the environment page now explains why at the top (the same words as the Danger zone), its step reads **Waiting for Google** instead of **Destroying**, and the Overview and Resources no longer count or flag the resources that are already deleted. Activity shows the entry as **Finishing teardown**, and the terminal prints one line each time Soldeck starts waiting or tries again.
