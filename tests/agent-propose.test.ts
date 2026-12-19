@@ -5,7 +5,7 @@
  * to its limits, never answers with a token, an email, another project or a value the key may not
  * read, belongs to its key alone, and its card notices when the service changed since.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { agentServer, type AgentDeps } from '../apps/web/src/agent/tools';
 import { proposalCard } from '../apps/web/src/agent/proposals';
 import type { AgentKeyRecord } from '../packages/core/src/agent-keys';
@@ -159,6 +159,10 @@ describe('what a proposal may hold', () => {
       [{ variables: { PORT: '1' } }, /set by Cloud Run or Soldeck/],
       [{ variables: { GOOD: 'a\u202eb' } }, /plain text/],
       [{ variables: { GOOD: 'line\nbreak' } }, /plain text/],
+      ...['\u{e0041}', '\u3164', '\u2800', '\u034f', '\ufe0f', '\u{e0100}', '\u2066', '\u{1d173}', '\u115f']
+        .map((invisible): [Record<string, unknown>, RegExp] => [{ variables: { GOOD: `a${invisible}b` } }, /plain text/]),
+      [{ note: 'hidden \u{e0041}\u{e0042} tags', maxInstances: 2 }, /plain text/],
+      [{ note: 'filler \u3164 here', maxInstances: 2 }, /plain text/],
       [{ variables: { GOOD: 7 } }, /must be text/],
       [{ removeVariables: ['NOT_THERE'] }, /no variable named NOT_THERE/],
       [{ variables: { API_URL: 'x' }, removeVariables: ['API_URL'] }, /both set and removed/],
@@ -176,6 +180,28 @@ describe('what a proposal may hold', () => {
       expect(result.isError, JSON.stringify(args)).toBe(true);
       expect(text, JSON.stringify(args)).toMatch(message);
     }
+  });
+
+  test('a service whose last change did not finish refuses, and so does a disconnected project', async () => {
+    await insertResource(seen.staging, 'service', 'halfway', { ...WEB_SPEC, name: 'halfway', maxInstances: 9 }, { ...WEB_SPEC, name: 'halfway' }, 'failed');
+    const halfway = await propose({ serviceName: 'halfway', cpu: '2' });
+    expect(halfway.result.isError).toBe(true);
+    expect(halfway.text).toMatch(/earlier change of this service did not finish/);
+    // A project deleted in Google is always disconnected too (cloud_targets_google_deleted_shape).
+    await harness.pool.query('UPDATE cloud_targets SET disconnected_at = clock_timestamp() WHERE id = $1', [seen.projectA]);
+    try {
+      const gone = await propose({ maxInstances: 2 });
+      expect(gone.result.isError).toBe(true);
+      expect(gone.text).toMatch(/project is disconnected/);
+    } finally {
+      await harness.pool.query('UPDATE cloud_targets SET disconnected_at = NULL WHERE id = $1', [seen.projectA]);
+    }
+    expect((await harness.pool.query("SELECT 1 FROM agent_proposals WHERE service_name = 'halfway'")).rowCount).toBe(0);
+  });
+
+  test('a name another service lists as a caller refuses', async () => {
+    await insertResource(seen.staging, 'service', 'caller-list', { ...WEB_SPEC, name: 'caller-list', invokers: ['phantom'] });
+    expect((await propose({ serviceName: 'phantom' })).text).toMatch(/still lists a service of this name/);
   });
 
   test('a Protected environment, and an environment of another project, refuse', async () => {
@@ -237,31 +263,35 @@ describe('get_proposal once used', () => {
     return view!.proposalId as string;
   }
 
-  test('the change status and its error text, without email addresses, plan text or token', async () => {
+  test('the change status and a fixed sentence, never the error text, plan text or token', async () => {
     const { rows: [change] } = await harness.pool.query<{ id: string }>(
       `INSERT INTO structural_changes (organization_id, environment_id, resource_id, action, status, confirmation_token, plan_output, error_message)
        VALUES ($1, $2, $3, 'plan_apply', 'failed', '11111111-2222-4333-8444-555555555555', 'PLAN TEXT',
          $4) RETURNING id`,
       [DEFAULT_ORGANIZATION_ID, seen.staging, seen.web,
-        `Permission denied for ${EMAIL} acting as sdw-web@agent-prop-a.iam.gserviceaccount.com on the service.`]);
+        `Permission denied for ${EMAIL.replace('@', '%40')} at C:\\Users\\someone\\main.tf in other-proj-99.`]);
     const id = await usedProposal(change!.id);
     const { view, text } = await call('get_proposal', { proposalId: id });
     expect(view).toMatchObject({
       status: 'used', isNewService: false, proposed: { maxInstances: 4, variables: { API_URL: 'https://next.example' } },
-      change: { status: 'failed', error: 'Permission denied for an account acting as an account on the service.' },
+      change: { status: 'failed', note: 'The change failed. The person can see why in Soldeck.' },
     });
-    expect(text).not.toMatch(/PLAN TEXT|11111111-2222|example\.com|gserviceaccount|previewToken/);
+    expect(Object.keys(view!.change)).toEqual(['status', 'note']);
+    expect(text).not.toMatch(/PLAN TEXT|11111111-2222|example\.com|Permission denied|Users|other-proj|previewToken/);
   });
 
   test('a used proposal whose change is gone', async () => {
     const id = await usedProposal(null);
-    expect((await call('get_proposal', { proposalId: id })).view?.change).toMatchObject({ status: 'unknown', error: null });
+    expect((await call('get_proposal', { proposalId: id })).view?.change).toMatchObject({ status: 'unknown', note: expect.any(String) });
   });
 });
 
 describe('the card notices when the service changed since', () => {
+  // Its own key, so the cards below stay within the limits of the key the other tests use.
+  const cardKey = () => key({ id: '00000000-0000-4000-8000-0000000000a5' });
+  afterEach(() => withdrawAll(cardKey()));
   async function card(args: Record<string, unknown>) {
-    const { view } = await propose(args);
+    const { view } = await propose(args, cardKey());
     const proposal = (await getAgentProposal(harness.pool, { id: view!.proposalId }))!;
     return { proposal, now: () => proposalCard(harness.pool, DEFAULT_ORGANIZATION_ID, proposal) };
   }
@@ -287,6 +317,13 @@ describe('the card notices when the service changed since', () => {
     expect((await now()).stale).toBe(false);
   });
 
+  test('an edit: a removed variable is marked removed and has a risk, unlike a value that is the word Removed', async () => {
+    const { now } = await card({ serviceName: 'web', variables: { API_URL: 'Removed' }, removeVariables: ['HIDDEN_VALUE'] });
+    const rows = (await now()).rows;
+    expect(rows.find(row => row.label === 'Variable HIDDEN_VALUE')).toMatchObject({ removed: true, risk: expect.stringMatching(/Removes this variable/) });
+    expect(rows.find(row => row.label === 'Variable API_URL')).not.toHaveProperty('removed');
+  });
+
   test('an edit: stale once the service was removed', async () => {
     const id = await insertResource(seen.staging, 'service', 'going', { ...WEB_SPEC, name: 'going' });
     const { now } = await card({ serviceName: 'going', maxInstances: 2 });
@@ -294,6 +331,37 @@ describe('the card notices when the service changed since', () => {
     await harness.pool.query(`UPDATE managed_resources SET applied_spec = NULL, status = 'healthy' WHERE id = $1`, [id]);
     const gone = await now();
     expect(gone).toMatchObject({ stale: true, rows: [], formSettings: { spec: null, resourceId: null } });
+  });
+
+  test('an edit: stale while a later change of the service has not finished', async () => {
+    const id = await insertResource(seen.staging, 'service', 'later', { ...WEB_SPEC, name: 'later' });
+    const { now } = await card({ serviceName: 'later', maxInstances: 2 });
+    expect((await now()).stale).toBe(false);
+    // The stored settings and the digest stay as they were; only what runs differs.
+    await harness.pool.query(`UPDATE managed_resources SET applied_spec = jsonb_set(applied_spec, '{maxInstances}', '9') WHERE id = $1`, [id]);
+    expect((await now()).stale).toBe(true);
+  });
+
+  test('any proposal: stale once the environment is Protected', async () => {
+    const { now } = await card({ serviceName: 'tiered', image: OWN_IMAGE });
+    expect((await now()).stale).toBe(false);
+    await harness.pool.query("UPDATE environments SET protection_tier = 'protected' WHERE id = $1", [seen.staging]);
+    try {
+      expect((await now()).stale).toBe(true);
+    } finally {
+      await harness.pool.query("UPDATE environments SET protection_tier = 'standard' WHERE id = $1", [seen.staging]);
+    }
+  });
+
+  test('a new service: stale once another resource binds that name or lists it as a caller', async () => {
+    const bound = await card({ serviceName: 'bindme', image: OWN_IMAGE });
+    const invoked = await card({ serviceName: 'callme', image: OWN_IMAGE });
+    expect((await bound.now()).stale).toBe(false);
+    expect((await invoked.now()).stale).toBe(false);
+    await insertResource(seen.staging, 'secret', 'api-key', { name: 'api-key', boundWorkloads: ['bindme'] });
+    await insertResource(seen.staging, 'service', 'caller', { ...WEB_SPEC, name: 'caller', invokers: ['callme'] });
+    expect((await bound.now()).stale).toBe(true);
+    expect((await invoked.now()).stale).toBe(true);
   });
 
   test('a new service: stale once a service of that name appeared', async () => {
@@ -305,7 +373,7 @@ describe('the card notices when the service changed since', () => {
       ['Name', null, 'newcomer'], ['Image', null, OWN_IMAGE], ['CPU', null, '1'], ['Memory', null, '512Mi'], ['Minimum instances', null, '1'],
       ['Maximum instances', null, '3'], ['Port', null, '8080'], ['Who can reach it', null, expect.stringMatching(/^Authenticated/)],
     ]);
-    expect(fresh.rows.find(row => row.label === 'Image')!.risk).toMatch(/runs this image/);
+    expect(fresh.rows.find(row => row.label === 'Image')!.risk).toMatch(/runs this image.*this project's registry.*not checked what is in it/);
     expect(fresh.rows.find(row => row.label === 'Minimum instances')!.risk).toMatch(/cost money/);
     await insertResource(seen.staging, 'service', 'newcomer', { ...WEB_SPEC, name: 'newcomer' }, null, 'pending');
     expect((await now()).stale).toBe(true);

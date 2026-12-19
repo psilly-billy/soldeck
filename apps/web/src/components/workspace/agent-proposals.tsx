@@ -57,12 +57,12 @@ function formatCellValue(value: string | null): string {
 
 function staleExplanation(proposal: ProposalCard): string {
   if (proposal.isNewService) {
-    return 'A service with this name exists now, so this proposal cannot be used. Dismiss it and ask the agent to look again if you still want a change.';
+    return 'This environment changed after the agent looked (for example, this name is in use now, or the environment is Protected), so this proposal cannot be used. Dismiss it and ask the agent to look again if you still want a change.';
   }
   if (proposal.rows.length === 0) {
     return 'This service is no longer in this environment. Dismiss this proposal.';
   }
-  return 'This service changed after the agent looked, so this proposal cannot be used as written. Dismiss it and ask the agent to look again if you still want this change.';
+  return 'This service or its environment changed after the agent looked, so this proposal cannot be used as written. Dismiss it and ask the agent to look again if you still want this change.';
 }
 
 /** Maps a new-service proposal with an image to the initial-value props of `ContainerImageDeploy`. */
@@ -120,11 +120,17 @@ function ProposalRowLine({ row }: { row: ProposalRow }) {
         )}
       </th>
       <td className="px-3 py-2 align-top font-mono whitespace-pre-wrap break-all text-muted-foreground">
-        {formatCellValue(row.current)}
+        <div className="max-h-40 overflow-y-auto">{formatCellValue(row.current)}</div>
       </td>
       <td className={cn('px-3 py-2 align-top', row.changed ? 'font-medium text-foreground' : 'text-muted-foreground')}>
         <div className="grid gap-1.5">
-          <span className="font-mono whitespace-pre-wrap break-all">{formatCellValue(row.proposed)}</span>
+          {row.removed ? (
+            <span data-testid="proposal-row-removed" className="w-fit rounded bg-destructive/10 px-1.5 py-0.5 font-sans text-xs font-medium text-destructive">
+              Variable removed
+            </span>
+          ) : (
+            <span className="max-h-40 overflow-y-auto font-mono whitespace-pre-wrap break-all">{formatCellValue(row.proposed)}</span>
+          )}
           {row.risk && (
             <p
               data-testid="proposal-row-risk"
@@ -256,9 +262,24 @@ export function AgentProposalsSection({
     }
   }
 
-  function handleUse(proposal: ProposalCard) {
+  async function handleUse(shown: ProposalCard) {
+    if (shown.stale || !shown.formSettings.spec) return;
+    // Look again at the click: the card may be up to one poll old.
+    let cards: ProposalCard[];
+    try {
+      const data = await fetchJson<ProposalsResponse>(`/api/environments/${encodeURIComponent(environment.id)}/agent-proposals`);
+      cards = Array.isArray(data?.proposals) ? data.proposals.filter(isProposalCard) : [];
+    } catch (error) {
+      setCardErrors(current => ({ ...current, [shown.id]: errorMessage(error, 'Could not check this proposal again. Try again.') }));
+      return;
+    }
+    const proposal = cards.find(item => item.id === shown.id);
+    // Gone since: keep it on screen as out of date, so the person sees why nothing opened.
+    setProposals(proposal ? cards : [...cards, { ...shown, stale: true }].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    if (!proposal || proposal.stale) return;
     const { formSettings } = proposal;
-    if (proposal.stale || !formSettings.spec) return;
+    const { spec } = formSettings;
+    if (!spec) return;
 
     // New service with an image: open the existing ContainerImageDeploy form filled in.
     if (formSettings.isNewService && formSettings.image) {
@@ -269,7 +290,7 @@ export function AgentProposalsSection({
     // New service without an image: open the existing ResourceForm in create mode with initial settings.
     if (formSettings.isNewService) {
       openForm('service', undefined, {
-        initialSpec: formSettings.spec,
+        initialSpec: spec,
         onSaved: async changeId => {
           await markUsed(proposal.id, changeId);
         },
@@ -295,7 +316,7 @@ export function AgentProposalsSection({
       ...existing,
       managed: {
         ...existing.managed,
-        spec: formSettings.spec,
+        spec,
       },
     };
     openForm('service', prefilled, {
@@ -350,7 +371,7 @@ export function AgentProposalsSection({
 
                 {proposal.stale && (
                   <div data-testid="proposal-stale-notice">
-                    <InlineAlert tone="warning" title="This service changed since the agent looked">
+                    <InlineAlert tone="warning" title="Something changed since the agent looked">
                       <p>{staleExplanation(proposal)}</p>
                     </InlineAlert>
                   </div>
@@ -405,7 +426,7 @@ export function AgentProposalsSection({
                       size="sm"
                       disabled={isDismissing || disconnected}
                       title={disconnected ? 'Reconnect this project before using a proposal.' : undefined}
-                      onClick={() => handleUse(proposal)}
+                      onClick={() => void handleUse(proposal)}
                     >
                       Use this proposal
                     </Button>

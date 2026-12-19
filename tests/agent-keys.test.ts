@@ -92,9 +92,19 @@ describe('agent keys', () => {
     }
   });
 
-  test.skipIf(process.platform === 'win32')('a file other users can write lets no key in', () => {
+  test.skipIf(process.platform === 'win32')('a file other users can write, or only read, lets no key in', () => {
     const { key } = createAgentKey({ name: 'one', projectId: PROJECT }, folder);
-    chmodSync(join(folder, AGENT_KEYS_FILE), 0o622);
-    expect(findAgentKeyByPresentedKey(key, folder)).toBeNull();
+    for (const mode of [0o622, 0o644, 0o640, 0o604]) {
+      chmodSync(join(folder, AGENT_KEYS_FILE), mode);
+      expect(findAgentKeyByPresentedKey(key, folder), mode.toString(8)).toBeNull();
+      expect(() => listAgentKeys(folder), mode.toString(8)).toThrow(AgentKeyError);
+    }
+  });
+
+  test.skipIf(process.platform === 'win32')('reading holds the folder to the access key\'s standard: open to others, it is made private first', () => {
+    const { key } = createAgentKey({ name: 'one', projectId: PROJECT }, folder);
+    chmodSync(folder, 0o777);
+    expect(findAgentKeyByPresentedKey(key, folder)).not.toBeNull();
+    expect(statSync(folder).mode & 0o077).toBe(0);
   });
 });

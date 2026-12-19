@@ -480,6 +480,9 @@ export function AgentSettings({ soldeckOrigin }: {
                     in a project&apos;s <code className="font-mono">.mcp.json</code> file, because that file is saved to
                     git.
                   </p>
+                  <p data-testid="command-history-note">
+                    Running it also saves the key in your terminal&apos;s command history.
+                  </p>
                 </InlineAlert>
               </div>
 

@@ -146,10 +146,10 @@ function failed(sentence: string): CallToolResult {
   return { content: [{ type: 'text', text: sentence }], isError: true };
 }
 
-/** Every string in `value` with `email` (any case) replaced by "you". */
+/** Every string in `value` with `email` (any case, also with its @ written as %40) replaced by "you". */
 export function withoutEmail(value: unknown, email: string): unknown {
   if (!email) return value;
-  const pattern = new RegExp(email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+  const pattern = new RegExp(email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/@/g, '(?:@|%40)'), 'gi');
   const walk = (item: unknown): unknown => {
     if (typeof item === 'string') return item.replace(pattern, 'you');
     if (Array.isArray(item)) return item.map(walk);
