@@ -1,8 +1,7 @@
 import type { ActorContext } from '../../../packages/core/src/actor';
-import { BillingError, parseBillingExportConfigInput, type BillingApiError } from '../../../packages/core/src/billing';
+import { BillingError, type BillingApiError } from '../../../packages/core/src/billing';
 import { respond } from './api-route';
 import { authorizeRequest, jsonNoStore } from './auth';
-import { requestJson } from './json-body';
 import { getBillingRuntime } from './runtime';
 
 type Context = { params: Promise<{ id: string }> };
@@ -29,38 +28,12 @@ const answer = async (run: () => Promise<unknown>) => withAuthCode(await respond
     : null,
 }));
 
-async function configInput(request: Request) {
-  if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
-    throw new BillingError('unsupported_media_type', 'Send an application/json request body.', 415);
-  }
-  let body: unknown;
-  try {
-    body = await requestJson(request);
-  } catch {
-    throw new BillingError('invalid_request', 'Invalid JSON body.');
-  }
-  return parseBillingExportConfigInput(body);
-}
-
 export function billingRoute(getBilling: GetBilling = getBillingRuntime) {
   return {
     detail(request: Request, { params }: Context) {
       return answer(async () => {
         const actor = await authorizeRequest(request);
         return (await getBilling(actor)).get((await params).id);
-      });
-    },
-    saveConfig(request: Request, { params }: Context) {
-      return answer(async () => {
-        const actor = await authorizeRequest(request);
-        const input = await configInput(request);
-        return (await getBilling(actor)).saveConfig((await params).id, input);
-      });
-    },
-    clearConfig(request: Request, { params }: Context) {
-      return answer(async () => {
-        const actor = await authorizeRequest(request);
-        return (await getBilling(actor)).clearConfig((await params).id);
       });
     },
     refresh(request: Request, { params }: Context) {

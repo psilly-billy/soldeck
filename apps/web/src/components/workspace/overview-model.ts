@@ -52,7 +52,7 @@ const BILLING_ACCESS_CODES = new Set<string>([
 export function billingAccessIssue(billing: CloudTargetBilling | null, loadError: string): string | null {
   if (loadError) return loadError;
   if (!billing) return null;
-  for (const section of [billing.connection, billing.budgets, billing.costs]) {
+  for (const section of [billing.connection, billing.budgets]) {
     if (section?.error && BILLING_ACCESS_CODES.has(section.error.code)) return section.error.error;
   }
   return null;

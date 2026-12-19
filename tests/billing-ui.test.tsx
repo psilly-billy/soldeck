@@ -17,7 +17,6 @@ vi.mock('@/components/workspace/iam-context', () => ({
 }));
 
 import { BillingTab } from '../apps/web/src/components/workspace/billing-tab';
-import { BillingConfigForm } from '../apps/web/src/components/workspace/billing-config-form';
 import { ViewerContext } from '../apps/web/src/components/started-by';
 
 afterEach(() => {
@@ -26,9 +25,8 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const unconfiguredBilling: CloudTargetBilling = {
+const sampleBilling: CloudTargetBilling = {
   cloudTargetId: 'target-1',
-  config: null,
   connection: {
     status: 'available',
     data: { billingEnabled: true, billingAccountName: 'billingAccounts/0123-4567', consoleUrl: 'https://console.cloud.google.com/billing' },
@@ -50,17 +48,16 @@ const unconfiguredBilling: CloudTargetBilling = {
     stale: false,
     observedAt: '2026-12-02T12:00:00.000Z',
   },
-  costs: { status: 'unlinked', data: null, stale: false, observedAt: null },
   attemptedAt: '2026-12-02T12:00:00.000Z',
   nextRefreshAt: null,
 };
 
 describe('BillingTab', () => {
-  it('leads with estimated monthly cost scan before billing export setup guide without triggering BigQuery POST on load', async () => {
+  it('leads with estimated monthly cost scan before the billing account and budgets, with no request but the read on load', async () => {
     const calls: Array<{ url: string; method?: string }> = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       calls.push({ url, method: init?.method });
-      return Response.json(unconfiguredBilling);
+      return Response.json(sampleBilling);
     }));
 
     const runAudit = vi.fn(() => Promise.resolve());
@@ -93,14 +90,14 @@ describe('BillingTab', () => {
 
     render(<BillingTab />);
 
-    expect(await screen.findByText('BigQuery Billing Export is not configured')).toBeTruthy();
+    expect(await screen.findByText('Monthly Guardrail')).toBeTruthy();
     const estimateHeading = screen.getByText('Estimated monthly cost');
-    const exportHeading = screen.getByText('Billing export');
-    expect(estimateHeading.compareDocumentPosition(exportHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const billingHeading = screen.getByText('Billing account and budgets');
+    expect(estimateHeading.compareDocumentPosition(billingHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The BigQuery actual-costs setup is gone: actual spend is on Google's billing report.
+    expect(screen.queryByText(/BigQuery/)).toBeNull();
     expect(screen.getAllByText('~$18').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('api-svc')).toBeTruthy();
-    expect(screen.getByText('Monthly Guardrail')).toBeTruthy();
-    expect(screen.getByText(/Billing exports update throughout the day/)).toBeTruthy();
     const trialNote = screen.getByTestId('free-trial-note');
     expect(trialNote.textContent).toContain("If you are on Google's free trial");
     expect(trialNote.textContent).toContain('90 days');
@@ -108,7 +105,7 @@ describe('BillingTab', () => {
     expect(trialNote.textContent).toContain('30 days');
     expect(screen.getByRole('link', { name: /Google's free trial details/ }).getAttribute('href'))
       .toBe('https://docs.cloud.google.com/free/docs/free-cloud-features');
-    const refresh = screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh actual costs' });
+    const refresh = screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh billing' });
     // Refreshing only reads billing data as the signed-in account: never gated on a Soldeck role.
     expect(refresh.getAttribute('aria-disabled')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Run cost scan' }));
@@ -120,7 +117,7 @@ describe('BillingTab', () => {
   });
 
   it('the GCP Billing and Budgets Console links open as the signed-in account and say which account Google should show', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json(unconfiguredBilling)));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(sampleBilling)));
     useIamMock.mockReturnValue({ iam: null, reload: vi.fn(() => Promise.resolve()) });
     useWorkspaceMock.mockReturnValue({
       target: { id: 'target-1', projectId: 'example-project' }, audits: [], auditing: false, runAudit: vi.fn(), setTab: vi.fn(),
@@ -136,7 +133,7 @@ describe('BillingTab', () => {
   });
 
   it('always links Google\'s billing report and budgets for the billing account, and says when no budget alert is set', async () => {
-    const noBudgets: CloudTargetBilling = { ...unconfiguredBilling, budgets: { ...unconfiguredBilling.budgets, data: [] } };
+    const noBudgets: CloudTargetBilling = { ...sampleBilling, budgets: { ...sampleBilling.budgets, data: [] } };
     let answer: CloudTargetBilling = noBudgets;
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(answer)));
     useIamMock.mockReturnValue({ iam: null, reload: vi.fn(() => Promise.resolve()) });
@@ -155,14 +152,14 @@ describe('BillingTab', () => {
 
     // A budget applies: no nudge.
     view.unmount();
-    answer = unconfiguredBilling;
+    answer = sampleBilling;
     render(<BillingTab />);
     expect(await screen.findByText('Monthly Guardrail')).toBeTruthy();
     expect(screen.queryByText(/No budget alert is set/)).toBeNull();
   });
 
   it('says what a row with no fixed charge is charged by, and that the total covers fixed charges only', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json(unconfiguredBilling)));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(sampleBilling)));
     useIamMock.mockReturnValue({ iam: null, reload: vi.fn(() => Promise.resolve()) });
     const item = (resourceType: string, nativeName: string, extra: Record<string, unknown> = {}) => ({
       resourceType, nativeName, region: 'europe-west1', ownership: 'managed', billable: true, driftOrOrphan: false, ...extra,
@@ -190,7 +187,7 @@ describe('BillingTab', () => {
   });
 
   it('says how many resources changed since the last cost scan and offers Rescan', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json(unconfiguredBilling)));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(sampleBilling)));
     const runAudit = vi.fn(() => Promise.resolve());
     const done = (resourceId: string, completedAt: string) => ({
       id: `c-${resourceId}`, resourceId, status: 'succeeded', action: 'plan_apply', createdAt: completedAt, completedAt,
@@ -214,34 +211,14 @@ describe('BillingTab', () => {
     expect(runAudit).toHaveBeenCalledTimes(1);
   });
 
-  it('renders stale cached costs alongside error and surfaces 429 cooldown Retry-After', async () => {
-    const withCosts: CloudTargetBilling = {
-      ...unconfiguredBilling,
-      config: {
-        billingProjectId: 'billing-proj',
-        datasetId: 'billing_ds',
-        tableName: 'gcp_billing_export_v1_ABC',
-        revision: 'rev-1',
-        updatedAt: '2026-12-02T10:00:00.000Z',
-        updatedBy: 'admin',
-      },
-      costs: {
+  it('renders stale cached budgets alongside the error and surfaces 429 cooldown Retry-After', async () => {
+    const staleBudgets: CloudTargetBilling = {
+      ...sampleBilling,
+      budgets: {
+        ...sampleBilling.budgets,
         status: 'unavailable',
         stale: true,
-        observedAt: '2026-12-02T11:00:00.000Z',
-        error: { error: 'BigQuery query timed out.', code: 'provider_timeout' },
-        data: {
-          invoiceMonth: '202612',
-          previousInvoiceMonth: '202611',
-          currencies: [{
-            currency: 'USD',
-            current: { gross: '120.00', credits: '-20.00', net: '100.00', rowCount: '10', latestExportTime: '2026-12-02T10:30:00.000Z' },
-            previous: { gross: '80.00', credits: '0.00', net: '80.00', rowCount: '8', latestExportTime: null },
-            services: [{ id: 's1', name: 'Cloud Run', gross: '100.00', credits: '-20.00', net: '80.00', rowCount: '5', latestExportTime: null }],
-            skus: [],
-            daily: [{ date: '2026-12-01', gross: '10.00', credits: '0.00', net: '10.00', rowCount: '2', latestExportTime: null }],
-          }],
-        },
+        error: { error: 'Cloud Billing Budgets timed out.', code: 'provider_timeout' },
       },
     };
 
@@ -252,7 +229,7 @@ describe('BillingTab', () => {
           { status: 429, headers: { 'Retry-After': '180' } },
         );
       }
-      return Response.json(withCosts);
+      return Response.json(staleBudgets);
     }));
 
     useIamMock.mockReturnValue({ iam: null, reload: vi.fn(() => Promise.resolve()) });
@@ -263,13 +240,12 @@ describe('BillingTab', () => {
     });
 
     render(<BillingTab />);
-    expect((await screen.findAllByText('$100.00 USD')).length).toBeGreaterThan(0);
+    expect(await screen.findByText('$500.00 USD')).toBeTruthy();
     expect(screen.getAllByText('May be out of date').length).toBeGreaterThan(0);
-    expect(screen.getByText('BigQuery query timed out.')).toBeTruthy();
-    expect(screen.getByText('Cloud Run')).toBeTruthy();
+    expect(screen.getByText('Cloud Billing Budgets timed out.')).toBeTruthy();
 
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Refresh actual costs' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh billing' }));
     });
     expect(await screen.findByText(/Try again in 180s/)).toBeTruthy();
   });
@@ -287,7 +263,7 @@ describe('BillingTab', () => {
     });
 
     const withDisabledApi: CloudTargetBilling = {
-      ...unconfiguredBilling,
+      ...sampleBilling,
       budgets: {
         status: 'unavailable',
         data: null,
@@ -321,7 +297,7 @@ describe('BillingTab', () => {
         });
       }
       if (url.endsWith('/billing/refresh') && init?.method === 'POST') {
-        return Response.json(unconfiguredBilling);
+        return Response.json(sampleBilling);
       }
       return Response.json(withDisabledApi);
     }));
@@ -344,7 +320,7 @@ describe('BillingTab', () => {
   });
 
   it('hides the cost scan failure banner when a newer scan succeeded or is in flight', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json(unconfiguredBilling)));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(sampleBilling)));
     useIamMock.mockReturnValue({ iam: null, reload: vi.fn(() => Promise.resolve()) });
 
     const olderFailed = {
@@ -427,62 +403,5 @@ describe('BillingTab', () => {
     });
     view.rerender(<BillingTab />);
     expect(screen.queryByText('The latest cost scan failed')).toBeNull();
-  });
-});
-
-describe('BillingConfigForm', () => {
-  it('saves config via PUT without querying BigQuery and supports Clear via DELETE', async () => {
-    const calls: Array<{ url: string; method?: string; body?: unknown }> = [];
-    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      calls.push({ url, method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
-      return Response.json({
-        cloudTargetId: 'target-1',
-        config: init?.method === 'DELETE'
-          ? null
-          : { billingProjectId: 'billing-proj', datasetId: 'billing_ds', tableName: 'gcp_billing_export_v1_01', revision: 'rev-2', updatedAt: '', updatedBy: 'admin' },
-      });
-    }));
-
-    const onUpdated = vi.fn();
-    const onSuggestRefresh = vi.fn();
-    const { rerender } = render(
-      <BillingConfigForm
-        targetId="target-1"
-        config={null}
-        disconnected={false}
-        onUpdated={onUpdated}
-        onSuggestRefresh={onSuggestRefresh}
-      />,
-    );
-
-    fireEvent.change(screen.getByLabelText('Billing export project ID'), { target: { value: 'billing-proj' } });
-    fireEvent.change(screen.getByLabelText('BigQuery dataset ID'), { target: { value: 'billing_ds' } });
-    fireEvent.change(screen.getByLabelText('Export table name'), { target: { value: 'gcp_billing_export_v1_01' } });
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Save export config' }));
-    });
-
-    expect(calls[0]).toEqual({
-      url: '/api/cloud-targets/target-1/billing-config',
-      method: 'PUT',
-      body: { billingProjectId: 'billing-proj', datasetId: 'billing_ds', tableName: 'gcp_billing_export_v1_01' },
-    });
-    expect(await screen.findByText(/No BigQuery query was executed yet/)).toBeTruthy();
-
-    rerender(
-      <BillingConfigForm
-        targetId="target-1"
-        config={{ billingProjectId: 'billing-proj', datasetId: 'billing_ds', tableName: 'gcp_billing_export_v1_01', revision: 'rev-2', updatedAt: '', updatedBy: 'admin' }}
-        disconnected={false}
-        onUpdated={onUpdated}
-        onSuggestRefresh={onSuggestRefresh}
-      />,
-    );
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Clear config' }));
-    });
-    expect(calls[1]).toEqual({ url: '/api/cloud-targets/target-1/billing-config', method: 'DELETE', body: undefined });
   });
 });

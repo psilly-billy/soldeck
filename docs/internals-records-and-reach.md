@@ -42,7 +42,6 @@ The provider cache, locks and recovery after a stopped worker are in [Soldeck in
 | Change | What guards it |
 |---|---|
 | Uploads and deletes in Soldeck's records bucket | Made only if the object is still the version Soldeck read |
-| The BigQuery queries of the Billing page | Google runs a query with the same request ID once |
 | IAM policy changes and Cloud Run traffic changes | They carry the version tag (etag, a value that changes each time the policy or service changes) of what Soldeck just read; Google makes them only while it still matches |
 
 For the last row, Soldeck sends one again only when Google answered 429 or 503 (it did not make the change), never after a timeout or another error. If the tag no longer matches (HTTP 409 or 412), Soldeck does not send it again. After a resend, a 409 or 412 can mean that the first try did land behind its 503, so Soldeck reads the policy or service back:

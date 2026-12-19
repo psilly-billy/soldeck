@@ -255,11 +255,6 @@ export function isEtagGuardedWrite(method: string | undefined, url: string, body
 export interface GoogleFetchOptions extends Omit<TransientReadOptions, 'signal'> {
   /** Timeout of each try (default 15 s; 0 for none, only for a caller that bounds the request itself). */
   timeoutMs?: number;
-  /**
-   * Retry a POST that is not a read by its address but is safe to send again because Google
-   * deduplicates it (a BigQuery query with its own `requestId`). Never for anything else.
-   */
-  idempotent?: boolean;
 }
 
 /**
@@ -272,7 +267,7 @@ export interface GoogleFetchOptions extends Omit<TransientReadOptions, 'signal'>
 export function googleFetch(
   fetchImpl: typeof fetch, url: string, init: RequestInit = {}, options: GoogleFetchOptions = {},
 ): Promise<Response> {
-  const { timeoutMs = 15_000, idempotent = false, ...retry } = options;
+  const { timeoutMs = 15_000, ...retry } = options;
   const caller = init.signal ?? undefined;
   const deadlineAt = retry.deadlineAt ?? (retry.now ?? Date.now)() + MAX_GOOGLE_READ_MS;
   // `tryMs`: what is left of the read's time (only for a retried request).
@@ -282,7 +277,7 @@ export function googleFetch(
     const signal = caller && timeout ? AbortSignal.any([caller, timeout]) : caller ?? timeout;
     return fetchImpl(url, { ...init, redirect: 'error', ...(signal ? { signal } : {}) });
   };
-  if (idempotent || isGoogleRead(init.method, url)) return readWithRetry(sendOnce, { ...retry, deadlineAt, signal: caller });
+  if (isGoogleRead(init.method, url)) return readWithRetry(sendOnce, { ...retry, deadlineAt, signal: caller });
   if (isEtagGuardedWrite(init.method, url, init.body)) {
     const readBack = async (target: string, request: RequestInit) => {
       const headers = new Headers(init.headers);
@@ -300,7 +295,7 @@ export function googleFetch(
 }
 
 const PRODUCTS: Record<string, string> = {
-  'artifactregistry': 'Artifact Registry', 'bigquery': 'BigQuery', 'billingbudgets': 'Billing Budgets',
+  'artifactregistry': 'Artifact Registry', 'billingbudgets': 'Billing Budgets',
   'cloudbilling': 'Cloud Billing', 'cloudbuild': 'Cloud Build', 'cloudresourcemanager': 'Resource Manager',
   'cloudscheduler': 'Cloud Scheduler', 'compute': 'Compute Engine', 'iam': 'IAM', 'logging': 'Cloud Logging',
   'monitoring': 'Cloud Monitoring', 'run': 'Cloud Run', 'secretmanager': 'Secret Manager',

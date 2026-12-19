@@ -6,7 +6,7 @@
  * The 429 answers below are Google's own shapes: `RESOURCE_EXHAUSTED` with an ErrorInfo reason
  * `RATE_LIMIT_EXCEEDED` (Resource Manager, Cloud Run, IAM, Service Usage, Cloud SQL Admin, Logging),
  * and the older `errors[].reason: rateLimitExceeded` form that Cloud Storage answers with 429 and
- * BigQuery answers with 403.
+ * some older APIs answer with 403.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -157,25 +157,6 @@ describe('every Google read is tried again after 429', () => {
     expect((await billing.readBillingInfo({ projectId: PROJECT })).billingEnabled).toBe(true);
     expect(await billing.listBudgets({ projectId: PROJECT }, 'billingAccounts/AA-BB')).toEqual([]);
     expectEveryReadRetried(counts());
-  });
-
-  it('a BigQuery cost query (deduplicated by its requestId) is tried again after the 403 rate limit BigQuery answers', async () => {
-    let first = true;
-    const fetchImpl = vi.fn(async () => {
-      if (first) {
-        first = false;
-        return Response.json({ error: { code: 403, message: 'Exceeded rate limits: too many api requests per user per method for this user_method.',
-          errors: [{ message: 'Exceeded rate limits', domain: 'usageLimits', reason: 'rateLimitExceeded' }], status: 'PERMISSION_DENIED' } }, { status: 403 });
-      }
-      return Response.json({ jobComplete: true, jobReference: { jobId: 'job-1' }, rows: [] });
-    }) as unknown as typeof fetch;
-    const billing = new GcpBillingAdapter({ getAccessToken: async () => 'token' }, fetchImpl, { sleep });
-    await billing.readCosts({ projectId: PROJECT }, { billingProjectId: PROJECT, datasetId: 'export_data', tableName: 'export_table' }, '202601');
-    const bodies = (fetchImpl as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls.map(([, init]) => JSON.parse(String(init.body)).requestId);
-    // The refused query is sent again with the same requestId (so BigQuery runs it once); then the next query.
-    expect(bodies.length).toBeGreaterThanOrEqual(2);
-    expect(bodies[0]).toBe(bodies[1]);
-    expect(new Set(bodies).size).toBe(bodies.length - 1);
   });
 
   it('Cloud Run Jobs: the Job, its executions and its log entries', async () => {

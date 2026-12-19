@@ -1,15 +1,8 @@
-import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
 import {
   BillingError,
   billingAccountBudgetsConsoleUrl,
   billingConsoleUrl,
-  parseBillingExportConfigInput,
-  previousInvoiceMonth,
   type BillingBudget,
-  type BillingCosts,
-  type BillingCurrencyCosts,
-  type BillingExportConfigInput,
   type BillingPort,
   type ProjectBillingInfo,
 } from '../../core/src/billing';
@@ -25,18 +18,15 @@ export type { BillingPort } from '../../core/src/billing';
 const billingApi = 'cloudbilling.googleapis.com';
 const budgetsApi = 'billingbudgets.googleapis.com';
 const projectsApi = 'cloudresourcemanager.googleapis.com';
-const bigQueryApi = 'bigquery.googleapis.com';
 const roles: Record<string, string[]> = {
   [billingApi]: ['roles/browser'],
   [budgetsApi]: ['roles/billing.viewer'],
   [projectsApi]: ['roles/browser'],
-  [bigQueryApi]: ['roles/bigquery.jobUser', 'roles/bigquery.dataViewer'],
 };
 const permissionGuidance: Record<string, string> = {
   [billingApi]: 'Your Google account needs the Browser role on this project to see its billing account.',
   [budgetsApi]: 'Your Google account needs the Billing Account Viewer role on the billing account this project uses.',
   [projectsApi]: 'Your Google account needs the Browser role on this project.',
-  [bigQueryApi]: 'Your Google account needs the BigQuery Job User role on the export project and the BigQuery Data Viewer role on the export dataset.',
 };
 
 interface GoogleReason {
@@ -92,19 +82,10 @@ function providerError(api: string, status: number, error: GoogleError = {}, con
         }),
       });
   }
-  if (reasons.includes('bytesbilledlimitexceeded') || reasons.includes('billingtierlimitexceeded') ||
-      (api === bigQueryApi && /maximum bytes billed|bytes billed limit/i.test(error.message ?? ''))) {
-    return new BillingError('bytes_limit_exceeded', 'BigQuery query exceeded its billing limit.', 422,
-      { api, message: 'Use a billing export table or view that scans at most 1 GiB per query.' });
-  }
   if (status === 401 || status === 403 || error.status === 'PERMISSION_DENIED' ||
       reasons.includes('accessdenied') || reasons.includes('permission_denied') || reasons.includes('forbidden')) {
     return new BillingError('permission_denied', 'Google Cloud denied billing access.', 403,
       { api, roles: roles[api], message: permissionGuidance[api] });
-  }
-  if (api === bigQueryApi && (status === 404 || reasons.includes('notfound') || error.status === 'NOT_FOUND')) {
-    return new BillingError('table_not_found', 'The BigQuery billing export could not be found.', 404,
-      { api, message: 'Check the billing export project, dataset, and table.' });
   }
   if (status === 408 || status === 504 || error.status === 'DEADLINE_EXCEEDED') {
     return new BillingError('provider_timeout', 'Google Cloud billing request timed out.', 504);
@@ -211,81 +192,6 @@ function budgetForProject(budget: GoogleBudget, projectReferences: string[], acc
   };
 }
 
-interface QueryPage {
-  jobComplete?: boolean;
-  jobReference?: { jobId: string; location?: string; projectId?: string };
-  location?: string;
-  pageToken?: string;
-  rows?: { f: { v: string | null }[] }[];
-  errors?: GoogleReason[];
-}
-
-const monetaryColumns = `
-  CAST(SUM(gross) AS STRING) AS gross, CAST(SUM(credits) AS STRING) AS credits,
-  CAST(SUM(gross + credits) AS STRING) AS net, CAST(COUNT(*) AS STRING) AS row_count,
-  FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E6SZ', MAX(export_time), 'UTC') AS latest_export_time`;
-
-const lineAmounts = `
-  COALESCE(CAST(cost AS NUMERIC), 0) AS gross,
-  COALESCE((SELECT SUM(CAST(credit.amount AS NUMERIC)) FROM UNNEST(credits) AS credit), 0) AS credits,
-  export_time`;
-
-function invoiceQuery(table: string): string {
-  return `
-    WITH lines AS (
-      SELECT currency, invoice.month AS month, service, sku, ${lineAmounts}
-      FROM ${table}
-      WHERE project.id = @projectId AND invoice.month IN (@invoiceMonth, @previousInvoiceMonth)
-    ), grouped AS (
-      SELECT dimensions.kind, currency, month, dimensions.id, ANY_VALUE(dimensions.name) AS name,
-        ${monetaryColumns}, SUM(gross + credits) AS sort_net
-      FROM lines
-      CROSS JOIN UNNEST([
-        STRUCT('period' AS kind, '' AS id, '' AS name),
-        STRUCT('service', COALESCE(service.id, ''), COALESCE(service.description, 'Unknown service')),
-        STRUCT('sku', COALESCE(sku.id, ''), COALESCE(sku.description, 'Unknown SKU'))
-      ]) AS dimensions
-      WHERE dimensions.kind = 'period' OR month = @invoiceMonth
-      GROUP BY dimensions.kind, currency, month, dimensions.id
-    )
-    SELECT kind, currency, month, id, name, gross, credits, net, row_count, latest_export_time
-    FROM grouped
-    QUALIFY kind = 'period' OR ROW_NUMBER() OVER (PARTITION BY kind, currency ORDER BY sort_net DESC, id) <= 10
-    ORDER BY kind, currency, sort_net DESC, id`;
-}
-
-function dailyQuery(table: string): string {
-  return `
-    WITH lines AS (
-      SELECT DATE(usage_start_time, 'UTC') AS usage_date, currency, ${lineAmounts}
-      FROM ${table}
-      WHERE project.id = @projectId
-        AND usage_start_time >= TIMESTAMP(DATE_SUB(CURRENT_DATE('UTC'), INTERVAL 29 DAY))
-        AND usage_start_time < TIMESTAMP(DATE_ADD(CURRENT_DATE('UTC'), INTERVAL 1 DAY))
-    )
-    SELECT 'daily', currency, CAST(usage_date AS STRING), '', '', ${monetaryColumns}
-    FROM lines GROUP BY currency, usage_date ORDER BY currency, usage_date`;
-}
-
-function parseCosts(rows: (string | null)[][], invoiceMonth: string, priorMonth: string): BillingCosts {
-  const currencies = new Map<string, BillingCurrencyCosts>();
-  for (const [kind, currency, period, id, name, gross, credits, net, rowCount, latestExportTime] of rows) {
-    if (!currency || !period || gross == null || credits == null || net == null || rowCount == null) {
-      throw providerError(bigQueryApi, 400);
-    }
-    const group = currencies.get(currency) ?? { currency, current: null, previous: null, services: [], skus: [], daily: [] };
-    currencies.set(currency, group);
-    const total = { gross, credits, net, rowCount, latestExportTime: latestExportTime ?? null };
-    if (kind === 'period' && period === invoiceMonth) group.current = total;
-    else if (kind === 'period' && period === priorMonth) group.previous = total;
-    else if (kind === 'service' && id != null && name != null) group.services.push({ ...total, id, name });
-    else if (kind === 'sku' && id != null && name != null) group.skus.push({ ...total, id, name });
-    else if (kind === 'daily') group.daily.push({ ...total, date: period });
-    else throw providerError(bigQueryApi, 400);
-  }
-  return { invoiceMonth, previousInvoiceMonth: priorMonth, currencies: [...currencies.values()].sort((a, b) => a.currency.localeCompare(b.currency)) };
-}
-
 export class GcpBillingAdapter implements BillingPort {
   constructor(
     private readonly tokens: Pick<GcpUserTokenProvider, 'getAccessToken'> = new GcpUserTokenProvider(),
@@ -295,14 +201,13 @@ export class GcpBillingAdapter implements BillingPort {
   ) {}
 
   /**
-   * One billing call within `signal` (the deadline of the whole read). Reads, and BigQuery queries
-   * (Google deduplicates them by their `requestId`), are tried again after 429 or 5xx while the
-   * deadline allows (transient-read.ts); cancelling a query is sent once.
+   * One billing call within `signal` (the deadline of the whole read). Reads are tried again after
+   * 429 or 5xx while the deadline allows (transient-read.ts).
    *
    * `quota` names the project Google should count the request against (`x-goog-user-project`).
    * Only the budgets calls pass it: measured with a gcloud sign-in, the Billing Budgets API refuses a
    * request that names no quota project (it is counted against Google's own sign-in project, where
-   * that API is off), while Cloud Billing, Cloud Resource Manager and BigQuery answer without one.
+   * that API is off), while Cloud Billing and Cloud Resource Manager answer without one.
    * When the account may not use that project for quota, the call is sent once more without it.
    *
    * The header is always tried first here, even for a project refused a moment ago: these calls
@@ -314,8 +219,7 @@ export class GcpBillingAdapter implements BillingPort {
   private async request<T>(projectId: string, api: string, path: string, signal: AbortSignal, init: RequestInit = {},
     consumerProjectId = projectId, quota?: QuotaTarget): Promise<T> {
     const url = `https://${api}${path}`;
-    const idempotent = api === bigQueryApi && /\/queries$/.test(path) && init.method === 'POST';
-    const read = idempotent || isGoogleRead(init.method, url);
+    const read = isGoogleRead(init.method, url);
     let quotaProject = quota?.projectId ?? null;
     let quotaRefused = false;
     try {
@@ -325,7 +229,7 @@ export class GcpBillingAdapter implements BillingPort {
           Authorization: `Bearer ${token}`, 'Content-Type': 'application/json',
           ...(quotaProject ? { 'x-goog-user-project': quotaProject } : {}),
         },
-      }, { ...this.readRetry, idempotent });
+      }, this.readRetry);
       let response = await send();
       let body = response.ok ? undefined : await readGoogleError(response);
       if (!response.ok && quotaProject && response.status === 403 && isUserProjectDenied(body)) {
@@ -435,70 +339,5 @@ export class GcpBillingAdapter implements BillingPort {
       if (token) seen.add(token);
     } while (token);
     return budgets;
-  }
-
-  private async query(projectId: string, billingProjectId: string, query: string, parameters: Record<string, string>) {
-    const base = `/bigquery/v2/projects/${billingProjectId}`;
-    const signal = AbortSignal.timeout(35_000);
-    const rows: (string | null)[][] = [];
-    const seenPages = new Set<string>();
-    let reference: QueryPage['jobReference'];
-    let location: string | undefined;
-    try {
-      let page = await this.request<QueryPage>(projectId, bigQueryApi, `${base}/queries`, signal, {
-        method: 'POST',
-        body: JSON.stringify({
-          query, useLegacySql: false, parameterMode: 'NAMED', maximumBytesBilled: '1073741824',
-          timeoutMs: 10000, requestId: randomUUID(),
-          queryParameters: Object.entries(parameters).map(([name, value]) => ({
-            name, parameterType: { type: 'STRING' }, parameterValue: { value },
-          })),
-        }),
-      }, billingProjectId);
-      let polls = 0;
-      while (true) {
-        reference ??= page.jobReference;
-        location ??= page.jobReference?.location ?? page.location;
-        if (page.jobComplete) {
-          if (!page.rows && page.errors?.length) throw providerError(bigQueryApi, 400, { errors: page.errors }, billingProjectId);
-          for (const row of page.rows ?? []) rows.push(row.f.map(cell => cell.v));
-          if (!page.pageToken) return rows;
-          if (seenPages.has(page.pageToken)) throw providerError(bigQueryApi, 400);
-          seenPages.add(page.pageToken);
-        } else {
-          if (++polls > 10) throw providerError(bigQueryApi, 504);
-          await delay(250);
-        }
-
-        if (!reference?.jobId) throw providerError(bigQueryApi, 400);
-        const search = new URLSearchParams({ timeoutMs: '2000' });
-        if (location) search.set('location', location);
-        if (page.jobComplete && page.pageToken) search.set('pageToken', page.pageToken);
-        page = await this.request<QueryPage>(
-          projectId, bigQueryApi, `${base}/queries/${encodeURIComponent(reference.jobId)}?${search}`, signal, {}, billingProjectId,
-        );
-      }
-    } catch (error) {
-      if (error instanceof BillingError && error.code === 'provider_timeout' && reference?.jobId) {
-        const search = new URLSearchParams(location ? { location } : {});
-        await this.request(
-          projectId, bigQueryApi, `${base}/jobs/${encodeURIComponent(reference.jobId)}/cancel?${search}`,
-          AbortSignal.timeout(2_000), { method: 'POST' },
-        ).catch(() => undefined);
-      }
-      throw error;
-    }
-  }
-
-  async readCosts({ projectId }: { projectId: string }, input: BillingExportConfigInput, invoiceMonth: string): Promise<BillingCosts> {
-    const { billingProjectId, datasetId, tableName } = parseBillingExportConfigInput({
-      billingProjectId: input?.billingProjectId, datasetId: input?.datasetId, tableName: input?.tableName,
-    });
-    const priorMonth = previousInvoiceMonth(invoiceMonth);
-    const table = '`' + [billingProjectId, datasetId, tableName].join('.') + '`';
-    const invoice = await this.query(projectId, billingProjectId, invoiceQuery(table),
-      { projectId, invoiceMonth, previousInvoiceMonth: priorMonth });
-    const daily = await this.query(projectId, billingProjectId, dailyQuery(table), { projectId });
-    return parseCosts([...invoice, ...daily], invoiceMonth, priorMonth);
   }
 }
