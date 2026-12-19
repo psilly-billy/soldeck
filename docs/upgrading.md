@@ -2,7 +2,7 @@
 
 Update Soldeck from **Settings → Updates** in the app when you run it with `pnpm start`, or follow the manual steps below to update by hand or go back if something goes wrong. Either path takes about five minutes.
 
-Soldeck notifies you in the sidebar and under **Settings → Updates** when a new release is available; update to tagged releases (such as `v0.1.0-alpha.4`) rather than tracking `main`.
+Soldeck notifies you in the sidebar and under **Settings → Updates** when a new release is available; update to tagged releases (such as `v0.1.0-alpha.5`) rather than tracking `main`.
 
 > **In short**
 > - **From the app:** open **Settings → Updates**, click **Update to <version>**, and confirm. Soldeck waits for running Google Cloud work, stops, backs up its database, installs the signed release, and restarts itself.
@@ -131,11 +131,11 @@ The backup does not include anything Soldeck records after you take it, so back 
 
 ```sh
 git fetch --tags
-git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0-alpha.4
-git -c gpg.ssh.allowedSignersFile=.github/allowed_signers merge --ff-only v0.1.0-alpha.4   # stays on your branch (usually main)
+git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0-alpha.5
+git -c gpg.ssh.allowedSignersFile=.github/allowed_signers merge --ff-only v0.1.0-alpha.5   # stays on your branch (usually main)
 ```
 
-Replace `v0.1.0-alpha.4` with the release you are updating to (see the [releases page](https://github.com/psilly-billy/soldeck/releases)). `git checkout v0.1.0-alpha.4` also works; it leaves you on a "detached HEAD", which Soldeck handles. Do not use `git pull`: it takes you to the newest code on `main`, which may not be released yet.
+Replace `v0.1.0-alpha.5` with the release you are updating to (see the [releases page](https://github.com/psilly-billy/soldeck/releases)). `git checkout v0.1.0-alpha.5` also works; it leaves you on a "detached HEAD", which Soldeck handles. Do not use `git pull`: it takes you to the newest code on `main`, which may not be released yet.
 
 The first command checks that the release is signed; it prints `Good "git" signature for soldeck-release@users.noreply.github.com`. If it prints anything else, stop and do not merge. A plain `git merge --ff-only` without the `-c` setting still works, but git then prints `error: gpg.ssh.allowedSignersFile needs to be configured` because it cannot check the signature by itself. (Updating from the app checks this against the keys of the version you already run, which is stronger.)
 

@@ -442,8 +442,10 @@ async function buildAndShoot(page: Page, settings: ShotServerSettings, shots: Sc
 
   // A project where the account can only look (written again: the first one may be older than 15 minutes).
   await makeReadOnly(settings.databaseUrl, READ_ONLY_PROJECT);
-  await openEnvironment(page, base, READ_ONLY_PROJECT);
+  const readOnlyUrl = await openEnvironment(page, base, READ_ONLY_PROJECT);
   await expect(page.getByText('Your Google account can only view this project')).toBeVisible(LONG);
+  // The levels per capability are on the project's Access & setup page; the Overview only says it once.
+  await openProjectTab(page, readOnlyUrl.replace(/\/environments\/.*$/, ''), 'Access & setup');
   const missing = page.getByText("What's missing", { exact: true }).first();
   if (await missing.count()) await missing.click();
   await shots.take(page, 'access-read-only');

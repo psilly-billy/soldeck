@@ -2,11 +2,12 @@
 
 ## Unreleased
 
-- New guide: [Connect an AI agent to Soldeck](docs/ai-agents.md).
-- **Settings → AI agents** now sets up Claude Code, Codex CLI or Antigravity CLI for you: choose the tool in **Connect an agent** and Soldeck adds the connection to that tool's own settings, so you never copy the key or run a command. Revoking the key removes the connection again. **Another tool** shows the key and commands as before.
-- The Codex CLI setup command in **Settings → AI agents** now names the key variable `AGENT_KEY_FOR_SOLDECK`. The earlier name started with `SOLDECK_`, so `pnpm start` warned about an unknown setting once it was set.
-- [Upgrade Soldeck](docs/upgrading.md): the manual update now checks the release signature before merging, and the steps match the real order (backup, then build).
+## 0.1.0-alpha.5 — 2026-12-19
 
+- New guide: [Connect an AI agent to Soldeck](docs/ai-agents.md).
+- **Soldeck settings → AI agents** now sets up Claude Code, Codex CLI or Antigravity CLI for you: choose the tool in **Connect an agent** and Soldeck adds the connection to that tool's own settings, so you never copy the key or run a command. Revoking the key removes the connection again. **Another tool** shows the key and commands as before.
+- The Codex CLI setup command in **Soldeck settings → AI agents** now names the key variable `AGENT_KEY_FOR_SOLDECK`. The earlier name started with `SOLDECK_`, so `pnpm start` warned about an unknown setting once it was set.
+- [Upgrade Soldeck](docs/upgrading.md): the manual update now checks the release signature before merging, and the steps match the real order (backup, then build).
 - A change that waits for approval now shows a plain summary above the preview: what it creates, changes and deletes, which services the internet can reach, and the approximate monthly cost. The preview is no longer cut off while it waits, so no cost line is out of sight. A change to several resources says so in its heading.
 - Dialogs taller than the window keep their title and buttons in view while the middle scrolls. Before, the database delete dialog hid Cancel and Delete below the edge.
 - The project map no longer calls a service that needs a Google sign-in a "Public endpoint". It says "Sign-in required", or "Sign-in unknown" for a service Soldeck does not manage.
