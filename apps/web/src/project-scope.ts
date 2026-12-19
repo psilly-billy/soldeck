@@ -135,6 +135,10 @@ const NOT_AN_ID = (what: string): ParameterRule => ({ exempt: `Not an id: ${what
  * parity.test.ts walks the route and page files and fails for a segment that has no rule here.
  */
 export const ADDRESS_TEMPLATES: readonly (readonly [template: string, rules: Readonly<Record<string, ParameterRule>>])[] = [
+  ['/api/agent-keys/[id]', {
+    id: { exempt: 'The id of an agent key, kept in a file and not in the database. Its handler answers a missing key and a key of a hidden project alike.' },
+  }],
+  ['/api/agent-proposals/[id]', { id: ['agent_proposals'] }],
   ['/api/application-deletions/[id]', { id: ['application_deletions'] }],
   ['/api/applications/[id]', { id: APPLICATION }],
   ['/api/audit-log/[id]', {
@@ -273,6 +277,9 @@ export const PARAMETER_DECISIONS: readonly ParameterDecision[] = [
 
   // Body fields (JSON keys at any depth, and form fields) that name the row to act on or with.
   { where: 'body', name: 'cloudTargetId', kind: 'address', tables: CLOUD_TARGET, reason: 'The project to create something in.' },
+  { where: 'body', name: 'projectId', on: ['/api/agent-keys'], kind: 'address', tables: CLOUD_TARGET, reason: 'The one project an agent key is for.' },
+  { where: 'body', name: 'changeId', on: ['/api/agent-proposals'], kind: 'address', tables: ['structural_changes'],
+    reason: 'The change a proposal became, recorded on it.' },
   { where: 'body', name: 'applicationId', kind: 'address', tables: APPLICATION, reason: 'The Application to act on.' },
   { where: 'body', name: 'environmentId', kind: 'address', tables: ENVIRONMENT, reason: 'The Environment to act in.' },
   { where: 'body', name: 'targetEnvironmentId', kind: 'address', tables: ENVIRONMENT, reason: 'The Environment a copy or a move goes to.' },

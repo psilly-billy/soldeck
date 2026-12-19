@@ -117,6 +117,10 @@ export async function seedProject(pool: Pool, boss: unknown, organizationId: str
     [organizationId, target.id, discovery, `key-${randomUUID().slice(0, 8)}`, name('drift')]),
     cloud_audits: await one(`INSERT INTO cloud_audits (organization_id, cloud_target_id, status)
       VALUES ($1, $2, 'succeeded') RETURNING id`, [organizationId, target.id]),
+    agent_proposals: await one(`INSERT INTO agent_proposals
+        (organization_id, agent_key_id, agent_name, cloud_target_id, environment_id, service_name, settings, status)
+      VALUES ($1, 'walk-key', 'walk agent', $2, $3, $4, '{}'::jsonb, 'waiting') RETURNING id`,
+    [organizationId, target.id, environment.id, name('svc')]),
     iam_mutation_requests: await one(`INSERT INTO iam_mutation_requests
         (id, organization_id, cloud_target_id, request_id, payload_hash, action, status, actor, execution_principal,
          protected_confirmations, correlation_id, created_at)
