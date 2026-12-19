@@ -13,7 +13,7 @@ import {
 } from '@soldeck/core';
 import { FREE_TRIAL_CONDITIONAL_TEXT } from '@/lib/first-time-setup';
 import { ElapsedTime, RelativeTime } from '@/components/relative-time';
-import { Sensitive } from '@/components/sensitive';
+import { Sensitive, SensitiveProjectText } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { errorMessage, isAbortError } from '@/lib/api';
@@ -144,6 +144,7 @@ export function AuditItemRows({
   liveDatabaseStates?: Readonly<Record<string, LiveDatabaseState>>;
   className?: string;
 }) {
+  const { target } = useWorkspace();
   if (items.length === 0) {
     return <p className={cn('px-4 py-3 text-[13px] text-muted-foreground sm:px-5', className)}>This cost scan found no resources.</p>;
   }
@@ -173,7 +174,7 @@ export function AuditItemRows({
             )}
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="min-w-0 break-all font-mono text-[13px] font-medium leading-5 text-foreground">{item.nativeName}</span>
+                <span className="min-w-0 break-all font-mono text-[13px] font-medium leading-5 text-foreground"><SensitiveProjectText text={item.nativeName} projectId={target.projectId} /></span>
                 {system ? <SystemBadge reason={system.reason} label={system.label} /> : <OriginBadge origin={item.ownership} />}
                 <StatusBadge status={itemStatus} />
               </div>

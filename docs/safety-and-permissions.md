@@ -177,7 +177,7 @@ This keeps one person's projects out of another person's view on a shared comput
 ![The Soldeck settings page: the signed-in Google account, blurred, and the two Privacy on screen switches](images/privacy.png)
 
 - **Hide sensitive details** is on by default. It blurs email addresses, account and organisation IDs, local file paths, database addresses and GitHub account names.
-- **Also hide project IDs** is off by default. It blurs project IDs and removes them from the page title in the browser tab.
+- **Also hide project IDs** is off by default. It blurs project IDs, also inside names and addresses (a bucket called `<project>-tfstate`, a `gs://` address), and the part of a Cloud Run address that identifies the project, and removes them from the page title in the browser tab.
 - Click a blurred value, or focus it and press Enter or Space, to show it. Click it again to hide it.
 - A blurred value inside a button, link or menu item cannot be clicked on its own. Hold Alt while you point at it, or while its button has keyboard focus.
 - The copy button next to a blurred value copies the real value.

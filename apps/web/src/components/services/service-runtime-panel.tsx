@@ -1,7 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
-import { Sensitive, SensitiveServiceAccount } from '@/components/sensitive';
+import { SensitiveProjectText, SensitiveServiceAccount } from '@/components/sensitive';
 import { Panel } from '@/components/workspace/primitives';
 import type { ExternalResourceRevisionOrExecution } from '@soldeck/core';
 import { revisionImageLabel, runningImageLabel } from '@/lib/image-reference';
@@ -59,19 +58,9 @@ export function ServiceRuntimePanel({ overview, target, region, serviceName, dep
     <h2 className="text-sm font-semibold tracking-tight text-foreground">Runtime configuration (checked in GCP)</h2>
     <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
       {runtimeFacts.map(([label, value]) => {
-        let rendered: ReactNode = value;
-        if (label === 'Service account' && overview.serviceAccount) {
-          rendered = <SensitiveServiceAccount email={overview.serviceAccount} className="break-all" />;
-        } else if (label === 'Full resource name' && value.includes(target.projectId)) {
-          const idx = value.indexOf(target.projectId);
-          rendered = (
-            <>
-              {value.slice(0, idx)}
-              <Sensitive value={target.projectId} what="project ID" kind="project-id" />
-              {value.slice(idx + target.projectId.length)}
-            </>
-          );
-        }
+        const rendered = label === 'Service account' && overview.serviceAccount
+          ? <SensitiveServiceAccount email={overview.serviceAccount} className="break-all" />
+          : <SensitiveProjectText text={value} projectId={target.projectId} />;
         return (
           <div key={label} className="min-w-0">
             <dt className="text-[11px] text-muted-foreground">{label}</dt>

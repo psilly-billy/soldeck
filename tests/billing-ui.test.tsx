@@ -16,7 +16,8 @@ vi.mock('@/components/workspace/iam-context', () => ({
   useIam: useIamMock,
 }));
 
-import { BillingTab } from '../apps/web/src/components/workspace/billing-tab';
+import { AuditItemRows, BillingTab } from '../apps/web/src/components/workspace/billing-tab';
+import { SensitiveProvider } from '../apps/web/src/components/sensitive';
 import { ViewerContext } from '../apps/web/src/components/started-by';
 
 afterEach(() => {
@@ -403,5 +404,22 @@ describe('BillingTab', () => {
     });
     view.rerender(<BillingTab />);
     expect(screen.queryByText('The latest cost scan failed')).toBeNull();
+  });
+});
+
+describe('AuditItemRows with "Also hide project IDs" on', () => {
+  it('hides the project ID inside a bucket name and keeps the rest readable', () => {
+    useWorkspaceMock.mockReturnValue({ target: { id: 'target-1', projectId: 'example-project' } });
+    const { container } = render(
+      <SensitiveProvider initialPreferences={{ hideSensitive: true, hideProjectIds: true }}>
+        <AuditItemRows items={[{
+          resourceType: 'bucket', nativeName: 'example-project-tfstate', region: 'europe-west1', ownership: 'external',
+          billable: true, estimatedMonthlyUsd: 1, driftOrOrphan: false,
+        }]} />
+      </SensitiveProvider>,
+    );
+    container.querySelectorAll('[data-sensitive-sizer], [data-sensitive-decoy]').forEach(node => node.remove());
+    expect(container.textContent).toContain('-tfstate');
+    expect(container.textContent).not.toContain('example-project');
   });
 });

@@ -18,6 +18,7 @@ import { buttonVariants } from '@/components/ui/button';
 import { ExternalDeleteAction, ExternalDeleteDialog, useExternalDeleteReason } from '@/components/workspace/external-delete-dialog';
 import { deleteActionLabel } from '@/components/workspace/model';
 import { RemoveResourceDialog } from '@/components/workspace/remove-resource-dialog';
+import { Sensitive } from '@/components/sensitive';
 import { InlineAlert, Panel, StatusPill } from '@/components/workspace/primitives';
 import { ResourceFormSheet } from '@/components/workspace/resource-form-sheet';
 import { Toaster } from '@/components/workspace/toaster';
@@ -454,7 +455,7 @@ function JobDetailBody({
       badges={detail.protectedEnvironments.length > 0 ? <StatusPill tone="warning">Protected</StatusPill> : undefined}
       meta={(
         <>
-          <span>Project <span className="font-mono text-foreground">{detail.projectId}</span></span>
+          <span>Project <span className="font-mono text-foreground"><Sensitive value={detail.projectId} what="project ID" kind="project-id" /></span></span>
           <span aria-hidden="true">·</span>
           <span>Region <span className="font-mono text-foreground">{detail.region}</span></span>
         </>

@@ -29,6 +29,7 @@ import {
   sensitiveCookieName,
   serializeSensitiveCookie,
   splitGitHubRepository,
+  splitProjectText,
   splitServiceAccountEmail,
   type SensitivePreferences,
 } from '@/lib/sensitive-preferences';
@@ -576,6 +577,33 @@ export function SensitiveGitHubRepo({
       {parts.repoSuffix}
     </span>
   );
+}
+
+/**
+ * Text that may name the project (a bucket name, a resource name, a `gs://` or run.app address, a
+ * sentence): the project ID and number in it, and the project's part of a Cloud Run address, follow
+ * "Also hide project IDs" (`splitProjectText`); the rest is shown as it is.
+ */
+export function SensitiveProjectText({
+  text,
+  projectId,
+  projectNumber,
+  interactive = true,
+  className,
+}: {
+  text: string;
+  projectId?: string | null;
+  projectNumber?: string | null;
+  interactive?: boolean;
+  className?: string;
+}) {
+  const { hideProjectIds } = useSensitivePreferences();
+  const parts = hideProjectIds && text ? splitProjectText(text, projectId, projectNumber) : [];
+  if (!parts.some(part => part.what)) return className ? <span className={className}>{text}</span> : <>{text}</>;
+  const rendered = parts.map((part, index) => (part.what
+    ? <Sensitive key={index} value={part.text} what={part.what} kind="project-id" interactive={interactive} />
+    : part.text));
+  return className ? <span className={className}>{rendered}</span> : <>{rendered}</>;
 }
 
 const EMAIL_IN_TEXT = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;

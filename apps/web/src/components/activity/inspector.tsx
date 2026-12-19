@@ -24,7 +24,7 @@ import { useWaitingForWorker, waitingStatus, WorkerWaitNote } from '@/components
 import { cn } from 'cn';
 import type { AuditLogEntry, Deployment, OperationRecord } from '@soldeck/core';
 import { RelativeTime } from '@/components/relative-time';
-import { Sensitive } from '@/components/sensitive';
+import { Sensitive, SensitiveProjectText } from '@/components/sensitive';
 import { StartedByText } from '@/components/started-by';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -125,13 +125,14 @@ function SectionLabel({ children }: { children: ReactNode }) {
   return <h3 className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{children}</h3>;
 }
 
-function ActionLink({ link, className }: { link: InspectorLink; className?: string }) {
+function ActionLink({ link, className, projectId }: { link: InspectorLink; className?: string; projectId?: string | null }) {
   const consoleHref = useConsoleHref();
+  const label = <SensitiveProjectText text={link.label} projectId={projectId} interactive={false} />;
   if (link.removed) {
     // The page is gone: say so instead of linking to a 404.
     return (
       <span className={cn('inline-flex w-fit items-center gap-1 text-muted-foreground', className)} data-removed-link="">
-        {link.label} {removedSuffix(link.removed)}
+        {label} {removedSuffix(link.removed)}
       </span>
     );
   }
@@ -139,7 +140,7 @@ function ActionLink({ link, className }: { link: InspectorLink; className?: stri
     return (
       <>
         <a href={consoleHref(link.href)} target="_blank" rel="noreferrer" className={cn(LINK, 'inline-flex w-fit items-center gap-1', className)}>
-          {link.label}<ArrowUpRight size={12} aria-hidden="true" />
+          {label}<ArrowUpRight size={12} aria-hidden="true" />
         </a>
         {isAccountPage(link.href) && <GoogleAccountNote />}
       </>
@@ -147,14 +148,14 @@ function ActionLink({ link, className }: { link: InspectorLink; className?: stri
   }
   return (
     <Link href={link.href} className={cn(LINK, 'inline-flex w-fit items-center gap-1', className)}>
-      {link.label}<ArrowUpRight size={12} aria-hidden="true" />
+      {label}<ArrowUpRight size={12} aria-hidden="true" />
     </Link>
   );
 }
 
 /** Raw detail for people who need it. Collapsed by default. */
-function TechnicalDetails({ view, stages, children }: {
-  view: InspectorView; stages?: LiveItem['steps'] | null; children?: ReactNode;
+function TechnicalDetails({ view, stages, children, projectId }: {
+  view: InspectorView; stages?: LiveItem['steps'] | null; children?: ReactNode; projectId?: string | null;
 }) {
   const { facts, data, logs } = view.technical;
   return (
@@ -175,7 +176,7 @@ function TechnicalDetails({ view, stages, children }: {
             {facts.map(item => (
               <div key={item.label} className="grid gap-0.5 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-3">
                 <dt className="text-muted-foreground">{item.label}</dt>
-                <dd className="min-w-0 whitespace-pre-wrap break-all font-mono text-foreground">{item.value}</dd>
+                <dd className="min-w-0 whitespace-pre-wrap break-all font-mono text-foreground"><SensitiveProjectText text={item.value} projectId={projectId} /></dd>
               </div>
             ))}
           </dl>
@@ -199,8 +200,10 @@ function TechnicalDetails({ view, stages, children }: {
 }
 
 /** The shared layout. `actions` sit under the status; `technical` extends Technical details. */
-export function InspectorBody({ view, notice, actions, technical, stages }: {
+export function InspectorBody({ view, notice, actions, technical, stages, projectId }: {
   view: InspectorView;
+  /** The GCP project ID, hidden in link labels and facts under "Also hide project IDs". */
+  projectId?: string | null;
   notice?: ReactNode;
   actions?: ReactNode;
   technical?: ReactNode;
@@ -216,7 +219,7 @@ export function InspectorBody({ view, notice, actions, technical, stages }: {
         </div>
         {waiting && <WorkerWaitNote />}
         {view.summary && <p className="text-[13px] leading-relaxed text-foreground">{view.summary}</p>}
-        {view.nextAction && <ActionLink link={view.nextAction} className="text-[13px] font-medium" />}
+        {view.nextAction && <ActionLink link={view.nextAction} projectId={projectId} className="text-[13px] font-medium" />}
       </div>
 
       {view.failure && (
@@ -226,7 +229,7 @@ export function InspectorBody({ view, notice, actions, technical, stages }: {
           <p className="text-[13px] leading-relaxed text-muted-foreground">
             <span className="font-medium text-foreground">Next step: </span>{view.failure.nextStep}
           </p>
-          {view.failure.action && <ActionLink link={view.failure.action} className="text-[13px] font-medium" />}
+          {view.failure.action && <ActionLink link={view.failure.action} projectId={projectId} className="text-[13px] font-medium" />}
         </section>
       )}
 
@@ -238,13 +241,13 @@ export function InspectorBody({ view, notice, actions, technical, stages }: {
           <SectionLabel>Related</SectionLabel>
           <ul className="grid gap-1 text-[13px]">
             {view.links.map(link => (
-              <li key={`${link.href}-${link.label}-${link.removed ?? ''}`}><ActionLink link={link} /></li>
+              <li key={`${link.href}-${link.label}-${link.removed ?? ''}`}><ActionLink link={link} projectId={projectId} /></li>
             ))}
           </ul>
         </div>
       )}
 
-      <TechnicalDetails view={view} stages={stages}>{technical}</TechnicalDetails>
+      <TechnicalDetails view={view} stages={stages} projectId={projectId}>{technical}</TechnicalDetails>
     </div>
   );
 }
@@ -407,6 +410,7 @@ function OperationContent({ id, valid, hint, projectId, onChanged }: {
       {loaded.error && <div className="px-5 pt-4"><InlineAlert>{loaded.error}</InlineAlert></div>}
       <InspectorBody
         view={view}
+        projectId={projectId ?? hint.event?.project?.projectId}
         notice={cleanup && (cleanup.status === 'pending' || cleanup.status === 'failed') ? (
           <div role="status" className="rounded-xl border border-warning/30 bg-warning/[0.07] p-3 text-xs text-foreground">
             <p className="font-medium">
@@ -491,6 +495,7 @@ function DeploymentContent({ id, valid, hint, context }: {
       {loaded.error && <div className="px-5 pt-4"><InlineAlert>{loaded.error}</InlineAlert></div>}
       <InspectorBody
         view={view}
+        projectId={hint.event?.project?.projectId}
         stages={live?.steps}
         actions={context?.renderActions?.(deployment)}
         technical={<DeploymentDiagnosticsPanel deploymentId={deployment.id} />}
@@ -583,6 +588,7 @@ function ActivityContent({ id, valid, local, hint, mapEvent }: {
       {loaded.error && <div className="px-5 pt-4"><InlineAlert>{loaded.error}</InlineAlert></div>}
       <InspectorBody
         view={view}
+        projectId={event.project?.projectId}
         stages={live?.steps}
         notice={live ? <LiveSummary live={live} /> : null}
         technical={(

@@ -1,13 +1,14 @@
 'use client';
 
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight, ArrowUpRight, Box, Cable, Cloud, CloudCog, Database, DoorOpen, FolderClosed, Globe2, KeyRound, Layers3,
   Maximize, Minus, Network, Plus, RadioTower, RefreshCw, Route, Search, Server, Shield, Waypoints, X, type LucideIcon,
 } from 'lucide-react';
 import { isApiNotEnabledCoverage, isArchitectureCoverageGap, isCompleteArchitectureCoverage, type OperationRecord, type ProjectArchitecture } from '@soldeck/core';
-import { Sensitive } from '@/components/sensitive';
+import { Sensitive, SensitiveProjectText, useSensitivePreferences } from '@/components/sensitive';
+import { maskProjectText } from '@/lib/sensitive-preferences';
 import { Button } from '@/components/ui/button';
 import { projectHref } from '@/lib/workspace-urls';
 import type { WorkspaceResource } from './model';
@@ -71,6 +72,20 @@ function readable(value: string) {
 
 function describe(kind: string) {
   return kinds[kind] ?? [readable(kind), Box, 'network'] as const;
+}
+
+/** The project on the map: names on it (a bucket called `<project>-tfstate`) hide its ID under "Also hide project IDs". */
+const MapProject = createContext('');
+
+function NodeName({ name }: { name: string }) {
+  return <SensitiveProjectText text={name} projectId={useContext(MapProject)} interactive={false} />;
+}
+
+/** The same for tooltips and spoken labels. */
+function useMaskName(): (name: string) => string {
+  const { hideProjectIds } = useSensitivePreferences();
+  const projectId = useContext(MapProject);
+  return name => (hideProjectIds ? maskProjectText(name, projectId) : name);
 }
 
 function plainLabel(item: MapItem) {
@@ -150,6 +165,7 @@ function Shape({ position, origin, layout, active, dimmed, matchingCount, expand
   matchingCount?: number; expanded: boolean; controls?: string; onActivate: () => void; onFocus: () => void; nodeRef: (element: HTMLButtonElement | null) => void;
 }) {
   const { item } = position;
+  const mask = useMaskName();
   const [type, Icon, tone] = describe(item.kind);
   const label = plainLabel(item);
   const group = !item.node;
@@ -159,17 +175,17 @@ function Shape({ position, origin, layout, active, dimmed, matchingCount, expand
     ? (matchingCount && matchingCount > 0 ? `${matchingCount} matching ${matchingCount === 1 ? 'resource' : 'resources'}` : `${item.members.length} discovered`)
     : item.kind === 'subnet'
       ? ['Subnet', item.node?.region].filter(Boolean).join(' · ')
-      : item.title;
+      : <NodeName name={item.title} />;
   return <button type="button" className="architecture-shape" style={bounds(position, origin)}
     data-architecture-node={item.id} data-tone={tone} data-layout={layout} data-primary={item.zone === 'workloads' || undefined}
     data-dimmed={dimmed || undefined} data-matched={matchingCount && matchingCount > 0 ? 'true' : undefined} data-stale={stale || undefined}
-    aria-label={group ? `${label}, ${item.members.length} resources` : item.kind === 'internet' ? item.title : `${item.title}, ${type}`}
+    aria-label={group ? `${label}, ${item.members.length} resources` : item.kind === 'internet' ? item.title : `${mask(item.title)}, ${type}`}
     aria-pressed={group ? undefined : active} aria-expanded={group ? expanded : undefined} aria-controls={controls}
-    title={stale ? 'Includes earlier observations' : item.title}
+    title={stale ? 'Includes earlier observations' : mask(item.title)}
     ref={nodeRef} onClick={onActivate} onFocus={onFocus}>
     <span className="architecture-glyph"><Icon aria-hidden="true" />{group && <i>{item.members.length}</i>}</span>
     <span className="architecture-shape-copy">
-      <strong>{item.kind === 'subnet' ? item.title : label}</strong>
+      <strong>{item.kind === 'subnet' ? <NodeName name={item.title} /> : label}</strong>
       {item.kind !== 'internet' && <small>{metadata}</small>}
       {item.zone === 'workloads' && item.node?.region && <small className="architecture-shape-region">{item.node.region}</small>}
     </span>
@@ -237,7 +253,7 @@ function NetworkInventory({ position, network, topology, selected, matchedIds, h
           className="architecture-region-card">
           <h4 id={`${heading}-region-${index}`}>{region || 'Region unavailable'}{entries.length > 1 && <span> · {entries.length}</span>}</h4>
           {entries.map(({ node, ranges, workloads }) => entry(node, <>
-            <strong>{node.name}</strong>
+            <strong><NodeName name={node.name} /></strong>
             {ranges.length ? ranges.map(range => <code key={range}>{range}</code>) : <small>IP range unavailable</small>}
             {workloads > 0 && <small>{workloads} discovered {workloads === 1 ? 'workload' : 'workloads'} linked</small>}
           </>))}
@@ -274,7 +290,7 @@ function SelectionDetails({
   return <aside className="architecture-detail" aria-label="Architecture details">
     <div className="architecture-detail-title">
       <Icon size={22} aria-hidden="true" />
-      <div><span>{type}</span><h3>{node.name}</h3></div>
+      <div><span>{type}</span><h3><NodeName name={node.name} /></h3></div>
       <button type="button" aria-label="Close details" onClick={onClose}><X size={17} /></button>
     </div>
     {nodeStatus && <div className="mt-1"><StatusBadge status={nodeStatus} /></div>}
@@ -306,7 +322,7 @@ function SelectionDetails({
         <div className="architecture-trace-row">
           <button type="button" onClick={() => onSelect(row.neighbor.id)}
             aria-label={`Incoming from ${row.neighbor.name}, ${row.edge.label}`}>
-            <ArrowRight size={13} aria-hidden="true" />{row.neighbor.name}
+            <ArrowRight size={13} aria-hidden="true" /><NodeName name={row.neighbor.name} />
           </button>
           <span className="architecture-trace-pill">{row.pill}</span>
         </div>
@@ -322,7 +338,7 @@ function SelectionDetails({
         <div className="architecture-trace-row">
           <button type="button" onClick={() => onSelect(row.neighbor.id)}
             aria-label={`Outgoing to ${row.neighbor.name}, ${row.edge.label}`}>
-            <ArrowRight size={13} aria-hidden="true" />{row.neighbor.name}
+            <ArrowRight size={13} aria-hidden="true" /><NodeName name={row.neighbor.name} />
           </button>
           <span className="architecture-trace-pill">{row.pill}</span>
         </div>
@@ -335,7 +351,7 @@ function SelectionDetails({
     {collapsedLinks.length > 0 && <details>
       <summary>Routing evidence · Via {collapsedLinks.reduce((sum, link) => sum + link.paths.length, 0)} configured routing {collapsedLinks.reduce((sum, link) => sum + link.paths.length, 0) === 1 ? 'path' : 'paths'}</summary>
       {collapsedLinks.flatMap(link => link.paths.map(path => <ol key={linkEvidenceKey(path)}>
-        {path.map(edge => <li key={edgeKey(edge)}><small>{topology.layout.nodes.get(edge.from)?.name} → {topology.layout.nodes.get(edge.to)?.name} · {edge.evidence}</small></li>)}
+        {path.map(edge => <li key={edgeKey(edge)}><small><NodeName name={topology.layout.nodes.get(edge.from)?.name ?? ''} /> → <NodeName name={topology.layout.nodes.get(edge.to)?.name ?? ''} /> · {edge.evidence}</small></li>)}
       </ol>))}
     </details>}
     {(node.source || node.observedAt || Object.keys(node.details ?? {}).length > 0) && <details>
@@ -656,7 +672,7 @@ function ArchitectureSnapshot({
       </div>
       {selectedNode && (
         <span className="architecture-tracing-indicator">
-          Tracing <strong className="font-mono">{selectedNode.name}</strong>
+          Tracing <strong className="font-mono"><NodeName name={selectedNode.name} /></strong>
           <button type="button" onClick={clear}>Clear trace</button>
         </span>
       )}
@@ -708,7 +724,7 @@ function ArchitectureSnapshot({
         {searchOpen && search && <div className="architecture-search-results" aria-label="Search results">
           {!matches.length && <p>No matching resources</p>}
           {matches.slice(0, 12).map(node => <button type="button" key={node.id} onClick={() => reveal(node.id)}>
-            <strong>{node.name}</strong><span>{[describe(node.kind)[0], node.region].filter(Boolean).join(' · ')}</span>
+            <strong><NodeName name={node.name} /></strong><span>{[describe(node.kind)[0], node.region].filter(Boolean).join(' · ')}</span>
           </button>)}
           {matches.length > 12 && <p>{matches.length} matches. Add a name or region to narrow the search.</p>}
         </div>}
@@ -835,7 +851,9 @@ export function ProjectArchitectureMap({
       <span>{architecture ? 'Could not refresh discovery. Showing the last loaded snapshot.' : 'Could not load project discovery.'} {loadError}</span>
       {onRetry && <Button type="button" size="xs" variant="outline" onClick={onRetry}>Retry</Button>}
     </div>}
-    {architecture?.nodes.length ? <ArchitectureSnapshot key={architecture.projectId} architecture={architecture} targetId={targetId} environmentId={environmentId} resources={resources} operations={operations} liveDatabaseStates={liveDatabaseStates} drift={drift} onOpenAttention={onOpenAttention} /> : <>
+    {architecture?.nodes.length ? <MapProject.Provider value={architecture.projectId}>
+      <ArchitectureSnapshot key={architecture.projectId} architecture={architecture} targetId={targetId} environmentId={environmentId} resources={resources} operations={operations} liveDatabaseStates={liveDatabaseStates} drift={drift} onOpenAttention={onOpenAttention} />
+    </MapProject.Provider> : <>
       <EmptyState icon={<Network size={18} aria-hidden="true" />}
         title={!ready ? 'Loading project topology' : loadError ? 'Project topology unavailable' : architecture ? 'No topology resources discovered' : 'No architecture snapshot yet'}
         description={!ready || loadError ? undefined : onSync ? 'Sync to load this project’s topology and configuration links.' : 'Connect this project to load its topology.'} />

@@ -12,6 +12,8 @@ import {
 } from '@soldeck/core';
 import { BackupConfirmDialog, backupStoppedReason } from '@/components/databases/backup-confirm';
 import { RelativeTime } from '@/components/relative-time';
+import { useSensitivePreferences } from '@/components/sensitive';
+import { maskProjectText } from '@/lib/sensitive-preferences';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
@@ -49,6 +51,7 @@ export function Backups({ data, liveBackups, liveBackupsError, sourceProjectId, 
   busy: boolean;
 }) {
   const { target: cloudTarget, environment, environments, resources } = useWorkspace();
+  const { hideProjectIds } = useSensitivePreferences();
   const projectEnvironments = environments && environments.length > 0 ? environments : [environment];
   const siblingEnvironments = projectEnvironments.filter(item => item.id !== environment.id);
   const siblingEnvKey = siblingEnvironments.map(item => item.id).join(',');
@@ -56,8 +59,8 @@ export function Backups({ data, liveBackups, liveBackupsError, sourceProjectId, 
   const [siblingRestoreTargets, setSiblingRestoreTargets] = useState<
     Array<{ resource: WorkspaceResource; environmentId: string; environmentName: string }>
   >([]);
-  const [cloneEnvChoices, setCloneEnvChoices] = useState<Array<{ id: string; label: string }>>(() =>
-    projectEnvironments.map(env => ({ id: env.id, label: `${cloudTarget.projectId} / ${env.name}` })),
+  const [cloneEnvChoices, setCloneEnvChoices] = useState<Array<{ id: string; label: string; projectId: string }>>(() =>
+    projectEnvironments.map(env => ({ id: env.id, label: `${cloudTarget.projectId} / ${env.name}`, projectId: cloudTarget.projectId })),
   );
 
   // Load managed databases from sibling environments in the same GCP project so backups can be restored across environments.
@@ -112,7 +115,7 @@ export function Backups({ data, liveBackups, liveBackupsError, sourceProjectId, 
 
   // Load connected environments in the same region across the organization for cross-environment cloning.
   useEffect(() => {
-    const fallback = projectEnvironments.map(env => ({ id: env.id, label: `${cloudTarget.projectId} / ${env.name}` }));
+    const fallback = projectEnvironments.map(env => ({ id: env.id, label: `${cloudTarget.projectId} / ${env.name}`, projectId: cloudTarget.projectId }));
     setCloneEnvChoices(fallback);
     const controller = new AbortController();
     const opts = { signal: controller.signal };
@@ -129,14 +132,14 @@ export function Backups({ data, liveBackups, liveBackupsError, sourceProjectId, 
       );
       if (controller.signal.aborted) return;
       const seen = new Set<string>(fallback.map(item => item.id));
-      const extras: Array<{ id: string; label: string }> = [];
+      const extras: Array<{ id: string; label: string; projectId: string }> = [];
       for (const env of envLists.flat()) {
         if (seen.has(env.id)) continue;
         const targetInfo = targetById.get(env.cloudTargetId);
         if (!targetInfo) continue;
         if (resource.region && targetInfo.defaultRegion && targetInfo.defaultRegion !== resource.region) continue;
         seen.add(env.id);
-        extras.push({ id: env.id, label: `${targetInfo.projectId} / ${env.name}` });
+        extras.push({ id: env.id, label: `${targetInfo.projectId} / ${env.name}`, projectId: targetInfo.projectId });
       }
       if (extras.length > 0) {
         setCloneEnvChoices([...fallback, ...extras]);
@@ -356,7 +359,7 @@ export function Backups({ data, liveBackups, liveBackupsError, sourceProjectId, 
           <Field label="Target environment">
             <NativeSelect value={cloneTargetEnvId} onChange={event => setCloneTargetEnvId(event.target.value)} required>
               {cloneEnvChoices.map(choice => (
-                <NativeSelectOption key={choice.id} value={choice.id}>{choice.label}</NativeSelectOption>
+                <NativeSelectOption key={choice.id} value={choice.id}>{hideProjectIds ? maskProjectText(choice.label, choice.projectId) : choice.label}</NativeSelectOption>
               ))}
             </NativeSelect>
           </Field>

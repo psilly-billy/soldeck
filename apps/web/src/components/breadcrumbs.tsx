@@ -4,7 +4,7 @@ import { Fragment, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { cn } from 'cn';
-import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
+import { Sensitive, SensitiveProjectText, useSensitivePreferences } from '@/components/sensitive';
 import { PROJECT_NOUN } from '@/lib/ui-labels';
 import { workspaceHref } from '@/lib/workspace-urls';
 
@@ -67,7 +67,7 @@ export function Breadcrumbs({ project, projectHref, environment, environmentSlot
                   <span aria-current="page" className={cn('min-w-0 break-all font-medium text-foreground', crumb.mono && 'font-mono')}>
                     {crumb.sensitiveProjectId
                       ? <Sensitive value={crumb.label} what="project ID" kind="project-id" />
-                      : crumb.label}
+                      : <SensitiveProjectText text={crumb.label} projectId={project.projectId} />}
                   </span>
                 ) : crumb.href ? (
                   <Link
@@ -77,13 +77,13 @@ export function Breadcrumbs({ project, projectHref, environment, environmentSlot
                   >
                     {crumb.sensitiveProjectId
                       ? <Sensitive value={crumb.label} what="project ID" kind="project-id" interactive={false} />
-                      : crumb.label}
+                      : <SensitiveProjectText text={crumb.label} projectId={project.projectId} interactive={false} />}
                   </Link>
                 ) : (
                   <span className={cn('min-w-0 break-all', crumb.mono && 'font-mono')}>
                     {crumb.sensitiveProjectId
                       ? <Sensitive value={crumb.label} what="project ID" kind="project-id" />
-                      : crumb.label}
+                      : <SensitiveProjectText text={crumb.label} projectId={project.projectId} />}
                   </span>
                 )}
               </li>

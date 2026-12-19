@@ -1,6 +1,7 @@
 'use client';
 
 import { RelativeTime } from '@/components/relative-time';
+import { SensitiveProjectText } from '@/components/sensitive';
 import { StatusPill } from '@/components/workspace/primitives';
 import type { RecordsCopyStatus } from '@soldeck/db';
 
@@ -12,7 +13,7 @@ const INFORMATION = new Set(['no_bucket', 'fake_cloud', 'torn_down']);
  * Soldeck last saved this environment's records into its records bucket, or why it could not,
  * with the fix.
  */
-export function RecordsCopyLineView({ status }: { status: RecordsCopyStatus }) {
+export function RecordsCopyLineView({ status, projectId }: { status: RecordsCopyStatus; projectId?: string }) {
   const problem = status.problem;
   const tone = status.state === 'saved' ? 'success'
     : !problem ? 'neutral'
@@ -32,11 +33,11 @@ export function RecordsCopyLineView({ status }: { status: RecordsCopyStatus }) {
           <RelativeTime value={status.writtenAt} />
         </span>
       )}
-      {status.state === 'saved' && status.location && <span className="break-all font-mono text-[12px]">{status.location}</span>}
+      {status.state === 'saved' && status.location && <SensitiveProjectText text={status.location} projectId={projectId} className="break-all font-mono text-[12px]" />}
       {status.state === 'not_yet' && <span>Soldeck saves it within a minute while its worker runs.</span>}
       {problem && (
         <span className="basis-full">
-          {problem.message}
+          <SensitiveProjectText text={problem.message} projectId={projectId} />
           {problem.code === 'storage' && status.failures > 1 ? ` (${status.failures} attempts so far)` : ''}
         </span>
       )}

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Also hide project IDs** now also hides the project ID inside names and addresses (the Records copy line, bucket names on the map and Cost & Billing, full revision names, delete dialogs, tab titles) and the project's part of a Cloud Run address.
+
 ## 0.1.0-alpha.6 — 2026-12-19
 
 - Small layout fixes: the service form opened from an AI agent proposal is one tidy column, numbered from 1, and shows the start of the image address; agent setup commands no longer break inside a flag, and the dialog keeps its height when you switch tools; the approval card shows its "What this change does" heading; tall dialogs have a thin line under the title and above the buttons; proposal tables keep the same columns with or without the unchanged settings.

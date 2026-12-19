@@ -31,6 +31,7 @@ import { backupFromChoice, DatabaseBackupChoice, INITIAL_BACKUP_CHOICE, type Bac
 import type { Tone } from './model';
 import { InlineAlert, StatusPill } from './primitives';
 import { useWorkspace } from './workspace-context';
+import { SensitiveProjectText } from '@/components/sensitive';
 
 const ITEM_STATE: Record<ApplicationDeletionItemState, { label: string; tone: Tone }> = {
   waiting: { label: 'Waiting', tone: 'neutral' },
@@ -84,7 +85,7 @@ function EnvironmentProgress({ environment }: { environment: ApplicationDeletion
     <li className="grid min-w-0 gap-2 px-3 py-2.5" data-testid={`deletion-environment-${environment.name}`}>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <p className="min-w-0 break-words text-[13px] font-medium text-foreground">
-          {environment.name} <span className="font-normal text-muted-foreground">in {environment.projectName}</span>
+          {environment.name} <span className="font-normal text-muted-foreground">in <SensitiveProjectText text={environment.projectName} projectId={environment.projectId} /></span>
         </p>
         <StatusPill tone={ITEM_STATE[environment.state].tone}>
           {environment.state === 'deleted' && !environment.items.length ? 'Removed from Soldeck' : ITEM_STATE[environment.state].label}
@@ -105,7 +106,7 @@ function EnvironmentProgress({ environment }: { environment: ApplicationDeletion
             <li key={item.id} className="grid min-w-0 gap-0.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <span className="min-w-0 break-all text-foreground">
-                  <span className="text-muted-foreground">{countNoun(1, item.kind).slice(2)}</span> {item.name}
+                  <span className="text-muted-foreground">{countNoun(1, item.kind).slice(2)}</span> <SensitiveProjectText text={item.name} projectId={environment.projectId} />
                 </span>
                 <StatusPill tone={ITEM_STATE[item.state].tone}>{ITEM_STATE[item.state].label}</StatusPill>
               </div>
@@ -182,8 +183,8 @@ function DeletionProgress({ run, pending, error, onRetry, onCancel, onClose }: {
 }
 
 /** What will be deleted, grouped by environment and type, and everything the delete needs an answer to. */
-function DeletionReview({ preview, pending, error, onSubmit }: {
-  preview: ApplicationDeletionPreview; pending: boolean; error: string;
+function DeletionReview({ preview, projectId, pending, error, onSubmit }: {
+  preview: ApplicationDeletionPreview; projectId: string; pending: boolean; error: string;
   onSubmit: (body: Record<string, unknown>) => void;
 }) {
   const [text, setText] = useState('');
@@ -237,7 +238,7 @@ function DeletionReview({ preview, pending, error, onSubmit }: {
           <span className="grid size-7 shrink-0 place-items-center rounded-lg border border-destructive/25 bg-destructive/10 text-destructive">
             <TriangleAlert size={14} aria-hidden="true" />
           </span>
-          Delete {name} and everything in it?
+          Delete <SensitiveProjectText text={name} projectId={projectId} /> and everything in it?
         </DialogTitle>
         <DialogDescription>
           This deletes {plural(preview.totals.resources, 'resource')} in {plural(preview.totals.environments, 'environment')} from
@@ -259,7 +260,7 @@ function DeletionReview({ preview, pending, error, onSubmit }: {
           {preview.environments.map(environment => (
             <li key={environment.id} className="grid gap-2 px-3 py-2.5 text-[13px]" data-testid={`deletion-preview-${environment.name}`}>
               <p className="min-w-0 break-words font-medium text-foreground">
-                {environment.name} <span className="font-normal text-muted-foreground">in {environment.projectName}</span>
+                {environment.name} <span className="font-normal text-muted-foreground">in <SensitiveProjectText text={environment.projectName} projectId={environment.projectId} /></span>
                 {environment.protectionTier === 'protected' && <span className="font-normal text-warning"> (protected)</span>}
               </p>
               {!environment.hasCloudResources && (
@@ -306,7 +307,7 @@ function DeletionReview({ preview, pending, error, onSubmit }: {
             <ul className="grid gap-0.5">
               {withObjects.map(bucket => (
                 <li key={`${bucket.environmentName}/${bucket.name}`} className="break-all">
-                  {bucket.name}: {bucket.contents === 'unknown'
+                  <SensitiveProjectText text={bucket.name} projectId={projectId} />: {bucket.contents === 'unknown'
                     ? 'may contain objects'
                     : `${bucket.moreObjects ? 'more than ' : ''}${plural(bucket.objectCount ?? 0, 'object')}`}
                 </li>
@@ -334,7 +335,7 @@ function DeletionReview({ preview, pending, error, onSubmit }: {
       <div className="grid gap-1.5">
         <label htmlFor={inputId} className="block text-xs font-medium text-muted-foreground">
           Type{' '}
-          <code className="break-all rounded-md border border-border bg-muted px-1 py-0.5 font-mono text-[11.5px] text-foreground">{name}</code>
+          <code className="break-all rounded-md border border-border bg-muted px-1 py-0.5 font-mono text-[11.5px] text-foreground"><SensitiveProjectText text={name} projectId={projectId} /></code>
           {' '}to confirm
         </label>
         <Input
@@ -486,7 +487,7 @@ export function DeleteApplication({ application }: { application: { id: string; 
           {active && <StatusPill tone={RUN_STATUS[active.status].tone}>{RUN_STATUS[active.status].label}</StatusPill>}
         </p>
         <p className="mt-1 max-w-2xl text-[13px] leading-relaxed text-muted-foreground">
-          Deletes everything <span className="break-all font-mono text-foreground">{application.name}</span> has in Google Cloud, in
+          Deletes everything <span className="break-all font-mono text-foreground"><SensitiveProjectText text={application.name} projectId={target.projectId} /></span> has in Google Cloud, in
           all of its environments, then removes it from Soldeck. You see the full list before anything is deleted.
         </p>
         {active?.status === 'incomplete' && (
@@ -505,7 +506,7 @@ export function DeleteApplication({ application }: { application: { id: string; 
       <ConfirmDialog
         open={open && simple}
         onOpenChange={next => { if (!next) close(); }}
-        title={`Delete ${application.name}?`}
+        title={<>Delete <SensitiveProjectText text={application.name} projectId={target.projectId} />?</>}
         description={(
           <>
             <p>Nothing of this application exists in Google Cloud, so nothing is deleted there.</p>
@@ -533,7 +534,7 @@ export function DeleteApplication({ application }: { application: { id: string; 
           ) : run?.status === 'cancelled' ? (
             <DeletionProgress run={run} pending={pending} error={error} onRetry={() => undefined} onCancel={() => undefined} onClose={close} />
           ) : preview && !simple ? (
-            <DeletionReview preview={preview} pending={pending} error={error} onSubmit={body => void start(body)} />
+            <DeletionReview preview={preview} projectId={target.projectId} pending={pending} error={error} onSubmit={body => void start(body)} />
           ) : null}
         </DialogContent>
       </Dialog>

@@ -15,7 +15,7 @@ import {
 } from '@/components/resource-detail/resource-detail-layout';
 import { useProjectAccess } from '@/components/project-access';
 import { RelativeTime } from '@/components/relative-time';
-import { Sensitive } from '@/components/sensitive';
+import { Sensitive, SensitiveProjectText } from '@/components/sensitive';
 import { ORIGIN_LABELS } from '@/lib/ui-labels';
 import { Button } from '@/components/ui/button';
 import { deployHref, projectHref, workspaceHref } from '@/lib/workspace-urls';
@@ -371,7 +371,7 @@ export function ServiceDetailBody({
               rel="noreferrer"
               className="inline-flex min-w-0 flex-1 items-center gap-1 break-all font-mono text-xs text-primary hover:underline"
             >
-              {serviceUrl}
+              <SensitiveProjectText text={serviceUrl} projectId={target.projectId} interactive={false} />
               <ArrowUpRight size={12} className="shrink-0" aria-hidden="true" />
             </a>
             <CopyButton value={serviceUrl} label="Service URL" />

@@ -7,7 +7,8 @@ import { deploymentWasStaged, rolloutReasonLabel } from './deployment-outcome';
 import { CandidateHealthCheck } from './candidate-health-check';
 import { DetailEmptyState } from '@/components/resource-detail/detail-states';
 import { RelativeTime } from '@/components/relative-time';
-import { Sensitive } from '@/components/sensitive';
+import { Sensitive, SensitiveProjectText, useSensitivePreferences } from '@/components/sensitive';
+import { maskProjectText } from '@/lib/sensitive-preferences';
 import { StartedByText } from '@/components/started-by';
 import { Button } from '@/components/ui/button';
 import { imageDeploymentChip, revisionImageLabel, upstreamImageOf } from '@/lib/image-reference';
@@ -27,7 +28,7 @@ export function ServiceRevisionList({
   revisions: ExternalResourceRevisionOrExecution[];
   deploymentsByRevision: Map<string, ServiceDeploymentSummary>;
   environment: ServiceDetailProps['environment'];
-  target: Pick<ServiceDetailProps['target'], 'id'>;
+  target: Pick<ServiceDetailProps['target'], 'id' | 'projectId'>;
   origin: ServiceDetailProps['origin'];
   resourceId: string;
   effectiveTraffic: NonNullable<ServiceOverviewData['effectiveTraffic']>;
@@ -39,6 +40,7 @@ export function ServiceRevisionList({
   onTrafficChanged: () => void;
   onViewLogs: (revisionId: string) => void;
 }) {
+  const { hideProjectIds } = useSensitivePreferences();
   return revisions.length === 0 ? (
     <DetailEmptyState
       icon={<KindIcon kind="service" size={18} />}
@@ -102,8 +104,9 @@ export function ServiceRevisionList({
                     )}
                   </p>
                   {revision.image && (
-                    <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground" title={upstreamImageOf(revision.image)}>
-                      {revisionImageLabel(revision.image, deployment)}
+                    <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground"
+                      title={hideProjectIds ? maskProjectText(upstreamImageOf(revision.image), target.projectId) : upstreamImageOf(revision.image)}>
+                      <SensitiveProjectText text={revisionImageLabel(revision.image, deployment)} projectId={target.projectId} />
                     </p>
                   )}
                 </div>

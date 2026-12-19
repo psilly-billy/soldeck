@@ -13,6 +13,7 @@ import { RemoveResourceDialog } from '@/components/workspace/remove-resource-dia
 import { useProjectAccess } from '@/components/project-access';
 import { useDetailResource, type DetailResourceSeed } from '@/components/resource-detail/resource-workspace';
 import { buttonVariants } from '@/components/ui/button';
+import { Sensitive, SensitiveProjectText } from '@/components/sensitive';
 import { InlineAlert, Panel } from '@/components/workspace/primitives';
 import { ResourceFormSheet } from '@/components/workspace/resource-form-sheet';
 import { Toaster } from '@/components/workspace/toaster';
@@ -267,8 +268,8 @@ function BucketDetailBody({
       status={statusFromBucket({ status: detail.lastKnownStatus, provisioned: detail.provisioned })}
       meta={(
         <span>
-          Project <span className="font-mono text-foreground">{detail.target.projectId}</span>
-          {detail.target.displayName ? ` (${detail.target.displayName})` : ''}
+          Project <span className="font-mono text-foreground"><Sensitive value={detail.target.projectId} what="project ID" kind="project-id" /></span>
+          {detail.target.displayName ? <> (<SensitiveProjectText text={detail.target.displayName} projectId={detail.target.projectId} />)</> : ''}
         </span>
       )}
       consoleUrl={detail.consoleUrls.browser}

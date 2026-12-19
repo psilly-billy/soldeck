@@ -190,7 +190,7 @@ export async function renderEnvironmentWorkspace({
         initialLocation={initialLocation}
         googleEmail={actor.googleEmail ?? null}
       />
-      {scope === 'environment' && <RecordsCopyLine organizationId={actor.organizationId} environmentId={environment.id} />}
+      {scope === 'environment' && <RecordsCopyLine organizationId={actor.organizationId} environmentId={environment.id} projectId={cloudTarget.projectId} />}
     </main>
   );
 }
