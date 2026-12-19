@@ -237,7 +237,7 @@ export function checkImage(value: unknown, googleProject: string): Checked<strin
     }
     return { ok: reference.canonical };
   } catch (error) {
-    if (error instanceof ImageReferenceError) return { refusal: `${error.message} ${refused}` };
+    if (error instanceof ImageReferenceError) return { refusal: refused };
     throw error;
   }
 }
