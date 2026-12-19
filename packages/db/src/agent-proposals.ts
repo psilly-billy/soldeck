@@ -402,27 +402,28 @@ function isPool(db: Queryable): db is Pool {
 
 /**
  * Dismisses every waiting proposal left by `agentKeyId` (called when a key is revoked).
- * Returns the number of proposals dismissed.
+ * Returns the proposals dismissed.
  */
 export async function dismissWaitingAgentProposalsForKey(
   db: Queryable,
   input: DismissWaitingAgentProposalsForKeyInput,
-): Promise<number> {
+): Promise<AgentProposal[]> {
   const organizationId = resolveOrganizationId(input.organizationId);
-  if (!isUuid(organizationId) || !input.agentKeyId) return 0;
+  if (!isUuid(organizationId) || !input.agentKeyId) return [];
 
-  const run = async (client: Queryable): Promise<number> => {
+  const run = async (client: Queryable): Promise<AgentProposal[]> => {
     await client.query(
       'SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
       [keyLockName(organizationId, input.agentKeyId)],
     );
-    const result = await client.query(
+    const { rows } = await client.query<AgentProposalRow>(
       `UPDATE agent_proposals
        SET status = 'dismissed', decided_at = clock_timestamp()
-       WHERE organization_id = $1 AND agent_key_id = $2 AND status = 'waiting'`,
+       WHERE organization_id = $1 AND agent_key_id = $2 AND status = 'waiting'
+       RETURNING ${PROPOSAL_COLUMNS}`,
       [organizationId, input.agentKeyId],
     );
-    return result.rowCount ?? 0;
+    return rows.map(toProposal);
   };
 
   if (isPool(db)) {
@@ -430,9 +431,9 @@ export async function dismissWaitingAgentProposalsForKey(
     let rollbackFailed = false;
     try {
       await client.query('BEGIN');
-      const count = await run(client);
+      const dismissed = await run(client);
       await client.query('COMMIT');
-      return count;
+      return dismissed;
     } catch (error) {
       try {
         await client.query('ROLLBACK');

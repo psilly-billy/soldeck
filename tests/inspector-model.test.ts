@@ -215,6 +215,19 @@ describe('activityView', () => {
     const item = entry({ environmentName: null });
     expect(activityView(activityEventFromEntries([item]), item).summary).toMatch(/since been deleted/);
   });
+
+  it('shows a change saved from an AI agent proposal with the change, naming the agent and the service', () => {
+    const change = '66666666-6666-4666-8666-666666666666';
+    const planned = entry({ id: '80', action: 'structural_plan_requested', details: { changeId: change, resourceId: SVC, resourceType: 'service', name: 'web' } });
+    const used = entry({ id: '81', action: 'agent_proposal_used', occurredAt: '2026-12-03T10:00:01.000Z',
+      details: { proposalId: 'p-1', changeId: change, serviceName: 'web', agentName: 'Claude Code' } });
+    const event = activityEventFromEntries([used, planned]);
+    expect(event).toMatchObject({ kind: 'change', title: 'Change Service', subject: 'web', category: 'infrastructure' });
+    expect(activityView(event, planned).summary).toBe('Made from a proposal by AI agent Claude Code for service web.');
+    // An agent key entry names the agent and does not link to the project's Access tab (keys live in Settings).
+    const key = entry({ id: '82', environmentId: null, environmentName: null, action: 'agent_key_created', details: { agentName: 'Claude Code' } });
+    expect(activityEventFromEntries([key])).toMatchObject({ title: 'Create AI agent key', subject: 'Claude Code', category: 'access', resourceHref: null });
+  });
 });
 
 describe('statuses', () => {

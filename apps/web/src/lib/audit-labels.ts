@@ -160,6 +160,14 @@ const ACTION_LABELS: Record<string, string> = {
   iam_sa_disable: 'Disable service account',
   iam_sa_enable: 'Enable service account',
 
+  // AI agents: their keys, and the proposals they leave for a person to use or dismiss
+  agent_key_created: 'Create AI agent key',
+  agent_key_revoked: 'Revoke AI agent key',
+  agent_proposal_left: 'AI agent proposes a service change',
+  agent_proposal_withdrawn: 'AI agent withdraws its proposal',
+  agent_proposal_dismissed: 'Dismiss AI agent proposal',
+  agent_proposal_used: 'Use AI agent proposal',
+
   // Billing
   billing_refresh: 'Refresh billing data',
   billing_export_config_saved: 'Save billing export settings',
@@ -400,6 +408,14 @@ const ACTION_CATEGORIES: Record<string, ActivityEventCategory> = {
   iam_sa_enable: 'access',
   database_user_created: 'access',
   database_password_rotated: 'access',
+  agent_key_created: 'access',
+  agent_key_revoked: 'access',
+
+  // AI agent proposals: no group fits better; "Use" sits with the resource change it became
+  agent_proposal_left: 'infrastructure',
+  agent_proposal_withdrawn: 'infrastructure',
+  agent_proposal_dismissed: 'infrastructure',
+  agent_proposal_used: 'infrastructure',
 };
 
 export function isActivityCategory(value: unknown): value is ActivityCategory {

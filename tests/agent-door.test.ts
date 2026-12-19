@@ -272,10 +272,30 @@ describe('MCP at the agent address', () => {
       .toMatchObject({ id: 4, error: { code: -32602 } });
   });
 
-  test('a request in a protocol version Soldeck does not speak gets 400, so a newer client falls back to initialize', async () => {
-    const discover = await rpc({ jsonrpc: '2.0', id: 'server-discover-probe-1', method: 'server/discover', params: {} }, { 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'server/discover' });
-    expect(discover.status).toBe(400);
-    expect(discover.body?.error.code).toBe(-32600);
+  test('a request in a protocol version Soldeck does not speak gets 400 UnsupportedProtocolVersion with the versions it speaks', async () => {
+    const answer = await rpc({ jsonrpc: '2.0', id: 1, method: 'server/discover', params: {} }, { 'mcp-protocol-version': '2099-01-01', 'mcp-method': 'server/discover' });
+    expect(answer).toMatchObject({ status: 400, body: { error: { code: -32022,
+      data: { supported: ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26'], requested: '2099-01-01' } } } });
+  });
+
+  test('2026-07-28: stateless, server/discover instead of initialize, the version and method in headers on every request', async () => {
+    const meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientInfo': { name: 't', version: '1' } };
+    const modern = (method: string, params: Json = {}, headers: Record<string, string> = {}) => rpc(
+      { jsonrpc: '2.0', id: 7, method, params: { ...params, _meta: meta } },
+      { 'mcp-protocol-version': '2026-07-28', 'mcp-method': method, ...headers });
+    const discover = await modern('server/discover');
+    expect(discover).toMatchObject({ status: 200, type: 'application/json', body: { id: 7, result: {
+      resultType: 'complete', supportedVersions: ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26'], capabilities: { tools: {} },
+      _meta: { 'io.modelcontextprotocol/serverInfo': { name: 'soldeck' } }, instructions: expect.any(String), ttlMs: 0, cacheScope: 'private' } } });
+    const list = await modern('tools/list');
+    expect(list.body?.result).toMatchObject({ resultType: 'complete', ttlMs: 0, cacheScope: 'private' });
+    expect(list.body?.result.tools.map((tool: { name: string }) => tool.name)).toContain('list_environments');
+    const call = await modern('tools/call', { name: 'list_environments', arguments: {} }, { 'mcp-name': 'list_environments' });
+    expect(call.body?.result).toMatchObject({ resultType: 'complete', content: [{ type: 'text' }] });
+    // Headers that do not match the body, and the methods of the older versions, are refused.
+    expect((await modern('tools/call', { name: 'list_environments' }, { 'mcp-name': 'get_proposal' })).body?.error.code).toBe(-32020);
+    expect((await modern('tools/list', {}, { 'mcp-method': 'tools/call' })).status).toBe(400);
+    expect(await modern('initialize')).toMatchObject({ status: 404, body: { error: { code: -32601 } } });
   });
 
   test('refuses what is not one JSON-RPC message as JSON', async () => {

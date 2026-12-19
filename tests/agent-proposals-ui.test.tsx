@@ -584,6 +584,9 @@ describe('AgentProposalsSection', () => {
     });
     const usedCall = requests.find(req => req.url === `/api/agent-proposals/${proposal.id}/used` && req.method === 'POST');
     expect(usedCall?.body).toEqual({ changeId });
+    // Like the service form, the sheet closes once the change exists, so it does not cover the workspace's "Apply change".
+    await waitFor(() => expect(screen.queryByTestId('agent-proposed-image')).toBeNull());
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   test('forms behave as before when opened without the new optional props', async () => {

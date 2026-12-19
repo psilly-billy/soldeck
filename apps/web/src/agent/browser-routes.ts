@@ -6,6 +6,9 @@
  *   POST   /api/agent-keys                              { name, projectId, mayReadVariableValues?, mayReadLogs? }
  *                                                       -> 201 { key, record }   (the key is shown this once)
  *   DELETE /api/agent-keys/{id}                         -> { ok: true }   (its waiting proposals are dismissed)
+ *
+ * Creating and revoking a key, and each proposal dismissed with it, write an Activity entry
+ * (the key's name and project only, never the key).
  *   GET    /api/environments/{id}/agent-proposals       -> { proposals: ProposalCard[] }
  *   POST   /api/agent-proposals/{id}/dismiss            -> { ok: true }
  *   POST   /api/agent-proposals/{id}/used               { changeId } -> { ok: true }
@@ -21,7 +24,9 @@ import { authorizeRequest, jsonNoStore } from '../auth';
 import { requestJson } from '../json-body';
 import { isHiddenTarget, visibleTo } from '../project-scope';
 import { getRuntime } from '../runtime';
-import { dismissProposal, markProposalUsed, proposalCards, ProposalRefusal } from './proposals';
+import {
+  dismissProposal, markProposalUsed, proposalCards, ProposalRefusal, recordAgentKeyActivity, recordProposalActivity,
+} from './proposals';
 import { UUID_PATTERN } from './read-views';
 
 const answer = (run: () => Promise<unknown>, status = 200) => respond(run, {
@@ -83,7 +88,9 @@ export function createKey(request: Request) {
     }
     if (typeof projectId !== 'string') throw new BadRequest('Choose one project for the agent.');
     await assertProjectVisible(actor, projectId);
-    return createAgentKey({ name: name as string, projectId, mayReadVariableValues, mayReadLogs });
+    const made = createAgentKey({ name: name as string, projectId, mayReadVariableValues, mayReadLogs });
+    await recordAgentKeyActivity((await getRuntime()).pool, actor.organizationId, projectId, actor.actor, 'agent_key_created', made.record.name);
+    return made;
   }, 201);
 }
 
@@ -94,7 +101,13 @@ export function revokeKey(id: string, request: Request) {
     if (!key || isHiddenTarget(actor, key.projectId)) throw notFound();
     // The key stops first; a proposal it left in the meantime is not shown either (`proposalCards` lists live keys only).
     revokeAgentKey(id);
-    await dismissWaitingAgentProposalsForKey((await getRuntime()).pool, { organizationId: actor.organizationId, agentKeyId: id });
+    const { pool } = await getRuntime();
+    await recordAgentKeyActivity(pool, actor.organizationId, key.projectId, actor.actor, 'agent_key_revoked', key.name);
+    const dismissed = await dismissWaitingAgentProposalsForKey(pool, { organizationId: actor.organizationId, agentKeyId: id });
+    for (const proposal of dismissed) {
+      await recordProposalActivity(pool, actor.organizationId, proposal.environmentId, actor.actor, 'agent_proposal_dismissed',
+        { proposalId: proposal.id, serviceName: proposal.serviceName, agentName: proposal.agentName, reason: 'The agent key was revoked.' });
+    }
     return { ok: true };
   });
 }

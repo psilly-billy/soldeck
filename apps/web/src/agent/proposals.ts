@@ -95,6 +95,16 @@ export async function recordProposalActivity(db: Queryable, organizationId: stri
   );
 }
 
+/** One Activity entry about an agent key, in its project: its name only, never the key. Nothing when the project is gone. */
+export async function recordAgentKeyActivity(db: Queryable, organizationId: string, projectId: string, actor: string,
+  action: 'agent_key_created' | 'agent_key_revoked', agentName: string): Promise<void> {
+  await db.query(
+    `INSERT INTO audit_log (organization_id, cloud_target_id, actor, action, outcome, details)
+     SELECT ct.organization_id, ct.id, $3, $4, 'succeeded', $5::jsonb FROM cloud_targets ct WHERE ct.organization_id = $1 AND ct.id = $2`,
+    [organizationId, projectId, actor, action, JSON.stringify({ agentName })],
+  );
+}
+
 export const agentActor = (name: string) => `agent ${name}`;
 
 /** `propose_service`. */
