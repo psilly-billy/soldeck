@@ -32,8 +32,8 @@ const DESTROYS: Record<ResourceKind, string> = {
 };
 
 const DATA_LOSS: Partial<Record<ResourceKind, string>> = {
-  database: 'Every database in the instance is deleted. Cloud SQL also deletes the instance’s automated and on-demand backups, ' +
-    'including backups taken from Soldeck, unless you keep them below. Without a kept backup the data cannot be recovered.',
+  database: 'Every database in the instance is deleted, and so are its backups, also those taken from Soldeck, unless you keep them below. ' +
+    'Without a kept backup the data cannot be recovered.',
   bucket: 'Soldeck deletes every object in a bucket it created, including older versions. If soft delete is on for this bucket, Google Cloud keeps the bucket and its files for its retention time (shown on the bucket page) and can restore them until then: the bucket first, which comes back empty, then its files. Otherwise this cannot be undone. Soldeck refuses to delete a bucket with a locked retention policy, before any file is deleted.',
 };
 
@@ -91,8 +91,8 @@ function RemoveForm({ resource, pending, setPending }: {
               Soldeck prepares a preview of the deletion, then destroys {DESTROYS[resource.kind]}
               {scheduled && ' and its Cloud Scheduler trigger'}, in{' '}
               <span className="break-words font-mono text-foreground">{target.projectId}</span>.
-              {/* A bucket may come back from soft delete for a while: its own warning below says so. */}
-              {resource.kind !== 'bucket' && ' This cannot be undone.'}
+              {/* The data-loss warning below says what can and cannot come back (a bucket may, from soft delete). */}
+              {!dataLoss && ' This cannot be undone.'}
             </>
           ) : (
             <>
@@ -111,7 +111,7 @@ function RemoveForm({ resource, pending, setPending }: {
       )}
       {resource.kind === 'database' && backupChoice.mode === 'final_backup' && (
         <p className="text-xs leading-relaxed text-muted-foreground">
-          After the deletion, the final backup is listed under Resources, Databases, in “Backups of deleted databases”.
+          The final backup then appears under Resources, Databases, in “Backups of deleted databases”.
         </p>
       )}
       {deletionProtected && !protectedEnvironment && (

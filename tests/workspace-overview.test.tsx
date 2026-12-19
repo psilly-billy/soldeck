@@ -131,17 +131,16 @@ afterEach(() => {
 });
 
 describe('Overview tab', () => {
-  it('shows the KPI strip, setup status, and an empty attention list', async () => {
+  it('shows the KPI strip, hides the access card when full control, and shows an empty attention list', async () => {
     stubFetch();
     renderOverview();
     expect(screen.getByLabelText('Project summary')).toBeTruthy();
-    expect(await screen.findByText('Your Google account has full control here')).toBeTruthy();
     expect(await screen.findByText('Nothing needs attention')).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'Your access' })).toBeNull();
+    expect(screen.queryByText('Your Google account has full control here')).toBeNull();
     expect(await screen.findByText('No activity yet')).toBeTruthy();
     expect(screen.getByText('No cost scan yet. Run one from Cost & Billing.')).toBeTruthy();
 
-    expect(screen.getByRole('link', { name: /^Access$/ }).getAttribute('href'))
-      .toBe(`/projects/${TARGET_ID}?tab=access&env=env-1`);
     fireEvent.click(screen.getByRole('button', { name: 'View all activity' }));
     expect(actions.setTab).toHaveBeenCalledWith('activity');
     expect(screen.getByRole('link', { name: 'Open Cost & Billing' }).getAttribute('href'))
@@ -210,8 +209,9 @@ describe('Overview tab', () => {
     });
     renderOverview();
 
-    // Duplicate setup banner is omitted when Needs attention already lists the permissions gap.
+    // Duplicate access card is omitted when Needs attention already lists the read-only permissions gap.
     expect(screen.queryByRole('region', { name: 'Setup status' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Your access' })).toBeNull();
     // Duplicate Quick actions group is removed from Overview.
     expect(screen.queryByRole('group', { name: 'Quick actions' })).toBeNull();
 

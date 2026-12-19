@@ -101,11 +101,50 @@ describe('CloudTargets (managed projects)', () => {
     expect(screen.getByText('Connected')).toBeTruthy();
     expect(screen.getByText('Databases: view only.')).toBeTruthy();
     expect(await screen.findByText('Partial control')).toBeTruthy();
+    const chips = screen.getByRole('list', { name: 'Limited access in this project' });
+    expect(within(chips).getByText('Deploy')).toBeTruthy();
+    expect(within(chips).queryByText('Full')).toBeNull();
     expect(screen.getByRole('link', { name: /Acme Production/ }).getAttribute('href')).toBe(`/projects/${connectedTarget.id}`);
     // No Disconnect, no setup command, no "Set it up for me".
     expect(screen.queryByRole('button', { name: /Disconnect|Set it up/i })).toBeNull();
     expect(screen.queryByText(/gcloud/)).toBeNull();
     expect(calls.every(call => call.method === 'GET')).toBe(true);
+  });
+
+  it('shows only the Full control pill with no capability chips when every capability is full', async () => {
+    stubFetch(({ url }) => {
+      if (url === '/api/cloud-targets') return Response.json([connectedTarget]);
+      if (url.endsWith('/access')) {
+        return Response.json({ project: { cloudTargetId: connectedTarget.id, projectId: 'acme-prod', name: 'Acme Production' }, access: full('acme-prod') });
+      }
+      return Response.json({});
+    });
+    renderWithRouter(<CloudTargets />);
+    expect(await screen.findByText('Full control')).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Limited access in this project' })).toBeNull();
+    expect(screen.queryByText('Full')).toBeNull();
+  });
+
+  it('for read-only projects, shows only the limited capabilities and omits full ones', async () => {
+    const readOnlyWithFullBilling = summarizeProjectAccess(
+      'acme-prod',
+      ['resourcemanager.projects.get', 'run.services.list', 'billing.resourceCosts.get', 'logging.logEntries.list', 'monitoring.timeSeries.list'],
+      'you@example.com',
+    );
+    stubFetch(({ url }) => {
+      if (url === '/api/cloud-targets') return Response.json([connectedTarget]);
+      if (url.endsWith('/access')) {
+        return Response.json({ project: { cloudTargetId: connectedTarget.id, projectId: 'acme-prod', name: 'Acme Production' }, access: readOnlyWithFullBilling });
+      }
+      return Response.json({});
+    });
+    renderWithRouter(<CloudTargets />);
+    expect(await screen.findByText('Read-only')).toBeTruthy();
+    const chips = screen.getByRole('list', { name: 'Limited access in this project' });
+    expect(within(chips).getByText('Deploy')).toBeTruthy();
+    expect(within(chips).queryByText('Billing')).toBeNull();
+    expect(within(chips).queryByText('Logs & metrics')).toBeNull();
+    expect(within(chips).queryByText('Full')).toBeNull();
   });
 
   it('shows "full control" as information, not in the red list of problems; the APIs that are off stay there', async () => {

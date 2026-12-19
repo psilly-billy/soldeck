@@ -250,8 +250,8 @@
   .sidebar nav { display: flex; flex: 1 1 auto; min-width: 0; gap: 2px; overflow-x: auto; margin-top: 0; scrollbar-width: none; }
   .sidebar nav::-webkit-scrollbar { display: none; }
   .nav-link { flex-shrink: 0; padding: 7px 10px; }
-  .nav-link[aria-current=page]::after, .sidebar-footer-note { display: none; }
-  .sidebar-footer { margin: 0; padding: 0; flex-shrink: 0; }
+  .nav-link[aria-current=page]::after { display: none; }
+  .sidebar-footer { margin: 0 0 0 auto; padding: 0; flex-shrink: 0; }
   .sidebar-footer-actions { flex-direction: row; align-items: center; gap: 6px; margin-bottom: 0; }
   .system-health-link { margin-bottom: 0; padding: 6px; }
   .app-body { margin-left: 0; }

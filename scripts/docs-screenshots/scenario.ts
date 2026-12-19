@@ -412,6 +412,9 @@ async function buildAndShoot(page: Page, settings: ShotServerSettings, shots: Sc
   // Settings -> Updates, and the sidebar update notice, with a made-up newer release (docs/upgrading.md, docs/settings.md).
   await page.route('**/api/update/status', route => route.fulfill({ json: demoUpdateStatus() }));
   await page.goto(`${base}/settings#updates`);
+  // The page is already on Settings, so going to "#updates" loads nothing: read the page again, or it
+  // keeps the real answer it fetched before the made-up one was put in place.
+  await page.reload();
   const updatesSection = page.locator('section#updates');
   await expect(updatesSection.getByText('Update available', { exact: true })).toBeVisible(LONG);
   await expect(updatesSection.getByRole('button', { name: `Update to ${DEMO_NEXT_VERSION}` })).toBeEnabled(LONG);
@@ -435,7 +438,7 @@ async function buildAndShoot(page: Page, settings: ShotServerSettings, shots: Sc
   // A project where the account can only look (written again: the first one may be older than 15 minutes).
   await makeReadOnly(settings.databaseUrl, READ_ONLY_PROJECT);
   await openEnvironment(page, base, READ_ONLY_PROJECT);
-  await expect(page.getByText('Your Google account can only look here')).toBeVisible(LONG);
+  await expect(page.getByText('Your Google account can only view this project')).toBeVisible(LONG);
   const missing = page.getByText("What's missing", { exact: true }).first();
   if (await missing.count()) await missing.click();
   await shots.take(page, 'access-read-only');

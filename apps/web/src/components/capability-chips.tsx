@@ -1,9 +1,10 @@
 'use client';
 
 /**
- * What the signed-in Google account can do in one project, as small chips: one chip per
- * capability (Deploy, Databases, …) with its level. The permissions the account lacks show on hover
- * and in a "What's missing" fold-out, so nothing depends on hovering (phones).
+ * Limited capabilities of the signed-in Google account in one project, as small chips. When every
+ * capability is full, nothing renders here (the "Full control" badge says it once; the full
+ * breakdown stays on the project's Access & setup page). Missing permissions show on hover and in
+ * a "What's missing" fold-out, so nothing depends on hovering (phones).
  */
 import { cn } from 'cn';
 import {
@@ -60,19 +61,21 @@ export function CapabilityChips({ access, className }: { access: GcpProjectAcces
   if (access.error) {
     return <p className={cn('text-xs text-muted-foreground', className)}>Soldeck could not ask Google: {access.error}</p>;
   }
-  const missing = access.capabilities.filter(entry => entry.missing.length > 0);
+  const limited = GCP_CAPABILITY_IDS
+    .map(id => access.capabilities.find(capability => capability.id === id))
+    .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry && entry.level !== 'full'));
+  if (limited.length === 0) return null;
+  const missing = limited.filter(entry => entry.missing.length > 0);
   return (
     <div className={cn('grid gap-1.5', className)}>
-      <ul className="flex flex-wrap gap-1.5" aria-label="What your Google account can do here">
-        {GCP_CAPABILITY_IDS.map(id => {
-          const entry = access.capabilities.find(capability => capability.id === id);
-          if (!entry) return null;
-          const capability = GCP_CAPABILITIES[id];
+      <ul className="flex flex-wrap gap-1.5" aria-label="Limited access in this project">
+        {limited.map(entry => {
+          const capability = GCP_CAPABILITIES[entry.id];
           const title = entry.missing.length
             ? `${capability.description} Missing: ${entry.missing.join(', ')}`
             : capability.description;
           return (
-            <li key={id} title={title}
+            <li key={entry.id} title={title}
               className={cn('inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px]', LEVEL_TONE[entry.level])}>
               <span className="font-medium">{capability.label}</span>
               <span className="text-muted-foreground">{LEVEL_LABEL[entry.level]}</span>

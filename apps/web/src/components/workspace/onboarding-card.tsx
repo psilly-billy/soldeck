@@ -1,24 +1,23 @@
 'use client';
 
 /**
- * The project's access summary on the Overview: what the signed-in Google account can
- * do in this project (its level and one chip per capability), "Check my access again", and a link
- * to the Access tab. Soldeck acts as the user's own account, so there is nothing to set up here.
- * Data comes from `useProjectAccess()` (the workspace's `ProjectAccessProvider`).
+ * The project's access notice on the Overview when access is partial (so Needs attention does not
+ * list it) or the check request failed before returning an answer. Omitted when every capability
+ * is full (the full breakdown stays on Access & setup) and when read-only, no access, or a check
+ * error is already shown in Overview's "Needs attention" list.
  */
 import { useState } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, LoaderCircle, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
+import { RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react';
 import { cn } from 'cn';
 import { AccessLevelBadge, CapabilityChips } from '@/components/capability-chips';
 import { useProjectAccess } from '@/components/project-access';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Panel } from './primitives';
 
-type Tone = 'success' | 'warning' | 'neutral';
+type Tone = 'warning' | 'neutral';
 
 const ICON_TONE: Record<Tone, string> = {
-  success: 'text-success',
   warning: 'text-warning',
   neutral: 'text-muted-foreground',
 };
@@ -39,43 +38,32 @@ export function OnboardingCard({
   const { access, loading, error, refresh, cloudTargetId } = useProjectAccess();
   const [rechecking, setRechecking] = useState(false);
 
-  // A disconnected project cannot be checked; the workspace already says it is disconnected.
-  if (disconnected || !cloudTargetId) return null;
+  // A disconnected project cannot be checked; stay quiet while loading so full-access projects do not flash.
+  if (disconnected || !cloudTargetId || (!access && (loading || rechecking))) return null;
+
+  if (access) {
+    // Overview's "Needs attention" panel already reports check errors, read-only, and no-access states.
+    if (access.error || access.level === 'read_only' || access.level === 'none') return null;
+    // Full control needs no banner on Overview; the full breakdown stays on Access & setup.
+    const hasLimited = access.capabilities.some(entry => entry.level !== 'full');
+    if (!hasLimited) return null;
+  }
 
   let tone: Tone;
-  let icon = <TriangleAlert className="size-4" aria-hidden="true" />;
   let title: string;
   let detail: string;
-  if (!access && (loading || rechecking)) {
-    tone = 'neutral';
-    icon = <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />;
-    title = 'Checking what your Google account can do…';
-    detail = 'This only reads from Google Cloud.';
-  } else if (!access) {
+  if (!access) {
     tone = 'neutral';
     title = 'Could not check your access';
     detail = error || 'Soldeck could not ask Google what your account can do here. Try again.';
-  } else if (access.error) {
-    tone = 'warning';
-    title = 'Could not check your access';
-    detail = access.error;
-  } else if (access.level === 'full') {
-    tone = 'success';
-    icon = <CheckCircle2 className="size-4" aria-hidden="true" />;
-    title = 'Your Google account has full control here';
-    detail = 'Soldeck can do everything it offers in this project, as you.';
   } else if (access.level === 'partial') {
     tone = 'warning';
     title = 'Your Google account has partial control here';
     detail = 'Some actions are turned off. Each one says which permission is missing.';
-  } else if (access.level === 'read_only') {
-    tone = 'warning';
-    title = 'Your Google account can only look here';
-    detail = 'Soldeck shows what is in this project, but cannot change it as you.';
   } else {
     tone = 'warning';
-    title = 'Your Google account has no access here';
-    detail = 'Ask the project owner for access, then check again.';
+    title = 'Some read-only areas are limited here';
+    detail = 'Your Google account can make changes, but cannot view every area.';
   }
 
   async function recheck() {
@@ -96,7 +84,9 @@ export function OnboardingCard({
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 items-start gap-2.5">
-            <span className={cn('mt-0.5 shrink-0', ICON_TONE[tone])}>{icon}</span>
+            <span className={cn('mt-0.5 shrink-0', ICON_TONE[tone])}>
+              <TriangleAlert className="size-4" aria-hidden="true" />
+            </span>
             <div className="min-w-0">
               <p className="text-sm font-medium text-foreground">{title}</p>
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">{detail}</p>

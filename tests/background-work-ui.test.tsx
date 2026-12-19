@@ -17,13 +17,11 @@ function stubSession(session: Record<string, unknown>) {
 }
 
 describe('the paused banner on the sign-in screen', () => {
-  it('says background work is paused until you sign in', async () => {
+  it('stays hidden on the sign-in screen when no work is waiting and the account did not change', async () => {
     stubSession({ gcloudAccount: null, sessionAccount: null, backgroundWork: { paused: true, reason: 'signed_out', waiting: 0 } });
     render(<AuthGate status="unauthenticated" message="Sign in." />);
-    const banner = await screen.findByTestId('background-work-paused');
-    expect(banner.textContent).toBe('Background work is paused until you sign in.');
-    expect(banner.getAttribute('role')).toBe('status');
-    expect(screen.getByRole('button', { name: 'Sign in with Google' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Sign in with Google' })).toBeTruthy();
+    expect(screen.queryByTestId('background-work-paused')).toBeNull();
   });
 
   it('says how many queued items wait for the sign-in', async () => {

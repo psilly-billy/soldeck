@@ -21,13 +21,14 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { cn } from 'cn';
+import { serviceExposure, type ManagedResource } from '@soldeck/core';
 import { ElapsedTime, RelativeTime, useNow } from '@/components/relative-time';
 import { useWaitingForWorker, waitingLabel, WorkerWaitNote } from '@/components/worker-status';
 import { Button } from '@/components/ui/button';
 import { plainMessage } from '@/lib/plain-messages';
 import { parseTimestamp } from '@/lib/time';
 import { workspaceHref } from '@/lib/workspace-urls';
-import { isLiveActive, type LiveItem, type LiveSource } from './model';
+import { isLiveActive, planResourceLines, type LiveItem, type LiveSource } from './model';
 import { CodeBlock, DiffChips, InlineAlert, StatusDot, StatusPill, TEXT_TONE } from './primitives';
 import { StructuralRecoveryControls } from './structural-recovery-controls';
 import { ConfirmationForm } from './live-confirmation-form';
@@ -166,18 +167,108 @@ export function RecoveryExplanation({ item, className }: { item: LiveItem; class
   );
 }
 
-/** Caption plus the plan, destroy preview, or logs attached to an item. */
-export function LiveItemDetail({ item, id, className }: { item: LiveItem; id?: string; className?: string }) {
+const GROUPS = [['Create', 'Creates'], ['Update', 'Changes'], ['Replace', 'Replaces'], ['Delete', 'Deletes']] as const;
+const REACH = { public: 'anyone, no sign-in needed', authenticated: 'sign-in required' } as const;
+const COST_HEADING = 'Approximate monthly cost:';
+const COST_TOTAL = 'Fixed charges of all resources in this environment:';
+
+export interface ChangeSummary {
+  groups: { label: string; destroys: boolean; names: string[] }[];
+  /** Services the change creates or changes that the internet can reach, and who may call them. */
+  reachable: { name: string; who: string }[];
+  /** The preview's own cost lines, word for word: the total first, then each resource. */
+  cost: { total: string | null; lines: string[] } | null;
+}
+
+/**
+ * What a waiting change does, from its preview and the services' settings: what it creates,
+ * changes and deletes, which services the internet can reach, and its monthly cost. The cost lines
+ * are the preview's own sentences, moved up so they are never below the fold.
+ */
+export function summarizeChange(plan: string, managed: readonly ManagedResource[]): ChangeSummary | null {
+  const lines = planResourceLines(plan);
+  const groups = GROUPS.map(([verb, label]) => ({
+    label, destroys: verb === 'Delete', names: lines.filter(line => line.verb === verb).map(line => line.label),
+  })).filter(group => group.names.length > 0);
+  const services = new Set(lines.filter(line => line.verb !== 'Delete').flatMap(line =>
+    /^(?:Service|Public access \(.*\) for Service) (\S+)$/.exec(line.label)?.[1] ?? []));
+  const reachable = [...services].flatMap(name => {
+    const spec = managed.find(resource => resource.resourceType === 'service' && resource.name === name)?.spec;
+    const exposure = serviceExposure(spec);
+    return exposure === 'public' || exposure === 'authenticated' ? [{ name, who: REACH[exposure] }] : [];
+  });
+  const text = plan.split('\n');
+  const start = text.findIndex(line => line.trim() === COST_HEADING);
+  let cost: ChangeSummary['cost'] = null;
+  if (start >= 0) {
+    const section: string[] = [];
+    for (const line of text.slice(start + 1)) {
+      if (!/^\s+\S/.test(line)) break;
+      section.push(line.trim());
+    }
+    const total = section.find(line => line.startsWith(COST_TOTAL)) ?? null;
+    // The price source note stays in the full preview below.
+    cost = { total, lines: section.filter(line => line !== total && !line.startsWith('Approximate, from')) };
+  }
+  if (groups.length === 0 && !cost) return null;
+  return { groups, reachable, cost };
+}
+
+function ChangeSummaryBlock({ summary }: { summary: ChangeSummary }) {
+  return (
+    <section aria-label="What this change does" className="grid gap-1.5 rounded-xl border border-border bg-card p-3 text-[13px] leading-relaxed">
+      {summary.groups.map(group => (
+        <p key={group.label} className="min-w-0 break-words text-foreground/85">
+          <span className={cn('font-medium', group.destroys ? 'text-destructive' : 'text-foreground')}>
+            {group.label} {group.names.length}:
+          </span>{' '}
+          {group.names.join(', ')}
+        </p>
+      ))}
+      {summary.reachable.length > 0 && (
+        <p className="min-w-0 break-words text-foreground/85">
+          <span className="font-medium text-foreground">Reachable from the internet:</span>{' '}
+          {summary.reachable.map(service => `${service.name} (${service.who})`).join(', ')}
+        </p>
+      )}
+      {summary.cost && (
+        <div className="min-w-0 break-words text-foreground/85">
+          <p className="font-medium text-foreground">Approximate monthly cost</p>
+          {summary.cost.total && <p className="font-medium text-foreground">{summary.cost.total}</p>}
+          {summary.cost.lines.length > 0 && (
+            <ul className="mt-0.5 grid gap-0.5 text-xs text-muted-foreground">
+              {summary.cost.lines.map(line => <li key={line}>{line}</li>)}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Caption plus the plan, destroy preview, or logs attached to an item. While a change waits for
+ * approval, a plain summary leads and the preview is shown in full: nothing is below a scroll edge.
+ */
+export function LiveItemDetail({ item, id, className, managed = [] }: {
+  item: LiveItem; id?: string; className?: string;
+  /** The environment's resources, to say who can reach a service the change creates or changes. */
+  managed?: readonly ManagedResource[];
+}) {
   if (!item.detail) return null;
   const label = item.detailLabel ?? 'Details';
+  const approving = item.confirmation !== null;
+  const summary = item.source === 'change' && item.confirmation?.approval?.step === 'change'
+    ? summarizeChange(item.detail, managed) : null;
   return (
     <div id={id} className={cn('grid min-w-0 gap-1.5', className)}>
-      <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      {summary && <ChangeSummaryBlock summary={summary} />}
+      <p className={cn('text-[11px] font-medium uppercase tracking-wide text-muted-foreground', summary && 'mt-1.5')}>{label}</p>
       <CodeBlock
         text={item.detail}
         label={`${label} for ${item.title}`}
         diff={item.source === 'change' || item.source === 'teardown'}
-        className="max-h-60"
+        className={approving ? 'max-h-none' : 'max-h-60'}
       />
     </div>
   );
@@ -223,7 +314,7 @@ function Elapsed({ item, className }: { item: LiveItem; className?: string }) {
 export function LiveItemCard({ item, open, onToggle, focused = false }: {
   item: LiveItem; open: boolean; onToggle: () => void; focused?: boolean;
 }) {
-  const { changes, environment, refresh } = useWorkspace();
+  const { changes, environment, refresh, managed } = useWorkspace();
   const panelId = useId();
   const row = useRef<HTMLLIElement>(null);
   const active = isLiveActive(item);
@@ -282,7 +373,7 @@ export function LiveItemCard({ item, open, onToggle, focused = false }: {
               <ErrorText text={item.errorMessage} lines={4} />
             </InlineAlert>
           )}
-          <LiveItemDetail item={item} />
+          <LiveItemDetail item={item} managed={managed} />
           {item.confirmation && <ConfirmationForm item={item} />}
           {recoveryChange && (
             <StructuralRecoveryControls
@@ -354,7 +445,7 @@ function PrimaryCard({ item, onViewAll, summaryOnly = false, onReviewBelow }: {
   summaryOnly?: boolean;
   onReviewBelow?: () => void;
 }) {
-  const { changes, environment, refresh } = useWorkspace();
+  const { changes, environment, refresh, managed } = useWorkspace();
   const [toggled, setToggled] = useState<boolean | null>(null);
   const detailId = useId();
   const confirmation = summaryOnly ? null : item.confirmation;
@@ -412,7 +503,7 @@ function PrimaryCard({ item, onViewAll, summaryOnly = false, onReviewBelow }: {
           )}
         >
           {recoveryChange && <RecoveryExplanation item={item} />}
-          {showDetail && <LiveItemDetail item={item} id={detailId} />}
+          {showDetail && <LiveItemDetail item={item} id={detailId} managed={managed} />}
           {confirmation && <ConfirmationForm item={item} />}
           {recoveryChange && (
             <StructuralRecoveryControls

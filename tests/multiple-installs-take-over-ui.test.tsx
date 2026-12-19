@@ -240,7 +240,7 @@ describe('Settings → Install', () => {
   it('the shell links to Settings; "Workspace" is gone', async () => {
     stubApi(summary({ askTakeOver: false }));
     render(<AppShell><div>Body</div></AppShell>);
-    const nav = screen.getByRole('navigation', { name: 'Primary' });
+    const nav = await screen.findByRole('navigation', { name: 'Primary' });
     expect(within(nav).getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings');
     expect(navigation.map(item => item.label)).toEqual(['Projects', 'Blueprints', 'Activity', 'Settings']);
     expect(activeNavHref('/settings')).toBe('/settings');

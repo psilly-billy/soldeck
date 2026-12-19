@@ -1,5 +1,7 @@
 import type { ProjectArchitecture } from '@soldeck/core';
+import type { WorkspaceResource } from './model';
 import { buildArchitectureLayout, edgeKey, type ArchitectureNode, type ArchitectureEdge } from './project-architecture-model';
+import { serviceCallers, type ServiceCallers } from './project-architecture-insights';
 
 export interface MapItem {
   id: string;
@@ -45,9 +47,16 @@ const backendHops: Record<string, string[]> = {
 const routingReferences = new Set(['Forwarding target', 'Backend service', 'URL map', 'Default backend',
   'Configured backend', 'Weighted backend', 'Configured backend group']);
 
-function connectionLabel(edge: ArchitectureEdge, source: MapItem, target: MapItem): MapLink['label'] {
+/** The link from the Internet to a Cloud Run service, by who may call it. */
+const ENDPOINT_LABEL: Record<ServiceCallers, string> = {
+  anyone: 'Public endpoint',
+  sign_in: 'Sign-in required',
+  unknown: 'Sign-in unknown',
+};
+
+function connectionLabel(edge: ArchitectureEdge, source: MapItem, target: MapItem, callers: ServiceCallers): MapLink['label'] {
   switch (edge.label) {
-    case 'Configured Cloud Run endpoint': return 'Public endpoint';
+    case 'Configured Cloud Run endpoint': return ENDPOINT_LABEL[callers];
     case 'External frontend': return 'Public entry';
     case 'External IP': return 'Public IP';
     case 'Internet gateway': return source.node ? 'Internet gateway' : 'Internet gateways';
@@ -87,7 +96,12 @@ function connectionTone(edge: ArchitectureEdge, source: MapItem, target: MapItem
   return edge.evidence ? 'network' : 'reference';
 }
 
-export function buildVisualTopology(architecture: ProjectArchitecture, expanded: ReadonlySet<string> = new Set()) {
+/** `resources`: the services Soldeck manages say who may call them (see `serviceCallers`). */
+export function buildVisualTopology(
+  architecture: ProjectArchitecture,
+  expanded: ReadonlySet<string> = new Set(),
+  resources: readonly WorkspaceResource[] = [],
+) {
   const layout = buildArchitectureLayout(architecture);
   const outside = new Set(layout.outside.map(node => node.id));
   const parentOf = new Map<string, string>();
@@ -187,7 +201,9 @@ export function buildVisualTopology(architecture: ProjectArchitecture, expanded:
         previous = entryParents.get(previous.from);
       }
     }
-    const label = connectionLabel(edge, source, target);
+    const endpoint = edge.label === 'Configured Cloud Run endpoint' ? layout.nodes.get(edge.to) : undefined;
+    const callers = endpoint ? serviceCallers(endpoint, architecture.projectId, resources) : 'unknown';
+    const label = connectionLabel(edge, source, target, callers);
     const tone = connectionTone(edge, source, target);
     const id = JSON.stringify([from, to, label, tone]);
     const link = links.get(id) ?? { id, from, to, label, tone, paths: [] };
