@@ -262,7 +262,8 @@ export function Field({ label, hint, optional, className, children }: {
     <label className={cn('grid min-w-0 gap-1.5 text-[13px] font-medium text-foreground', className)}>
       <span>
         {label}
-        {optional && <span className="ml-1 font-normal text-muted-foreground">(optional)</span>}
+        {/* A real space, so a narrow column wraps before "(optional)" instead of inside it. */}
+        {optional && <>{' '}<span className="font-normal text-muted-foreground">(optional)</span></>}
       </span>
       {children}
       {hint && <span className="text-xs font-normal leading-relaxed text-muted-foreground">{hint}</span>}

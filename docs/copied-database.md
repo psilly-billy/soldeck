@@ -20,7 +20,7 @@ A restored backup or copied database keeps the **same environment ids** as the o
 
 ## How Soldeck detects a copied database
 
-Every install has an **install id**. This is a random id created on first start and stored in its database. You can see it under **Settings → Install** (**Soldeck settings** in the sidebar, `/settings`), and `pnpm doctor` prints it too.
+Every install has an **install id**. This is a random id created on first start and stored in its database. You can see it under **Soldeck settings → Install** (in the sidebar, `/settings`), and `pnpm doctor` prints it too.
 
 - **Startup check.** Each install stores a fingerprint of its Postgres database (the server's system identifier and the database's oid, or object identifier). If a later start sees a different fingerprint, the database was copied or restored. The install creates a **new** install id, keeps the old id in its history, and records "New install id (database copied)" in Activity. Existing environments in the database keep the id of the install that created them, so Soldeck knows they came from a copy.
 - **Labels.** New resources also get `soldeck-install=<install id>` (through the OpenTofu variable `install_id`). Existing resources receive this label the next time their environment is applied for another reason. Soldeck never runs an apply only to add the label, and a missing label is not shown as drift or a pending change. Cloud Run revision templates keep the old three labels, so adding the label never triggers a new revision. Cloud SQL instances are an exception: they receive the label only when created. Cloud SQL rejects settings changes on stopped instances, so adding the label later could fail a whole apply. Existing databases keep their original labels and are still matched by their environment id.
@@ -45,7 +45,7 @@ When Soldeck finds environments created under an earlier install id, it shows a 
 The prompt lists every earlier install and its environments (by project and environment name). Each affected environment also shows a banner.
 
 - **Yes, this install replaces the original.** One click, with no ids to type. This install manages those environments again. If they came from several earlier installs, one click takes over all of them and tells you how many environments are included. Only choose this if the original install is no longer running: two installs managing the same cloud resources undo each other's changes. This updates only the database. This install reclaims the original's id (the one most recently copied from) and treats any other earlier ids as its own. It also keeps its own id so nothing created since is lost, and records "This install replaces the original" in Activity.
-- **No, this is a copy.** The banner and warnings remain on those environments, and the prompt stops appearing on every page. Soldeck saves this answer in the database for the whole install and logs it in Activity. You can reverse it later: **Settings → Install** still offers the take-over, and **Ask again on every page** brings the prompt back. A future restore or copy asks again.
+- **No, this is a copy.** The banner and warnings remain on those environments, and the prompt stops appearing on every page. Soldeck saves this answer in the database for the whole install and logs it in Activity. You can reverse it later: **Soldeck settings → Install** still offers the take-over, and **Ask again on every page** brings the prompt back. A future restore or copy asks again.
 
 You can also run the same take-over from a terminal:
 
@@ -77,7 +77,7 @@ The worker checks the same thing right before it plans, applies or tears down, s
 
 ## Forgetting a copied environment
 
-If you do not want a copied environment in this install at all, open its **Settings → Danger zone** and choose **Forget this environment**. Type the environment's name to confirm.
+If you do not want a copied environment in this install at all, open its **Environment settings → Danger zone** and choose **Forget this environment**. Type the environment's name to confirm.
 
 This deletes only Soldeck's local records for that environment: its resource list, changes, deployments, teardowns and blueprint launches in this database. Any unfinished work recorded for it (waiting for approval, queued or needing recovery) is marked failed or cancelled so nothing runs later. Nothing changes in Google Cloud, nothing is torn down, and no state files are touched. If the original install is still running, it continues managing those resources. Activity records "Forget environment (copied database)".
 

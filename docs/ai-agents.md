@@ -8,7 +8,7 @@ This page helps you connect an AI agent on your computer to Soldeck (experimenta
 > - Review each proposal card on the environment page, then click **Use this proposal** to open the usual form and approve it yourself, or click **Dismiss**.
 > - This is not a barrier against an agent that can run commands on your computer: such an agent can still run `gcloud` or read Soldeck's own access key.
 > - Tested with Claude Code, Codex CLI and Antigravity CLI. Soldeck sets these up for you: you choose the tool and never copy the key.
-> - Revoke a key in **Settings → AI agents** at any time; resetting Soldeck's access key removes all agent keys.
+> - Revoke a key in **Soldeck settings → AI agents** at any time; resetting Soldeck's access key removes all agent keys.
 
 ## What this is (experimental)
 
@@ -87,7 +87,7 @@ agy mcp add --header "Authorization: Bearer <key>" soldeck <address>/api/agent/m
 
 - Whether Soldeck sets the tool up or you do, the connection belongs in your own user settings on this computer. Never put an agent key in a project's `.mcp.json` file, because that file is committed to git.
 - The agent tool keeps the key in its own settings file, and may keep it in backups of that file. When you set a tool up by hand, running a command with `<key>` also saves it in your terminal's command history, and for Codex CLI `AGENT_KEY_FOR_SOLDECK` is stored in your shell profile or Windows user environment settings.
-- Revoking the key in **Settings → AI agents** makes every saved copy useless right away.
+- Revoking the key in **Soldeck settings → AI agents** makes every saved copy useless right away.
 
 ## Review a proposal on the environment page
 
@@ -129,7 +129,7 @@ Click **Dismiss**, and ask the agent to look again if you still want a change.
 
 ## Revoke a key or reset the access key
 
-1. Open **Settings → AI agents**.
+1. Open **Soldeck settings → AI agents**.
 2. Click **Revoke** next to the key, then **Revoke key**.
 
 The key stops working on the next request, and any waiting proposals from it are dismissed right away. Both are recorded in **Activity**.
@@ -197,8 +197,8 @@ Every refusal below comes from Soldeck's agent address (`/api/agent/mcp`) or its
 
 | Status / code | Message | Cause and fix |
 |---|---|---|
-| `401` `agent_key_required` | "This address needs an agent key: Authorization: Bearer `<key>`." | No `Authorization` header was sent. Connect the agent again in **Settings → AI agents**, or re-run the setup command. For Codex CLI set up by hand, check `AGENT_KEY_FOR_SOLDECK` is set in that terminal. |
-| `401` `agent_key_invalid` | "This agent key is not valid. It may have been revoked, or the access key was reset." | Key is mistyped, revoked or removed by an access-key reset (or `agents.json` cannot be read, for example open permissions on macOS/Linux). Create a new key in **Settings → AI agents**. |
+| `401` `agent_key_required` | "This address needs an agent key: Authorization: Bearer `<key>`." | No `Authorization` header was sent. Connect the agent again in **Soldeck settings → AI agents**, or re-run the setup command. For Codex CLI set up by hand, check `AGENT_KEY_FOR_SOLDECK` is set in that terminal. |
+| `401` `agent_key_invalid` | "This agent key is not valid. It may have been revoked, or the access key was reset." | Key is mistyped, revoked or removed by an access-key reset (or `agents.json` cannot be read, for example open permissions on macOS/Linux). Create a new key in **Soldeck settings → AI agents**. |
 | `403` `agent_door_browser` | "The agent address takes an agent key and nothing else: no cookie, no Origin, no Sec-Fetch headers, no Soldeck signature." | Request carried a `Cookie`, `Origin`, `Sec-Fetch-*` or Soldeck signature header. Do not open `/api/agent/mcp` in a browser, and make sure the MCP client sends no cookie or `Origin`. |
 | `403` `agent_key_not_here` | "This address does not take an Authorization header. An agent key opens the agent address only." | Request went to another address, or `/api/agent/mcp` with a trailing slash, query string or wrong case. Soldeck matches `/api/agent/mcp` literally. |
 | `405` `agent_door_method` | "The agent address accepts POST only." | Client sent `GET`, `DELETE` or another method. Soldeck has no event stream or session; some MCP clients probe with `GET` and ignore `405` when `POST` works. |

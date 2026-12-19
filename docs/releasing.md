@@ -44,11 +44,29 @@ Maintainer guide for cutting a Soldeck release, verifying the draft release, and
 
 5. **Rehearse the upgrade:**
    - Test upgrading an existing Soldeck install to `vX` on Windows and on one POSIX system (macOS or Linux), following [Upgrade Soldeck](upgrading.md).
-   - Verify `pnpm doctor`, `pnpm start`, database migrations (if any), and **Settings → Updates** after the upgrade.
+   - Verify `pnpm doctor`, `pnpm start`, database migrations (if any), and **Soldeck settings → Updates** after the upgrade.
 
 6. **Publish the release:**
    - Review the draft release notes on GitHub and click **Publish release**.
    - Once published, the tag is permanent and Soldeck installs will see it on their next update check.
+
+## Rehearse the Update button against a draft release
+
+The Update button offers only releases in the kept update check, and GitHub does not list a draft to anyone who is not signed in. To try the button before you publish, use a throwaway install: a clean clone of the official repository on the previous release, started with `pnpm start`.
+
+1. Stop that install (Ctrl-C).
+2. Read GitHub's current ETag of the release list. Send the same request Soldeck sends, without signing in:
+
+   ```sh
+   curl -sI -H "Accept: application/vnd.github+json" -H "User-Agent: soldeck-update-check" "https://api.github.com/repos/psilly-billy/soldeck/releases?per_page=20" | grep -i '^etag'
+   ```
+
+3. Open `.local/update/check.json` in that install. Set `etag` to the value from step 2, exactly as printed. In JSON its inner quotes need a backslash, for example `"etag": "W/\"0a1b...\""`. Keep `checkedAt`: Soldeck sends the ETag only when both are there. Add the draft to `releases`, in the same form as the entries already there: `tag` (`vX`), `version` (`X`), `prerelease` (`true` for a version with a hyphen), `publishedAt` (any ISO time) and `notes` (paste the draft's notes, including a `soldeck.minAutoUpdateFrom` line if it has one). Leave out `draft`, or set it to `false`: a draft entry is dropped.
+4. Run `pnpm start` and open **Soldeck settings → Updates**. Click **Update to X**.
+
+Why the ETag matters: when you click the button, `pnpm start` asks GitHub for the list again before it starts. Without the ETag, GitHub sends the list without the draft, Soldeck keeps that list, and the update is refused. With the ETag, GitHub answers "not changed" (HTTP 304) and Soldeck keeps the list with your entry. If the list on GitHub changes in between (a release is published or edited), the ETag no longer matches: read it again and repeat step 3.
+
+The updater fetches the signed tag `vX`, which the release workflow pushed before it made the draft, so the rest of the update runs as it will for everyone. Delete the throwaway install afterwards.
 
 ## Releases that must be installed by hand
 

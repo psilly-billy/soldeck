@@ -573,6 +573,12 @@ describe('AgentProposalsSection', () => {
 
     const imageInput = screen.getByLabelText(/^Image to deploy$/) as HTMLInputElement;
     expect(imageInput.value).toBe(FULL_DIGEST_IMAGE);
+    // Focus starts on the sheet, not in the image field (which would scroll to the end of the address).
+    await waitFor(() => expect(document.activeElement?.getAttribute('data-slot')).toBe('sheet-content'));
+    // The form has no Source step here, so its steps count from 1.
+    expect(screen.getAllByRole('heading', { level: 2 }).map(heading => heading.textContent))
+      .toEqual(expect.arrayContaining(['1. Image', '2. Service', '3. Review']));
+    expect(screen.getByRole('group', { name: 'Who can reach it' }).textContent).not.toContain('is the default');
     expect((screen.getByLabelText(/^Service name/) as HTMLInputElement).value).toBe('api');
     expect((screen.getByLabelText(/^Port/) as HTMLInputElement).value).toBe('4000');
     expect((screen.getByTestId('advanced-sizing') as HTMLDetailsElement).open).toBe(true);

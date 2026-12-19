@@ -262,7 +262,10 @@ export interface ManagedResource {
   name: string;
   computeDriver: ComputeDriver | null;
   spec: Record<string, unknown>;
-  /** Last successfully applied database settings, for safe edit boundaries. */
+  /**
+   * Last successfully applied settings (what runs in Google Cloud now). The environment's list sends them for
+   * databases (safe edit boundaries), services and jobs (the Resources row); `spec` holds the desired settings.
+   */
   appliedSpec?: Record<string, unknown> | null;
   /** Null means no applied resource is recorded. */
   appliedTopology?: AppliedResourceTopology | null;

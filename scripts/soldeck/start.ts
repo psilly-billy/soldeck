@@ -28,7 +28,7 @@
 //   first (stop-warning.ts): macOS/Linux wait for that change to be done, Windows waits for the children
 //   without forcing them. Ctrl-C again stops (or forces) as before.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { createWriteStream, mkdirSync, readFileSync, rmSync, writeFileSync, type WriteStream } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, type WriteStream } from 'node:fs';
 import { basename, dirname, relative } from 'node:path';
 import { createInterface } from 'node:readline';
 import { loadRootEnv } from './env.mjs';
@@ -39,7 +39,7 @@ import {
 } from './checks';
 import { composeUpDatabase, startStoppedDatabase } from './local-tools';
 import {
-  buildState, buildLogPath, lastLines, noteRunningStart, otherRunningStarts, sourceFingerprint, startsDir, writeBuildStamp,
+  buildStartLine, buildState, buildLogPath, lastLines, noteRunningStart, otherRunningStarts, sourceFingerprint, startsDir, writeBuildStamp,
 } from './start-build';
 import { buildCommand, startCommands, type StartCommand } from './start-commands';
 import { backupBeforeMigration, failedMigrationBackupLines, migrationBackupLines } from './backup-run';
@@ -425,6 +425,7 @@ async function buildIfNeeded(): Promise<void> {
   }
   void launcher?.send({ type: 'phase', phase: 'building' });
   const logPath = buildLogPath(rootDir);
+  const builtBefore = existsSync(logPath);
   mkdirSync(dirname(logPath), { recursive: true });
   const log = createWriteStream(logPath);
   const shownLog = relative(rootDir, logPath);
@@ -435,9 +436,7 @@ async function buildIfNeeded(): Promise<void> {
     if (!logFailed) console.error(`Warning: the build output could not be written to ${shownLog} (${error.message}); building without it.`);
     logFailed = true;
   });
-  console.log(state.reason === 'none'
-    ? `Building Soldeck for its first start. This takes one to three minutes; later starts skip it. Output: ${shownLog}`
-    : `Soldeck's files changed since it was last built (an update, an edit or pnpm install): building it again. This takes one to three minutes. Output: ${shownLog}`);
+  console.log(buildStartLine(state.reason, shownLog, { updateTarget: launcher?.target ?? null, builtBefore }));
   const began = Date.now();
   const seconds = () => Math.round((Date.now() - began) / 1000);
   const progress = setInterval(() => console.log(`Still building (${seconds()} s)...`), 30_000);

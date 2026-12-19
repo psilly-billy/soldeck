@@ -168,7 +168,7 @@ Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm sta
 
   When a newer release is ready to install, the **Updates** section shows its release notes and the button to update from the app:
 
-  ![The Updates section of Settings showing the installed version, the newer release with its release notes, Check now, and the Update button](images/update-settings.png)
+  ![The Updates section of Soldeck settings showing the installed version, the newer release with its release notes, Check now, and the Update button](images/update-settings.png)
 
 **System health** at the bottom of the sidebar shows whether Soldeck is ready: the database, schema version, worker, local-only configuration, Google sign-in and the newest local backup. See [Back up and restore](backup-and-restore.md).
 

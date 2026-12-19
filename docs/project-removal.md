@@ -7,11 +7,11 @@ Decide between disconnecting a project from Soldeck and deleting it in Google Cl
 > - **Delete project** asks Google to delete the whole project, everything in it, as your account. Google keeps it 30 days.
 > - **Delete project** is allowed only when nothing Soldeck manages is left and no work runs or waits there, and you type the project ID.
 > - A deleted project shows under **Deleted projects**, where **Restore** brings it back within 30 days.
-> - A project your account can no longer reach disappears within 15 minutes; **Settings → Projects you can no longer reach** disconnects it.
+> - A project your account can no longer reach disappears within 15 minutes; **Soldeck settings → Projects you can no longer reach** disconnects it.
 
 ## Disconnect versus delete project
 
-Both are in project **Settings → Danger zone**, and they do very different things.
+Both are in **Project settings → Danger zone**, and they do very different things.
 
 | | **Disconnect project** | **Delete project** (**Delete project from Google Cloud**) |
 |---|---|---|
@@ -67,7 +67,7 @@ Soldeck shows a project only while your Google account can reach it. When your a
 
 To stop seeing such a project:
 
-1. Open **Settings**. The section **Projects you can no longer reach (N)** appears when there is at least one.
+1. Open **Soldeck settings**. The section **Projects you can no longer reach (N)** appears when there is at least one.
 2. Type the project ID and choose **Disconnect**.
 
 The section lists IDs of projects your account could reach before. It also counts records no account ever reached (projects an older Soldeck added without asking Google); their IDs are hidden, but you can type one you know. A project only another account reaches is not counted.

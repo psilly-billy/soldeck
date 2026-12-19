@@ -256,6 +256,9 @@ describe('AgentSettings', () => {
     expect(screen.queryByTestId('antigravity-command')).toBeNull();
     expect(screen.queryByTestId('codex-key-note')).toBeNull();
     expect(screen.getByRole('button', { name: 'Claude Code' }).getAttribute('aria-pressed')).toBe('true');
+    // The other commands only hold the dialog's height: hidden, out of reach of the keyboard and screen readers.
+    expect(screen.getAllByRole('button', { name: /^Copy .* command$/ }).map(button => button.getAttribute('aria-label')))
+      .toEqual(['Copy Claude Code command']);
 
     // Verify exact POST body sent.
     expect(calls).toContainEqual({

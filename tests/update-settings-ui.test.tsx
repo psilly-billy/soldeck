@@ -213,8 +213,10 @@ describe('UpdateSettings active phases, polling, and cancel', () => {
     expect(calls).toContainEqual({ url: '/api/update/cancel', method: 'POST' });
   });
 
-  test('polls every 1.5s while active, tolerates restart failures, and stops once done', async () => {
+  test('polls every 1.5s while active, tolerates restart failures, and stops once done, then reloads the page once', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
     let pollCount = 0;
     const fetchMock = vi.fn(async () => {
       pollCount += 1;
@@ -255,6 +257,7 @@ describe('UpdateSettings active phases, polling, and cancel', () => {
     });
     expect(pollCount).toBe(3);
     expect(screen.getByTestId('update-progress')).toBeTruthy();
+    expect(reload).not.toHaveBeenCalled();
 
     // Poll 4: done -> banner appears and polling stops.
     await act(async () => {
@@ -268,11 +271,15 @@ describe('UpdateSettings active phases, polling, and cancel', () => {
       await vi.advanceTimersByTimeAsync(UPDATE_STATUS_POLL_INTERVAL_MS * 3);
     });
     expect(pollCount).toBe(4);
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('UpdateSettings final result banners', () => {
   test('renders done banner', async () => {
+    // A page opened after the update shows the result and does not reload: it never watched the update run.
+    const reload = vi.fn();
+    vi.stubGlobal('location', { ...window.location, reload });
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(statusFixture({
       current: '0.1.0-alpha.2',
       latest: undefined,
@@ -283,6 +290,7 @@ describe('UpdateSettings final result banners', () => {
     const banner = await screen.findByTestId('update-result');
     expect(banner.getAttribute('data-update-phase')).toBe('done');
     expect(banner.textContent).toContain('Updated to 0.1.0-alpha.2');
+    expect(reload).not.toHaveBeenCalled();
   });
 
   test('renders rolled_back banner with previous version and failure message', async () => {

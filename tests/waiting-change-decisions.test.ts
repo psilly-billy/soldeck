@@ -133,6 +133,9 @@ describe('a change that waits for approval', () => {
       const waiting = await settled(change.id);
       expect(waiting.status).toBe('awaiting_confirmation');
       expect(waiting.previewToken).toMatch(/^[0-9a-f-]{36}$/);
+      // The environment's list sends both: the waiting settings and the ones that run now (the Resources row).
+      expect((await service().listForEnvironment(env.id)).find(resource => resource.id === first.resource.id))
+        .toMatchObject({ spec: { maxInstances: 4 }, appliedSpec: { maxInstances: 3 } });
 
       // A request for another step, or with another token, is refused and changes nothing.
       await expect(service().discardChange(change.id, { step: 'records_bucket', previewToken: waiting.previewToken! }))

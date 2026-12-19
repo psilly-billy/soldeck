@@ -39,7 +39,7 @@ A request Soldeck accepts acts as you. So Soldeck serves only the computer it ru
 | Where it is not | Not in the database or `.env`, and never logged. |
 | When it cannot be read | If the key file cannot be read or created, Soldeck refuses every request (HTTP 503) and writes the reason to its terminal. |
 
-An **agent key** (**Settings → AI agents**) is a separate, weaker key kept as a SHA-256 hash in `agents.json` in the same private folder: it opens only `/api/agent/mcp`, refuses browser headers and cookies, sees one project, and is deleted by `pnpm access-link --reset`. See [Connect an AI agent to Soldeck](ai-agents.md).
+An **agent key** (**Soldeck settings → AI agents**) is a separate, weaker key kept as a SHA-256 hash in `agents.json` in the same private folder: it opens only `/api/agent/mcp`, refuses browser headers and cookies, sees one project, and is deleted by `pnpm access-link --reset`. See [Connect an AI agent to Soldeck](ai-agents.md).
 
 ### Every address is checked first
 
@@ -89,7 +89,7 @@ Soldeck has one signed-in Google account at a time. When somebody signs in as an
 - **GitHub connections belong to the account that made them.** Another account does not see an installation in the repository picker, cannot list its repositories or branches, wire it, or change a Git source that uses it, until it connects GitHub itself and GitHub confirms. Services already wired keep deploying for any account that reaches their project. A connection made before Soldeck signed in with Google belongs to no account until somebody connects GitHub again ([ADR 0007](adr/0007-github-connections-belong-to-a-google-account.md)).
 - **The combined workspace answer** (`GET /api/environments/{id}/workspace`) follows the same rules as each of its ten lists. Its digests and ETag are hashes of what the account may read, computed fresh each time; nothing is cached on the server.
 - **What Google told one account is not shown to another.** When previewing an existing service, Soldeck stores what it refers to (a secret, a database) and whether Google found it. An account that cannot reach every stored project sees that answer only for a dependency in a project it reaches; otherwise (a hidden project, one Soldeck does not store, or named by project number) it shows as "unread", without an id.
-- **Adding and disconnecting projects** answer a hidden project like one never stored. Settings names only projects the signed-in account reached itself. An account that lost access cannot disconnect a project another account still reaches; it can only remove it from its own list. Soldeck disconnects only on a "no" Google gives during the request.
+- **Adding and disconnecting projects** answer a hidden project like one never stored. Soldeck settings names only projects the signed-in account reached itself. An account that lost access cannot disconnect a project another account still reaches; it can only remove it from its own list. Soldeck disconnects only on a "no" Google gives during the request.
 - **Create project** runs as the account that asked, checked before every request to Google; only that account sees and can cancel it.
   - In Activity, a creation that added no project shows only to that account. One that did shows to accounts reaching the project, without the billing account ID for others.
   - A creation that has not reached Google within 24 hours ends without asking Google.

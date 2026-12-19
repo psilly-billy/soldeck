@@ -132,7 +132,7 @@ function CopyableSecretBox({
   buttonLabel: string;
   copyAriaLabel: string;
   multiline?: boolean;
-  testId: string;
+  testId?: string;
 }) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState('');
@@ -175,7 +175,7 @@ function CopyableSecretBox({
         <pre
           tabIndex={0}
           data-testid={testId}
-          className="m-0 overflow-x-auto whitespace-pre-wrap break-all rounded-xl border border-border bg-muted/60 p-3 font-mono text-[11.5px] leading-relaxed text-foreground select-all"
+          className="m-0 overflow-x-auto whitespace-pre-wrap break-normal rounded-xl border border-border bg-muted/60 p-3 font-mono text-[11.5px] leading-relaxed text-foreground select-all"
         >
           {value}
         </pre>
@@ -579,22 +579,33 @@ export function AgentSettings({ soldeckOrigin }: {
                       </Button>
                     ))}
                   </div>
-                  <CopyableSecretBox
-                    key={commandTool}
-                    label={`${AGENT_TOOL_LABELS[commandTool]} command`}
-                    value={commands[commandTool]}
-                    buttonLabel="Copy command"
-                    copyAriaLabel={`Copy ${AGENT_TOOL_LABELS[commandTool]} command`}
-                    multiline
-                    testId={`${commandTool}-command`}
-                  />
-                  {commandTool === 'codex' && (
-                    <p className="text-xs text-muted-foreground" data-testid="codex-key-note">
-                      Codex reads the key from a setting named AGENT_KEY_FOR_SOLDECK. Set it before you start Codex: on Windows
-                      run <code className="font-mono">setx AGENT_KEY_FOR_SOLDECK "the key"</code> and open a new terminal; on
-                      macOS or Linux add <code className="font-mono">export AGENT_KEY_FOR_SOLDECK="the key"</code> to your shell profile.
-                    </p>
-                  )}
+                  {/* Every tool's command sits in the same grid cell and only the chosen one shows, so the
+                      dialog keeps the height of the tallest one when switching. */}
+                  <div className="grid [&>*]:col-start-1 [&>*]:row-start-1">
+                    {COMMAND_TOOLS.map(tool => {
+                      const shown = tool === commandTool;
+                      return (
+                        <div key={tool} className={shown ? 'grid gap-2' : 'invisible grid gap-2'}
+                          aria-hidden={shown ? undefined : true} inert={!shown}>
+                          <CopyableSecretBox
+                            label={`${AGENT_TOOL_LABELS[tool]} command`}
+                            value={commands[tool]}
+                            buttonLabel="Copy command"
+                            copyAriaLabel={`Copy ${AGENT_TOOL_LABELS[tool]} command`}
+                            multiline
+                            testId={shown ? `${tool}-command` : undefined}
+                          />
+                          {tool === 'codex' && (
+                            <p className="text-xs text-muted-foreground" data-testid={shown ? 'codex-key-note' : undefined}>
+                              Codex reads the key from a setting named AGENT_KEY_FOR_SOLDECK. Set it before you start Codex: on Windows
+                              run <code className="font-mono">setx AGENT_KEY_FOR_SOLDECK "the key"</code> and open a new terminal; on
+                              macOS or Linux add <code className="font-mono">export AGENT_KEY_FOR_SOLDECK="the key"</code> to your shell profile.
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 <InlineAlert tone="warning" title="Keep this key out of git">

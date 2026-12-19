@@ -77,21 +77,21 @@ Every creation ends with one of these, on the chooser and in Activity (**Create 
 
 ## Add an environment
 
-1. Open the environment switcher in the workspace header (or **Open environment** in the project area) and choose **New environment**. Or use project **Settings → Environments → New environment**.
+1. Open the environment switcher in the workspace header (or **Open environment** in the project area) and choose **New environment**. Or use **Project settings → Environments → New environment**.
 2. Enter a name of 1 to 100 characters, unique in the project.
 3. Pick a protection tier: **Standard** (default) or **Protected**.
 4. Keep **Review changes to resources before they are applied** on (the default, always on for Protected). Turning it off asks you to confirm.
 
 What each choice means, and how a waiting change is approved, is explained once in [Safety and permissions](safety-and-permissions.md). In short: with review on, each change and each teardown stops at its preview until you click **Apply change**; with review off, a Standard environment applies a change as soon as its preview is ready, except one that would undo something changed outside Soldeck. A Protected environment also asks for its name before traffic changes, rollbacks and database password-user administration, and turns on Cloud SQL deletion protection for its databases.
 
-Change the tier or reviewing later in environment **Settings → Change protection** with **Save protection**; switching to **Standard** or turning reviewing off asks you to confirm. Creating, renaming or changing an environment touches only Soldeck's database and needs no Google Cloud permission.
+Change the tier or reviewing later in **Environment settings → Change protection** with **Save protection**; switching to **Standard** or turning reviewing off asks you to confirm. Creating, renaming or changing an environment touches only Soldeck's database and needs no Google Cloud permission.
 
 When you add a project, its `default` environment is Standard with review on, under a grouping named after the project ID. If an earlier record of the same project ID already uses `default`, the new one is called `default-` and the first eight characters of the project's Soldeck id. A project left without an environment offers **Create the default environment**.
 
 ## Sync and check access
 
-- **Sync** in the workspace header reads the project's services, jobs, databases, secrets, buckets and Cloud Scheduler jobs again. It is read-only. For syncs on a timer, use project **Settings → Sync schedule**: **Enable schedule** or **Pause schedule**, every **15 minutes**, **Hourly (60 min)**, **Every 6 hours**, **Every 12 hours**, **Daily (24 hours)** or **Weekly (7 days)**.
-- **Check connection** (project **Settings → Connection**, or **Check again** on a project card) checks that your account reaches the project, and reads your permissions and key APIs.
+- **Sync** in the workspace header reads the project's services, jobs, databases, secrets, buckets and Cloud Scheduler jobs again. It is read-only. For syncs on a timer, use **Project settings → Sync schedule**: **Enable schedule** or **Pause schedule**, every **15 minutes**, **Hourly (60 min)**, **Every 6 hours**, **Every 12 hours**, **Daily (24 hours)** or **Weekly (7 days)**.
+- **Check connection** (**Project settings → Connection**, or **Check again** on a project card) checks that your account reaches the project, and reads your permissions and key APIs.
 - **Check my access again** (on the chooser and in **Access & setup**) reads your permissions now instead of waiting for the 15-minute cache. See [Safety and permissions](safety-and-permissions.md).
 
 ## Activity
@@ -106,8 +106,8 @@ Each entry says what happened, its status and who started it: **Started by you**
 
 | What | Where | Rules |
 |---|---|---|
-| Project name in Soldeck | Project **Settings → Connection → Rename** under **Name in Soldeck**, then **Save** | 1 to 80 characters, starting with a letter or number; letters, numbers, spaces and `. _ ( ) -`. The Google Cloud name and ID do not change. |
-| Environment name | Environment **Settings → General → Rename**, or project **Settings → Environments → Rename**, then **Save name** | 1 to 100 characters. Nothing in Google Cloud is renamed. |
+| Project name in Soldeck | **Project settings → Connection → Rename** under **Name in Soldeck**, then **Save** | 1 to 80 characters, starting with a letter or number; letters, numbers, spaces and `. _ ( ) -`. The Google Cloud name and ID do not change. |
+| Environment name | **Environment settings → General → Rename**, or **Project settings → Environments → Rename**, then **Save name** | 1 to 100 characters. Nothing in Google Cloud is renamed. |
 
 Both touch only Soldeck's database.
 
@@ -117,11 +117,11 @@ When your access to a project is removed, it disappears from your lists within 1
 
 ## Disconnect versus delete project
 
-Both are in project **Settings → Danger zone**. **Disconnect project** changes nothing in Google Cloud; **Delete project** deletes the whole Google Cloud project. What each asks, what Delete lists, and how to restore a deleted project: [Disconnect, delete or restore a project](project-removal.md).
+Both are in **Project settings → Danger zone**. **Disconnect project** changes nothing in Google Cloud; **Delete project** deletes the whole Google Cloud project. What each asks, what Delete lists, and how to restore a deleted project: [Disconnect, delete or restore a project](project-removal.md).
 
 ## Tearing down or deleting an environment
 
-Open environment **Settings → Danger zone**.
+Open **Environment settings → Danger zone**.
 
 ### Tear down all resources
 
@@ -149,7 +149,7 @@ The remaining count comes only from the check after the teardown. A teardown tha
 
 ### Delete an application
 
-Project **Settings → Danger zone → Delete application** removes an application and all its managed resources across its environments. Soldeck previews every resource, asks for database backup choices and bucket file confirmations, and asks you to type the application name. Typing it approves each environment's teardown, also where changes are reviewed; each Protected environment is named in its own question in the same step. Progress shows per resource, with **Retry** and **Cancel what remains** if a run stops.
+**Project settings → Danger zone → Delete application** removes an application and all its managed resources across its environments. Soldeck previews every resource, asks for database backup choices and bucket file confirmations, and asks you to type the application name. Typing it approves each environment's teardown, also where changes are reviewed; each Protected environment is named in its own question in the same step. Progress shows per resource, with **Retry** and **Cancel what remains** if a run stops.
 
 ## Reference
 
@@ -159,7 +159,7 @@ Project **Settings → Danger zone → Delete application** removes an applicati
 
 It shows only projects your Google account can reach, in up to three sections:
 
-- **Managed projects**: a card per project with its ID, default region, status (**Not checked yet**, **Checking…**, **Connected** or **Can't reach it**), what your account can do there, and **Check again** (or **Try again**). The connection check's access sentence (such as "Your Google account has full control in …") is shown as information above any red problem list (for example, an API that is off or a project Soldeck cannot reach). When the check reports that APIs Soldeck needs are off — or could not read the list because the Service Usage API is off — the card shows a sentence naming what will be turned on and a **Turn on the APIs Soldeck needs** button (the same button also appears in project **Settings → Connection**). Nothing is turned on without your click. Clicking it turns them on one at a time (Service Usage first when the list could not be read, then whichever others are off), shows Google's terms step if Google asks (with a link for your signed-in account, automatic retry when you come back, and **I've accepted them, continue**), lists any APIs waiting for billing with **Open Cost & Billing**, and runs the connection check again. Without `serviceusage.services.enable`, there is no button and a sentence says why.
+- **Managed projects**: a card per project with its ID, default region, status (**Not checked yet**, **Checking…**, **Connected** or **Can't reach it**), what your account can do there, and **Check again** (or **Try again**). The connection check's access sentence (such as "Your Google account has full control in …") is shown as information above any red problem list (for example, an API that is off or a project Soldeck cannot reach). When the check reports that APIs Soldeck needs are off — or could not read the list because the Service Usage API is off — the card shows a sentence naming what will be turned on and a **Turn on the APIs Soldeck needs** button (the same button also appears in **Project settings → Connection**). Nothing is turned on without your click. Clicking it turns them on one at a time (Service Usage first when the list could not be read, then whichever others are off), shows Google's terms step if Google asks (with a link for your signed-in account, automatic retry when you come back, and **I've accepted them, continue**), lists any APIs waiting for billing with **Open Cost & Billing**, and runs the connection check again. Without `serviceusage.services.enable`, there is no button and a sentence says why.
 - **Disconnected projects with environments**: open their environments read-only, or **Reconnect**.
 - **Deleted projects**: **History**, **Restore** (or **Add back to Soldeck**) and **Remove from list**.
 

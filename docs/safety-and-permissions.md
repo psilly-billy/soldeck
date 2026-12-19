@@ -48,7 +48,7 @@ Soldeck keeps the answer for 15 minutes. After someone grants you a role, click 
 | Turning an API on or off | Soldeck turns that one API on or off. See [APIs](apis.md). | `serviceusage.services.enable`, `serviceusage.services.disable` |
 | **Delete `<kind>`…** on something Soldeck did not create | Soldeck deletes that one resource, after you confirm. | The delete permission for that kind of resource |
 | **Disconnect project** | Nothing. The project leaves Soldeck's list, its resources keep running and Google keeps billing for them. Soldeck keeps your environments and history; you can reconnect from the Projects page. | None |
-| **Delete project** (project **Settings** tab, **Danger zone**) | Google deletes the project and everything in it, including what other Soldeck installs and other people made. The dialog reads the project again and lists it first. Google keeps a deleted project for 30 days. | `resourcemanager.projects.delete` |
+| **Delete project** (**Project settings** tab, **Danger zone**) | Google deletes the project and everything in it, including what other Soldeck installs and other people made. The dialog reads the project again and lists it first. Google keeps a deleted project for 30 days. | `resourcemanager.projects.delete` |
 | **Restore** on the Projects page | Google restores a deleted project. | `resourcemanager.projects.undelete` |
 
 - Most resources need billing. Without a billing account, most things you deploy into a new project fail until you link one.
@@ -56,7 +56,7 @@ Soldeck keeps the answer for 15 minutes. After someone grants you a role, click 
 
 ## Reviewing and approving changes
 
-Each environment has the setting **Review changes to resources before they are applied**: on by default for new environments, always on for Protected ones. Change it in the environment's **Settings** under **Change protection**; turning it off asks you to confirm, and Activity records it.
+Each environment has the setting **Review changes to resources before they are applied**: on by default for new environments, always on for Protected ones. Change it in **Environment settings** under **Change protection**; turning it off asks you to confirm, and Activity records it.
 
 ### Approve a change
 
@@ -135,7 +135,7 @@ Deploys, rollbacks, traffic moves and other operations do not wait: their dialog
 
 ## Protected environments
 
-Each environment is either Standard or Protected. You choose when you create it, and you can change it later in the environment's **Settings** tab under **Change protection**. This choice only changes Soldeck's records, and anyone signed in can make it. Turning protection off shows a warning you must confirm. Lowering a Protected environment to Standard keeps review on unless you turn it off in the same step, and the question says which.
+Each environment is either Standard or Protected. You choose when you create it, and you can change it later in the **Environment settings** tab under **Change protection**. This choice only changes Soldeck's records, and anyone signed in can make it. Turning protection off shows a warning you must confirm. Lowering a Protected environment to Standard keeps review on unless you turn it off in the same step, and the question says which.
 
 | | Standard | Protected |
 |---|---|---|
@@ -174,7 +174,7 @@ This keeps one person's projects out of another person's view on a shared comput
 
 ## Hiding sensitive details on screen
 
-![The Settings page: the signed-in Google account, blurred, and the two Privacy on screen switches](images/privacy.png)
+![The Soldeck settings page: the signed-in Google account, blurred, and the two Privacy on screen switches](images/privacy.png)
 
 - **Hide sensitive details** is on by default. It blurs email addresses, account and organisation IDs, local file paths, database addresses and GitHub account names.
 - **Also hide project IDs** is off by default. It blurs project IDs and removes them from the page title in the browser tab.
@@ -182,13 +182,13 @@ This keeps one person's projects out of another person's view on a shared comput
 - A blurred value inside a button, link or menu item cannot be clicked on its own. Hold Alt while you point at it, or while its button has keyboard focus.
 - The copy button next to a blurred value copies the real value.
 
-Find both switches on the Settings page under **Privacy on screen**. The account menu also has **Show sensitive details** or **Hide sensitive details** for the first switch. Your choice is saved in this browser only. This is for screenshots and people looking at your screen, not a security boundary: the page still loads the values. Links that open Google's console (such as **Open in Google Cloud**, Google's terms page and billing) carry your Google account's email in the address (`authuser=…`), so Google opens them as the account Soldeck uses. **Hide sensitive details** does not remove it: the email can show in the link preview at the bottom of the browser window when you point at a link, and in the address bar of the Google page it opens.
+Find both switches on the **Soldeck settings** page under **Privacy on screen**. The account menu also has **Show sensitive details** or **Hide sensitive details** for the first switch. Your choice is saved in this browser only. This is for screenshots and people looking at your screen, not a security boundary: the page still loads the values. Links that open Google's console (such as **Open in Google Cloud**, Google's terms page and billing) carry your Google account's email in the address (`authuser=…`), so Google opens them as the account Soldeck uses. **Hide sensitive details** does not remove it: the email can show in the link preview at the bottom of the browser window when you point at a link, and in the address bar of the Google page it opens.
 
 ## Who can reach Soldeck
 
 Only your own user account on this computer: the web server listens on `127.0.0.1`, and every request must carry your access key. How that works, and why you must not put a proxy or tunnel in front of it, is in [Signing in](signing-in.md#only-this-computer-and-only-you-can-reach-soldeck).
 
-You can also create an **agent key** in **Settings → AI agents** for an AI agent on this computer (experimental). An agent key is a different, weaker key: it opens only `/api/agent/mcp`, sees only one project, and can only read a reduced view and leave service proposals that you review and approve yourself. See [Connect an AI agent to Soldeck](ai-agents.md).
+You can also create an **agent key** in **Soldeck settings → AI agents** for an AI agent on this computer (experimental). An agent key is a different, weaker key: it opens only `/api/agent/mcp`, sees only one project, and can only read a reduced view and leave service proposals that you review and approve yourself. See [Connect an AI agent to Soldeck](ai-agents.md).
 
 ## What can go wrong
 

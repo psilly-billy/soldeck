@@ -83,10 +83,11 @@ export function KeyValueRows({ legend, hint, rows, onChange, keyLabel, valueLabe
   const update = (index: number, patch: Partial<KeyValueRow>) =>
     onChange(rows.map((row, position) => (position === index ? { ...row, ...patch } : row)));
   return (
-    <div role="group" aria-labelledby={legendId} aria-describedby={hintId} className="grid min-w-0 gap-2 sm:col-span-2">
+    // col-span-full, not span 2: in a one-column form a span of 2 adds a second column beside every field.
+    <div role="group" aria-labelledby={legendId} aria-describedby={hintId} className="grid min-w-0 gap-2 col-span-full">
       <span id={legendId} className="text-[13px] font-medium text-foreground">
-        {legend}
-        <span className="ml-1 font-normal text-muted-foreground">(optional)</span>
+        {legend}{' '}
+        <span className="font-normal text-muted-foreground">(optional)</span>
       </span>
       {rows.map((row, index) => (
         <div key={index} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-center gap-2">

@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  buildInputs, buildLogPath, buildState, buildStampPath, lastLines, noteRunningStart, otherRunningStarts, sourceFingerprint, startsDir,
+  buildInputs, buildLogPath, buildStartLine, buildState, buildStampPath, lastLines, noteRunningStart, otherRunningStarts, sourceFingerprint, startsDir,
   writeBuildStamp,
 } from '../scripts/soldeck/start-build';
 
@@ -129,6 +129,16 @@ describe('when pnpm start builds', () => {
     rmSync(join(root, 'apps/web/.next/BUILD_ID'));
     expect(buildState(root, sourceFingerprint(root))).toEqual({ needed: true, reason: 'none' });
   });
+});
+
+test('the line before a build says why it builds, and "first start" only for a folder never built', () => {
+  const log = '.local/logs/web-build.log';
+  expect(buildStartLine('none', log, { updateTarget: null, builtBefore: false })).toMatch(/^Building Soldeck for its first start\./);
+  expect(buildStartLine('none', log, { updateTarget: '0.1.0-alpha.6', builtBefore: true }))
+    .toBe(`Building Soldeck 0.1.0-alpha.6 after the update. This takes one to three minutes. Output: ${log}`);
+  expect(buildStartLine('none', log, { updateTarget: null, builtBefore: true })).toMatch(/^Building Soldeck: its last build is not there any more\./);
+  expect(buildStartLine('changed', log, { updateTarget: null, builtBefore: true })).toMatch(/^Soldeck's files changed since it was last built/);
+  expect(buildStartLine('none', log, { updateTarget: '0.1.0-alpha.6', builtBefore: false })).not.toContain('first start');
 });
 
 test('the build log is kept in .local, which git ignores, and a failed build shows its last lines', () => {

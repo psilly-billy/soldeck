@@ -888,7 +888,7 @@ export async function checkForUpdate(
   if (status.latest) {
     return {
       title, status: 'warn',
-      detail: `Update available: ${status.latest.version} (this copy is ${status.current}) — see Settings → Updates or docs/upgrading.md`,
+      detail: `Update available: ${status.latest.version} (this copy is ${status.current}). See Soldeck settings → Updates or docs/upgrading.md`,
     };
   }
   if (status.error) return { title, status: 'skip', detail: status.error };

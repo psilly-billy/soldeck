@@ -69,7 +69,7 @@ Until you sign in, every API request answers `401` with `code: "sign_in_required
 
 Sign in as another account and you see that account's projects. Projects the earlier account added stay hidden unless the new account can reach them too, and nothing is deleted. The rule is explained in [Which projects you see](safety-and-permissions.md#which-projects-you-see).
 
-When your own access to a project is removed, **Settings** shows **Projects you can no longer reach (N)**, with the project IDs your account reached before. Type a project ID there to disconnect that project; if another Google account that uses this Soldeck still reaches it, it is only removed from your list. See [Projects](project-removal.md#projects-you-can-no-longer-reach). Soldeck adds a project only when Google shows it to the signed-in account, so a project ID typed by mistake is refused.
+When your own access to a project is removed, **Soldeck settings** shows **Projects you can no longer reach (N)**, with the project IDs your account reached before. Type a project ID there to disconnect that project; if another Google account that uses this Soldeck still reaches it, it is only removed from your list. See [Projects](project-removal.md#projects-you-can-no-longer-reach). Soldeck adds a project only when Google shows it to the signed-in account, so a project ID typed by mistake is refused.
 
 ## Link your browser once
 
@@ -96,7 +96,7 @@ Other users and programs on your computer can also reach `127.0.0.1`. So Soldeck
 
 **What it protects against.** It keeps out other users of the computer and their programs. It does not keep out software running as you. Do not open local web pages you did not start yourself in the same browser, because browsers send cookies to every port of `127.0.0.1`. The full threat model is in [Security: who can reach Soldeck](security-access.md#who-can-reach-soldeck); the design is [ADR 0008](adr/0008-access-key-for-the-local-port.md).
 
-**Agent keys are different and weaker.** An agent key created under **Settings → AI agents** is not Soldeck's access key: it opens only `/api/agent/mcp`, sees only one project, and can only read a reduced view and leave service proposals for you to review. Agent keys are stored as SHA-256 hashes in `agents.json` next to the access key, and `pnpm access-link --reset` removes all of them right away. See [Connect an AI agent to Soldeck](ai-agents.md).
+**Agent keys are different and weaker.** An agent key created under **Soldeck settings → AI agents** is not Soldeck's access key: it opens only `/api/agent/mcp`, sees only one project, and can only read a reduced view and leave service proposals for you to review. Agent keys are stored as SHA-256 hashes in `agents.json` next to the access key, and `pnpm access-link --reset` removes all of them right away. See [Connect an AI agent to Soldeck](ai-agents.md).
 
 ## Only this computer, and only you, can reach Soldeck
 

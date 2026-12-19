@@ -123,7 +123,9 @@ function summaryParts(resource: WorkspaceResource, liveDiskSizeGb: number | unde
   if (!resource.managed) {
     return [{ key: 'gcp', node: RESOURCE_KINDS[resource.kind].gcpName }];
   }
-  const spec = resource.managed.spec ?? {};
+  // Services and jobs show what runs now; the desired settings until the resource exists.
+  const live = resource.kind === 'service' || resource.kind === 'job' ? resource.managed.appliedSpec : null;
+  const spec = live ?? resource.managed.spec ?? {};
   const parts: MetaPart[] = [];
   const add = (key: string, node: ReactNode | null | false) => {
     if (node !== null && node !== false && node !== '') parts.push({ key, node });
@@ -186,6 +188,12 @@ function summaryParts(resource: WorkspaceResource, liveDiskSizeGb: number | unde
   } else {
     const storageClass = specText(spec.storageClass);
     add('class', storageClass && `${storageClassLabel(storageClass)} storage`);
+  }
+  // The line shows the live settings: say when newer ones wait for approval or are being applied.
+  if (live && resource.pendingChange && resource.pendingChange !== 'recovery_required') {
+    add('pending', <span className="text-foreground">
+      {resource.pendingChange === 'awaiting_confirmation' ? 'Change waiting for approval' : 'Change being applied'}
+    </span>);
   }
 
   if (RESOURCE_KINDS[resource.kind].group === 'data') {

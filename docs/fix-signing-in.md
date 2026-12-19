@@ -21,7 +21,7 @@ Find what a message means when Soldeck cannot sign in to Google, or when Soldeck
 | "GOOGLE_APPLICATION_CREDENTIALS points to ..., which does not exist." | Fix or remove that setting, then sign in with Google in Soldeck. |
 | A project you added is missing | Soldeck shows a project only while the signed-in account can reach it. See [Signing in](signing-in.md#each-account-sees-its-own-projects). |
 | "Google Cloud does not show the project ... to your Google account." when adding a project | Google gives this same answer for a misspelled project ID, a project that does not exist (or was deleted for good) and a project your account has no role in. Check the spelling, and that your account has a role in the project (Viewer is enough to add it). Nothing was added. |
-| A project you can no longer reach still counts in **Settings → Projects you can no longer reach** | Ask the project's owner for access again, or type its project ID there and choose **Disconnect**. See [Projects](project-removal.md#projects-you-can-no-longer-reach). |
+| A project you can no longer reach still counts in **Soldeck settings → Projects you can no longer reach** | Ask the project's owner for access again, or type its project ID there and choose **Disconnect**. See [Projects](project-removal.md#projects-you-can-no-longer-reach). |
 | "Soldeck could not ask Google Cloud about the project ... just now, so nothing was disconnected." | Soldeck disconnects only on an answer Google gives right then. Check the internet connection and that you are still signed in, then try again. |
 
 While nobody is signed in, the app shows "Background work is paused until you sign in." and queued work waits. It starts on its own once you sign in.

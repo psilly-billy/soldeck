@@ -726,7 +726,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       await findEnvironment(pool, scope, environmentId);
       const { rows } = await pool.query<Omit<ManagedResource, 'adoption'> & { adoption: ManagedResource['adoption'] | null }>(
         `SELECT ${resourceColumns}, adoption,
-        CASE WHEN resource_type='database' THEN applied_spec END AS "appliedSpec",
+        CASE WHEN resource_type IN ('database', 'service', 'job') THEN applied_spec END AS "appliedSpec",
         CASE WHEN applied_spec IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object(
           'boundWorkloads', applied_spec->'boundWorkloads',
           'externalDatabaseIds', applied_spec->'externalDatabaseIds',

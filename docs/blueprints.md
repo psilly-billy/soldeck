@@ -58,7 +58,7 @@ The launch sheet lists these under **Scope & post-deploy steps**:
 
 To run another public image later, including one from ghcr.io or quay.io, use **Stage image** on the main service's page ([Choose an image to deploy](images-and-registries.md)).
 
-To remove what a blueprint created, delete the resources one by one on **Resources**, or tear down the environment under **Settings → Danger zone**. There is no "delete blueprint" action, and a teardown removes every resource Soldeck created in the environment, not only the blueprint's.
+To remove what a blueprint created, delete the resources one by one on **Resources**, or tear down the environment under **Environment settings → Danger zone**. There is no "delete blueprint" action, and a teardown removes every resource Soldeck created in the environment, not only the blueprint's.
 
 ## Reference
 
