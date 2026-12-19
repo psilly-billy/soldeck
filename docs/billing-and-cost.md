@@ -45,7 +45,7 @@ Choose **Run cost scan** to scan the project for billable resources, estimate mo
 
 The result shows four figures:
 
-- **Estimated monthly**: the total, in US dollars, for billable resources only.
+- **Estimated monthly**: the total of fixed monthly charges, in US dollars. What you use is charged on top ("Fixed charges. Use is extra.").
 - **Billable**: how many resources count towards the total.
 - **Untracked or changed**: resources Soldeck does not track, or that differ from what Soldeck recorded.
 - **Last scan**: when the scan ran.
@@ -60,15 +60,17 @@ The scan uses the same price table as the forms, for the region each resource is
 |---|---|
 | Database | Its machine (from the tier Google reports: `db-f1-micro`, `db-g1-small`, `db-custom-…`, `db-n1-standard-…`, `db-n1-highmem-…`, `db-perf-optimized-N-…`), at Regional HA rates when it has a standby, and its disk at its current size. A stopped database is counted as if it ran. |
 | Service with minimum instances | The minimum instances kept warm while idle, for their CPU and memory (with CPU always allocated: kept running, at the instance-based price) |
-| Service without minimum instances, job, bucket, secret | No amount: shown as **Billable**, charged by use |
+| Service without minimum instances, job, bucket | No amount: shown as **Pay per use**, with what it is charged by: "$0 while idle" (service), "$0 while not running" (job), "By storage and traffic" (bucket), "By storage" (images and files) |
 
-An Enterprise Plus database of the N2 series (`db-perf-optimized-N-…`) is priced at its own Enterprise Plus rates. A machine type Soldeck has no list price for (such as the Enterprise Plus C4, C4A and C4D series), or a database or service in a region it has no prices for, shows **Billable** with no amount and a note that says why. A multi-region bucket is charged by use and has no amount either.
+An Enterprise Plus database of the N2 series (`db-perf-optimized-N-…`) is priced at its own Enterprise Plus rates. A machine type Soldeck has no list price for (such as the Enterprise Plus C4, C4A and C4D series), or a database or service in a region it has no prices for, shows **No estimate** and a note that says why. A multi-region bucket is charged by use and has no amount either.
 
 A secret and a suspended resource do not count as billable. Use the estimate to spot billable items that exist, such as a database you forgot. Do not use it as a forecast of your invoice.
 
 Tearing down an environment also runs a cost scan afterwards and reports anything billable that is left.
 
 ## Read your actual spend
+
+At the top of **Cost & Billing**, **Google billing report** and **Google budgets** open Google's own pages for the project's billing account in a new tab (Google's billing home while Soldeck does not know the account). When no budget applies to the project, the page adds: "No budget alert is set. Google can email you when spending passes an amount."
 
 The **Billing export** section shows the project's billing link, the budgets that apply to it, and, once set up, your actual charges.
 
@@ -157,7 +159,7 @@ The **Billing** capability on the **Access & setup** tab (see [Access](access.md
 | "The billingbudgets.googleapis.com API is turned off in `<project>`" | Turn it on when offered, or in [APIs](apis.md). |
 | The page says your account may not use the project for budgets | Ask for the role it names. |
 | **May be out of date** | The data could not be refreshed. Try **Refresh actual costs** again (once every 5 minutes). |
-| An estimate shows **Billable** with no amount | Soldeck has no list price for that machine type or region. |
+| A row shows **No estimate** | Soldeck has no list price for that machine type or region. |
 | Actual spend looks empty | The export lags by hours; an empty result is not proof of a zero bill. |
 
 More: [Google Cloud refused or was busy](fix-changes.md#google-cloud-refused-or-was-busy).

@@ -5,9 +5,10 @@
  *
  * A proposal is inert: it changes nothing and takes no lock. This section fetches the waiting
  * proposals for the current environment (`GET /api/environments/{id}/agent-proposals`), shows one
- * card per proposal with every current and proposed setting (including full variable values and
- * any risk warnings) and the agent's plain-text note, and lets the person either dismiss it or
- * open the existing service form filled in with the proposal. Nothing is applied by clicking
+ * card per proposal with the proposed settings (a change lists the settings it changes, with the rest
+ * one click away; full variable values and any risk warnings) and the agent's plain-text note, and
+ * lets the person either dismiss it or open the existing service form filled in with the proposal
+ * (in its own sheet, which names the agent and keeps its note in view). Nothing is applied by clicking
  * "Use this proposal"; the proposal is marked used only after the person's own save succeeds.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -25,11 +26,12 @@ import { ApiError, errorMessage, fetchJson, isAbortError, sendJson } from '@/lib
 import type { KeyValueRow } from './job-bucket-fields';
 import { cpuPresets, memoryPresets, type WorkspaceResource } from './model';
 import { InlineAlert, Panel, StatusPill } from './primitives';
+import { ResourceForm } from './resource-form';
 import { pick } from './resource-form-model';
 import { specNumber } from './resource-list';
 import { NEW_SERVICE_DEFAULTS } from './service-defaults';
-import { SheetHeading } from './sheet-heading';
-import { useWorkspace } from './workspace-context';
+import { SheetHeading, useLastPresent } from './sheet-heading';
+import { useWorkspace, type ResourceFormState } from './workspace-context';
 
 interface ProposalsResponse {
   proposals: ProposalCard[];
@@ -101,35 +103,68 @@ export function imageDeployInitialProps(formSettings: ProposalFormSettings): {
   };
 }
 
-function ProposalRowLine({ row }: { row: ProposalRow }) {
+/** The agent's note, shown as plain text and labelled as its own words: on the card and in the form it fills in. */
+export function AgentNote({ note }: { note: string }) {
+  return (
+    <div className="grid gap-1 rounded-xl border border-border bg-muted/40 px-3.5 py-2.5" data-testid="proposal-note">
+      <p className="text-xs font-medium text-muted-foreground">
+        The agent&apos;s own words (not checked by Soldeck)
+      </p>
+      <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground">
+        {note}
+      </p>
+    </div>
+  );
+}
+
+/** Top of a form filled in from a proposal: whose proposal it is, and the agent's note. */
+function ProposalFormIntro({ proposal }: { proposal: ProposalCard }) {
+  return (
+    <div className="grid gap-3" data-testid="proposal-form-intro">
+      <InlineAlert tone="warning" title={`Filled in from a proposal by AI agent ${proposal.agentName}`}>
+        <p>Check each value before you save. Nothing changes until you do.</p>
+      </InlineAlert>
+      {proposal.note && <AgentNote note={proposal.note} />}
+    </div>
+  );
+}
+
+/**
+ * One setting of a proposal. A new service has no current values, so its rows have two columns
+ * (`current` false) and no "Changed" tag; a change shows the tag only when unchanged rows are shown too.
+ */
+function ProposalRowLine({ row, current, tagChanged }: { row: ProposalRow; current: boolean; tagChanged: boolean }) {
+  const dim = current && !row.changed;
   return (
     <tr
       data-testid="proposal-row"
       data-changed={row.changed ? 'true' : 'false'}
       className={cn(
         'border-t border-border first:border-t-0',
-        row.risk ? 'bg-warning/[0.06]' : row.changed && 'bg-primary/[0.04]',
+        row.risk ? 'bg-warning/[0.06]' : current && row.changed && 'bg-primary/[0.04]',
       )}
     >
-      <th scope="row" className={cn('px-3 py-2 align-top', row.changed ? 'font-medium text-foreground' : 'font-normal text-muted-foreground')}>
+      <th scope="row" className={cn('px-3 py-2 align-top', dim ? 'font-normal text-muted-foreground' : 'font-medium text-foreground')}>
         <span>{row.label}</span>
-        {row.changed && (
+        {tagChanged && row.changed && (
           <span className="ml-2 inline-block rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
             Changed
           </span>
         )}
       </th>
-      <td className={cn('px-3 py-2 align-top font-mono whitespace-pre-wrap break-all text-muted-foreground', !row.changed && 'opacity-70')}>
-        <div className="max-h-40 overflow-y-auto">{formatCellValue(row.current)}</div>
-      </td>
-      <td className={cn('px-3 py-2 align-top', row.changed ? 'font-medium text-foreground' : 'text-muted-foreground opacity-70')}>
+      {current && (
+        <td className={cn('px-3 py-2 align-top font-mono whitespace-pre-wrap break-words text-muted-foreground', dim && 'opacity-70')}>
+          <div className="max-h-40 overflow-y-auto">{formatCellValue(row.current)}</div>
+        </td>
+      )}
+      <td className={cn('px-3 py-2 align-top', dim ? 'text-muted-foreground opacity-70' : 'font-medium text-foreground')}>
         <div className="grid gap-1.5">
           {row.removed ? (
             <span data-testid="proposal-row-removed" className="w-fit rounded bg-destructive/10 px-1.5 py-0.5 font-sans text-xs font-medium text-destructive">
               Variable removed
             </span>
           ) : (
-            <span className="max-h-40 overflow-y-auto font-mono whitespace-pre-wrap break-all">{formatCellValue(row.proposed)}</span>
+            <span className="max-h-40 overflow-y-auto font-mono whitespace-pre-wrap break-words">{formatCellValue(row.proposed)}</span>
           )}
           {row.risk && (
             <p
@@ -159,13 +194,19 @@ export function AgentProposalsSection({
   imageDebounceMs?: number;
 } = {}) {
   const {
-    target, environment, protectedEnvironment, resources, managed, openForm, refresh,
+    target, environment, protectedEnvironment, resources, managed, refresh,
   } = useWorkspace();
 
   const [proposals, setProposals] = useState<ProposalCard[]>([]);
   const [dismissingId, setDismissingId] = useState<string | null>(null);
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
   const [imageProposal, setImageProposal] = useState<ProposalCard | null>(null);
+  // The service form filled in from a proposal: its own sheet, so it can say whose proposal it is.
+  const [formProposal, setFormProposal] = useState<{ proposal: ProposalCard; state: ResourceFormState; session: number } | null>(null);
+  const shownForm = useLastPresent(formProposal);
+  const [formSubmitting, setFormSubmitting] = useState(false);
+  // Changes to an existing service: cards that show every setting, not only the changed ones.
+  const [showingAll, setShowingAll] = useState<ReadonlySet<string>>(new Set());
 
   // Re-check proposals when managed services change so stale proposals update without reloading the page.
   const managedServicesKey = useMemo(
@@ -287,14 +328,15 @@ export function AgentProposalsSection({
       return;
     }
 
+    const onSaved = async (changeId: string) => {
+      await markUsed(proposal.id, changeId);
+    };
+    const openServiceForm = (state: ResourceFormState) =>
+      setFormProposal(current => ({ proposal, state, session: (current?.session ?? shownForm?.session ?? 0) + 1 }));
+
     // New service without an image: open the existing ResourceForm in create mode with initial settings.
     if (formSettings.isNewService) {
-      openForm('service', undefined, {
-        initialSpec: spec,
-        onSaved: async changeId => {
-          await markUsed(proposal.id, changeId);
-        },
-      });
+      openServiceForm({ kind: 'service', initialSpec: spec, onSaved });
       return;
     }
 
@@ -319,24 +361,25 @@ export function AgentProposalsSection({
         spec,
       },
     };
-    openForm('service', prefilled, {
-      onSaved: async changeId => {
-        await markUsed(proposal.id, changeId);
-      },
-    });
+    openServiceForm({ kind: 'service', resource: prefilled, onSaved });
   }
 
   const imageInitial = imageProposal ? imageDeployInitialProps(imageProposal.formSettings) : null;
 
-  if (proposals.length === 0 && !imageProposal) return null;
+  if (proposals.length === 0 && !imageProposal && !shownForm) return null;
 
   return (
     <>
       {proposals.length > 0 && (
-        <section aria-label="AI agent proposals" className="mt-4 grid gap-3" data-testid="agent-proposals">
+        <section id="agent-proposals" aria-label="AI agent proposals" className="mt-4 grid scroll-mt-4 gap-3" data-testid="agent-proposals">
           {proposals.map(proposal => {
             const isDismissing = dismissingId === proposal.id;
             const cardError = cardErrors[proposal.id];
+            // A change lists the settings it changes; the rest are one click away.
+            const changedRows = proposal.rows.filter(row => row.changed || row.risk);
+            const canHide = !proposal.isNewService && changedRows.length > 0 && changedRows.length < proposal.rows.length;
+            const showAll = !canHide || showingAll.has(proposal.id);
+            const rows = showAll ? proposal.rows : changedRows;
             return (
               <Panel
                 key={proposal.id}
@@ -378,34 +421,45 @@ export function AgentProposalsSection({
                 )}
 
                 {proposal.rows.length > 0 && (
-                  <div className="overflow-x-auto rounded-xl border border-border">
-                    <table className="w-full border-collapse text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-border bg-muted/50 text-[11px] font-medium text-muted-foreground">
-                          <th scope="col" className="px-3 py-2">Setting</th>
-                          <th scope="col" className="px-3 py-2">Current value</th>
-                          <th scope="col" className="px-3 py-2">Proposed value</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {proposal.rows.map(row => (
-                          <ProposalRowLine key={row.label} row={row} />
-                        ))}
-                      </tbody>
-                    </table>
+                  <div className="grid gap-1.5">
+                    <div className="overflow-x-auto rounded-xl border border-border">
+                      <table className="w-full border-collapse text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-border bg-muted/50 text-[11px] font-medium text-muted-foreground">
+                            <th scope="col" className="px-3 py-2">Setting</th>
+                            {!proposal.isNewService && <th scope="col" className="px-3 py-2">Current value</th>}
+                            <th scope="col" className="px-3 py-2">Proposed value</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map(row => (
+                            <ProposalRowLine key={row.label} row={row} current={!proposal.isNewService}
+                              tagChanged={!proposal.isNewService && showAll} />
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {canHide && (
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="xs"
+                        className="justify-self-start px-0"
+                        aria-expanded={showAll}
+                        onClick={() => setShowingAll(current => {
+                          const next = new Set(current);
+                          if (showAll) next.delete(proposal.id);
+                          else next.add(proposal.id);
+                          return next;
+                        })}
+                      >
+                        {showAll ? 'Show only the changes' : 'Show all settings'}
+                      </Button>
+                    )}
                   </div>
                 )}
 
-                {proposal.note && (
-                  <div className="grid gap-1 rounded-xl border border-border bg-muted/40 px-3.5 py-2.5" data-testid="proposal-note">
-                    <p className="text-xs font-medium text-muted-foreground">
-                      The agent&apos;s own words (not checked by Soldeck)
-                    </p>
-                    <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground">
-                      {proposal.note}
-                    </p>
-                  </div>
-                )}
+                {proposal.note && <AgentNote note={proposal.note} />}
 
                 {cardError && <InlineAlert tone="danger">{cardError}</InlineAlert>}
 
@@ -448,7 +502,8 @@ export function AgentProposalsSection({
                 title={<>Review proposed service <span className="font-mono">{imageProposal.serviceName}</span></>}
                 description={`Filled in from a proposal by AI agent ${imageProposal.agentName}. Nothing happens until you click Deploy below.`}
               />
-              <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+              <div className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto px-6 py-5">
+                {imageProposal.note && <AgentNote note={imageProposal.note} />}
                 <ContainerImageDeploy
                   key={imageProposal.id}
                   environmentId={environment.id}
@@ -474,6 +529,21 @@ export function AgentProposalsSection({
                 />
               </div>
             </div>
+          )}
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={formProposal !== null} onOpenChange={open => { if (!open && !formSubmitting) setFormProposal(null); }}>
+        <SheetContent className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
+          {shownForm && (
+            <ResourceForm
+              key={shownForm.session}
+              state={shownForm.state}
+              submitting={formSubmitting}
+              setSubmitting={setFormSubmitting}
+              onClose={() => setFormProposal(null)}
+              intro={<ProposalFormIntro proposal={shownForm.proposal} />}
+            />
           )}
         </SheetContent>
       </Sheet>

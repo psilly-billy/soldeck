@@ -222,6 +222,8 @@ describe('AgentSettings', () => {
     expect(dialog.textContent).toMatch(/Secret values are never shared/i);
     expect(dialog.textContent).toMatch(/Recent service log lines are sent to the AI provider/i);
 
+    // The name starts filled in (no tool found here: "Another tool"), so only the project is missing.
+    expect(nameInput.value).toBe('AI agent');
     // With multiple projects, a project must be chosen before creating.
     expect(projectSelect.value).toBe('');
     expect(createButton.disabled).toBe(true);
@@ -246,10 +248,14 @@ describe('AgentSettings', () => {
     expect(commandDisplay.textContent).toBe(expectedCommand);
 
     expect(screen.getByText(/Keep this key out of git/)).toBeTruthy();
-    expect(screen.getByText(/\.mcp\.json/)).toBeTruthy();
-    expect(screen.getByText(/saved to git/i)).toBeTruthy();
-    expect(screen.getByTestId('command-history-note').textContent).toBe("Running it also saves the key in your terminal's command history, "
-      + 'and the agent tool may keep it in backups of its own settings. Revoking the key here makes any saved copy useless.');
+    expect(screen.getByTestId('command-history-note').textContent).toBe("Never put it in a project's .mcp.json, which is saved to git. "
+      + 'Your terminal history keeps it too. Revoking the key here makes every copy useless.');
+
+    // One command at a time: Claude Code first, the others one click away.
+    expect(screen.queryByTestId('codex-command')).toBeNull();
+    expect(screen.queryByTestId('antigravity-command')).toBeNull();
+    expect(screen.queryByTestId('codex-key-note')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Claude Code' }).getAttribute('aria-pressed')).toBe('true');
 
     // Verify exact POST body sent.
     expect(calls).toContainEqual({
@@ -269,6 +275,14 @@ describe('AgentSettings', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy Claude Code command' }));
     await waitFor(() => expect(clipboardWrite).toHaveBeenCalledWith(expectedCommand));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Codex CLI' }));
+    expect(screen.queryByTestId('claude-code-command')).toBeNull();
+    expect(screen.getByTestId('codex-command').textContent).toBe(
+      'codex mcp add soldeck --url http://127.0.0.1:4123/api/agent/mcp --bearer-token-env-var AGENT_KEY_FOR_SOLDECK');
+    expect(screen.getByTestId('codex-key-note')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Antigravity CLI' }));
+    expect(screen.getByTestId('antigravity-command').textContent).toContain(SAMPLE_SECRET_KEY);
 
     // Closing the dialog clears the secret key from the DOM and leaves the record in the list.
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
@@ -427,6 +441,29 @@ describe('AgentSettings', () => {
       return { calls, dialog, toolSelect: within(dialog).getByLabelText(/Agent tool/) as HTMLSelectElement };
     }
 
+    test('the agent name starts as the chosen tool\'s name and follows the tool until the person types one', async () => {
+      stubFetch((url, init) => {
+        if (url === '/api/agent-keys' && (init?.method ?? 'GET') === 'GET') return Response.json({ keys: [], tools: TOOLS });
+        if (url === '/api/cloud-targets') return Response.json([PROJECT_A]);
+        return new Response(null, { status: 404 });
+      });
+      render(<AgentSettings />);
+      const connectButton = await screen.findByRole('button', { name: 'Connect an agent' }) as HTMLButtonElement;
+      await waitFor(() => expect(connectButton.disabled).toBe(false));
+      fireEvent.click(connectButton);
+      const dialog = await screen.findByRole('dialog');
+      const nameInput = within(dialog).getByLabelText(/Agent name/) as HTMLInputElement;
+      const toolSelect = within(dialog).getByLabelText(/Agent tool/) as HTMLSelectElement;
+      expect(nameInput.value).toBe('Claude Code');
+      // Nothing else to fill in: Create key is on straight away.
+      expect((within(dialog).getByRole('button', { name: 'Create key' }) as HTMLButtonElement).disabled).toBe(false);
+      fireEvent.change(toolSelect, { target: { value: 'antigravity' } });
+      expect(nameInput.value).toBe('Antigravity CLI');
+      fireEvent.change(nameInput, { target: { value: 'Laptop agent' } });
+      fireEvent.change(toolSelect, { target: { value: 'manual' } });
+      expect(nameInput.value).toBe('Laptop agent');
+    });
+
     test('lists the tested tools and Another tool; tools not on this computer cannot be chosen; the first found is chosen', async () => {
       const { dialog, toolSelect } = await openDialog(() => new Response(null, { status: 500 }));
       expect(toolSelect.value).toBe('claude-code');
@@ -465,7 +502,7 @@ describe('AgentSettings', () => {
       expect(dialog.textContent).toMatch(/shows the key and the setup commands once/);
       fireEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
       expect((await screen.findByTestId('created-agent-key')).textContent).toBe(SAMPLE_SECRET_KEY);
-      expect(screen.getByTestId('codex-command')).toBeTruthy();
+      expect(screen.getByTestId('claude-code-command')).toBeTruthy();
       expect(calls.find(call => call.method === 'POST')?.body).not.toHaveProperty('tool');
     });
 

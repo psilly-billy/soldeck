@@ -1,6 +1,10 @@
 'use client';
 
-/** "New resource" button with the kind menu. Used by the workspace header and the Overview. */
+/**
+ * "New resource" button with the kind menu. Used by the workspace header and the Overview.
+ * Service opens Deploy, the one way to start a service; the other kinds open their create form.
+ */
+import Link from 'next/link';
 import { ChevronDown, Plus } from 'lucide-react';
 import { useProjectAccess } from '@/components/project-access';
 import { Button } from '@/components/ui/button';
@@ -8,13 +12,15 @@ import { GatedButton } from '@/components/ui/gated-button';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { deployHref } from '@/lib/workspace-urls';
+import { deployBlockedReason } from './deploy-gates';
 import { RESOURCE_KINDS, isManageableKind, type ManageableKind, type ResourceKind } from './model';
 import { KindIcon } from './primitives';
 import { CREATE_PERMISSION } from './resource-permissions';
 import { useWorkspace } from './workspace-context';
 
 export const NEW_RESOURCE_HINT: Record<ManageableKind, string> = {
-  service: 'Empty Cloud Run Service; runs a placeholder until you deploy',
+  service: 'Opens Deploy: from a container image or a GitHub repository',
   job: 'Run-to-completion task, on demand or scheduled',
   database: 'Managed PostgreSQL on Cloud SQL',
   secret: 'Versioned value in Secret Manager',
@@ -26,7 +32,7 @@ export function NewResourceMenu({ disconnected = false, variant = 'default', siz
   variant?: 'default' | 'outline';
   size?: 'default' | 'sm';
 }) {
-  const { environment, openForm, locked, lockReason } = useWorkspace();
+  const { target, environment, openForm, locked, lockReason } = useWorkspace();
   const { gate } = useProjectAccess();
   const reason = disconnected ? 'Reconnect this GCP project from Projects to create a resource.' : null;
   if (reason) {
@@ -50,10 +56,13 @@ export function NewResourceMenu({ disconnected = false, variant = 'default', siz
         </DropdownMenuLabel>
         {(Object.keys(RESOURCE_KINDS) as ResourceKind[]).filter(isManageableKind).map(kind => {
           // A kind the Google account can't create stays listed, disabled, with the permission it lacks.
-          const kindReason = gate(CREATE_PERMISSION[kind]);
+          const kindReason = kind === 'service' ? deployBlockedReason({ gate }) : gate(CREATE_PERMISSION[kind]);
           return (
             <DropdownMenuItem key={kind} disabled={Boolean(kindReason)} title={kindReason ?? undefined}
-              onClick={() => openForm(kind)} className="items-start py-2">
+              {...(kind === 'service'
+                ? kindReason ? {} : { render: <Link href={deployHref(target.id, environment.id)} /> }
+                : { onClick: () => openForm(kind) })}
+              className="items-start py-2">
               <KindIcon kind={kind} className="mt-0.5" />
               <span className="min-w-0">
                 <span className="block font-medium">{RESOURCE_KINDS[kind].label}</span>

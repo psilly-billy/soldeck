@@ -129,7 +129,7 @@ Whether a change waits for you, what you click, and what Protected environments 
 
 ### The log and Activity
 
-Each change stores its preview, its status and, when it failed, Google's reason. The environment shows running work as it happens. **Activity** keeps the history: per environment on the **Activity** tab, and for everything under **Activity** in the sidebar.
+Each change stores its preview, its status and, when it failed, Google's reason. The environment shows running work as it happens. **Activity** keeps the history: per environment on the **Activity** tab, and for everything under **All activity** in the sidebar.
 
 The preview first lists setup steps:
 

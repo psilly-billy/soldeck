@@ -15,7 +15,7 @@ import { releasePageUrl, statusFrom, type UpdateCheckCache, type UpdateState, ty
 import { MAINTENANCE_PAGE_HTML } from '../soldeck/updater/maintenance-page.mjs';
 import {
   addFoundSecret, addProjects, applyChange, FOUND_SECRET, launchBlueprint, MAIN_PROJECT, makeReadOnly, priceDemoCostScan, recordRecordsBucket,
-  storeDemoArchitecture, openChangeAwaitingApproval, openEnvironment, openEnvironmentTab, openNewResource, openProjectTab, READ_ONLY_PROJECT,
+  storeDemoArchitecture, openChangeAwaitingApproval, openEnvironment, openEnvironmentTab, openProjectTab, READ_ONLY_PROJECT,
   signIn, waitUntilSettled,
 } from './demo';
 import type { Screenshots } from './images';
@@ -25,7 +25,7 @@ const LONG = { timeout: 120_000 };
 
 /** Pictures taken from the main demo (three projects, services, blueprints, cost scan). */
 export const MAIN_PICTURES = [
-  'link-browser', 'sign-in', 'projects', 'new-service', 'change-awaiting-approval', 'blueprint-setup', 'blueprints', 'deploy',
+  'link-browser', 'sign-in', 'projects', 'change-awaiting-approval', 'blueprint-setup', 'blueprints', 'deploy',
   'image-tag-digest', 'image-ghcr', 'map', 'cost', 'access', 'warning-owner', 'apis', 'overview', 'resources', 'secret', 'database',
   'database-delete', 'activity', 'privacy', 'update-settings', 'update-notice', 'system-health', 'access-read-only',
   'update-maintenance', 'update-rolled-back',
@@ -224,14 +224,19 @@ async function buildAndShoot(page: Page, settings: ShotServerSettings, shots: Sc
     return route.continue({ postData: JSON.stringify({ ...body, requestId: requestIds.get(body.requestId) }) });
   });
 
-  // A service from the New Service form.
+  // A first service, from the Deploy page (the only way to make one by hand).
   {
-    const drawer = await openNewResource(page, 'Service');
-    await drawer.getByLabel('Name').first().fill('orders-api');
-    await shots.take(page, 'new-service');
-    await drawer.getByRole('button', { name: 'Create Service' }).click();
-    await expect(drawer).toHaveCount(0, LONG);
+    await page.goto(`${environmentUrl}/deploy`);
+    await page.waitForLoadState('networkidle').catch(() => undefined);
+    await page.getByText('Container image', { exact: true }).click();
+    await page.getByLabel(/Image to deploy/).first().fill('nginx:1.27');
+    await expect(page.getByText(/Will run:/)).toBeVisible(LONG);
+    await page.getByLabel(/Service name/).first().fill('orders-api');
+    const started = page.waitForResponse(response => response.request().method() === 'POST' && response.ok(), LONG);
+    await page.locator('main').getByRole('button', { name: 'Deploy', exact: true }).click();
+    await started;
     await applyChange(page, environmentUrl);
+    await waitUntilSettled(page, environmentUrl);
   }
 
   // "Web app with PostgreSQL": the change preview waits for approval, and the database setup waits for the launch.

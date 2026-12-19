@@ -167,7 +167,7 @@ It shows only projects your Google account can reach, in up to three sections:
 
 ![The Resources tab of an environment: services, a job, a database and more, managed by Soldeck](images/resources.png)
 
-Opening a project takes you to its default environment. The header has the environment switcher, a link to the project area, **GCP Console** and **Sync**.
+Opening a project takes you to its default environment. A label above the name says which level you are on: **Environment** here, **Project** in the project area. The header has the environment switcher, **GCP Console**, **Sync**, and a row **Project pages** that leads to the project area's tabs. The project area has **Back to environment:** with the environment's name.
 
 | Tab | What it holds |
 |---|---|
@@ -175,7 +175,7 @@ Opening a project takes you to its default environment. The header has the envir
 | **Resources** | Managed resources and external ones (**Existing in GCP**), with filters by kind. |
 | **Deployments** | Rollout history and active deployments; Git sources of services and jobs. |
 | **Activity** | **In progress** work and the timeline. |
-| **Settings** | **General** (**Rename**), **Change protection**, **Image cleanup** (see [Image cleanup](image-cleanup.md)), **Danger zone**. |
+| **Environment settings** | **General** (**Rename**), **Change protection**, **Image cleanup** (see [Image cleanup](image-cleanup.md)), **Danger zone**. |
 
 ### Project area tabs
 
@@ -185,7 +185,7 @@ Opening a project takes you to its default environment. The header has the envir
 | **Cost & Billing** | Billing link, cost reports and scans. See [Billing and cost](billing-and-cost.md). |
 | **Access & setup** | Your access, members and service accounts. See [Access](access.md). |
 | **APIs** | Enabled APIs. See [APIs](apis.md). |
-| **Settings** | **Connection** (name, connection check, records bucket), **Sync schedule**, **Environments**, **Danger zone** (**Disconnect project**, **Delete application**, **Delete project**). |
+| **Project settings** | **Connection** (name, connection check, records bucket), **Sync schedule**, **Environments**, **Danger zone** (**Disconnect project**, **Delete application**, **Delete project**). |
 
 ### Create project fields
 

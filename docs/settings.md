@@ -152,7 +152,7 @@ Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm sta
 
 ## Settings in the app
 
-**Settings** in the sidebar has six sections, and a seventh when it applies. Settings for a single project live on that project's own **Settings** tab.
+**Soldeck settings** in the sidebar has six sections, and a seventh when it applies. A row of links at the top of the page jumps to each one. Settings for a single project live on that project's own **Project settings** tab, and those for an environment on its **Environment settings** tab.
 
 - **Google account.** Shows the account Soldeck is signed in as, since when, and where the sign-in is kept. You can click **Sign out**, **Switch account** or **Sign out and revoke Google access on this computer…**. See [Signing in](signing-in.md).
 - **Projects you can no longer reach (N).** Shown only while Soldeck stores projects that Google Cloud no longer shows to this account. See [Projects](project-removal.md#projects-you-can-no-longer-reach).

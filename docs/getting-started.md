@@ -179,7 +179,7 @@ Opening a project takes you to its one environment, named `default`. Click **Dep
 3. **Service.** Under **Deploy to**, keep **New service**. Soldeck suggests a **Service name** from the image. Under **Who can reach it**, choose **Internal**, **Authenticated** or **Public**. Authenticated is the default: the service gets a URL, and callers need Google Cloud permission to call it. Public asks you to confirm that anyone on the internet can call it. Open **Advanced** to change the sizing; the defaults are 1 vCPU, 512Mi of memory and 0 to 3 instances.
 4. **Review.** One sentence says what will happen, for example "Creates a new authenticated service storefront: reachable from the internet, but only by callers with Google Cloud permission to call it. Scales 0–3 instances and sends 100% of traffic to the new revision." (A revision is one deployed version of a service.) Tick **Deploy without traffic (promote later from the service page)** to check the new revision first. Then click **Deploy**.
 
-If your account lacks `run.services.create` or `run.services.update` in the project, the **Deploy** button is off and says why. If you have no image yet, click **New resource** → **Service** in the environment instead: that creates a service running a placeholder until you deploy to it. See [Services](services.md).
+If your account lacks `run.services.create` or `run.services.update` in the project, the **Deploy** button is off and says why. See [Services](services.md).
 
 ### Approve the setup
 

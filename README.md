@@ -143,7 +143,14 @@ The [documentation index](docs/README.md) has a reading path for each kind of re
 
 These are plans, not promises, and have no dates.
 
-- More kinds of resource.
+- Budget alerts set from Soldeck. Today the cost page links to Google's budgets page.
+- Custom domains, with a load balancer and DNS.
+- More database options: MySQL, and more PostgreSQL settings.
+- Pub/Sub topics and queues.
+- Kubernetes (GKE) clusters and workloads.
+- AI agents that can propose a deploy of new code, not only settings.
+
+The order follows what people ask for. The larger steps are on the [milestones page](https://github.com/psilly-billy/soldeck/milestones).
 
 For what Soldeck does not do today, see [Known limits](docs/known-limits.md).
 

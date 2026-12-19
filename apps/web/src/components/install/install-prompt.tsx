@@ -153,7 +153,7 @@ function InstallPromptPanel({ install, onChanged, onDone }: {
                 ? 'This install manages that environment again. Recorded in Activity.'
                 : `This install manages those ${total} environments again. Recorded in Activity.`);
             } else if (outcome === 'copy') {
-              onDone('Kept as copied: every change to them asks you to confirm first. You can still take them over in Settings, under Install.');
+              onDone('Kept as copied: every change to them asks you to confirm first. You can still take them over in Soldeck settings, under Install.');
             }
             router.refresh();
           }}

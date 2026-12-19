@@ -1,4 +1,4 @@
-import type { BillingApiError, BillingBudget, BillingPeriodTotal } from '@soldeck/core';
+import { billingAccountBudgetsConsoleUrl, type BillingApiError, type BillingBudget, type BillingPeriodTotal, type CloudAuditItem } from '@soldeck/core';
 import { fetchWhenFree } from '@/lib/change-queue';
 
 export class BillingClientError extends Error {
@@ -106,4 +106,30 @@ export function budgetFilterTags(budget: BillingBudget): string[] {
   const labelCount = Object.keys(f.labels).length;
   if (labelCount) tags.push(`${labelCount} label filter${labelCount === 1 ? '' : 's'}`);
   return tags;
+}
+
+/**
+ * What a billable row with no fixed monthly charge is charged by, true for its kind. Null when it
+ * has a fixed charge Soldeck cannot price (the scan's note says why).
+ */
+export function payPerUseNote(item: Pick<CloudAuditItem, 'resourceType' | 'artifactKind' | 'notes'>): string | null {
+  if (item.notes?.includes('No amount: ')) return null;
+  if (item.artifactKind) return 'By storage';
+  switch (item.resourceType) {
+    case 'service': return '$0 while idle';
+    case 'job': return '$0 while not running';
+    case 'bucket': return 'By storage and traffic';
+    default: return 'By use';
+  }
+}
+
+const GOOGLE_BILLING_HOME_URL = 'https://console.cloud.google.com/billing';
+
+/** Google's own pages for the billing account; its billing home while the account is not known. */
+export function googleBillingLinks(billingAccountName: string | null | undefined): { report: string; budgets: string } {
+  if (!billingAccountName) {
+    return { report: GOOGLE_BILLING_HOME_URL, budgets: GOOGLE_BILLING_HOME_URL };
+  }
+  const id = encodeURIComponent(billingAccountName.replace(/^billingAccounts\//, ''));
+  return { report: `https://console.cloud.google.com/billing/${id}/reports`, budgets: billingAccountBudgetsConsoleUrl(billingAccountName) };
 }

@@ -23,7 +23,7 @@ import { ApiMutationDialog } from './api-mutation-dialog';
 import { BillingConfigForm } from './billing-config-form';
 import {
   BillingClientError, billingRequestJson, budgetFilterTags, budgetPeriodLabel, budgetScopeLabel,
-  formatDecimalMoney, formatInvoiceMonth, previousMonthDeltaPercent,
+  formatDecimalMoney, formatInvoiceMonth, googleBillingLinks, payPerUseNote, previousMonthDeltaPercent,
 } from './billing-model';
 import { useIam } from './iam-context';
 import { RESOURCE_KINDS, type WorkspaceResource } from './model';
@@ -114,6 +114,23 @@ export function plainAuditNote(note: string | null | undefined): string | null {
 /** The scan estimates a database by its machine size, as if it runs all month. Say so for a stopped one. */
 export const STOPPED_DATABASE_ESTIMATE_NOTE = 'Estimate is for when it runs. While stopped, Google Cloud charges mainly for its storage.';
 
+/** Always at the top: Google's billing report and budgets pages, and a nudge when no budget alert is set. */
+function GoogleBillingLinks({ billing }: { billing: CloudTargetBilling | null }) {
+  const consoleHref = useConsoleHref();
+  const { report, budgets } = googleBillingLinks(billing?.connection.data?.billingAccountName);
+  const noBudget = billing?.budgets.status === 'available' && billing.budgets.data?.length === 0;
+  return (
+    <nav aria-label="Google billing pages" className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13px]">
+      {([['Google billing report', report], ['Google budgets', budgets]] as const).map(([label, href]) => (
+        <a key={label} href={consoleHref(href)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 rounded font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+          {label}<ArrowUpRight className="size-3.5" aria-hidden="true" />
+        </a>
+      ))}
+      {noBudget && <span className="text-xs text-muted-foreground">No budget alert is set. Google can email you when spending passes an amount.</span>}
+    </nav>
+  );
+}
+
 /** Compact, table-like rows for the resources a cost scan found. Re-exported from activity-tab for Danger Zone. */
 export function AuditItemRows({
   items,
@@ -142,6 +159,7 @@ export function AuditItemRows({
         const itemStatus = statusFromAuditItem(item, liveStatus);
         const system = matched?.external?.system ?? null;
         const note = plainAuditNote(item.notes);
+        const perUse = payPerUseNote(item);
         const stoppedNote = item.resourceType === 'database' && itemStatus.state === 'stopped' &&
           typeof item.estimatedMonthlyUsd === 'number' ? STOPPED_DATABASE_ESTIMATE_NOTE : null;
         return (
@@ -185,8 +203,10 @@ export function AuditItemRows({
                     ~{formatUsd(item.estimatedMonthlyUsd)}
                     <span className="font-normal text-muted-foreground">/mo</span>
                   </span>
+                ) : perUse ? (
+                  <span className="grid text-xs"><span className="font-medium text-foreground">Pay per use</span><span className="text-muted-foreground">{perUse}</span></span>
                 ) : (
-                  <span className="text-xs font-medium text-foreground">Billable</span>
+                  <span className="text-xs font-medium text-foreground">No estimate</span>
                 )
               ) : (
                 <span className="text-xs text-muted-foreground">No cost</span>
@@ -232,7 +252,7 @@ function LatestCostScan({
         <CostStat
           label="Estimated monthly"
           value={<>~{formatUsd(total)}</>}
-          detail="Billable only"
+          detail="Fixed charges. Use is extra."
         />
         <CostStat
           label="Billable"
@@ -617,6 +637,7 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
 
   return (
     <div className="grid max-w-5xl gap-8">
+      <GoogleBillingLinks billing={billing} />
       {/* 1. Lead with estimated monthly cost & billable resource breakdown */}
       <CostScanSection disconnected={disconnected} />
 

@@ -895,8 +895,11 @@ describe('/blueprints preselection', () => {
 });
 
 describe('the New Service form', () => {
-  it('says a new service takes an image by tag or digest, or a Git source, from Deploy', () => {
-    expect(CREATE_DESCRIPTION.service).toContain('use Deploy: an image by tag or digest, or a Git source.');
+  // Only an AI agent's proposal without an image opens it now; New resource → Service opens Deploy.
+  it('says the service starts with a placeholder and the code goes on with Deploy', () => {
+    expect(CREATE_DESCRIPTION.service).toContain('placeholder container');
+    expect(CREATE_DESCRIPTION.service).toContain('with Deploy on the service page');
     expect(CREATE_DESCRIPTION.service).not.toContain('stage an image digest');
+    expect(CREATE_DESCRIPTION.service).not.toContain('instead');
   });
 });

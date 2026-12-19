@@ -113,7 +113,7 @@ test('link the browser, sign in, add a project and open the main screens', async
     await page.getByRole('link', { name: PROJECT_ID }).click();
     await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}\/environments\/[0-9a-f-]{36}/);
     await expectScreen(page, PROJECT_ID);
-    for (const tab of ['Resources', 'Deployments', 'Activity', 'Settings', 'Overview']) {
+    for (const tab of ['Resources', 'Deployments', 'Activity', 'Environment settings', 'Overview']) {
       const sections = page.getByRole('tablist', { name: 'Environment sections' });
       await sections.getByRole('tab', { name: tab, exact: true }).click();
       await expect(sections.getByRole('tab', { name: tab, exact: true })).toHaveAttribute('aria-selected', 'true');
@@ -126,7 +126,7 @@ test('link the browser, sign in, add a project and open the main screens', async
     await page.getByRole('main').getByRole('link', { name: 'Map', exact: true }).first().click();
     await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}\?tab=map/);
     const sections = page.getByRole('tablist', { name: 'Project sections' });
-    for (const screen of ['Map', 'Cost & Billing', 'Access & setup', 'APIs', 'Settings']) {
+    for (const screen of ['Map', 'Cost & Billing', 'Access & setup', 'APIs', 'Project settings']) {
       await sections.getByRole('tab', { name: screen, exact: true }).click();
       await expect(sections.getByRole('tab', { name: screen, exact: true })).toHaveAttribute('aria-selected', 'true');
       await expect(page.getByRole('tabpanel', { name: screen })).toBeVisible();
@@ -137,8 +137,8 @@ test('link the browser, sign in, add a project and open the main screens', async
   await test.step('open the other main screens', async () => {
     const screens: [string, string, RegExp | string][] = [
       ['/blueprints', 'Blueprints', /Blueprints/],
-      ['/activity', 'Activity', /Activity/],
-      ['/settings', 'Settings', /Settings/],
+      ['/activity', 'All activity', /Activity/],
+      ['/settings', 'Soldeck settings', /Soldeck settings/],
       ['/status', 'System health', /System health|Status/],
       ['/', 'Projects', 'Projects'],
     ];

@@ -645,7 +645,7 @@ function SkeletonRow({ wide }: { wide: boolean }) {
 /* ------------------------------------------------------------------ */
 
 const EMPTY_COPY: Record<ResourceKind, string> = {
-  service: 'A service is a long-running web workload on Cloud Run.',
+  service: 'A service is a long-running web workload on Cloud Run. Start one with Deploy at the top of the page.',
   job: 'A job runs to completion, on demand or on a schedule.',
   database: 'A database is managed PostgreSQL your services and jobs can connect to.',
   secret: 'A secret is a sensitive value given to services and jobs when they run.',
@@ -680,16 +680,15 @@ export function useCreateReason(kind: ResourceKind): string | null {
 }
 
 /**
- * The one create action of a kind: Deploy for Services (the single way to start one), "New …"
- * for everything else. Disabled with a reason instead of hidden.
+ * The one create action of a kind: "New …", disabled with a reason instead of hidden. Services have
+ * none here: they start from Deploy, which the page header already shows.
  */
 export function CreateKindAction({ kind, size = 'sm' }: { kind: ResourceKind; size?: 'sm' | 'xs' }) {
   const { openForm } = useWorkspace();
   const { label } = RESOURCE_KINDS[kind];
   const reason = useCreateReason(kind);
   // Soldeck lists schedules made outside it; it does not create one on its own.
-  if (!isManageableKind(kind)) return null;
-  if (kind === 'service') return <DeployButton size="sm" />;
+  if (!isManageableKind(kind) || kind === 'service') return null;
   return (
     <GatedButton type="button" variant="outline" size={size} reason={reason} onClick={() => openForm(kind)}>
       <Plus className="size-3.5" aria-hidden="true" />

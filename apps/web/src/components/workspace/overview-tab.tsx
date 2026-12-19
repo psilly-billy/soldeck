@@ -6,7 +6,7 @@
  * fixed), the cost estimate, and recent activity.
  * Nothing here changes GCP; actions open the same sheets and pages as the rest of the workspace.
  */
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { openInspector } from '@/components/activity/use-inspector';
 import Link from 'next/link';
 import { ArrowRight, CircleCheck, DollarSign, ScanSearch, TriangleAlert } from 'lucide-react';
@@ -14,10 +14,11 @@ import { cn } from 'cn';
 import { RelativeTime, useNow } from '@/components/relative-time';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { projectHref } from '@/lib/workspace-urls';
+import { fetchJson } from '@/lib/api';
 import { useProjectAccess } from '@/components/project-access';
 import { openDriftCount, useOpenDrift } from './open-drift-context';
 import {
-  buildAttentionItems, formatUsd, summarizeCostScans, type AttentionItem, type AttentionTarget,
+  buildAttentionItems, formatUsd, summarizeCostScans, type AttentionItem, type AttentionTarget, type WaitingProposal,
 } from './overview-model';
 import { OnboardingCard } from './onboarding-card';
 import { EmptyState, Panel, ScopeTag, SectionHeader, StatusPill } from './primitives';
@@ -49,6 +50,33 @@ export function useOpenAttentionTarget(): (target: AttentionTarget) => void {
   };
 }
 
+/**
+ * AI agent proposals waiting in this environment, for "Needs attention". Read again every 15 seconds,
+ * as the proposals section above the tabs does, so the two agree. A failed read keeps the last answer.
+ */
+function useWaitingProposals(environmentId: string): readonly WaitingProposal[] {
+  const [proposals, setProposals] = useState<readonly WaitingProposal[]>([]);
+  useEffect(() => {
+    let stopped = false;
+    const load = () => {
+      fetchJson<{ proposals?: unknown } | null>(`/api/environments/${encodeURIComponent(environmentId)}/agent-proposals`)
+        .then(data => {
+          if (stopped || !data || !Array.isArray(data.proposals)) return;
+          setProposals(data.proposals.flatMap((item: Partial<WaitingProposal> | null) => (
+            item && typeof item.agentName === 'string' && typeof item.serviceName === 'string'
+              ? [{ agentName: item.agentName, serviceName: item.serviceName, isNewService: item.isNewService === true }]
+              : []
+          )));
+        })
+        .catch(() => undefined);
+    };
+    load();
+    const timer = setInterval(() => { if (!document.hidden) load(); }, 15_000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [environmentId]);
+  return proposals;
+}
+
 function NeedsAttention({ disconnected }: { disconnected: boolean }) {
   const {
     target, environment, deployments, liveItems, operations, liveDatabaseStates, resources, resourceName, architectureSummary, ready, inventoryReady,
@@ -58,6 +86,7 @@ function NeedsAttention({ disconnected }: { disconnected: boolean }) {
   const { issue: billingIssue, billingOff, loaded: billingLoaded } = useBillingAccessStatus(target.id, !disconnected);
   const now = useNow(60000);
   const openTarget = useOpenAttentionTarget();
+  const waitingProposals = useWaitingProposals(environment.id);
 
   const items = useMemo(() => buildAttentionItems({
     now,
@@ -76,7 +105,8 @@ function NeedsAttention({ disconnected }: { disconnected: boolean }) {
     accountAccess: access,
     billingIssue,
     billingOff,
-  }), [access, architectureSummary, billingIssue, billingOff, deployments, disconnected, drift, environment.id, liveDatabaseStates, liveItems, now, operations, resourceName, resources, target.id]);
+    waitingProposals,
+  }), [waitingProposals, access, architectureSummary, billingIssue, billingOff, deployments, disconnected, drift, environment.id, liveDatabaseStates, liveItems, now, operations, resourceName, resources, target.id]);
 
   // Every source the list is built from must have answered once, or rows would pop in one by one
   // after "Nothing needs attention" was already shown.

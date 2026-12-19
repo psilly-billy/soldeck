@@ -19,8 +19,18 @@ import { UpdateSettings } from './update-settings';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Settings',
+  title: 'Soldeck settings',
 };
+
+/** The page's sections, for the row of jump links at the top. */
+const SECTIONS = [
+  { id: 'account', label: 'Google account' },
+  { id: 'privacy', label: 'Privacy' },
+  { id: 'cost', label: 'Expensive changes' },
+  { id: 'ai-agents', label: 'AI agents' },
+  { id: 'install', label: 'Install' },
+  { id: 'updates', label: 'Updates' },
+];
 
 async function credentialsLocation(): Promise<CredentialsDescription | null> {
   try {
@@ -45,7 +55,14 @@ export default async function SettingsPage() {
   ]);
   return (
     <main id="main-content" className="page-content">
-      <PageHeading title="Settings" description="Your Google account and this Soldeck install. Project settings are on each project's Settings tab." />
+      <PageHeading title="Soldeck settings" description="Your Google account and this Soldeck install. Each project has its own Project settings tab." />
+      <nav aria-label="Sections on this page" className="mb-6 flex max-w-3xl flex-wrap gap-x-4 gap-y-1.5 text-[13px]">
+        {SECTIONS.map(({ id, label }) => (
+          <a key={id} href={`#${id}`} className="rounded font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+            {label}
+          </a>
+        ))}
+      </nav>
       <div className="grid max-w-3xl gap-8">
         <section id="account" className="grid gap-3 scroll-mt-6" aria-label="Google account">
           <SectionHeader

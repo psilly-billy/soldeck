@@ -45,6 +45,14 @@ interface ConnectedAgentKey {
 /** The dialog's tool choice: a tool Soldeck sets up itself, or "Another tool" (the key and commands shown once). */
 type ToolChoice = AgentToolId | 'manual';
 
+/** The agent name a new key starts with: the chosen tool's name, which the person can change. */
+export function defaultAgentName(choice: ToolChoice): string {
+  return choice === 'manual' ? 'AI agent' : AGENT_TOOL_LABELS[choice];
+}
+
+/** The tools "Another tool" shows a setup command for, one at a time. */
+const COMMAND_TOOLS: readonly AgentToolId[] = ['claude-code', 'codex', 'antigravity'];
+
 function isToolStatus(value: unknown): value is AgentToolStatus {
   const status = value as Partial<AgentToolStatus> | null;
   return typeof status === 'object' && status !== null && isAgentToolId(status.id) && typeof status.found === 'boolean';
@@ -213,6 +221,9 @@ export function AgentSettings({ soldeckOrigin }: {
   const [created, setCreated] = useState<CreatedAgentKey | null>(null);
   const [tools, setTools] = useState<AgentToolStatus[]>([]);
   const [toolChoice, setToolChoice] = useState<ToolChoice>('manual');
+  // The name follows the tool choice until the person types their own.
+  const [nameTouched, setNameTouched] = useState(false);
+  const [commandTool, setCommandTool] = useState<AgentToolId>('claude-code');
   const [connected, setConnected] = useState<ConnectedAgentKey | null>(null);
   const toolSelectId = useId();
 
@@ -264,14 +275,17 @@ export function AgentSettings({ soldeckOrigin }: {
   const projectsById = new Map(projects.map(project => [project.id, project]));
 
   function resetDialogForm() {
-    setName('');
+    const choice = tools.find(tool => tool.found)?.id ?? 'manual';
+    setName(defaultAgentName(choice));
+    setNameTouched(false);
     setProjectId(projects.length === 1 ? projects[0]!.id : '');
     setMayReadVariableValues(false);
     setMayReadLogs(false);
     setCreateError('');
     setCreated(null);
     setConnected(null);
-    setToolChoice(tools.find(tool => tool.found)?.id ?? 'manual');
+    setToolChoice(choice);
+    setCommandTool('claude-code');
   }
 
   function openConnectDialog() {
@@ -357,9 +371,12 @@ export function AgentSettings({ soldeckOrigin }: {
           : ` Soldeck could not remove its connection from ${tool}, so ${tool} may still list a soldeck connection that no longer works.`}`);
   }
 
-  const command = created ? claudeCodeCommand(currentSoldeckOrigin(soldeckOrigin), created.key) : '';
-  const codex = created ? codexCommand(currentSoldeckOrigin(soldeckOrigin)) : '';
-  const antigravity = created ? antigravityCommand(currentSoldeckOrigin(soldeckOrigin), created.key) : '';
+  const origin = currentSoldeckOrigin(soldeckOrigin);
+  const commands: Record<AgentToolId, string> = created ? {
+    'claude-code': claudeCodeCommand(origin, created.key),
+    codex: codexCommand(origin),
+    antigravity: antigravityCommand(origin, created.key),
+  } : { 'claude-code': '', codex: '', antigravity: '' };
   const connectDisabled = loading || Boolean(projectsError) || projects.length === 0;
 
   return (
@@ -553,48 +570,37 @@ export function AgentSettings({ soldeckOrigin }: {
                   testId="created-agent-key"
                 />
 
-                <CopyableSecretBox
-                  label="Claude Code command"
-                  value={command}
-                  buttonLabel="Copy command"
-                  copyAriaLabel="Copy Claude Code command"
-                  multiline
-                  testId="claude-code-command"
-                />
-
-                <CopyableSecretBox
-                  label="Codex CLI command"
-                  value={codex}
-                  buttonLabel="Copy command"
-                  copyAriaLabel="Copy Codex CLI command"
-                  multiline
-                  testId="codex-command"
-                />
-                <p className="text-xs text-muted-foreground" data-testid="codex-key-note">
-                  Codex reads the key from a setting of your computer named AGENT_KEY_FOR_SOLDECK. Set it to the key above
-                  before you start Codex: on Windows run <code className="font-mono">setx AGENT_KEY_FOR_SOLDECK "the key"</code>{' '}
-                  and open a new terminal; on macOS or Linux add{' '}
-                  <code className="font-mono">export AGENT_KEY_FOR_SOLDECK="the key"</code> to your shell profile.
-                </p>
-
-                <CopyableSecretBox
-                  label="Antigravity CLI command (replaces Gemini CLI)"
-                  value={antigravity}
-                  buttonLabel="Copy command"
-                  copyAriaLabel="Copy Antigravity CLI command"
-                  multiline
-                  testId="antigravity-command"
-                />
+                <div className="grid gap-2">
+                  <div role="group" aria-label="Command for" className="flex flex-wrap gap-1.5">
+                    {COMMAND_TOOLS.map(tool => (
+                      <Button key={tool} type="button" size="xs" variant={commandTool === tool ? 'default' : 'outline'}
+                        aria-pressed={commandTool === tool} onClick={() => setCommandTool(tool)}>
+                        {AGENT_TOOL_LABELS[tool]}
+                      </Button>
+                    ))}
+                  </div>
+                  <CopyableSecretBox
+                    key={commandTool}
+                    label={`${AGENT_TOOL_LABELS[commandTool]} command`}
+                    value={commands[commandTool]}
+                    buttonLabel="Copy command"
+                    copyAriaLabel={`Copy ${AGENT_TOOL_LABELS[commandTool]} command`}
+                    multiline
+                    testId={`${commandTool}-command`}
+                  />
+                  {commandTool === 'codex' && (
+                    <p className="text-xs text-muted-foreground" data-testid="codex-key-note">
+                      Codex reads the key from a setting named AGENT_KEY_FOR_SOLDECK. Set it before you start Codex: on Windows
+                      run <code className="font-mono">setx AGENT_KEY_FOR_SOLDECK "the key"</code> and open a new terminal; on
+                      macOS or Linux add <code className="font-mono">export AGENT_KEY_FOR_SOLDECK="the key"</code> to your shell profile.
+                    </p>
+                  )}
+                </div>
 
                 <InlineAlert tone="warning" title="Keep this key out of git">
-                  <p>
-                    Run the command for your agent to save the connection in your own settings on this computer. Never put this key
-                    in a project&apos;s <code className="font-mono">.mcp.json</code> file, because that file is saved to
-                    git.
-                  </p>
                   <p data-testid="command-history-note">
-                    Running it also saves the key in your terminal&apos;s command history, and the agent tool may keep it in
-                    backups of its own settings. Revoking the key here makes any saved copy useless.
+                    Never put it in a project&apos;s <code className="font-mono">.mcp.json</code>, which is saved to git. Your
+                    terminal history keeps it too. Revoking the key here makes every copy useless.
                   </p>
                 </InlineAlert>
               </div>
@@ -622,12 +628,12 @@ export function AgentSettings({ soldeckOrigin }: {
                     id={nameInputId}
                     value={name}
                     maxLength={AGENT_KEY_NAME_MAX}
-                    placeholder="Claude Code"
                     autoComplete="off"
                     disabled={creating}
                     aria-invalid={name.length > 0 && !nameValid}
                     onChange={event => {
                       setName(event.target.value);
+                      setNameTouched(true);
                       if (createError) setCreateError('');
                     }}
                   />
@@ -666,7 +672,9 @@ export function AgentSettings({ soldeckOrigin }: {
                     disabled={creating}
                     onChange={event => {
                       const value = event.target.value;
-                      setToolChoice(isAgentToolId(value) ? value : 'manual');
+                      const choice = isAgentToolId(value) ? value : 'manual';
+                      setToolChoice(choice);
+                      if (!nameTouched) setName(defaultAgentName(choice));
                       if (createError) setCreateError('');
                     }}
                   >
