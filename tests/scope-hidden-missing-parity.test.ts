@@ -87,6 +87,7 @@ const pages = Object.entries(pageModules)
  * `ADDRESS_TEMPLATES` in both directions.
  */
 const SEGMENTS_THAT_ARE_NOT_ROW_IDS: Record<string, string> = {
+  '/api/agent-keys/[id] id': 'The id of an agent key, kept in a file and not in the database. Its handler answers a hidden key and a missing one alike (tests/agent-routes.test.ts).',
   '/api/audit-log/[id] id': 'The number of an Activity entry. Its own handler answers a hidden entry and a missing one alike (checked below).',
   '/api/buckets/[origin]/[id] origin': 'The word "managed" or "external".',
   '/api/cloud-targets/[id]/deleted-database-backups/[backupId] backupId': 'The id Google gave a backup; Soldeck stores no row for it.',
@@ -157,10 +158,12 @@ const DECISIONS: Record<string, string> = {
   'body backupId': 'address database_backups',
   'body requestId': 'other',
   'body buildId': 'other',
+  'body changeId on /api/agent-proposals': 'address structural_changes',
   'body externalBackupId': 'other',
   'body githubInstallationId': 'other',
   'body githubRepositoryId': 'other',
   'body previousInstallId': 'other',
+  'body projectId on /api/agent-keys': 'address cloud_targets',
   'body expectedInstallIds': 'other',
   'body event on /api/install/take-over-notice': 'other',
 };
@@ -223,7 +226,8 @@ const QUERY_NAMES_THAT_CARRY_NO_ID: Record<string, string> = {
 
 /** Id-like names in the code that are never the id of a stored row sent by the browser in a body. */
 const BODY_NAMES_NOT_SENT_AS_ROW_IDS: Record<string, string> = {
-  projectId: 'In a body: the Google Cloud project ID, never a UUID. In a query it is in the table.',
+  projectId: 'In a body: the Google Cloud project ID, never a UUID, except the project of a new agent key, which is in the table. In a query it is in the table.',
+  proposalId: 'The id of an agent proposal, an argument of a tool at the agent address, which this walk does not reach with the access cookie.',
   confirmProjectId: 'The Google Cloud project ID typed to confirm a deletion.',
   projectIds: 'Google Cloud project IDs, never UUIDs: the answer that lists projects the signed-in account can no longer reach.',
   organizationId: 'The Organization of the signed-in account, set by the server. Never read from a request.',
@@ -404,6 +408,8 @@ const REACHABLE_NON_SUCCESS: Record<string, { answer: number; why: string }> = {
   'GET /api/buckets/[origin]/[id]/observe': { answer: 404, why: 'it reads the bucket from Google Cloud, and the fake cloud holds no bucket of that name; the answer says the bucket is missing' },
   'GET /api/jobs/[origin]/[id]/executions/[executionName]/logs': { answer: 404, why: 'the execution name is made up: the fake cloud has no execution of that name' },
   // Changes, sent an empty body.
+  'DELETE /api/agent-keys/[id]': { answer: 404, why: 'agent keys are kept in a file, not in the database, and the walk made none: the id names no key' },
+  'POST /api/agent-proposals/[id]/used': { answer: 400, why: 'an empty body names no change the proposal became; the answer says to send one' },
   'POST /api/agent/mcp': { answer: 403, why: 'the agent address refuses the access cookie: it takes an agent key only (tests/agent-door.test.ts)' },
   'POST /api/github/app/start': { answer: 503, why: 'no GitHub App is set up here; the answer says how to set one up' },
   'POST /api/audit-log': { answer: 405, why: 'Activity is never changed; the answer says so' },
@@ -447,6 +453,7 @@ const REACHABLE_NON_SUCCESS: Record<string, { answer: number; why: string }> = {
  * an empty body already: by `METHOD template`, with why. Added to `REACHABLE_NON_SUCCESS` there.
  */
 const REACHABLE_AGAIN_NON_SUCCESS: Record<string, { answer: number; why: string }> = {
+  'POST /api/agent-proposals/[id]/dismiss': { answer: 409, why: 'the first walk dismissed the seeded proposal: it is no longer waiting' },
   'POST /api/applications/[id]/deletion/cancel': { answer: 404, why: 'the first walk cancelled the unfinished deletion: there is none left to cancel' },
   'POST /api/cloud-targets/[id]/billing/refresh': { answer: 429, why: 'the first walk refreshed the billing figures a moment ago: the answer says when to try again' },
   'POST /api/cloud-targets/[id]/iam/check': { answer: 429, why: 'the first walk checked IAM a moment ago: the answer says when to try again' },

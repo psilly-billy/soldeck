@@ -1,0 +1,8 @@
+import { apiRoute } from '../../../../../api-route';
+import { dismiss } from '../../../../../agent/browser-routes';
+
+export const dynamic = 'force-dynamic';
+
+type Context = { params: Promise<{ id: string }> };
+
+export const POST = apiRoute(async (request: Request, { params }: Context) => dismiss((await params).id, request));

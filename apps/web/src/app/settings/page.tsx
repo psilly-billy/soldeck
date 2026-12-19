@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { ArrowDownToLine, CircleDollarSign, EyeOff, Fingerprint, UserCheck } from 'lucide-react';
+import { ArrowDownToLine, Bot, CircleDollarSign, EyeOff, Fingerprint, UserCheck } from 'lucide-react';
 import { AuthGate } from '@/components/auth-gate';
 import { PageHeading } from '@/components/page-heading';
 import { UnreachableProjects } from '@/components/unreachable-projects';
@@ -11,6 +11,7 @@ import { getCloudTargets } from '../../runtime';
 import { readSettingsOfInstall } from '../../install-settings-api';
 import { resolvePageAuth } from '../../server-auth';
 import { AccountSettings } from './account-settings';
+import { AgentSettings } from './agent-settings';
 import { CostConfirmationSettings } from './cost-confirmation-settings';
 import { PrivacySettings } from './privacy-settings';
 import { UpdateSettings } from './update-settings';
@@ -75,6 +76,14 @@ export default async function SettingsPage() {
             description="When Soldeck asks before a change that adds to your Google Cloud bill. One setting for this whole install."
           />
           <CostConfirmationSettings initialUsd={installSettings.costConfirmationUsd} />
+        </section>
+        <section id="ai-agents" className="grid gap-3 scroll-mt-6" aria-label="AI agents">
+          <SectionHeader
+            title="AI agents"
+            icon={<Bot size={15} className="text-muted-foreground" aria-hidden="true" />}
+            description="Connect an AI agent on this computer to read one project and leave service change proposals for you to review."
+          />
+          <AgentSettings />
         </section>
         <section id="install" className="grid gap-3 scroll-mt-6" aria-label="Install">
           <SectionHeader

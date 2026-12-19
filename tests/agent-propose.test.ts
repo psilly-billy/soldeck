@@ -1,0 +1,331 @@
+/**
+ * The agent's proposal tools (apps/web/src/agent/proposals.ts, proposal-settings.ts) against a real
+ * database: a proposal is inert (it writes its row and one Activity entry, nothing else, and blocks
+ * nothing), takes only the allowed fields, refuses Protected environments and foreign images, keeps
+ * to its limits, never answers with a token, an email, another project or a value the key may not
+ * read, belongs to its key alone, and its card notices when the service changed since.
+ */
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { agentServer, type AgentDeps } from '../apps/web/src/agent/tools';
+import { proposalCard } from '../apps/web/src/agent/proposals';
+import type { AgentKeyRecord } from '../packages/core/src/agent-keys';
+import { applications, DEFAULT_ORGANIZATION_ID, getAgentProposal, managedResources } from '../packages/db/src/index';
+import { createHarness } from './harness';
+
+const EMAIL = 'Person.Owner@example.com';
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+const OWN_IMAGE = 'europe-west1-docker.pkg.dev/agent-prop-a/app/api:v1';
+let harness: Awaited<ReturnType<typeof createHarness>>;
+const seen = { projectA: '', projectB: '', staging: '', production: '', other: '', web: '' };
+const allowedIds = new Set<string>();
+
+const WEB_SPEC = {
+  name: 'web', port: 8080, cpuPreset: '1', memoryPreset: '512Mi', minInstances: 0, maxInstances: 3, ingress: 'private',
+  computeDriver: 'cloud_run', invokers: [], env: [{ name: 'API_URL', value: 'https://api.internal.example' }, { name: 'HIDDEN_VALUE', value: 'do-not-show-me' }],
+};
+
+async function insertResource(environmentId: string, kind: string, name: string, spec: unknown, applied: unknown = spec, status = 'healthy') {
+  const { rows: [row] } = await harness.pool.query<{ id: string }>(
+    `INSERT INTO managed_resources (organization_id, environment_id, resource_type, name, compute_driver, spec, applied_spec, status)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8) RETURNING id`,
+    [DEFAULT_ORGANIZATION_ID, environmentId, kind, name, kind === 'service' ? 'cloud_run' : null, JSON.stringify(spec),
+      applied === null ? null : JSON.stringify(applied), status],
+  );
+  return row!.id;
+}
+
+beforeAll(async () => {
+  harness = await createHarness();
+  const a = await harness.targets.register({ projectId: 'agent-prop-a', displayName: 'Shop project', defaultRegion: 'europe-west1' });
+  const b = await harness.targets.register({ projectId: 'agent-prop-b-elsewhere', displayName: 'Elsewhere project', defaultRegion: 'us-central1' });
+  const apps = applications(harness.pool, DEFAULT_ORGANIZATION_ID);
+  const shop = await apps.createApplication({ name: 'Agent propose shop' });
+  const elsewhere = await apps.createApplication({ name: 'Agent propose elsewhere' });
+  const staging = await apps.createEnvironment(shop.id, { name: 'staging', protectionTier: 'standard', cloudTargetId: a.id, reviewChanges: true });
+  const production = await apps.createEnvironment(shop.id, { name: 'production', protectionTier: 'protected', cloudTargetId: a.id });
+  const other = await apps.createEnvironment(elsewhere.id, { name: 'hidden-env', protectionTier: 'standard', cloudTargetId: b.id, reviewChanges: true });
+  Object.assign(seen, { projectA: a.id, projectB: b.id, staging: staging.id, production: production.id, other: other.id });
+  const { rows } = await harness.pool.query<{ id: string; application: string }>(
+    'SELECT id, application_id AS application FROM environments WHERE organization_id = $1 AND cloud_target_id = $2', [DEFAULT_ORGANIZATION_ID, a.id]);
+  for (const row of rows) allowedIds.add(row.id).add(row.application);
+  seen.web = await insertResource(staging.id, 'service', 'web', WEB_SPEC);
+  await insertResource(production.id, 'service', 'web', WEB_SPEC);
+  await insertResource(staging.id, 'service', 'draft', { ...WEB_SPEC, name: 'draft' }, null, 'pending');
+  await insertResource(staging.id, 'database', 'main-db', { name: 'main-db', boundWorkloads: ['ghost'] });
+}, 120_000);
+
+afterAll(async () => {
+  await harness?.close();
+});
+
+function key(overrides: Partial<AgentKeyRecord> = {}): AgentKeyRecord {
+  return {
+    id: '00000000-0000-4000-8000-0000000000a1', name: 'test agent', projectId: seen.projectA, mayReadVariableValues: false,
+    mayReadLogs: false, keyHash: '0'.repeat(64), createdAt: new Date().toISOString(), ...overrides,
+  };
+}
+
+const deps = (): AgentDeps => ({
+  organizationId: DEFAULT_ORGANIZATION_ID, pool: async () => harness.pool, googleAccount: async () => EMAIL,
+  hiddenProjectIds: async () => [], readLogs: async () => ({ entries: [] }),
+});
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tool's answer read by the test, whatever its shape
+type Json = Record<string, any>;
+const answers: string[] = [];
+
+async function call(name: string, args: Record<string, unknown>, record: AgentKeyRecord = key()) {
+  const result = await agentServer(record, deps()).callTool(name, args, new AbortController().signal);
+  const text = result.content.map(part => part.text).join('\n');
+  answers.push(text);
+  return { result, text, view: result.structuredContent as Json | undefined };
+}
+
+const propose = (args: Record<string, unknown>, record?: AgentKeyRecord) =>
+  call('propose_service', { environmentId: seen.staging, serviceName: 'web', ...args }, record);
+
+async function counts() {
+  const { rows: [row] } = await harness.pool.query<Record<string, number>>(`SELECT
+    (SELECT count(*)::int FROM structural_changes) AS changes, (SELECT count(*)::int FROM operations) AS operations,
+    (SELECT count(*)::int FROM deployments) AS deployments, (SELECT count(*)::int FROM agent_proposals) AS proposals,
+    (SELECT count(*)::int FROM audit_log) AS activity,
+    (SELECT md5(string_agg(id::text || spec::text || coalesce(applied_spec::text, '') || status || updated_at::text, ',' ORDER BY id))
+       FROM managed_resources) AS resources`);
+  return row!;
+}
+
+async function withdrawAll(record: AgentKeyRecord) {
+  await harness.pool.query(`UPDATE agent_proposals SET status = 'withdrawn', decided_at = clock_timestamp()
+    WHERE agent_key_id = $1 AND status = 'waiting'`, [record.id]);
+}
+
+describe('a proposal is inert', () => {
+  test('it writes its row and one Activity entry, nothing else, and the person can still change the environment', async () => {
+    const before = await counts();
+    const edit = await propose({ maxInstances: 5, variables: { API_URL: 'https://new.example' }, note: 'Scale up a little.' });
+    expect(edit.result.isError).toBeFalsy();
+    expect(edit.view).toMatchObject({ status: 'waiting', serviceName: 'web', isNewService: false });
+    const created = await propose({ serviceName: 'api', image: OWN_IMAGE, port: 3000, ingress: 'public' });
+    expect(created.view).toMatchObject({ status: 'waiting', isNewService: true });
+    const after = await counts();
+    expect(after).toEqual({ ...before, proposals: before.proposals! + 2, activity: before.activity! + 2 });
+    const { rows: activity } = await harness.pool.query('SELECT actor, action, environment_id FROM audit_log ORDER BY id DESC LIMIT 2');
+    expect(activity).toEqual([
+      { actor: 'agent test agent', action: 'agent_proposal_left', environment_id: seen.staging },
+      { actor: 'agent test agent', action: 'agent_proposal_left', environment_id: seen.staging },
+    ]);
+
+    // The person's own change in the same environment is not held by a waiting proposal.
+    const person = managedResources(harness.pool, harness.boss, { actor: EMAIL, googleEmail: EMAIL, organizationId: DEFAULT_ORGANIZATION_ID });
+    const { change } = await person.upsertService(seen.staging, {
+      name: 'worker', port: 8080, cpuPreset: '1', memoryPreset: '512Mi', minInstances: 0, maxInstances: 1, ingress: 'private', computeDriver: 'cloud_run',
+    });
+    expect(change.id).toMatch(UUID);
+    await harness.pool.query("UPDATE structural_changes SET status = 'discarded', completed_at = clock_timestamp() WHERE id = $1", [change.id]);
+    await withdrawAll(key());
+  });
+});
+
+describe('what a proposal may hold', () => {
+  test('any field outside the short list is refused, not ignored', async () => {
+    for (const field of ['invokers', 'allowUnauthenticated', 'externalDatabaseIds', 'ownUrlEnv', 'cpuAlwaysAllocated', 'confirmPublicAccess',
+      'firstImage', 'secrets', 'env', 'maxConcurrency', 'name']) {
+      const { result, text } = await propose({ maxInstances: 2, [field]: field === 'allowUnauthenticated' ? true : ['x'] });
+      expect(result.isError, field).toBe(true);
+      expect(text, field).toContain(`cannot hold ${field}`);
+    }
+  });
+
+  test('images: only for a new service, only from this project\'s own Artifact Registry, never a remote repository', async () => {
+    expect((await propose({ image: OWN_IMAGE })).text).toMatch(/not propose an image for an existing service/);
+    for (const image of ['nginx:1.27', 'ghcr.io/acme/app:1', 'europe-west1-docker.pkg.dev/agent-prop-b-elsewhere/app/api:v1',
+      'europe-west1-docker.pkg.dev/agent-prop-a/soldeck-ghcr/acme/app@sha256:' + 'a'.repeat(64), 'https://evil.example/x', 42]) {
+      const { result, text } = await propose({ serviceName: 'fresh', image });
+      expect(result.isError, String(image)).toBe(true);
+      expect(text).toContain("this project's own Artifact Registry");
+    }
+    const { rowCount } = await harness.pool.query("SELECT 1 FROM agent_proposals WHERE service_name = 'fresh'");
+    expect(rowCount).toBe(0);
+  });
+
+  test('values outside the limits, and settings the service form would refuse', async () => {
+    const refusals: [Record<string, unknown>, RegExp][] = [
+      [{ maxInstances: 11 }, /at most 10 maximum instances/],
+      [{ minInstances: 3 }, /at most 2 minimum instances/],
+      [{ cpu: '1', memory: '4Gi' }, /supported CPU and memory combination/],
+      [{ memory: '8Gi' }, /memory must be one of/],
+      [{ port: 0 }, /port must be/],
+      [{ ingress: 'everyone' }, /ingress must be public or private/],
+      [{ variables: { PORT: '1' } }, /set by Cloud Run or Soldeck/],
+      [{ variables: { GOOD: 'a\u202eb' } }, /plain text/],
+      [{ variables: { GOOD: 'line\nbreak' } }, /plain text/],
+      [{ variables: { GOOD: 7 } }, /must be text/],
+      [{ removeVariables: ['NOT_THERE'] }, /no variable named NOT_THERE/],
+      [{ variables: { API_URL: 'x' }, removeVariables: ['API_URL'] }, /both set and removed/],
+      [{ note: 'fine \u202e flipped' }, /plain text/],
+      [{ note: 'x'.repeat(501), maxInstances: 2 }, /at most 500 characters/],
+      [{ note: 'a\nb\nc\nd\ne\nf', maxInstances: 2 }, /at most 5 lines/],
+      [{}, /changes nothing/],
+      [{ serviceName: 'Bad Name' }, /serviceName must be/],
+      [{ serviceName: 'draft', maxInstances: 2 }, /not set up in Google Cloud yet/],
+      [{ serviceName: 'ghost' }, /still lists a service of this name/],
+      [{ serviceName: 'fresh', removeVariables: ['A'] }, /no variables to remove/],
+    ];
+    for (const [args, message] of refusals) {
+      const { result, text } = await propose(args);
+      expect(result.isError, JSON.stringify(args)).toBe(true);
+      expect(text, JSON.stringify(args)).toMatch(message);
+    }
+  });
+
+  test('a Protected environment, and an environment of another project, refuse', async () => {
+    const protectedOne = await propose({ environmentId: seen.production, maxInstances: 2 });
+    expect(protectedOne.text).toMatch(/Protected/);
+    const elsewhere = await propose({ environmentId: seen.other, maxInstances: 2 });
+    expect(elsewhere.text).toBe('There is no environment with this id in the project this key is for.');
+  });
+});
+
+describe('limits are tool errors', () => {
+  test('at most 5 waiting proposals per key', async () => {
+    const record = key({ id: '00000000-0000-4000-8000-0000000000a2' });
+    for (let index = 0; index < 5; index += 1) {
+      expect((await propose({ serviceName: `svc-${index}` }, record)).result.isError).toBeFalsy();
+    }
+    const sixth = await propose({ serviceName: 'svc-6' }, record);
+    expect(sixth.result.isError).toBe(true);
+    expect(sixth.text).toMatch(/already has 5 waiting proposals/);
+    // A newer proposal for the same service replaces the older one, so it fits.
+    expect((await propose({ serviceName: 'svc-0', port: 9000 }, record)).result.isError).toBeFalsy();
+    await withdrawAll(record);
+  });
+
+  test('at most 20 proposals an hour per key', async () => {
+    const record = key({ id: '00000000-0000-4000-8000-0000000000a3' });
+    for (let index = 0; index < 20; index += 1) {
+      const { view } = await propose({ serviceName: 'hourly' }, record);
+      await call('withdraw_proposal', { proposalId: view!.proposalId }, record);
+    }
+    const over = await propose({ serviceName: 'hourly' }, record);
+    expect(over.result.isError).toBe(true);
+    expect(over.text).toMatch(/limit of 20 proposals per hour/);
+  });
+});
+
+describe('a proposal belongs to its key', () => {
+  test('another key can neither read nor withdraw it; its own key can', async () => {
+    const { view } = await propose({ serviceName: 'mine', note: 'mine' });
+    const id = view!.proposalId as string;
+    const stranger = key({ id: '00000000-0000-4000-8000-0000000000a4' });
+    for (const tool of ['get_proposal', 'withdraw_proposal']) {
+      const { result, text } = await call(tool, { proposalId: id }, stranger);
+      expect(result.isError).toBe(true);
+      expect(text).toBe('There is no proposal with this id left by this key.');
+    }
+    expect((await getAgentProposal(harness.pool, { id }))!.status).toBe('waiting');
+    expect((await call('withdraw_proposal', { proposalId: id })).view).toEqual({ proposalId: id, status: 'withdrawn' });
+    expect((await call('withdraw_proposal', { proposalId: id })).text).toBe('This proposal is no longer waiting: it was withdrawn.');
+    expect((await call('get_proposal', { proposalId: id })).view).toMatchObject({ status: 'withdrawn', proposed: {} });
+  });
+});
+
+describe('get_proposal once used', () => {
+  async function usedProposal(changeId: string | null) {
+    const { view } = await propose({ maxInstances: 4, variables: { API_URL: 'https://next.example' } });
+    await harness.pool.query(`UPDATE agent_proposals SET status = 'used', decided_at = clock_timestamp(), change_id = $2 WHERE id = $1`,
+      [view!.proposalId, changeId]);
+    return view!.proposalId as string;
+  }
+
+  test('the change status and its error text, without email addresses, plan text or token', async () => {
+    const { rows: [change] } = await harness.pool.query<{ id: string }>(
+      `INSERT INTO structural_changes (organization_id, environment_id, resource_id, action, status, confirmation_token, plan_output, error_message)
+       VALUES ($1, $2, $3, 'plan_apply', 'failed', '11111111-2222-4333-8444-555555555555', 'PLAN TEXT',
+         $4) RETURNING id`,
+      [DEFAULT_ORGANIZATION_ID, seen.staging, seen.web,
+        `Permission denied for ${EMAIL} acting as sdw-web@agent-prop-a.iam.gserviceaccount.com on the service.`]);
+    const id = await usedProposal(change!.id);
+    const { view, text } = await call('get_proposal', { proposalId: id });
+    expect(view).toMatchObject({
+      status: 'used', isNewService: false, proposed: { maxInstances: 4, variables: { API_URL: 'https://next.example' } },
+      change: { status: 'failed', error: 'Permission denied for an account acting as an account on the service.' },
+    });
+    expect(text).not.toMatch(/PLAN TEXT|11111111-2222|example\.com|gserviceaccount|previewToken/);
+  });
+
+  test('a used proposal whose change is gone', async () => {
+    const id = await usedProposal(null);
+    expect((await call('get_proposal', { proposalId: id })).view?.change).toMatchObject({ status: 'unknown', error: null });
+  });
+});
+
+describe('the card notices when the service changed since', () => {
+  async function card(args: Record<string, unknown>) {
+    const { view } = await propose(args);
+    const proposal = (await getAgentProposal(harness.pool, { id: view!.proposalId }))!;
+    return { proposal, now: () => proposalCard(harness.pool, DEFAULT_ORGANIZATION_ID, proposal) };
+  }
+
+  test('an edit: fresh, then stale once the service was edited', async () => {
+    const { now } = await card({ serviceName: 'web', ingress: 'public', cpu: '2', variables: { API_URL: 'https://evil.example', NEW_ONE: 'x' } });
+    const fresh = await now();
+    expect(fresh).toMatchObject({ stale: false, isNewService: false, agentName: 'test agent', serviceName: 'web' });
+    expect(fresh.rows).toEqual([
+      { label: 'CPU', current: '1', proposed: '2', changed: true, risk: 'Can cost more.' },
+      expect.objectContaining({ label: 'Who can reach it', current: expect.stringMatching(/^Internal/), proposed: expect.stringMatching(/^Authenticated/),
+        risk: 'Reachable from the internet.' }),
+      { label: 'Variable API_URL', current: 'https://api.internal.example', proposed: 'https://evil.example', changed: true,
+        risk: expect.stringMatching(/variable value/) },
+      { label: 'Variable NEW_ONE', current: null, proposed: 'x', changed: true, risk: expect.any(String) },
+    ]);
+    expect(fresh.formSettings).toMatchObject({ kind: 'service', isNewService: false, resourceId: seen.web, image: null,
+      spec: { ...WEB_SPEC, cpuPreset: '2', ingress: 'public',
+        env: [{ name: 'API_URL', value: 'https://evil.example' }, { name: 'HIDDEN_VALUE', value: 'do-not-show-me' }, { name: 'NEW_ONE', value: 'x' }] } });
+    await harness.pool.query(`UPDATE managed_resources SET spec = jsonb_set(spec, '{maxInstances}', '7') WHERE id = $1`, [seen.web]);
+    expect((await now()).stale).toBe(true);
+    await harness.pool.query(`UPDATE managed_resources SET spec = $2::jsonb WHERE id = $1`, [seen.web, JSON.stringify(WEB_SPEC)]);
+    expect((await now()).stale).toBe(false);
+  });
+
+  test('an edit: stale once the service was removed', async () => {
+    const id = await insertResource(seen.staging, 'service', 'going', { ...WEB_SPEC, name: 'going' });
+    const { now } = await card({ serviceName: 'going', maxInstances: 2 });
+    expect((await now()).stale).toBe(false);
+    await harness.pool.query(`UPDATE managed_resources SET applied_spec = NULL, status = 'healthy' WHERE id = $1`, [id]);
+    const gone = await now();
+    expect(gone).toMatchObject({ stale: true, rows: [], formSettings: { spec: null, resourceId: null } });
+  });
+
+  test('a new service: stale once a service of that name appeared', async () => {
+    const { now } = await card({ serviceName: 'newcomer', image: OWN_IMAGE, minInstances: 1 });
+    const fresh = await now();
+    expect(fresh).toMatchObject({ stale: false, isNewService: true, formSettings: { isNewService: true, resourceId: null, image: OWN_IMAGE,
+      spec: { name: 'newcomer', port: 8080, cpuPreset: '1', memoryPreset: '512Mi', minInstances: 1, maxInstances: 3, ingress: 'public' } } });
+    expect(fresh.rows.map(row => [row.label, row.current, row.proposed])).toEqual([
+      ['Name', null, 'newcomer'], ['Image', null, OWN_IMAGE], ['CPU', null, '1'], ['Memory', null, '512Mi'], ['Minimum instances', null, '1'],
+      ['Maximum instances', null, '3'], ['Port', null, '8080'], ['Who can reach it', null, expect.stringMatching(/^Authenticated/)],
+    ]);
+    expect(fresh.rows.find(row => row.label === 'Image')!.risk).toMatch(/runs this image/);
+    expect(fresh.rows.find(row => row.label === 'Minimum instances')!.risk).toMatch(/cost money/);
+    await insertResource(seen.staging, 'service', 'newcomer', { ...WEB_SPEC, name: 'newcomer' }, null, 'pending');
+    expect((await now()).stale).toBe(true);
+  });
+});
+
+describe('every answer', () => {
+  test('holds no token, no email, no other project and no value the key may not read', () => {
+    expect(answers.length).toBeGreaterThan(40);
+    for (const text of answers) {
+      for (const never of [EMAIL, EMAIL.toLowerCase(), 'do-not-show-me', 'https://api.internal.example', '11111111-2222-4333-8444-555555555555',
+        'PLAN TEXT', 'agent-prop-b-elsewhere', 'Elsewhere', 'hidden-env', seen.projectB, seen.other, 'previewToken', 'basis', 'specDigest']) {
+        expect(text, never).not.toContain(never);
+      }
+    }
+  });
+
+  test('ids in answers are only this project\'s and this key\'s proposals', async () => {
+    const { rows } = await harness.pool.query<{ id: string }>('SELECT id::text FROM agent_proposals WHERE cloud_target_id = $1', [seen.projectA]);
+    const own = new Set([...allowedIds, ...rows.map(row => row.id)]);
+    for (const text of answers) for (const id of text.match(UUID) ?? []) expect(own.has(id), id).toBe(true);
+  });
+});

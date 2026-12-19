@@ -30,12 +30,12 @@ export interface ReadScope {
 
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const MAX_LOG_LINES = 200;
-const NO_ENVIRONMENT = 'There is no environment with this id in the project this key is for.';
+export const NO_ENVIRONMENT = 'There is no environment with this id in the project this key is for.';
 const NO_SERVICE = 'There is no service with this name in that environment.';
 const ACTIVE_TEARDOWN = `'planning', 'awaiting_confirmation', 'destroying', 'auditing', 'recovery_required'`;
 const ACTIVE_CHANGE = `'planning', 'awaiting_confirmation', 'applying', 'recovery_required'`;
 /** A resource Soldeck still manages: not handed back to Google, and not one whose removal finished. */
-const LIVE_RESOURCE = `mr.released_at IS NULL AND NOT (mr.status = 'healthy' AND mr.applied_spec IS NULL)`;
+export const LIVE_RESOURCE = `mr.released_at IS NULL AND NOT (mr.status = 'healthy' AND mr.applied_spec IS NULL)`;
 
 type Spec = Record<string, unknown>;
 
@@ -92,7 +92,7 @@ const PLURAL: Record<string, string> = { service: 'services', job: 'jobs', datab
 
 interface ProjectRow { name: string; googleProject: string; region: string; disconnected: boolean; deletedInGoogle: boolean }
 
-async function projectOf(scope: ReadScope): Promise<ProjectRow | null> {
+export async function projectOf(scope: ReadScope): Promise<ProjectRow | null> {
   const { rows: [row] } = await scope.pool.query<ProjectRow>(
     `SELECT display_name AS name, project_id AS "googleProject", default_region AS region,
         disconnected_at IS NOT NULL AS disconnected, google_deleted_at IS NOT NULL AS "deletedInGoogle"
@@ -148,7 +148,7 @@ export async function listEnvironments(scope: ReadScope): Promise<ReadOutcome> {
 
 interface EnvironmentRow { id: string; name: string; tier: string; applicationName: string }
 
-async function environmentOf(scope: ReadScope, environmentId: unknown): Promise<EnvironmentRow | null> {
+export async function environmentOf(scope: ReadScope, environmentId: unknown): Promise<EnvironmentRow | null> {
   if (typeof environmentId !== 'string' || !UUID_PATTERN.test(environmentId)) return null;
   const { rows: [row] } = await scope.pool.query<EnvironmentRow>(
     `SELECT e.id, e.name, e.protection_tier AS tier, a.name AS "applicationName"

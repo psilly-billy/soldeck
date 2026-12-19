@@ -263,10 +263,12 @@ describe('MCP at the agent address', () => {
   test('ping, tools/list and an unknown method', async () => {
     expect((await rpc({ jsonrpc: '2.0', id: 1, method: 'ping' })).body).toEqual({ jsonrpc: '2.0', id: 1, result: {} });
     const list = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { 'mcp-protocol-version': '2025-06-18' });
-    expect(list.body?.result.tools.map((tool: { name: string }) => tool.name)).toEqual(['list_environments', 'get_environment', 'get_service_logs']);
-    for (const tool of list.body?.result.tools ?? []) expect(tool.annotations.readOnlyHint).toBe(true);
+    expect(list.body?.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
+      'list_environments', 'get_environment', 'get_service_logs', 'propose_service', 'withdraw_proposal', 'get_proposal',
+    ]);
+    for (const tool of list.body?.result.tools ?? []) expect(tool.annotations.destructiveHint).toBe(false);
     expect((await rpc({ jsonrpc: '2.0', id: 3, method: 'resources/list' })).body).toMatchObject({ id: 3, error: { code: -32601 } });
-    expect((await rpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'propose_service', arguments: {} } })).body)
+    expect((await rpc({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'delete_service', arguments: {} } })).body)
       .toMatchObject({ id: 4, error: { code: -32602 } });
   });
 
