@@ -89,7 +89,7 @@ describe('Settings -> AI agents helpers', () => {
       `agy mcp add --header "Authorization: Bearer ${SAMPLE_SECRET_KEY}" soldeck http://127.0.0.1:4123/api/agent/mcp`,
     );
     expect(claudeCodeCommand('http://127.0.0.1:4123/', SAMPLE_SECRET_KEY)).toBe(
-      `claude mcp add --transport http soldeck http://127.0.0.1:4123/api/agent/mcp --header "Authorization: Bearer ${SAMPLE_SECRET_KEY}"`,
+      `claude mcp add --transport http --scope user soldeck http://127.0.0.1:4123/api/agent/mcp --header "Authorization: Bearer ${SAMPLE_SECRET_KEY}"`,
     );
   });
 
@@ -241,7 +241,7 @@ describe('AgentSettings', () => {
     const keyDisplay = await screen.findByTestId('created-agent-key');
     expect(keyDisplay.textContent).toBe(SAMPLE_SECRET_KEY);
 
-    const expectedCommand = `claude mcp add --transport http soldeck http://127.0.0.1:4123/api/agent/mcp --header "Authorization: Bearer ${SAMPLE_SECRET_KEY}"`;
+    const expectedCommand = `claude mcp add --transport http --scope user soldeck http://127.0.0.1:4123/api/agent/mcp --header "Authorization: Bearer ${SAMPLE_SECRET_KEY}"`;
     const commandDisplay = screen.getByTestId('claude-code-command');
     expect(commandDisplay.textContent).toBe(expectedCommand);
 
@@ -401,6 +401,98 @@ describe('AgentSettings', () => {
     fireEvent.click(within(row).getByRole('button', { name: 'Revoke' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Revoke key' }));
     await waitFor(() => expect(screen.queryByTestId('agent-key-row')).toBeNull());
+  });
+
+  describe('choosing the agent tool', () => {
+    const TOOLS = [
+      { id: 'claude-code', label: 'Claude Code', found: true },
+      { id: 'codex', label: 'Codex CLI', found: false },
+      { id: 'antigravity', label: 'Antigravity CLI', found: true },
+    ];
+    const connectedRecord: AgentKeySummary = { ...KEY_ONE, id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', name: 'Auto', setUpIn: 'claude-code' };
+
+    async function openDialog(post: (body: unknown) => Response) {
+      const calls = stubFetch((url, init) => {
+        if (url === '/api/agent-keys' && (init?.method ?? 'GET') === 'GET') return Response.json({ keys: [], tools: TOOLS });
+        if (url === '/api/cloud-targets') return Response.json([PROJECT_A]);
+        if (url === '/api/agent-keys' && init?.method === 'POST') return post(JSON.parse(String(init.body)));
+        return new Response(null, { status: 404 });
+      });
+      render(<AgentSettings />);
+      const connectButton = await screen.findByRole('button', { name: 'Connect an agent' }) as HTMLButtonElement;
+      await waitFor(() => expect(connectButton.disabled).toBe(false));
+      fireEvent.click(connectButton);
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.change(within(dialog).getByLabelText(/Agent name/), { target: { value: 'Auto' } });
+      return { calls, dialog, toolSelect: within(dialog).getByLabelText(/Agent tool/) as HTMLSelectElement };
+    }
+
+    test('lists the tested tools and Another tool; tools not on this computer cannot be chosen; the first found is chosen', async () => {
+      const { dialog, toolSelect } = await openDialog(() => new Response(null, { status: 500 }));
+      expect(toolSelect.value).toBe('claude-code');
+      const options = [...toolSelect.options].map(option => [option.value, option.textContent, option.disabled]);
+      expect(options).toEqual([
+        ['claude-code', 'Claude Code', false],
+        ['codex', 'Codex CLI (not found on this computer)', true],
+        ['antigravity', 'Antigravity CLI', false],
+        ['manual', 'Another tool (I will set it up myself)', false],
+      ]);
+      expect(dialog.textContent).toMatch(/Each tool holds one Soldeck connection, so connecting again replaces the one there\./);
+      expect(dialog.textContent).not.toMatch(/[—–]| - /);
+    });
+
+    test('with a tool chosen, Soldeck connects it and no key is ever shown', async () => {
+      const { calls, dialog, toolSelect } = await openDialog(() => Response.json({ record: connectedRecord, setUpIn: 'claude-code' }, { status: 201 }));
+      expect(toolSelect.value).toBe('claude-code');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
+      expect(await screen.findByText('Agent connected')).toBeTruthy();
+      expect(screen.getByTestId('agent-connected-check').textContent).toBe("Start a new Claude Code session; Soldeck's tools appear as soldeck.");
+      expect(screen.queryByTestId('created-agent-key')).toBeNull();
+      expect(screen.queryByTestId('claude-code-command')).toBeNull();
+      expect(screen.queryByRole('button', { name: /Copy/ })).toBeNull();
+      expect(calls.find(call => call.method === 'POST')?.body).toEqual({
+        name: 'Auto', projectId: PROJECT_A.id, mayReadVariableValues: false, mayReadLogs: false, tool: 'claude-code',
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+      const row = await screen.findByTestId('agent-key-row');
+      expect(within(row).getByText('Set up in')).toBeTruthy();
+      expect(within(row).getByText('Claude Code')).toBeTruthy();
+    });
+
+    test('Another tool keeps today\'s dialog: the key and commands once, and no tool in the request', async () => {
+      const { calls, dialog, toolSelect } = await openDialog(() => Response.json({ key: SAMPLE_SECRET_KEY, record: KEY_ONE }, { status: 201 }));
+      fireEvent.change(toolSelect, { target: { value: 'manual' } });
+      expect(dialog.textContent).toMatch(/shows the key and the setup commands once/);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
+      expect((await screen.findByTestId('created-agent-key')).textContent).toBe(SAMPLE_SECRET_KEY);
+      expect(screen.getByTestId('codex-command')).toBeTruthy();
+      expect(calls.find(call => call.method === 'POST')?.body).not.toHaveProperty('tool');
+    });
+
+    test('a failed setup shows Soldeck\'s plain sentence and no key', async () => {
+      const message = 'Soldeck could not add the connection to Antigravity CLI, so it removed the new key again. You can choose "Another tool" to set it up by hand.';
+      const { dialog, toolSelect } = await openDialog(() => Response.json({ error: message }, { status: 502 }));
+      fireEvent.change(toolSelect, { target: { value: 'antigravity' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Create key' }));
+      expect((await within(dialog).findByRole('alert')).textContent).toContain(message);
+      expect(screen.queryByText('Agent connected')).toBeNull();
+      expect(screen.queryByTestId('created-agent-key')).toBeNull();
+    });
+
+    test('revoking a key Soldeck set up says whether its connection left the tool', async () => {
+      stubFetch((url, init) => {
+        if (url === '/api/agent-keys' && (init?.method ?? 'GET') === 'GET') return Response.json({ keys: [connectedRecord], tools: TOOLS });
+        if (url === '/api/cloud-targets') return Response.json([PROJECT_A]);
+        if (init?.method === 'DELETE') return Response.json({ ok: true, setUpIn: 'claude-code', toolConnectionRemoved: false });
+        return new Response(null, { status: 404 });
+      });
+      render(<AgentSettings />);
+      fireEvent.click(within(await screen.findByTestId('agent-key-row')).getByRole('button', { name: 'Revoke' }));
+      expect((await screen.findByText(/Soldeck also removes its connection from Claude Code\./))).toBeTruthy();
+      fireEvent.click(await screen.findByRole('button', { name: 'Revoke key' }));
+      expect(await screen.findByText('Revoked "Auto". Any waiting proposals from it were dismissed. Soldeck could not remove its connection '
+        + 'from Claude Code, so Claude Code may still list a soldeck connection that no longer works.')).toBeTruthy();
+    });
   });
 
   test('shows error with Try again when GET /api/agent-keys fails and handles unavailable clipboard cleanly', async () => {

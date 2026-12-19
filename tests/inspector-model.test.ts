@@ -227,6 +227,9 @@ describe('activityView', () => {
     // An agent key entry names the agent and does not link to the project's Access tab (keys live in Settings).
     const key = entry({ id: '82', environmentId: null, environmentName: null, action: 'agent_key_created', details: { agentName: 'Claude Code' } });
     expect(activityEventFromEntries([key])).toMatchObject({ title: 'Create AI agent key', subject: 'Claude Code', category: 'access', resourceHref: null });
+    // A key Soldeck set up in an agent tool itself names the tool.
+    const setUp = entry({ id: '83', environmentId: null, environmentName: null, action: 'agent_key_created', details: { agentName: 'Auto', setUpIn: 'Codex CLI' } });
+    expect(activityView(activityEventFromEntries([setUp]), setUp).summary).toBe('Set up in Codex CLI by Soldeck.');
   });
 });
 

@@ -19,13 +19,18 @@ const REFUSED: Array<{ pattern: RegExp; what: string }> = [
   { pattern: /(^|[\\/"'\s])rundll32(\.exe)?(["'\s]|$)/i, what: 'a browser (rundll32)' },
   { pattern: /(^|[\\/"'\s])xdg-open(["'\s]|$)/, what: 'a browser (xdg-open)' },
   { pattern: /^open$/, what: 'a browser (open)' },
+  // Soldeck can register itself in these agent tools (apps/web/src/agent/agent-tool-setup.ts): a test
+  // must never change the developer's own tool settings.
+  { pattern: /(^|[\\/"'\s])(claude|codex|agy)(\.cmd|\.exe|\.ps1)?(["'\s]|$)/i, what: 'an AI agent tool (Claude Code, Codex CLI or Antigravity CLI)' },
 ];
 
 /** Why a test may not start this program, or null when it may. */
 export function refusedCommand(file: unknown, args: unknown): string | null {
   if (typeof file !== 'string') return null;
   // `file` is the program, or the whole command line a shell runs (`exec`, `shell: true`).
-  const refused = REFUSED.find(({ pattern }) => pattern.test(file.trim()));
+  // An npm shim runs Codex as `node .../codex.js`: the script is the program then.
+  const script = Array.isArray(args) && typeof args[0] === 'string' && /(^|[\\/])(claude|codex|agy)\.[cm]?js$/i.test(args[0]) ? args[0] : '';
+  const refused = REFUSED.find(({ pattern }) => pattern.test(file.trim()) || (script && pattern.test(script.replace(/\.[cm]?js$/i, ''))));
   if (!refused) return null;
   const line = [file, ...(Array.isArray(args) ? args.filter((arg): arg is string => typeof arg === 'string') : [])].join(' ');
   return `A test tried to start ${refused.what}: ${line.slice(0, 120)}. Tests pass their own spawn instead (tests/process-guard.ts).`;

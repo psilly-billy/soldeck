@@ -193,6 +193,110 @@ describe('agent keys', () => {
   });
 });
 
+describe('Soldeck sets the agent tool up itself', () => {
+  type Tool = 'claude-code' | 'codex' | 'antigravity';
+  /** A fake runner: what each tool holds, and the keys it was given (the test reads them; the browser must not). */
+  const held = new Map<Tool, string>();
+  const failing = new Set<string>();
+  const installed = new Set<Tool>(['claude-code', 'antigravity']);
+  const given: string[] = [];
+
+  beforeAll(async () => {
+    (await import('../apps/web/src/local-access')).rememberServerAddress('127.0.0.1', 59999);
+    const { setAgentToolDependencies } = await import('../apps/web/src/agent/agent-tool-setup');
+    setAgentToolDependencies({
+      resolve: tool => (installed.has(tool) ? { file: `/fake/${tool}`, prefix: [] } : null),
+      run: async (file, args) => {
+        const tool = file.slice('/fake/'.length) as Tool;
+        if (failing.has(`${tool} ${args[1]}`)) return { code: 1, stdout: '', stderr: 'it did not work' };
+        if (args[1] === 'remove') return held.delete(tool) ? { code: 0, stdout: '', stderr: '' } : { code: 1, stdout: '', stderr: 'not found' };
+        const header = args[args.indexOf('--header') + 1]!;
+        given.push(header.slice('Authorization: Bearer '.length));
+        expect(args).toContain('http://127.0.0.1:59999/api/agent/mcp');
+        held.set(tool, header);
+        return { code: 0, stdout: '', stderr: '' };
+      },
+      codexConfigFile: () => join(folder, 'no-codex', 'config.toml'),
+      cwd: () => folder,
+    });
+  });
+
+  afterAll(async () => {
+    (await import('../apps/web/src/agent/agent-tool-setup')).setAgentToolDependencies(null);
+    (await import('../apps/web/src/local-access')).forgetPrintedAccessLink();
+  });
+
+  const keyCount = async () => (await import('../packages/core/src/agent-keys')).listAgentKeys().length;
+
+  test('the list says which tools are on this computer', async () => {
+    const listed = await send('GET', '/api/agent-keys');
+    expect(listed.body.tools).toEqual([
+      { id: 'claude-code', label: 'Claude Code', found: true },
+      { id: 'codex', label: 'Codex CLI', found: false },
+      { id: 'antigravity', label: 'Antigravity CLI', found: true },
+    ]);
+  });
+
+  test('a tool not in the list, or not on this computer, is refused before any key is made', async () => {
+    const before = await keyCount();
+    for (const tool of ['vim', '/usr/bin/claude', 'Claude Code', 1, null]) {
+      const answer = await send('POST', '/api/agent-keys', { name: 'x', projectId: ids.seen, tool });
+      expect(answer.status, String(tool)).toBe(400);
+    }
+    const missing = await send('POST', '/api/agent-keys', { name: 'x', projectId: ids.seen, tool: 'codex' });
+    expect(missing).toMatchObject({ status: 400, body: { error: 'Codex CLI was not found on this computer. Choose another tool.' } });
+    expect(await keyCount()).toBe(before);
+  });
+
+  test('set up in the tool: the answer holds no key, the key works, Activity names the tool', async () => {
+    const made = await send('POST', '/api/agent-keys', { name: 'auto claude', projectId: ids.seen, tool: 'claude-code' });
+    expect(made.status, made.text).toBe(201);
+    const key = given.at(-1)!;
+    expect(key).toMatch(/^soldeck_agent_[A-Za-z0-9_-]{43}$/);
+    expect(made.text).not.toContain(key);
+    expect(made.body).not.toHaveProperty('key');
+    expect(made.body).toEqual({ setUpIn: 'claude-code', record: expect.objectContaining({ name: 'auto claude', setUpIn: 'claude-code' }) });
+    const { agentKeyOfRequest } = await import('../apps/web/src/local-access');
+    expect(agentKeyOfRequest(new Request(`${BASE}/api/agent/mcp`, { method: 'POST', headers: { authorization: `Bearer ${key}` } }))?.id).toBe(made.body.record.id);
+    const { rows } = await pool.query<{ details: unknown }>("SELECT details FROM audit_log WHERE action = 'agent_key_created' AND details->>'agentName' = 'auto claude'");
+    expect(rows).toEqual([{ details: { agentName: 'auto claude', setUpIn: 'Claude Code' } }]);
+    expect(JSON.stringify(rows)).not.toContain(key);
+
+    // Revoking removes the registration too.
+    const revoked = await send('DELETE', `/api/agent-keys/${made.body.record.id}`);
+    expect(revoked).toMatchObject({ status: 200, body: { ok: true, setUpIn: 'claude-code', toolConnectionRemoved: true } });
+    expect(held.has('claude-code')).toBe(false);
+  });
+
+  test('a setup that fails revokes the new key and says so plainly', async () => {
+    const before = await keyCount();
+    failing.add('antigravity add');
+    const answer = await send('POST', '/api/agent-keys', { name: 'broken', projectId: ids.seen, tool: 'antigravity' });
+    failing.clear();
+    expect(answer).toMatchObject({ status: 502, body: { error: 'Soldeck could not add the connection to Antigravity CLI, so it removed the new key again. '
+      + 'You can choose "Another tool" to set it up by hand.' } });
+    expect(await keyCount()).toBe(before);
+    const { rowCount } = await pool.query("SELECT 1 FROM audit_log WHERE details->>'agentName' = 'broken'");
+    expect(rowCount).toBe(0);
+  });
+
+  test('when removing the registration fails, the revoke still succeeds and says so', async () => {
+    const made = await send('POST', '/api/agent-keys', { name: 'auto agy', projectId: ids.seen, tool: 'antigravity' });
+    expect(made.status, made.text).toBe(201);
+    failing.add('antigravity remove');
+    const revoked = await send('DELETE', `/api/agent-keys/${made.body.record.id}`);
+    failing.clear();
+    expect(revoked).toMatchObject({ status: 200, body: { ok: true, setUpIn: 'antigravity', toolConnectionRemoved: false } });
+    expect((await import('../packages/core/src/agent-keys')).listAgentKeys().some(key => key.id === made.body.record.id)).toBe(false);
+  });
+
+  test('an agent key cannot ask for a setup', async () => {
+    const { key } = await newKey(ids.seen, 'sneaky');
+    const answer = await send('POST', '/api/agent-keys', { name: 'x', projectId: ids.seen, tool: 'claude-code' }, { authorization: `Bearer ${key}` });
+    expect(answer.status).toBe(403);
+  });
+});
+
 describe('proposals of an environment', () => {
   test('cards with every value, only from keys that still exist; a hidden environment is answered like a missing one', async () => {
     const { record } = await newKey(ids.seen, 'carding');

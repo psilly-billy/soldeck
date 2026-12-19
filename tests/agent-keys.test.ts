@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import {
-  AGENT_KEY_PATTERN, AgentKeyError, createAgentKey, deleteAllAgentKeys, findAgentKeyByPresentedKey, listAgentKeys, revokeAgentKey,
+  AGENT_KEY_PATTERN, AgentKeyError, createAgentKey, deleteAllAgentKeys, findAgentKeyByPresentedKey, listAgentKeys, recordAgentKeySetUp,
+  revokeAgentKey,
 } from '../packages/core/src/agent-keys';
 import { AGENT_KEYS_FILE, forgetCachedAccessKey, readOrCreateAccessKey, resetAccessKey } from '../packages/core/src/local-access-key';
 
@@ -63,6 +64,27 @@ describe('agent keys', () => {
     expect(findAgentKeyByPresentedKey(second.key, folder)).toBeNull();
     expect(listAgentKeys(folder)).toEqual([]);
     deleteAllAgentKeys(folder);
+  });
+
+  test('the tool Soldeck set a key up in is noted; a newer key set up in the same tool takes the note over', () => {
+    const first = createAgentKey({ name: 'one', projectId: PROJECT }, folder);
+    const second = createAgentKey({ name: 'two', projectId: PROJECT }, folder);
+    const third = createAgentKey({ name: 'three', projectId: PROJECT }, folder);
+    expect(recordAgentKeySetUp(first.record.id, 'codex', folder)).toBe(true);
+    expect(recordAgentKeySetUp(third.record.id, 'claude-code', folder)).toBe(true);
+    expect(listAgentKeys(folder).map(entry => [entry.name, entry.setUpIn])).toEqual([['one', 'codex'], ['two', undefined], ['three', 'claude-code']]);
+    // The tool's one soldeck entry now holds the second key: revoking the first must not touch it.
+    expect(recordAgentKeySetUp(second.record.id, 'codex', folder)).toBe(true);
+    expect(listAgentKeys(folder).map(entry => [entry.name, entry.setUpIn])).toEqual([['one', undefined], ['two', 'codex'], ['three', 'claude-code']]);
+    expect(listAgentKeys(folder)[0]).not.toHaveProperty('setUpIn');
+    expect(findAgentKeyByPresentedKey(second.key, folder)?.setUpIn).toBe('codex');
+    expect(recordAgentKeySetUp('00000000-0000-4000-8000-0000000000ff', 'codex', folder)).toBe(false);
+    expect(() => recordAgentKeySetUp(first.record.id, 'vim' as never, folder)).toThrow(AgentKeyError);
+    // A record from before the field existed stays valid; an unknown tool in the file is damage.
+    const file = join(folder, AGENT_KEYS_FILE);
+    const stored = JSON.parse(readFileSync(file, 'utf8')) as { keys: Record<string, unknown>[] };
+    writeFileSync(file, JSON.stringify({ version: 1, keys: [{ ...stored.keys[0], setUpIn: 'vim' }] }));
+    expect(() => listAgentKeys(folder)).toThrow(AgentKeyError);
   });
 
   test('resetting the access key deletes every agent key', () => {

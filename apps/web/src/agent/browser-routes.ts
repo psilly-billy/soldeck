@@ -2,13 +2,17 @@
  * The routes the person's own browser uses for agents: ordinary routes, behind the access-key
  * cookie and `apiRoute` like every other, never the agent address. An agent key gets nothing here.
  *
- *   GET    /api/agent-keys                              -> { keys: AgentKeySummary[] }
- *   POST   /api/agent-keys                              { name, projectId, mayReadVariableValues?, mayReadLogs? }
- *                                                       -> 201 { key, record }   (the key is shown this once)
- *   DELETE /api/agent-keys/{id}                         -> { ok: true }   (its waiting proposals are dismissed)
+ *   GET    /api/agent-keys                              -> { keys: AgentKeySummary[], tools: AgentToolStatus[] }
+ *   POST   /api/agent-keys                              { name, projectId, mayReadVariableValues?, mayReadLogs?, tool? }
+ *                                                       -> 201 { key, record }   (no tool: the key is shown this once)
+ *                                                       -> 201 { record, setUpIn } (a tool: Soldeck registered the key
+ *                                                          in it itself, and the key never leaves the server)
+ *   DELETE /api/agent-keys/{id}                         -> { ok: true, setUpIn?, toolConnectionRemoved? }
+ *                                                          (its waiting proposals are dismissed, and a registration
+ *                                                          Soldeck made in a tool is removed, best effort)
  *
  * Creating and revoking a key, and each proposal dismissed with it, write an Activity entry
- * (the key's name and project only, never the key).
+ * (the key's name and project, and the tool Soldeck set it up in; never the key).
  *   GET    /api/environments/{id}/agent-proposals       -> { proposals: ProposalCard[] }
  *   POST   /api/agent-proposals/{id}/dismiss            -> { ok: true }
  *   POST   /api/agent-proposals/{id}/used               { changeId } -> { ok: true }
@@ -18,10 +22,15 @@
  */
 import { AgentProposalError, dismissWaitingAgentProposalsForKey, getAgentProposal } from '@soldeck/db';
 import { NotVisibleToAccountError, type ActorContext } from '../../../../packages/core/src/actor';
-import { AgentKeyError, createAgentKey, listAgentKeys, revokeAgentKey } from '../../../../packages/core/src/agent-keys';
+import {
+  AgentKeyError, createAgentKey, listAgentKeys, recordAgentKeySetUp, revokeAgentKey,
+} from '../../../../packages/core/src/agent-keys';
+import { AGENT_TOOL_LABELS, isAgentToolId, type AgentToolId } from '../../../../packages/core/src/agent-tools';
 import { respond } from '../api-route';
 import { authorizeRequest, jsonNoStore } from '../auth';
 import { requestJson } from '../json-body';
+import { ownOrigin } from '../local-access';
+import { agentToolStatuses, AgentToolSetupError, removeAgentTool, setUpAgentTool } from './agent-tool-setup';
 import { isHiddenTarget, visibleTo } from '../project-scope';
 import { getRuntime } from '../runtime';
 import {
@@ -33,7 +42,7 @@ const answer = (run: () => Promise<unknown>, status = 200) => respond(run, {
   failure: 'Soldeck could not answer this request about agents. Try again.',
   status,
   errors: error => {
-    if (error instanceof ProposalRefusal || error instanceof AgentProposalError) {
+    if (error instanceof ProposalRefusal || error instanceof AgentProposalError || error instanceof AgentToolSetupError) {
       return jsonNoStore({ error: error.message }, { status: error.status });
     }
     // A refusal of what was sent, or a key file Soldeck could not read or write (a plain sentence either way).
@@ -70,11 +79,49 @@ async function assertProjectVisible(actor: ActorContext, projectId: string): Pro
 export function listKeys(request: Request) {
   return answer(async () => {
     const actor = await authorizeRequest(request);
-    return { keys: visibleTo(actor, listAgentKeys(), key => key.projectId) };
+    return { keys: visibleTo(actor, listAgentKeys(), key => key.projectId), tools: agentToolStatuses() };
   });
 }
 
-const KEY_FIELDS = new Set(['name', 'projectId', 'mayReadVariableValues', 'mayReadLogs']);
+const KEY_FIELDS = new Set(['name', 'projectId', 'mayReadVariableValues', 'mayReadLogs', 'tool']);
+
+/** The address the tool should call: the server's own, never one a request named. */
+function ownAgentOrigin(): string {
+  const origin = ownOrigin();
+  return origin ? origin.replace('http://[::1]:', 'http://localhost:') : '';
+}
+
+/**
+ * Registers the new key in `tool`. If that does not work, the key is revoked again, so nothing is
+ * left half done, and the person reads one plain sentence.
+ */
+async function setUpOrRevoke(tool: AgentToolId, origin: string, made: { record: { id: string }; key: string }): Promise<void> {
+  const undo = () => {
+    try {
+      revokeAgentKey(made.record.id);
+    } catch (error) {
+      console.error(`Soldeck could not revoke the agent key it made for ${AGENT_TOOL_LABELS[tool]}: ${(error as Error).message}`);
+    }
+  };
+  try {
+    await setUpAgentTool(tool, origin, made.key);
+  } catch (error) {
+    undo();
+    if (error instanceof AgentToolSetupError) throw error;
+    console.error(`Soldeck could not set up ${AGENT_TOOL_LABELS[tool]}: ${(error as Error).message}`);
+    throw new AgentToolSetupError(`Soldeck could not add the connection to ${AGENT_TOOL_LABELS[tool]}, so it removed the new key again. `
+      + 'You can choose "Another tool" to set it up by hand.', { cause: error });
+  }
+  try {
+    if (!recordAgentKeySetUp(made.record.id, tool)) throw new Error('The key was revoked meanwhile.');
+  } catch (error) {
+    await removeAgentTool(tool);
+    undo();
+    console.error(`Soldeck could not note which tool the key was set up in: ${(error as Error).message}`);
+    throw new AgentToolSetupError(`Soldeck could not save its agent keys, so it removed the connection from ${AGENT_TOOL_LABELS[tool]} `
+      + 'and the new key again. Try again.', { cause: error });
+  }
+}
 
 export function createKey(request: Request) {
   return answer(async () => {
@@ -82,15 +129,28 @@ export function createKey(request: Request) {
     const body = await jsonBody(request);
     const unknown = Object.keys(body).filter(name => !KEY_FIELDS.has(name));
     if (unknown.length) throw new BadRequest(`Unknown fields: ${unknown.join(', ')}.`);
-    const { name, projectId, mayReadVariableValues = false, mayReadLogs = false } = body;
+    const { name, projectId, mayReadVariableValues = false, mayReadLogs = false, tool } = body;
     if (typeof mayReadVariableValues !== 'boolean' || typeof mayReadLogs !== 'boolean') {
       throw new BadRequest('mayReadVariableValues and mayReadLogs must be true or false.');
     }
+    if (tool !== undefined && !isAgentToolId(tool)) throw new BadRequest('Choose one of the listed agent tools.');
     if (typeof projectId !== 'string') throw new BadRequest('Choose one project for the agent.');
     await assertProjectVisible(actor, projectId);
+    if (tool && !agentToolStatuses().find(status => status.id === tool)?.found) {
+      throw new BadRequest(`${AGENT_TOOL_LABELS[tool]} was not found on this computer. Choose another tool.`);
+    }
+    const origin = tool ? ownAgentOrigin() : '';
+    if (tool && !origin) throw new BadRequest('Soldeck does not know its own address on this computer yet. Reload the page and try again.');
     const made = createAgentKey({ name: name as string, projectId, mayReadVariableValues, mayReadLogs });
-    await recordAgentKeyActivity((await getRuntime()).pool, actor.organizationId, projectId, actor.actor, 'agent_key_created', made.record.name);
-    return made;
+    if (!tool) {
+      await recordAgentKeyActivity((await getRuntime()).pool, actor.organizationId, projectId, actor.actor, 'agent_key_created', made.record.name);
+      return made;
+    }
+    await setUpOrRevoke(tool, origin, made);
+    await recordAgentKeyActivity((await getRuntime()).pool, actor.organizationId, projectId, actor.actor, 'agent_key_created', made.record.name,
+      AGENT_TOOL_LABELS[tool]);
+    // The key stays in the tool's own settings: it never reaches the browser.
+    return { record: { ...made.record, setUpIn: tool }, setUpIn: tool };
   }, 201);
 }
 
@@ -101,6 +161,8 @@ export function revokeKey(id: string, request: Request) {
     if (!key || isHiddenTarget(actor, key.projectId)) throw notFound();
     // The key stops first; a proposal it left in the meantime is not shown either (`proposalCards` lists live keys only).
     revokeAgentKey(id);
+    // The registration Soldeck made in a tool goes too, best effort: the key is useless there now anyway.
+    const toolConnectionRemoved = key.setUpIn ? await removeAgentTool(key.setUpIn) : undefined;
     const { pool } = await getRuntime();
     await recordAgentKeyActivity(pool, actor.organizationId, key.projectId, actor.actor, 'agent_key_revoked', key.name);
     const dismissed = await dismissWaitingAgentProposalsForKey(pool, { organizationId: actor.organizationId, agentKeyId: id });
@@ -108,7 +170,7 @@ export function revokeKey(id: string, request: Request) {
       await recordProposalActivity(pool, actor.organizationId, proposal.environmentId, actor.actor, 'agent_proposal_dismissed',
         { proposalId: proposal.id, serviceName: proposal.serviceName, agentName: proposal.agentName, reason: 'The agent key was revoked.' });
     }
-    return { ok: true };
+    return key.setUpIn ? { ok: true, setUpIn: key.setUpIn, toolConnectionRemoved } : { ok: true };
   });
 }
 

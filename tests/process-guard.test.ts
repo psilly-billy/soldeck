@@ -20,6 +20,15 @@ describe('tests/process-guard.ts: tests never start the real gcloud or a browser
     expect(refusedCommand('open', ['http://x'])).toMatch(/browser/);
   });
 
+  it('refuses the AI agent tools Soldeck can set up, so a test never changes the developer\'s own tool settings', () => {
+    for (const file of ['claude', 'claude.cmd', String.raw`C:\Users\me\AppData\Roaming\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe`,
+      'codex', String.raw`C:\Programs\OpenAI\Codex\bin\codex.exe`, '/usr/local/bin/codex', 'agy', String.raw`C:\Users\me\AppData\Local\agy\bin\agy.exe`]) {
+      expect(refusedCommand(file, ['mcp', 'list']), file).toMatch(/AI agent tool/);
+    }
+    expect(refusedCommand(process.execPath, [String.raw`C:\npm\node_modules\@openai\codex\bin\codex.js`, 'mcp', 'list'])).toMatch(/AI agent tool/);
+    expect(refusedCommand(process.execPath, ['scripts/claude-notes.js'])).toBeNull();
+  });
+
   it('lets other programs run', () => {
     for (const file of ['node', 'tofu', 'git', 'taskkill', '/opt/gcloud-tools/node', 'opener', process.execPath]) {
       expect(refusedCommand(file, ['--version']), file).toBeNull();
