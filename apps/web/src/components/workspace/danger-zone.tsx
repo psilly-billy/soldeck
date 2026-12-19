@@ -207,7 +207,13 @@ function TeardownRow({ run }: { run: EnvironmentTeardownRun }) {
           {run.destroyPreview ? (
             <div className="grid gap-1.5">
               <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Destroy preview</p>
-              <CodeBlock text={run.destroyPreview} diff label="Destroy preview" className="max-h-60 bg-card" />
+              <CodeBlock
+                text={run.destroyPreview}
+                diff
+                label="Destroy preview"
+                // While it waits for approval the whole preview shows: nothing hides below a scroll edge.
+                className={run.status === 'awaiting_confirmation' ? 'max-h-none bg-card' : 'max-h-60 bg-card'}
+              />
             </div>
           ) : (
             <p className="text-xs text-muted-foreground">No destroy preview was recorded for this teardown.</p>

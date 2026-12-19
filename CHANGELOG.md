@@ -7,6 +7,13 @@
 - The Codex CLI setup command in **Settings → AI agents** now names the key variable `AGENT_KEY_FOR_SOLDECK`. The earlier name started with `SOLDECK_`, so `pnpm start` warned about an unknown setting once it was set.
 - [Upgrade Soldeck](docs/upgrading.md): the manual update now checks the release signature before merging, and the steps match the real order (backup, then build).
 
+- A change that waits for approval now shows a plain summary above the preview: what it creates, changes and deletes, which services the internet can reach, and the approximate monthly cost. The preview is no longer cut off while it waits, so no cost line is out of sight. A change to several resources says so in its heading.
+- Dialogs taller than the window keep their title and buttons in view while the middle scrolls. Before, the database delete dialog hid Cancel and Delete below the edge.
+- The project map no longer calls a service that needs a Google sign-in a "Public endpoint". It says "Sign-in required", or "Sign-in unknown" for a service Soldeck does not manage.
+- Text fields and menus have a white background and a border. Before, they were grey and looked switched off.
+- When your account has full control of a project, Soldeck says so once. Only limited capabilities are listed on the Projects page and the environment Overview; the full list stays on **Access & setup**.
+- The sign-in page no longer says background work is paused when nothing is waiting, and hides the navigation until you are signed in.
+
 ## 0.1.0-alpha.4 — 2026-12-19
 
 This release adds a first, experimental way for an AI agent on your computer to work through Soldeck, fixes teardown of protected databases, and removes blueprints that did not work. Coming from 0.1.0-alpha.3, update from **Settings → Updates**. The database gets one new table.

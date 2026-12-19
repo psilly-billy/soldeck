@@ -7,6 +7,7 @@ import type { StructuralChange } from '../packages/core/src/index';
 import { OUTSIDE_CHANGES_REVIEW_NOTE } from '../packages/core/src/managed-resources';
 import { liveItemFromChange, liveItemFromOwnershipChange } from '../apps/web/src/components/workspace/model';
 import { NewEnvironmentDialog } from '../apps/web/src/components/workspace/new-environment-dialog';
+import { LiveItemDetail } from '../apps/web/src/components/workspace/live-activity';
 import { PreviewSummary } from '../apps/web/src/components/services/ownership-change-sheet';
 
 afterEach(() => {
@@ -75,6 +76,52 @@ Service checkout: the variable NODE_ENV was changed outside Soldeck.`;
     } as never} />);
     expect(screen.getByText('Soldeck first creates its records bucket.')).toBeTruthy();
     expect(screen.getByText('Setup when you confirm')).toBeTruthy();
+  });
+});
+
+describe('the approval of a change that creates several resources', () => {
+  const planOutput = [
+    '+ Create Secret shop-config',
+    '+ Create Service shop-web',
+    '  Memory: 512 MiB, Port: 8080, Ingress: all traffic (reachable from the internet)',
+    '+ Create Service orders-api',
+    '+ Create Database shop-db',
+    '  PostgreSQL version: 16, Storage: 10 GB',
+    'Plan: 4 to add, 0 to change, 0 to destroy.',
+    'Approximate monthly cost:',
+    '  Secret shop-config (new): no fixed charge. Each version kept costs about $0.06 a month; reading the value is charged by use.',
+    '  Database shop-db (new): about $9 a month.',
+    '  Fixed charges of all resources in this environment: about $9 a month.',
+    "  Approximate, from Google's list prices of 2026-11-01 for europe-west1, in US dollars. Prices differ by region.",
+  ].join('\n');
+  const waiting = () => liveItemFromChange(
+    change({ planOutput, diffSummary: { toAdd: 4, toChange: 0, toDestroy: 0 }, previewToken: '00000000-0000-4000-8000-000000000001' }),
+    () => ({ name: 'shop-web', kind: 'service' as const }), { name: 'default', protectionTier: 'standard', reviewChanges: true });
+  const managed = [
+    { resourceType: 'service', name: 'shop-web', spec: { ingress: 'public', allowUnauthenticated: true } },
+    { resourceType: 'service', name: 'orders-api', spec: { ingress: 'public' } },
+  ] as never[];
+
+  it('says in its heading that it touches more than one resource', () => {
+    expect(waiting().title).toBe('Create Service shop-web and 3 other resources');
+  });
+
+  it('leads with a plain summary, cost total included, and shows the whole preview with no scroll edge', () => {
+    render(<LiveItemDetail item={waiting()} managed={managed} />);
+    const summary = screen.getByRole('region', { name: 'What this change does' });
+    expect(summary.textContent).toContain('Creates 4: Secret shop-config, Service shop-web, Service orders-api, Database shop-db');
+    expect(summary.textContent).toContain('Reachable from the internet: shop-web (anyone, no sign-in needed), orders-api (sign-in required)');
+    expect(summary.textContent).toContain('Fixed charges of all resources in this environment: about $9 a month.');
+    expect(summary.textContent).toContain('Database shop-db (new): about $9 a month.');
+    const preview = screen.getByLabelText(/^Preview of changes for /);
+    expect(preview.className).toContain('max-h-none');
+    expect(preview.className).not.toContain('max-h-60');
+  });
+
+  it('keeps a summary off a change that does not wait for approval', () => {
+    const item = { ...waiting(), confirmation: null, phase: 'succeeded' as const };
+    render(<LiveItemDetail item={item} managed={managed} />);
+    expect(screen.queryByRole('region', { name: 'What this change does' })).toBeNull();
   });
 });
 

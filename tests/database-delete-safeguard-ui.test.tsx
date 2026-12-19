@@ -66,7 +66,7 @@ describe('deleting a database', () => {
 
   it('warns that backups go with the instance, needs the typed name, and sends the default 30 day final backup', async () => {
     const { removeResource, askRemove } = renderDialog();
-    expect(screen.getByText(/also deletes the instance’s automated and on-demand backups/i)).toBeTruthy();
+    expect(screen.getByText(/and so are its backups, also those taken from Soldeck, unless you keep them below/i)).toBeTruthy();
     const finalBackup = screen.getByRole<HTMLInputElement>('radio', { name: /Keep a final backup/ });
     expect(finalBackup.checked).toBe(true);
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Keep it for' }).value).toBe('30');

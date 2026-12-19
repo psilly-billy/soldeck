@@ -360,6 +360,9 @@ const LENSES: ReadonlyArray<{ id: ArchitectureLens; label: string }> = [
   { id: 'attention', label: 'Problems and outside changes' },
 ];
 
+/** A stable empty list, so the drawing is not rebuilt on every render when no resources are given. */
+const NO_RESOURCES: WorkspaceResource[] = [];
+
 function ArchitectureSnapshot({
   architecture, targetId, environmentId, resources, operations = [], liveDatabaseStates = {}, drift, onOpenAttention,
 }: {
@@ -391,8 +394,8 @@ function ArchitectureSnapshot({
   const focusRequest = useRef<string | undefined>(undefined);
   const id = useId();
   const inventoryPanelId = `${id}-network-inventory`;
-  const topology = useMemo(() => buildVisualTopology(architecture, expanded), [architecture, expanded]);
-  const insights = useMemo(() => buildArchitectureInsights(architecture, topology, drift), [architecture, topology, drift]);
+  const topology = useMemo(() => buildVisualTopology(architecture, expanded, resources), [architecture, expanded, resources]);
+  const insights = useMemo(() => buildArchitectureInsights(architecture, topology, drift, resources), [architecture, topology, drift, resources]);
   const drawing = useMemo(() => positionTopology(topology, width, inventoryId), [topology, width, inventoryId]);
   const edges = useMemo(() => routeTopology(drawing, topology.links), [drawing, topology]);
   const selectedNode = selected ? topology.layout.nodes.get(selected) : undefined;
@@ -803,7 +806,7 @@ function ArchitectureSnapshot({
 }
 
 export function ProjectArchitectureMap({
-  architecture, projectId, targetId, environmentId, resources = [], operations = [], liveDatabaseStates = {}, drift, ready, loadError, syncing, onSync, onRetry, showResources,
+  architecture, projectId, targetId, environmentId, resources = NO_RESOURCES, operations = [], liveDatabaseStates = {}, drift, ready, loadError, syncing, onSync, onRetry, showResources,
   showSyncButton = true, onOpenAttention,
 }: {
   /** Opens the list of changes detected outside Soldeck in place. Without it, a link to the Map tab's Attention view is shown. */

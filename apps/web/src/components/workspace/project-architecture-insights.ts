@@ -1,4 +1,4 @@
-import { isArchitectureCoverageGap, type DriftReviewItem, type ProjectArchitecture } from '@soldeck/core';
+import { isArchitectureCoverageGap, serviceExposure, type DriftReviewItem, type ProjectArchitecture } from '@soldeck/core';
 import { hasResourceDetailPage, resourceDetailHref, type ResourceDetailKind } from '@/lib/workspace-urls';
 import type { WorkspaceResource } from './model';
 import { edgeKey, type ArchitectureEdge, type ArchitectureNode } from './project-architecture-model';
@@ -83,6 +83,29 @@ function classifyServiceIngress(
   if (ingress === 'INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER') return 'unknown';
   if (hasVerifiedInternetEdge) return 'public';
   return 'unknown';
+}
+
+/**
+ * Who may call a Cloud Run service that takes internet traffic: `anyone` when its invoker check is
+ * off (read from Google) or Soldeck set it Public; `sign_in` when Soldeck set it Authenticated
+ * (callers need Google Cloud permission); `unknown` otherwise. The map reads ingress, not the
+ * service's IAM policy, so a service Soldeck does not manage is never called public or private on a guess.
+ */
+export type ServiceCallers = 'anyone' | 'sign_in' | 'unknown';
+
+export function serviceCallers(
+  node: ArchitectureNode,
+  projectId: string,
+  resources: readonly WorkspaceResource[],
+): ServiceCallers {
+  if (node.details?.invokerIamDisabled === true) return 'anyone';
+  const match = findMatchingWorkspaceResource(node, projectId, resources);
+  const exposure = match?.origin === 'managed' ? serviceExposure(match.managed?.spec) : null;
+  return exposure === 'public' ? 'anyone' : exposure === 'authenticated' ? 'sign_in' : 'unknown';
+}
+
+function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
 }
 
 function isStoppedSql(node: ArchitectureNode): boolean {
@@ -260,6 +283,7 @@ export function buildArchitectureInsights(
   architecture: ProjectArchitecture,
   topology: VisualTopology,
   drift?: ArchitectureDriftState,
+  resources: readonly WorkspaceResource[] = [],
 ): ArchitectureInsights {
   const nodes = topology.layout.nodes;
   const edges = flattenConnections(topology.layout.connections);
@@ -305,15 +329,22 @@ export function buildArchitectureInsights(
     const publicServices = services.filter(s => classifyServiceIngress(s, nodes, edges) === 'public');
     const internalServices = services.filter(s => classifyServiceIngress(s, nodes, edges) === 'internal');
     if (publicServices.length > 0 || (serviceCoverage === 'complete' && services.length > 0)) {
+      // Say who may call them: a service that needs sign-in is not called public.
+      const callers = publicServices.map(s => serviceCallers(s, architecture.projectId, resources));
+      const count = (kind: ServiceCallers) => callers.filter(c => c === kind).length;
+      const parts = [
+        count('anyone') && plural(count('anyone'), 'public service', 'public services'),
+        count('sign_in') && `${count('sign_in')} sign-in required`,
+        count('unknown') && `${count('unknown')} sign-in unknown`,
+      ].filter((part): part is string => Boolean(part));
+      const label = parts.length ? parts.join(' · ') : '0 internet-facing services';
       chips.push({
         id: 'public-services',
-        label: serviceCoverage === 'complete'
-          ? `${publicServices.length} internet-facing ${publicServices.length === 1 ? 'service' : 'services'}`
-          : `${publicServices.length} internet-facing observed · partial`,
+        label: serviceCoverage === 'complete' ? label : `${label} · partial`,
         nodeIds: publicServices.map(s => s.id),
         completeness: serviceCoverage,
         action: 'focus',
-        tone: publicServices.length > 0 ? 'public' : 'neutral',
+        tone: count('anyone') + count('unknown') > 0 ? 'public' : 'neutral',
       });
     }
     if (internalServices.length > 0) {

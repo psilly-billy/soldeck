@@ -261,4 +261,40 @@ describe('project-architecture-insights', () => {
     expect(insights.chips.find(c => c.id === 'coverage-gaps')).toBeUndefined();
     expect(insights.hasIncompleteAttentionEvidence).toBe(false);
   });
+
+  it('calls a service public only when anyone may call it, and says when sign-in is required or unknown', () => {
+    const service = (name: string, details: Record<string, unknown> = {}) => ({
+      id: `run/${name}`, kind: 'cloud-run', name, region: 'europe-west1', details: { ingress: 'INGRESS_TRAFFIC_ALL', ...details },
+    });
+    const arch: ProjectArchitecture = {
+      projectId: 'shop-prod',
+      discoveredAt: '2026-12-02T12:00:00.000Z',
+      coverage: [{ source: 'run.locations', status: 'complete', count: 1 }, { source: 'run.services', status: 'complete', count: 4 }],
+      nodes: [
+        { id: 'internet', kind: 'internet', name: 'Internet' },
+        service('shop-web'), service('orders-api'), service('open-api', { invokerIamDisabled: true }), service('legacy-api'),
+      ],
+      edges: ['shop-web', 'orders-api', 'open-api', 'legacy-api'].map(name => (
+        { from: 'internet', to: `run/${name}`, label: 'Configured Cloud Run endpoint', evidence: 'cloudRun.ingress + uri' })),
+    };
+    // Soldeck set shop-web Public and orders-api Authenticated; legacy-api is not Soldeck's.
+    const managed = (name: string, spec: Record<string, unknown>): WorkspaceResource => ({
+      key: `managed:${name}`, id: name, kind: 'service', origin: 'managed', name, region: 'europe-west1', status: 'healthy',
+      statusLabel: 'Healthy', tone: 'success', provisioned: true, busy: false, consoleUrl: null, lastError: null, updatedAt: '',
+      managed: { spec } as never,
+    });
+    const resources = [managed('shop-web', { ingress: 'public', allowUnauthenticated: true }), managed('orders-api', { ingress: 'public' })];
+    const topology = buildVisualTopology(arch, new Set(), resources);
+    const label = (name: string) => topology.links.find(link => link.to === `run/${name}`)?.label;
+    expect(label('shop-web')).toBe('Public endpoint');
+    expect(label('open-api')).toBe('Public endpoint');
+    expect(label('orders-api')).toBe('Sign-in required');
+    expect(label('legacy-api')).toBe('Sign-in unknown');
+    const insights = buildArchitectureInsights(arch, topology, undefined, resources);
+    expect(insights.chips.find(c => c.id === 'public-services')?.label).toBe('2 public services · 1 sign-in required · 1 sign-in unknown');
+
+    // Without Soldeck's settings, nothing is called public on a guess.
+    const unknown = buildVisualTopology(arch, new Set());
+    expect(unknown.links.find(link => link.to === 'run/orders-api')?.label).toBe('Sign-in unknown');
+  });
 });

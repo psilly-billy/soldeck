@@ -28,8 +28,9 @@ const env = { name: 'default', protectionTier: 'standard' as const };
 describe('recovery panel model', () => {
   it('titles a create as Create, from the plan line for the resource, even when other resources are updated', () => {
     const item = liveItemFromChange(change({}), lookup, env);
-    expect(item.title).toBe('Create Bucket media');
-    expect(liveItemFromChange(change({ status: 'applying' }), lookup, env).title).toBe('Create Bucket media');
+    // The preview touches two resources, so the heading says so.
+    expect(item.title).toBe('Create Bucket media and update 1 other resource');
+    expect(liveItemFromChange(change({ status: 'applying' }), lookup, env).title).toBe('Create Bucket media and update 1 other resource');
     expect(liveItemFromChange(change({ planOutput: '~ Update Bucket media\nPlan: 0 to add, 1 to change, 0 to destroy.', diffSummary: { toAdd: 0, toChange: 1, toDestroy: 0 } }), lookup, env).title)
       .toBe('Update Bucket media');
     // Without a matching plan line, the diff counts decide.

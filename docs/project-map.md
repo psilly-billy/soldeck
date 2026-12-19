@@ -13,7 +13,7 @@ This page helps you read the **Map** tab of a project: what is in the project an
 
 ![The Architecture map: the internet, services, a background job, a database, secrets, a bucket and the private network, with the links between them](images/map.png)
 
-Public endpoint means the internet can reach the address; a service that requires sign-in still shows it.
+The link from the Internet to a service says who can call it: "Public endpoint" when anyone can, "Sign-in required" when callers need a Google sign-in, and "Sign-in unknown" for a service Soldeck does not manage, because the map does not read its permission list.
 
 The diagram is headed **Architecture map**. Under the heading, a line gives the date of the snapshot and says "Configured resources, not live traffic."
 
@@ -24,7 +24,7 @@ The diagram is headed **Architecture map**. Under the heading, a line gives the 
 - **Data & Storage**
 - **Problems and outside changes**
 
-**Summary chips** above the diagram count what was found, for example "2 internet-facing services", "1 internal service", "3 databases", "1 change outside Soldeck" and "2 sources not fully read".
+**Summary chips** above the diagram count what was found, for example "1 public service · 1 sign-in required", "1 internal service", "3 databases", "1 change outside Soldeck" and "2 sources not fully read".
 
 **Controls**: a search box ("Find a resource…"), zoom buttons, and **Collapse groups**.
 

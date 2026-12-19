@@ -442,6 +442,49 @@ function kindFromPlan(planOutput: string | null): ResourceKind | null {
 
 const PLAN_VERBS: Record<string, string> = { Create: 'Create', Update: 'Update', Delete: 'Remove', Replace: 'Replace' };
 
+/** One resource line of a change preview, as the worker writes it: `+ Create Service web`, `- Delete Bucket media`. */
+export interface PlanResourceLine {
+  verb: 'Create' | 'Update' | 'Delete' | 'Replace';
+  /** Kind and name: `Service web`, `Private service range`. */
+  label: string;
+}
+
+const PLAN_RESOURCE_LINE = /^(?:[+~-]|-\/\+)\s+(Create|Update|Delete|Replace)\s+(.+)$/;
+
+export function planResourceLines(planOutput: string | null): PlanResourceLine[] {
+  return (planOutput ?? '').split('\n').flatMap(line => {
+    const match = PLAN_RESOURCE_LINE.exec(line.trim());
+    return match ? [{ verb: match[1] as PlanResourceLine['verb'], label: match[2] }] : [];
+  });
+}
+
+/**
+ * The headline of a change. A preview that touches more than one resource says so, with what it does
+ * to the others: "Create Service shop-web and 3 other resources", "Create Bucket media and update 1
+ * other resource". The heading never reads as one resource when the preview has more.
+ */
+function changeTitle(change: StructuralChange, verb: string, kindLabel: string, subject: string | null): string {
+  const single = `${verb} ${kindLabel}${subject ? ' ' + subject : ''}`;
+  const lines = planResourceLines(change.planOutput);
+  if (lines.length < 2) return single;
+  const own = subject ? lines.findIndex(line => line.label === `${kindLabel} ${subject}`) : -1;
+  const resources = (count: number) => `${count} other ${count === 1 ? 'resource' : 'resources'}`;
+  if (own < 0) {
+    const verbs = new Set(lines.map(line => PLAN_VERBS[line.verb]));
+    return `${verbs.size === 1 ? [...verbs][0] : 'Change'} ${lines.length} resources`;
+  }
+  const others = new Map<string, number>();
+  for (const line of lines.filter((_, index) => index !== own)) {
+    const other = PLAN_VERBS[line.verb];
+    others.set(other, (others.get(other) ?? 0) + 1);
+  }
+  const total = lines.length - 1;
+  if (others.size === 1 && others.has(verb)) return `${single} and ${resources(total)}`;
+  const parts = [...others].map(([other, count]) => `${other.toLowerCase()} ${count}`);
+  const last = parts.pop()!;
+  return `${single}${parts.length ? ', ' + parts.join(', ') : ''} and ${last.replace(/\d+$/, count => resources(Number(count)))}`;
+}
+
 /**
  * The headline verb. The plan line for the change's own resource wins (`+ Create Bucket media`
  * makes "Create", even when the same plan also updates other resources); the diff counts are the
@@ -626,7 +669,7 @@ export function liveItemFromChange(
     id: 'change:' + change.id,
     source: 'change',
     recordId: change.id,
-    title: `${verb} ${kindLabel}${subject ? ' ' + subject : ''}`,
+    title: changeTitle(change, verb, kindLabel, subject),
     subject,
     status: change.status,
     statusLabel: change.status === 'succeeded' && change.action === 'destroy'

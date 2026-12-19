@@ -52,14 +52,22 @@ describe('AppShell: the signed-in Google account', () => {
     expect(within(primaryNav).queryByRole('link', { name: /Operations|Audit Log/i })).toBeNull();
     expect(screen.getByRole('link', { name: 'System health' }).getAttribute('href')).toBe('/status');
     expect(within(primaryNav).queryByRole('link', { name: /health|status/i })).toBeNull();
+    expect(screen.queryByText(/Your cloud\. Your control\./i)).toBeNull();
+    expect(screen.queryByText('SOLDECK / GOOGLE CLOUD')).toBeNull();
   });
 
-  it('shows no account menu or organization badge while signed out', async () => {
+  it('hides sign-in-gated navigation links and the account menu while signed out', async () => {
     const calls = stubFetch(() => Response.json({ ...SESSION, signedIn: false }));
     render(<AppShell><div>Body</div></AppShell>);
     await waitFor(() => expect(calls.length).toBeGreaterThan(0));
     await act(async () => {});
     expect(screen.queryByRole('button', { name: /Account menu/ })).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Primary' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Projects' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Blueprints' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Activity' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'System health' }).getAttribute('href')).toBe('/status');
     expect(screen.queryByText(/Organization/i)).toBeNull();
   });
 

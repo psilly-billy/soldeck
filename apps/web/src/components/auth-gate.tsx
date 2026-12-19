@@ -187,10 +187,11 @@ export function SignInProgress({ flow, busy, onCancel }: { flow: SignInFlow; bus
   );
 }
 
-/** Tells a signed-out user that queued work waits for them, and as whom it will run. */
+/** Tells a signed-out user that queued work waits for them, or that the account changed. */
 export function BackgroundWorkPausedBanner({ google }: { google: GoogleSessionSummary }) {
   const work = google.backgroundWork;
   if (!work?.paused) return null;
+  if (work.waiting === 0 && work.reason !== 'account_changed' && !work.githubWebhookQueue) return null;
   const confirming = work.reason === 'account_changed' && Boolean(google.gcloudAccount);
   const queued = work.waiting === 1 ? '1 queued item' : `${work.waiting} queued items`;
   return (

@@ -5,10 +5,9 @@ import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
-  Activity, ChevronDown, Cloud, Eye, EyeOff, History, Layers, LogOut, Moon, RefreshCw, Settings, ShieldCheck, ShieldOff, Sun, UserCheck,
+  Activity, ChevronDown, Cloud, Eye, EyeOff, History, Layers, LogOut, Moon, RefreshCw, Settings, ShieldOff, Sun, UserCheck,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Separator } from '@/components/ui/separator';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
@@ -247,8 +246,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       .then(async res => {
         if (!res.ok) return;
         const data = (await res.json()) as SessionSummary;
-        if (!controller.signal.aborted && data && data.signedIn !== false && typeof data.actor === 'string') {
+        if (controller.signal.aborted) return;
+        if (data && data.signedIn !== false && typeof data.actor === 'string') {
           setSession(data);
+        } else {
+          setSession(null);
         }
       })
       .catch(() => {});
@@ -274,14 +276,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         {/* On small screens only the mark shows, so the navigation fits in one row. */}
         <span className="brand-text">Soldeck</span><span className="brand-alpha ml-auto rounded border px-1.5 py-0.5 text-[9px] font-medium tracking-wide text-muted-foreground">ALPHA</span>
       </Link>
-      <nav aria-label="Primary">
-        {navigation.map(({ href, label, icon: Icon }) => <Link key={href} href={href} className="nav-link" aria-current={active === href ? 'page' : undefined}>
-          <Icon size={17} strokeWidth={1.7} aria-hidden="true" />{label}
-        </Link>)}
-      </nav>
+      {session && (
+        <nav aria-label="Primary">
+          {navigation.map(({ href, label, icon: Icon }) => <Link key={href} href={href} className="nav-link" aria-current={active === href ? 'page' : undefined}>
+            <Icon size={17} strokeWidth={1.7} aria-hidden="true" />{label}
+          </Link>)}
+        </nav>
+      )}
       <div className="sidebar-footer mt-auto px-3 pt-12">
-        <div className="sidebar-footer-actions mb-4 flex flex-col items-start gap-2.5">
-          <UpdateNotice />
+        <div className="sidebar-footer-actions flex flex-col items-start gap-2.5">
+          {session && <UpdateNotice />}
           <Link
             href={SYSTEM_HEALTH_HREF}
             aria-current={active === SYSTEM_HEALTH_HREF ? 'page' : undefined}
@@ -289,11 +293,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           >
             <Activity size={13} strokeWidth={1.7} aria-hidden="true" /><span className="collapsible-label">System health</span>
           </Link>
-        </div>
-        <div className="sidebar-footer-note">
-          <div className="mb-5 flex items-start gap-2 text-xs leading-relaxed text-muted-foreground"><ShieldCheck size={16} className="mt-0.5 shrink-0" aria-hidden="true" /><p>Your cloud. Your control.<br /><span className="text-[11px]">Resources stay in your GCP project.</span></p></div>
-          <Separator />
-          <p className="mt-4 text-[10px] font-medium tracking-wide text-muted-foreground">SOLDECK / GOOGLE CLOUD</p>
         </div>
       </div>
     </aside>

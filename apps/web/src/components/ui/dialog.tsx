@@ -41,11 +41,19 @@ function DialogContent({
   )
 }
 
+/*
+ * A dialog taller than the window scrolls between its header and its footer: both stay in view, so
+ * the title and the buttons are never out of sight. They reach into the dialog's padding (p-6) with
+ * an opaque background so the scrolling body passes under them. In a very short window they scroll
+ * with the rest, so the body keeps room.
+ */
+const PINNED = "-mx-6 bg-popover px-6 [@media(min-height:30rem)]:sticky [@media(min-height:30rem)]:z-10"
+
 function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-1.5", className)}
+      className={cn("flex flex-col gap-1.5 -top-6 -mt-6 pt-6", PINNED, className)}
       {...props}
     />
   )
@@ -55,7 +63,7 @@ function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-footer"
-      className={cn("flex flex-col-reverse gap-2 sm:flex-row sm:justify-end", className)}
+      className={cn("flex flex-col-reverse gap-2 sm:flex-row sm:justify-end -bottom-6 -mb-6 pt-3 pb-6", PINNED, className)}
       {...props}
     />
   )

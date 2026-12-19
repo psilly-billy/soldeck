@@ -114,7 +114,7 @@ export function ConfirmationForm({ item, className }: { item: LiveItem; classNam
             data-1p-ignore=""
             data-lpignore="true"
             data-form-type="other"
-            className="min-w-0 flex-1 basis-40 border-border bg-card font-mono md:text-[13px]"
+            className="min-w-0 flex-1 basis-40 font-mono md:text-[13px]"
           />}
           <Button
             type="submit"

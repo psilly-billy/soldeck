@@ -141,7 +141,7 @@ test('keeps a 94-item discovery readable on narrow screens and expands settings 
   expect(drawing.positions.get('internet')!.y).toBeLessThan(drawing.positions.get('app')!.y);
   expect(drawing.positions.get('app')!.y).toBeLessThan(drawing.positions.get('bearer')!.y);
   expect(drawn.find(link => link.label === 'Uses secret')?.labelPoint).toBeTruthy();
-  expect(drawn.find(link => link.label === 'Public endpoint')?.labelPoint).toBeTruthy();
+  expect(drawn.find(link => link.label === 'Sign-in unknown')?.labelPoint).toBeTruthy();
   expect(graph.links.some(link => link.from === 'files' || link.to === 'files' || link.from === 'app' && link.to === 'network')).toBe(false);
   expect(graph.links.find(link => link.label === 'Internet gateways')?.paths[0][0].from).toBe('route-0');
   const { container } = render(<ProjectArchitectureMap architecture={snapshot}
