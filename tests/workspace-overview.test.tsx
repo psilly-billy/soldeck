@@ -94,10 +94,9 @@ function stubFetch({ drift = [], billing, billingStatus = 200 }: FetchSetup = {}
     if (url.includes('/drift-review-items')) return Response.json({ items: drift, nextCursor: null, latestComparison: null });
     if (url.includes('/billing')) {
       return Response.json(billing ?? {
-        cloudTargetId: TARGET_ID, config: null, attemptedAt: null, nextRefreshAt: null,
+        cloudTargetId: TARGET_ID, attemptedAt: null, nextRefreshAt: null,
         connection: { status: 'available', data: null, stale: false, observedAt: null },
         budgets: { status: 'available', data: [], stale: false, observedAt: null },
-        costs: { status: 'unavailable', data: null, stale: false, observedAt: null, error: { error: 'Export is not set up.', code: 'export_not_configured' } },
       }, { status: billingStatus });
     }
     if (url.startsWith('/api/activity')) return Response.json({ events: [], nextCursor: null });
@@ -201,10 +200,9 @@ describe('Overview tab', () => {
     stubFetch({
       drift: [{ id: 'd-1' }, { id: 'd-2' }],
       billing: {
-        cloudTargetId: TARGET_ID, config: null, attemptedAt: null, nextRefreshAt: null,
+        cloudTargetId: TARGET_ID, attemptedAt: null, nextRefreshAt: null,
         connection: { status: 'unavailable', data: null, stale: false, observedAt: null, error: { error: 'Billing access denied.', code: 'permission_denied' } },
         budgets: { status: 'unavailable', data: null, stale: false, observedAt: null },
-        costs: { status: 'unavailable', data: null, stale: false, observedAt: null },
       },
     });
     renderOverview();
@@ -268,10 +266,9 @@ describe('Overview tab', () => {
 
   it('lists a project without a billing account in Needs attention, linked to Cost & Billing', async () => {
     stubFetch({ billing: {
-      cloudTargetId: TARGET_ID, config: null, attemptedAt: null, nextRefreshAt: null,
+      cloudTargetId: TARGET_ID, attemptedAt: null, nextRefreshAt: null,
       connection: { status: 'unlinked', data: { billingEnabled: false, billingAccountName: null, consoleUrl: 'https://console.cloud.google.com/billing' }, stale: false, observedAt: null },
       budgets: { status: 'unlinked', data: null, stale: false, observedAt: null },
-      costs: { status: 'unavailable', data: null, stale: false, observedAt: null },
     } });
     renderOverview();
     const list = await screen.findByRole('region', { name: 'Needs attention' });

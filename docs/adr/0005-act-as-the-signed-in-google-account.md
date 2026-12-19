@@ -1,5 +1,7 @@
 # Act as the Signed-in Google Account
 
+> **Superseded in part:** the BigQuery actual-costs view on Cost & Billing, whose queries the retry bullet below names, was removed in 0.1.0-alpha.5. Links to Google's own billing report replaced it, and Soldeck has less code. The rest of this decision stands.
+
 **Status:** Accepted (2026-12-06). Extended by [ADR 0006](0006-show-only-reachable-projects.md), [ADR 0007](0007-github-connections-belong-to-a-google-account.md), [ADR 0008](0008-access-key-for-the-local-port.md), [ADR 0009](0009-nothing-changes-before-approval.md), [ADR 0010](0010-show-what-goes-and-what-stays.md), [ADR 0012](0012-image-cleanup-keeps-what-revisions-use.md), [ADR 0019](0019-deploy-images-by-tag-pinned-to-a-digest.md), [ADR 0020](0020-pull-public-registries-through-a-remote-repository.md), [ADR 0021](0021-blueprint-database-setup.md).
 
 Soldeck uses your own Google login and nothing more (decided 2026-12-06; supersedes [ADR 0003](0003-keyless-sa-impersonation.md)).

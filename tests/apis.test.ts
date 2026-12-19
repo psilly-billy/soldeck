@@ -119,14 +119,13 @@ test('Protected Environments in the project (any organization) are one warning; 
   } finally { await harness.close(); }
 });
 
-test('commits audit intent before dispatch and invalidates IAM and both billing cache paths for accepted writes', async () => {
+test('commits audit intent before dispatch and invalidates IAM and the billing cache of that project for accepted writes', async () => {
   const harness = await createHarness();
   const { pool, targets } = harness;
   try {
     const target = await targets.register(targetInput);
     const billedTarget = await targets.register({ ...targetInput, projectId: 'different-project' });
     const billingService = billing(pool, actor, new FakeBillingAdapter());
-    await billingService.saveConfig(billedTarget.id, { billingProjectId: projectId, datasetId: 'dataset', tableName: 'export' });
     await billingService.refresh(target.id);
     await billingService.refresh(billedTarget.id);
     await pool.query(`INSERT INTO target_capability_checks
@@ -145,12 +144,14 @@ test('commits audit intent before dispatch and invalidates IAM and both billing 
     expect(enable).toHaveBeenCalledOnce();
     const iam = await pool.query('SELECT invalidated_at, refresh_token, refresh_expires_at FROM target_capability_checks');
     expect(iam.rows).toEqual([{ invalidated_at: expect.any(Date), refresh_token: null, refresh_expires_at: null }]);
-    const snapshots = await pool.query('SELECT observed_at, next_refresh_at, refresh_token, connection FROM billing_cost_snapshots');
-    expect(snapshots.rows).toHaveLength(2);
-    for (const snapshot of snapshots.rows) expect(snapshot).toMatchObject({
+    const snapshot = async (id: string) => (await pool.query(
+      'SELECT observed_at, next_refresh_at, refresh_token, connection FROM billing_cost_snapshots WHERE cloud_target_id = $1', [id])).rows[0];
+    expect(await snapshot(target.id)).toMatchObject({
       observed_at: null, next_refresh_at: null, refresh_token: null, connection: { stale: true },
     });
-    await expect(billingService.refresh(billedTarget.id)).resolves.toMatchObject({ connection: { stale: false } });
+    // Another project's billing is left as it was.
+    expect(await snapshot(billedTarget.id)).toMatchObject({ observed_at: expect.any(Date), connection: { stale: false } });
+    await expect(billingService.refresh(target.id)).resolves.toMatchObject({ connection: { stale: false } });
     const audit = await pool.query("SELECT outcome, details FROM audit_log WHERE action = 'gcp_api_enable'");
     expect(audit.rows).toEqual([expect.objectContaining({ outcome: 'queued',
       details: expect.objectContaining({ correlationId: result.correlationId }),

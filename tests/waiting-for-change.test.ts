@@ -146,22 +146,19 @@ test('every project-level change answers waiting_for_change behind a running cha
   const usage = new FakeServiceUsageAdapter();
   const enable = vi.spyOn(usage, 'enableService');
   const apis = projectApis(pool, actor, usage);
-  const billingPort = new FakeBillingAdapter({ scenario: 'multi_currency' });
+  const billingPort = new FakeBillingAdapter();
   const costs = billing(pool, actor, billingPort);
   const targets = cloudTargets(pool, boss, actor);
   const apps = applications(pool, actor);
-  const config = { billingProjectId: 'billing-project', datasetId: 'cost_export', tableName: 'invoice_data' };
   const before = async () => (await pool.query(`SELECT
     (SELECT count(*)::int FROM audit_log) AS audits,
     (SELECT display_name FROM cloud_targets WHERE id = $1) AS name,
     (SELECT disconnected_at IS NULL FROM cloud_targets WHERE id = $1) AS connected,
-    (SELECT name FROM environments WHERE id = $2) AS environment,
-    (SELECT count(*)::int FROM billing_export_configs) AS configs`, [targetId, environmentId])).rows[0];
+    (SELECT name FROM environments WHERE id = $2) AS environment`, [targetId, environmentId])).rows[0];
   const requests: Record<string, () => Promise<unknown>> = {
     'add a service account': () => iamService.createServiceAccount(targetId, { requestId: randomUUID(), accountId: 'worker-bot', displayName: 'Worker', confirmation: { accountId: 'worker-bot' } }),
     'check access again': () => iamService.check(targetId),
     'turn an API on': () => apis.enable(targetId, { serviceName: 'translate.googleapis.com' }),
-    'save billing settings': () => costs.saveConfig(targetId, config),
     'refresh billing': () => costs.refresh(targetId),
     'rename the project': () => targets.rename(targetId, 'Shop 2'),
     'check the connection': () => targets.verify(targetId),
@@ -185,7 +182,7 @@ test('every project-level change answers waiting_for_change behind a running cha
     await context.release();
     await context.finishChange();
     await expect(apis.enable(targetId, { serviceName: 'translate.googleapis.com' })).resolves.toMatchObject({ status: 'succeeded' });
-    await expect(costs.saveConfig(targetId, config)).resolves.toMatchObject({ cloudTargetId: targetId });
+    await expect(costs.refresh(targetId)).resolves.toMatchObject({ cloudTargetId: targetId });
     await expect(targets.rename(targetId, 'Shop 2')).resolves.toMatchObject({ displayName: 'Shop 2' });
     await expect(apps.renameEnvironment(environmentId, { name: 'staging-2' })).resolves.toMatchObject({ name: 'staging-2' });
     await expect(iamService.check(targetId)).resolves.toMatchObject({ cloudTargetId: targetId });

@@ -1,4 +1,4 @@
-import { billingAccountBudgetsConsoleUrl, type BillingApiError, type BillingBudget, type BillingPeriodTotal, type CloudAuditItem } from '@soldeck/core';
+import { billingAccountBudgetsConsoleUrl, type BillingApiError, type BillingBudget, type CloudAuditItem } from '@soldeck/core';
 import { fetchWhenFree } from '@/lib/change-queue';
 
 export class BillingClientError extends Error {
@@ -62,24 +62,6 @@ export function formatDecimalMoney(raw: string, currency: string): string {
   const sign = negative && totalCents > 0n ? '-' : '';
   const symbol = currency === 'USD' ? '$' : currency === 'EUR' ? '€' : currency === 'GBP' ? '£' : '';
   return symbol ? `${sign}${symbol}${formattedInt}.${fracStr} ${currency}` : `${sign}${formattedInt}.${fracStr} ${currency}`;
-}
-
-export function formatInvoiceMonth(yyyymm: string): string {
-  if (!/^\d{6}$/.test(yyyymm)) return yyyymm;
-  return `${yyyymm.slice(0, 4)}-${yyyymm.slice(4, 6)}`;
-}
-
-export function previousMonthDeltaPercent(
-  current: BillingPeriodTotal | null,
-  previous: BillingPeriodTotal | null,
-): string | null {
-  if (!current || !previous) return null;
-  const cur = Number(current.net);
-  const prev = Number(previous.net);
-  if (!Number.isFinite(cur) || !Number.isFinite(prev) || prev === 0) return null;
-  const pct = ((cur - prev) / Math.abs(prev)) * 100;
-  const sign = pct > 0 ? '+' : '';
-  return `${sign}${pct.toFixed(1)}% vs previous invoice month total`;
 }
 
 export function budgetScopeLabel(scope: BillingBudget['scope']): string {

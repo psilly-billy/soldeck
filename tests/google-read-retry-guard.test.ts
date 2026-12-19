@@ -129,13 +129,9 @@ describe('writes are tried again only where an etag guards them', () => {
     expect(found).toEqual(listed);
   });
 
-  it('only the shared senders turn on the write retry, and only BigQuery queries are retried as idempotent', () => {
+  it('only the shared senders turn on the write retry', () => {
     const optIn = files.filter(file => /notDoneOnly|sendEtagGuardedWrite/.test(withoutComments(fs.readFileSync(file, 'utf8'))));
     expect(optIn).toEqual(['packages/gcp/src/gcp-token-provider.ts']);
-    // `idempotent: true`, or the shorthand `{ ...options, idempotent }` of a variable.
-    const idempotent = files.filter(file => /idempotent\s*:\s*true|[{,]\s*(?:\.\.\.[\w.]+,\s*)*idempotent\s*[,}]/
-      .test(withoutComments(fs.readFileSync(file, 'utf8'))));
-    expect(idempotent).toEqual(['packages/gcp/src/gcp-billing.ts']);
   });
 
   it('the requestJson sender decides by the shape of the request, not by its caller', () => {

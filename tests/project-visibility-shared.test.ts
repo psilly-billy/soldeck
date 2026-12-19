@@ -338,36 +338,28 @@ describe('Account-scoping in shared lookups', () => {
     }
   });
 
-  test('billing guidance omits cloudTargetId for a hidden billing project and includes it when reachable', async () => {
+  test('billing guidance omits cloudTargetId for a hidden project and includes it when reachable', async () => {
     const billingRoute = await import('../apps/web/src/app/api/cloud-targets/[id]/billing/route');
-    const rev = randomUUID();
-    await pool.query(
-      `INSERT INTO billing_export_configs (organization_id, cloud_target_id, billing_project_id, dataset_id, table_name, revision, updated_at, updated_by)
-       VALUES ($1, $2, $3, 'billing_ds', 'gcp_billing_export_v1_000000', $4, clock_timestamp(), 'someone@example.com')
-       ON CONFLICT (organization_id, cloud_target_id) DO UPDATE SET billing_project_id = EXCLUDED.billing_project_id, revision = EXCLUDED.revision`,
-      [organizationId, visible.targetId, HIDDEN_PROJECT, rev],
-    );
-    const costsPayload = {
+    const budgetsPayload = {
       status: 'unavailable',
       data: null,
       stale: false,
       observedAt: null,
       error: {
         code: 'api_disabled',
-        error: 'BigQuery API is disabled.',
+        error: 'Billing Budgets API is disabled.',
         guidance: {
-          title: 'Enable BigQuery API',
-          steps: ['Enable BigQuery API in the billing export project.'],
-          enableApi: { serviceName: 'bigquery.googleapis.com', projectId: HIDDEN_PROJECT },
+          message: 'Turn on the Billing Budgets API.',
+          enableApi: { serviceName: 'billingbudgets.googleapis.com', projectId: HIDDEN_PROJECT },
         },
       },
     };
     await pool.query(
       `INSERT INTO billing_cost_snapshots
-         (organization_id, cloud_target_id, config_revision, costs, observed_at, attempted_at)
-       VALUES ($1, $2, $3, $4::jsonb, clock_timestamp(), clock_timestamp())
-       ON CONFLICT (organization_id, cloud_target_id) DO UPDATE SET costs = EXCLUDED.costs, config_revision = EXCLUDED.config_revision, observed_at = clock_timestamp()`,
-      [organizationId, visible.targetId, rev, JSON.stringify(costsPayload)],
+         (organization_id, cloud_target_id, budgets, observed_at, attempted_at)
+       VALUES ($1, $2, $3::jsonb, clock_timestamp(), clock_timestamp())
+       ON CONFLICT (organization_id, cloud_target_id) DO UPDATE SET budgets = EXCLUDED.budgets, observed_at = clock_timestamp()`,
+      [organizationId, visible.targetId, JSON.stringify(budgetsPayload)],
     );
 
     try {
@@ -380,11 +372,11 @@ describe('Account-scoping in shared lookups', () => {
       expect(hiddenRes.status).toBe(200);
       expect(hiddenBody).not.toContain(hidden.targetId);
       const hiddenJson = JSON.parse(hiddenBody) as {
-        costs: { error?: { guidance?: { enableApi?: { projectId: string; serviceName: string; cloudTargetId?: string } } } };
+        budgets: { error?: { guidance?: { enableApi?: { projectId: string; serviceName: string; cloudTargetId?: string } } } };
       };
-      expect(hiddenJson.costs.error?.guidance?.enableApi).toEqual({
+      expect(hiddenJson.budgets.error?.guidance?.enableApi).toEqual({
         projectId: HIDDEN_PROJECT,
-        serviceName: 'bigquery.googleapis.com',
+        serviceName: 'billingbudgets.googleapis.com',
       });
 
       // Reachable billing project (no over-hiding): includes cloudTargetId.
@@ -394,14 +386,13 @@ describe('Account-scoping in shared lookups', () => {
           { params: Promise.resolve({ id: visible.targetId }) },
         );
         const visibleJson = await visibleRes.json() as {
-          costs: { error?: { guidance?: { enableApi?: { projectId: string; serviceName: string; cloudTargetId?: string } } } };
+          budgets: { error?: { guidance?: { enableApi?: { projectId: string; serviceName: string; cloudTargetId?: string } } } };
         };
         expect(visibleRes.status).toBe(200);
-        expect(visibleJson.costs.error?.guidance?.enableApi?.cloudTargetId).toBe(hidden.targetId);
+        expect(visibleJson.budgets.error?.guidance?.enableApi?.cloudTargetId).toBe(hidden.targetId);
       });
     } finally {
       await pool.query(`DELETE FROM billing_cost_snapshots WHERE cloud_target_id = $1`, [visible.targetId]);
-      await pool.query(`DELETE FROM billing_export_configs WHERE cloud_target_id = $1`, [visible.targetId]);
     }
   });
 

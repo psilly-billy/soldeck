@@ -14,7 +14,6 @@ import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } 
 import { apiRoute, respond } from '../apps/web/src/api-route';
 import { createApplication } from '../apps/web/src/applications-api';
 import { confirmEnvironmentTeardown, requestEnvironmentTeardown } from '../apps/web/src/audit-teardown-api';
-import { billingRoute } from '../apps/web/src/billing-api';
 import { launchBlueprint } from '../apps/web/src/blueprints-api';
 import { registerCloudTarget } from '../apps/web/src/cloud-target-api';
 import { databaseAdminHandler } from '../apps/web/src/database-admin-api';
@@ -268,15 +267,6 @@ const BAD_BODY_CASES: readonly BadBodyCase[] = [
     name: 'audit-teardown-api (request)',
     call: raw => requestEnvironmentTeardown(ID, unusedService, jsonRequest(`/api/environments/${ID}/teardown`, raw)),
     error: 'Invalid JSON body.',
-  },
-  {
-    name: 'billing-api',
-    call: raw => billingRoute(unusedService).saveConfig(
-      jsonRequest(`/api/cloud-targets/${ID}/billing-config`, raw, 'PUT'),
-      { params: Promise.resolve({ id: ID }) },
-    ),
-    error: 'Invalid JSON body.',
-    code: 'invalid_request',
   },
   {
     name: 'blueprints-api',

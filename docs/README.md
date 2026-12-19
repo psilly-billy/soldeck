@@ -55,7 +55,7 @@ Find the page you need: start from the path for what you want to do, or look a p
 | [Store and use secrets](secrets.md) | Secret Manager secrets: creating, setting and rotating a value, how a value reaches a service |
 | [See and change who has access to a project](access.md) | Who has access to a project, roles and service accounts |
 | [Turn Google Cloud APIs on and off](apis.md) | The project's Google Cloud APIs, and the ones Soldeck turns on by itself |
-| [Check what your project costs](billing-and-cost.md) | The cost scan estimate, budgets, and actual spend from a billing export |
+| [Check what your project costs](billing-and-cost.md) | The cost scan estimate, budgets, and where to see actual spend |
 | [Deploy from GitHub](github-deploys.md) | Deploying a repository, what a build creates, how Soldeck picks up pushes |
 | [Read the project map](project-map.md) | The diagram of a project and how to read it |
 | [Blueprints: launch a ready-made set of resources](blueprints.md) | The four ready-made sets of resources and what each creates |

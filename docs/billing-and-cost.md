@@ -1,12 +1,12 @@
 # Check what your project costs
 
-This page helps you see about what a resource costs before you create it, scan a project for billable resources, and read your actual spend from Google.
+This page helps you see about what a resource costs before you create it, scan a project for billable resources, and find your actual spend in Google's billing report.
 
 > **In short**
 > - Forms, the blueprint launch and every change preview show an approximate monthly cost, from Google's list prices bundled with Soldeck and dated.
 > - A change that adds more than $100 a month, or lets a database's storage grow with no limit, asks "Are you sure?" first. Change the amount in **Settings → Expensive changes**.
 > - **Run cost scan** on **Cost & Billing** prices what the project holds. It spots billable items; it does not forecast your invoice.
-> - For actual spend, turn on Cloud Billing export to BigQuery in Google Cloud and point Soldeck at the table.
+> - Soldeck shows estimates. Your actual spend is in Google's billing report, linked from **Cost & Billing**.
 > - Soldeck reads billing data only. It sets no budgets or spending limits.
 
 ## Approximate cost before you create something
@@ -68,11 +68,13 @@ A secret and a suspended resource do not count as billable. Use the estimate to 
 
 Tearing down an environment also runs a cost scan afterwards and reports anything billable that is left.
 
-## Read your actual spend
+## See your actual spend
+
+Soldeck shows estimates. Your actual spend is in Google's billing report.
 
 At the top of **Cost & Billing**, **Google billing report** and **Google budgets** open Google's own pages for the project's billing account in a new tab (Google's billing home while Soldeck does not know the account). When no budget applies to the project, the page adds: "No budget alert is set. Google can email you when spending passes an amount."
 
-The **Billing export** section shows the project's billing link, the budgets that apply to it, and, once set up, your actual charges.
+The **Billing account and budgets** section shows the project's billing link and the budgets that apply to it.
 
 ### Billing connection
 
@@ -82,29 +84,9 @@ The **Billing export** section shows the project's billing link, the budgets tha
 
 **Configured budgets** lists the Cloud Billing budgets that apply to this project. If there are none, you see "No Cloud Billing budgets apply to this project." Soldeck shows budgets, and does not create or change them.
 
-### Set up the billing export
-
-Google can write every charge to a BigQuery table (Cloud Billing export), and Soldeck can read that table.
-
-1. Turn the export on in the Google Cloud console.
-2. Under **BigQuery billing export table**, enter the **Billing export project ID** (the project that holds the dataset), the **BigQuery dataset ID** and the **Export table name**.
-3. Choose **Save export config**. No query runs yet.
-4. Choose **Refresh actual costs** to read the data.
-
-**Actual spend (BigQuery Billing Export)** then shows:
-
-- **MTD net spend**, with the invoice month in brackets: your month-to-date spend for this invoice month so far, after credits.
-- **Previous invoice month total**, with that month in brackets.
-- **Latest export timestamp**: how fresh the data is.
-- A table per day for the last 30 days (dates in UTC) with gross, credits and net.
-- The top 10 services and the top 10 SKUs (the individual billable items Google charges for).
-
 Things to keep in mind:
 
-- The export lags. The tab says: "Billing exports update throughout the day and commonly lag usage by hours. Credits and adjustments can change totals after month-end."
-- An empty result is not proof of a zero bill: "This does not guarantee a zero bill if export data is still lagging."
-- Each query is capped at 1 GiB of data billed and stops after 35 seconds.
-- Soldeck reads the billing link and the budgets again after 15 minutes. A manual refresh is accepted once every 5 minutes.
+- Soldeck reads the billing link and the budgets again after 15 minutes. **Refresh billing** reads them at once, and is accepted once every 5 minutes.
 - A pill reading **May be out of date** marks data that could not be refreshed.
 
 ## Google's free trial
@@ -125,7 +107,7 @@ See [Google's free trial documentation](https://docs.cloud.google.com/free/docs/
 | View | Where the numbers come from | How exact |
 |---|---|---|
 | **Estimated monthly cost** | A scan of the resources in the project, priced from Google's list prices bundled with Soldeck | Approximate. Fixed charges only, no usage. |
-| **Billing export** | Cloud Billing, your budgets, and a BigQuery table that Google fills with your charges | Google's own figures, hours behind |
+| **Google billing report** (linked) | Google's own record of your charges | Google's own figures, hours behind |
 
 Neither view changes anything in Google Cloud. Soldeck reads billing data and never changes it.
 
@@ -146,7 +128,6 @@ The figures come from a price table inside Soldeck (`packages/core/src/gcp-price
 |---|---|---|
 | The billing link | Cloud Billing | Browser on the project |
 | Budgets | Billing Budgets (in the project you look at), Cloud Resource Manager | Billing Account Viewer on the billing account, Browser on the project, and `serviceusage.services.use` on the project (Owner, Editor and Service Usage Consumer have it) |
-| Actual spend | BigQuery | BigQuery Job User on the export project, and BigQuery Data Viewer on the dataset |
 
 Budgets belong to the billing account, but Google counts every budgets request against a project of your choosing. Soldeck names the project you are looking at, so the Billing Budgets API must be on in that project. If it is off, the page says "The billingbudgets.googleapis.com API is turned off in `<project>`" and offers to turn it on. If your account may not use that project for this, the page says so and names the role to ask for. It never tells you to turn on an API in a project that is not yours.
 
@@ -158,9 +139,8 @@ The **Billing** capability on the **Access & setup** tab (see [Access](access.md
 |---|---|
 | "The billingbudgets.googleapis.com API is turned off in `<project>`" | Turn it on when offered, or in [APIs](apis.md). |
 | The page says your account may not use the project for budgets | Ask for the role it names. |
-| **May be out of date** | The data could not be refreshed. Try **Refresh actual costs** again (once every 5 minutes). |
+| **May be out of date** | The data could not be refreshed. Try **Refresh billing** again (once every 5 minutes). |
 | A row shows **No estimate** | Soldeck has no list price for that machine type or region. |
-| Actual spend looks empty | The export lags by hours; an empty result is not proof of a zero bill. |
 
 More: [Google Cloud refused or was busy](fix-changes.md#google-cloud-refused-or-was-busy).
 

@@ -234,8 +234,6 @@ const BODY_NAMES_NOT_SENT_AS_ROW_IDS: Record<string, string> = {
   // Names Google Cloud and GitHub use for their own things. None is a UUID of a stored row.
   accountId: 'The name of a service account to create in Google Cloud.',
   expectedUniqueId: 'The number Google gave a service account.',
-  billingProjectId: 'The Google Cloud project ID of a billing export.',
-  datasetId: 'The name of a BigQuery dataset.',
   secretId: 'The name of a secret in Secret Manager.',
   sourceProjectId: 'A Google Cloud project ID, inside the server.',
   targetProjectId: 'A Google Cloud project ID, inside the server.',

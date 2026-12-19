@@ -23,7 +23,7 @@ To see the list, your account needs `serviceusage.services.list`.
 
 ## Turn an API on
 
-1. Under **Enable an API**, enter the service name (for example `cloudscheduler.googleapis.com`), or choose one of the buttons under **Common APIs not yet active:**. They cover seven APIs when off: Cloud Billing, Billing Budgets, BigQuery, Cloud Run, Cloud SQL Admin, Secret Manager and Cloud Scheduler.
+1. Under **Enable an API**, enter the service name (for example `cloudscheduler.googleapis.com`), or choose one of the buttons under **Common APIs not yet active:**. They cover six APIs when off: Cloud Billing, Billing Budgets, Cloud Run, Cloud SQL Admin, Secret Manager and Cloud Scheduler.
 2. Choose **Enable API** and confirm.
 
 Your account needs `serviceusage.services.enable`. Without it, the field and buttons are disabled; point at a button, or focus it, to see why. When the connection check reports that APIs Soldeck needs are off, you can also turn them on together with **Turn on the APIs Soldeck needs** on the project card or in project **Settings → Connection** (see [below](#apis-that-soldeck-turns-on-by-itself)).

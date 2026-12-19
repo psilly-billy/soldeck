@@ -20,7 +20,6 @@ import { InlineAlert, Panel, StatusPill } from './primitives';
 const QUICK_ENABLE_APIS = [
   { serviceName: 'cloudbilling.googleapis.com', label: 'Cloud Billing' },
   { serviceName: 'billingbudgets.googleapis.com', label: 'Billing Budgets' },
-  { serviceName: 'bigquery.googleapis.com', label: 'BigQuery' },
   { serviceName: 'run.googleapis.com', label: 'Cloud Run' },
   { serviceName: 'sqladmin.googleapis.com', label: 'Cloud SQL Admin' },
   { serviceName: 'secretmanager.googleapis.com', label: 'Secret Manager' },

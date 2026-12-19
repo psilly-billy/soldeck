@@ -69,7 +69,7 @@ Everything in this list works today. Each line links to its guide.
 
 - Shows who has access to a project, adds and removes members, grants and revokes roles, and creates service accounts. [Guide](docs/access.md)
 - Lists the project's APIs and turns one on or off. [Guide](docs/apis.md)
-- Shows the billing link and budgets of a project, a rough monthly estimate, and your actual spend once you set up a billing export. [Guide](docs/billing-and-cost.md)
+- Shows the billing link and budgets of a project, a rough monthly estimate, and links to Google's billing report for your actual spend. [Guide](docs/billing-and-cost.md)
 
 **What is already in your project**
 

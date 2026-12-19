@@ -36,7 +36,7 @@ import {
  */
 
 const services = [...requiredGcpApis, 'iam.googleapis.com', 'cloudbilling.googleapis.com',
-  'billingbudgets.googleapis.com', 'bigquery.googleapis.com', 'compute.googleapis.com',
+  'billingbudgets.googleapis.com', 'compute.googleapis.com',
   'vpcaccess.googleapis.com', 'artifactregistry.googleapis.com'];
 const snapshotKey = 'organization_id = $1 AND cloud_target_id = $2';
 /**

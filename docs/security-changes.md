@@ -130,7 +130,7 @@ How a change waits is explained in [Safety and permissions](safety-and-permissio
 ## Answers from Google
 
 - **Answers that are not Google's JSON** (a proxy, a network sign-in page) are never shown or stored; only the HTTP status is named. A JSON answer shaped like Google's error (`{"error": {"message": ...}}`) is read as Google's error, whoever sent it.
-- **"Busy" answers.** Soldeck sends reads again, and only changes Google itself keeps from being made twice: records-bucket writes with a generation match, BigQuery queries with a request ID, and IAM policy and Cloud Run traffic writes carrying the etag of a fresh read (only after 429 or 503, never after a timeout or etag conflict). An image-cleanup revision delete is sent again after 429 or 503, because a second try that finds it gone counts as deleted. Every other change is sent once.
+- **"Busy" answers.** Soldeck sends reads again, and only changes Google itself keeps from being made twice: records-bucket writes with a generation match, and IAM policy and Cloud Run traffic writes carrying the etag of a fresh read (only after 429 or 503, never after a timeout or etag conflict). An image-cleanup revision delete is sent again after 429 or 503, because a second try that finds it gone counts as deleted. Every other change is sent once.
 - **No redirects.** Every Google request refuses redirects, so the token goes only to the address asked for.
 
 ## Related pages

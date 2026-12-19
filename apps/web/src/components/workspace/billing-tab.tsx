@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import {
-  ArrowUpRight, Check, ChevronDown, Copy, DollarSign, FileArchive, FileCode, Layers, LoaderCircle, Package, Power,
+  ArrowUpRight, Check, ChevronDown, Copy, FileArchive, FileCode, Layers, LoaderCircle, Package, Power,
   RefreshCw, ScanSearch, type LucideProps,
 } from 'lucide-react';
 import { cn } from 'cn';
@@ -20,10 +20,9 @@ import { errorMessage, isAbortError } from '@/lib/api';
 import { plainMessage } from '@/lib/plain-messages';
 import { parseTimestamp } from '@/lib/time';
 import { ApiMutationDialog } from './api-mutation-dialog';
-import { BillingConfigForm } from './billing-config-form';
 import {
   BillingClientError, billingRequestJson, budgetFilterTags, budgetPeriodLabel, budgetScopeLabel,
-  formatDecimalMoney, formatInvoiceMonth, googleBillingLinks, payPerUseNote, previousMonthDeltaPercent,
+  formatDecimalMoney, googleBillingLinks, payPerUseNote,
 } from './billing-model';
 import { useIam } from './iam-context';
 import { RESOURCE_KINDS, type WorkspaceResource } from './model';
@@ -470,9 +469,8 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
   const refreshControllerRef = useRef<AbortController | null>(null);
   const refreshGenRef = useRef(0);
 
-  // Refreshing reads costs and the export settings live only in Soldeck: nothing here is gated by
-  // GCP permissions. Google decides what the account can read.
-  const disconnectedReason = disconnected ? 'Reconnect this GCP project from Projects to refresh actual costs.' : null;
+  // Refreshing is not gated by GCP permissions: Google decides what the account can read.
+  const disconnectedReason = disconnected ? 'Reconnect this GCP project from Projects to refresh billing.' : null;
 
   const loadBilling = useCallback(async () => {
     const gen = ++generationRef.current;
@@ -564,7 +562,7 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
     } else if (result.status === 'pending') {
       setApiNotice({
         tone: 'warning',
-        text: `Google Cloud accepted activation for ${result.serviceName} (${result.operationName ?? 'in progress'}). Click Refresh actual costs once enabled.`,
+        text: `Google Cloud accepted activation for ${result.serviceName} (${result.operationName ?? 'in progress'}). Click Refresh billing once enabled.`,
       });
       void reloadIam();
     } else {
@@ -633,7 +631,6 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
 
   const conn = billing?.connection ?? null;
   const budgets = billing?.budgets ?? null;
-  const costs = billing?.costs ?? null;
 
   return (
     <div className="grid max-w-5xl gap-8">
@@ -641,12 +638,12 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
       {/* 1. Lead with estimated monthly cost & billable resource breakdown */}
       <CostScanSection disconnected={disconnected} />
 
-      {/* 2. Secondary: Cloud Billing linkage, budgets, and BigQuery Billing Export */}
-      <section className="grid gap-5 border-t border-border pt-6" aria-label="Billing export">
+      {/* 2. Secondary: Cloud Billing linkage and budgets */}
+      <section className="grid gap-5 border-t border-border pt-6" aria-label="Billing account and budgets">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <SectionHeader
-            title="Billing export"
-            description="Cloud Billing linkage, configured budgets, and optional BigQuery Billing Export actual spend."
+            title="Billing account and budgets"
+            description="Whether billing is on for this project, and the Cloud Billing budgets that apply to it."
           />
           <GatedButton
             type="button"
@@ -657,20 +654,16 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
             onClick={() => void handleRefresh()}
           >
             {refreshing ? <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" /> : <RefreshCw className="size-3.5" aria-hidden="true" />}
-            Refresh actual costs
+            Refresh billing
           </GatedButton>
         </div>
-
-        <InlineAlert tone="info" title="GCP billing export lag">
-          Billing exports update throughout the day and commonly lag usage by hours. Credits and adjustments can change totals after month-end.
-        </InlineAlert>
 
         {loadError && <InlineAlert tone="danger" title="Could not load billing">{loadError}</InlineAlert>}
         {refreshError && <InlineAlert tone="warning" title="Refresh notice">{refreshError}</InlineAlert>}
         {apiNotice && <InlineAlert tone={apiNotice.tone}>{apiNotice.text}</InlineAlert>}
 
         {loading && !billing ? (
-          <Panel className="p-5 text-xs text-muted-foreground">Loading billing status and cached costs…</Panel>
+          <Panel className="p-5 text-xs text-muted-foreground">Loading billing status…</Panel>
         ) : billing && (
           <>
             {/* Billing Connection */}
@@ -723,179 +716,6 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
                 'connection',
                 conn.error,
                 'Check that your Google account can read the Cloud Billing API for this project.',
-              )}
-            </Panel>
-
-            {/* Actual Costs (BigQuery Export) or Setup Guide */}
-            <Panel className="grid gap-4 p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
-                    <DollarSign className="size-4 text-muted-foreground" aria-hidden="true" />
-                    Actual spend (BigQuery Billing Export)
-                  </h3>
-                  {costs?.stale && <StatusPill tone="warning" title="Soldeck could not refresh this. It shows the last answer it got.">May be out of date</StatusPill>}
-                </div>
-                {costs?.observedAt && (
-                  <span className="text-[11px] text-muted-foreground">
-                    Observed by Soldeck <RelativeTime value={costs.observedAt} />
-                  </span>
-                )}
-              </div>
-
-              {costs?.error && renderSectionError(
-                'costs',
-                costs.error,
-                'BigQuery billing export query did not complete.',
-              )}
-
-              {!billing.config ? (
-                <div className="grid gap-2 rounded-xl border border-border bg-muted/20 p-4 text-xs">
-                  <p className="font-semibold text-foreground">BigQuery Billing Export is not configured</p>
-                  <ol className="grid list-decimal gap-1 pl-4 text-muted-foreground">
-                    <li>Enable Standard Cloud Billing export to BigQuery in GCP Billing Console.</li>
-                    <li>Note the export project ID, dataset ID, and table name (<code className="font-mono">gcp_billing_export_v1_*</code>).</li>
-                    <li>Make sure your Google account has <code className="font-mono">roles/bigquery.jobUser</code> on the export project and <code className="font-mono">roles/bigquery.dataViewer</code> on the export dataset.</li>
-                    <li>Enter those three fields below, save, and click <strong>Refresh actual costs</strong>.</li>
-                  </ol>
-                </div>
-              ) : !costs?.data ? (
-                <p className="text-xs text-muted-foreground">
-                  Export table configured (
-                  <code className="font-mono text-foreground">
-                    <Sensitive value={billing.config.billingProjectId} what="billing export project ID" kind="project-id" />
-                    .{billing.config.datasetId}.
-                    <Sensitive value={billing.config.tableName} what="billing export table name" />
-                  </code>
-                  ). Click <strong>Refresh actual costs</strong> to run the bounded BigQuery cost query.
-                </p>
-              ) : costs.data.currencies.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  No exported charges found for invoice month <code className="font-mono">{formatInvoiceMonth(costs.data.invoiceMonth)}</code>.
-                  This does not guarantee a zero bill if export data is still lagging.
-                </p>
-              ) : (
-                <div className="grid gap-6">
-                  {costs.data.currencies.map(bucket => {
-                    const delta = previousMonthDeltaPercent(bucket.current, bucket.previous);
-                    return (
-                      <div key={bucket.currency} className="grid gap-4 border-t border-border pt-4 first:border-t-0 first:pt-0">
-                        <div className="grid gap-3 sm:grid-cols-3">
-                          <div className="rounded-xl border border-border bg-card p-3.5">
-                            <span className="text-xs text-muted-foreground">
-                              MTD net spend ({formatInvoiceMonth(costs.data!.invoiceMonth)})
-                            </span>
-                            <p className="mt-1 font-mono text-lg font-semibold text-foreground">
-                              {bucket.current ? formatDecimalMoney(bucket.current.net, bucket.currency) : 'No exported charges'}
-                            </p>
-                            {bucket.current && (
-                              <p className="mt-1 text-[11px] text-muted-foreground">
-                                Gross {formatDecimalMoney(bucket.current.gross, bucket.currency)} · Credits {formatDecimalMoney(bucket.current.credits, bucket.currency)}
-                              </p>
-                            )}
-                          </div>
-                          <div className="rounded-xl border border-border bg-card p-3.5">
-                            <span className="text-xs text-muted-foreground">
-                              Previous invoice month total ({formatInvoiceMonth(costs.data!.previousInvoiceMonth)})
-                            </span>
-                            <p className="mt-1 font-mono text-lg font-semibold text-foreground">
-                              {bucket.previous ? formatDecimalMoney(bucket.previous.net, bucket.currency) : 'No exported charges'}
-                            </p>
-                            {delta && <p className="mt-1 text-[11px] text-muted-foreground">{delta}</p>}
-                          </div>
-                          <div className="rounded-xl border border-border bg-card p-3.5">
-                            <span className="text-xs text-muted-foreground">Latest export timestamp</span>
-                            <p className="mt-1 text-xs font-medium text-foreground">
-                              {bucket.current?.latestExportTime
-                                ? <RelativeTime value={bucket.current.latestExportTime} />
-                                : 'Not reported'}
-                            </p>
-                          </div>
-                        </div>
-
-                        {bucket.daily.length > 0 && (
-                          <div className="grid gap-2">
-                            <h4 className="text-xs font-semibold text-foreground">Daily exported spend (last 30 UTC days · {bucket.currency})</h4>
-                            <div className="max-h-56 overflow-auto rounded-lg border border-border">
-                              <table className="w-full text-left text-xs">
-                                <thead>
-                                  <tr className="border-b border-border bg-muted/30 text-muted-foreground">
-                                    <th className="px-3 py-1.5 font-medium">UTC date</th>
-                                    <th className="px-3 py-1.5 font-medium">Gross</th>
-                                    <th className="px-3 py-1.5 font-medium">Credits</th>
-                                    <th className="px-3 py-1.5 font-medium">Net</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-border font-mono">
-                                  {bucket.daily.map(day => (
-                                    <tr key={day.date}>
-                                      <td className="px-3 py-1.5 text-foreground">{day.date}</td>
-                                      <td className="px-3 py-1.5 text-muted-foreground">{formatDecimalMoney(day.gross, bucket.currency)}</td>
-                                      <td className="px-3 py-1.5 text-muted-foreground">{formatDecimalMoney(day.credits, bucket.currency)}</td>
-                                      <td className="px-3 py-1.5 text-foreground">{formatDecimalMoney(day.net, bucket.currency)}</td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-                        )}
-
-                        {bucket.services.length > 0 && (
-                          <div className="grid gap-2">
-                            <h4 className="text-xs font-semibold text-foreground">Top services ({formatInvoiceMonth(costs.data!.invoiceMonth)} · {bucket.currency})</h4>
-                            <div className="overflow-x-auto rounded-lg border border-border">
-                              <table className="w-full text-left text-xs">
-                                <thead>
-                                  <tr className="border-b border-border bg-muted/30 text-muted-foreground">
-                                    <th className="px-3 py-1.5 font-medium">Service</th>
-                                    <th className="px-3 py-1.5 font-medium">Gross</th>
-                                    <th className="px-3 py-1.5 font-medium">Credits</th>
-                                    <th className="px-3 py-1.5 font-medium">Net</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-border">
-                                  {bucket.services.map(svc => (
-                                    <tr key={svc.id}>
-                                      <td className="px-3 py-1.5 text-foreground">{svc.name}</td>
-                                      <td className="px-3 py-1.5 font-mono text-muted-foreground">{formatDecimalMoney(svc.gross, bucket.currency)}</td>
-                                      <td className="px-3 py-1.5 font-mono text-muted-foreground">{formatDecimalMoney(svc.credits, bucket.currency)}</td>
-                                      <td className="px-3 py-1.5 font-mono text-foreground">{formatDecimalMoney(svc.net, bucket.currency)}</td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-                        )}
-
-                        {bucket.skus.length > 0 && (
-                          <div className="grid gap-2">
-                            <h4 className="text-xs font-semibold text-foreground">Top SKUs ({formatInvoiceMonth(costs.data!.invoiceMonth)} · {bucket.currency})</h4>
-                            <div className="overflow-x-auto rounded-lg border border-border">
-                              <table className="w-full text-left text-xs">
-                                <thead>
-                                  <tr className="border-b border-border bg-muted/30 text-muted-foreground">
-                                    <th className="px-3 py-1.5 font-medium">SKU</th>
-                                    <th className="px-3 py-1.5 font-medium">Net</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-border">
-                                  {bucket.skus.map(sku => (
-                                    <tr key={sku.id}>
-                                      <td className="px-3 py-1.5 text-foreground">{sku.name}</td>
-                                      <td className="px-3 py-1.5 font-mono text-foreground">{formatDecimalMoney(sku.net, bucket.currency)}</td>
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
               )}
             </Panel>
 
@@ -968,15 +788,6 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
                 </ul>
               ) : null}
             </Panel>
-
-            {/* BigQuery export settings: stored in Soldeck only, never gated by GCP permissions. */}
-            <BillingConfigForm
-              targetId={target.id}
-              config={billing.config}
-              disconnected={disconnected}
-              onUpdated={setBilling}
-              onSuggestRefresh={() => void handleRefresh()}
-            />
           </>
         )}
       </section>

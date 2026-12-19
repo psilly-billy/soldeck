@@ -6,7 +6,7 @@ Check what Soldeck does not do today, so you can decide whether it fits before y
 > - Soldeck works only with Google Cloud and manages a small set of serverless and storage resources, for one person.
 > - It runs locally from a clone of the repository, with no hosted version and no team roles. Its automatic backups stay on your computer: copy them elsewhere yourself.
 > - You cannot edit the configuration of existing resources Soldeck did not create. Some settings made outside Soldeck are set back by the next change, and the preview names each one first.
-> - Prices shown before you create something are approximate list prices bundled with Soldeck. Real spend needs a Cloud Billing export.
+> - Prices shown before you create something are approximate list prices bundled with Soldeck. Actual spend is in Google's billing report, linked from Cost & Billing.
 > - It must be running, and you must be signed in, for changes, deploys from pushes and other background work.
 
 ## Scope
@@ -92,7 +92,7 @@ Image cleanup sees only Cloud Run in the same project. How it works: [Keep old i
 
 - **Prices before you create something are approximate.** The forms, the blueprint launch and the change preview show about what a month costs, from Google's list prices for the project's region on the date shown. They leave out requests, network traffic, storage and backups as they are used, taxes, free allowances and discounts, and they do not know about prices your billing account negotiated. A region Soldeck has no prices for shows no figure. See [Billing and cost](billing-and-cost.md#approximate-cost-before-you-create-something).
 - **The cost scan counts fixed charges only.** **Run cost scan** prices databases and warm minimum instances from the bundled list prices; what is charged by use gets no amount. See [Billing and cost](billing-and-cost.md).
-- **Actual spend needs setup.** You see real charges only after you turn on Cloud Billing export to BigQuery and point Soldeck at the table. The data lags by hours.
+- **Soldeck shows estimates, not your bill.** Actual spend is in Google's billing report, linked from **Cost & Billing**.
 - **No budgets and no spending limits.** Soldeck shows existing budgets. It does not create them and stops nothing when one is passed.
 
 ## Changes

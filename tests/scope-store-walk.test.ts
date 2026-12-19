@@ -185,8 +185,6 @@ const NOT_A_ROW_ID_FIELD: Record<string, string> = {
   expectedUniqueId: 'The unique ID Google gives a service account, compared with what Google answers.',
   blueprintId: 'The name of a Blueprint built into Soldeck.',
   projectId: 'A Google Cloud project ID, compared with the project of the row the call names.',
-  billingProjectId: 'The Google Cloud project ID of the billing export, typed by the user.',
-  datasetId: 'The name of a BigQuery dataset, typed by the user.',
   accountId: 'The name of a new service account, typed by the user.',
 };
 
@@ -216,7 +214,6 @@ const inputs = (): Record<string, Record<string, unknown>> => ({
   'projectApis.enable': { input: { serviceName: 'run.googleapis.com' } },
   'projectApis.disable': { input: { serviceName: 'run.googleapis.com', serviceNameConfirmation: 'run.googleapis.com' } },
   'cloudAuditsAndTeardown.reconcileEnvironmentTeardown': { input: { action: 'replan' } },
-  'billing.saveConfig': { input: { billingProjectId: 'example-billing-walk', datasetId: 'walked', tableName: 'walked' } },
   admitExternalBucketDelete: { raw: {
     bucketNameConfirmation: 'walked-bucket', requestId: WALK_REQUEST_ID, expectedMetageneration: '1', externalWriteConfirmed: true,
     emptyBeforeDelete: false, protectedEnvironmentConfirmations: [],
