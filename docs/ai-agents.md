@@ -38,9 +38,9 @@ This guide is for connecting an AI agent to your running Soldeck. For the rules 
 
 ## Connect an agent
 
-1. Open **Settings** in the sidebar and scroll to **AI agents**.
+1. Open **Soldeck settings** in the sidebar and choose **AI agents** in the row of links at the top.
 2. Click **Connect an agent**.
-3. Fill in **Agent name** (1 to 40 plain characters, shown on proposals and in **Activity**).
+3. Check **Agent name** (1 to 40 plain characters, shown on proposals and in **Activity**). It starts as the name of the chosen tool (or `AI agent` for **Another tool**) and follows your tool choice until you type your own.
 4. Choose one **Project**. The key sees only that project.
 5. Choose the **Agent tool**: **Claude Code**, **Codex CLI** or **Antigravity CLI**. A tool Soldeck cannot find on this computer (its command is not on your `PATH`) shows **not found on this computer** and cannot be chosen. Choose **Another tool (I will set it up myself)** for any other tool, or to set one up by hand.
 6. Under **Optional read access**, choose whether to tick either box (both start off):
@@ -56,9 +56,9 @@ With a tool chosen, Soldeck creates the key and adds a connection named `soldeck
 
 ### Set up a tool by hand (Another tool)
 
-With **Another tool**, **Agent key created** shows the key once (it starts with `soldeck_agent_`) and the setup command for each tested tool. Copy what you need right away: Soldeck cannot show the key again, because it stores only a SHA-256 hash (a one-way fingerprint) of the key. Click **Done** when finished.
+With **Another tool**, **Agent key created** shows the key once (it starts with `soldeck_agent_`) and one setup command at a time: click **Claude Code**, **Codex CLI** or **Antigravity CLI** above it to show that tool's command. Copy what you need right away: Soldeck cannot show the key again, because it stores only a SHA-256 hash (a one-way fingerprint) of the key. Click **Done** when finished.
 
-Replace `<address>` with the address Soldeck is open at in your browser (for example `http://127.0.0.1:3000`), and `<key>` with the key Soldeck showed. **Agent key created** fills both in for you with a **Copy command** button for each tool.
+Replace `<address>` with the address Soldeck is open at in your browser (for example `http://127.0.0.1:3000`), and `<key>` with the key Soldeck showed. **Agent key created** fills both in for you, with a **Copy command** button.
 
 **Claude Code**
 
@@ -98,7 +98,7 @@ Waiting proposals appear in cards above the tabs on the environment page, refres
 ### How to read a proposal card
 
 - **Header**: `AI agent <name> proposes: service <service>`, `New service` or `Change to an existing service`, and when it was left.
-- **Settings table**: columns **Setting**, **Current value** and **Proposed value**. It shows every allowed setting (changed or not), marks changed rows **Changed** and removed variables **Variable removed**, shows plain variable values in full on your screen, and shows the full image address for a new service with an image.
+- **Settings table**: for a new service, columns **Setting** and **Proposed value**, with every setting. For a change to an existing service, columns **Setting**, **Current value** and **Proposed value**, with only the settings that change (and any marked risky); **Show all settings** adds the unchanged ones and marks the changed rows **Changed**. Removed variables show **Variable removed**. Plain variable values show in full on your screen, and a new service with an image shows the full image address. Long values wrap between words.
 - **Marked risky rows**: rows that need a careful look show a warning and a plain sentence:
   - **Image** (new service only): "New code: approving runs this image with this service's access. It comes from this project's registry, and Soldeck has not checked what is in it."
   - Higher **CPU**, **Memory**, **Minimum instances** or **Maximum instances** on an existing service: "Can cost more."
@@ -111,9 +111,9 @@ Waiting proposals appear in cards above the tabs on the environment page, refres
 ### Use or dismiss a proposal
 
 - **Use this proposal**: Soldeck checks again right at the click that the service and environment have not changed.
-  - For an existing service, or a new service without an image, it opens the usual service form filled in. Review or edit anything you want, then save and approve it as your own change through Soldeck's normal preview and approval flow.
-  - For a new service with an image, it opens the container image deploy form in a side panel (**Review proposed service `<name>`**) filled in, with a warning banner **Proposed by AI agent `<name>`** showing the full image address. Nothing happens until you click **Deploy**, and in an environment that reviews changes you still preview and approve the setup in the workspace.
-  - The proposal is marked used only after your save succeeds. **Activity** records the proposal and your action under your own Google account. (When a project is disconnected, **Use this proposal** is disabled until you reconnect it.)
+  - For an existing service, or a new service without an image, it opens the usual service form filled in. Its top says **Filled in from a proposal by AI agent `<name>`** and keeps the agent's note in view, under **The agent's own words (not checked by Soldeck)**. Review or edit anything you want, then save and approve it as your own change through Soldeck's normal preview and approval flow.
+  - For a new service with an image, it opens the container image deploy form in a side panel (**Review proposed service `<name>`**) filled in, with the agent's note and a warning banner **Proposed by AI agent `<name>`** showing the full image address. Nothing happens until you click **Deploy**, and in an environment that reviews changes you still preview and approve the setup in the workspace.
+  - The proposal is marked used only after your save succeeds. **Activity** records the proposal (with the status **Proposed**, as it waits for you) and your action under your own Google account. (When a project is disconnected, **Use this proposal** is disabled until you reconnect it.)
 - **Dismiss**: removes the waiting proposal without changing anything, and records the dismissal in **Activity**.
 
 ### When a card says Out of date

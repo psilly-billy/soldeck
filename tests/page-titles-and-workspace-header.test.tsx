@@ -274,16 +274,16 @@ describe('Workspace header running indicator and disconnected Reconnect banner',
       .toBe('/projects/target-1?tab=map&env=env-1');
     expect(crumbs.getByText('default').getAttribute('aria-current')).toBe('page');
 
-    // Header project name links to project area, plus one secondary "Project:" nav line.
+    // Header project name links to project area, plus one secondary "Project pages:" nav line.
     const h1 = screen.getByRole('heading', { level: 1 });
     expect(within(h1).getByRole('link', { name: 'example-sandbox-project' }).getAttribute('href'))
       .toBe('/projects/target-1?tab=map&env=env-1');
-    const projectNav = within(screen.getByRole('navigation', { name: 'Project links' }));
+    const projectNav = within(screen.getByRole('navigation', { name: 'Project pages' }));
     expect(projectNav.getByRole('link', { name: 'Map' }).getAttribute('href')).toBe('/projects/target-1?tab=map&env=env-1');
     expect(projectNav.getByRole('link', { name: 'Cost & Billing' }).getAttribute('href')).toBe('/projects/target-1?tab=billing&env=env-1');
     expect(projectNav.getByRole('link', { name: 'Access & setup' }).getAttribute('href')).toBe('/projects/target-1?tab=access&env=env-1');
     expect(projectNav.getByRole('link', { name: 'APIs' }).getAttribute('href')).toBe('/projects/target-1?tab=apis&env=env-1');
-    expect(projectNav.getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/projects/target-1?tab=settings&env=env-1');
+    expect(projectNav.getByRole('link', { name: 'Project settings' }).getAttribute('href')).toBe('/projects/target-1?tab=settings&env=env-1');
 
     // Environment actions & 5 environment tabs only.
     expect(screen.getByRole('button', { name: 'New resource' })).toBeTruthy();
@@ -291,7 +291,9 @@ describe('Workspace header running indicator and disconnected Reconnect banner',
     const tabs = within(screen.getByRole('tablist', { name: 'Environment sections' }))
       .getAllByRole('tab')
       .map(el => el.textContent);
-    expect(tabs).toEqual(['Overview', 'Resources', 'Deployments', 'Activity', 'Settings']);
+    expect(tabs).toEqual(['Overview', 'Resources', 'Deployments', 'Activity', 'Environment settings']);
+    // No two visible links share a name: the environment's Settings is not the project's.
+    expect(projectNav.queryByRole('link', { name: 'Environment settings' })).toBeNull();
   });
 
   describe('A7: persistent Back to environment link in the Project header', () => {
@@ -310,7 +312,7 @@ describe('Workspace header running indicator and disconnected Reconnect banner',
 
     it('goes back to the validated ?env= environment and survives tab switches', () => {
       const { rerender } = renderProject({ contextEnvParam: 'env-2', tab: 'map' }, release);
-      const back = () => screen.getByRole('link', { name: /Back to release/ });
+      const back = () => screen.getByRole('link', { name: /Back to environment: release/ });
       expect(back().getAttribute('href')).toBe('/projects/target-1/environments/env-2');
       for (const tab of ['billing', 'access', 'apis', 'settings']) {
         useWorkspaceMock.mockReturnValue(baseContext({ scope: 'project', environments, contextEnvParam: 'env-2', tab, environment: release }));
@@ -321,8 +323,8 @@ describe('Workspace header running indicator and disconnected Reconnect banner',
 
     it('falls back to the default environment without ?env=', () => {
       renderProject({ contextEnvParam: null, tab: 'settings' });
-      expect(screen.getByRole('link', { name: /Back to default/ }).getAttribute('href')).toBe('/projects/target-1/environments/env-1');
-      expect(screen.queryByRole('link', { name: /Back to release/ })).toBeNull();
+      expect(screen.getByRole('link', { name: /Back to environment: default/ }).getAttribute('href')).toBe('/projects/target-1/environments/env-1');
+      expect(screen.queryByRole('link', { name: /Back to environment: release/ })).toBeNull();
     });
 
     it('is not shown in an environment workspace', () => {
@@ -355,6 +357,6 @@ describe('Workspace header running indicator and disconnected Reconnect banner',
     const tabs = within(screen.getByRole('tablist', { name: 'Project sections' }))
       .getAllByRole('tab')
       .map(el => el.textContent);
-    expect(tabs).toEqual(['Map', 'Cost & Billing', 'Access & setup', 'APIs', 'Settings']);
+    expect(tabs).toEqual(['Map', 'Cost & Billing', 'Access & setup', 'APIs', 'Project settings']);
   });
 });

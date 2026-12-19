@@ -292,10 +292,23 @@ export function activityEventTitle(kind: ActivityEventKind, entries: readonly Au
   return titleFor(kind, entries, latest);
 }
 
+/**
+ * Entries whose stored outcome "succeeded" only means they were recorded: an AI agent's proposal
+ * waits for the person, so it reads "Proposed" in a neutral tone, not a green "Succeeded".
+ */
+const RECORDED_ONLY: Readonly<Record<string, { label: string; tone: ActivityTone }>> = {
+  agent_proposal_left: { label: 'Proposed', tone: 'neutral' },
+};
+
+/** How an entry's outcome reads for its action, when that differs from the outcome alone; else null. */
+export function actionOutcome(entry: Pick<AuditLogEntry, 'action' | 'outcome'>): { label: string; tone: ActivityTone } | null {
+  return entry.outcome === 'succeeded' ? RECORDED_ONLY[entry.action] ?? null : null;
+}
+
 /** The status shown for an event: a removal that succeeded reads "Removed". */
 export function activityEventStatusLabel(kind: ActivityEventKind, entries: readonly AuditLogEntry[], latest: AuditLogEntry): string {
   if (kind === 'change' && latest.outcome === 'succeeded' && isDestroyChange(entries)) return 'Removed';
-  return auditOutcomeLabel(latest.outcome);
+  return actionOutcome(latest)?.label ?? auditOutcomeLabel(latest.outcome);
 }
 
 function titleFor(kind: ActivityEventKind, entries: readonly AuditLogEntry[], latest: AuditLogEntry): string {
@@ -478,8 +491,8 @@ export function activityEventFromEntries(
     title: options.raw ? auditActionLabel(latest.action) : activityEventTitle(kind, entries, latest),
     subject: subjectOf(entries),
     outcome: latest.outcome,
-    statusLabel: options.raw ? auditOutcomeLabel(latest.outcome) : activityEventStatusLabel(kind, entries, latest),
-    tone: toneForOutcome(latest.outcome),
+    statusLabel: options.raw ? actionOutcome(latest)?.label ?? auditOutcomeLabel(latest.outcome) : activityEventStatusLabel(kind, entries, latest),
+    tone: actionOutcome(latest)?.tone ?? toneForOutcome(latest.outcome),
     actor: activityActorLabel((kind === 'entry' ? latest : first).actor),
     startedBy: activityStartedBy(kind === 'entry' ? latest : first),
     occurredAt: latest.occurredAt,

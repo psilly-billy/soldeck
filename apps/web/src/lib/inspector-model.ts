@@ -13,7 +13,7 @@ import {
 } from '@soldeck/core';
 import { deploymentWasStaged, rolloutReasonLabel } from '../components/services/deployment-outcome';
 import {
-  auditEntryLinks, isDeletedEnvironment, missingTargetsFromKeys, operationTitle, projectLabel, scopeHref, toneForOutcome, type ActivityEvent,
+  actionOutcome, auditEntryLinks, isDeletedEnvironment, missingTargetsFromKeys, operationTitle, projectLabel, scopeHref, toneForOutcome, type ActivityEvent,
 } from './activity';
 import { auditActionLabel, auditOutcomeLabel } from './audit-labels';
 import { describeFailure, type FailureCause, type FailureLink } from './failure-causes';
@@ -418,7 +418,9 @@ function entryErrorMessage(entries: readonly AuditLogEntry[]): string {
  * entry to show under Technical details; it defaults to the newest one in the event.
  */
 export function activityView(event: ActivityEvent, entry: AuditLogEntry | null = event.entries[0] ?? null): InspectorView {
-  const status = statusFromEventOutcome(event.outcome);
+  // A proposal waiting for the person is not "Succeeded" (see `actionOutcome`).
+  const recorded = actionOutcome(event);
+  const status = recorded ? eventStatus('unknown', recorded.label, 'Left for you to use or dismiss. It changes nothing by itself.') : statusFromEventOutcome(event.outcome);
   const failed = status.state === 'failed';
   const shown = entry ?? event.entries[0] ?? null;
   const message = failed ? entryErrorMessage(shown ? [shown, ...event.entries] : event.entries) : '';

@@ -134,7 +134,19 @@ export interface AttentionInput {
   billingIssue?: string | null;
   /** The project's billing account is missing or turned off (`projectBillingOff`). */
   billingOff?: ProjectBillingOff | null;
+  /** AI agent proposals waiting in this environment (`GET /api/environments/{id}/agent-proposals`). */
+  waitingProposals?: readonly WaitingProposal[];
 }
+
+/** What "Needs attention" needs to know of one waiting AI agent proposal. */
+export interface WaitingProposal {
+  agentName: string;
+  serviceName: string;
+  isNewService: boolean;
+}
+
+/** The environment page shows waiting proposals above its tabs, in a section with this id. */
+export const AGENT_PROPOSALS_ANCHOR = '#agent-proposals';
 
 /**
  * Resolves whether a live item belongs in the current environment's Needs attention list,
@@ -195,6 +207,22 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
         target: { tab: 'activity', itemId: item.id },
       });
     }
+  }
+
+  /* AI agent proposals: they change nothing until the person uses one. */
+  const proposals = input.waitingProposals ?? [];
+  if (proposals.length > 0) {
+    const only = proposals.length === 1 ? proposals[0] : null;
+    warning.push({
+      id: 'agent-proposals',
+      tone: 'warning',
+      title: only
+        ? `AI agent ${only.agentName} proposes ${only.isNewService ? 'a new service' : 'a change to service'} ${only.serviceName}`
+        : `${proposals.length} AI agent proposals are waiting for you`,
+      detail: only ? 'Waiting for you to use or dismiss it. It changes nothing by itself.' : names(proposals.map(item => item.serviceName)),
+      action: only ? 'Review proposal' : 'Review proposals',
+      target: { href: AGENT_PROPOSALS_ANCHOR },
+    });
   }
 
   /* Failed deployments. */

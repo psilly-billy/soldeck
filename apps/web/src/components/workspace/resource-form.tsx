@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { LoaderCircle, ShieldCheck, Workflow } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
@@ -52,14 +52,19 @@ import { DatabaseSettingsFields } from './database-settings-fields';
 import { SecretVariableFields } from '@/components/secrets/secret-variable-fields';
 import { secretVariablesProblem } from '@/components/secrets/secret-variables-model';
 
-export function ResourceForm({ state, submitting, setSubmitting }: {
+export function ResourceForm({ state, submitting, setSubmitting, intro, onClose }: {
   state: ResourceFormState;
   submitting: boolean;
   setSubmitting: (submitting: boolean) => void;
+  /** Shown above the fields, for example where the values come from (an AI agent's proposal). */
+  intro?: ReactNode;
+  /** Closes the sheet this form is in, when that is not the workspace's own form sheet. */
+  onClose?: () => void;
 }) {
   const {
-    managed, external, environment, target, protectedEnvironment, locked, lockReason, saveResource, closeForm, liveDatabaseStates,
+    managed, external, environment, target, protectedEnvironment, locked, lockReason, saveResource, closeForm: closeWorkspaceForm, liveDatabaseStates,
   } = useWorkspace();
+  const closeForm = onClose ?? closeWorkspaceForm;
   const { gate } = useProjectAccess();
   const { kind, resource } = state;
   const { label } = RESOURCE_KINDS[kind];
@@ -312,6 +317,7 @@ export function ResourceForm({ state, submitting, setSubmitting }: {
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
         <div className="grid gap-5">
+          {intro}
           {error && <InlineAlert title={editing ? `Could not save ${resource.name}` : `Could not create this ${label}`}>{error}</InlineAlert>}
           {locked && (
             <InlineAlert tone="warning" title="Changes are paused">

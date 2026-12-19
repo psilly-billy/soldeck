@@ -37,7 +37,7 @@ A **managed service** is a Cloud Run service Soldeck created. An **external serv
 6. On a Standard environment, the new revision gets 100% of traffic. Tick **Deploy without traffic (promote later from the service page)** to keep it at 0%. On a Protected environment a revision always starts at 0% until you promote it.
 7. Open **4. Review** and choose **Deploy**. Where the environment is Protected or reviews changes, the Review step says that creating the service also waits for your approval (see [Safety and permissions](safety-and-permissions.md)).
 
-To start with an empty service instead, choose **New resource → Service**. It runs a placeholder container, so you can set up bindings first and deploy code later with **Stage a revision**. For a service with a database and secrets in one go, choose **Start from a blueprint** at the bottom of the Deploy page (see [Blueprints](blueprints.md)).
+**New resource → Service** opens this same Deploy page. For a service with a database and secrets in one go, choose **Start from a blueprint** at the bottom of the Deploy page (see [Blueprints](blueprints.md)).
 
 Creating a service needs `run.services.create`. Deploying an image or code right away also needs `run.services.update`.
 
@@ -59,8 +59,6 @@ The **Image to deploy** field takes an Artifact Registry image, or a public imag
 Cloud Run cannot pull from ghcr.io or quay.io itself, so Soldeck pulls those images through a small remote repository in your project (`soldeck-ghcr` or `soldeck-quay`, one per region). The first time in a region, Soldeck asks before the deploy creates it, with the cost. How it works: [Images from ghcr.io and quay.io](images-and-registries.md#images-from-ghcrio-and-quayio).
 
 ## Service settings and allowed values
-
-![The New Service form](images/new-service.png)
 
 You choose these when you create or edit a managed service. In the Deploy flow, sizing fields are under **Advanced**.
 
@@ -130,7 +128,7 @@ Select a service in **Resources**. The header has **Deploy** (managed services),
 
 The environment's **Deployments** tab holds every rollout, with Cloud Build and pre-deploy migration details and recovery actions.
 
-To stage a candidate at 0% traffic, use **Stage a revision** on the service's **Overview**: **Stage from Git** or **Stage image**. **Stage image** takes the same image forms as the Deploy flow ([Choose an image to deploy](images-and-registries.md)). The **New resource → Service** form still says "stage an image digest", but a tag works too.
+To stage a candidate at 0% traffic, use **Stage a revision** on the service's **Overview**: **Stage from Git** or **Stage image**. **Stage image** takes the same image forms as the Deploy flow ([Choose an image to deploy](images-and-registries.md)).
 
 Traffic controls (all need `run.services.update`):
 

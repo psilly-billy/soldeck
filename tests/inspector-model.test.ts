@@ -224,6 +224,12 @@ describe('activityView', () => {
     const event = activityEventFromEntries([used, planned]);
     expect(event).toMatchObject({ kind: 'change', title: 'Change Service', subject: 'web', category: 'infrastructure' });
     expect(activityView(event, planned).summary).toBe('Made from a proposal by AI agent Claude Code for service web.');
+    // A proposal the agent left waits for the person: "Proposed" in a neutral tone, never a green "Succeeded".
+    const left = entry({ id: '79', action: 'agent_proposal_left', outcome: 'succeeded', details: { proposalId: 'p-1', serviceName: 'web' } });
+    expect(activityEventFromEntries([left])).toMatchObject({ statusLabel: 'Proposed', tone: 'neutral' });
+    expect(activityEventFromEntries([left], { raw: true })).toMatchObject({ statusLabel: 'Proposed', tone: 'neutral' });
+    expect(activityView(activityEventFromEntries([left]), left).status).toMatchObject({ label: 'Proposed', tone: 'neutral' });
+    expect(activityEventFromEntries([used, planned]).statusLabel).not.toBe('Proposed');
     // An agent key entry names the agent and does not link to the project's Access tab (keys live in Settings).
     const key = entry({ id: '82', environmentId: null, environmentName: null, action: 'agent_key_created', details: { agentName: 'Claude Code' } });
     expect(activityEventFromEntries([key])).toMatchObject({ title: 'Create AI agent key', subject: 'Claude Code', category: 'access', resourceHref: null });

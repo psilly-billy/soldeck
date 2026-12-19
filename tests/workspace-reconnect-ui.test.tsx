@@ -222,7 +222,7 @@ describe('Copied-database banner (on the install-wide Settings page)', () => {
     );
 
     expect(await screen.findByText('Made by another Soldeck install')).toBeTruthy();
-    const link = screen.getByRole('link', { name: 'Settings, under Install' });
+    const link = screen.getByRole('link', { name: 'Soldeck settings, under Install' });
     expect(link.getAttribute('href')).toBe('/settings#install');
     expect(screen.getByText(/make Soldeck forget this environment/)).toBeTruthy();
   });

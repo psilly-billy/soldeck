@@ -359,6 +359,23 @@ describe('overview model', () => {
       .some(i => i.id === 'secrets-needs-value')).toBe(false);
   });
 
+  it('lists waiting AI agent proposals, one by name or several together, linked to the cards', () => {
+    const base = { now: NOW, environmentId: 'env-1', deployments: [], liveItems: [], resources: [], openDriftCount: 0 };
+    expect(buildAttentionItems(base).some(i => i.id === 'agent-proposals')).toBe(false);
+    const one = buildAttentionItems({ ...base, waitingProposals: [{ agentName: 'Claude Code', serviceName: 'web', isNewService: false }] });
+    expect(one.find(i => i.id === 'agent-proposals')).toEqual({
+      id: 'agent-proposals', tone: 'warning', title: 'AI agent Claude Code proposes a change to service web',
+      detail: 'Waiting for you to use or dismiss it. It changes nothing by itself.', action: 'Review proposal', target: { href: '#agent-proposals' },
+    });
+    const two = buildAttentionItems({ ...base, waitingProposals: [
+      { agentName: 'Claude Code', serviceName: 'web', isNewService: false },
+      { agentName: 'Helper', serviceName: 'worker', isNewService: true },
+    ] });
+    expect(two.find(i => i.id === 'agent-proposals')).toMatchObject({
+      title: '2 AI agent proposals are waiting for you', detail: 'web, worker', action: 'Review proposals',
+    });
+  });
+
   it('ignores billing errors that are not about access, and checks nothing when disconnected', () => {
     const items = buildAttentionItems({
       now: NOW, deployments: [], liveItems: [], resources: [], openDriftCount: 0,

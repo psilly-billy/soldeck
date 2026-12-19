@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CloudTargetBilling } from '../packages/core/src/billing';
 
@@ -133,6 +133,60 @@ describe('BillingTab', () => {
     const notes = screen.getAllByTestId('google-account-note').map(note => note.textContent);
     expect(notes).toHaveLength(2);
     for (const note of notes) expect(note).toMatch(/^Make sure Google shows you signed in as \S+ on that page\.$/);
+  });
+
+  it('always links Google\'s billing report and budgets for the billing account, and says when no budget alert is set', async () => {
+    const noBudgets: CloudTargetBilling = { ...unconfiguredBilling, budgets: { ...unconfiguredBilling.budgets, data: [] } };
+    let answer: CloudTargetBilling = noBudgets;
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(answer)));
+    useIamMock.mockReturnValue({ iam: null, reload: vi.fn(() => Promise.resolve()) });
+    useWorkspaceMock.mockReturnValue({
+      target: { id: 'target-1', projectId: 'example-project' }, audits: [], auditing: false, runAudit: vi.fn(), setTab: vi.fn(),
+    });
+    const view = render(<BillingTab />);
+    const links = within(screen.getByRole('navigation', { name: 'Google billing pages' }));
+    // Before the billing account is known: Google's billing home.
+    expect(links.getByRole('link', { name: 'Google billing report' }).getAttribute('href')).toBe('https://console.cloud.google.com/billing');
+    expect(await screen.findByText(/No budget alert is set\. Google can email you when spending passes an amount\./)).toBeTruthy();
+    const report = links.getByRole('link', { name: 'Google billing report' });
+    expect(report.getAttribute('href')).toBe('https://console.cloud.google.com/billing/0123-4567/reports');
+    expect(report.getAttribute('target')).toBe('_blank');
+    expect(links.getByRole('link', { name: 'Google budgets' }).getAttribute('href')).toBe('https://console.cloud.google.com/billing/0123-4567/budgets');
+
+    // A budget applies: no nudge.
+    view.unmount();
+    answer = unconfiguredBilling;
+    render(<BillingTab />);
+    expect(await screen.findByText('Monthly Guardrail')).toBeTruthy();
+    expect(screen.queryByText(/No budget alert is set/)).toBeNull();
+  });
+
+  it('says what a row with no fixed charge is charged by, and that the total covers fixed charges only', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(unconfiguredBilling)));
+    useIamMock.mockReturnValue({ iam: null, reload: vi.fn(() => Promise.resolve()) });
+    const item = (resourceType: string, nativeName: string, extra: Record<string, unknown> = {}) => ({
+      resourceType, nativeName, region: 'europe-west1', ownership: 'managed', billable: true, driftOrOrphan: false, ...extra,
+    });
+    useWorkspaceMock.mockReturnValue({
+      target: { id: 'target-1', projectId: 'example-project' },
+      audits: [{
+        id: 'scan-1', organizationId: 'org-1', cloudTargetId: 'target-1', status: 'succeeded', billableCount: 4, orphanCount: 0,
+        createdAt: '2026-12-02T11:55:00.000Z', completedAt: '2026-12-02T11:56:00.000Z',
+        items: [
+          item('service', 'web'), item('job', 'etl'), item('bucket', 'files'),
+          item('database', 'big-db', { notes: 'No amount: Soldeck has no list price for the Cloud SQL machine type db-c4-8.' }),
+        ],
+      }],
+      auditing: false, runAudit: vi.fn(), setTab: vi.fn(),
+    });
+    render(<BillingTab />);
+    expect(await screen.findByText('Fixed charges. Use is extra.')).toBeTruthy();
+    expect(screen.getAllByText('Pay per use')).toHaveLength(3);
+    expect(screen.getByText('$0 while idle')).toBeTruthy();
+    expect(screen.getByText('$0 while not running')).toBeTruthy();
+    expect(screen.getByText('By storage and traffic')).toBeTruthy();
+    expect(screen.getByText('No estimate')).toBeTruthy();
+    expect(screen.queryByText('Billable only')).toBeNull();
   });
 
   it('says how many resources changed since the last cost scan and offers Rescan', async () => {

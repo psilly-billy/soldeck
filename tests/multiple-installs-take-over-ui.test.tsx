@@ -119,7 +119,7 @@ describe('the take-over prompt at the top of every page', () => {
     expect(prompt.textContent).toContain(COPY_EXPLANATION);
     await act(async () => { fireEvent.click(within(prompt).getByRole('button', { name: TAKE_OVER_NO })); });
     expect(calls.find(call => call.method === 'POST')).toMatchObject({ url: '/api/install/copy-answer', body: { answer: 'copy' } });
-    expect(await screen.findByText('Kept as copied: every change to them asks you to confirm first. You can still take them over in Settings, under Install.')).toBeTruthy();
+    expect(await screen.findByText('Kept as copied: every change to them asks you to confirm first. You can still take them over in Soldeck settings, under Install.')).toBeTruthy();
     expect(screen.queryByTestId('install-prompt')).toBeNull();
   });
 
@@ -237,12 +237,12 @@ describe('Settings → Install', () => {
     expect(screen.getByRole('button', { name: TAKE_OVER_YES })).toBeTruthy();
   });
 
-  it('the shell links to Settings; "Workspace" is gone', async () => {
+  it('the shell links to Soldeck settings; "Workspace" is gone', async () => {
     stubApi(summary({ askTakeOver: false }));
     render(<AppShell><div>Body</div></AppShell>);
     const nav = await screen.findByRole('navigation', { name: 'Primary' });
-    expect(within(nav).getByRole('link', { name: 'Settings' }).getAttribute('href')).toBe('/settings');
-    expect(navigation.map(item => item.label)).toEqual(['Projects', 'Blueprints', 'Activity', 'Settings']);
+    expect(within(nav).getByRole('link', { name: 'Soldeck settings' }).getAttribute('href')).toBe('/settings');
+    expect(navigation.map(item => item.label)).toEqual(['Projects', 'Blueprints', 'All activity', 'Soldeck settings']);
     expect(activeNavHref('/settings')).toBe('/settings');
     expect(screen.queryByText('Workspace')).toBeNull();
     expect(screen.getByRole('complementary', { name: 'Main navigation' })).toBeTruthy();

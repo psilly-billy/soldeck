@@ -5,6 +5,8 @@ import {
   budgetScopeLabel,
   formatDecimalMoney,
   formatInvoiceMonth,
+  googleBillingLinks,
+  payPerUseNote,
   previousMonthDeltaPercent,
 } from '../apps/web/src/components/workspace/billing-model';
 
@@ -50,5 +52,27 @@ describe('billing-model helpers', () => {
       },
       consoleUrl: 'https://console.cloud.google.com/billing',
     })).toEqual(['1 service filter', 'Credits: INCLUDE_ALL_CREDITS', '1 ancestor filter', '1 label filter']);
+  });
+});
+
+describe('Cost & Billing links and pay-per-use notes', () => {
+  it('links the billing account\'s report and budgets, or Google\'s billing home when the account is not known', () => {
+    expect(googleBillingLinks('billingAccounts/AA-BB')).toEqual({
+      report: 'https://console.cloud.google.com/billing/AA-BB/reports',
+      budgets: 'https://console.cloud.google.com/billing/AA-BB/budgets',
+    });
+    for (const unknown of [null, undefined, '']) {
+      expect(googleBillingLinks(unknown)).toEqual({
+        report: 'https://console.cloud.google.com/billing', budgets: 'https://console.cloud.google.com/billing',
+      });
+    }
+  });
+
+  it('says what each kind is charged by, and nothing for a fixed charge Soldeck cannot price', () => {
+    expect(payPerUseNote({ resourceType: 'service' })).toBe('$0 while idle');
+    expect(payPerUseNote({ resourceType: 'job' })).toBe('$0 while not running');
+    expect(payPerUseNote({ resourceType: 'bucket' })).toBe('By storage and traffic');
+    expect(payPerUseNote({ resourceType: 'bucket', artifactKind: 'image' })).toBe('By storage');
+    expect(payPerUseNote({ resourceType: 'service', notes: 'No amount: Soldeck has no list prices for mars-north1.' })).toBeNull();
   });
 });

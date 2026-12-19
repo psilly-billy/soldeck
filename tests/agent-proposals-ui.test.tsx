@@ -306,10 +306,19 @@ describe('AgentProposalsSection', () => {
     expect(within(card).getByRole('heading', { name: 'AI agent Claude Code proposes: service web' })).toBeTruthy();
     expect(within(card).getByText('Change to an existing service')).toBeTruthy();
 
+    // A change lists only the settings it changes; the rest are one click away, with "Changed" tags.
+    expect(within(card).getAllByTestId('proposal-row')).toHaveLength(4);
+    expect(within(card).getByRole('columnheader', { name: 'Current value' })).toBeTruthy();
+    expect(within(card).queryByText('Changed')).toBeNull();
+    expect(card.textContent).not.toContain('8080');
+    fireEvent.click(within(card).getByRole('button', { name: 'Show all settings' }));
     const rows = within(card).getAllByTestId('proposal-row');
     expect(rows).toHaveLength(5);
     expect(rows[0]!.getAttribute('data-changed')).toBe('true');
     expect(rows[2]!.getAttribute('data-changed')).toBe('false');
+    expect(within(card).getAllByText('Changed')).toHaveLength(4);
+    fireEvent.click(within(card).getByRole('button', { name: 'Show only the changes' }));
+    expect(within(card).getAllByTestId('proposal-row')).toHaveLength(4);
 
     // Variable values are displayed in full, unmasked.
     expect(card.textContent).toContain('https://old.internal.example');
@@ -363,7 +372,7 @@ describe('AgentProposalsSection', () => {
 
     const card = await screen.findByTestId('agent-proposal-card');
     expect(within(card).getByTestId('proposal-stale-notice').textContent).toMatch(/changed since the agent looked/i);
-    expect(within(card).getAllByTestId('proposal-row')).toHaveLength(5);
+    expect(within(card).getAllByTestId('proposal-row')).toHaveLength(4);
     expect(within(card).queryByRole('button', { name: 'Use this proposal' })).toBeNull();
     expect(within(card).getByRole('button', { name: 'Dismiss' })).toBeTruthy();
   });
@@ -386,6 +395,21 @@ describe('AgentProposalsSection', () => {
     expect(within(word!).getByText('Removed').className).toContain('font-mono');
     expect(within(long!).getByText('z'.repeat(4096)).className).toMatch(/max-h-40.*overflow-y-auto/);
     expect(within(long!).getByText('y'.repeat(4096)).className).toMatch(/max-h-40.*overflow-y-auto/);
+    // Long values wrap between words, not in the middle of one.
+    expect(card.querySelector('.break-all')).toBeNull();
+    expect(within(long!).getByText('z'.repeat(4096)).className).toContain('break-words');
+  });
+
+  test('a new service shows two columns, setting and proposed value, with no "Changed" tags', async () => {
+    stubWorkspaceFetch({ proposals: [makeNewServiceProposal()] });
+    renderHarness();
+    const card = await screen.findByTestId('agent-proposal-card');
+    expect(within(card).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Setting', 'Proposed value']);
+    expect(within(card).getAllByTestId('proposal-row')).toHaveLength(8);
+    expect(within(card).getAllByTestId('proposal-row')[0]!.querySelectorAll('td')).toHaveLength(1);
+    expect(card.textContent).not.toContain('Not set');
+    expect(within(card).queryByText('Changed')).toBeNull();
+    expect(within(card).queryByRole('button', { name: 'Show all settings' })).toBeNull();
   });
 
   test('Use this proposal looks again at the click: a proposal now stale, or gone, opens nothing and shows the stale notice', async () => {
@@ -434,8 +458,13 @@ describe('AgentProposalsSection', () => {
     expect(requests.some(req => req.url.endsWith('/services') && req.method === 'POST')).toBe(false);
     expect(requests.some(req => req.url.endsWith('/used'))).toBe(false);
 
-    // Form opens in edit mode with proposed settings.
+    // Form opens in edit mode with proposed settings, says whose proposal they come from, and keeps the note.
     expect(await screen.findByRole('heading', { name: /Edit web/i })).toBeTruthy();
+    const intro = screen.getByTestId('proposal-form-intro');
+    expect(intro.textContent).toContain('Filled in from a proposal by AI agent Claude Code');
+    expect(within(intro).getByText("The agent's own words (not checked by Soldeck)")).toBeTruthy();
+    expect(within(intro).getByTestId('proposal-note').textContent).toContain('Line two with https://untrusted.example/click');
+    expect(within(intro).getByTestId('proposal-note').querySelector('a')).toBeNull();
     expect((screen.getByLabelText(/^Name/) as HTMLInputElement).readOnly).toBe(true);
     expect((screen.getByLabelText(/^Name/) as HTMLInputElement).value).toBe('web');
     expect((screen.getByLabelText('CPU') as HTMLSelectElement).value).toBe('2');
@@ -479,6 +508,8 @@ describe('AgentProposalsSection', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Use this proposal' }));
 
     expect(await screen.findByRole('heading', { name: 'New Service' })).toBeTruthy();
+    expect(screen.getByTestId('proposal-form-intro').textContent).toContain('Filled in from a proposal by AI agent Helper');
+    expect(screen.getByTestId('proposal-form-intro').textContent).toContain('Created for background processing.');
     const nameInput = screen.getByLabelText(/^Name/) as HTMLInputElement;
     expect(nameInput.readOnly).toBe(false);
     expect(nameInput.value).toBe('worker-api');
@@ -538,6 +569,7 @@ describe('AgentProposalsSection', () => {
     const agentBanner = await screen.findByTestId('agent-proposed-image');
     expect(agentBanner.textContent).toContain('Proposed by AI agent DeployBot');
     expect(agentBanner.textContent).toContain(FULL_DIGEST_IMAGE);
+    expect(screen.getAllByTestId('proposal-note').at(-1)!.textContent).toContain('First container image deployment.');
 
     const imageInput = screen.getByLabelText(/^Image to deploy$/) as HTMLInputElement;
     expect(imageInput.value).toBe(FULL_DIGEST_IMAGE);
@@ -596,6 +628,7 @@ describe('AgentProposalsSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open blank service form' }));
 
     expect(await screen.findByRole('heading', { name: 'New Service' })).toBeTruthy();
+    expect(screen.queryByTestId('proposal-form-intro')).toBeNull();
     expect((screen.getByLabelText(/^Name/) as HTMLInputElement).value).toBe('');
     expect((screen.getByLabelText(/^Port/) as HTMLInputElement).value).toBe('8080');
     expect((screen.getByLabelText('CPU') as HTMLSelectElement).value).toBe('1');

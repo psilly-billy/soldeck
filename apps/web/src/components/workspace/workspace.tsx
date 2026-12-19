@@ -60,7 +60,7 @@ const ENVIRONMENT_TABS: { id: WorkspaceTab; label: string; icon: typeof Boxes }[
   { id: 'resources', label: 'Resources', icon: Boxes },
   { id: 'deployments', label: 'Deployments', icon: Rocket },
   { id: 'activity', label: 'Activity', icon: History },
-  { id: 'settings', label: 'Settings', icon: Settings2 },
+  { id: 'settings', label: 'Environment settings', icon: Settings2 },
 ];
 
 const PROJECT_TABS: { id: WorkspaceTab; label: string; icon: typeof Boxes }[] = [
@@ -68,7 +68,7 @@ const PROJECT_TABS: { id: WorkspaceTab; label: string; icon: typeof Boxes }[] = 
   { id: 'billing', label: 'Cost & Billing', icon: DollarSign },
   { id: 'access', label: 'Access & setup', icon: ShieldCheck },
   { id: 'apis', label: 'APIs', icon: Cpu },
-  { id: 'settings', label: 'Settings', icon: Settings2 },
+  { id: 'settings', label: 'Project settings', icon: Settings2 },
 ];
 
 function WorkspaceHeader({
@@ -106,7 +106,13 @@ function WorkspaceHeader({
         <div className="flex min-w-0 items-start gap-3.5">
           <span className="icon-tile mt-0.5 max-md:hidden"><Cloud size={20} strokeWidth={1.7} aria-hidden="true" /></span>
           <div className="min-w-0">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground max-md:sr-only">
+            {/* The level, easy to see: the project page and an environment page look alike otherwise. */}
+            <p
+              className={cn(
+                'inline-flex rounded-md px-2 py-0.5 text-xs font-semibold uppercase tracking-wider max-md:sr-only',
+                isProject ? 'bg-primary/10 text-primary' : 'bg-muted text-foreground',
+              )}
+            >
               {isProject ? 'Project' : 'Environment'}
             </p>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
@@ -144,7 +150,7 @@ function WorkspaceHeader({
             <div id={detailsId} className={cn(!detailsOpen && 'max-md:hidden')}>
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               {target.displayName && target.displayName !== target.projectId && (
-                <span title="The project's name in Soldeck (change it in project Settings)">Name: {target.displayName}</span>
+                <span title="The project's name in Soldeck (change it in Project settings)">Name: {target.displayName}</span>
               )}
               <span className="inline-flex items-center gap-1 font-mono"><MapPin size={11} aria-hidden="true" />{target.defaultRegion}</span>
               <a
@@ -157,14 +163,14 @@ function WorkspaceHeader({
               </a>
             </div>
             {!isProject && (
-              <nav aria-label="Project links" className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                <span className="font-medium text-foreground/80">Project:</span>
+              <nav aria-label="Project pages" className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground/80">Project pages:</span>
                 {PROJECT_TABS.map(({ id, label }, index) => (
                   <span key={id} className="inline-flex items-center gap-2">
                     {index > 0 && <span aria-hidden="true" className="text-muted-foreground/50">·</span>}
                     <Link
                       href={projectHref(target.id, { tab: id, env: environment.id })}
-                      className="rounded transition-colors hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      className="rounded underline decoration-muted-foreground/40 underline-offset-2 transition-colors hover:text-foreground hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     >
                       {label}
                     </Link>
@@ -183,7 +189,7 @@ function WorkspaceHeader({
               className={buttonVariants({ variant: 'outline' })}
             >
               <ArrowLeft aria-hidden="true" />
-              Back to {backEnvironment.name}
+              Back to environment: {backEnvironment.name}
             </Link>
           )}
           {isProject && <EnvironmentSwitcher disconnected={disconnected} scope="project" />}
@@ -335,10 +341,10 @@ function InstallConflictBanner({ scope }: { scope: WorkspaceScope }) {
         The original install may still change these resources, so Soldeck asks you to confirm each change.
         The recommended fix is in{' '}
         <Link href={INSTALL_SETTINGS_HREF} className="font-medium underline underline-offset-2">
-          Settings, under Install
+          Soldeck settings, under Install
         </Link>
         : let this install take over from the original.
-        {scope === 'environment' && ' You can also make Soldeck forget this environment (Settings, Danger zone); its cloud resources stay as they are.'}
+        {scope === 'environment' && ' You can also make Soldeck forget this environment (Environment settings, Danger zone); its cloud resources stay as they are.'}
       </p>
     </InlineAlert>
   );

@@ -13,6 +13,12 @@
 - Text fields and menus have a white background and a border. Before, they were grey and looked switched off.
 - When your account has full control of a project, Soldeck says so once. Only limited capabilities are listed on the Projects page and the environment Overview; the full list stays on **Access & setup**.
 - The sign-in page no longer says background work is paused when nothing is waiting, and hides the navigation until you are signed in.
+- Clearer names for where you are. The project page's button reads **Back to environment: default**, the level (Project or Environment) is marked above the title, the two settings tabs are **Project settings** and **Environment settings**, and the sidebar says **Soldeck settings** and **All activity**. No address changed.
+- **Soldeck settings** has a row of links at the top that jump to each section.
+- **Cost & Billing**: a resource with no fixed charge says **Pay per use** with a short line such as "$0 while idle", where it said only "Billable". Links to Google's billing report and budgets page are at the top, with a note when no budget alert is set.
+- AI agent proposals: a proposal for a new service lists only the proposed values, and a change to an existing service lists only what changes. The form that **Use this proposal** opens names the agent and keeps its note. In Activity a proposal reads **Proposed**, not "Succeeded", and a waiting proposal is listed under **Needs attention**.
+- **Connect an agent**: the agent name starts as the tool's name, and for another tool the dialog shows one command at a time.
+- One way to make a service: **New resource → Service** opens Deploy, and the Services section no longer has its own Deploy button.
 
 ## 0.1.0-alpha.4 — 2026-12-19
 

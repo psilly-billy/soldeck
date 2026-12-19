@@ -13,6 +13,7 @@ vi.mock('@/components/workspace/workspace-context', () => ({
 }));
 
 import { ResourcesTab } from '../apps/web/src/components/workspace/resources-tab';
+import { NewResourceMenu } from '../apps/web/src/components/workspace/new-resource-menu';
 
 afterEach(() => {
   cleanup();
@@ -117,6 +118,32 @@ describe('ResourcesTab', () => {
 
     fireEvent.click(within(chipGroup).getByRole('button', { name: /^Databases/ }));
     expect(setResourceKind).toHaveBeenCalledWith('database');
+  });
+
+  it('has one Deploy: the Services section adds none of its own, other kinds keep their "New" button', () => {
+    setupWorkspace({ resources: sampleResources, resourceKind: 'all' });
+    const { container } = render(<ResourcesTab />);
+    const services = container.querySelector<HTMLElement>('section[aria-label="Services"]')!;
+    expect(within(services).queryByRole('link', { name: /Deploy/ })).toBeNull();
+    expect(within(services).queryByRole('button', { name: /Deploy/ })).toBeNull();
+    const jobs = container.querySelector<HTMLElement>('section[aria-label="Jobs"]')!;
+    expect(within(jobs).getByRole('button', { name: /New Job/ })).toBeTruthy();
+  });
+
+  it('New resource → Service opens Deploy instead of the empty-service form', async () => {
+    const { openForm } = setupWorkspace({ resources: [] });
+    render(<NewResourceMenu />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /New resource/ }));
+    });
+    const service = await screen.findByRole('menuitem', { name: /Service/ });
+    expect(service.getAttribute('href')).toBe('/projects/t-1/environments/env-1/deploy');
+    expect(service.textContent).toContain('Opens Deploy');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: /Job/ }));
+    });
+    expect(openForm).toHaveBeenCalledWith('job');
+    expect(openForm).not.toHaveBeenCalledWith('service');
   });
 
   it('supports the workloads group preset by showing Services & Jobs and marking both chips selected', () => {

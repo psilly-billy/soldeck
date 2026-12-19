@@ -25,11 +25,12 @@ import { ViewerContext } from './started-by';
 import { UpdateNotice } from './update-notice';
 import { HealthProvider, WorkerStoppedNotice } from './worker-status';
 
-export const navigation = [
+/** Names that differ from a project's or environment's own Activity and Settings. */
+export const navigation: { href: string; label: string; short?: string; icon: typeof Cloud }[] = [
   { href: '/', label: 'Projects', icon: Cloud },
   { href: '/blueprints', label: 'Blueprints', icon: Layers },
-  { href: '/activity', label: 'Activity', icon: History },
-  { href: '/settings', label: 'Settings', icon: Settings },
+  { href: '/activity', label: 'All activity', short: 'Activity', icon: History },
+  { href: '/settings', label: 'Soldeck settings', short: 'Settings', icon: Settings },
 ];
 
 /** Control-plane health lives in the sidebar footer, not in the primary navigation. */
@@ -278,8 +279,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       </Link>
       {session && (
         <nav aria-label="Primary">
-          {navigation.map(({ href, label, icon: Icon }) => <Link key={href} href={href} className="nav-link" aria-current={active === href ? 'page' : undefined}>
-            <Icon size={17} strokeWidth={1.7} aria-hidden="true" />{label}
+          {navigation.map(({ href, label, short, icon: Icon }) => <Link key={href} href={href} className="nav-link" aria-current={active === href ? 'page' : undefined} aria-label={short ? label : undefined}>
+            <Icon size={17} strokeWidth={1.7} aria-hidden="true" />
+            {/* Phones: the short word, so every destination fits in one row. */}
+            {short ? <><span className="max-[560px]:hidden">{label}</span><span className="hidden max-[560px]:inline">{short}</span></> : label}
           </Link>)}
         </nav>
       )}

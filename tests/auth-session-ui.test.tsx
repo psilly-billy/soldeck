@@ -48,7 +48,9 @@ describe('AppShell: the signed-in Google account', () => {
     expect(screen.queryByText(/^admin$|administrator|operator|viewer/i)).toBeNull();
 
     const primaryNav = screen.getByRole('navigation', { name: 'Primary' });
-    expect(within(primaryNav).getByRole('link', { name: 'Activity' }).getAttribute('href')).toBe('/activity');
+    // Named apart from a project's or environment's own Activity and Settings.
+    expect(within(primaryNav).getByRole('link', { name: 'All activity' }).getAttribute('href')).toBe('/activity');
+    expect(within(primaryNav).getByRole('link', { name: 'Soldeck settings' }).getAttribute('href')).toBe('/settings');
     expect(within(primaryNav).queryByRole('link', { name: /Operations|Audit Log/i })).toBeNull();
     expect(screen.getByRole('link', { name: 'System health' }).getAttribute('href')).toBe('/status');
     expect(within(primaryNav).queryByRole('link', { name: /health|status/i })).toBeNull();
@@ -65,8 +67,8 @@ describe('AppShell: the signed-in Google account', () => {
     expect(screen.queryByRole('navigation', { name: 'Primary' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Projects' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Blueprints' })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Activity' })).toBeNull();
-    expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'All activity' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Soldeck settings' })).toBeNull();
     expect(screen.getByRole('link', { name: 'System health' }).getAttribute('href')).toBe('/status');
     expect(screen.queryByText(/Organization/i)).toBeNull();
   });
