@@ -72,6 +72,7 @@ function wait(ms: number) {
 export function ContainerImageDeploy({
   environmentId, cloudTargetId, region, protectedName, reviewChanges = false, pollIntervalMs = 3000, target = null, promote: controlledPromote,
   onPromoteChange, servicePicker, imageDebounceMs,
+  initialImage, initialName, initialSizing, initialExposure, initialEnv, proposedByAgent, onServiceCreated,
 }: {
   environmentId: string;
   cloudTargetId: string;
@@ -94,13 +95,39 @@ export function ContainerImageDeploy({
   servicePicker?: ReactNode;
   /** How long the image field waits after typing before it looks up tags (tests use 0). */
   imageDebounceMs?: number;
+  /** Pre-filled image address for a new service (for example from an AI agent proposal). */
+  initialImage?: string;
+  /** Pre-filled service name for a new service. */
+  initialName?: string;
+  /** Pre-filled sizing fields for a new service. */
+  initialSizing?: Partial<ServiceSizing>;
+  /** Pre-filled exposure for a new service. Public still requires explicit confirmation. */
+  initialExposure?: ServiceExposure;
+  /** Pre-filled plain environment variables for a new service. */
+  initialEnv?: KeyValueRow[];
+  /** Name of the AI agent that proposed these settings: marks the image field clearly as coming from the agent. */
+  proposedByAgent?: string;
+  /** Called right after creating the new service succeeds and returns its resource and change ids. */
+  onServiceCreated?: (created: { resourceId: string; changeId: string }) => void | Promise<void>;
 }) {
   const { gate } = useProjectAccess({ cloudTargetId });
-  const [image, setImage] = useState('');
-  const [customName, setCustomName] = useState<string>();
-  const [sizing, setSizing] = useState<ServiceSizing>(DEFAULT_SERVICE_SIZING);
-  const [exposure, setExposure] = useState<ServiceExposure>(DEFAULT_EXPOSURE);
-  const [envRows, setEnvRows] = useState<KeyValueRow[]>([]);
+  const [image, setImage] = useState(initialImage ?? '');
+  const [customName, setCustomName] = useState<string | undefined>(initialName);
+  const [sizing, setSizing] = useState<ServiceSizing>(() => ({
+    ...DEFAULT_SERVICE_SIZING,
+    ...initialSizing,
+    ...(initialExposure ? { ingress: exposureSpec(initialExposure).ingress } : {}),
+  }));
+  const [exposure, setExposure] = useState<ServiceExposure>(initialExposure ?? DEFAULT_EXPOSURE);
+  const [envRows, setEnvRows] = useState<KeyValueRow[]>(() => initialEnv ?? []);
+  const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(initialSizing && (
+    (initialSizing.cpuPreset !== undefined && initialSizing.cpuPreset !== DEFAULT_SERVICE_SIZING.cpuPreset)
+    || (initialSizing.memoryPreset !== undefined && initialSizing.memoryPreset !== DEFAULT_SERVICE_SIZING.memoryPreset)
+    || (initialSizing.minInstances !== undefined && initialSizing.minInstances !== DEFAULT_SERVICE_SIZING.minInstances)
+    || (initialSizing.maxInstances !== undefined && initialSizing.maxInstances !== DEFAULT_SERVICE_SIZING.maxInstances)
+    || (initialSizing.maxConcurrency !== undefined && initialSizing.maxConcurrency !== DEFAULT_SERVICE_SIZING.maxConcurrency)
+    || (initialSizing.requestTimeoutSeconds !== undefined && initialSizing.requestTimeoutSeconds !== DEFAULT_SERVICE_SIZING.requestTimeoutSeconds)
+  )));
   const [publicConfirmed, setPublicConfirmed] = useState(false);
   const [confirmationText, setConfirmationText] = useState('');
   const [localPromote, setLocalPromote] = useState(true);
@@ -303,6 +330,7 @@ export function ContainerImageDeploy({
       setFormError(errorMessage(error, 'Could not create the service. Try again.'));
       return;
     }
+    await onServiceCreated?.({ resourceId: created.resource.id, changeId: created.change.id });
     await provision(created.resource.id, created.change.id, created.change.status ? { status: created.change.status } : undefined);
   }
 
@@ -332,6 +360,16 @@ export function ContainerImageDeploy({
     <form onSubmit={event => void start(event)} className="grid gap-6 text-sm" noValidate>
       <DeployStep number={2} title="Image">
         <Panel className="grid gap-4 p-5">
+          {proposedByAgent && (
+            <div data-testid="agent-proposed-image">
+              <InlineAlert tone="warning" title={`Proposed by AI agent ${proposedByAgent}`}>
+                <p>Check this full image address before deploying. Approving runs this image with this service&apos;s access.</p>
+                {initialImage && (
+                  <code className="mt-1 block break-all font-mono text-xs text-foreground">{initialImage}</code>
+                )}
+              </InlineAlert>
+            </div>
+          )}
           <ImagePicker value={image} onChange={setImage} projectId={cloudTargetId} region={region} onResolved={setResolved}
             debounceMs={imageDebounceMs} recheck={recheck} />
           {!target && (
@@ -361,7 +399,12 @@ export function ContainerImageDeploy({
               <ExposureChoice value={exposure} onChange={chooseExposure} publicReason={publicReason}
                 confirmPublic={publicConfirmed} onConfirmPublicChange={setPublicConfirmed} />
 
-              <details className="rounded-xl border border-border p-3" data-testid="advanced-sizing">
+              <details
+                className="rounded-xl border border-border p-3"
+                data-testid="advanced-sizing"
+                open={advancedOpen}
+                onToggle={event => setAdvancedOpen(event.currentTarget.open)}
+              >
                 <summary className="cursor-pointer font-medium">Advanced</summary>
                 <p className="mt-1 text-xs text-muted-foreground">Sizing. The defaults match a new service.</p>
                 <div className="mt-3 grid items-start gap-4 sm:grid-cols-2">

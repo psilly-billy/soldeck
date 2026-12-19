@@ -39,7 +39,7 @@ import {
   type LiveItem, type LivePhase, type ManageableKind, type ResourceKind, type WorkspaceResource,
 } from './model';
 import type {
-  WorkspaceValue, WorkspaceTab, LiveDatabaseState, Toast, ResourceFormState,
+  WorkspaceValue, WorkspaceTab, LiveDatabaseState, Toast, ResourceFormOptions, ResourceFormState, SaveResourceResult,
   ActivityFocus, ActivityFocusOptions,
 } from './workspace-types';
 import {
@@ -56,8 +56,8 @@ import {
 } from './workspace-context-model';
 export { fetchDatabaseStates, summarizeDiscoveryRun } from './workspace-context-model';
 export type {
-  WorkspaceTab, SettingsFocus, DeploymentSource, Toast, ResourceFormState, ActivityFocusOptions, ActivityFocus,
-  LiveDatabaseState, WorkspaceValue,
+  WorkspaceTab, SettingsFocus, DeploymentSource, Toast, ResourceFormOptions, ResourceFormState, SaveResourceResult,
+  ActivityFocusOptions, ActivityFocus, LiveDatabaseState, WorkspaceValue,
 } from './workspace-types';
 import { useWorkspaceNavigation } from './use-workspace-navigation';
 import { useWorkspaceData } from './use-workspace-data';
@@ -347,8 +347,9 @@ export function WorkspaceProvider({
   }, [auditRequestRef, auditsActiveRef, lifetime, loadAudits, loadSlow, notify, refresh, setAudits, targetPath]);
 
   const saveResource = useCallback(async (kind: ManageableKind, spec: Record<string, unknown>) => {
-    await sendWithOverrides(`${base}/${RESOURCE_KINDS[kind].path}`, spec);
+    const result = await sendWithOverrides<SaveResourceResult>(`${base}/${RESOURCE_KINDS[kind].path}`, spec);
     await refresh();
+    return result;
   }, [base, refresh]);
 
   const removeResource = useCallback(async (resource: WorkspaceResource, nameConfirmation?: string,
@@ -465,9 +466,15 @@ export function WorkspaceProvider({
     await refresh();
   }, [base, refresh]);
 
-  const openForm = useCallback((kind: ResourceKind, resource?: WorkspaceResource, options?: { unbind?: string[] }) => {
+  const openForm = useCallback((kind: ResourceKind, resource?: WorkspaceResource, options?: ResourceFormOptions) => {
     if (!isManageableKind(kind)) return;
-    setForm({ kind, resource, ...(options?.unbind?.length ? { unbind: options.unbind } : {}) });
+    setForm({
+      kind,
+      resource,
+      ...(options?.unbind?.length ? { unbind: options.unbind } : {}),
+      ...(options?.initialSpec ? { initialSpec: options.initialSpec } : {}),
+      ...(options?.onSaved ? { onSaved: options.onSaved } : {}),
+    });
   }, []);
   const closeForm = useCallback(() => setForm(null), []);
   const reportDatabaseState = useCallback((resourceId: string, next: LiveDatabaseState) => {

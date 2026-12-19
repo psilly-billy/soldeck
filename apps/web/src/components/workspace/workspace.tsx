@@ -27,6 +27,7 @@ import { projectHref, workspaceHref, type WorkspaceScope } from '@/lib/workspace
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ActivityTab } from './activity-tab';
+import { AgentProposalsSection } from './agent-proposals';
 import { ApisTab } from './apis-tab';
 import { BillingTab } from './billing-tab';
 import { IamProvider, useIam } from './iam-context';
@@ -408,6 +409,8 @@ function WorkspaceBody({
         )}
 
         <LiveActivityBar />
+
+        {!isProject && <AgentProposalsSection disconnected={disconnected} />}
 
         <Tabs value={tab} onValueChange={value => setTab(value as WorkspaceTab)} className="mt-4 min-w-0 gap-6 md:mt-6">
           <div className="tab-scroll border-b border-border">
