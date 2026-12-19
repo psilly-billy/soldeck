@@ -4,7 +4,7 @@ This page helps you see about what a resource costs before you create it, scan a
 
 > **In short**
 > - Forms, the blueprint launch and every change preview show an approximate monthly cost, from Google's list prices bundled with Soldeck and dated.
-> - A change that adds more than $100 a month, or lets a database's storage grow with no limit, asks "Are you sure?" first. Change the amount in **Settings → Expensive changes**.
+> - A change that adds more than $100 a month, or lets a database's storage grow with no limit, asks "Are you sure?" first. Change the amount in **Soldeck settings → Expensive changes**.
 > - **Run cost scan** on **Cost & Billing** prices what the project holds. It spots billable items; it does not forecast your invoice.
 > - Soldeck shows estimates. Your actual spend is in Google's billing report, linked from **Cost & Billing**.
 > - Soldeck reads billing data only. It sets no budgets or spending limits.
@@ -27,7 +27,7 @@ When you edit something, the form shows the cost now and after. The change previ
 
 When one change adds more than a set amount to the estimated fixed charges, Soldeck asks "Are you sure?" before it records the change. The question shows each resource that costs more, before and after, how much the change adds a month, and the amount it compares with. Nothing is sent to Google until you confirm.
 
-- The amount is $100 a month unless you change it in **Settings → Expensive changes** (one setting for the install). At $100, a micro or small database, a few warm instances, jobs, secrets and buckets are not asked about; a medium database, a Regional (HA) database or many warm instances are. Set 0 to be asked about every change that adds a fixed charge.
+- The amount is $100 a month unless you change it in **Soldeck settings → Expensive changes** (one setting for the install). At $100, a micro or small database, a few warm instances, jobs, secrets and buckets are not asked about; a medium database, a Regional (HA) database or many warm instances are. Set 0 to be asked about every change that adds a fixed charge.
 - The amount is per change. Several smaller changes are not added up, and raising the amount is not asked about.
 - A change that lets a database's storage grow with no limit is always asked about, because Cloud SQL storage never shrinks: a new database with a growth limit of 0, removing a limit, or a clone with no limit.
 - It asks in every environment, also one that does not review changes, and on every path: the forms, a deploy that creates a service, a blueprint launch, a database clone and a bare API request.

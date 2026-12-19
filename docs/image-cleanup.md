@@ -11,7 +11,7 @@ This page helps you set up image cleanup for an environment, so old deployment i
 
 ## Set up image cleanup
 
-1. Open the environment's **Settings** tab and go to **Image cleanup**.
+1. Open the environment's **Environment settings** tab and go to **Image cleanup**.
 2. Change the numbers if you like: how many revisions and images to keep (1 to 100) and after how many days other images go (1 to 3650).
 3. Read the preview below the numbers: the rules the repository has now and will have, other cleanup rules on it (they stay), the old revisions applying deletes, and which images Artifact Registry's next run would delete, with their size.
 4. Choose **Apply image cleanup**. A Protected environment also asks you to type its name.

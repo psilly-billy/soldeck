@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ResourceKind, WorkspaceResource } from '../apps/web/src/components/workspace/model';
+import { unifyResources } from '../apps/web/src/components/workspace/model';
 import type { ResourceKindFilter } from '../apps/web/src/lib/workspace-urls';
 
 const { useWorkspaceMock } = vi.hoisted(() => ({
@@ -535,5 +536,42 @@ describe('ResourcesTab row actions menu, buckets, and jobs', () => {
     expect(menu.textContent).toContain('A structural change is applying.');
     expect(screen.getByRole('menuitem', { name: 'Edit' }).getAttribute('aria-disabled')).toBe('true');
     expect(screen.getByRole('menuitem', { name: 'Delete bucket…' }).getAttribute('aria-disabled')).toBe('true');
+  });
+});
+
+describe('Service and job rows show what runs now', () => {
+  const service = (name: string, spec: Record<string, unknown>, appliedSpec: Record<string, unknown> | null, pendingChange?: WorkspaceResource['pendingChange']) => ({
+    ...makeResource('service', name), ...(pendingChange ? { pendingChange } : {}),
+    managed: { resourceType: 'service', spec, appliedSpec } as never,
+  });
+
+  it('shows the live settings and says a newer change waits; a service not created yet shows its settings', () => {
+    setupWorkspace({
+      resources: [
+        service('orders-api', { memoryPreset: '2Gi', minInstances: 1, maxInstances: 6 }, { memoryPreset: '1Gi', minInstances: 0, maxInstances: 3 }, 'awaiting_confirmation'),
+        service('billing', { memoryPreset: '1Gi', minInstances: 0, maxInstances: 2 }, { memoryPreset: '512Mi', minInstances: 0, maxInstances: 2 }, 'applying'),
+        service('fresh', { memoryPreset: '4Gi', minInstances: 0, maxInstances: 5 }, null),
+      ],
+      resourceKind: 'service',
+    });
+    render(<ResourcesTab />);
+    const row = (name: string) => screen.getByRole('link', { name }).closest('li')!.textContent ?? '';
+    expect(row('orders-api')).toContain('1Gi');
+    expect(row('orders-api')).toContain('0–3 instances');
+    expect(row('orders-api')).not.toContain('2Gi');
+    expect(row('orders-api')).toContain('Change waiting for approval');
+    expect(row('billing')).toContain('512Mi');
+    expect(row('billing')).toContain('Change being applied');
+    expect(row('fresh')).toContain('4Gi');
+    expect(row('fresh')).not.toMatch(/Change (waiting|being)/);
+  });
+
+  it('marks a change only while it waits or runs on a resource that exists, and never a deletion', () => {
+    const managed = { id: 'svc-1', resourceType: 'service', name: 'orders-api', status: 'healthy', spec: {}, appliedSpec: {} } as never;
+    const change = (status: string, action = 'plan_apply') => [{ id: 'c-1', resourceId: 'svc-1', status, action }] as never;
+    expect(unifyResources([managed], [], change('awaiting_confirmation'), 'us-central1')[0].pendingChange).toBe('awaiting_confirmation');
+    expect(unifyResources([managed], [], change('applying'), 'us-central1')[0].pendingChange).toBe('applying');
+    expect(unifyResources([managed], [], change('succeeded'), 'us-central1')[0].pendingChange).toBeUndefined();
+    expect(unifyResources([managed], [], change('awaiting_confirmation', 'destroy'), 'us-central1')[0].pendingChange).toBeUndefined();
   });
 });

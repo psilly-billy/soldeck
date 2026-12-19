@@ -117,6 +117,21 @@ export function buildState(rootDir: string, fingerprint: string): BuildState {
   return { needed: true, reason: 'changed' };
 }
 
+/**
+ * The line `pnpm start` prints before it builds, with the reason when it is known. `updateTarget`: the version an
+ * in-app update is starting. `builtBefore`: this folder has a build log, so it was built before (an update moves
+ * the build aside, and a person may delete it).
+ */
+export function buildStartLine(reason: 'none' | 'changed', shownLog: string, { updateTarget, builtBefore }: {
+  updateTarget: string | null; builtBefore: boolean;
+}): string {
+  const time = `This takes one to three minutes. Output: ${shownLog}`;
+  if (updateTarget) return `Building Soldeck ${updateTarget} after the update. ${time}`;
+  if (reason === 'changed') return `Soldeck's files changed since it was last built (an update, an edit or pnpm install): building it again. ${time}`;
+  if (builtBefore) return `Building Soldeck: its last build is not there any more. ${time}`;
+  return `Building Soldeck for its first start. This takes one to three minutes; later starts skip it. Output: ${shownLog}`;
+}
+
 /** Records that the build in apps/web/.next was made from the files with this fingerprint. */
 export function writeBuildStamp(rootDir: string, fingerprint: string, now: Date = new Date()): void {
   writeFileSync(buildStampPath(rootDir), `${JSON.stringify({ fingerprint, builtAt: now.toISOString() }, null, 2)}\n`);

@@ -318,7 +318,7 @@ h1 {
   </div>
   <div class="footer">
     <span id="footer-note">Your Google Cloud resources are not touched.</span>
-    <a id="settings-link" class="settings-link" href="/settings#updates" hidden>Open Settings → Updates</a>
+    <a id="settings-link" class="settings-link" href="/settings#updates" hidden>Open Soldeck settings → Updates</a>
   </div>
 </main>
 <script>
@@ -482,7 +482,7 @@ h1 {
       headingEl.textContent = version ? "Soldeck is back, on version " + version : "Soldeck is back";
       setTone("success");
       phaseLabelEl.textContent = PHASE_LABELS.done;
-      phaseMessageEl.textContent = message || "Opening Settings → Updates…";
+      phaseMessageEl.textContent = message || "Opening Soldeck settings → Updates…";
       stepsEl.hidden = false;
       renderSteps(phase);
       renderWaiting(null);
@@ -517,7 +517,7 @@ h1 {
         headingEl.textContent = "Update did not finish";
       }
       phaseLabelEl.textContent = PHASE_LABELS[phase] || phase;
-      phaseMessageEl.textContent = message || "Check Settings → Updates for details.";
+      phaseMessageEl.textContent = message || "Check Soldeck settings → Updates for details.";
       stepsEl.hidden = true;
       renderWaiting(null);
       renderBackup(state.backupFile);

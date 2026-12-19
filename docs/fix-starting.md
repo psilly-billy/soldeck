@@ -91,7 +91,7 @@ When the worker starts, it prints what it uses. Check these lines first when som
 - "Background work is paused: nobody is signed in to Soldeck. Queued work waits. Jobs already running finish." and later "Background work resumed." appear when you sign out and in.
 - "Soldeck's database cannot be reached. ..." and later "Soldeck's database can be reached again (it could not be reached for N s)." appear once each, from `[web]` and from `[worker]`, when the database stops and comes back while Soldeck runs.
 
-Soldeck writes two log files under `.local/logs/`: the web app's build output in `.local/logs/web-build.log` (written when `pnpm start` builds), and the in-app updater log in `.local/logs/update.log` (written during updates from **Settings → Updates**). Otherwise the web app and the worker print to the terminal running `pnpm start`, each line prefixed `[web]` or `[worker]`. To keep the output, redirect it yourself. What happened to a change is also in its own log and in **Activity**.
+Soldeck writes two log files under `.local/logs/`: the web app's build output in `.local/logs/web-build.log` (written when `pnpm start` builds), and the in-app updater log in `.local/logs/update.log` (written during updates from **Soldeck settings → Updates**). Otherwise the web app and the worker print to the terminal running `pnpm start`, each line prefixed `[web]` or `[worker]`. To keep the output, redirect it yourself. What happened to a change is also in its own log and in **Activity**.
 
 ## Related pages
 

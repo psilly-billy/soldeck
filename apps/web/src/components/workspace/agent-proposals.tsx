@@ -11,7 +11,7 @@
  * (in its own sheet, which names the agent and keeps its note in view). Nothing is applied by clicking
  * "Use this proposal"; the proposal is marked used only after the person's own save succeeds.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, LoaderCircle, TriangleAlert } from 'lucide-react';
 import { cn } from 'cn';
 import type { ProposalCard, ProposalFormSettings } from '@/agent/proposals';
@@ -147,7 +147,7 @@ function ProposalRowLine({ row, current, tagChanged }: { row: ProposalRow; curre
       <th scope="row" className={cn('px-3 py-2 align-top', dim ? 'font-normal text-muted-foreground' : 'font-medium text-foreground')}>
         <span>{row.label}</span>
         {tagChanged && row.changed && (
-          <span className="ml-2 inline-block rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+          <span className="ml-2 inline-block whitespace-nowrap rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
             Changed
           </span>
         )}
@@ -201,6 +201,7 @@ export function AgentProposalsSection({
   const [dismissingId, setDismissingId] = useState<string | null>(null);
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
   const [imageProposal, setImageProposal] = useState<ProposalCard | null>(null);
+  const imageSheetRef = useRef<HTMLDivElement>(null);
   // The service form filled in from a proposal: its own sheet, so it can say whose proposal it is.
   const [formProposal, setFormProposal] = useState<{ proposal: ProposalCard; state: ResourceFormState; session: number } | null>(null);
   const shownForm = useLastPresent(formProposal);
@@ -423,7 +424,13 @@ export function AgentProposalsSection({
                 {proposal.rows.length > 0 && (
                   <div className="grid gap-1.5">
                     <div className="overflow-x-auto rounded-xl border border-border">
-                      <table className="w-full border-collapse text-left text-xs">
+                      {/* Fixed column widths: they stay the same with or without the unchanged settings. */}
+                      <table className="w-full table-fixed border-collapse text-left text-xs">
+                        <colgroup>
+                          <col className="w-[30%]" />
+                          {!proposal.isNewService && <col className="w-[35%]" />}
+                          <col />
+                        </colgroup>
                         <thead>
                           <tr className="border-b border-border bg-muted/50 text-[11px] font-medium text-muted-foreground">
                             <th scope="col" className="px-3 py-2">Setting</th>
@@ -493,7 +500,9 @@ export function AgentProposalsSection({
       )}
 
       <Sheet open={imageProposal !== null} onOpenChange={open => { if (!open) setImageProposal(null); }}>
-        <SheetContent className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
+        {/* Focus starts on the sheet, not the image field: a focused field scrolls to the end of a long address. */}
+        <SheetContent ref={imageSheetRef} initialFocus={imageSheetRef} tabIndex={-1}
+          className="gap-0 p-0 outline-none data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
           {imageProposal && imageInitial && (
             <div className="flex min-h-0 flex-1 flex-col">
               <SheetHeading
@@ -519,6 +528,7 @@ export function AgentProposalsSection({
                   initialExposure={imageInitial.exposure}
                   initialEnv={imageInitial.env}
                   proposedByAgent={imageProposal.agentName}
+                  firstStep={1}
                   onServiceCreated={async ({ changeId }) => {
                     await markUsed(imageProposal.id, changeId);
                     // Like the service form: once the change exists, the sheet closes so the person previews

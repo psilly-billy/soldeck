@@ -131,7 +131,7 @@ This page shows direct bindings on the project only. It does not evaluate access
 
 Soldeck does not create service account keys. It also does not read or change access set on a folder or an organisation.
 
-Connecting a local AI agent to Soldeck does not use Google Cloud IAM or a service account key. It uses a separate, weaker Soldeck agent key created in **Settings → AI agents**; see [Connect an AI agent to Soldeck](ai-agents.md) (and [Sign in, and link your browser to Soldeck](signing-in.md#link-your-browser-once) for Soldeck's own access key).
+Connecting a local AI agent to Soldeck does not use Google Cloud IAM or a service account key. It uses a separate, weaker Soldeck agent key created in **Soldeck settings → AI agents**; see [Connect an AI agent to Soldeck](ai-agents.md) (and [Sign in, and link your browser to Soldeck](signing-in.md#link-your-browser-once) for Soldeck's own access key).
 
 ## Related pages
 

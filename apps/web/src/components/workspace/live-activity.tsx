@@ -214,34 +214,41 @@ export function summarizeChange(plan: string, managed: readonly ManagedResource[
   return { groups, reachable, cost };
 }
 
+/** The caption style of the summary heading and of the preview label below it. */
+const DETAIL_CAPTION = 'text-[11px] font-medium uppercase tracking-wide text-muted-foreground';
+
 function ChangeSummaryBlock({ summary }: { summary: ChangeSummary }) {
+  const headingId = useId();
   return (
-    <section aria-label="What this change does" className="grid gap-1.5 rounded-xl border border-border bg-card p-3 text-[13px] leading-relaxed">
-      {summary.groups.map(group => (
-        <p key={group.label} className="min-w-0 break-words text-foreground/85">
-          <span className={cn('font-medium', group.destroys ? 'text-destructive' : 'text-foreground')}>
-            {group.label} {group.names.length}:
-          </span>{' '}
-          {group.names.join(', ')}
-        </p>
-      ))}
-      {summary.reachable.length > 0 && (
-        <p className="min-w-0 break-words text-foreground/85">
-          <span className="font-medium text-foreground">Reachable from the internet:</span>{' '}
-          {summary.reachable.map(service => `${service.name} (${service.who})`).join(', ')}
-        </p>
-      )}
-      {summary.cost && (
-        <div className="min-w-0 break-words text-foreground/85">
-          <p className="font-medium text-foreground">Approximate monthly cost</p>
-          {summary.cost.total && <p className="font-medium text-foreground">{summary.cost.total}</p>}
-          {summary.cost.lines.length > 0 && (
-            <ul className="mt-0.5 grid gap-0.5 text-xs text-muted-foreground">
-              {summary.cost.lines.map(line => <li key={line}>{line}</li>)}
-            </ul>
-          )}
-        </div>
-      )}
+    <section aria-labelledby={headingId} className="grid min-w-0 gap-1.5">
+      <h3 id={headingId} className={DETAIL_CAPTION}>What this change does</h3>
+      <div className="grid gap-1.5 rounded-xl border border-border bg-card p-3 text-[13px] leading-relaxed">
+        {summary.groups.map(group => (
+          <p key={group.label} className="min-w-0 break-words text-foreground/85">
+            <span className={cn('font-medium', group.destroys ? 'text-destructive' : 'text-foreground')}>
+              {group.label} {group.names.length}:
+            </span>{' '}
+            {group.names.join(', ')}
+          </p>
+        ))}
+        {summary.reachable.length > 0 && (
+          <p className="min-w-0 break-words text-foreground/85">
+            <span className="font-medium text-foreground">Reachable from the internet:</span>{' '}
+            {summary.reachable.map(service => `${service.name} (${service.who})`).join(', ')}
+          </p>
+        )}
+        {summary.cost && (
+          <div className="min-w-0 break-words text-foreground/85">
+            <p className="font-medium text-foreground">Approximate monthly cost</p>
+            {summary.cost.total && <p className="font-medium text-foreground">{summary.cost.total}</p>}
+            {summary.cost.lines.length > 0 && (
+              <ul className="mt-0.5 grid gap-0.5 text-xs text-muted-foreground">
+                {summary.cost.lines.map(line => <li key={line}>{line}</li>)}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }
@@ -263,7 +270,7 @@ export function LiveItemDetail({ item, id, className, managed = [] }: {
   return (
     <div id={id} className={cn('grid min-w-0 gap-1.5', className)}>
       {summary && <ChangeSummaryBlock summary={summary} />}
-      <p className={cn('text-[11px] font-medium uppercase tracking-wide text-muted-foreground', summary && 'mt-1.5')}>{label}</p>
+      <p className={cn(DETAIL_CAPTION, summary && 'mt-1.5')}>{label}</p>
       <CodeBlock
         text={item.detail}
         label={`${label} for ${item.title}`}

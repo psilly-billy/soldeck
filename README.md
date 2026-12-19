@@ -80,7 +80,7 @@ Everything in this list works today. Each line links to its guide.
 
 **AI agents (experimental)**
 
-Connect an AI agent running on your computer (tested with Claude Code, Codex CLI and Antigravity CLI) to one project with its own key under **Settings → AI agents**. The agent can read a reduced view of that project and leave proposals for Cloud Run services, which change nothing until you review the card and approve the change yourself. [Guide](docs/ai-agents.md)
+Connect an AI agent running on your computer (tested with Claude Code, Codex CLI and Antigravity CLI) to one project with its own key under **Soldeck settings → AI agents**. The agent can read a reduced view of that project and leave proposals for Cloud Run services, which change nothing until you review the card and approve the change yourself. [Guide](docs/ai-agents.md)
 
 ## Why you might like it
 

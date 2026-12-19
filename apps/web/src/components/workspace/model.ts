@@ -81,6 +81,8 @@ export interface WorkspaceResource {
   busy: boolean;
   /** Managed only: error message from the most recent failed structural change. */
   lastError: string | null;
+  /** Managed only: the status of a change that is waiting or running on a resource that already exists. */
+  pendingChange?: StructuralChange['status'];
   /** True when this Managed Resource was adopted from an existing GCP resource. */
   adopted?: boolean;
   managed?: ManagedResource;
@@ -215,6 +217,7 @@ export function unifyResources(
         provisioned,
         busy,
         lastError: resource.status === 'failed' && change?.status === 'failed' ? plainMessage(change.errorMessage) : null,
+        ...(structuralBusy && provisioned && change.action !== 'destroy' ? { pendingChange: change.status } : {}),
         adopted,
         managed: resource,
       };

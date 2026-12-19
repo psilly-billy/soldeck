@@ -20,7 +20,7 @@ flowchart TD
   what -->|"Restored a backup"| ask["Every page asks:<br/>restored or copied?"]
   what -->|"Copied the database<br/>to a second install"| never["Never run both:<br/>stop one for good"]
   what -->|"Records copy newer<br/>than the database"| wait["Soldeck stops changing that<br/>environment until you decide"]
-  rebuild -->|"Old install gone for good"| install["Settings → Install:<br/>This install replaces the original"]
+  rebuild -->|"Old install gone for good"| install["Soldeck settings → Install:<br/>This install replaces the original"]
   never --> ask
   ask -->|"Original stopped for good"| yes["Yes, this install<br/>replaces the original"]
   ask -->|"Original still runs"| no["No, this is a copy"]
@@ -43,7 +43,7 @@ When you create an environment, Soldeck gives it a random id. That id is the onl
 ## What each install shows
 
 - **Its own deployments** appear as usual.
-- **The other install's resources, read-only.** Any resource labelled `managed-by=soldeck` for an environment this install has never owned is grouped under "Managed by another Soldeck install", with no links. A Cloud Run service there offers **This is mine** (see below); every kind comes back with its whole environment through **Rebuild this environment here** (see [Rebuilding an environment from its records copy](rebuild-from-records.md)). The project overview and Settings → Connection show how many of these resources exist. The cost audit lists them as managed by another install, not as orphans.
+- **The other install's resources, read-only.** Any resource labelled `managed-by=soldeck` for an environment this install has never owned is grouped under "Managed by another Soldeck install", with no links. A Cloud Run service there offers **This is mine** (see below); every kind comes back with its whole environment through **Rebuild this environment here** (see [Rebuilding an environment from its records copy](rebuild-from-records.md)). The project overview and Project settings → Connection show how many of these resources exist. The cost audit lists them as managed by another install, not as orphans.
 - Resources belonging to this install's own environments (including deleted environments it still remembers) never appear as another install's.
 
 ## Guards
@@ -94,7 +94,7 @@ After an upgrade, a browser that was linked before keeps working: the older `sol
 
 ## Rebuilding an environment from its records copy
 
-When another install is gone for good, its resources stay read-only here until you rebuild its environments from their records copies (**Settings → Connection → Records from another install**). A rebuilt environment is treated like one from a copied database: every change asks first until you answer **Yes, this install replaces the original**, and that needs the old install id typed if it was seen running in the last 24 hours. See [Rebuild an environment from its records copy](rebuild-from-records.md).
+When another install is gone for good, its resources stay read-only here until you rebuild its environments from their records copies (**Project settings → Connection → Records from another install**). A rebuilt environment is treated like one from a copied database: every change asks first until you answer **Yes, this install replaces the original**, and that needs the old install id typed if it was seen running in the last 24 hours. See [Rebuild an environment from its records copy](rebuild-from-records.md).
 
 ## Claiming an orphaned resource ("This is mine")
 

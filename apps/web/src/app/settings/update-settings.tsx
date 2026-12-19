@@ -241,6 +241,10 @@ export function UpdateSettings() {
           const nextState = parseUpdateState((next as UpdateStatus).state);
           if (nextState && isActivePhase(nextState.phase)) {
             timer = setTimeout(() => void poll(), UPDATE_STATUS_POLL_INTERVAL_MS);
+          } else if (nextState && isFinalPhase(nextState.phase)) {
+            // The update this page watched has ended: load the page again, so the sidebar and every part of the page
+            // come from the version that runs now. The result stays on the page (the status keeps it for a day).
+            window.location.reload();
           }
           return;
         }

@@ -277,7 +277,7 @@ describe('what is shown', () => {
     const base: UpdateStatus = { enabled: true, current: '0.1.0-alpha.1', channel: 'prerelease', canUpdate: { ok: false } };
     expect(updateNoticeLines(base)).toEqual([]);
     expect(updateNoticeLines({ ...base, latest: { version: '0.1.0-alpha.2', tag: 'v0.1.0-alpha.2', publishedAt: '', notes: '', url: '' } }))
-      .toEqual(['Update available: Soldeck 0.1.0-alpha.2 (this copy is 0.1.0-alpha.1). See Settings → Updates in Soldeck, or docs/upgrading.md.']);
+      .toEqual(['Update available: Soldeck 0.1.0-alpha.2 (this copy is 0.1.0-alpha.1). See Soldeck settings → Updates, or docs/upgrading.md.']);
   });
 
   test('updating from the app is offered only to a clean official clone run by pnpm start, with a sentence for each other case', async () => {
@@ -308,7 +308,7 @@ describe('what is shown', () => {
 
   test('pnpm doctor warns about a newer release and never fails for the check', async () => {
     const newer = await checkForUpdate(rootDir, {}, { fetch: fakeFetch([json([release('v0.1.0-alpha.2')])]).fetch, now, install: official });
-    expect(newer).toEqual({ title: 'Updates', status: 'warn', detail: expect.stringMatching(/^Update available: 0\.1\.0-alpha\.2 .*Settings → Updates or docs\/upgrading\.md$/) });
+    expect(newer).toEqual({ title: 'Updates', status: 'warn', detail: expect.stringMatching(/^Update available: 0\.1\.0-alpha\.2 .*\. See Soldeck settings → Updates or docs\/upgrading\.md$/) });
     clock = new Date(clock.getTime() + 25 * HOUR);
     const offline = await checkForUpdate(rootDir, {}, { fetch: fakeFetch([new TypeError('offline')]).fetch, now, install: official });
     // The last good answer still counts.

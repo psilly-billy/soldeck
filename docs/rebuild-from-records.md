@@ -5,8 +5,8 @@ Bring a lost install's environments back under Soldeck's management, from the co
 > **In short**
 > - Soldeck keeps a copy of each environment's records in the project's records bucket, next to its OpenTofu state: `soldeck/<organisation id>/<environment id>/records.json` (see [How it works](how-it-works.md)).
 > - Use it when your database is lost with no backup, or another install is gone for good. With a backup, restore it instead.
-> - **Settings → Connection → Read records bucket**, then **Rebuild this environment here**. Nothing changes in Google Cloud.
-> - Afterwards every change asks first, until **Settings → Install → This install replaces the original**. The first change always waits for your approval.
+> - **Project settings → Connection → Read records bucket**, then **Rebuild this environment here**. Nothing changes in Google Cloud.
+> - Afterwards every change asks first, until **Soldeck settings → Install → This install replaces the original**. The first change always waits for your approval.
 > - Every kind of resource is then managed again: Cloud Run services and jobs, databases, buckets and secrets.
 
 ## When to use it
@@ -19,10 +19,10 @@ Do not use it while the install that wrote the records is still running. Two ins
 ## How to do it
 
 1. Connect the project in the new install, with the same default region as before.
-2. Open the project's **Settings → Connection**. Under **Records from another install**, choose **Read records bucket**. Soldeck reads the records bucket only when you ask; it never reads it on page load.
+2. Open the project's **Project settings → Connection**. Under **Records from another install**, choose **Read records bucket**. Soldeck reads the records bucket only when you ask; it never reads it on page load.
 3. The list shows each records copy for an environment this install does not have: application, environment, region, the install that wrote it (short id), when it was written, and whether that install was seen running. When a copy of one environment is in more than one bucket, only the newest is offered and the list names the other buckets.
 4. Choose **Rebuild this environment here** on one copy and confirm. When the OpenTofu state changed after the copy was written, the dialog says so and you tick a box to go on (see "The state next to the copy" below).
-5. The environment appears in the project. It still names the install that wrote the records, so every change asks you first, as for a copied database. When that install is gone for good, open **Settings → Install** and choose **This install replaces the original** (see [After a restore or copy](copied-database.md#after-a-restore-or-copy-one-question)). From then on, the environment is this install's own, and the next sync shows all its resources as managed by this install.
+5. The environment appears in the project. It still names the install that wrote the records, so every change asks you first, as for a copied database. When that install is gone for good, open **Soldeck settings → Install** and choose **This install replaces the original** (see [After a restore or copy](copied-database.md#after-a-restore-or-copy-one-question)). From then on, the environment is this install's own, and the next sync shows all its resources as managed by this install.
 
 ## What Soldeck reads
 

@@ -72,7 +72,7 @@ function wait(ms: number) {
 export function ContainerImageDeploy({
   environmentId, cloudTargetId, region, protectedName, reviewChanges = false, pollIntervalMs = 3000, target = null, promote: controlledPromote,
   onPromoteChange, servicePicker, imageDebounceMs,
-  initialImage, initialName, initialSizing, initialExposure, initialEnv, proposedByAgent, onServiceCreated,
+  initialImage, initialName, initialSizing, initialExposure, initialEnv, proposedByAgent, onServiceCreated, firstStep = 2,
 }: {
   environmentId: string;
   cloudTargetId: string;
@@ -109,6 +109,8 @@ export function ContainerImageDeploy({
   proposedByAgent?: string;
   /** Called right after creating the new service succeeds and returns its resource and change ids. */
   onServiceCreated?: (created: { resourceId: string; changeId: string }) => void | Promise<void>;
+  /** Number of the Image step. The Deploy flow's own step 1 is Source; a form shown on its own starts at 1. */
+  firstStep?: number;
 }) {
   const { gate } = useProjectAccess({ cloudTargetId });
   const [image, setImage] = useState(initialImage ?? '');
@@ -358,7 +360,7 @@ export function ContainerImageDeploy({
 
   return (
     <form onSubmit={event => void start(event)} className="grid gap-6 text-sm" noValidate>
-      <DeployStep number={2} title="Image">
+      <DeployStep number={firstStep} title="Image">
         <Panel className="grid gap-4 p-5">
           {proposedByAgent && (
             <div data-testid="agent-proposed-image">
@@ -381,7 +383,7 @@ export function ContainerImageDeploy({
         </Panel>
       </DeployStep>
 
-      <DeployStep number={3} title="Service">
+      <DeployStep number={firstStep + 1} title="Service">
         <Panel className="grid gap-4 p-5">
           {servicePicker}
           {target && (
@@ -451,7 +453,7 @@ export function ContainerImageDeploy({
         </Panel>
       </DeployStep>
 
-      <DeployStep number={4} title="Review">
+      <DeployStep number={firstStep + 2} title="Review">
         <Panel className="grid gap-4 p-5">
           <p className="font-medium" data-testid="deploy-summary">{summary}</p>
           {target && <p className="text-xs text-muted-foreground" data-testid="deploy-exposure">{keptExposureSentence(target.name, target.exposure ?? null)}</p>}

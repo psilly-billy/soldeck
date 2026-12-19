@@ -45,7 +45,7 @@ export const EXPOSURE_OPTIONS: readonly ExposureOption[] = [
   },
 ];
 
-export const EXPOSURE_HELP = 'Authenticated is the default: the service gets a URL, and callers must sign in with Google Cloud permission to call it. You can change it later on the service page.';
+export const EXPOSURE_HELP = 'Authenticated suits most services: the service gets a URL, and callers must sign in with Google Cloud permission to call it. You can change it later on the service page.';
 
 /** Reach in plain words, used in Review: "reachable only from inside the project's network". */
 export const EXPOSURE_REACH: Record<ServiceExposure, string> = {

@@ -557,5 +557,5 @@ export async function getUpdateStatus(input: StatusInput): Promise<UpdateStatus>
 export function updateNoticeLines(status: UpdateStatus): string[] {
   if (!status.enabled || !status.latest) return [];
   return [`Update available: Soldeck ${status.latest.version} (this copy is ${status.current}). `
-    + 'See Settings → Updates in Soldeck, or docs/upgrading.md.'];
+    + 'See Soldeck settings → Updates, or docs/upgrading.md.'];
 }

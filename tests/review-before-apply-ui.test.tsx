@@ -109,6 +109,7 @@ describe('the approval of a change that creates several resources', () => {
   it('leads with a plain summary, cost total included, and shows the whole preview with no scroll edge', () => {
     render(<LiveItemDetail item={waiting()} managed={managed} />);
     const summary = screen.getByRole('region', { name: 'What this change does' });
+    expect(screen.getByRole('heading', { name: 'What this change does' })).toBeTruthy();
     expect(summary.textContent).toContain('Creates 4: Secret shop-config, Service shop-web, Service orders-api, Database shop-db');
     expect(summary.textContent).toContain('Reachable from the internet: shop-web (anyone, no sign-in needed), orders-api (sign-in required)');
     expect(summary.textContent).toContain('Fixed charges of all resources in this environment: about $9 a month.');

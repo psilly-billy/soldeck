@@ -367,7 +367,7 @@ export function ResourceForm({ state, submitting, setSubmitting, intro, onClose 
                     onConfirmPublicChange={confirmsPublic ? confirmed => set('publicConfirmed', confirmed) : undefined}
                     help={editing
                       ? 'Saving a change here previews and applies it like any other setting.'
-                      : 'Authenticated is the default: the service gets a URL, and callers must sign in with Google Cloud permission to call it.'}
+                      : 'Authenticated suits most services: the service gets a URL, and callers must sign in with Google Cloud permission to call it.'}
                   />
                 </div>
                 {sizing}
@@ -600,7 +600,7 @@ export function ResourceForm({ state, submitting, setSubmitting, intro, onClose 
           <CostEstimatePanel
             region={target.defaultRegion}
             resources={[{ resourceType: kind, spec: { ...storedSpec, ...buildSpec(kind, values) } }]}
-            before={editing && resource.managed?.appliedSpec ? [{ resourceType: kind, spec: resource.managed.appliedSpec }] : undefined}
+            before={editing && kind === 'database' && resource.managed?.appliedSpec ? [{ resourceType: kind, spec: resource.managed.appliedSpec }] : undefined}
           />
 
           {kind === 'secret' && !editing && (

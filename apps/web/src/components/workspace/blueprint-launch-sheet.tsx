@@ -391,7 +391,7 @@ export function BlueprintLaunchSheet({
                       confirmPublic={publicConfirmed}
                       onConfirmPublicChange={setPublicConfirmed}
                       publicWarning={blueprint.publicExposureWarning}
-                      help={param.help ?? 'Applies to the main service. Authenticated is the default: the service gets a URL, and callers must sign in with Google Cloud permission to call it. You can change it later on the service page.'}
+                      help={param.help ?? 'Applies to the main service. Authenticated suits most services: the service gets a URL, and callers must sign in with Google Cloud permission to call it. You can change it later on the service page.'}
                     />
                   );
                 }

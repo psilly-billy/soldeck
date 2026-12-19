@@ -176,7 +176,7 @@ Open **Logs & Metrics** on the service page.
 
 ## Image cleanup
 
-A deploy from GitHub stores its image in the Artifact Registry repository `soldeck`, and Cloud Run keeps every revision. Image cleanup keeps the newest 10 ready revisions and images of each service (and images of each job), every image a revision or job still uses, and deletes the rest once they are older than 30 days. You preview it and apply it in the environment's **Settings → Image cleanup**. Full rules, permissions and limits: [Image cleanup](image-cleanup.md).
+A deploy from GitHub stores its image in the Artifact Registry repository `soldeck`, and Cloud Run keeps every revision. Image cleanup keeps the newest 10 ready revisions and images of each service (and images of each job), every image a revision or job still uses, and deletes the rest once they are older than 30 days. You preview it and apply it in the environment's **Environment settings → Image cleanup**. Full rules, permissions and limits: [Image cleanup](image-cleanup.md).
 
 ## What can go wrong
 

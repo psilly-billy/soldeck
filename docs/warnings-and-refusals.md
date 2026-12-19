@@ -30,7 +30,7 @@ When an action is allowed but risky, Soldeck asks "Are you sure?" and lists what
 | Skipping a safety step | You delete a database without a final backup. |
 | Permanent delete | A request deletes a managed service, job or secret, tears down an environment or deletes an application without another confirmation. The delete dialogs in the app confirm it for you; a bare API request is asked. |
 | Only environment | You delete the only environment of a connected project. |
-| Expensive change | A change adds more than $100 a month to Soldeck's cost estimate (you can change the amount in **Settings**), lets a database's storage grow with no limit, or adds a fixed charge Soldeck has no price for. Asked in every environment. See [Billing and cost](billing-and-cost.md#asking-before-an-expensive-change). |
+| Expensive change | A change adds more than $100 a month to Soldeck's cost estimate (you can change the amount in **Soldeck settings → Expensive changes**), lets a database's storage grow with no limit, or adds a fixed charge Soldeck has no price for. Asked in every environment. See [Billing and cost](billing-and-cost.md#asking-before-an-expensive-change). |
 | Review changes off | You turn off **Review changes to resources before they are applied**, or create a Standard environment with it off. |
 | Copied database | Soldeck sees another install working on the same environment, usually after a database was copied or restored. See [After a restore or copy of Soldeck's database](copied-database.md). |
 
