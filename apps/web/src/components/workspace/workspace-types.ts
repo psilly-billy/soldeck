@@ -38,12 +38,24 @@ export interface Toast {
   description?: string;
 }
 
-export interface ResourceFormState {
+export interface SaveResourceResult {
+  resource?: { id?: string };
+  change?: { id?: string };
+}
+
+export interface ResourceFormOptions {
+  /** Bound workload names to start unticked ("Remove binding" for Services or Jobs that are gone). */
+  unbind?: string[];
+  /** Initial settings for creating a new resource (for example from an AI agent proposal). */
+  initialSpec?: Record<string, unknown>;
+  /** Called after saving succeeds and returns a change id. */
+  onSaved?: (changeId: string) => void | Promise<void>;
+}
+
+export interface ResourceFormState extends ResourceFormOptions {
   kind: ManageableKind;
   /** Present when editing an existing Managed Resource. */
   resource?: WorkspaceResource;
-  /** Bound workload names to start unticked ("Remove binding" for Services or Jobs that are gone). */
-  unbind?: string[];
 }
 
 export interface ActivityFocusOptions {
@@ -156,7 +168,7 @@ export interface WorkspaceValue {
    * (`isOverrideCancelled`), which callers ignore.
    */
   /** Creates or updates a Managed Resource by queueing a structural plan. Rejects with the API error. */
-  saveResource: (kind: ManageableKind, spec: Record<string, unknown>) => Promise<void>;
+  saveResource: (kind: ManageableKind, spec: Record<string, unknown>) => Promise<SaveResourceResult | void>;
   /** Plans removal of a Managed Resource. Rejects with the API error. */
   /** `nameConfirmation` is the typed name (Bucket, Database); a Database also needs its backup choice. */
   removeResource: (resource: WorkspaceResource, nameConfirmation?: string, databaseBackup?: DatabaseDeletionBackup,
@@ -199,7 +211,7 @@ export interface WorkspaceValue {
   /** Create/edit sheet state, or null when closed. */
   form: ResourceFormState | null;
   /** Opens the create or edit sheet. A kind Soldeck does not create (a schedule) has none, so nothing opens. */
-  openForm: (kind: ResourceKind, resource?: WorkspaceResource, options?: { unbind?: string[] }) => void;
+  openForm: (kind: ResourceKind, resource?: WorkspaceResource, options?: ResourceFormOptions) => void;
   closeForm: () => void;
   /** Secret shown in the Rotate sheet, or null. */
   rotating: WorkspaceResource | null;

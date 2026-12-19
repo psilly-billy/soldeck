@@ -67,7 +67,7 @@ export function ResourceForm({ state, submitting, setSubmitting }: {
   const isData = kind === 'database' || kind === 'secret' || kind === 'bucket';
 
   const [values, setValues] = useState(() => {
-    const initial = initialValues(resource);
+    const initial = initialValues(resource, state.initialSpec);
     // A new database where Cloud SQL offers no micro tier starts on the smallest tier it offers there.
     if (kind === 'database' && !resource && !databaseTiersIn(target.defaultRegion).includes(initial.tierPreset)) {
       initial.tierPreset = databaseTiersIn(target.defaultRegion)[0]!;
@@ -238,11 +238,15 @@ export function ResourceForm({ state, submitting, setSubmitting }: {
     setSubmitting(true);
     setError('');
     try {
-      await saveResource(kind, {
+      const saved = await saveResource(kind, {
         ...buildSpec(kind, values),
         // Sent only for the risks this edit has; the server checks them again.
         ...(risks.length > 0 ? { confirmedRisks: risks } : {}),
       });
+      const changeId = typeof saved?.change?.id === 'string' ? saved.change.id : null;
+      if (changeId && state.onSaved) {
+        await state.onSaved(changeId);
+      }
       closeForm();
     } catch (failure) {
       if (isOverrideCancelled(failure)) return;

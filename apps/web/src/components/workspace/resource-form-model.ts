@@ -145,14 +145,14 @@ function parseInitialReplicas(
 }
 
 /** Defaults for a new resource, or the current spec when editing. Every spec field may be missing. */
-export function initialValues(resource?: WorkspaceResource): FormValues {
-  const spec = resource?.managed?.spec ?? {};
+export function initialValues(resource?: WorkspaceResource, initialSpec?: Record<string, unknown>): FormValues {
+  const spec = resource?.managed?.spec ?? initialSpec ?? {};
   const appliedSpec = resource?.managed?.appliedSpec ?? {};
   const cpuPreset = pick(spec.cpuPreset, cpuPresets, NEW_SERVICE_DEFAULTS.cpuPreset);
   const memoryPreset = pick(spec.memoryPreset, memoryPresets, NEW_SERVICE_DEFAULTS.memoryPreset);
   const primaryStorage = specNumber(spec.storageGb) ?? 10;
   return {
-    name: resource?.name ?? '',
+    name: resource?.name ?? specText(spec.name) ?? '',
     port: String(specNumber(spec.port) ?? NEW_SERVICE_DEFAULTS.port),
     exposure: exposureFromSpec(spec.ingress === undefined ? { ...spec, ingress: NEW_SERVICE_DEFAULTS.ingress } : spec) ?? DEFAULT_EXPOSURE,
     publicConfirmed: false,
