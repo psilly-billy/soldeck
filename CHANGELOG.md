@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New guide: [Connect an AI agent to Soldeck](docs/ai-agents.md).
+- The Codex CLI setup command in **Settings → AI agents** now names the key variable `AGENT_KEY_FOR_SOLDECK`. The earlier name started with `SOLDECK_`, so `pnpm start` warned about an unknown setting once it was set.
+- [Upgrade Soldeck](docs/upgrading.md): the manual update now checks the release signature before merging, and the steps match the real order (backup, then build).
+
 ## 0.1.0-alpha.4 — 2026-12-19
 
 This release adds a first, experimental way for an AI agent on your computer to work through Soldeck, fixes teardown of protected databases, and removes blueprints that did not work. Coming from 0.1.0-alpha.3, update from **Settings → Updates**. The database gets one new table.

@@ -78,6 +78,10 @@ Everything in this list works today. Each line links to its guide.
 - Starts a set of resources from one of four blueprints, for example a web app with PostgreSQL or n8n. A blueprint with a database also creates its database user and fills its secrets. [Guide](docs/blueprints.md)
 - Keeps a history of every change under Activity. [Guide](docs/projects.md#activity)
 
+**AI agents (experimental)**
+
+Connect an AI agent running on your computer (tested with Claude Code, Codex CLI and Antigravity CLI) to one project with its own key under **Settings → AI agents**. The agent can read a reduced view of that project and leave proposals for Cloud Run services, which change nothing until you review the card and approve the change yourself. [Guide](docs/ai-agents.md)
+
 ## Why you might like it
 
 - **It acts as your own Google account.** Soldeck has no service account and no roles of its own. Google Cloud IAM (Google's permission system) decides what is allowed, and Google's audit logs show your account. Soldeck keeps Google access tokens in memory only and never writes them to disk. [More](docs/signing-in.md#how-soldeck-uses-your-google-login)
@@ -133,7 +137,7 @@ The first start builds Soldeck, which takes one to three minutes; later starts t
 | [Fix a problem](docs/troubleshooting.md) | `pnpm doctor`, then find your message and its fix |
 | [Back up and restore](docs/backup-and-restore.md), [Upgrade](docs/upgrading.md) | Looking after the local database and moving to a newer version |
 
-The [documentation index](docs/README.md) has a reading path for each kind of reader (new user, daily user, fixing a problem, checking security, contributor, AI agent) and a guide for each feature.
+The [documentation index](docs/README.md) has a reading path for each kind of reader (new user, daily user, fixing a problem, checking security, contributor, AI coding agent) and a guide for each feature.
 
 ## Not yet
 

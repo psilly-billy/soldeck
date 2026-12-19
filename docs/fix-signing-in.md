@@ -49,6 +49,8 @@ These answers come from Soldeck's own web server. They protect it from other mac
 | 403 "Cross-site request rejected." | A page other than Soldeck's own started the request: another site, or a page on another port of this computer. Use Soldeck's own pages. Scripts on this computer should send no `Origin` header. |
 | 401 with `code: "sign_in_required"` | Nobody is signed in. Sign in with Google. |
 
+For refusals from Soldeck's AI agent address (`/api/agent/mcp`, such as `agent_key_required`, `agent_key_invalid`, `agent_door_browser`, `agent_key_not_here` or `agent_door_method`), see [If it does not connect](ai-agents.md#if-it-does-not-connect).
+
 ## Related pages
 
 - [Fix a problem](troubleshooting.md): find your message, and `pnpm doctor`.
