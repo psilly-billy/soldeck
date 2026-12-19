@@ -101,7 +101,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
         minInstances: { type: 'integer', minimum: 0, maximum: AGENT_MAX_MIN_INSTANCES },
         maxInstances: { type: 'integer', minimum: 1, maximum: AGENT_MAX_INSTANCES },
         port: { type: 'integer', minimum: 1, maximum: 65535 },
-        ingress: { type: 'string', enum: ['public', 'private'], description: 'public: reachable from the internet; private: from inside the project only.' },
+        ingress: { type: 'string', enum: ['public', 'private'], description: 'public: reachable from the internet, but only by callers with Google Cloud permission (only the person can let anyone call it without signing in); private: from inside the project only.' },
         variables: {
           type: 'object', additionalProperties: { type: 'string', maxLength: AGENT_MAX_VARIABLE_VALUE }, maxProperties: AGENT_MAX_VARIABLES,
           description: 'Plain variables to set or add, name to value. Never secrets: the person sees every value.',
@@ -128,7 +128,7 @@ export const AGENT_TOOLS: readonly AgentTool[] = [
     name: 'get_proposal',
     title: 'What became of a proposal',
     description: 'A proposal this key left: waiting, withdrawn, replaced, dismissed by the person, or used. Once used, the status of the '
-      + `person's change and, if it failed, its error. ${DATA_NOTE}`,
+      + `person's change. Why a change failed is shown to the person in Soldeck, not here. ${DATA_NOTE}`,
     inputSchema: PROPOSAL_ID,
     annotations: READ_ONLY,
     run: (scope, args) => getProposal(scope, args),
