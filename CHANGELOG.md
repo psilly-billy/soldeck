@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-alpha.6 — 2026-12-19
+
 - Small layout fixes: the service form opened from an AI agent proposal is one tidy column, numbered from 1, and shows the start of the image address; agent setup commands no longer break inside a flag, and the dialog keeps its height when you switch tools; the approval card shows its "What this change does" heading; tall dialogs have a thin line under the title and above the buttons; proposal tables keep the same columns with or without the unchanged settings.
 - On **Resources**, a service or job row shows the settings that run now, not those of a change still waiting, and says "Change waiting for approval" or "Change being applied" until it is done. After an update from the app, the page you watched it on loads again, so the sidebar matches the new version.
 - `pnpm start` says why it builds: "for its first start" only on a folder never built, "after the update" during an update from the app. The docs name **Soldeck settings**, **Project settings** and **Environment settings** as the app does, and [Upgrade Soldeck](docs/upgrading.md) says when a rollback needs the backup.
