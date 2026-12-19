@@ -11,6 +11,7 @@ vi.mock('next/link', () => ({
 }));
 
 import { ServiceDetail } from '../apps/web/src/components/services/service-detail';
+import { SensitiveProvider } from '../apps/web/src/components/sensitive';
 import { initialPushDetection } from '../apps/web/src/components/services/push-detection-picker';
 import { ServiceGitDeployment } from '../apps/web/src/components/services/service-git-deployment';
 import { resetProjectAccessCache } from '../apps/web/src/components/project-access';
@@ -1122,5 +1123,46 @@ describe('the runtime panel says which image serves', () => {
     const { imageFacts } = await import('../apps/web/src/components/services/service-runtime-panel');
     expect(imageFacts({ image: `docker.io/library/nginx@${index128}`, latestReadyRevision: 'projects/p/locations/r/services/web/revisions/web-new' },
       [{ id: 'web-new', trafficPercent: 100 }], deployments)).toEqual([['Container image', 'nginx:1.28 (sha256:146adea4768b…)']]);
+  });
+});
+
+describe('the Service URL with "Also hide project IDs" on', () => {
+  test('hides the project part of the run.app host, keeps the service name and region, and still links to the address', async () => {
+    const address = 'https://checkout-api-123456789012.europe-west1.run.app';
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/access')) return accessAnswer('demo-project', ALL_CHECKED_PERMISSIONS);
+      if (url.includes('/traffic-controls')) return Response.json({
+        control: { autoPromotePaused: false, externalWritesEnabled: false }, activeOperations: [], recentOperations: [],
+      });
+      if (url.includes('/observability/metrics')) return Response.json({ requestStatus: 'no_data', latencyStatus: 'no_data', revisions: [] });
+      if (url.includes('/observability/logs')) return Response.json({ entries: [] });
+      if (url.includes('/deployments')) return Response.json({ deployments: [], sources: [] });
+      if (url.includes('/domains')) return Response.json({
+        observedAt: '2026-12-02T16:00:00.000Z', complete: true, mappings: [],
+        capability: { supported: true, canMutate: false, reason: 'No.', protectedEnvironmentName: null },
+      });
+      return Response.json({
+        resourceId: 'svc-1', resourceType: 'service', ownership: 'managed', nativeName: 'checkout-api',
+        region: 'europe-west1', liveStatus: 'ready', observedAt: '2026-11-28T10:01:00Z', logs: [], serviceUrl: address,
+        revisionsOrExecutions: [], serviceOverview: { etag: 'etag-1', desiredTraffic: [], effectiveTraffic: [] },
+      });
+    }));
+    render(
+      <SensitiveProvider initialPreferences={{ hideSensitive: true, hideProjectIds: true }}>
+        <ServiceDetail origin="managed" resourceId="svc-1" serviceName="checkout-api" region="europe-west1" lastKnownStatus="healthy"
+          consoleUrl="https://console.cloud.google.com" provisioned disconnected={false} observeBaseUrl="/api/observe"
+          target={{ id: 'target', projectId: 'demo-project', displayName: 'Demo' }}
+          environment={{ id: 'env-1', name: 'staging', protectionTier: 'standard' }} />
+      </SensitiveProvider>,
+    );
+    const link = await waitFor(() => {
+      const found = document.querySelector<HTMLAnchorElement>(`a[href="${address}"]`);
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    const copy = link.cloneNode(true) as HTMLElement;
+    copy.querySelectorAll('[data-sensitive-sizer], [data-sensitive-decoy]').forEach(node => node.remove());
+    expect(copy.textContent).toBe('https://checkout-api-.europe-west1.run.app');
   });
 });

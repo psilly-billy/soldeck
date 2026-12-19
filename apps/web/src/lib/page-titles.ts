@@ -7,6 +7,7 @@ import type { Metadata } from 'next';
 import {
   DEFAULT_PROJECT_TAB, DEFAULT_WORKSPACE_TAB, type ProjectTabId, type WorkspaceTabId,
 } from './workspace-urls';
+import { maskProjectText } from './sensitive-preferences';
 
 /** Fallback metadata when unauthenticated or when a requested record is not found. */
 export const PLAIN_TITLE_METADATA: Metadata = {
@@ -79,5 +80,7 @@ export function formatResourceTitle(input: {
   projectId?: string | null;
   hideProjectId?: boolean;
 }): string {
-  return joinTitleParts([input.name, input.environmentName, input.hideProjectId ? null : input.projectId]);
+  // A name can hold the project ID (a bucket called `<project>-tfstate`): the tab title hides it too.
+  const name = input.hideProjectId && input.name ? maskProjectText(input.name, input.projectId) : input.name;
+  return joinTitleParts([name, input.environmentName, input.hideProjectId ? null : input.projectId]);
 }

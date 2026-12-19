@@ -43,6 +43,7 @@ import {
   DETAIL_TAB_SPECS, OBSERVABILITY_TAB, OBSERVABILITY_TAB_LABEL, OVERVIEW_TAB, OVERVIEW_TAB_LABEL, SETTINGS_TAB,
   SETTINGS_TAB_LABEL, detailTabIds, resolveDetailTab,
 } from './detail-tabs';
+import { SensitiveProjectText } from '@/components/sensitive';
 import { useConsoleHref } from '@/components/google-account';
 
 export {
@@ -583,7 +584,7 @@ export function ResourceDetailLayout({
               </span>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="min-w-0 break-all font-mono text-lg font-semibold tracking-tight text-foreground md:text-xl">{name}</h1>
+                  <h1 className="min-w-0 break-all font-mono text-lg font-semibold tracking-tight text-foreground md:text-xl"><SensitiveProjectText text={name} projectId={project.projectId} /></h1>
                   {originBadge ?? <OriginBadge origin={origin} adopted={adopted} />}
                   <StatusBadge status={status} />
                   {badges}

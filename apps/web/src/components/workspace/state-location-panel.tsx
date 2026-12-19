@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArrowRightLeft, Database, LoaderCircle } from 'lucide-react';
 import type { CloudTargetStateLocation } from '@soldeck/core';
 import { useProjectAccess } from '@/components/project-access';
-import { Sensitive } from '@/components/sensitive';
+import { Sensitive, SensitiveProjectText } from '@/components/sensitive';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { GatedButton } from '@/components/ui/gated-button';
@@ -102,7 +102,7 @@ export function StateLocationPanel({
               The storage bucket where Soldeck keeps its records of this project&apos;s resources and the change previews waiting for approval.
             </p>
             {location && (
-              <p className="mt-2 break-all font-mono text-xs text-foreground">{stateLocationText(location)}</p>
+              <p className="mt-2 break-all font-mono text-xs text-foreground"><SensitiveProjectText text={stateLocationText(location)} projectId={projectId} /></p>
             )}
             {location?.source === 'legacy' && (
               <p className="mt-1 text-xs text-muted-foreground">

@@ -158,7 +158,7 @@ Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm sta
 - **Projects you can no longer reach (N).** Shown only while Soldeck stores projects that Google Cloud no longer shows to this account. See [Projects](project-removal.md#projects-you-can-no-longer-reach).
 - **Privacy on screen.** Has two switches:
   - **Hide sensitive details** is on by default. It blurs email addresses, account and organisation IDs, local file paths, database addresses and GitHub account names. Click a blurred value, or press Enter or Space on it, to show it. The account menu has the same switch as **Hide sensitive details** / **Show sensitive details**.
-  - **Also hide project IDs** is off by default. It blurs GCP project IDs and removes them from page titles in the browser tab.
+  - **Also hide project IDs** is off by default. It blurs GCP project IDs, also inside names and addresses (a bucket called `<project>-tfstate`, a `gs://` address), and the part of a Cloud Run address that identifies the project, and removes them from page titles in the browser tab.
 
   These choices save in your browser only. They are for screenshots and people looking at your screen, not for security. The page still loads the values, and anyone using the browser can show them.
 - **Expensive changes.** The amount, in US dollars a month, above which Soldeck asks "Are you sure?" before a change that adds to the estimated fixed charges. The default is $100; 0 asks about every change that adds a fixed charge. Choose **Save amount**. It is saved in Soldeck's database for this whole install and recorded in **Activity**. See [Billing and cost](billing-and-cost.md#asking-before-an-expensive-change).

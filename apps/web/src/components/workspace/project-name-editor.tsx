@@ -12,6 +12,7 @@ import { PROJECT_DISPLAY_NAME_MAX } from '@soldeck/core';
 import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
+import { SensitiveProjectText } from '@/components/sensitive';
 import { errorMessage, sendJson } from '@/lib/api';
 import { InlineAlert, Panel } from './primitives';
 import { useWorkspace } from './workspace-context';
@@ -70,7 +71,7 @@ export function ProjectNameEditor({ disconnected = false }: { disconnected?: boo
           <p className="mt-0.5 text-xs text-muted-foreground">
             How this project is named across Soldeck. Only Soldeck uses it: the GCP project and its ID do not change.
           </p>
-          {!editing && <p className="mt-1.5 break-words text-[13px] text-foreground">{current}</p>}
+          {!editing && <p className="mt-1.5 break-words text-[13px] text-foreground"><SensitiveProjectText text={current} projectId={target.projectId} /></p>}
         </div>
         {!editing && (
           <GatedButton

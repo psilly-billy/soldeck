@@ -11,6 +11,7 @@ import { LoaderCircle, ShieldCheck, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Sensitive, SensitiveProjectText } from '@/components/sensitive';
 import { errorMessage, isOverrideCancelled } from '@/lib/api';
 import { RESOURCE_KINDS, type ResourceKind, type WorkspaceResource } from './model';
 import { InlineAlert } from './primitives';
@@ -83,14 +84,14 @@ function RemoveForm({ resource, pending, setPending }: {
           <Trash2 size={16} aria-hidden="true" />
         </span>
         <DialogTitle className="break-words">
-          Delete {label.toLowerCase()} <span className="font-mono">{resource.name}</span>?
+          Delete {label.toLowerCase()} <span className="font-mono"><SensitiveProjectText text={resource.name} projectId={target.projectId} /></span>?
         </DialogTitle>
         <DialogDescription>
           {resource.provisioned ? (
             <>
               Soldeck prepares a preview of the deletion, then destroys {DESTROYS[resource.kind]}
               {scheduled && ' and its Cloud Scheduler trigger'}, in{' '}
-              <span className="break-words font-mono text-foreground">{target.projectId}</span>.
+              <span className="break-words font-mono text-foreground"><Sensitive value={target.projectId} what="project ID" kind="project-id" /></span>.
               {/* The data-loss warning below says what can and cannot come back (a bucket may, from soft delete). */}
               {!dataLoss && ' This cannot be undone.'}
             </>
@@ -118,8 +119,8 @@ function RemoveForm({ resource, pending, setPending }: {
         <label className="flex items-start gap-2 text-[13px] leading-relaxed text-foreground" data-testid="turn-off-protection">
           <input type="checkbox" className="mt-1" checked={turnOff} disabled={pending} onChange={event => setTurnOff(event.target.checked)} />
           <span>
-            Database <span className="font-mono">{resource.name}</span> has deletion protection on. Turn it off and delete{' '}
-            <span className="font-mono">{resource.name}</span>.
+            Database <span className="font-mono"><SensitiveProjectText text={resource.name} projectId={target.projectId} /></span> has deletion
+            protection on. Turn it off and delete <span className="font-mono"><SensitiveProjectText text={resource.name} projectId={target.projectId} /></span>.
           </span>
         </label>
       )}
@@ -159,7 +160,7 @@ function RemoveForm({ resource, pending, setPending }: {
         <div className="grid gap-1.5">
           {/* `block` overrides the global grid layout for labels, which would stack these words. */}
           <label htmlFor={inputId} className="block text-[13px] font-medium text-foreground">
-            Type <span className="select-all break-words font-mono font-semibold">{resource.name}</span> to confirm
+            Type <span className="select-all break-words font-mono font-semibold"><SensitiveProjectText text={resource.name} projectId={target.projectId} /></span> to confirm
           </label>
           <Input
             id={inputId}

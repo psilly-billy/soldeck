@@ -11,6 +11,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
+import { Sensitive, SensitiveProjectText } from '@/components/sensitive';
 import { InlineAlert, Panel, StatusPill } from '@/components/workspace/primitives';
 import { errorMessage, fetchJson, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
 import { plainMessage } from '@/lib/plain-messages';
@@ -276,7 +277,7 @@ export function BucketDangerZone({
 
         {managedDeleted && (
           <InlineAlert tone="success" title="Bucket deleted">
-            Deleted unprovisioned bucket <code className="font-mono">{detail.bucketName}</code> from {detail.environment?.name}.
+            Deleted unprovisioned bucket <code className="font-mono"><SensitiveProjectText text={detail.bucketName} projectId={detail.target.projectId} /></code> from {detail.environment?.name}.
           </InlineAlert>
         )}
 
@@ -336,7 +337,7 @@ export function BucketDangerZone({
         {canDelete && !managedDeleted && (
           <form onSubmit={event => void submitManagedDelete(event)} className="grid gap-3 text-xs">
             <label className="grid gap-1 font-medium text-foreground">
-              <span>Type <code className="font-mono">{detail.bucketName}</code> to delete it</span>
+              <span>Type <code className="font-mono"><SensitiveProjectText text={detail.bucketName} projectId={detail.target.projectId} /></code> to delete it</span>
               <Input
                 id={BUCKET_REMOVE_CONFIRMATION_ID}
                 aria-label={`Type ${detail.bucketName} to delete it`}
@@ -378,7 +379,7 @@ export function BucketDangerZone({
       </div>
 
       <p className="text-xs leading-relaxed text-muted-foreground">
-        This bucket is Existing in GCP. Soldeck deletes it from <code className="font-mono text-foreground">{detail.target.projectId}</code> in the background:
+        This bucket is Existing in GCP. Soldeck deletes it from <code className="font-mono text-foreground"><Sensitive value={detail.target.projectId} what="project ID" kind="project-id" /></code> in the background:
         it checks the bucket again, empties it if you allow that (every file and every older version of a file), then deletes it.
         Progress shows here, and the deletion goes on if you leave this page. {recovery}
       </p>
@@ -440,7 +441,7 @@ export function BucketDangerZone({
 
           {progress?.partialDeletion && activeOperation.status !== 'succeeded' && (
             <InlineAlert tone="warning" title="Partial object deletion occurred">
-              Earlier batches may have already removed object generations from <code className="font-mono">{detail.bucketName}</code> before this operation stopped.
+              Earlier batches may have already removed object generations from <code className="font-mono"><SensitiveProjectText text={detail.bucketName} projectId={detail.target.projectId} /></code> before this operation stopped.
               {progress.errorCode ? ` Error code: ${progress.errorCode}.` : ''}
             </InlineAlert>
           )}
@@ -459,7 +460,7 @@ export function BucketDangerZone({
 
           {activeOperation.status === 'succeeded' && (
             <InlineAlert tone="success" title="Bucket deleted">
-              Bucket <code className="font-mono">{detail.bucketName}</code> is deleted in Google Cloud. {recovery}
+              Bucket <code className="font-mono"><SensitiveProjectText text={detail.bucketName} projectId={detail.target.projectId} /></code> is deleted in Google Cloud. {recovery}
             </InlineAlert>
           )}
 

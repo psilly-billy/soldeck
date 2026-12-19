@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Boxes, Cloud, LoaderCircle, Pencil, RefreshCw, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { cn } from 'cn';
 import { splitVerificationNotes, type ProtectionTier } from '@soldeck/core';
-import { Sensitive, useSensitivePreferences } from '@/components/sensitive';
+import { Sensitive, SensitiveProjectText, useSensitivePreferences } from '@/components/sensitive';
 import { TurnOnNeededApis } from '@/components/turn-on-needed-apis';
 import { Button } from '@/components/ui/button';
 import { fetchWhenFree } from '@/lib/change-queue';
@@ -264,7 +264,7 @@ export function SettingsTab({
       notify({
         tone: 'info',
         title: 'Connection check started',
-        description: `Checking Soldeck access to ${target.projectId}.`,
+        description: 'Checking Soldeck access to this project.',
       });
       router.refresh();
     } catch (failure) {
@@ -302,7 +302,7 @@ export function SettingsTab({
                   <div className="min-w-0 flex-1 basis-64">
                     <p className="text-[13px] font-medium text-foreground">Connection</p>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <span className="text-foreground">{target.displayName}</span>
+                      <span className="text-foreground"><SensitiveProjectText text={target.displayName} projectId={target.projectId} /></span>
                       <span className="font-mono"><Sensitive value={target.projectId} what="project ID" kind="project-id" /></span>
                       <StatusBadge status={connectionStatus} />
                     </div>

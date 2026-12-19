@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { cn } from 'cn';
 import { RelativeTime } from '@/components/relative-time';
+import { SensitiveProjectText, useSensitivePreferences } from '@/components/sensitive';
+import { maskProjectText } from '@/lib/sensitive-preferences';
 import { Button } from '@/components/ui/button';
 import { useProjectAccess } from '@/components/project-access';
 import { GatedButton } from '@/components/ui/gated-button';
@@ -263,6 +265,8 @@ export function ResourceRow({ resource }: { resource: WorkspaceResource }) {
     target, environment, contextEnvParam, rotate, openForm, askRemove, openAdopt, openRelease, ownershipChanges,
     runOperation, notify, openActivity, locked, lockReason, operations, liveDatabaseStates, managed,
   } = useWorkspace();
+  const { hideProjectIds } = useSensitivePreferences();
+  const nameTitle = hideProjectIds ? maskProjectText(resource.name, target.projectId) : resource.name;
   const [starting, setStarting] = useState(false);
   const [confirmingBackup, setConfirmingBackup] = useState(false);
   const reasonId = useId();
@@ -365,11 +369,11 @@ export function ResourceRow({ resource }: { resource: WorkspaceResource }) {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 @4xl:flex-nowrap">
               {detailHref ? (
-                <Link href={detailHref} title={resource.name} className={NAME_LINK_CLASS}>
-                  {resource.name}
+                <Link href={detailHref} title={nameTitle} className={NAME_LINK_CLASS}>
+                  <SensitiveProjectText text={resource.name} projectId={target.projectId} interactive={false} />
                 </Link>
               ) : (
-                <span title={resource.name} className={NAME_CLASS}>{resource.name}</span>
+                <span title={nameTitle} className={NAME_CLASS}><SensitiveProjectText text={resource.name} projectId={target.projectId} /></span>
               )}
               <OriginBadge origin={resource.origin} adopted={resource.adopted} />
               {/* Below the widest layout the status sits beside the name; above it, in its own column. */}

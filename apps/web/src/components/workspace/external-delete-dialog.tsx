@@ -22,6 +22,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useProjectAccess } from '@/components/project-access';
 import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
+import { Sensitive, SensitiveProjectText } from '@/components/sensitive';
 import { errorMessage, fetchJson, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
 import { plainMessage } from '@/lib/plain-messages';
 import { bucketDeletionRecovery } from '@/components/buckets/bucket-recovery';
@@ -74,7 +75,9 @@ function Progress({ target, operation, onClose }: {
               : <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />}
         </span>
         <DialogTitle className="break-words">
-          {done ? `Deleted ${target.name}` : failed ? `${target.name} was not deleted` : `Deleting ${target.name}…`}
+          {done ? 'Deleted ' : failed ? '' : 'Deleting '}
+          <SensitiveProjectText text={target.name} projectId={target.projectId} />
+          {done ? '' : failed ? ' was not deleted' : '…'}
         </DialogTitle>
         <DialogDescription>
           {done
@@ -235,11 +238,11 @@ function DeleteForm({ target, pending, setPending, onClose, onAccepted, onFinish
           <Trash2 size={16} aria-hidden="true" />
         </span>
         <DialogTitle className="break-words">
-          Delete {label} <span className="font-mono">{target.name}</span>?
+          Delete {label} <span className="font-mono"><SensitiveProjectText text={target.name} projectId={target.projectId} /></span>?
         </DialogTitle>
         <DialogDescription>
           This deletes {EXTERNAL_RESOURCE_DELETES[target.kind]} from{' '}
-          <span className="break-words font-mono text-foreground">{target.projectId}</span>, using your Google account.
+          <span className="break-words font-mono text-foreground"><Sensitive value={target.projectId} what="project ID" kind="project-id" /></span>, using your Google account.
           {' '}{target.kind === 'bucket'
             // Soft delete can bring a bucket back for a while: say so, with this bucket's own retention.
             ? bucketDeletionRecovery(preview?.bucket ? preview.bucket.softDeleteRetentionSeconds : null)
@@ -292,7 +295,7 @@ function DeleteForm({ target, pending, setPending, onClose, onAccepted, onFinish
       <div className="grid gap-1.5">
         {/* `block` overrides the global grid layout for labels, which would stack these words. */}
         <label htmlFor={inputId} className="block text-[13px] font-medium text-foreground">
-          Type <span className="select-all break-words font-mono font-semibold">{target.name}</span> to confirm
+          Type <span className="select-all break-words font-mono font-semibold"><SensitiveProjectText text={target.name} projectId={target.projectId} /></span> to confirm
         </label>
         <Input
           id={inputId} value={typed} onChange={event => setTyped(event.target.value)} disabled={pending}

@@ -158,6 +158,46 @@ export function maskServiceAccountEmail(email: string): string {
   return `${parts.prefix}${maskValue(parts.sensitive)}${parts.suffix}`;
 }
 
+/** A piece of text that may name the project: `what` is set on the parts "Also hide project IDs" hides. */
+export interface ProjectTextPart {
+  text: string;
+  what?: 'project ID' | 'project number' | 'project code';
+}
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Splits `text` around every part that identifies the project: the project ID and number where
+ * known, a project number in a resource name (`projects/123…/`), and the part of a Cloud Run
+ * address Google derives from the project: the number in `<service>-<number>.<region>.run.app`,
+ * the code in `<service>-<code>-<region code>.a.run.app`. The service name and region stay readable.
+ */
+export function splitProjectText(text: string, projectId?: string | null, projectNumber?: string | null): ProjectTextPart[] {
+  const patterns: string[] = [];
+  if (projectId) patterns.push(`(?<id>${escapeRegExp(projectId)})`);
+  if (projectNumber) patterns.push(`(?<number>(?<!\\d)${escapeRegExp(projectNumber)}(?!\\d))`);
+  patterns.push('(?<inName>(?<=projects/)\\d{5,}(?!\\d))');
+  patterns.push('(?<inAddress>(?<=-)\\d{5,}(?=\\.[a-z0-9-]+\\.run\\.app\\b))');
+  patterns.push('(?<code>(?<=-)[a-z0-9]{10}(?=-[a-z]{2,4}\\.a\\.run\\.app\\b))');
+  const parts: ProjectTextPart[] = [];
+  let last = 0;
+  for (const match of text.matchAll(new RegExp(patterns.join('|'), 'g'))) {
+    const index = match.index ?? 0;
+    if (!match[0]) continue;
+    if (index > last) parts.push({ text: text.slice(last, index) });
+    const groups = match.groups ?? {};
+    parts.push({ text: match[0], what: groups.id ? 'project ID' : groups.code ? 'project code' : 'project number' });
+    last = index + match[0].length;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last) });
+  return parts;
+}
+
+/** `splitProjectText` for places that take a plain string (titles, tooltips): the hidden parts as bullets. */
+export function maskProjectText(text: string, projectId?: string | null, projectNumber?: string | null): string {
+  return splitProjectText(text, projectId, projectNumber).map(part => (part.what ? maskValue(part.text) : part.text)).join('');
+}
+
 export interface GitHubRepositoryParts {
   owner: string;
   repoSuffix: string;
