@@ -53,18 +53,34 @@ export interface ProposalFormSettings {
   image: string | null;
 }
 
-interface ServiceRow { id: string; spec: Spec; provisioned: boolean }
+interface ServiceRow { id: string; spec: Spec; provisioned: boolean; appliedSpec: Spec | null }
 
 type Queryable = Pool | PoolClient;
 
 /** The service of that name Soldeck manages in the environment, or null. */
 async function currentService(db: Queryable, organizationId: string, environmentId: string, name: string): Promise<ServiceRow | null> {
   const { rows: [row] } = await db.query<ServiceRow>(
-    `SELECT mr.id::text, mr.spec, mr.applied_spec IS NOT NULL AS provisioned FROM managed_resources mr
+    `SELECT mr.id::text, mr.spec, mr.applied_spec IS NOT NULL AS provisioned, mr.applied_spec AS "appliedSpec" FROM managed_resources mr
      WHERE mr.organization_id = $1 AND mr.environment_id = $2 AND mr.resource_type = 'service' AND mr.name = $3 AND ${LIVE_RESOURCE}`,
     [organizationId, environmentId, name],
   );
   return row ?? null;
+}
+
+/** An earlier change of the service did not finish: its stored settings are not what runs. */
+function unfinished(service: ServiceRow): boolean {
+  return service.provisioned && specDigest(service.spec) !== specDigest(service.appliedSpec);
+}
+
+/** Another resource of the environment lists this service name (its bindings or another service's callers). */
+async function nameListed(db: Queryable, organizationId: string, environmentId: string, name: string): Promise<boolean> {
+  const { rowCount } = await db.query(
+    `SELECT 1 FROM managed_resources mr WHERE mr.organization_id = $1 AND mr.environment_id = $2 AND mr.released_at IS NULL
+       AND (mr.spec->'boundWorkloads' ? $3 OR mr.applied_spec->'boundWorkloads' ? $3
+         OR mr.spec->'invokers' ? $3 OR mr.applied_spec->'invokers' ? $3)`,
+    [organizationId, environmentId, name],
+  );
+  return Boolean(rowCount);
 }
 
 /** One Activity entry about a proposal, in its environment. */
@@ -92,19 +108,20 @@ export async function proposeService(scope: ReadScope, args: Record<string, unkn
   }
   const project = await projectOf(scope);
   if (!project) return { refusal: NO_ENVIRONMENT };
+  if (project.disconnected || project.deletedInGoogle) {
+    return { refusal: 'The project is disconnected from Soldeck, so no proposal can be left for it.' };
+  }
   const { organizationId, pool, key } = scope;
   const service = await currentService(pool, organizationId, environment.id, name.ok);
   if (service && !service.provisioned) {
     return { refusal: 'This service is not set up in Google Cloud yet. Wait until it is, then propose a change.' };
   }
-  if (!service) {
-    // A name a database, bucket or secret still lists would get that resource's access at once.
-    const { rowCount } = await pool.query(
-      `SELECT 1 FROM managed_resources mr WHERE mr.organization_id = $1 AND mr.environment_id = $2 AND mr.released_at IS NULL
-         AND (mr.spec->'boundWorkloads' ? $3 OR mr.applied_spec->'boundWorkloads' ? $3)`,
-      [organizationId, environment.id, name.ok],
-    );
-    if (rowCount) return { refusal: 'Another resource in this environment still lists a service of this name. Choose another name.' };
+  if (service && unfinished(service)) {
+    return { refusal: 'An earlier change of this service did not finish, so its settings in Soldeck are not what runs. Wait until the person finishes or discards it, then propose a change.' };
+  }
+  // A name a database, bucket, secret or another service still lists would get that access at once.
+  if (!service && await nameListed(pool, organizationId, environment.id, name.ok)) {
+    return { refusal: 'Another resource in this environment still lists a service of this name. Choose another name.' };
   }
   const checked = checkProposal(args, service?.spec ?? null, project.googleProject);
   if ('refusal' in checked) return checked;
@@ -152,14 +169,10 @@ export async function withdrawProposal(scope: ReadScope, args: Record<string, un
   return { view: { proposalId: id, status: withdrawn.status } };
 }
 
-/** Error text for the agent: no email address of anyone, no more than a paragraph. */
-function scrubbed(text: string | null): string | null {
-  if (!text) return null;
-  const plain = text.replace(/[^\s@"'<>()]+@[^\s@"'<>()]+\.[a-z]{2,}/gi, 'an account');
-  return plain.length > 1000 ? `${plain.slice(0, 1000)}…` : plain;
-}
-
-/** `get_proposal`: what this key proposed and what became of it. Never the service's current values, never plan text or tokens. */
+/**
+ * `get_proposal`: what this key proposed and what became of it. Never the service's current values,
+ * never plan text, tokens or a change's error text (it can name paths, accounts and other projects).
+ */
 export async function getProposal(scope: ReadScope, args: Record<string, unknown>): Promise<ReadOutcome> {
   const id = proposalIdOf(args);
   if (!id) return { refusal: NO_PROPOSAL };
@@ -168,13 +181,13 @@ export async function getProposal(scope: ReadScope, args: Record<string, unknown
   const stored = readStoredProposal(proposal.settings);
   let change: Record<string, unknown> | null = null;
   if (proposal.status === 'used') {
-    const { rows: [row] } = proposal.changeId ? await scope.pool.query<{ status: string; errorMessage: string | null }>(
-      `SELECT status, error_message AS "errorMessage" FROM structural_changes WHERE organization_id = $1 AND environment_id = $2 AND id = $3`,
+    const { rows: [row] } = proposal.changeId ? await scope.pool.query<{ status: string }>(
+      `SELECT status FROM structural_changes WHERE organization_id = $1 AND environment_id = $2 AND id = $3`,
       [scope.organizationId, proposal.environmentId, proposal.changeId],
     ) : { rows: [] };
     change = row
-      ? { status: row.status, error: row.status === 'failed' ? scrubbed(row.errorMessage) : null }
-      : { status: 'unknown', error: null, note: 'The change is no longer in Soldeck\'s records (for example, its environment was deleted).' };
+      ? { status: row.status, ...(row.status === 'failed' ? { note: 'The change failed. The person can see why in Soldeck.' } : {}) }
+      : { status: 'unknown', note: 'The change is no longer in Soldeck\'s records (for example, its environment was deleted).' };
   }
   return {
     view: {
@@ -197,9 +210,11 @@ export async function proposalCard(pool: Queryable, organizationId: string, prop
     return { ...base, isNewService: false, stale: true, rows: [],
       formSettings: { kind: 'service', isNewService: false, resourceId: null, serviceName: proposal.serviceName, spec: null, image: null } };
   }
-  const stale = stored.isNewService
-    ? service !== null
-    : !service || service.id !== stored.basis.resourceId || specDigest(service.spec) !== stored.basis.specDigest;
+  const { rows: [environment] } = await pool.query<{ tier: string }>(
+    'SELECT protection_tier AS tier FROM environments WHERE organization_id = $1 AND id = $2', [organizationId, proposal.environmentId]);
+  const stale = environment?.tier === 'protected' || (stored.isNewService
+    ? service !== null || await nameListed(pool, organizationId, proposal.environmentId, proposal.serviceName)
+    : !service || service.id !== stored.basis.resourceId || unfinished(service) || specDigest(service.spec) !== stored.basis.specDigest);
   const current = stored.isNewService ? null : service?.spec ?? null;
   const usable = stored.isNewService || current !== null;
   return {

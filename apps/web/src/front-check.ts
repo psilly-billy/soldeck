@@ -166,7 +166,9 @@ export function frontCheck(message: IncomingMessage, env: NodeJS.ProcessEnv = pr
   // The agent address, as exactly this text: no query, no other spelling, a plain request. Any
   // other address refuses a request that carries an `Authorization` header (local-access.ts).
   const isTheAgentDoor = event === 'request' && target === AGENT_DOOR_PATH;
-  const refusal = checkThisComputerAndUser(request, env, { needsNoKey: isTheAccessAddress, agentDoor: isTheAgentDoor });
+  // `requestOf` checks TRACE and TRACK as POST; the agent address accepts POST only, so it must see a method that is not.
+  const checked = isTheAgentDoor && METHODS_FETCH_REFUSES.has(method) ? new Request(request, { method: 'PUT' }) : request;
+  const refusal = checkThisComputerAndUser(checked, env, { needsNoKey: isTheAccessAddress, agentDoor: isTheAgentDoor });
   const kind = isApiAddress(new URL(request.url).pathname) ? 'api' : 'page';
   // Before a request is asked for the key: a page view of such an address gets no "Continue" page
   // and no "link this browser" page that would lead back to it. (When Soldeck cannot work at all,

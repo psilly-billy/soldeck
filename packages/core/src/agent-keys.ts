@@ -12,9 +12,9 @@
  * Node only (it reads and writes files): import it by path, like local-access-key.ts.
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { readFileSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import { readFileSync, renameSync, unlinkSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
-import { accessDirectory, AGENT_KEYS_FILE, ensurePrivateFolder, writeNewPrivateFile } from './local-access-key';
+import { accessDirectory, AGENT_KEYS_FILE, ensurePrivateFolder, isPrivateFile, writeNewPrivateFile } from './local-access-key';
 
 export interface AgentKeyRecord {
   /** Random and public: safe to store in the database and to show. */
@@ -74,21 +74,23 @@ function isRecord(value: unknown): value is AgentKeyRecord {
 }
 
 /**
- * The stored keys. No file: none. A file that cannot be read, does not hold the expected shape, or
- * (outside Windows) can be written by other users: throws, so that a check refuses every key and a
- * write does not replace what it could not read.
+ * The stored keys. No file: none. Held to the access key's standard (local-access-key.ts): the
+ * folder must be private, and (outside Windows) a file other users can read or write, or that is not
+ * this user's to read, throws. So does a file that does not hold the expected shape: a check then
+ * refuses every key and a write does not replace what it could not read.
  */
 function readRecords(folder: string): AgentKeyRecord[] {
   const file = join(folder, AGENT_KEYS_FILE);
   let text: string;
   try {
+    ensurePrivateFolder(folder);
     text = readFileSync(file, 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw new AgentKeyError('Soldeck could not read its agent keys.', { cause: error });
   }
-  if (process.platform !== 'win32' && (statSync(file).mode & 0o022) !== 0) {
-    throw new AgentKeyError('The agent keys file can be changed by other users of this computer, so Soldeck does not use it.');
+  if (!isPrivateFile(file)) {
+    throw new AgentKeyError('The agent keys file is open to other users of this computer, so Soldeck does not use it.');
   }
   try {
     const parsed = JSON.parse(text) as { version?: unknown; keys?: unknown };

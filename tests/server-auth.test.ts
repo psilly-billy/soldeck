@@ -98,3 +98,10 @@ test('a page render another page started is refused, with the key', async () => 
   pageRequest({ host: '127.0.0.1:3000', cookie: accessCookie(), 'x-soldeck-path': '/settings', 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'navigate' });
   expect((await resolvePageAuth()).status).toBe('authenticated');
 });
+
+test('a page render that carries an Authorization header is refused, with the key', async () => {
+  for (const authorization of ['Bearer soldeck_agent_x', 'Basic eDp5']) {
+    pageRequest({ host: '127.0.0.1:3000', cookie: accessCookie(), 'x-soldeck-path': '/settings', authorization });
+    expect((await resolvePageAuth()).status, authorization).toBe('unauthenticated');
+  }
+});

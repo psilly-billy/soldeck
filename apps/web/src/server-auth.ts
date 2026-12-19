@@ -18,8 +18,8 @@ export const PAGE_PATH_HEADER = 'x-soldeck-path';
  *
  * It first repeats the two checks the proxy made for this request ("this computer, and this
  * user", local-access.ts), so a page does not depend on the proxy alone: the `Host` must be a
- * loopback name, and the `Cookie` must carry the access key. Those two request headers are the
- * only ones read, and only to refuse; X-Forwarded-* headers are never read.
+ * loopback name, and the `Cookie` must carry the access key. Those headers, where the request
+ * says it comes from and `Authorization` are read only to refuse; X-Forwarded-* headers are never read.
  * Pages render `<AuthGate>` for anything but `authenticated`.
  *
  * The page's own address (set by proxy.ts as `x-soldeck-path`, which always overwrites what the
@@ -35,7 +35,8 @@ export async function resolvePageAuth(): Promise<PageAuthState> {
   const cookie = headerStore.get('cookie');
   if (cookie) forwarded.set('cookie', cookie);
   // Where the browser says the request comes from: a page another page started is refused (local-access.ts).
-  for (const name of ['origin', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest']) {
+  // An `Authorization` header (an agent key) is refused on every page.
+  for (const name of ['origin', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest', 'authorization']) {
     const value = headerStore.get(name);
     if (value) forwarded.set(name, value);
   }

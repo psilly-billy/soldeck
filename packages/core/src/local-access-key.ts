@@ -119,6 +119,11 @@ export function ensurePrivateFolder(folder: string): void {
   }
 }
 
+/** Whether only this user can read and write `file` (always true on Windows, where mode bits mean nothing). */
+export function isPrivateFile(file: string): boolean {
+  return !isPosix() || (statSync(file).mode & 0o077) === 0;
+}
+
 /** Writes `content` to a new file only this user can read. Throws when the file exists. */
 export function writeNewPrivateFile(file: string, content: string): void {
   const handle = openSync(file, 'wx', 0o600);
@@ -215,7 +220,7 @@ export function readOrCreateAccessKey(folder: string = accessDirectory()): strin
       const before = stampOf(file);
       const key = readKeyFile(file);
       if (key) {
-        if (isPosix() && (statSync(file).mode & 0o077) !== 0) {
+        if (!isPrivateFile(file)) {
           chmodSync(file, 0o600);
           // The change of mode is a change of the file: read it again under its new stamp.
           continue;

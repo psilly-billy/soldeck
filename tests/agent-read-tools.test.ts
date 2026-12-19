@@ -234,6 +234,13 @@ describe('get_service_logs', () => {
     expect(text).not.toContain(EMAIL);
   });
 
+  test('the email written with %40 (any case) in a URL is replaced too', async () => {
+    const message = `GET /cb?owner=${encodeURIComponent(EMAIL)} and ${EMAIL.toLowerCase().replace('@', '%40')}`;
+    const readLogs: ReadLogs = async () => ({ entries: [{ timestamp: line(1).timestamp, severity: 'INFO', message }] });
+    const { view } = await call('get_service_logs', { environmentId: seen.production, serviceName: 'web' }, key({ mayReadLogs: true }), { readLogs });
+    expect(view?.lines[0].textFromTheService).toBe('GET /cb?owner=you and you');
+  });
+
   test('a failure at Google is a fixed sentence: no Google text, no email, no stack', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const readLogs: ReadLogs = async () => { throw new GcpApiError(`Permission denied for ${EMAIL} on project 123456789012`, 403, "https://logging.googleapis.com/v2/entries:list"); };

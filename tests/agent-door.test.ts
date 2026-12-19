@@ -104,7 +104,7 @@ describe('the check in front of the server', () => {
   });
 
   test('answers every method but POST with 405, and only to a valid key', async () => {
-    for (const method of ['GET', 'DELETE', 'PUT', 'PATCH', 'OPTIONS', 'HEAD']) {
+    for (const method of ['GET', 'DELETE', 'PUT', 'PATCH', 'OPTIONS', 'HEAD', 'TRACE', 'TRACK', 'trace']) {
       const answer = await front(AGENT_DOOR_PATH, method, bearer);
       expect(answer?.status, method).toBe(405);
       expect(answer?.answer.headers.get('allow'), method).toBe('POST');

@@ -368,6 +368,45 @@ describe('AgentProposalsSection', () => {
     expect(within(card).getByRole('button', { name: 'Dismiss' })).toBeTruthy();
   });
 
+  test('a removed variable shows as removed, unlike a value that is the word Removed; long values scroll in a capped cell', async () => {
+    const proposal = makeEditProposal({
+      rows: [
+        { label: 'Variable OLD', current: 'kept-before', proposed: 'Removed', changed: true, removed: true, risk: 'Removes this variable: check the service does not need it.' },
+        { label: 'Variable WORD', current: 'x', proposed: 'Removed', changed: true, risk: 'A variable value the service will use: check where it points.' },
+        { label: 'Variable LONG', current: 'y'.repeat(4096), proposed: 'z'.repeat(4096), changed: true, risk: null },
+      ],
+    });
+    stubWorkspaceFetch({ proposals: [proposal] });
+    renderHarness();
+    const card = await screen.findByTestId('agent-proposal-card');
+    const [removed, word, long] = within(card).getAllByTestId('proposal-row');
+    expect(within(removed!).getByTestId('proposal-row-removed').textContent).toBe('Variable removed');
+    expect(within(removed!).getByTestId('proposal-row-risk').textContent).toMatch(/Removes this variable/);
+    expect(within(word!).queryByTestId('proposal-row-removed')).toBeNull();
+    expect(within(word!).getByText('Removed').className).toContain('font-mono');
+    expect(within(long!).getByText('z'.repeat(4096)).className).toMatch(/max-h-40.*overflow-y-auto/);
+    expect(within(long!).getByText('y'.repeat(4096)).className).toMatch(/max-h-40.*overflow-y-auto/);
+  });
+
+  test('Use this proposal looks again at the click: a proposal now stale, or gone, opens nothing and shows the stale notice', async () => {
+    for (const later of [[makeEditProposal({ stale: true })], []]) {
+      const proposals = [makeEditProposal()];
+      const requests = stubWorkspaceFetch({ proposals });
+      renderHarness();
+      const card = await screen.findByTestId('agent-proposal-card');
+      await waitFor(() => expect(requests.some(req => req.url.endsWith('/workspace'))).toBe(true));
+      proposals.splice(0, 1, ...later);
+      const before = requests.filter(req => req.url.endsWith('/agent-proposals')).length;
+      fireEvent.click(within(card).getByRole('button', { name: 'Use this proposal' }));
+      expect(await screen.findByTestId('proposal-stale-notice')).toBeTruthy();
+      expect(requests.filter(req => req.url.endsWith('/agent-proposals')).length).toBe(before + 1);
+      expect(screen.queryByRole('heading', { name: /Edit web/i })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Use this proposal' })).toBeNull();
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
   test('Use this proposal (edit): opens ResourceForm pre-filled, leaves proposal waiting on close, and marks used only after save succeeds', async () => {
     const proposal = makeEditProposal();
     const changeId = '77777777-7777-4777-8777-777777777777';

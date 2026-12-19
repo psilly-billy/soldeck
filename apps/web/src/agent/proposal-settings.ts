@@ -29,9 +29,12 @@ export const AGENT_MAX_VARIABLE_VALUE = 4096;
 export const AGENT_MAX_NOTE_LINES = 5;
 export const AGENT_MAX_NOTE = 500;
 
-/** Control characters, and characters that change the direction or hide text. */
-const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
-const UNSAFE_NOTE = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+/**
+ * Control characters, and characters that change the direction or hide text: every format
+ * character (\p{Cf}, tags included), the blank fillers that show as nothing, and variation selectors.
+ */
+const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Cf}\u115f\u1160\u180e\u2800\u3164\uffa0]|\u034f|\u17b4|\u17b5|\p{Variation_Selector}/u;
+const UNSAFE_NOTE = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029\p{Cf}\u115f\u1160\u180e\u2800\u3164\uffa0]|\u034f|\u17b4|\u17b5|\p{Variation_Selector}/u;
 const SERVICE_NAME = /^[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 
 /** The tool's arguments, by name. Anything else is refused. */
@@ -279,6 +282,8 @@ export interface ProposalRow {
   changed: boolean;
   /** A short plain sentence when this row needs a careful look, else null. */
   risk: string | null;
+  /** The proposal removes this variable (the card shows that, not a value). */
+  removed?: true;
 }
 
 const EXPOSURE_WORDS = {
@@ -317,7 +322,7 @@ export function proposalRows(stored: StoredProposal, serviceName: string, curren
   if (isNew) rows.push({ label: 'Name', current: null, proposed: serviceName, changed: true, risk: null });
   if (stored.image) {
     rows.push({ label: 'Image', current: null, proposed: stored.image, changed: true,
-      risk: 'New code: approving runs this image with this service\'s access.' });
+      risk: 'New code: approving runs this image with this service\'s access. It comes from this project\'s registry, and Soldeck has not checked what is in it.' });
   }
   if (isNew || changes.cpuPreset !== undefined) add('CPU', current?.cpuPreset, proposed.cpuPreset, bigger('cpuPreset', cpuPresets));
   if (isNew || changes.memoryPreset !== undefined) add('Memory', current?.memoryPreset, proposed.memoryPreset, bigger('memoryPreset', memoryPresets));
@@ -333,7 +338,8 @@ export function proposalRows(stored: StoredProposal, serviceName: string, curren
     add(`Variable ${name}`, before.get(name), value, changed => (changed ? VALUE_RISK : null));
   }
   for (const name of changes.removeVariables ?? []) {
-    rows.push({ label: `Variable ${name}`, current: before.get(name) ?? null, proposed: 'Removed', changed: true, risk: null });
+    rows.push({ label: `Variable ${name}`, current: before.get(name) ?? null, proposed: 'Removed', changed: true, removed: true,
+      risk: 'Removes this variable: check the service does not need it.' });
   }
   return rows;
 }
