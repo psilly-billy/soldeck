@@ -457,6 +457,8 @@ export function activityView(event: ActivityEvent, entry: AuditLogEntry | null =
   }
 
   const envDeleted = shown ? isDeletedEnvironment(shown) : Boolean(event.environment?.deleted);
+  // A change the person saved from an AI agent's proposal says whose proposal it was.
+  const proposal = event.entries.find(item => item.action === 'agent_proposal_used')?.details;
   const data: InspectorTechnical['data'] = [];
   if (shown) data.push({ label: 'Details', value: shown.details ?? {} });
   return {
@@ -470,6 +472,7 @@ export function activityView(event: ActivityEvent, entry: AuditLogEntry | null =
     summary: envDeleted ? 'The environment this happened in has since been deleted.'
       // Where a service's traffic went after a change gave it a new revision, in one sentence.
       : shown?.action === 'structural_service_traffic' && typeof shown.details?.summary === 'string' ? shown.details.summary
+      : proposal ? `Made from a proposal by AI agent ${String(proposal.agentName)} for service ${String(proposal.serviceName)}.`
       : null,
     failure,
     nextAction: null,

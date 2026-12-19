@@ -240,7 +240,8 @@ describe('AgentSettings', () => {
     expect(screen.getByText(/Keep this key out of git/)).toBeTruthy();
     expect(screen.getByText(/\.mcp\.json/)).toBeTruthy();
     expect(screen.getByText(/saved to git/i)).toBeTruthy();
-    expect(screen.getByTestId('command-history-note').textContent).toBe("Running it also saves the key in your terminal's command history.");
+    expect(screen.getByTestId('command-history-note').textContent).toBe("Running it also saves the key in your terminal's command history, "
+      + 'and Claude Code may keep it in backups of its own settings. Revoking the key here makes any saved copy useless.');
 
     // Verify exact POST body sent.
     expect(calls).toContainEqual({

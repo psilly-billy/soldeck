@@ -91,6 +91,21 @@ describe('activity categories', () => {
   });
 });
 
+describe('actions written for AI agents', () => {
+  it('read naturally: keys under Access, proposals under infrastructure changes beside the change they became', () => {
+    expect(auditActionLabel('agent_key_created')).toBe('Create AI agent key');
+    expect(auditActionLabel('agent_key_revoked')).toBe('Revoke AI agent key');
+    expect(auditActionLabel('agent_proposal_left')).toBe('AI agent proposes a service change');
+    expect(auditActionLabel('agent_proposal_withdrawn')).toBe('AI agent withdraws its proposal');
+    expect(auditActionLabel('agent_proposal_dismissed')).toBe('Dismiss AI agent proposal');
+    expect(auditActionLabel('agent_proposal_used')).toBe('Use AI agent proposal');
+    expect(actionsForCategory('access')).toEqual(expect.arrayContaining(['agent_key_created', 'agent_key_revoked']));
+    for (const action of ['agent_proposal_left', 'agent_proposal_withdrawn', 'agent_proposal_dismissed', 'agent_proposal_used']) {
+      expect(auditActionCategory(action)).toBe('infrastructure');
+    }
+  });
+});
+
 describe('actions written by the rebuild from a records copy', () => {
   it('each has its own label under Infrastructure changes, not the sentence-case fallback', async () => {
     const { REBUILD_AUDIT_ACTIONS } = await import('../packages/core/src/records-rebuild');

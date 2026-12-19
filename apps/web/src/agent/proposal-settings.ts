@@ -7,7 +7,7 @@
  * the key's own project's Artifact Registry, checked by its text alone. Any other field is refused,
  * never ignored. For an existing service the proposal holds only what the agent wants to change;
  * every other setting keeps its stored value (merged here, then checked with `parseServiceSpec`,
- * the parser of the service route).
+ * the parser of the service route). The card still shows every setting, changed or not.
  *
  * The stored `settings` (`StoredProposal`) also hold the staleness basis: whether the service
  * existed, its id and a digest of its stored settings when the proposal was left.
@@ -300,16 +300,28 @@ function exposureWords(spec: Spec | null): string | null {
 const COST_RISK = 'Can cost more.';
 const VALUE_RISK = 'A variable value the service will use: check where it points.';
 
-/** Every proposed setting with its current value (null for a new service). Variable values included. */
+/** A name that suggests a destination or a credential. */
+const DESTINATION_NAME = /URL|URI|HOST|ENDPOINT|ADDR|DSN|KEY|TOKEN|SECRET|PASS|AUTH|CREDENTIAL|WEBHOOK|PROXY|DOMAIN|BUCKET|PATH/i;
+/** A value that looks like an address or location: `://`, a host name or IP address (with port or path), `host:port`, or a file path. */
+const DESTINATION_VALUE = /:\/\/|^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*(?::\d+)?(?:\/\S*)?$|^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?(?:\/\S*)?$|^[a-z0-9.-]+:\d{2,5}$|^(?:~|\.{1,2})?\/|^[a-z]:\\/i;
+
+/** A changed variable earns the "check where it points" sentence only when it may point somewhere or hold a credential. */
+export function variableNeedsCheck(name: string, ...values: (string | null | undefined)[]): boolean {
+  return DESTINATION_NAME.test(name) || values.some(value => typeof value === 'string' && DESTINATION_VALUE.test(value.trim()));
+}
+
+/**
+ * Every setting an agent may propose with its current value (null for a new service), changed or
+ * not, so the person sees the whole picture; every plain variable, with its value.
+ */
 export function proposalRows(stored: StoredProposal, serviceName: string, current: Spec | null): ProposalRow[] {
   const proposed = mergedSpec(serviceName, current, stored.changes);
-  const { changes } = stored;
   const rows: ProposalRow[] = [];
   const show = (value: unknown) => (value === undefined || value === null ? null : String(value));
   const add = (label: string, now: unknown, next: unknown, risk: (changed: boolean) => string | null = () => null) => {
     const currentText = current ? show(now) : null;
     const proposedText = show(next) ?? '';
-    const changed = currentText !== proposedText;
+    const changed = !current || currentText !== show(next);
     rows.push({ label, current: currentText, proposed: proposedText, changed, risk: risk(changed) });
   };
   const bigger = (field: string, order: readonly unknown[] | null = null) => (changed: boolean) => {
@@ -324,22 +336,23 @@ export function proposalRows(stored: StoredProposal, serviceName: string, curren
     rows.push({ label: 'Image', current: null, proposed: stored.image, changed: true,
       risk: 'New code: approving runs this image with this service\'s access. It comes from this project\'s registry, and Soldeck has not checked what is in it.' });
   }
-  if (isNew || changes.cpuPreset !== undefined) add('CPU', current?.cpuPreset, proposed.cpuPreset, bigger('cpuPreset', cpuPresets));
-  if (isNew || changes.memoryPreset !== undefined) add('Memory', current?.memoryPreset, proposed.memoryPreset, bigger('memoryPreset', memoryPresets));
-  if (isNew || changes.minInstances !== undefined) add('Minimum instances', current?.minInstances, proposed.minInstances, bigger('minInstances'));
-  if (isNew || changes.maxInstances !== undefined) add('Maximum instances', current?.maxInstances, proposed.maxInstances, bigger('maxInstances'));
-  if (isNew || changes.port !== undefined) add('Port', current?.port, proposed.port);
-  if (isNew || changes.ingress !== undefined) {
-    add('Who can reach it', exposureWords(current), exposureWords(proposed),
-      changed => (changed && proposed.ingress === 'public' && current?.ingress !== 'public' ? 'Reachable from the internet.' : null));
-  }
+  add('CPU', current?.cpuPreset, proposed.cpuPreset, bigger('cpuPreset', cpuPresets));
+  add('Memory', current?.memoryPreset, proposed.memoryPreset, bigger('memoryPreset', memoryPresets));
+  add('Minimum instances', current?.minInstances, proposed.minInstances, bigger('minInstances'));
+  add('Maximum instances', current?.maxInstances, proposed.maxInstances, bigger('maxInstances'));
+  add('Port', current?.port, proposed.port);
+  add('Who can reach it', exposureWords(current), exposureWords(proposed),
+    changed => (changed && proposed.ingress === 'public' && current?.ingress !== 'public' ? 'Reachable from the internet.' : null));
   const before = new Map(envOf(current).map(variable => [variable.name, variable.value]));
-  for (const [name, value] of Object.entries(changes.setVariables ?? {})) {
-    add(`Variable ${name}`, before.get(name), value, changed => (changed ? VALUE_RISK : null));
-  }
-  for (const name of changes.removeVariables ?? []) {
-    rows.push({ label: `Variable ${name}`, current: before.get(name) ?? null, proposed: 'Removed', changed: true, removed: true,
-      risk: 'Removes this variable: check the service does not need it.' });
+  const after = new Map(envOf(proposed).map(variable => [variable.name, variable.value]));
+  for (const name of new Set([...before.keys(), ...after.keys()])) {
+    if (!after.has(name)) {
+      rows.push({ label: `Variable ${name}`, current: before.get(name) ?? null, proposed: 'Removed', changed: true, removed: true,
+        risk: 'Removes this variable: check the service does not need it.' });
+      continue;
+    }
+    add(`Variable ${name}`, before.get(name), after.get(name),
+      changed => (changed && variableNeedsCheck(name, after.get(name), before.get(name)) ? VALUE_RISK : null));
   }
   return rows;
 }

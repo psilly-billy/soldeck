@@ -7,6 +7,7 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { agentServer, type AgentDeps } from '../apps/web/src/agent/tools';
+import { variableNeedsCheck } from '../apps/web/src/agent/proposal-settings';
 import { proposalCard } from '../apps/web/src/agent/proposals';
 import type { AgentKeyRecord } from '../packages/core/src/agent-keys';
 import { applications, DEFAULT_ORGANIZATION_ID, getAgentProposal, managedResources } from '../packages/db/src/index';
@@ -300,13 +301,19 @@ describe('the card notices when the service changed since', () => {
     const { now } = await card({ serviceName: 'web', ingress: 'public', cpu: '2', variables: { API_URL: 'https://evil.example', NEW_ONE: 'x' } });
     const fresh = await now();
     expect(fresh).toMatchObject({ stale: false, isNewService: false, agentName: 'test agent', serviceName: 'web' });
+    // Every setting an agent may propose, unchanged ones too; the risk sentence only where it helps.
     expect(fresh.rows).toEqual([
       { label: 'CPU', current: '1', proposed: '2', changed: true, risk: 'Can cost more.' },
+      { label: 'Memory', current: '512Mi', proposed: '512Mi', changed: false, risk: null },
+      { label: 'Minimum instances', current: '0', proposed: '0', changed: false, risk: null },
+      { label: 'Maximum instances', current: '3', proposed: '3', changed: false, risk: null },
+      { label: 'Port', current: '8080', proposed: '8080', changed: false, risk: null },
       expect.objectContaining({ label: 'Who can reach it', current: expect.stringMatching(/^Internal/), proposed: expect.stringMatching(/^Authenticated/),
-        risk: 'Reachable from the internet.' }),
+        changed: true, risk: 'Reachable from the internet.' }),
       { label: 'Variable API_URL', current: 'https://api.internal.example', proposed: 'https://evil.example', changed: true,
         risk: expect.stringMatching(/variable value/) },
-      { label: 'Variable NEW_ONE', current: null, proposed: 'x', changed: true, risk: expect.any(String) },
+      { label: 'Variable HIDDEN_VALUE', current: 'do-not-show-me', proposed: 'do-not-show-me', changed: false, risk: null },
+      { label: 'Variable NEW_ONE', current: null, proposed: 'x', changed: true, risk: null },
     ]);
     expect(fresh.formSettings).toMatchObject({ kind: 'service', isNewService: false, resourceId: seen.web, image: null,
       spec: { ...WEB_SPEC, cpuPreset: '2', ingress: 'public',
@@ -377,6 +384,21 @@ describe('the card notices when the service changed since', () => {
     expect(fresh.rows.find(row => row.label === 'Minimum instances')!.risk).toMatch(/cost money/);
     await insertResource(seen.staging, 'service', 'newcomer', { ...WEB_SPEC, name: 'newcomer' }, null, 'pending');
     expect((await now()).stale).toBe(true);
+  });
+});
+
+describe('the "check where it points" sentence', () => {
+  test('only on values that look like an address or location, or names that suggest a destination or credential', () => {
+    for (const [name, value] of [['TARGET', 'https://x.example'], ['TARGET', 'gs://bucket/x'], ['TARGET', 'api.example.com'],
+      ['TARGET', 'db.internal:5432/app'], ['TARGET', '10.0.0.7:6379'], ['TARGET', 'localhost:8080'], ['TARGET', '/var/data'],
+      ['TARGET', './data'], ['API_URL', 'x'], ['REDIS_HOST', 'x'], ['DATABASE_DSN', 'x'], ['STRIPE_KEY', 'x'], ['GITHUB_TOKEN', 'x'],
+      ['SESSION_SECRET', 'x'], ['DB_PASSWORD', 'x'], ['AUTH_MODE', 'x'], ['METRICS_ENDPOINT', 'x'], ['LISTEN_ADDR', 'x']]) {
+      expect(variableNeedsCheck(name!, value), `${name}=${value}`).toBe(true);
+    }
+    for (const [name, value] of [['LOG_LEVEL', 'debug'], ['WORKERS', '4'], ['RATIO', '1.5'], ['VERSION', 'v1.2.3'], ['MODE', 'batch-full-value'],
+      ['FEATURE_FLAGS', 'a,b,c'], ['GREETING', 'Hello there']]) {
+      expect(variableNeedsCheck(name!, value), `${name}=${value}`).toBe(false);
+    }
   });
 });
 

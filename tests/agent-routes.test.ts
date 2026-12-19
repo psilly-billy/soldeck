@@ -170,6 +170,17 @@ describe('agent keys', () => {
     expect(agentKeyOfRequest(bearer())).toBeNull();
     expect((await status(proposalId))!.status).toBe('dismissed');
     expect((await send('DELETE', `/api/agent-keys/${record.id}`)).status).toBe(404);
+    // Activity: the key made and revoked (its name and project, never the key) and the proposal dismissed with it.
+    const { rows } = await pool.query<{ action: string; actor: string; cloud_target_id: string; environment_id: string | null; details: Record<string, unknown> }>(
+      `SELECT action, actor, cloud_target_id::text, environment_id::text, details FROM audit_log
+       WHERE details->>'agentName' = 'to revoke' AND action <> 'agent_proposal_left' ORDER BY id`);
+    expect(rows).toEqual([
+      { action: 'agent_key_created', actor: 'you@example.com', cloud_target_id: ids.seen, environment_id: null, details: { agentName: 'to revoke' } },
+      { action: 'agent_key_revoked', actor: 'you@example.com', cloud_target_id: ids.seen, environment_id: null, details: { agentName: 'to revoke' } },
+      { action: 'agent_proposal_dismissed', actor: 'you@example.com', cloud_target_id: ids.seen, environment_id: ids.staging,
+        details: { proposalId, serviceName: 'web', agentName: 'to revoke', reason: 'The agent key was revoked.' } },
+    ]);
+    expect(JSON.stringify(rows)).not.toContain(key);
   });
 
   test('an agent key gets nothing here', async () => {
@@ -189,8 +200,10 @@ describe('proposals of an environment', () => {
     const listed = await send('GET', `/api/environments/${ids.staging}/agent-proposals`);
     expect(listed.status).toBe(200);
     const card = listed.body.proposals.find((entry: { id: string }) => entry.id === proposalId);
+    expect(card.rows).toContainEqual({ label: 'Variable API_URL', current: 'https://api.internal.example', proposed: 'https://next.example', changed: true,
+      risk: 'A variable value the service will use: check where it points.' });
+    expect(card.rows.filter((row: { changed: boolean }) => row.changed)).toHaveLength(1);
     expect(card).toMatchObject({ agentName: 'carding', serviceName: 'web', isNewService: false, stale: false, note: 'Point it at next.',
-      rows: [{ label: 'Variable API_URL', current: 'https://api.internal.example', proposed: 'https://next.example', changed: true }],
       formSettings: { kind: 'service', isNewService: false, serviceName: 'web', image: null, spec: { env: [{ name: 'API_URL', value: 'https://next.example' }] } } });
     // A key revoked by hand (the file edited): its proposals are no longer shown.
     const { revokeAgentKey } = await import('../packages/core/src/agent-keys');

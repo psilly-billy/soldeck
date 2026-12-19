@@ -228,10 +228,11 @@ function subjectOf(entries: readonly AuditLogEntry[]): string | null {
   for (const entry of entries) {
     const details = entry.details as {
       spec?: { name?: unknown }; name?: unknown; resourceName?: unknown; jobName?: unknown; serviceName?: unknown;
-      bucketName?: unknown; nativeName?: unknown; secretName?: unknown; databaseName?: unknown;
+      bucketName?: unknown; nativeName?: unknown; secretName?: unknown; databaseName?: unknown; agentName?: unknown;
     };
     const name = text(details.resourceName) ?? text(details.spec?.name) ?? text(details.name) ?? text(details.jobName)
-      ?? text(details.serviceName) ?? text(details.bucketName) ?? text(details.secretName) ?? text(details.nativeName);
+      ?? text(details.serviceName) ?? text(details.bucketName) ?? text(details.secretName) ?? text(details.nativeName)
+      ?? text(details.agentName);
     if (name) return name;
   }
   return null;
@@ -422,7 +423,8 @@ function resourceHrefFor(
       env: environmentDeleted ? undefined : entry.environmentId,
     });
   }
-  if (auditActionCategory(entry.action) === 'access' && entry.cloudTargetId) {
+  // Agent keys live in Settings, not on the project's Access tab.
+  if (auditActionCategory(entry.action) === 'access' && entry.cloudTargetId && !entry.action.startsWith('agent_key_')) {
     return projectHref(entry.cloudTargetId, {
       tab: entry.action.startsWith('gcp_api_') ? 'apis' : 'access',
       env: environmentDeleted ? undefined : entry.environmentId,

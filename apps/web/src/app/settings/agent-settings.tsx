@@ -481,7 +481,8 @@ export function AgentSettings({ soldeckOrigin }: {
                     git.
                   </p>
                   <p data-testid="command-history-note">
-                    Running it also saves the key in your terminal&apos;s command history.
+                    Running it also saves the key in your terminal&apos;s command history, and Claude Code may keep it in
+                    backups of its own settings. Revoking the key here makes any saved copy useless.
                   </p>
                 </InlineAlert>
               </div>

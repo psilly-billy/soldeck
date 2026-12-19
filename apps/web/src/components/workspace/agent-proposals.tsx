@@ -111,7 +111,7 @@ function ProposalRowLine({ row }: { row: ProposalRow }) {
         row.risk ? 'bg-warning/[0.06]' : row.changed && 'bg-primary/[0.04]',
       )}
     >
-      <th scope="row" className="px-3 py-2 align-top font-medium text-foreground">
+      <th scope="row" className={cn('px-3 py-2 align-top', row.changed ? 'font-medium text-foreground' : 'font-normal text-muted-foreground')}>
         <span>{row.label}</span>
         {row.changed && (
           <span className="ml-2 inline-block rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
@@ -119,10 +119,10 @@ function ProposalRowLine({ row }: { row: ProposalRow }) {
           </span>
         )}
       </th>
-      <td className="px-3 py-2 align-top font-mono whitespace-pre-wrap break-all text-muted-foreground">
+      <td className={cn('px-3 py-2 align-top font-mono whitespace-pre-wrap break-all text-muted-foreground', !row.changed && 'opacity-70')}>
         <div className="max-h-40 overflow-y-auto">{formatCellValue(row.current)}</div>
       </td>
-      <td className={cn('px-3 py-2 align-top', row.changed ? 'font-medium text-foreground' : 'text-muted-foreground')}>
+      <td className={cn('px-3 py-2 align-top', row.changed ? 'font-medium text-foreground' : 'text-muted-foreground opacity-70')}>
         <div className="grid gap-1.5">
           {row.removed ? (
             <span data-testid="proposal-row-removed" className="w-fit rounded bg-destructive/10 px-1.5 py-0.5 font-sans text-xs font-medium text-destructive">
@@ -466,6 +466,9 @@ export function AgentProposalsSection({
                   proposedByAgent={imageProposal.agentName}
                   onServiceCreated={async ({ changeId }) => {
                     await markUsed(imageProposal.id, changeId);
+                    // Like the service form: once the change exists, the sheet closes so the person previews
+                    // and approves it in the workspace (Soldeck deploys the image itself once the service is set up).
+                    setImageProposal(null);
                     void refresh();
                   }}
                 />

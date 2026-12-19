@@ -301,8 +301,8 @@ describe('agent proposals store', () => {
     expect(afterWindow.status).toBe('waiting');
 
     // Clean up waiting proposals for both keys via key revocation helper.
-    expect(await dismissWaitingAgentProposalsForKey(harness.pool, { agentKeyId: key })).toBe(5);
-    expect(await dismissWaitingAgentProposalsForKey(harness.pool, { agentKeyId: otherKey })).toBe(1);
+    expect(await dismissWaitingAgentProposalsForKey(harness.pool, { agentKeyId: key })).toHaveLength(5);
+    expect(await dismissWaitingAgentProposalsForKey(harness.pool, { agentKeyId: otherKey })).toHaveLength(1);
   });
 
   it('dismissWaitingAgentProposalsForKey dismisses only waiting proposals for that key across environments', async () => {
@@ -330,15 +330,15 @@ describe('agent proposals store', () => {
       environmentId: dev.environmentId, serviceName: 'api', settings: {},
     });
 
-    const dismissedCount = await dismissWaitingAgentProposalsForKey(harness.pool, { agentKeyId: revokedKey });
-    expect(dismissedCount).toBe(2);
+    const dismissed = await dismissWaitingAgentProposalsForKey(harness.pool, { agentKeyId: revokedKey });
+    expect(dismissed.map(item => item.id).sort()).toEqual([w1.id, w2.id].sort());
     expect((await getAgentProposal(harness.pool, { id: w1.id }))?.status).toBe('dismissed');
     expect((await getAgentProposal(harness.pool, { id: w2.id }))?.status).toBe('dismissed');
     expect((await getAgentProposal(harness.pool, { id: toWithdraw.id }))?.status).toBe('withdrawn');
     expect((await getAgentProposal(harness.pool, { id: other.id }))?.status).toBe('waiting');
 
     // Second call dismisses 0.
-    expect(await dismissWaitingAgentProposalsForKey(harness.pool, { agentKeyId: revokedKey })).toBe(0);
+    expect(await dismissWaitingAgentProposalsForKey(harness.pool, { agentKeyId: revokedKey })).toEqual([]);
     await dismissAgentProposal(harness.pool, { id: other.id });
   });
 
