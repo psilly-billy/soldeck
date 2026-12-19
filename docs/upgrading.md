@@ -2,12 +2,12 @@
 
 Update Soldeck from **Settings → Updates** in the app when you run it with `pnpm start`, or follow the manual steps below to update by hand or go back if something goes wrong. Either path takes about five minutes.
 
-Soldeck notifies you in the sidebar and under **Settings → Updates** when a new release is available; update to tagged releases (such as `v0.1.0-alpha.2`) rather than tracking `main`.
+Soldeck notifies you in the sidebar and under **Settings → Updates** when a new release is available; update to tagged releases (such as `v0.1.0-alpha.4`) rather than tracking `main`.
 
 > **In short**
 > - **From the app:** open **Settings → Updates**, click **Update to <version>**, and confirm. Soldeck waits for running Google Cloud work, stops, backs up its database, installs the signed release, and restarts itself.
 > - **By hand:** back up with `pnpm backup`, stop Soldeck, check out the release tag (`git fetch --tags`, `git merge --ff-only vX`), run `pnpm install --frozen-lockfile`, `pnpm setup:local` and `pnpm doctor`, then run `pnpm start`.
-> - To go back after a database upgrade, stop Soldeck, return to the old code, restore the backup, and answer the take-over question.
+> - To go back after a database upgrade, stop Soldeck, return to the old code, restore the backup, start Soldeck, and answer the take-over question it shows in the browser.
 > - Upgrading never changes the resources or data in your Google Cloud projects.
 
 What changed in each version, with any upgrade notes, is in the [changelog](../CHANGELOG.md) from 0.1.0-alpha.1 on; changes from before the first alpha are in the [pre-release changelog](history/pre-release-changelog.md).
@@ -93,7 +93,7 @@ flowchart TD
   works -->|"Yes"| done["Done"]
   works -->|"No"| old["Stop, return to the old code,<br/>pnpm install --frozen-lockfile"]
   old --> restore["Restore the backup from step 1"]
-  restore --> takeover["pnpm start, answer<br/>the take-over question"]
+  restore --> takeover["pnpm start, then answer the<br/>take-over question in the browser"]
 ```
 
 ### Before you start
@@ -131,12 +131,13 @@ The backup does not include anything Soldeck records after you take it, so back 
 
 ```sh
 git fetch --tags
-git merge --ff-only v0.1.0-alpha.2   # stays on your branch (usually main)
+git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0-alpha.4
+git -c gpg.ssh.allowedSignersFile=.github/allowed_signers merge --ff-only v0.1.0-alpha.4   # stays on your branch (usually main)
 ```
 
-Replace `v0.1.0-alpha.2` with the release you are updating to (see the [releases page](https://github.com/psilly-billy/soldeck/releases)). `git checkout v0.1.0-alpha.2` also works; it leaves you on a "detached HEAD", which Soldeck handles. Do not use `git pull`: it takes you to the newest code on `main`, which may not be released yet.
+Replace `v0.1.0-alpha.4` with the release you are updating to (see the [releases page](https://github.com/psilly-billy/soldeck/releases)). `git checkout v0.1.0-alpha.4` also works; it leaves you on a "detached HEAD", which Soldeck handles. Do not use `git pull`: it takes you to the newest code on `main`, which may not be released yet.
 
-To check that the release is signed, run `git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0-alpha.2`; it prints `Good "git" signature for soldeck-release@users.noreply.github.com`. (Updating from the app checks this against the keys of the version you already run, which is stronger.)
+The first command checks that the release is signed; it prints `Good "git" signature for soldeck-release@users.noreply.github.com`. If it prints anything else, stop and do not merge. A plain `git merge --ff-only` without the `-c` setting still works, but git then prints `error: gpg.ssh.allowedSignersFile needs to be configured` because it cannot check the signature by itself. (Updating from the app checks this against the keys of the version you already run, which is stronger.)
 
 - You can also download the new release and unpack it. If you unpack it into a **new folder**, copy your `.env` file into it and keep the same Docker Compose project name: Compose names the database container and its data volume after the folder, so a folder with another name starts a new, empty database. Add `COMPOSE_PROJECT_NAME=<the old folder name>` to `.env` (for example `COMPOSE_PROJECT_NAME=soldeck`), or give the new folder the old folder's name.
 
@@ -149,7 +150,7 @@ pnpm doctor
 ```
 
 - `--frozen-lockfile` installs exactly the versions in `pnpm-lock.yaml` and stops if the file does not match `package.json`.
-- Run `pnpm setup:local` with Soldeck stopped. It downloads the pinned PostgreSQL image if Docker does not have it yet and recreates the database container when it ran another image; the data stays in its Docker volume.
+- Run `pnpm setup:local` with Soldeck stopped. It downloads the pinned PostgreSQL image if Docker does not have it yet and recreates the database container when it ran another image or when the new version changed the container's settings (it prints `Recreate`); the data stays in its Docker volume.
 - `pnpm doctor` checks Node, pnpm, Docker and the rest against what the new version needs. When the new version changes the schema, it reports, for example, `schema version 64; this checkout expects 65`, with the fix "Restart the worker or web app (pnpm start); they apply migrations at startup, and pnpm start backs the database up first (backups/)". That is expected.
 
 ### 5. Start
@@ -158,8 +159,8 @@ pnpm doctor
 pnpm start
 ```
 
-1. **It builds.** The web app was built from the old files, so `pnpm start` builds it again first: `Soldeck's files changed since it was last built … building it again` (or `Building Soldeck for its first start`), a line every 30 seconds, then `Built in … s`. If the build fails, Soldeck does not start and names the log, `.local/logs/web-build.log`. The usual cause is a skipped `pnpm install`. A `pnpm start` that has to build refuses while another `pnpm start` of the same folder still runs, and names that process.
-2. **It backs up.** When the schema will change, it prints, for example, `Backing up the database before upgrading its schema from version 64 to 65...` and then the file it wrote. If that backup fails, Soldeck does not start and does not change the database; it says why and how to start once without the backup (`SOLDECK_SKIP_BACKUP=1`). See [Before a schema upgrade](backup-and-restore.md#before-a-schema-upgrade). If the database cannot be read at all, it stops with, for example, `Soldeck did not start: the database could not be read (connection refused).`: start the database (`pnpm setup:local`) and try again.
+1. **It backs up.** When the schema will change, it first prints, for example, `Backing up the database before upgrading its schema from version 64 to 65...` and then the file it wrote. If that backup fails, Soldeck does not start and does not change the database; it says why and how to start once without the backup (`SOLDECK_SKIP_BACKUP=1`). See [Before a schema upgrade](backup-and-restore.md#before-a-schema-upgrade). If the database cannot be read at all, it stops with, for example, `Soldeck did not start: the database could not be read (connection refused).`: start the database (`pnpm setup:local`) and try again.
+2. **It builds.** The web app was built from the old files, so `pnpm start` builds it again: `Soldeck's files changed since it was last built … building it again` (or `Building Soldeck for its first start`), a line every 30 seconds, then `Built in … s`. If the build fails, Soldeck does not start and names the log, `.local/logs/web-build.log`. The usual cause is a skipped `pnpm install`. A `pnpm start` that has to build refuses while another `pnpm start` of the same folder still runs, and names that process.
 3. **It upgrades the schema.** The worker applies every missing migration (database update step) as soon as it starts, before anything else; the web app does the same on the first page that needs the database. Each step runs in its own transaction and is recorded, so an interrupted start continues where it left off. It takes a few seconds.
 
 Soldeck refuses two kinds of database instead of changing them: one from a newer version of Soldeck (see [roll back](#if-something-goes-wrong-roll-back)), and one that already has tables but was never set up by Soldeck ("This database already has N tables but was never set up by Soldeck, so Soldeck will not add its own tables to it."), which usually means `DATABASE_URL` points at the wrong database.
@@ -195,7 +196,7 @@ To roll back:
 1. Stop Soldeck.
 2. Switch back to the old code with `git checkout <the commit you noted>` (or return to the old release folder), then run `pnpm install --frozen-lockfile`.
 3. Restore the backup you took in step 1, or the automatic one named `...-before-upgrade-v<N>-...dump`, where N is the schema version of the code you went back to. The commands are in [Restore a backup](backup-and-restore.md#restore-a-backup).
-4. Run `pnpm start` and answer the take-over question: **Yes, this install replaces the original**. See [After a restore or copy: one question](copied-database.md#after-a-restore-or-copy-one-question).
+4. Run `pnpm start`, then open Soldeck in your browser and answer the take-over question it shows on every page: **Yes, this install replaces the original**. From a terminal, `pnpm doctor --take-over` asks the same question. See [After a restore or copy: one question](copied-database.md#after-a-restore-or-copy-one-question).
 
 Anything done in Soldeck after the backup is lost from Soldeck's records. Changes made in Google Cloud meanwhile stay there; Soldeck sees them as changes made outside Soldeck, or stops changing that environment until you decide (see [After a restore or copy](copied-database.md#when-soldeck-stops-changing-an-environment-until-you-decide)).
 

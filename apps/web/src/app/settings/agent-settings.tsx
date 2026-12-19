@@ -38,7 +38,7 @@ function agentAddress(origin: string): string {
 
 /** Codex CLI: it takes the key from an environment variable, not from the command. */
 export function codexCommand(origin: string): string {
-  return `codex mcp add soldeck --url ${agentAddress(origin)} --bearer-token-env-var SOLDECK_AGENT_KEY`;
+  return `codex mcp add soldeck --url ${agentAddress(origin)} --bearer-token-env-var AGENT_KEY_FOR_SOLDECK`;
 }
 
 /** Antigravity CLI (the successor of Gemini CLI). */
@@ -500,10 +500,10 @@ export function AgentSettings({ soldeckOrigin }: {
                   testId="codex-command"
                 />
                 <p className="text-xs text-muted-foreground" data-testid="codex-key-note">
-                  Codex reads the key from a setting of your computer named SOLDECK_AGENT_KEY. Set it to the key above
-                  before you start Codex: on Windows run <code className="font-mono">setx SOLDECK_AGENT_KEY "the key"</code>{' '}
+                  Codex reads the key from a setting of your computer named AGENT_KEY_FOR_SOLDECK. Set it to the key above
+                  before you start Codex: on Windows run <code className="font-mono">setx AGENT_KEY_FOR_SOLDECK "the key"</code>{' '}
                   and open a new terminal; on macOS or Linux add{' '}
-                  <code className="font-mono">export SOLDECK_AGENT_KEY="the key"</code> to your shell profile.
+                  <code className="font-mono">export AGENT_KEY_FOR_SOLDECK="the key"</code> to your shell profile.
                 </p>
 
                 <CopyableSecretBox

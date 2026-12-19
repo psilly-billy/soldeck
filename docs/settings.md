@@ -125,7 +125,7 @@ Run these commands in the repository root.
 | `pnpm doctor` | Checks tools, Google sign-in, database, its password and schema version, install id, and whether the web app and worker are running. Changes nothing, and exits with an error if a check fails. A Docker that does not answer within 90 seconds is reported as such (not as stopped); while the database already answers, that is only a warning. |
 | `pnpm doctor --project <project-id>` | Also checks what your Google account can do in that project. Read-only. |
 | `pnpm doctor --take-over` | After restoring or copying a database, makes this install replace the original. Asks first; `--yes` skips that question. If another install worked on those environments recently, you must type the previous install id in a terminal, even with `--yes`. Changes only the database. See [Multiple installs](multiple-installs.md). |
-| `pnpm access-link` | Prints a new one-time link that links a browser to your Soldeck (works once, for 10 minutes). `--port <port>` for another web port. `--cookie` prints the `Cookie` header for scripts and command-line clients. `--reset` replaces the access key, after which every browser needs a new link. See [Link your browser once](signing-in.md#link-your-browser-once). |
+| `pnpm access-link` | Prints a new one-time link that links a browser to your Soldeck (works once, for 10 minutes). `--port <port>` for another web port. `--cookie` prints the `Cookie` header for scripts and command-line clients. `--reset` replaces the access key, after which every browser needs a new link and all AI agent keys are removed. See [Link your browser once](signing-in.md#link-your-browser-once). |
 | `pnpm backup` | Writes a backup of Soldeck's database to `backups/` and prints how to restore it. Read-only. See [Backup and restore](backup-and-restore.md). |
 | `pnpm dev` | Runs the web app only, with the development server instead of the production build. For work on Soldeck itself: it picks up changes without a build. Pass `pnpm dev --port <port>` to change the port. |
 | `pnpm worker` | Runs the worker only. |
@@ -152,7 +152,7 @@ Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm sta
 
 ## Settings in the app
 
-**Settings** in the sidebar has five sections, and a sixth when it applies. Settings for a single project live on that project's own **Settings** tab.
+**Settings** in the sidebar has six sections, and a seventh when it applies. Settings for a single project live on that project's own **Settings** tab.
 
 - **Google account.** Shows the account Soldeck is signed in as, since when, and where the sign-in is kept. You can click **Sign out**, **Switch account** or **Sign out and revoke Google access on this computer…**. See [Signing in](signing-in.md).
 - **Projects you can no longer reach (N).** Shown only while Soldeck stores projects that Google Cloud no longer shows to this account. See [Projects](project-removal.md#projects-you-can-no-longer-reach).
@@ -162,6 +162,7 @@ Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm sta
 
   These choices save in your browser only. They are for screenshots and people looking at your screen, not for security. The page still loads the values, and anyone using the browser can show them.
 - **Expensive changes.** The amount, in US dollars a month, above which Soldeck asks "Are you sure?" before a change that adds to the estimated fixed charges. The default is $100; 0 asks about every change that adds a fixed charge. Choose **Save amount**. It is saved in Soldeck's database for this whole install and recorded in **Activity**. See [Billing and cost](billing-and-cost.md#asking-before-an-expensive-change).
+- **AI agents.** Connect an AI agent on this computer to read one project and leave Cloud Run service proposals for you to review, or revoke existing agent keys. See [Connect an AI agent to Soldeck](ai-agents.md).
 - **Install.** Shows this install's id with **Copy**, and what to do after restoring or copying a database. See [Multiple installs](multiple-installs.md).
 - **Updates.** Shows the installed version, release channel, when Soldeck last checked for updates, and any newer release with its date and release notes. Click **Check now** to check immediately, or set `SOLDECK_UPDATE_CHECK=off` in `.env` to turn update checks off. See [Upgrade Soldeck](upgrading.md).
 

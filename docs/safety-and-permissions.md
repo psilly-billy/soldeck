@@ -144,6 +144,7 @@ Each environment is either Standard or Protected. You choose when you create it,
 | A deploy to a service | Can take traffic right away | A deploy from Git, pushes included, always arrives as a candidate without traffic. A container image deploy arrives without traffic unless you confirm a warning. |
 | A new Git source | Used as entered | Confirmed by typing the environment name |
 | Database deletion protection | Your choice. Deleting or tearing down a database with it on asks for one more tick: "Database `<name>` has deletion protection on. Turn it off and delete `<name>`." Soldeck then turns it off just before it deletes that database. | Always on. Soldeck never deletes such a database here; switch the environment to Standard first. |
+| AI agent proposals | Allowed, shown as cards on the environment page for you to review and approve | Refused (agents may read a Protected environment, not leave proposals) |
 
 ## Warnings you can confirm
 
@@ -187,6 +188,8 @@ Find both switches on the Settings page under **Privacy on screen**. The account
 
 Only your own user account on this computer: the web server listens on `127.0.0.1`, and every request must carry your access key. How that works, and why you must not put a proxy or tunnel in front of it, is in [Signing in](signing-in.md#only-this-computer-and-only-you-can-reach-soldeck).
 
+You can also create an **agent key** in **Settings → AI agents** for an AI agent on this computer (experimental). An agent key is a different, weaker key: it opens only `/api/agent/mcp`, sees only one project, and can only read a reduced view and leave service proposals that you review and approve yourself. See [Connect an AI agent to Soldeck](ai-agents.md).
+
 ## What can go wrong
 
 | Symptom | What to do |
@@ -201,6 +204,7 @@ Only your own user account on this computer: the web server listens on `127.0.0.
 
 - [How Soldeck works](how-it-works.md): the path of a change and the preview.
 - [Signing in](signing-in.md): your Google sign-in and the access key.
+- [Connect an AI agent to Soldeck](ai-agents.md): experimental agent keys and service proposals.
 - [Access](access.md): roles and service accounts in a project.
 - [Warnings and refusals](warnings-and-refusals.md): every warning you can confirm, and every hard refusal.
 - [SECURITY.md](../SECURITY.md): what Soldeck stores, and how to revoke it.

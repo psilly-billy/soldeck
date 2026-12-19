@@ -27,6 +27,7 @@ Find the page you need: start from the path for what you want to do, or look a p
 | Backups of Soldeck's database | `backups/` in the Soldeck folder; the newest is shown on **System health** | [Back up and restore](backup-and-restore.md) |
 | The records bucket | One private bucket per Google Cloud project, `<project-id>-soldeck-state` | [Where state and records are kept](how-it-works.md#where-state-and-records-are-kept) |
 | The access key | `%LOCALAPPDATA%\Soldeck` on Windows, `~/Library/Application Support/Soldeck` on macOS, `~/.config/soldeck` elsewhere | [Link your browser once](signing-in.md#link-your-browser-once) |
+| Agent keys | `agents.json` in the same private settings folder as the access key (hashes only; removed if you reset the access key) | [Connect an AI agent to Soldeck](ai-agents.md) |
 | Logs of Soldeck | The terminal where `pnpm start` runs (lines start with `[web]` or `[worker]`); the last build's output in `.local/logs/web-build.log` | [Worker startup lines and logs](fix-starting.md#worker-startup-lines-and-logs) |
 | Logs of your services and jobs | The **Logs & Metrics** tab of a service, and the run history of a job | [Logs and metrics](services.md#logs-and-metrics) |
 
@@ -59,6 +60,7 @@ Find the page you need: start from the path for what you want to do, or look a p
 | [Read the project map](project-map.md) | The diagram of a project and how to read it |
 | [Blueprints: launch a ready-made set of resources](blueprints.md) | The four ready-made sets of resources and what each creates |
 | [Work with resources Soldeck did not create](existing-resources.md) | External resources, taking over a service, another install's resources, outside changes |
+| [Connect an AI agent to Soldeck](ai-agents.md) | Experimental: connect a local AI agent over MCP to read one project and propose Cloud Run service changes |
 
 ## Running Soldeck
 
@@ -137,5 +139,5 @@ Short records of why Soldeck is built the way it is.
 - [README](../README.md): what Soldeck is, at a glance.
 - [Security](../SECURITY.md): the security policy: how Soldeck acts, what it stores, sign out and revoke, reporting a vulnerability.
 - [Contributing](../CONTRIBUTING.md): development setup, tests, conventions, and how to write docs and retake screenshots.
-- [AGENTS.md](../AGENTS.md): the rules for AI coding agents.
+- [AGENTS.md](../AGENTS.md): the rules for AI coding agents working on this repository (for connecting an AI agent to your running Soldeck, see [Connect an AI agent to Soldeck](ai-agents.md)).
 - [Changelog](../CHANGELOG.md)

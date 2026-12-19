@@ -82,7 +82,7 @@ Other users and programs on your computer can also reach `127.0.0.1`. So Soldeck
 | Open a browser tab anyway | `pnpm start --open` |
 | Never open a browser | `pnpm start --no-open`, or `SOLDECK_OPEN_BROWSER=0` in `.env`. Nothing is opened where there is no desktop (over SSH, in CI, or on Linux without a display). |
 | Print a new one-time link | `pnpm access-link` in the Soldeck folder |
-| Replace the key | `pnpm access-link --reset`. Every browser then needs a new link. |
+| Replace the key | `pnpm access-link --reset`. Every browser then needs a new link, and all AI agent keys are removed right away. |
 | Call Soldeck from a script | `curl -H "Cookie: $(pnpm --silent access-link --cookie)" http://127.0.0.1:3000/api/health`. Send the cookie only to a port where your Soldeck runs: whatever listens there receives the key. |
 
 **The page "Link this browser to Soldeck".** You see it in a browser that has no key: another browser or profile, a private window, after clearing cookies, or under the other name (`localhost` and `127.0.0.1` count as two sites). It is the same page however you arrive, also from a one-time link that was already used or is too old. Once the browser is linked you go on to the page you asked for.
@@ -95,6 +95,8 @@ Other users and programs on your computer can also reach `127.0.0.1`. So Soldeck
 **Where the key lives.** One key per user account, shared by every Soldeck you run, so a second Soldeck on another port needs no second link. It is in your settings folder: `%LOCALAPPDATA%\Soldeck` on Windows, `~/Library/Application Support/Soldeck` on macOS, `~/.config/soldeck` elsewhere (`SOLDECK_ACCESS_DIR` moves it). It is not a password you choose and there is nothing to remember. `pnpm start` and `pnpm doctor` never send the key: they ask whatever listens on the port to prove it holds the same key, and then sign their request.
 
 **What it protects against.** It keeps out other users of the computer and their programs. It does not keep out software running as you. Do not open local web pages you did not start yourself in the same browser, because browsers send cookies to every port of `127.0.0.1`. The full threat model is in [Security: who can reach Soldeck](security-access.md#who-can-reach-soldeck); the design is [ADR 0008](adr/0008-access-key-for-the-local-port.md).
+
+**Agent keys are different and weaker.** An agent key created under **Settings → AI agents** is not Soldeck's access key: it opens only `/api/agent/mcp`, sees only one project, and can only read a reduced view and leave service proposals for you to review. Agent keys are stored as SHA-256 hashes in `agents.json` next to the access key, and `pnpm access-link --reset` removes all of them right away. See [Connect an AI agent to Soldeck](ai-agents.md).
 
 ## Only this computer, and only you, can reach Soldeck
 

@@ -147,6 +147,17 @@ See [Deploys from GitHub](github-deploys.md).
 
 See [Launch a blueprint](blueprints.md).
 
+## AI agents (experimental)
+
+- **Experimental, with three tested tools.** Tested with Claude Code, Codex CLI and Antigravity CLI. Other MCP-over-HTTP clients that send an `Authorization: Bearer` header should work, but are untested.
+- **Cloud Run services only, with a short list of settings.** An agent can propose CPU, memory, 0 to 2 minimum instances, 1 to 10 maximum instances, port, internal or authenticated ingress, and up to 50 plain variables per call. For a new service only, it can propose an image from the project's own Artifact Registry (not pull-through repositories, other projects or public registries).
+- **No new code on an existing service.** An agent cannot deploy a new image to an existing service, cannot set a service to **Public** (open without sign-in), cannot attach databases, buckets or secrets, and cannot leave proposals in Protected environments.
+- **Narrow scope.** Rollbacks, databases, buckets, jobs, secrets, IAM access, deletes, teardowns, adoption, blueprints, multiple projects per key and remote access are not included.
+- **Proposal limits.** At most 5 waiting proposals and 20 proposals per rolling hour per key.
+- **Not a wall against local shell agents.** An agent that can run commands on your computer can still run `gcloud` or read Soldeck's own access key, and an agent that can push to a GitHub branch Soldeck deploys automatically can trigger a deploy without a proposal card. Everything an agent reads goes to its AI provider.
+
+See [Connect an AI agent to Soldeck](ai-agents.md).
+
 ## Planned
 
 These are intended, with no dates:

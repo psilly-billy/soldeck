@@ -83,7 +83,7 @@ function stubFetch(handler: (url: string, init?: RequestInit) => Response | Prom
 describe('Settings -> AI agents helpers', () => {
   test('builds the exact Claude Code command for the current address', () => {
     expect(codexCommand('http://127.0.0.1:4123/')).toBe(
-      'codex mcp add soldeck --url http://127.0.0.1:4123/api/agent/mcp --bearer-token-env-var SOLDECK_AGENT_KEY',
+      'codex mcp add soldeck --url http://127.0.0.1:4123/api/agent/mcp --bearer-token-env-var AGENT_KEY_FOR_SOLDECK',
     );
     expect(antigravityCommand('http://127.0.0.1:4123/', SAMPLE_SECRET_KEY)).toBe(
       `agy mcp add --header "Authorization: Bearer ${SAMPLE_SECRET_KEY}" soldeck http://127.0.0.1:4123/api/agent/mcp`,

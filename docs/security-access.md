@@ -39,6 +39,8 @@ A request Soldeck accepts acts as you. So Soldeck serves only the computer it ru
 | Where it is not | Not in the database or `.env`, and never logged. |
 | When it cannot be read | If the key file cannot be read or created, Soldeck refuses every request (HTTP 503) and writes the reason to its terminal. |
 
+An **agent key** (**Settings → AI agents**) is a separate, weaker key kept as a SHA-256 hash in `agents.json` in the same private folder: it opens only `/api/agent/mcp`, refuses browser headers and cookies, sees one project, and is deleted by `pnpm access-link --reset`. See [Connect an AI agent to Soldeck](ai-agents.md).
+
 ### Every address is checked first
 
 - The host and key check is one function. It is called for every page, API route, file the pages load, error and redirect.

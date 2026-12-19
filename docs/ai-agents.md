@@ -1,0 +1,207 @@
+# Connect an AI agent to Soldeck
+
+This page helps you connect an AI agent on your computer to Soldeck (experimental), review the service proposals it leaves, and disconnect it when you want.
+
+> **In short**
+> - An AI agent on this computer connects to Soldeck with its own key, for one Google Cloud project, using MCP (Model Context Protocol, the common way AI agent tools connect to other programs).
+> - The agent can read a reduced view of that project and leave proposals for Cloud Run services. A proposal changes nothing and blocks nothing.
+> - Review each proposal card on the environment page, then click **Use this proposal** to open the usual form and approve it yourself, or click **Dismiss**.
+> - This is not a barrier against an agent that can run commands on your computer: such an agent can still run `gcloud` or read Soldeck's own access key.
+> - Tested with Claude Code, Codex CLI and Antigravity CLI. Revoke a key in **Settings → AI agents** at any time; resetting Soldeck's access key removes all agent keys.
+
+## What this is (experimental)
+
+Soldeck has a first, experimental way for an AI agent on your computer to work through Soldeck instead of changing Google Cloud on its own. Because it is experimental, its tools and limits may change in later releases.
+
+This guide is for connecting an AI agent to your running Soldeck. For the rules followed by AI coding agents working on Soldeck's own repository, see [AGENTS.md](../AGENTS.md).
+
+**What an agent can do**
+
+- Read the applications, environments and main settings of managed resources in the one project its key is for.
+- Read plain environment variable values or recent service logs, only if you ticked those options for its key.
+- Leave a proposal to create a new Cloud Run service or change settings on an existing one, in a Standard environment.
+- Withdraw a waiting proposal it left, and check what became of one (and once used, the status of your change).
+
+**What an agent cannot do**
+
+- Start, approve or block any change, deploy or teardown.
+- Put new code (a new container image) on an existing service.
+- Leave proposals in a Protected environment (it can only read one).
+- Make a service open to anyone without signing in (only you can choose **Public** in the form).
+- Change who may call a service, attach databases or buckets, or work with databases, buckets, jobs, secrets, IAM roles, APIs, rollbacks, deletes, teardowns, adoption, blueprints, other projects or remote access.
+
+## Before you start
+
+- Start Soldeck (`pnpm start`), sign in with Google in your browser, and add at least one project (**Connect an agent** stays disabled until you have a project).
+- **Tested tools:** Claude Code, Codex CLI and Antigravity CLI (the successor to Gemini CLI). Other tools that speak MCP over HTTP (`POST` with JSON answers, no event stream and no session state) and can send an `Authorization: Bearer <key>` HTTP header (extra metadata sent with each request) should work, but are untested. Soldeck speaks MCP versions `2026-07-28`, `2025-11-25`, `2025-06-18` and `2025-03-26`.
+
+## Connect an agent
+
+1. Open **Settings** in the sidebar and scroll to **AI agents**.
+2. Click **Connect an agent**.
+3. Fill in **Agent name** (1 to 40 plain characters, shown on proposals and in **Activity**).
+4. Choose one **Project**. The key sees only that project.
+5. Under **Optional read access**, choose whether to tick either box (both start off):
+   - **May read variable values**: exposes plain environment variable values on services and jobs to the agent, and therefore to its AI provider. Secret values are never shared.
+   - **May read logs**: lets the agent read up to 200 recent log lines of a service (up to 24 hours back). Log lines go to the agent's AI provider and can hold text written by people or programs that called your service.
+6. Click **Create key**.
+7. Copy the key or command from **Agent key created** right away. Soldeck shows the key once (it starts with `soldeck_agent_`) and cannot show it again, because it stores only a SHA-256 hash (a one-way fingerprint) of the key. Click **Done** when finished.
+
+### Setup commands for tested tools
+
+Replace `<address>` with the address Soldeck is open at in your browser (for example `http://127.0.0.1:3000`), and `<key>` with the key Soldeck showed. **Agent key created** fills both in for you with a **Copy command** button for each tool.
+
+**Claude Code**
+
+```sh
+claude mcp add --transport http soldeck <address>/api/agent/mcp --header "Authorization: Bearer <key>"
+```
+
+**Codex CLI**
+
+```sh
+codex mcp add soldeck --url <address>/api/agent/mcp --bearer-token-env-var AGENT_KEY_FOR_SOLDECK
+```
+
+Codex does not take the key in the command. It reads it from an environment variable (a named setting on your computer) called `AGENT_KEY_FOR_SOLDECK`. Set it before starting Codex:
+
+- On Windows, run `setx AGENT_KEY_FOR_SOLDECK "<key>"` and open a new terminal.
+- On macOS or Linux, add `export AGENT_KEY_FOR_SOLDECK="<key>"` to your shell profile (such as `~/.zshrc` or `~/.bashrc`) and open a new terminal.
+
+**Antigravity CLI (replaces Gemini CLI)**
+
+```sh
+agy mcp add --header "Authorization: Bearer <key>" soldeck <address>/api/agent/mcp
+```
+
+### Keep the key out of git, and know where it is saved
+
+- Run the command so the connection is saved in your own user settings on this computer. Never put an agent key in a project's `.mcp.json` file, because that file is committed to git.
+- Running a command with `<key>` saves it in your terminal's command history, and the agent tool writes it into its own settings files and any backups of them. For Codex CLI, `AGENT_KEY_FOR_SOLDECK` is stored in your shell profile or Windows user environment settings.
+- Revoking the key in **Settings → AI agents** makes every saved copy useless right away.
+
+## Review a proposal on the environment page
+
+A proposal is an inert note stored in Soldeck: "create service X with these settings" or "change these settings on service X". Leaving one changes nothing in Google Cloud, writes no resource settings, creates no change, turns on no API and takes no lock, so it never blocks your deploys or edits.
+
+Waiting proposals appear in cards above the tabs on the environment page, refreshed every 15 seconds while the tab is open.
+
+### How to read a proposal card
+
+- **Header**: `AI agent <name> proposes: service <service>`, `New service` or `Change to an existing service`, and when it was left.
+- **Settings table**: columns **Setting**, **Current value** and **Proposed value**. It shows every allowed setting (changed or not), marks changed rows **Changed** and removed variables **Variable removed**, shows plain variable values in full on your screen, and shows the full image address for a new service with an image.
+- **Marked risky rows**: rows that need a careful look show a warning and a plain sentence:
+  - **Image** (new service only): "New code: approving runs this image with this service's access. It comes from this project's registry, and Soldeck has not checked what is in it."
+  - Higher **CPU**, **Memory**, **Minimum instances** or **Maximum instances** on an existing service: "Can cost more."
+  - **Minimum instances** above 0 on a new service: "Instances that always run cost money even without traffic."
+  - **Who can reach it** set to reachable from the internet: "Reachable from the internet."
+  - A removed variable: "Removes this variable: check the service does not need it."
+  - A changed or added variable whose name or value looks like an address, destination or credential (for example a URL, host name, IP address, file path or a name with `URL`, `HOST`, `KEY`, `TOKEN`, `SECRET` or `WEBHOOK`): "A variable value the service will use: check where it points."
+- **Agent note**: shown last as plain text under **The agent's own words (not checked by Soldeck)**.
+
+### Use or dismiss a proposal
+
+- **Use this proposal**: Soldeck checks again right at the click that the service and environment have not changed.
+  - For an existing service, or a new service without an image, it opens the usual service form filled in. Review or edit anything you want, then save and approve it as your own change through Soldeck's normal preview and approval flow.
+  - For a new service with an image, it opens the container image deploy form in a side panel (**Review proposed service `<name>`**) filled in, with a warning banner **Proposed by AI agent `<name>`** showing the full image address. Nothing happens until you click **Deploy**, and in an environment that reviews changes you still preview and approve the setup in the workspace.
+  - The proposal is marked used only after your save succeeds. **Activity** records the proposal and your action under your own Google account. (When a project is disconnected, **Use this proposal** is disabled until you reconnect it.)
+- **Dismiss**: removes the waiting proposal without changing anything, and records the dismissal in **Activity**.
+
+### When a card says Out of date
+
+A card shows **Out of date** and **Something changed since the agent looked**, and hides **Use this proposal**, when:
+
+- the environment became Protected after the proposal was left;
+- for a new service, that name is now in use or still listed by another resource in the environment;
+- for an existing service, the service was deleted or recreated, its stored settings changed, or an earlier change to it did not finish;
+- the agent withdrew or replaced the proposal right before you clicked **Use this proposal**.
+
+Click **Dismiss**, and ask the agent to look again if you still want a change.
+
+## Revoke a key or reset the access key
+
+1. Open **Settings → AI agents**.
+2. Click **Revoke** next to the key, then **Revoke key**.
+
+The key stops working on the next request, and any waiting proposals from it are dismissed right away. Both are recorded in **Activity**.
+
+Agent keys are stored as SHA-256 hashes in `agents.json` in your private settings folder next to the access key, not in Soldeck's database, so restoring an older database backup cannot bring a revoked key back.
+
+Resetting Soldeck's access key (`pnpm access-link --reset`) deletes `agents.json` and removes all agent keys right away. Waiting proposals from those keys disappear from environment pages immediately; create new agent keys afterwards if needed.
+
+## What this does not protect against
+
+- **An agent that can run commands on your computer.** Tools with shell access run as your operating-system user, so they can run `gcloud`, read your Google sign-in or read Soldeck's own access key. For such an agent, Soldeck is the reviewable path you tell it to use, not a barrier. (It still restricts an MCP client without terminal access, or an agent that stays inside its MCP tools.)
+- **Pushing to an auto-deployed GitHub branch.** An agent that can push to a branch Soldeck deploys automatically can trigger a deploy without a proposal card.
+- **Your AI provider.** Everything the agent reads through Soldeck (names, settings, and if ticked, plain variable values and log lines) goes to the AI provider behind it.
+- **Text from outside (prompt injection).** Log lines, resource names and Google messages can contain text written by others trying to give the agent hidden instructions. Soldeck labels those fields as data rather than instructions and keeps logs off by default; through MCP alone, an agent can at worst leave up to 5 inert proposals, which still depends on you reading them.
+- **Approving without reading.** If you click **Use this proposal** and approve without checking the table and marked rows, the review step cannot stop a mistake.
+
+## Reference
+
+### Tools the agent can call
+
+Every agent key sees six MCP tools at `POST <address>/api/agent/mcp`:
+
+| Tool | What it does |
+|---|---|
+| `list_environments` | Lists the key's project, applications and environments (id, name, Standard or Protected, status, resource count). |
+| `get_environment` | Lists managed services, jobs, databases, buckets and secrets in one environment with their main settings. Secrets appear by name only; variable values appear only if **May read variable values** was ticked. |
+| `get_service_logs` | Reads 1 to 200 recent log lines of one Cloud Run service (1 to 24 hours back; `all`, `warnings` or `errors`). Works only if **May read logs** was ticked. |
+| `propose_service` | Leaves a proposal for a new or existing Cloud Run service. Changes nothing and reserves nothing. |
+| `withdraw_proposal` | Takes back a waiting proposal this key left. |
+| `get_proposal` | Shows what became of a proposal this key left (`waiting`, `withdrawn`, `replaced`, `dismissed` or `used`) and, once used, your change's status. Never returns why a change failed. |
+
+### What an agent can never read
+
+- Secret values (secrets appear by name only), database passwords, Soldeck's access key, other agent keys or approval tokens.
+- Your Google account's email address (replaced with `you` everywhere in tool answers, log lines included).
+- Other Google Cloud projects (ids from other projects answer the same as missing ones).
+- OpenTofu change previews (plan text), failed change error text, Activity entries, container images or job commands and arguments.
+- Plain variable values or service logs, unless you ticked those options for that key.
+
+### Limits and allowed proposal fields
+
+- **Per key:** at most 5 waiting proposals at once, and at most 20 proposals created per rolling hour (all statuses). A newer proposal for the same service replaces the older waiting one (and counts toward the hourly limit).
+- **No new code on an existing service:** proposing an `image` for an existing service is refused, because putting new code on a service is a deploy you start yourself in Soldeck.
+- **Protected environments:** readable, but take no proposals.
+- **Other refusals:** a disconnected or deleted project; an existing service not set up in Google Cloud yet or with an unfinished change; a new service name still listed by another resource; or an edit that changes nothing.
+
+A proposal may hold only these fields (any other field is refused):
+
+| Field | Allowed values |
+|---|---|
+| `serviceName` | 1 to 48 lowercase letters, numbers or hyphens, starting with a letter and ending with a letter or number. |
+| `cpu`, `memory` | `cpu`: `1` or `2`. `memory`: `512Mi`, `1Gi`, `2Gi` or `4Gi` (`4Gi` requires 2 CPUs). |
+| `minInstances`, `maxInstances` | `minInstances`: `0` to `2`. `maxInstances`: `1` to `10`. (You can still choose higher values in the form.) |
+| `port` | Whole number from `1` to `65535`. |
+| `ingress` | Who can reach the service: `public` (from the internet, callers need Google Cloud permission; **Authenticated** in the form) or `private` (**Internal**, inside the project's network only). Cannot set **Public** (open without sign-in). |
+| `variables`, `removeVariables` | Up to 50 plain variables per call, each value up to 4,096 characters of plain text (no control, invisible or text-direction characters). `removeVariables` is for existing services only. |
+| `image` | New service only, from this project's own Artifact Registry (Google Cloud's storage for container images): `REGION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE` with a tag or digest. Pull-through repositories (`soldeck-ghcr`, `soldeck-quay`), other projects and public registries are refused. Checked by text only, without contacting Google. |
+| `note` | Optional plain text, up to 500 characters and 5 lines. |
+
+## If it does not connect
+
+Every refusal below comes from Soldeck's agent address (`/api/agent/mcp`) or its tools:
+
+| Status / code | Message | Cause and fix |
+|---|---|---|
+| `401` `agent_key_required` | "This address needs an agent key: Authorization: Bearer `<key>`." | No `Authorization` header was sent. Re-run the setup command. For Codex CLI, check `AGENT_KEY_FOR_SOLDECK` is set in that terminal. |
+| `401` `agent_key_invalid` | "This agent key is not valid. It may have been revoked, or the access key was reset." | Key is mistyped, revoked or removed by an access-key reset (or `agents.json` cannot be read, for example open permissions on macOS/Linux). Create a new key in **Settings → AI agents**. |
+| `403` `agent_door_browser` | "The agent address takes an agent key and nothing else: no cookie, no Origin, no Sec-Fetch headers, no Soldeck signature." | Request carried a `Cookie`, `Origin`, `Sec-Fetch-*` or Soldeck signature header. Do not open `/api/agent/mcp` in a browser, and make sure the MCP client sends no cookie or `Origin`. |
+| `403` `agent_key_not_here` | "This address does not take an Authorization header. An agent key opens the agent address only." | Request went to another address, or `/api/agent/mcp` with a trailing slash, query string or wrong case. Soldeck matches `/api/agent/mcp` literally. |
+| `405` `agent_door_method` | "The agent address accepts POST only." | Client sent `GET`, `DELETE` or another method. Soldeck has no event stream or session; some MCP clients probe with `GET` and ignore `405` when `POST` works. |
+| `403` (host) or connection refused | "Open Soldeck at http://127.0.0.1 or http://localhost on this computer." | Soldeck listens on `127.0.0.1` only and accepts `127.0.0.1`, `localhost` or `[::1]` as `Host`. Check `pnpm start` is running and `<address>` has the right port. |
+| `400` (`-32022`) | "Unsupported protocol version" | Client sent an unsupported `MCP-Protocol-Version` header. Supported: `2026-07-28`, `2025-11-25`, `2025-06-18`, `2025-03-26`. |
+| Tool error | "Soldeck is not signed in to Google, or the Google account changed. Ask the person to open Soldeck and sign in." | Nobody is signed in in Soldeck, or `gcloud` switched accounts. Open Soldeck in your browser and sign in or confirm the account. |
+| Tool error | "The project this key is for is not available to the Google account Soldeck is signed in as." | The signed-in Google account cannot reach that project. Sign in with an account that can, or create a key for a reachable project. |
+| Tool error | "This key may not read logs. The person can make a key that may, in Soldeck." | **May read logs** was not ticked for this key. Create a new key with **May read logs** ticked (existing keys cannot be edited). |
+
+## Related pages
+
+- [Safety and permissions](safety-and-permissions.md): reviewing and approving changes, Protected environments and who can reach Soldeck.
+- [Sign in, and link your browser to Soldeck](signing-in.md): how Soldeck's access key works and how `pnpm access-link --reset` replaces it.
+- [Security: who can reach Soldeck](security-access.md): the full local-access model.
+- [Known limits](known-limits.md): what Soldeck and its experimental AI agent support do not do.
+- [Warnings and refusals](warnings-and-refusals.md): hard refusals and overridable warnings.
+- [AGENTS.md](../AGENTS.md): rules for AI coding agents working on Soldeck's own repository.
