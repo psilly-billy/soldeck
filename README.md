@@ -8,9 +8,9 @@ Why it exists, in the author's words: [Why I built Soldeck](https://psilly-billy
 
 ## See it in action
 
-| [![Video: Soldeck explained in one minute](docs/images/video-explainer.jpg)](https://psilly-billy.github.io/soldeck-media/explainer.mp4) | [![Video: from nothing to a running app](docs/images/video-first-app.jpg)](https://psilly-billy.github.io/soldeck-media/first-app.mp4) | [![Video: your AI agent proposes, you decide](docs/images/video-agent.jpg)](https://psilly-billy.github.io/soldeck-media/agent.mp4) |
+| [![Video: Soldeck explained in one minute](docs/images/video-explainer.jpg)](https://youtu.be/uXe7_5W2K-8) | [![Video: from nothing to a running app](docs/images/video-first-app.jpg)](https://youtu.be/MSU506TBQZo) | [![Video: your AI agent proposes, you decide](docs/images/video-agent.jpg)](https://youtu.be/O4aICmdTB00) |
 | :-: | :-: | :-: |
-| [What Soldeck is](https://psilly-billy.github.io/soldeck-media/explainer.mp4) (1 min) | [From nothing to a running app](https://psilly-billy.github.io/soldeck-media/first-app.mp4) (1.5 min) | [Your AI agent proposes, you decide](https://psilly-billy.github.io/soldeck-media/agent.mp4) (1.5 min) |
+| [What Soldeck is](https://youtu.be/uXe7_5W2K-8) (1 min) | [From nothing to a running app](https://youtu.be/MSU506TBQZo) (1.5 min) | [Your AI agent proposes, you decide](https://youtu.be/O4aICmdTB00) (1.5 min) |
 
 ## Is Soldeck for you?
 
