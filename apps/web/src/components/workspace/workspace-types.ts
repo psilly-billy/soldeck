@@ -7,6 +7,7 @@ import type { ActivityCategory } from '@/lib/audit-labels';
 import type { DatabaseDeletionBackup } from '../../../../../packages/core/src/database-deletion';
 import type { ArchitectureSummary } from '@/lib/architecture-summary';
 import type { InventoryCoverageSummary } from '../../../../../packages/db/src/external-resources';
+import type { RecordsCopyStatus } from '../../../../../packages/db/src/environment-records';
 import type {
   MapView,
   ResourceKindFilter,
@@ -143,6 +144,12 @@ export interface WorkspaceValue {
   /** Non-empty when the cost scan list could not be loaded. */
   auditsError?: string;
   auditEntries: AuditLogEntry[];
+  /**
+   * The Environment's "Records copy" line, from the poll: it follows the worker's writes while the
+   * page stays open. Null until the first poll or when the server did not say. Optional only so
+   * hand-built test values compile.
+   */
+  recordsCopy?: RecordsCopyStatus | null;
 
   /** Everything that progresses over time, newest first, in one shape. */
   liveItems: LiveItem[];

@@ -16,6 +16,8 @@ export interface SnapshotSections {
   deployments?: { deployments: unknown[]; sources?: unknown[]; protectionNames?: Record<string, string>; nextCursor?: string };
   teardowns?: unknown[];
   operations?: unknown[] | null;
+  /** The "Records copy" line; left out when not given, like a server from before that section. */
+  recordsCopy?: unknown;
 }
 
 /** The sections as they travel, with `digests` when given. */
@@ -29,6 +31,7 @@ export function workspaceWire(sections: SnapshotSections = {}, digests: Record<s
     digests,
     managed: sections.managed ?? [], changes, changesInFlight, ownershipChanges: sections.ownershipChanges ?? [],
     deployments: { ...history, deployments }, deploymentsInFlight, teardowns: sections.teardowns ?? [], operations, operationsInFlight,
+    ...(sections.recordsCopy === undefined ? {} : { recordsCopy: sections.recordsCopy }),
   };
 }
 

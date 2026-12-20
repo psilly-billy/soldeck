@@ -26,10 +26,6 @@ vi.mock('@/components/services/github-deploy-form', () => ({
     <div data-testid="deploy-form">{environmentId}:{githubSetup ?? 'none'}</div>
   ),
 }));
-// The records-copy line reads the database on the server (an async component); its own test is tests/records-copy-ui.test.tsx.
-vi.mock('@/components/records-copy/records-copy-line-server', () => ({
-  RecordsCopyLine: ({ environmentId }: { environmentId: string }) => <div data-testid="records-copy-line">{environmentId}</div>,
-}));
 vi.mock('@/components/workspace/workspace', () => ({
   Workspace: (props: { disconnected?: boolean; environments?: unknown[] }) => {
     workspaceMock(props);
@@ -112,7 +108,6 @@ describe('canonical environment workspace', () => {
     render(await EnvironmentWorkspacePage({ params: params({ id: 't-1', envId: 'env-1' }), searchParams: params({}) }));
     expect(screen.getByTestId('workspace').textContent).toBe('connected');
     expect(workspaceMock).toHaveBeenCalledWith(expect.objectContaining({ environments: listed }));
-    expect(screen.getByTestId('records-copy-line').textContent).toBe('env-1');
   });
 
   it('maps legacy tab query params onto initialLocation when rendering the environment workspace', async () => {

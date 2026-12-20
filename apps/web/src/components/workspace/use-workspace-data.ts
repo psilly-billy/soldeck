@@ -33,6 +33,7 @@ import {
 } from './workspace-context-model';
 import { ACTIVE_DEPLOYMENT_STATES, ACTIVE_OPERATION_STATES } from '@/lib/active-states';
 import { useReportWorkerStatus, type WorkerStatus } from '../worker-status';
+import type { RecordsCopyStatus } from '@soldeck/db';
 
 /**
  * Everything the workspace reads, kept fresh by one poll loop: the snapshot of Managed Resources and
@@ -72,6 +73,7 @@ export function useWorkspaceData({ target, base, targetPath, initialExternalReso
   const [auditsError, setAuditsError] = useState('');
   const [auditEntries, setAuditEntries] = useState<AuditLogEntry[]>(initialAuditEntries);
   const [workerStatus, setWorkerStatus] = useState<WorkerStatus>();
+  const [recordsCopy, setRecordsCopy] = useState<RecordsCopyStatus | null>(null);
   // The poll carries the worker's status: the app shell then needs no health read of its own.
   // `unknown` leaves the shell's own read in charge.
   useReportWorkerStatus(workerStatus === 'unknown' ? undefined : workerStatus);
@@ -205,6 +207,7 @@ export function useWorkspaceData({ target, base, targetPath, initialExternalReso
       keepIfEqual(setDeploymentSources, history.sources);
       keepIfEqual(setTeardowns, nextTeardowns);
       setWorkerStatus(snapshot.worker);
+      keepIfEqual(setRecordsCopy, snapshot.recordsCopy);
       // The server sends this project's newest Operations; null when they could not be read (keep what is shown).
       const targetOperations = snapshot.operations
         ?.filter(operation => operation.cloudTargetId === target.id).slice(0, 40);
@@ -283,7 +286,7 @@ export function useWorkspaceData({ target, base, targetPath, initialExternalReso
     ready, loadError, managed, external, architecture, architectureSummary, inventoryCoverage, architectureReady,
     architectureError, inventoryReady, inventoryError, lastSyncedAt, changes, ownershipChanges, deployments,
     deploymentHistoryCursor, deploymentProtectionNames, deploymentSources, teardowns, operations, setOperations,
-    audits, setAudits, auditsReady, auditsError, auditEntries,
+    audits, setAudits, auditsReady, auditsError, auditEntries, recordsCopy,
     refreshInventory, loadInventory, loadAudits, loadSlow, refresh,
     lifetime, liveWorkRef, auditsActiveRef, auditRequestRef, syncActiveRef, operationsActiveRef, seenResources,
   };

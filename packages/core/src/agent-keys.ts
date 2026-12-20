@@ -8,6 +8,13 @@
  *   database backup cannot bring a revoked key back. Resetting the access key deletes this file.
  * - Only the SHA-256 of a key is stored. The key itself is returned once, when it is made.
  * - The file is read on every check, so a revoked key stops at once.
+ * - The folder is shared by every Soldeck this user runs on this computer (one access key per
+ *   user), so each key names the install it belongs to by that install's web port, as the access
+ *   cookie does (`soldeck_access_<port>`): an install lists, accepts and revokes only its own keys.
+ *   A key from before this has no port. It belongs to the install whose database holds its project,
+ *   which claims it (`claimAgentKeys`) the first time it reads its keys with the database at hand;
+ *   until then the checks in front of the agent address let it through, and the agent address
+ *   itself takes it only once claimed (apps/web/src/agent/door.ts).
  *
  * Node only (it reads and writes files): import it by path, like local-access-key.ts.
  */
@@ -36,9 +43,19 @@ export interface AgentKeyRecord {
    * Older records do not have it.
    */
   setUpIn?: AgentToolId;
+  /**
+   * The web port of the Soldeck the key belongs to. Keys from before installs were told apart do
+   * not have it until their install claims them (`claimAgentKeys`).
+   */
+  port?: number;
 }
 
-export type AgentKeySummary = Omit<AgentKeyRecord, 'keyHash'>;
+export type AgentKeySummary = Omit<AgentKeyRecord, 'keyHash' | 'port'>;
+
+/** The web port of the Soldeck asking, or null when it does not know it yet: then no key is its own. */
+export type AgentKeyPort = number | null;
+
+const isPort = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 65_535;
 
 export interface NewAgentKey {
   name: string;
@@ -79,8 +96,12 @@ function isRecord(value: unknown): value is AgentKeyRecord {
     && typeof entry.mayReadVariableValues === 'boolean' && typeof entry.mayReadLogs === 'boolean'
     && typeof entry.keyHash === 'string' && HASH_PATTERN.test(entry.keyHash)
     && typeof entry.createdAt === 'string'
-    && (entry.setUpIn === undefined || isAgentToolId(entry.setUpIn));
+    && (entry.setUpIn === undefined || isAgentToolId(entry.setUpIn))
+    && (entry.port === undefined || isPort(entry.port));
 }
+
+/** The keys of the install on `port`. */
+const own = (port: AgentKeyPort) => (record: AgentKeyRecord) => port !== null && record.port === port;
 
 /**
  * The stored keys. No file: none. Held to the access key's standard (local-access-key.ts): the
@@ -108,6 +129,7 @@ function readRecords(folder: string): AgentKeyRecord[] {
       id: entry.id, name: entry.name, projectId: entry.projectId, mayReadVariableValues: entry.mayReadVariableValues,
       mayReadLogs: entry.mayReadLogs, keyHash: entry.keyHash, createdAt: entry.createdAt,
       ...(entry.setUpIn ? { setUpIn: entry.setUpIn } : {}),
+      ...(entry.port !== undefined ? { port: entry.port } : {}),
     }));
   } catch (error) {
     throw new AgentKeyError('The agent keys file is damaged. Delete it or reset the access key.', { cause: error });
@@ -129,51 +151,82 @@ function writeRecords(folder: string, records: AgentKeyRecord[]): void {
 }
 
 function summary(record: AgentKeyRecord): AgentKeySummary {
-  const { keyHash: _hash, ...rest } = record;
+  const { keyHash: _hash, port: _port, ...rest } = record;
   return rest;
 }
 
-/** Makes a key. The key is in the answer once and is never stored; the record holds its hash. */
-export function createAgentKey(input: NewAgentKey, folder: string = accessDirectory()): { record: AgentKeySummary; key: string } {
+/**
+ * Makes a key for the install on `port`. The key is in the answer once and is never stored; the
+ * record holds its hash.
+ */
+export function createAgentKey(input: NewAgentKey, port: AgentKeyPort, folder: string = accessDirectory()): { record: AgentKeySummary; key: string } {
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   if (!name || name.length > AGENT_KEY_NAME_MAX || /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/.test(name)) {
     throw new AgentKeyError(`Give the agent a name of 1 to ${AGENT_KEY_NAME_MAX} plain characters.`);
   }
   if (typeof input.projectId !== 'string' || !UUID_PATTERN.test(input.projectId)) throw new AgentKeyError('Choose one project for the agent.');
+  if (!isPort(port)) throw new AgentKeyError('Soldeck does not know its own address on this computer yet. Reload the page and try again.');
   const records = readRecords(folder);
   const key = `${AGENT_KEY_PREFIX}${randomBytes(32).toString('base64url')}`;
   const record: AgentKeyRecord = {
     id: randomUUID(), name, projectId: input.projectId,
     mayReadVariableValues: input.mayReadVariableValues === true, mayReadLogs: input.mayReadLogs === true,
-    keyHash: hashOf(key), createdAt: new Date().toISOString(),
+    keyHash: hashOf(key), createdAt: new Date().toISOString(), port,
   };
   writeRecords(folder, [...records, record]);
   return { record: summary(record), key };
 }
 
-/** The keys, without their hashes. */
-export function listAgentKeys(folder: string = accessDirectory()): AgentKeySummary[] {
-  return readRecords(folder).map(summary);
+/** The keys of the install on `port`, without their hashes. */
+export function listAgentKeys(port: AgentKeyPort, folder: string = accessDirectory()): AgentKeySummary[] {
+  return readRecords(folder).filter(own(port)).map(summary);
 }
 
-/** Deletes one key. True when it existed. It stops working with the next request. */
-export function revokeAgentKey(id: string, folder: string = accessDirectory()): boolean {
+/**
+ * The projects of the keys no install has claimed yet (keys from before installs were told apart).
+ * Empty almost always: then there is nothing to claim and no reason to ask the database.
+ */
+export function unclaimedAgentKeyProjects(folder: string = accessDirectory()): string[] {
+  return [...new Set(readRecords(folder).filter(record => record.port === undefined).map(record => record.projectId))];
+}
+
+/**
+ * The install on `port` takes the unclaimed keys whose project is in `ownProjects` (the projects
+ * its own database holds: project ids are random per database, so another install's keys are not
+ * among them). Answers how many it took.
+ */
+export function claimAgentKeys(port: AgentKeyPort, ownProjects: ReadonlySet<string>, folder: string = accessDirectory()): number {
+  if (!isPort(port)) return 0;
   const records = readRecords(folder);
-  const kept = records.filter(record => record.id !== id);
+  let claimed = 0;
+  const next = records.map(record => {
+    if (record.port !== undefined || !ownProjects.has(record.projectId)) return record;
+    claimed += 1;
+    return { ...record, port };
+  });
+  if (claimed) writeRecords(folder, next);
+  return claimed;
+}
+
+/** Deletes one key of the install on `port`. True when it existed. It stops working with the next request. */
+export function revokeAgentKey(id: string, port: AgentKeyPort, folder: string = accessDirectory()): boolean {
+  const records = readRecords(folder);
+  const kept = records.filter(record => !(record.id === id && own(port)(record)));
   if (kept.length === records.length) return false;
   writeRecords(folder, kept);
   return true;
 }
 
 /**
- * Notes that Soldeck registered this key in `tool`. Any other key noted for the same tool loses
- * the note, because the tool's one `soldeck` entry now holds this key: revoking the older key must
- * not remove the newer key's registration. False when the key no longer exists.
+ * Notes that Soldeck registered this key (of the install on `port`) in `tool`. Any other key noted
+ * for the same tool loses the note, another install's included, because the tool's one `soldeck`
+ * entry now holds this key: revoking the older key must not remove the newer key's registration.
+ * False when the key no longer exists.
  */
-export function recordAgentKeySetUp(id: string, tool: AgentToolId, folder: string = accessDirectory()): boolean {
+export function recordAgentKeySetUp(id: string, tool: AgentToolId, port: AgentKeyPort, folder: string = accessDirectory()): boolean {
   if (!isAgentToolId(tool)) throw new AgentKeyError('Unknown agent tool.');
   const records = readRecords(folder);
-  if (!records.some(record => record.id === id)) return false;
+  if (!records.some(record => record.id === id && own(port)(record))) return false;
   writeRecords(folder, records.map(record => {
     if (record.id === id) return { ...record, setUpIn: tool };
     if (record.setUpIn !== tool) return record;
@@ -193,11 +246,14 @@ export function deleteAllAgentKeys(folder: string = accessDirectory()): void {
 }
 
 /**
- * The record of the key a request presented, or null: no such key, a key not in the agent key
- * form, or keys that cannot be read (fail closed). Every stored hash is compared, in constant
- * time, so the time taken says nothing about which one matched or how much of it.
+ * The record of the key a request presented to the install on `port`, or null: no such key,
+ * another install's key, a key not in the agent key form, or keys that cannot be read (fail
+ * closed). `unclaimed` also takes a key no install has claimed yet (the checks in front of the
+ * agent address, which have no database to claim it with). Every stored hash is compared, in
+ * constant time, so the time taken says nothing about which one matched or how much of it.
  */
-export function findAgentKeyByPresentedKey(presented: string, folder: string = accessDirectory()): AgentKeyRecord | null {
+export function findAgentKeyByPresentedKey(presented: string, port: AgentKeyPort,
+  options: { unclaimed?: boolean } = {}, folder: string = accessDirectory()): AgentKeyRecord | null {
   if (typeof presented !== 'string' || !AGENT_KEY_PATTERN.test(presented)) return null;
   let records: AgentKeyRecord[];
   try {
@@ -208,7 +264,8 @@ export function findAgentKeyByPresentedKey(presented: string, folder: string = a
   const wanted = Buffer.from(hashOf(presented), 'hex');
   let found: AgentKeyRecord | null = null;
   for (const record of records) {
-    if (timingSafeEqual(Buffer.from(record.keyHash, 'hex'), wanted)) found = record;
+    const eligible = own(port)(record) || (options.unclaimed === true && port !== null && record.port === undefined);
+    if (timingSafeEqual(Buffer.from(record.keyHash, 'hex'), wanted) && eligible) found = record;
   }
   return found;
 }

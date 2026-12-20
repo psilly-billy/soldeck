@@ -10,6 +10,7 @@
  */
 import { DEFAULT_ORGANIZATION_ID } from '@soldeck/db';
 import { agentDoorRefusal, agentKeyOfRequest, localRefusalResponse } from '../local-access';
+import { claimOwnAgentKeys } from './browser-routes';
 import { answerMcp } from './mcp';
 import { agentServer, type AgentDeps } from './tools';
 
@@ -35,8 +36,12 @@ export function soldeckAgentDeps(): AgentDeps {
 export async function answerAgentRequest(request: Request, deps: AgentDeps = soldeckAgentDeps()): Promise<Response> {
   const refusal = agentDoorRefusal(request);
   if (refusal) return localRefusalResponse(request, refusal);
+  // A key from before installs were told apart is taken only once this install claimed it: one whose
+  // project is in another install's database stays that install's (agent-keys.ts).
+  // Not claimed (database or key file not readable): the key is not taken, as with no key.
+  await claimOwnAgentKeys(deps.pool, deps.organizationId).catch(() => undefined);
   const key = agentKeyOfRequest(request);
-  // agentDoorRefusal has just found it; read again only to have the record.
+  // agentDoorRefusal has just found it; read again to have the record, this install's own only.
   if (!key) return localRefusalResponse(request, { reason: 'agent_door', status: 401, code: 'agent_key_invalid', message: 'This agent key is not valid.' });
   return answerMcp(request, agentServer(key, deps));
 }

@@ -243,7 +243,7 @@ step 2' WHERE id = $1`, [change!.id]);
   test('a malformed known-sections header is ignored: everything is sent', async () => {
     const answer = await workspace(visible.environmentId, { 'x-soldeck-known': 'managed=<script>,changes' });
     expect(Object.keys(answer.json as object).sort()).toEqual(['changes', 'changesInFlight', 'deployments', 'deploymentsInFlight',
-      'digests', 'managed', 'operations', 'operationsInFlight', 'ownershipChanges', 'teardowns', 'worker']);
+      'digests', 'managed', 'operations', 'operationsInFlight', 'ownershipChanges', 'recordsCopy', 'teardowns', 'worker']);
   });
 });
 
@@ -276,6 +276,31 @@ describe("the worker's status travels with the poll", () => {
     } finally {
       await db.stopWorkerHeartbeat(pool, organizationId, workerId);
     }
+  });
+});
+
+describe('the "Records copy" line travels with the poll', () => {
+  test('a save by the worker reaches an open page on its next poll, in that section only', async () => {
+    const db = await import('../packages/db/src/index');
+    const first = await workspace(visible.environmentId);
+    const before = (first.json as { recordsCopy: { state: string } }).recordsCopy;
+    expect(before).toEqual(await db.readRecordsCopyStatus(pool, organizationId, visible.environmentId, { fake: true }));
+    expect(before.state).not.toBe('saved');
+    const digests = (first.json as { digests: Record<string, string> }).digests;
+    const known = Object.entries(digests).map(([section, digest]) => `${section}=${digest}`).join(',');
+    await db.recordRecordsCopySaved(pool, { organizationId, environmentId: visible.environmentId },
+      { bucket: 'example-records', generation: '1', contentHash: 'a'.repeat(64), writtenAt: new Date('2026-12-20T10:00:00.000Z') });
+    const next = await workspace(visible.environmentId, { 'if-none-match': first.etag!, 'x-soldeck-known': known });
+    expect(next.status).toBe(200);
+    expect(Object.keys(next.json as object).sort()).toEqual(['digests', 'recordsCopy']);
+    expect((next.json as { recordsCopy: unknown }).recordsCopy).toMatchObject({
+      state: 'saved', writtenAt: '2026-12-20T10:00:00.000Z', location: expect.stringContaining('gs://example-records/'),
+    });
+    // A later save moves the time on the open page too.
+    await db.recordRecordsCopySaved(pool, { organizationId, environmentId: visible.environmentId },
+      { bucket: 'example-records', generation: '2', contentHash: 'b'.repeat(64), writtenAt: new Date('2026-12-20T10:05:00.000Z') });
+    const later = await workspace(visible.environmentId, { 'if-none-match': next.etag! });
+    expect((later.json as { recordsCopy: { writtenAt: string } }).recordsCopy.writtenAt).toBe('2026-12-20T10:05:00.000Z');
   });
 });
 

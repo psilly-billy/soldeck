@@ -138,6 +138,8 @@ For a key Soldeck set up in a tool, Soldeck also removes the `soldeck` connectio
 
 Agent keys are stored as SHA-256 hashes in `agents.json` in your private settings folder next to the access key, not in Soldeck's database, so restoring an older database backup cannot bring a revoked key back.
 
+That folder is shared by every Soldeck you run on this computer, but the keys are not: each key belongs to the install that made it, named by its web port (as in its address, for example `127.0.0.1:3000`). An install lists, accepts and revokes only its own keys. A key made before this existed is taken over by the install whose database holds the key's project, the first time that install reads its keys, with nothing for you to do. If you move an install to another port, connect its agents again (their address names the old port anyway).
+
 Resetting Soldeck's access key (`pnpm access-link --reset`) deletes `agents.json` and removes all agent keys right away. Waiting proposals from those keys disappear from environment pages immediately; create new agent keys afterwards if needed.
 
 ## What this does not protect against

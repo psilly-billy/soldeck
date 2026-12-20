@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkspaceProvider, useWorkspace } from '../apps/web/src/components/workspace/workspace-context';
 import { workspaceWire } from './workspace-snapshot-fixture';
+import { RecordsCopyLineView } from '../apps/web/src/components/records-copy/records-copy-line';
 
 const target = {
   id: '99999999-9999-4999-8999-999999999999', organizationId: 'org-1', projectId: 'example-project',
@@ -31,6 +32,7 @@ function managed(name: string) {
 
 interface Server {
   changeStatus: string;
+  recordsCopy?: unknown;
   managedNames: string[];
   requests: { url: string; headers: Headers }[];
 }
@@ -50,6 +52,7 @@ function serve(url: string, headers: Headers): Response {
       managed: server.managedNames.map(managed),
       changes: [{ id: 'change-1', environmentId: environment.id, resourceId: 'id-web', action: 'plan_apply', status: server.changeStatus,
         createdAt: '2026-12-01T00:00:00Z', completedAt: null, errorMessage: null, confirmedAt: null }],
+      recordsCopy: server.recordsCopy,
     });
     const { digests: _none, ...wire } = sections;
     const digests = Object.fromEntries(Object.entries(wire).map(([key, value]) => [key, `d${hash(JSON.stringify(value))}`]));
@@ -80,9 +83,10 @@ function serve(url: string, headers: Headers): Response {
 }
 
 function Probe() {
-  const { managed: rows, architecture, ready, loadError, setMapView } = useWorkspace();
+  const { managed: rows, architecture, ready, loadError, setMapView, recordsCopy } = useWorkspace();
   return (
     <div>
+      {recordsCopy && <RecordsCopyLineView status={recordsCopy} />}
       <p data-testid="managed">{ready ? rows.map(row => row.name).join(',') : 'loading'}</p>
       <p data-testid="error">{loadError}</p>
       <p data-testid="architecture">{architecture ? `${architecture.nodes.length} nodes` : 'no map'}</p>
@@ -190,6 +194,29 @@ describe('the workspace poll', () => {
     expect(mapRequests).toHaveLength(3);
     expect(mapRequests.at(-1)!.headers.get('If-None-Match')).toBe('W/"map"');
     expect(screen.getByTestId('architecture').textContent).toBe('1 nodes');
+  });
+
+  it('keeps the "Records copy" line current while the page stays open', async () => {
+    server.recordsCopy = {
+      state: 'problem', location: null, writtenAt: null, failures: 0,
+      problem: { code: 'no_bucket', message: 'Soldeck has not used a records bucket in this project yet.', at: '2026-12-01T09:00:00.000Z' },
+    };
+    mount();
+    await advance(0);
+    const line = () => screen.getByRole('region', { name: 'Records copy' });
+    expect(line().getAttribute('data-records-copy-state')).toBe('problem');
+    expect(line().textContent).toContain('Not yet');
+
+    // The worker saves the copy after an apply created the records bucket: the next idle poll shows it.
+    server.recordsCopy = { state: 'saved', location: 'gs://example-records/soldeck/org/env/records.json', writtenAt: '2026-12-01T09:01:00.000Z', problem: null, failures: 0 };
+    await advance(12_000);
+    expect(line().getAttribute('data-records-copy-state')).toBe('saved');
+    expect(line().querySelector('time')?.getAttribute('datetime')).toBe('2026-12-01T09:01:00.000Z');
+
+    // A later save moves the time on.
+    server.recordsCopy = { ...server.recordsCopy as object, writtenAt: '2026-12-01T09:40:00.000Z' };
+    await advance(12_000);
+    expect(line().querySelector('time')?.getAttribute('datetime')).toBe('2026-12-01T09:40:00.000Z');
   });
 
   it('refreshes the found resources with If-None-Match', async () => {

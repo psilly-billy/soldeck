@@ -210,11 +210,12 @@ interface RecordedRequest {
 }
 
 function stubWorkspaceFetch(options: {
-  proposals: ProposalCard[];
-  managed?: ManagedResource[];
+  /** A function: the list as the server would answer it at that moment (it may wait). */
+  proposals: ProposalCard[] | (() => ProposalCard[] | Promise<ProposalCard[]>);
+  managed?: ManagedResource[] | (() => ManagedResource[]);
   onServicePost?: (body: Record<string, unknown>) => Response;
   onDismissPost?: (url: string) => Response;
-  onUsedPost?: (url: string, body: Record<string, unknown>) => Response;
+  onUsedPost?: (url: string, body: Record<string, unknown>) => Response | Promise<Response>;
 }) {
   const requests: RecordedRequest[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -230,13 +231,13 @@ function stubWorkspaceFetch(options: {
       });
     }
     if (url === `/api/environments/${ENVIRONMENT.id}/agent-proposals` && method === 'GET') {
-      return Response.json({ proposals: options.proposals });
+      return Response.json({ proposals: typeof options.proposals === 'function' ? await options.proposals() : options.proposals });
     }
     if (url.endsWith('/dismiss') && method === 'POST') {
       return options.onDismissPost ? options.onDismissPost(url) : Response.json({ ok: true });
     }
     if (url.endsWith('/used') && method === 'POST') {
-      return options.onUsedPost ? options.onUsedPost(url, body ?? {}) : Response.json({ ok: true });
+      return options.onUsedPost ? await options.onUsedPost(url, body ?? {}) : Response.json({ ok: true });
     }
     if (url === `/api/environments/${ENVIRONMENT.id}/services` && method === 'POST') {
       if (options.onServicePost) return options.onServicePost(body ?? {});
@@ -249,7 +250,9 @@ function stubWorkspaceFetch(options: {
       return Response.json({ status: 'awaiting_confirmation' });
     }
     if (url === `/api/environments/${ENVIRONMENT.id}/workspace`) {
-      return workspaceSnapshotResponse({ managed: options.managed ?? [EXISTING_SERVICE] });
+      return workspaceSnapshotResponse({
+        managed: typeof options.managed === 'function' ? options.managed() : options.managed ?? [EXISTING_SERVICE],
+      });
     }
     if (url.startsWith('/api/external-resources')) {
       return Response.json({ resources: [], cloudTargets: [{ ...TARGET, lastDiscoveredAt: '2026-12-19T00:00:00.000Z' }] });
@@ -491,6 +494,96 @@ describe('AgentProposalsSection', () => {
     await waitFor(() => expect(screen.queryByTestId('agent-proposal-card')).toBeNull());
     const usedCall = requests.find(req => req.url === `/api/agent-proposals/${proposal.id}/used` && req.method === 'POST');
     expect(usedCall?.body).toEqual({ changeId });
+  });
+
+  // The person's save changes the service; the list read because of that change (the workspace poll
+  // sees the service change) still has the proposal waiting, now out of date against the saved service.
+  describe('a proposal the person saved is never shown out of date because of that save', () => {
+    const changeId = '66666666-6666-4666-8666-666666666666';
+    function savedWorld() {
+      const proposal = makeEditProposal();
+      let saved = false;
+      const savedService = { ...EXISTING_SERVICE, spec: proposal.formSettings.spec!, updatedAt: '2026-12-19T07:00:00.000Z' };
+      let answerList: () => void = () => undefined;
+      let answerUsed: () => void = () => undefined;
+      const listHeld = new Promise<void>(resolve => { answerList = resolve; });
+      const usedHeld = new Promise<void>(resolve => { answerUsed = resolve; });
+      return {
+        proposal, answerList: () => answerList(), answerUsed: () => answerUsed(),
+        save: () => { saved = true; return Response.json({ resource: { id: EXISTING_SERVICE_ID }, change: { id: changeId } }, { status: 202 }); },
+        managed: () => [saved ? savedService : EXISTING_SERVICE],
+        listHeld, usedHeld, isSaved: () => saved,
+      };
+    }
+
+    async function useAndSave() {
+      const card = await screen.findByTestId('agent-proposal-card');
+      fireEvent.click(within(card).getByRole('button', { name: 'Use this proposal' }));
+      expect(await screen.findByRole('heading', { name: /Edit web/i })).toBeTruthy();
+      fireEvent.submit(screen.getByRole('button', { name: 'Save changes' }).closest('form')!);
+    }
+
+    test('a list answered while the proposal is being marked used', async () => {
+      const world = savedWorld();
+      const requests = stubWorkspaceFetch({
+        proposals: () => [world.isSaved() ? { ...world.proposal, stale: true } : world.proposal],
+        managed: world.managed,
+        onServicePost: world.save,
+        onUsedPost: async () => { await world.usedHeld; return Response.json({ ok: true }); },
+      });
+      renderHarness();
+      await useAndSave();
+      await waitFor(() => expect(requests.some(req => req.url.endsWith('/used'))).toBe(true));
+      // The list read after the save says "out of date"; the page does not show it.
+      const savedAt = requests.findIndex(req => req.url.endsWith('/services') && req.method === 'POST');
+      await waitFor(() => expect(requests.slice(savedAt).some(req => req.url.endsWith('/agent-proposals'))).toBe(true));
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(screen.getByTestId('agent-proposal-card')).toBeTruthy();
+      expect(screen.queryByText('Out of date')).toBeNull();
+      expect(screen.queryByTestId('proposal-stale-notice')).toBeNull();
+      world.answerUsed();
+      await waitFor(() => expect(screen.queryByTestId('agent-proposal-card')).toBeNull());
+    });
+
+    test('a list read before the proposal was marked used and answered after', async () => {
+      const world = savedWorld();
+      let holdLists = false;
+      const requests = stubWorkspaceFetch({
+        proposals: async () => {
+          if (!holdLists) return [world.proposal];
+          // Read while the proposal still waited: out of date against the saved service.
+          await world.listHeld;
+          return [{ ...world.proposal, stale: true }];
+        },
+        managed: world.managed,
+        onServicePost: () => { holdLists = true; return world.save(); },
+      });
+      renderHarness();
+      await useAndSave();
+      await waitFor(() => expect(requests.some(req => req.url.endsWith('/used'))).toBe(true));
+      await waitFor(() => expect(screen.queryByTestId('agent-proposal-card')).toBeNull());
+      world.answerList();
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(screen.queryByTestId('agent-proposal-card')).toBeNull();
+      expect(screen.queryByText('Out of date')).toBeNull();
+    });
+
+    test('marking it used failed: the card keeps the error, is not out of date and is not offered again', async () => {
+      const world = savedWorld();
+      stubWorkspaceFetch({
+        proposals: () => [world.isSaved() ? { ...world.proposal, stale: true } : world.proposal],
+        managed: world.managed,
+        onServicePost: world.save,
+        onUsedPost: () => Response.json({ error: 'Database unavailable.' }, { status: 500 }),
+      });
+      renderHarness();
+      await useAndSave();
+      expect(await screen.findByText(/Your service change was saved, but Soldeck could not mark this proposal as used/)).toBeTruthy();
+      const card = screen.getByTestId('agent-proposal-card');
+      expect(within(card).queryByText('Out of date')).toBeNull();
+      expect(within(card).queryByRole('button', { name: 'Use this proposal' })).toBeNull();
+      expect(within(card).getByRole('button', { name: 'Dismiss' })).toBeTruthy();
+    });
   });
 
   test('Use this proposal (new service without image): opens ResourceForm in create mode pre-filled and marks used on save', async () => {

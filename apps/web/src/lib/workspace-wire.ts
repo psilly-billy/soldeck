@@ -17,7 +17,7 @@
 /** Sections in the order the digests and the ETag list them. */
 export const WIRE_SECTIONS = [
   'managed', 'changes', 'changesInFlight', 'ownershipChanges', 'deployments', 'deploymentsInFlight',
-  'teardowns', 'operations', 'operationsInFlight', 'worker',
+  'teardowns', 'operations', 'operationsInFlight', 'worker', 'recordsCopy',
 ] as const;
 
 /** The `worker` section: whether the background worker reports in, as `GET /api/health` says it. */

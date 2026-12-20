@@ -54,6 +54,7 @@ import { Toaster } from './toaster';
 import { WorkspaceProvider, useWorkspace, type WorkspaceLocation, type WorkspaceTab } from './workspace-context';
 import { WorkspaceInspector } from './workspace-inspector';
 import { useConsoleHref } from '@/components/google-account';
+import { RecordsCopyLineView } from '@/components/records-copy/records-copy-line';
 
 const ENVIRONMENT_TABS: { id: WorkspaceTab; label: string; icon: typeof Boxes }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
@@ -359,7 +360,7 @@ function WorkspaceBody({
   scope: WorkspaceScope;
 }) {
   const router = useRouter();
-  const { tab, setTab, resources, deployments, loadError, ready, target, architectureSummary, lastSyncedAt, refresh } = useWorkspace();
+  const { tab, setTab, resources, deployments, loadError, ready, target, architectureSummary, lastSyncedAt, refresh, recordsCopy } = useWorkspace();
   const [reconnectOpen, setReconnectOpen] = useState(false);
   const isProject = scope === 'project';
   const tabs = isProject ? PROJECT_TABS : ENVIRONMENT_TABS;
@@ -463,6 +464,9 @@ function WorkspaceBody({
             </>
           )}
         </Tabs>
+
+        {/* From the poll, so it follows the worker's writes while the page stays open. */}
+        {!isProject && recordsCopy && <RecordsCopyLineView status={recordsCopy} projectId={target.projectId} />}
 
         {!isProject && <ResourceFormSheet />}
         {/* Also in the Project area: "Delete from Google Cloud" on a resource that is in no environment

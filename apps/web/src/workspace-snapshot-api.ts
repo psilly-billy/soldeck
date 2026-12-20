@@ -26,6 +26,11 @@
  * Environment's project, newest 40, read with that filter in the database instead of reading the
  * newest 100 of every project and filtering in the browser.
  *
+ * The `recordsCopy` section is the Environment's "Records copy" line (when the worker last saved
+ * its records into the records bucket, or why not), so the line follows the worker's writes while
+ * the page stays open instead of showing what it read when the page loaded. `null` when it could
+ * not be read.
+ *
  * ## Only what changed
  *
  * The answer is split into sections (lib/workspace-wire.ts): the lists that change while work runs
@@ -53,7 +58,7 @@ import { getDeployments } from './deployments-api';
 import { getManagedExtras } from './managed-extras-api';
 import { getManagedResources } from './managed-resources-api';
 import { getOperationsService, type GetOperationsService } from './operations-api';
-import { DEFAULT_ORGANIZATION_ID, workerHeartbeatDetails } from '@soldeck/db';
+import { DEFAULT_ORGANIZATION_ID, readRecordsCopyStatus, workerHeartbeatDetails, type RecordsCopyStatus } from '@soldeck/db';
 import { getOwnershipRuntime, getRuntime } from './runtime';
 import {
   KNOWN_SECTIONS_HEADER, SETTLED_CHANGE, SETTLED_DEPLOYMENT, SETTLED_OPERATION, WIRE_SECTIONS, splitInFlight, type WireSection,
@@ -78,11 +83,18 @@ export interface WorkspaceSnapshotDependencies {
   operations: GetOperationsService;
   /** The background worker's status, as `GET /api/health` reads it. */
   worker: () => Promise<WireWorker['status']>;
+  /** The Environment's records-copy status, as the "Records copy" line shows it. */
+  recordsCopy: (actor: ActorContext, environmentId: string) => Promise<RecordsCopyStatus | null>;
 }
 
 /** The worker heartbeat check of `GET /api/health` (apps/web/src/health-api.ts), for the same organization. */
 async function workerStatus(): Promise<WireWorker['status']> {
   return (await workerHeartbeatDetails((await getRuntime()).pool, DEFAULT_ORGANIZATION_ID)).status;
+}
+
+async function recordsCopyStatus(actor: ActorContext, environmentId: string): Promise<RecordsCopyStatus | null> {
+  return readRecordsCopyStatus((await getRuntime()).pool, actor.organizationId, environmentId,
+    { fake: process.env.SOLDECK_USE_FAKE_CLOUD === 'true' });
 }
 
 const defaults: WorkspaceSnapshotDependencies = {
@@ -93,6 +105,7 @@ const defaults: WorkspaceSnapshotDependencies = {
   teardowns: getAuditTeardown,
   operations: getOperationsService,
   worker: workerStatus,
+  recordsCopy: recordsCopyStatus,
 };
 
 /** The ETag for a set of digests: weak, because the same data may be sent as a different body. */
@@ -128,7 +141,7 @@ export async function readWorkspaceSnapshot(
   // exactly as the five lists of one kind did, before anything else is read.
   const managed = await extras.listAllForEnvironment(environmentId);
   if (!isUuid(environmentId)) throw new DeploymentNotFound('Environment not found.');
-  const [changes, ownershipChanges, history, sources, protectionNames, teardowns, operations, worker] = await Promise.all([
+  const [changes, ownershipChanges, history, sources, protectionNames, teardowns, operations, worker, recordsCopy] = await Promise.all([
     changeStore.listChangesForEnvironment(environmentId),
     ownership.list(environmentId).catch(error => { logSectionFailure('ownership changes', error); return []; }),
     deploymentStore.listDeployments(environmentId),
@@ -138,13 +151,16 @@ export async function readWorkspaceSnapshot(
     operationStore.listOperations({ limit: WORKSPACE_OPERATIONS_LIMIT }, { projectOfEnvironment: environmentId })
       .catch(error => { logSectionFailure('operations', error); return null; }),
     deps.worker().catch(error => { logSectionFailure('worker', error); return 'unknown' as const; }),
+    deps.recordsCopy(actor, environmentId).catch(error => { logSectionFailure('records copy', error); return null; }),
   ]);
   // The same shape `GET /api/environments/{id}/deployments` answers without a filter or a cursor.
   const deployments = {
     deployments: history, sources, protectionNames,
     nextCursor: history.length === 100 ? history.at(-1)?.id : undefined,
   };
-  return { managed, changes, ownershipChanges, deployments, teardowns, operations, worker: { status: worker } satisfies WireWorker };
+  return {
+    managed, changes, ownershipChanges, deployments, teardowns, operations, worker: { status: worker } satisfies WireWorker, recordsCopy,
+  };
 }
 
 type Snapshot = Awaited<ReturnType<typeof readWorkspaceSnapshot>>;
@@ -159,7 +175,7 @@ export function toWireSections(snapshot: Snapshot): Record<WireSection, unknown>
   return {
     managed: snapshot.managed, changes, changesInFlight, ownershipChanges: snapshot.ownershipChanges,
     deployments: { ...snapshot.deployments, deployments: history }, deploymentsInFlight,
-    teardowns: snapshot.teardowns, operations, operationsInFlight, worker: snapshot.worker,
+    teardowns: snapshot.teardowns, operations, operationsInFlight, worker: snapshot.worker, recordsCopy: snapshot.recordsCopy,
   };
 }
 
