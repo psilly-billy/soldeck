@@ -3,6 +3,9 @@
 ## Unreleased
 
 - **Also hide project IDs** now also hides the project ID inside names and addresses (the Records copy line, bucket names on the map and Cost & Billing, full revision names, delete dialogs, tab titles) and the project's part of a Cloud Run address.
+- The environment's **Records copy** line now follows the worker's saves while the page stays open. Before, it showed what it read when the page loaded, for example "Not yet" after the first apply had created the records bucket.
+- An AI agent proposal you save from no longer shows "Out of date" because of your own save: it leaves the page once marked used. If Soldeck could not mark it used, the card keeps the error and no longer offers "Use this proposal".
+- Two Soldeck installs on one computer no longer share their AI agent keys: each lists, accepts and revokes only its own (keys are tied to the install's web port). Existing keys keep working with no action: each install takes over the keys for projects in its own database.
 
 ## 0.1.0-alpha.6 — 2026-12-19
 

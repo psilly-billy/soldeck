@@ -7,7 +7,6 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { EnvironmentNotFound, type ActorContext, type CloudTarget, type Environment } from '@soldeck/core';
 import { Workspace } from '@/components/workspace/workspace';
-import { RecordsCopyLine } from '@/components/records-copy/records-copy-line-server';
 import type { WorkspaceTab } from '@/components/workspace/workspace-context';
 import { getApplicationsRuntime } from '@/runtime';
 import { getExternalResourcesService } from '@/external-resources-api';
@@ -190,7 +189,6 @@ export async function renderEnvironmentWorkspace({
         initialLocation={initialLocation}
         googleEmail={actor.googleEmail ?? null}
       />
-      {scope === 'environment' && <RecordsCopyLine organizationId={actor.organizationId} environmentId={environment.id} projectId={cloudTarget.projectId} />}
     </main>
   );
 }

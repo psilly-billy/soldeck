@@ -9,18 +9,19 @@
  *   agent route, and only that route says `agentDoor: true`;
  * - the MCP protocol as the route speaks it.
  */
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest';
 import { NextRequest } from '../apps/web/node_modules/next/server.js';
-import { answerAgentRequest } from '../apps/web/src/agent/door';
+import { answerAgentRequest, soldeckAgentDeps } from '../apps/web/src/agent/door';
 import { frontCheck, setPeerLookupForTests } from '../apps/web/src/front-check';
-import { AGENT_DOOR_PATH, checkThisComputerAndUser } from '../apps/web/src/local-access';
+import { AGENT_DOOR_PATH, checkThisComputerAndUser, rememberServerAddress } from '../apps/web/src/local-access';
 import { proxy } from '../apps/web/src/proxy';
 import { hasSecurityHeaders } from '../apps/web/src/security-headers';
-import { createAgentKey, revokeAgentKey } from '../packages/core/src/agent-keys';
+import { createAgentKey, findAgentKeyByPresentedKey, revokeAgentKey } from '../packages/core/src/agent-keys';
+import { AGENT_KEYS_FILE } from '../packages/core/src/local-access-key';
 import { ACCESS_SIGNATURE_HEADER, forgetCachedAccessKey } from '../packages/core/src/local-access-key';
 import { accessCookie } from './access-cookie';
 
@@ -42,10 +43,12 @@ beforeAll(() => {
   folder = mkdtempSync(join(tmpdir(), 'soldeck-agent-door-'));
   vi.stubEnv('SOLDECK_ACCESS_DIR', folder);
   forgetCachedAccessKey();
-  key = createAgentKey({ name: 'door test', projectId: PROJECT }).key;
-  const revoked = createAgentKey({ name: 'revoked', projectId: PROJECT });
+  // The port this server listens on, as the check in front of it notes for every request: its keys are this install's.
+  rememberServerAddress('127.0.0.1', PORT);
+  key = createAgentKey({ name: 'door test', projectId: PROJECT }, PORT).key;
+  const revoked = createAgentKey({ name: 'revoked', projectId: PROJECT }, PORT);
   revokedKey = revoked.key;
-  revokeAgentKey(revoked.record.id);
+  revokeAgentKey(revoked.record.id, PORT);
   bearer = { authorization: `Bearer ${key}` };
   setPeerLookupForTests(() => ({ status: 'unavailable', reason: 'A stand-in connection.', kind: 'quiet' }));
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -304,6 +307,56 @@ describe('MCP at the agent address', () => {
     expect((await rpc([{ jsonrpc: '2.0', id: 1, method: 'ping' }])).status).toBe(400);
     expect((await rpc({ jsonrpc: '2.0', id: null, method: 'ping' })).status).toBe(400);
     expect((await rpc({ jsonrpc: '1.0', id: 1, method: 'ping' })).status).toBe(400);
+  });
+
+  test('another Soldeck of this user on another port: its key opens nothing here', async () => {
+    const other = createAgentKey({ name: 'other install', projectId: PROJECT }, 3611);
+    try {
+      const authorization = `Bearer ${other.key}`;
+      expect(await front(AGENT_DOOR_PATH, 'POST', { authorization })).toMatchObject({ status: 401, code: 'agent_key_invalid' });
+      const response = await answerAgentRequest(new Request(`http://${HOST}${AGENT_DOOR_PATH}`, {
+        method: 'POST', headers: { host: HOST, authorization, 'content-type': 'application/json' }, body: '{}',
+      }));
+      expect(response.status).toBe(401);
+    } finally {
+      revokeAgentKey(other.record.id, 3611);
+    }
+  });
+
+  test('a key from before installs were told apart: taken once claimed for a project of this database, else refused', async () => {
+    const OTHER_PROJECT = '00000000-0000-4000-8000-0000000000c2';
+    const mine = createAgentKey({ name: 'old mine', projectId: PROJECT }, PORT);
+    const theirs = createAgentKey({ name: 'old theirs', projectId: OTHER_PROJECT }, PORT);
+    // As an earlier version wrote them: no port.
+    const file = join(folder, AGENT_KEYS_FILE);
+    const stored = JSON.parse(readFileSync(file, 'utf8')) as { version: number; keys: { id: string; port?: number }[] };
+    writeFileSync(file, JSON.stringify({ version: 1, keys: stored.keys.map(entry => {
+      if (entry.id !== mine.record.id && entry.id !== theirs.record.id) return entry;
+      const { port: _port, ...rest } = entry;
+      return rest;
+    }) }));
+    // This database holds PROJECT only.
+    const deps = { ...soldeckAgentDeps(), pool: async () => ({
+      query: async (_sql: string, values: unknown[]) => ({ rows: (values[1] as string[]).filter(id => id === PROJECT).map(id => ({ id })) }),
+    }) as never };
+    const call = (presented: string) => answerAgentRequest(new Request(`http://${HOST}${AGENT_DOOR_PATH}`, {
+      method: 'POST', headers: { host: HOST, authorization: `Bearer ${presented}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    }), deps);
+    try {
+      // The checks in front of the address have no database: they let both through.
+      expect(await front(AGENT_DOOR_PATH, 'POST', { authorization: `Bearer ${mine.key}` })).toBeNull();
+      expect(await front(AGENT_DOOR_PATH, 'POST', { authorization: `Bearer ${theirs.key}` })).toBeNull();
+      // The address claims this install's key and keeps working without any action; the other install's key is refused.
+      expect((await call(mine.key)).status).toBe(200);
+      expect(findAgentKeyByPresentedKey(mine.key, PORT)?.port).toBe(PORT);
+      expect((await call(theirs.key)).status).toBe(401);
+      expect(findAgentKeyByPresentedKey(theirs.key, PORT, { unclaimed: true })?.port).toBeUndefined();
+    } finally {
+      revokeAgentKey(mine.record.id, PORT);
+      writeFileSync(file, JSON.stringify({ version: 1, keys: (JSON.parse(readFileSync(file, 'utf8')) as { keys: { id: string }[] }).keys
+        .filter(entry => entry.id !== theirs.record.id) }));
+    }
   });
 
   test('the route refuses a revoked key at once, whatever the checks before it said', async () => {

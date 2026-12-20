@@ -10,6 +10,11 @@
  * lets the person either dismiss it or open the existing service form filled in with the proposal
  * (in its own sheet, which names the agent and keeps its note in view). Nothing is applied by clicking
  * "Use this proposal"; the proposal is marked used only after the person's own save succeeds.
+ *
+ * That save changes the service, so a proposal list read while it is being marked used would show
+ * the proposal "Out of date" because of its own use. A proposal the person saved is therefore never
+ * taken from a later list again: it leaves the page once it is marked used, and stays as it was
+ * (with the error, without "Use this proposal") if marking it failed.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, LoaderCircle, TriangleAlert } from 'lucide-react';
@@ -208,6 +213,16 @@ export function AgentProposalsSection({
   const [formSubmitting, setFormSubmitting] = useState(false);
   // Changes to an existing service: cards that show every setting, not only the changed ones.
   const [showingAll, setShowingAll] = useState<ReadonlySet<string>>(new Set());
+  // Proposals the person saved a change from on this page: their own save made them differ from the service.
+  const usedIds = useRef(new Set<string>());
+
+  /** Shows a list read from the server, except the proposals the person already used here. */
+  const showCards = useCallback((cards: ProposalCard[]) => {
+    setProposals(current => [
+      ...cards.filter(card => !usedIds.current.has(card.id)),
+      ...current.filter(card => usedIds.current.has(card.id)),
+    ].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+  }, []);
 
   // Re-check proposals when managed services change so stale proposals update without reloading the page.
   const managedServicesKey = useMemo(
@@ -226,12 +241,12 @@ export function AgentProposalsSection({
       );
       if (signal?.aborted) return;
       if (data && Array.isArray(data.proposals)) {
-        setProposals(data.proposals.filter(isProposalCard));
+        showCards(data.proposals.filter(isProposalCard));
       }
     } catch (error) {
       if (signal?.aborted || isAbortError(error)) return;
     }
-  }, [environment.id]);
+  }, [environment.id, showCards]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -257,6 +272,8 @@ export function AgentProposalsSection({
   }, []);
 
   const markUsed = useCallback(async (proposalId: string, changeId: string) => {
+    // Before the request: a list read meanwhile must not bring it back as out of date.
+    usedIds.current.add(proposalId);
     try {
       await sendJson<{ ok: boolean }>(
         `/api/agent-proposals/${encodeURIComponent(proposalId)}/used`,
@@ -317,7 +334,7 @@ export function AgentProposalsSection({
     }
     const proposal = cards.find(item => item.id === shown.id);
     // Gone since: keep it on screen as out of date, so the person sees why nothing opened.
-    setProposals(proposal ? cards : [...cards, { ...shown, stale: true }].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    showCards(proposal ? cards : [...cards, { ...shown, stale: true }]);
     if (!proposal || proposal.stale) return;
     const { formSettings } = proposal;
     const { spec } = formSettings;
@@ -481,7 +498,7 @@ export function AgentProposalsSection({
                     {isDismissing && <LoaderCircle className="size-3.5 animate-spin" aria-hidden="true" />}
                     {isDismissing ? 'Dismissing…' : 'Dismiss'}
                   </Button>
-                  {!proposal.stale && proposal.formSettings.spec !== null && (
+                  {!proposal.stale && proposal.formSettings.spec !== null && !usedIds.current.has(proposal.id) && (
                     <Button
                       type="button"
                       size="sm"

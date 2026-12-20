@@ -7,7 +7,7 @@
  * The signed-in account is the test default (you@example.com). Agent keys live in a folder of this
  * test only.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Pool } from 'pg';
@@ -21,6 +21,8 @@ const BASE = 'http://127.0.0.1:3999';
 const SEEN = 'agent-routes-seen';
 const HIDDEN = 'agent-routes-hidden';
 const MISSING = '00000000-0000-4000-8000-00000000dead';
+/** The web port of this install (the agent address the tools are given names it). */
+const PORT = 59999;
 let database: TestDatabase;
 let pool: Pool;
 let folder: string;
@@ -81,6 +83,8 @@ async function change(environmentId: string, serviceName: string): Promise<strin
 beforeAll(async () => {
   folder = mkdtempSync(join(tmpdir(), 'soldeck-agent-routes-'));
   vi.stubEnv('SOLDECK_ACCESS_DIR', folder);
+  // The port this server listens on, as the check in front of it notes it: the keys made here are this install's.
+  (await import('../apps/web/src/local-access')).rememberServerAddress('127.0.0.1', PORT);
   database = await createTestDatabase({ template: inject('soldeckTemplateDatabase') });
   vi.stubEnv('DATABASE_URL', database.url);
   vi.stubEnv('SOLDECK_USE_FAKE_CLOUD', 'true');
@@ -145,12 +149,35 @@ describe('agent keys', () => {
 
   test('a key made earlier for a project now hidden is neither listed nor revocable', async () => {
     const { createAgentKey } = await import('../packages/core/src/agent-keys');
-    const made = createAgentKey({ name: 'old', projectId: ids.hidden });
+    const made = createAgentKey({ name: 'old', projectId: ids.hidden }, PORT);
     expect((await send('GET', '/api/agent-keys')).body.keys.map((key: AgentKeySummary) => key.id)).not.toContain(made.record.id);
     const hidden = await send('DELETE', `/api/agent-keys/${made.record.id}`);
     const missing = await send('DELETE', `/api/agent-keys/${MISSING}`);
     expect(hidden.status).toBe(404);
     expect(hidden.body).toEqual(missing.body);
+  });
+
+  test('another Soldeck of this user: its keys are neither listed nor revocable here; keys from before are claimed by project', async () => {
+    const { AGENT_KEYS_FILE } = await import('../packages/core/src/local-access-key');
+    const { createAgentKey, findAgentKeyByPresentedKey, listAgentKeys } = await import('../packages/core/src/agent-keys');
+    const theirs = createAgentKey({ name: 'other install', projectId: ids.seen }, 3611);
+    const oldMine = createAgentKey({ name: 'old mine', projectId: ids.seen }, PORT);
+    const oldTheirs = createAgentKey({ name: 'old theirs', projectId: MISSING }, PORT);
+    // The two old keys as an earlier version wrote them: no port.
+    const file = join(folder, AGENT_KEYS_FILE);
+    const stored = JSON.parse(readFileSync(file, 'utf8')) as { version: number; keys: { id: string; port?: number }[] };
+    writeFileSync(file, JSON.stringify({ version: 1, keys: stored.keys.map(({ port, ...rest }) =>
+      (rest.id === oldMine.record.id || rest.id === oldTheirs.record.id ? rest : { ...rest, port })) }));
+
+    const listed = (await send('GET', '/api/agent-keys')).body.keys.map((key: AgentKeySummary) => key.id);
+    expect(listed).toContain(oldMine.record.id);
+    expect(listed).not.toContain(theirs.record.id);
+    expect(listed).not.toContain(oldTheirs.record.id);
+    expect((await send('DELETE', `/api/agent-keys/${theirs.record.id}`)).status).toBe(404);
+    expect((await send('DELETE', `/api/agent-keys/${oldTheirs.record.id}`)).status).toBe(404);
+    expect(listAgentKeys(3611).map(key => key.id)).toEqual([theirs.record.id]);
+    expect(findAgentKeyByPresentedKey(oldTheirs.key, PORT, { unclaimed: true })?.port).toBeUndefined();
+    expect((await send('DELETE', `/api/agent-keys/${oldMine.record.id}`)).status).toBe(200);
   });
 
   test('bodies that are not a key request are refused', async () => {
@@ -202,7 +229,7 @@ describe('Soldeck sets the agent tool up itself', () => {
   const given: string[] = [];
 
   beforeAll(async () => {
-    (await import('../apps/web/src/local-access')).rememberServerAddress('127.0.0.1', 59999);
+    (await import('../apps/web/src/local-access')).rememberServerAddress('127.0.0.1', PORT);
     const { setAgentToolDependencies } = await import('../apps/web/src/agent/agent-tool-setup');
     setAgentToolDependencies({
       resolve: tool => (installed.has(tool) ? { file: `/fake/${tool}`, prefix: [] } : null),
@@ -223,10 +250,13 @@ describe('Soldeck sets the agent tool up itself', () => {
 
   afterAll(async () => {
     (await import('../apps/web/src/agent/agent-tool-setup')).setAgentToolDependencies(null);
-    (await import('../apps/web/src/local-access')).forgetPrintedAccessLink();
+    const access = await import('../apps/web/src/local-access');
+    access.forgetPrintedAccessLink();
+    // The server still listens where it did: the tests after these make keys too.
+    access.rememberServerAddress('127.0.0.1', PORT);
   });
 
-  const keyCount = async () => (await import('../packages/core/src/agent-keys')).listAgentKeys().length;
+  const keyCount = async () => (await import('../packages/core/src/agent-keys')).listAgentKeys(PORT).length;
 
   test('the list says which tools are on this computer', async () => {
     const listed = await send('GET', '/api/agent-keys');
@@ -287,7 +317,7 @@ describe('Soldeck sets the agent tool up itself', () => {
     const revoked = await send('DELETE', `/api/agent-keys/${made.body.record.id}`);
     failing.clear();
     expect(revoked).toMatchObject({ status: 200, body: { ok: true, setUpIn: 'antigravity', toolConnectionRemoved: false } });
-    expect((await import('../packages/core/src/agent-keys')).listAgentKeys().some(key => key.id === made.body.record.id)).toBe(false);
+    expect((await import('../packages/core/src/agent-keys')).listAgentKeys(PORT).some(key => key.id === made.body.record.id)).toBe(false);
   });
 
   test('an agent key cannot ask for a setup', async () => {
@@ -311,7 +341,7 @@ describe('proposals of an environment', () => {
       formSettings: { kind: 'service', isNewService: false, serviceName: 'web', image: null, spec: { env: [{ name: 'API_URL', value: 'https://next.example' }] } } });
     // A key revoked by hand (the file edited): its proposals are no longer shown.
     const { revokeAgentKey } = await import('../packages/core/src/agent-keys');
-    revokeAgentKey(record.id);
+    revokeAgentKey(record.id, PORT);
     expect((await send('GET', `/api/environments/${ids.staging}/agent-proposals`)).body.proposals.map((entry: { id: string }) => entry.id))
       .not.toContain(proposalId);
     const hidden = await send('GET', `/api/environments/${ids.hiddenEnv}/agent-proposals`);

@@ -377,10 +377,15 @@ function presentedAgentKey(request: Request): string | null {
   return match && AGENT_KEY_PATTERN.test(match[1]!) ? match[1]! : null;
 }
 
-/** The record of the valid agent key the request carries, or null. Reads the key file each time. */
-export function agentKeyOfRequest(request: Request): AgentKeyRecord | null {
+/**
+ * The record of the valid agent key of this install (`ownPort`) the request carries, or null. Reads
+ * the key file each time. `unclaimed` also takes a key no install has claimed yet: the checks in
+ * front of the agent address have no database to claim it with, and the agent address claims it
+ * before it asks without (agent/door.ts).
+ */
+export function agentKeyOfRequest(request: Request, options: { unclaimed?: boolean } = {}): AgentKeyRecord | null {
   const presented = presentedAgentKey(request);
-  return presented ? findAgentKeyByPresentedKey(presented) : null;
+  return presented ? findAgentKeyByPresentedKey(presented, ownPort(), options) : null;
 }
 
 /**
@@ -403,7 +408,7 @@ export function agentDoorRefusal(request: Request): LocalRefusal | null {
   if (!headers.has('authorization')) {
     return agentDoorRefused(401, 'agent_key_required', 'This address needs an agent key: Authorization: Bearer <key>.');
   }
-  if (!agentKeyOfRequest(request)) {
+  if (!agentKeyOfRequest(request, { unclaimed: true })) {
     return agentDoorRefused(401, 'agent_key_invalid', 'This agent key is not valid. It may have been revoked, or the access key was reset.');
   }
   if (request.method.toUpperCase() !== 'POST') return agentDoorRefused(405, 'agent_door_method', 'The agent address accepts POST only.');
@@ -796,6 +801,14 @@ export function rememberServerAddress(address: string | undefined, port: number 
 export function ownOrigin(): string | null {
   const known = linkHolder.__soldeckServerAddress;
   return known ? `http://${known.address === '::1' ? '[::1]' : known.address}:${known.port}` : null;
+}
+
+/**
+ * The port this server listens on (`rememberServerAddress`), or null before the first request. It
+ * tells this install's agent keys from those of another Soldeck of this user (agent-keys.ts).
+ */
+export function ownPort(): number | null {
+  return linkHolder.__soldeckServerAddress?.port ?? null;
 }
 
 /**

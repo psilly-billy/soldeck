@@ -64,12 +64,14 @@ beforeAll(async () => {
   setGoogleSessionDependencies({ accounts, store: createMemoryGoogleSessionStore(null) });
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
-  const made = createAgentKey({ name: 'route table walk', projectId: '00000000-0000-4000-8000-00000000000b' });
+  // The port of BASE, as the check in front of the server notes it: the key is this install's.
+  (await import('../apps/web/src/local-access')).rememberServerAddress('127.0.0.1', 3999);
+  const made = createAgentKey({ name: 'route table walk', projectId: '00000000-0000-4000-8000-00000000000b' }, 3999);
   agentKey = { id: made.record.id, key: made.key };
 }, 120_000);
 
 afterAll(() => {
-  if (agentKey) revokeAgentKey(agentKey.id);
+  if (agentKey) revokeAgentKey(agentKey.id, 3999);
   setGoogleSessionDependencies(null);
   vi.unstubAllEnvs();
   vi.restoreAllMocks();

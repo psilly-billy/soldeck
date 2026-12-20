@@ -19,17 +19,22 @@
  *
  * A key's project, an environment or a proposal in a project the signed-in account cannot reach is
  * answered like one that does not exist (project-scope.ts, and again here).
+ *
+ * Only this install's keys (agent-keys.ts: the keys of its web port) are listed, revoked or count as
+ * live; each of these routes first claims the keys from before installs were told apart whose
+ * project is in this database (`claimOwnAgentKeys`).
  */
+import type { Pool } from 'pg';
 import { AgentProposalError, dismissWaitingAgentProposalsForKey, getAgentProposal } from '@soldeck/db';
 import { NotVisibleToAccountError, type ActorContext } from '../../../../packages/core/src/actor';
 import {
-  AgentKeyError, createAgentKey, listAgentKeys, recordAgentKeySetUp, revokeAgentKey,
+  AgentKeyError, claimAgentKeys, createAgentKey, listAgentKeys, recordAgentKeySetUp, revokeAgentKey, unclaimedAgentKeyProjects,
 } from '../../../../packages/core/src/agent-keys';
 import { AGENT_TOOL_LABELS, isAgentToolId, type AgentToolId } from '../../../../packages/core/src/agent-tools';
 import { respond } from '../api-route';
 import { authorizeRequest, jsonNoStore } from '../auth';
 import { requestJson } from '../json-body';
-import { ownOrigin } from '../local-access';
+import { ownOrigin, ownPort } from '../local-access';
 import { agentToolStatuses, AgentToolSetupError, removeAgentTool, setUpAgentTool } from './agent-tool-setup';
 import { isHiddenTarget, visibleTo } from '../project-scope';
 import { getRuntime } from '../runtime';
@@ -76,10 +81,30 @@ async function assertProjectVisible(actor: ActorContext, projectId: string): Pro
   if (!rowCount) throw notFound();
 }
 
+/**
+ * This install claims the agent keys from before installs were told apart whose project is in its
+ * own database (agent-keys.ts). Asks the database only when there is such a key.
+ */
+export async function claimOwnAgentKeys(pool: () => Promise<Pool>, organizationId: string): Promise<void> {
+  const port = ownPort();
+  if (port === null) return;
+  const projects = unclaimedAgentKeyProjects().filter(id => UUID_PATTERN.test(id));
+  if (!projects.length) return;
+  const { rows } = await (await pool()).query<{ id: string }>(
+    'SELECT id::text FROM cloud_targets WHERE organization_id = $1 AND id = ANY($2::uuid[])', [organizationId, projects]);
+  if (rows.length) claimAgentKeys(port, new Set(rows.map(row => row.id)));
+}
+
+/** This install's keys, once it has claimed its keys from before. */
+async function ownKeys(organizationId: string) {
+  await claimOwnAgentKeys(async () => (await getRuntime()).pool, organizationId);
+  return listAgentKeys(ownPort());
+}
+
 export function listKeys(request: Request) {
   return answer(async () => {
     const actor = await authorizeRequest(request);
-    return { keys: visibleTo(actor, listAgentKeys(), key => key.projectId), tools: agentToolStatuses() };
+    return { keys: visibleTo(actor, await ownKeys(actor.organizationId), key => key.projectId), tools: agentToolStatuses() };
   });
 }
 
@@ -98,7 +123,7 @@ function ownAgentOrigin(): string {
 async function setUpOrRevoke(tool: AgentToolId, origin: string, made: { record: { id: string }; key: string }): Promise<void> {
   const undo = () => {
     try {
-      revokeAgentKey(made.record.id);
+      revokeAgentKey(made.record.id, ownPort());
     } catch (error) {
       console.error(`Soldeck could not revoke the agent key it made for ${AGENT_TOOL_LABELS[tool]}: ${(error as Error).message}`);
     }
@@ -113,7 +138,7 @@ async function setUpOrRevoke(tool: AgentToolId, origin: string, made: { record: 
       + 'You can choose "Another tool" to set it up by hand.', { cause: error });
   }
   try {
-    if (!recordAgentKeySetUp(made.record.id, tool)) throw new Error('The key was revoked meanwhile.');
+    if (!recordAgentKeySetUp(made.record.id, tool, ownPort())) throw new Error('The key was revoked meanwhile.');
   } catch (error) {
     await removeAgentTool(tool);
     undo();
@@ -141,7 +166,7 @@ export function createKey(request: Request) {
     }
     const origin = tool ? ownAgentOrigin() : '';
     if (tool && !origin) throw new BadRequest('Soldeck does not know its own address on this computer yet. Reload the page and try again.');
-    const made = createAgentKey({ name: name as string, projectId, mayReadVariableValues, mayReadLogs });
+    const made = createAgentKey({ name: name as string, projectId, mayReadVariableValues, mayReadLogs }, ownPort());
     if (!tool) {
       await recordAgentKeyActivity((await getRuntime()).pool, actor.organizationId, projectId, actor.actor, 'agent_key_created', made.record.name);
       return made;
@@ -157,10 +182,10 @@ export function createKey(request: Request) {
 export function revokeKey(id: string, request: Request) {
   return answer(async () => {
     const actor = await authorizeRequest(request);
-    const key = listAgentKeys().find(entry => entry.id === id);
+    const key = (await ownKeys(actor.organizationId)).find(entry => entry.id === id);
     if (!key || isHiddenTarget(actor, key.projectId)) throw notFound();
     // The key stops first; a proposal it left in the meantime is not shown either (`proposalCards` lists live keys only).
-    revokeAgentKey(id);
+    revokeAgentKey(id, ownPort());
     // The registration Soldeck made in a tool goes too, best effort: the key is useless there now anyway.
     const toolConnectionRemoved = key.setUpIn ? await removeAgentTool(key.setUpIn) : undefined;
     const { pool } = await getRuntime();
@@ -174,10 +199,10 @@ export function revokeKey(id: string, request: Request) {
   });
 }
 
-/** The ids of the keys that still exist. None when the key file cannot be read: then no key works either. */
-function liveKeyIds(): Set<string> {
+/** The ids of this install's keys that still exist. None when the key file cannot be read: then no key works either. */
+async function liveKeyIds(organizationId: string): Promise<Set<string>> {
   try {
-    return new Set(listAgentKeys().map(key => key.id));
+    return new Set((await ownKeys(organizationId)).map(key => key.id));
   } catch {
     return new Set();
   }
@@ -191,7 +216,7 @@ export function listProposals(environmentId: string, request: Request) {
       'SELECT cloud_target_id::text AS "cloudTargetId" FROM environments WHERE organization_id = $1 AND id = $2',
       [actor.organizationId, environmentId]) : { rows: [] };
     if (!environment || isHiddenTarget(actor, environment.cloudTargetId)) throw notFound();
-    return { proposals: await proposalCards(pool, actor.organizationId, environmentId, liveKeyIds()) };
+    return { proposals: await proposalCards(pool, actor.organizationId, environmentId, await liveKeyIds(actor.organizationId)) };
   });
 }
 

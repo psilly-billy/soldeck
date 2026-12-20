@@ -13,6 +13,7 @@ import type {
 import { ApiError } from '@/lib/api';
 import { fetchWhenFree } from '@/lib/change-queue';
 import type { DeploymentSourceConfig } from '@soldeck/core';
+import type { RecordsCopyStatus } from '@soldeck/db';
 import { KNOWN_SECTIONS_HEADER, WIRE_SECTIONS, joinInFlight, type WireSection, type WireWorker } from '@/lib/workspace-wire';
 
 
@@ -33,6 +34,8 @@ export interface WorkspaceSnapshot {
   operations: OperationRecord[] | null;
   /** Whether the background worker reports in; `unknown` when the server did not say. */
   worker: WireWorker['status'];
+  /** The Environment's "Records copy" line; null when the server did not say. */
+  recordsCopy: RecordsCopyStatus | null;
 }
 
 const WORKER_STATUSES: readonly string[] = ['fresh', 'stale', 'missing', 'unknown'];
@@ -92,6 +95,9 @@ export function snapshotFromWire(wire: Wire): WorkspaceSnapshot | null {
     // Not required: a server from before this section, or a malformed one, means "not known".
     worker: WORKER_STATUSES.includes((wire.worker as Partial<WireWorker> | undefined)?.status ?? '')
       ? (wire.worker as WireWorker).status : 'unknown',
+    // Not required either: a missing or malformed section shows no line.
+    recordsCopy: wire.recordsCopy && typeof wire.recordsCopy === 'object' && typeof (wire.recordsCopy as { state?: unknown }).state === 'string'
+      ? wire.recordsCopy as RecordsCopyStatus : null,
   };
 }
 

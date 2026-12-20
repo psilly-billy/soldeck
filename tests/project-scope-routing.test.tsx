@@ -38,7 +38,7 @@ import { PLAIN_TITLE_METADATA } from '../apps/web/src/lib/page-titles';
 
 const redirectTo = (url: string) => ({ digest: `NEXT_REDIRECT;replace;${url};307;` });
 
-/** The children of the page's `<main>`: the workspace, and on an environment page its records-copy line after it. */
+/** The children of the page's `<main>`: the workspace only (the environment's records-copy line is part of it, from its poll). */
 function childrenOf(element: unknown): { type: unknown; props: Record<string, unknown> }[] {
   const children = (element as { props: { children: unknown } }).props.children;
   return (Array.isArray(children) ? children : [children]).filter(child => child && typeof child === 'object') as
@@ -52,8 +52,8 @@ function workspacePropsOf(element: unknown): Record<string, unknown> {
   return workspace!.props;
 }
 
-/** Whether the page shows the environment's records-copy line (a second child after the workspace). */
-function recordsCopyLineOf(element: unknown): Record<string, unknown> | null {
+/** Anything the page shows after the workspace (nothing: the records-copy line is the workspace's own). */
+function afterWorkspaceOf(element: unknown): Record<string, unknown> | null {
   return childrenOf(element)[1]?.props ?? null;
 }
 
@@ -159,8 +159,8 @@ describe('Project vs Environment scope routing and redirects', () => {
       expect(workspaceProps.contextEnvParam).toBe(envRelease.id);
       expect((workspaceProps.environment as Environment).id).toBe(envRelease.id);
       expect(workspaceProps.initialTab).toBe(tab);
-      // The project area has no records-copy line (it belongs to one environment).
-      expect(recordsCopyLineOf(element)).toBeNull();
+      // The project area has no records-copy line (it belongs to one environment; the workspace shows it for scope 'environment').
+      expect(afterWorkspaceOf(element)).toBeNull();
     }
 
     // Foreign / unknown ?env= is ignored and falls back to the default environment without preserving the invalid param.
@@ -250,8 +250,9 @@ describe('Project vs Environment scope routing and redirects', () => {
     const settingsProps = workspacePropsOf(settingsEl);
     expect(settingsProps.scope).toBe('environment');
     expect(settingsProps.initialTab).toBe('settings');
-    // The environment page shows its records-copy line, for this environment only.
-    expect(recordsCopyLineOf(settingsEl)).toMatchObject({ environmentId: envRelease.id, organizationId: 'org-1' });
+    // The environment's records-copy line comes from the workspace's own poll of this environment (workspace-snapshot-api.ts).
+    expect((settingsProps.environment as Environment).id).toBe(envRelease.id);
+    expect(afterWorkspaceOf(settingsEl)).toBeNull();
   });
 
   it('redirects legacy /environments/{envId} directly to the project area for project tabs and to the environment workspace otherwise', async () => {

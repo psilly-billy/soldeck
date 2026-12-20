@@ -202,7 +202,7 @@ What each file holds, and who can read it, is in [SECURITY.md](../SECURITY.md#wh
 The worker keeps a copy of each environment's records in the records bucket, next to its OpenTofu state. If the local database is lost, a new install can rebuild the environment from it ([Rebuilding from the records copy](rebuild-from-records.md)).
 
 - It holds every resource's settings, never secret values, tokens or Activity. It is written within about 15 seconds of a change to the records, and never over a newer copy.
-- The environment page has a **Records copy** line: when the copy was last saved, or why it could not be saved and what to do.
+- The environment page has a **Records copy** line: when the copy was last saved, or why it could not be saved and what to do. It updates while the page stays open.
 
 The full rules are in [Soldeck internals](internals-records-and-reach.md#the-records-copy-in-detail) and [ADR 0016](adr/0016-records-copy-in-project.md).
 

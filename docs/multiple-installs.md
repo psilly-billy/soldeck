@@ -90,6 +90,8 @@ Two Soldeck folders on one computer run on two ports, for example `127.0.0.1:300
 - **The "hide sensitive details" choice** (`soldeck-sensitive-preferences-<port>`). Each install remembers its own choice and shows it from the first moment a page appears.
 - **The GitHub setup cookie** (`soldeck_github_setup_<port>`), so two installs can connect GitHub at the same time.
 
+Files in the private settings folder are shared the same way, because both installs run as your user. The access key is shared on purpose. **AI agent keys** (`agents.json`) are kept per install, by web port: each install lists, accepts and revokes only its own, so revoking a key in one install never cuts off the other install's agent. Note that an agent tool holds one connection named `soldeck`: connecting the same tool from the second install replaces the first install's connection in that tool (see [Connect an AI agent](ai-agents.md)).
+
 After an upgrade, a browser that was linked before keeps working: the older `soldeck_access` cookie is still accepted. The first page of each install may hide more than you chose (sensitive details, and project IDs if you hid them before) until that page has read your choice again; it never shows more. A GitHub setup that was halfway through asks you to start again.
 
 ## Rebuilding an environment from its records copy
