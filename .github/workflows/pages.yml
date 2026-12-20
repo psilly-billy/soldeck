@@ -1,0 +1,50 @@
+# Puts the "site" folder online with GitHub Pages: https://psilly-billy.github.io/soldeck/
+#
+# The site is plain files (HTML and pictures) that are served as they are: nothing is built and no
+# dependency is installed. It holds the project's blog posts; the documentation stays in docs/.
+#
+# Runs on a push to main that changes site/ or this file, or by hand (workflow_dispatch) for main.
+# A pull request does not deploy: the page changes only after the merge.
+#
+# Actions are pinned to a full commit, as in ci.yml.
+name: Site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+# Reading the files needs contents: read; publishing to GitHub Pages needs pages: write and an
+# identity token (id-token: write) that proves the files come from this workflow.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time; a deploy that has started is allowed to finish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Put the site online
+    # By hand, only for main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
