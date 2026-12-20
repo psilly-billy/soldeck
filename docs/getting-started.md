@@ -47,10 +47,10 @@ You do not need to create a service account (a Google Cloud identity for apps or
    ```sh
    git clone https://github.com/psilly-billy/soldeck.git soldeck
    cd soldeck
-   git checkout v0.1.0-alpha.6
+   git checkout v0.1.0-alpha.7
    ```
 
-   Replace `v0.1.0-alpha.6` with the newest release tag so you do not run unreleased code from `main`. Checking out a tag leaves you on a "detached HEAD", which Soldeck handles. To check the tag's signature first, run `git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0-alpha.6` (see [Upgrade Soldeck](upgrading.md#3-get-the-new-version)).
+   Replace `v0.1.0-alpha.7` with the newest release tag so you do not run unreleased code from `main`. Checking out a tag leaves you on a "detached HEAD", which Soldeck handles. To check the tag's signature first, run `git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.1.0-alpha.7` (see [Upgrade Soldeck](upgrading.md#3-get-the-new-version)).
 
 2. Run the installer:
 
