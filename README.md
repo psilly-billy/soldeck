@@ -6,6 +6,12 @@ Soldeck is a control panel for your own Google Cloud projects, for one person on
 
 Why it exists, in the author's words: [Why I built Soldeck](https://psilly-billy.github.io/soldeck/blog/why-i-built-soldeck/).
 
+## See it in action
+
+| [![Video: Soldeck explained in one minute](docs/images/video-explainer.jpg)](https://psilly-billy.github.io/soldeck-media/explainer.mp4) | [![Video: from nothing to a running app](docs/images/video-first-app.jpg)](https://psilly-billy.github.io/soldeck-media/first-app.mp4) | [![Video: your AI agent proposes, you decide](docs/images/video-agent.jpg)](https://psilly-billy.github.io/soldeck-media/agent.mp4) |
+| :-: | :-: | :-: |
+| [What Soldeck is](https://psilly-billy.github.io/soldeck-media/explainer.mp4) (1 min) | [From nothing to a running app](https://psilly-billy.github.io/soldeck-media/first-app.mp4) (1.5 min) | [Your AI agent proposes, you decide](https://psilly-billy.github.io/soldeck-media/agent.mp4) (1.5 min) |
+
 ## Is Soldeck for you?
 
 - **Good fit:** one person running Cloud Run services and jobs, PostgreSQL on Cloud SQL, buckets and secrets in their own Google Cloud, who wants a plain-words preview and an approximate monthly price before every change, with no platform fee and nobody else holding their credentials.
