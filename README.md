@@ -4,6 +4,8 @@ Soldeck is a control panel for your own Google Cloud projects, for one person on
 
 ![One environment in Soldeck: its services, job, database, bucket and secrets](docs/images/overview.png)
 
+Why it exists, in the author's words: [Why I built Soldeck](https://psilly-billy.github.io/soldeck/blog/why-i-built-soldeck/).
+
 ## Is Soldeck for you?
 
 - **Good fit:** one person running Cloud Run services and jobs, PostgreSQL on Cloud SQL, buckets and secrets in their own Google Cloud, who wants a plain-words preview and an approximate monthly price before every change, with no platform fee and nobody else holding their credentials.
