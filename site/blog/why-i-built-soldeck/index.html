@@ -86,7 +86,7 @@ code { font: 500 .88em var(--mono); background: var(--teal-soft); color: var(--t
 .panel .row .t { width: 34px; height: 34px; border-radius: 9px; background: var(--teal-soft); color: var(--teal); display: grid; place-items: center; flex: none; }
 .panel .row small { margin-left: auto; font: 400 13px/1 var(--mono); color: var(--muted); }
 figure { margin: 36px auto; }
-figure img { display: block; width: 100%; height: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: 0 16px 40px -24px rgba(23,24,26,.4); }
+figure img, figure video { display: block; width: 100%; height: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 14px; background: #fff; box-shadow: 0 16px 40px -24px rgba(23,24,26,.4); }
 figcaption { font-size: 15px; color: var(--muted); margin-top: 12px; text-align: center; }
 
 .note { border: 1px solid var(--warn-line); background: var(--sun-soft); border-radius: 14px; padding: 18px 20px; margin: 28px 0; }
@@ -117,6 +117,19 @@ figcaption { font-size: 15px; color: var(--muted); margin-top: 12px; text-align:
   <h1>Why I built Soldeck</h1>
   <p class="lead">It started as an attempt to build something like Vercel on top of Google Cloud. It ended up as something else. This is what I built, why, and where it stands today.</p>
   <div class="facts"><span>Open source</span><span>Runs on your own computer</span><a href="https://github.com/psilly-billy/soldeck">github.com/psilly-billy/soldeck</a></div>
+</div>
+
+<div class="wide">
+  <figure>
+    <video controls preload="none" playsinline poster="video-explainer.jpg" width="1920" height="1080" aria-label="Video: Soldeck explained in one minute">
+      <source src="https://psilly-billy.github.io/soldeck-media/explainer.mp4" type="video/mp4">
+      <a href="https://psilly-billy.github.io/soldeck-media/explainer.mp4">Watch the video</a>
+    </video>
+    <figcaption>The short version, in one minute.</figcaption>
+  </figure>
+</div>
+
+<div class="wrap" style="padding-top:0;padding-bottom:0">
 
   <div class="eyebrow">Where it started</div>
   <h2>I wanted a Vercel for Google Cloud</h2>
@@ -182,6 +195,19 @@ figcaption { font-size: 15px; color: var(--muted); margin-top: 12px; text-align:
   <p>The same goes for risky choices. If I want a service to be open to the internet, I have to tick a box that says so, and the preview repeats it. I can still make a mistake, but I cannot make it without having been told.</p>
   <p>For the work itself Soldeck uses OpenTofu, a well-known open source tool for this job. It keeps a record of every step in a private bucket inside my own project.</p>
 
+</div>
+
+<div class="wide">
+  <figure>
+    <video controls preload="none" playsinline poster="video-first-app.jpg" width="1920" height="1080" aria-label="Video: from nothing to a running app in Soldeck">
+      <source src="https://psilly-billy.github.io/soldeck-media/first-app.mp4" type="video/mp4">
+      <a href="https://psilly-billy.github.io/soldeck-media/first-app.mp4">Watch the video</a>
+    </video>
+    <figcaption>From nothing to a running app. A real recording, sped up where marked.</figcaption>
+  </figure>
+</div>
+
+<div class="wrap" style="padding-top:0;padding-bottom:0">
   <div class="eyebrow">Where it runs</div>
   <h2>On my computer, as me</h2>
   <p>There is no Soldeck service and no account with me. You download it, start it with one command, and it opens in your browser.</p>
@@ -206,7 +232,7 @@ figcaption { font-size: 15px; color: var(--muted); margin-top: 12px; text-align:
   </figure>
 </div>
 
-<div class="wrap" style="padding-top:0">
+<div class="wrap" style="padding-top:0;padding-bottom:0">
   <p>The proposal waits for me in Soldeck. I see only what would change, next to what I have now. If I agree, I use it. From that moment it is my change, and it goes through the same preview as any other. The record shows who proposed it and who decided.</p>
   <p>It works with Claude Code, Codex and Antigravity today. Connecting one is a button, and I never copy a key by hand.</p>
 
@@ -215,6 +241,19 @@ figcaption { font-size: 15px; color: var(--muted); margin-top: 12px; text-align:
     <p>This protects you from an agent that works through Soldeck. An agent that can run any command on your computer, as you, could still reach your Google sign-in directly. Soldeck gives the agent a safe path. It does not close the other ones.</p>
   </div>
 
+</div>
+
+<div class="wide">
+  <figure>
+    <video controls preload="none" playsinline poster="video-agent.jpg" width="1920" height="1080" aria-label="Video: an AI agent proposes a change in Soldeck and the owner decides">
+      <source src="https://psilly-billy.github.io/soldeck-media/agent.mp4" type="video/mp4">
+      <a href="https://psilly-billy.github.io/soldeck-media/agent.mp4">Watch the video</a>
+    </video>
+    <figcaption>An agent finds a problem and proposes a fix. I decide.</figcaption>
+  </figure>
+</div>
+
+<div class="wrap" style="padding-top:0">
   <div class="eyebrow">Who it is for</div>
   <h2>I built it for me, and maybe for you</h2>
   <p>I had no user in mind when I started. Now I think it fits two kinds of people, and I have been both:</p>
