@@ -12,7 +12,32 @@ Maintainer guide for cutting a Soldeck release, verifying the draft release, and
 
 - The repository secret `RELEASE_SIGNING_KEY` holds the private SSH key the workflow signs with, and [`.github/allowed_signers`](../.github/allowed_signers) lists the public keys Soldeck accepts. Both are set up once; see [Signing keys](#signing-keys).
 - Ensure your local `main` branch is clean and up to date with `origin/main`.
-- Confirm all intended changes are already merged to `main` through squash pull requests and CI is green.
+- Confirm all intended changes are already on `main` and CI is green. Features get there through [a promotion of `nightly`](#promoting-nightly-to-main).
+
+## Promoting nightly to main
+
+Features are merged into `nightly` first ([Branches and pull requests](../CONTRIBUTING.md#branches-and-pull-requests)). When you have tried what is on `nightly` and want it on `main`:
+
+1. **Open a pull request from `nightly` into `main`.** Title it for what it brings, and list the features in the description. Do not delete the `nightly` branch when it merges.
+
+   ```sh
+   gh pr create --base main --head nightly
+   ```
+
+2. **Wait for CI, then merge it using Squash and merge.** `main` gets one commit that holds everything `nightly` had.
+
+3. **Move `nightly` to that commit.** After a squash, `nightly` and `main` hold the same files but different commits. Check that the files are the same, then move `nightly`:
+
+   ```sh
+   git fetch origin
+   git diff --quiet origin/main origin/nightly && git push --force-with-lease=nightly:origin/nightly origin origin/main:nightly
+   ```
+
+   If `git diff` finds a difference, something was merged into `nightly` after the promotion: nothing is pushed. Promote again first, so that no work is lost.
+
+4. **Bring open pull requests up to date.** A pull request against `nightly` that was opened before the promotion shows the promoted changes as its own until its branch is updated: choose **Update branch** on it, or merge `origin/nightly` into the branch.
+
+Moving `nightly` is the only force push in this repository, and only a repository admin can make it ([`nightly` branch ruleset](#nightly-branch-ruleset)).
 
 ## Cutting a release
 
@@ -104,6 +129,14 @@ Before making the repository public, configure the following rulesets and reposi
 - **Require linear history** (pairs with squash-only merges).
 - **Block force pushes** and **block branch deletion**.
 - **No bypass actors** (even repository admins go through pull requests and CI).
+
+### `nightly` branch ruleset
+
+- **Require a pull request before merging**, squash only, 0 required approvals.
+- **Require status checks to pass**: the same five CI checks as `main`.
+- **Block force pushes** and **block branch deletion**.
+- **Bypass: the repository admin role only.** The bypass exists for one thing: moving `nightly` to `main` after a promotion ([Promoting nightly to main](#promoting-nightly-to-main)). A bypass applies to every rule of a ruleset, so the rule that an admin still merges features by pull request is a rule for people here, not one GitHub enforces.
+- Turn off **Automatically delete head branches** in the repository settings, or GitHub deletes `nightly` when a promotion merges. Feature branches are then deleted by hand, or with `gh pr merge --delete-branch`.
 
 ### `v*` tag ruleset
 
