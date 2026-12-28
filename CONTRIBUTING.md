@@ -54,7 +54,7 @@ pnpm build                              # typecheck, then the production web bui
 
 ### Continuous integration
 
-Every pull request and push to `main` runs `.github/workflows/ci.yml` in four jobs (no Google credentials or secrets needed, so fork pull requests run all checks):
+Every pull request and every push to `main` or `nightly` runs `.github/workflows/ci.yml` in four jobs (no Google credentials or secrets needed, so fork pull requests run all checks):
 
 - **Typecheck, build and test (Linux, Node 22 and 24):** `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint` (Node 24), production web build (started once to verify it answers), `pnpm test` against a PostgreSQL service container matching `docker-compose.yml`, and the browser smoke test (Node 24).
 - **Typecheck, build and test on Windows (Node 24):** The same install, typecheck, build and `pnpm test`, using pinned EnterpriseDB PostgreSQL 16 binaries verified by `PG_VERSION` and `PG_SHA256`. Windows-only tests (`it.runIf(process.platform === 'win32')`), such as `tests/private-path-windows.test.ts`, run for real here.
@@ -193,8 +193,18 @@ Comments, test names and docs must explain why something is the way it is, never
 
 ### Branches and pull requests
 
-- Do all work on a short-lived `feat/...` or `fix/...` branch cut from `main`. Never push directly to `main`.
-- Merge into `main` through a squash pull request after CI passes and review.
+There are two long-lived branches:
+
+| Branch | What it holds | What goes into it |
+|---|---|---|
+| `nightly` | Finished features that are being tried out. It may be ahead of `main`, and it is not released. | Squash pull requests from `feat/...` and `fix/...` branches. |
+| `main` | What has been tried on `nightly`. Releases are cut from it. | A promotion of `nightly`, a release pull request, and an urgent fix. |
+
+- Do all work on a short-lived `feat/...` or `fix/...` branch cut from `nightly`. Never push directly to `nightly` or `main`.
+- Open the pull request against `nightly` and merge it by squash after CI passes and review. Do not open a feature pull request against `main`.
+- A feature reaches `main` when a maintainer has tried it and promotes `nightly` ([Promoting nightly to main](docs/releasing.md#promoting-nightly-to-main)).
+- An urgent fix for something already on `main` may go to `main` directly, from a `fix/...` branch cut from `main`. Open the same fix against `nightly` too, so the two do not drift apart.
+- To try `nightly` yourself, run it from its own checkout with its own port and database, next to the install you rely on ([Run more than one Soldeck install](docs/multiple-installs.md)).
 - Keep each pull request focused. Run `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build` before opening a pull request.
 - Update relevant guides in `docs/`, register any new `SOLDECK_*` setting in `scripts/soldeck/known-settings.ts`, `docs/settings.md` and `.env.example`, and add a user-facing note to `CHANGELOG.md`.
 - Describe what the person using Soldeck will notice, and how you checked it.

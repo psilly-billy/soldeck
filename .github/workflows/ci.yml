@@ -1,4 +1,4 @@
-# Checks every pull request and every push to main: install, typecheck, the linter, the production
+# Checks every pull request and every push to main or nightly: install, typecheck, the linter, the production
 # build and the whole test suite on Linux; the same (without the linter) on Windows, where most people
 # who run Soldeck run it; one walk through Soldeck in a real browser; a dependency audit; and the
 # OpenTofu modules (format, validate, their own tests). It needs no Google credentials and no secrets:
@@ -13,7 +13,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, nightly]
 
 # Read-only token; nothing here writes to the repository or uses a secret.
 permissions:
