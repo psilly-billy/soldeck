@@ -57,7 +57,10 @@ export async function projectApiUsage(db: Pool | PoolClient, projectId: string,
             AND d.active AND d.source_config->>'sourceType' = 'git_cloud_build') AS built,
         EXISTS (SELECT 1 FROM deployments d
           WHERE (d.organization_id, d.environment_id, d.managed_resource_id) = (m.organization_id, m.environment_id, m.id)
-            AND d.active AND d.image LIKE $2) AS registry
+            AND d.active AND d.image LIKE $2) AS registry,
+        m.resource_type = 'service' AND jsonb_typeof(m.spec->'domains') = 'array' AND jsonb_array_length(m.spec->'domains') > 0 AS domains,
+        m.resource_type = 'service' AND jsonb_typeof(m.spec->'domains') = 'array' AND jsonb_array_length(m.spec->'domains') > 0
+          AND COALESCE(m.spec->>'dnsZone', '') <> '' AS dns_zone
       FROM managed m
     ), external AS (
       SELECT DISTINCT er.resource_type, er.region, er.native_name,
@@ -98,6 +101,8 @@ export async function projectApiUsage(db: Pool | PoolClient, projectId: string,
       UNION SELECT 'registry', resource_type, name FROM managed_flags WHERE built OR registry
       UNION SELECT 'registry', resource_type, native_name FROM external WHERE registry
       UNION SELECT 'private_database', resource_type, name FROM managed_flags WHERE resource_type = 'database'
+      UNION SELECT 'domains', resource_type, name FROM managed_flags WHERE domains
+      UNION SELECT 'dns_zone', resource_type, name FROM managed_flags WHERE dns_zone
       UNION SELECT CASE label WHEN 'VPC access connector' THEN 'vpc_connector' WHEN 'VPC egress network' THEN 'vpc_egress'
           ELSE 'private_database' END,
         CASE node_kind WHEN 'cloud-run' THEN 'service' WHEN 'cloud-run-job' THEN 'job' WHEN 'cloud-sql' THEN 'database' END, name
@@ -126,6 +131,8 @@ export async function projectApiUsage(db: Pool | PoolClient, projectId: string,
     registryImages: workloads('registry'),
     databases: row('all')?.databases ?? 0,
     privateNetworkDatabases: row('private_database')?.databases ?? 0,
+    domainServices: row('domains')?.services ?? 0,
+    dnsZoneServices: row('dns_zone')?.services ?? 0,
     vpcEgress: workloads('vpc_egress'),
     vpcConnector: workloads('vpc_connector'),
     secrets: row('all')?.secrets ?? 0,

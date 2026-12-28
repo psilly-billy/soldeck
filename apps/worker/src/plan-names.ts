@@ -16,6 +16,14 @@ export const resourceLabels = new Map([
   ['google_compute_subnetwork', 'VPC subnet'],
   ['google_compute_global_address', 'Private service range'],
   ['google_service_networking_connection', 'Private service connection'],
+  ['google_compute_region_network_endpoint_group', 'Load balancer endpoint for Service'],
+  ['google_compute_backend_service', 'Load balancer backend for Service'],
+  ['google_compute_managed_ssl_certificate', 'HTTPS certificate for domain'],
+  ['google_compute_url_map', 'Load balancer routing'],
+  ['google_compute_target_https_proxy', 'Load balancer HTTPS proxy'],
+  ['google_compute_target_http_proxy', 'Load balancer HTTP proxy (redirects to HTTPS)'],
+  ['google_compute_global_forwarding_rule', 'Load balancer port'],
+  ['google_dns_record_set', 'DNS record for domain'],
   ['google_service_account', 'Service Account'],
   ['google_cloud_run_v2_job_iam_member', 'Scheduler invocation grant'],
   ['google_cloud_run_v2_service_iam_member', 'Public access (anyone on the internet, allUsers) for Service'],
@@ -30,6 +38,11 @@ export const resourceLabels = new Map([
  */
 export function planResourceLabel(type: string, resourceName?: string): string {
   if (type === 'google_sql_database_instance' && resourceName === 'read_replicas') return 'Database read replica';
+  // The environment's load balancer: its public address (the other global address is the private range).
+  if (type === 'google_compute_global_address' && resourceName === 'lb') return 'Load balancer address (public)';
+  if (type === 'google_compute_url_map' && resourceName === 'lb_redirect') return 'Load balancer redirect from HTTP to HTTPS';
+  if (type === 'google_compute_global_forwarding_rule' && resourceName === 'lb_https') return 'Load balancer port 443 (HTTPS)';
+  if (type === 'google_compute_global_forwarding_rule' && resourceName === 'lb_http') return 'Load balancer port 80 (redirects to HTTPS)';
   // "Permission to call Service worker for Service api": the caller's service account gets the invoker role.
   if (type === 'google_cloud_run_v2_service_iam_member' && resourceName === 'service_invoker') {
     return 'Permission to call (Cloud Run invoker) Service';

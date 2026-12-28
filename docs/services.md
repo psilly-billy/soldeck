@@ -148,6 +148,42 @@ Traffic controls (all need `run.services.update`):
 
 ## Custom domains
 
+There are two ways to give a service your own domain. Use **a load balancer** unless you have a reason not to: it works in every region and is not a preview feature.
+
+| | [Domains on a load balancer](#domains-on-a-load-balancer) | [Direct domain mapping](#direct-domain-mapping) |
+|---|---|---|
+| Where it works | Every region | 10 regions |
+| Google's status | Generally available | Preview |
+| Fixed cost | About $18 a month for the whole project, however many domains use it | None |
+| How it is made | A setting of the service, with the usual preview and approval | At once, from the service page |
+| Domain ownership | Not checked: the certificate is issued once the domain's DNS points at the load balancer | Your Google account must be a verified owner |
+
+### Domains on a load balancer
+
+1. On the service page, choose **Edit configuration** (or fill in the same fields when you create the service).
+2. Under **Domains**, enter one domain per line, for example `www.example.com`. A service takes up to 5, and an environment up to 15.
+3. Optional: under **Cloud DNS zone for these domains**, enter the name of a Cloud DNS zone in this project that holds the domains (the zone's name, such as `example-com`, not the domain). Soldeck then creates each domain's address record there. Leave it empty when the DNS is hosted somewhere else.
+4. Save, read the preview and approve it as for any change. The preview lists each piece it creates, such as **Load balancer address (public)** and **HTTPS certificate for domain www.example.com**, and the cost.
+5. Open **Settings** on the service page. **Domains on the load balancer** shows the address. Unless you named a Cloud DNS zone, create an **A** record for each domain that points at it, where the domain's DNS is hosted.
+6. Wait for **HTTPS ready**. Google issues each certificate once it sees the domain pointing at the load balancer. This usually takes under an hour and can take longer. Until then the domain shows **Waiting for DNS** or **Certificate being issued**, and the panel looks again every 15 seconds.
+
+What you get:
+
+- **One load balancer per environment.** The first domain in an environment creates it, with one public address shared by every domain of that environment. Later domains add only a certificate and a rule. Removing the last domain deletes the load balancer and releases the address, so a domain you add later gets a new address.
+- **HTTPS only.** Port 443 serves your domains with certificates Google issues and renews. Port 80 only redirects to HTTPS. A request for a name that is not one of the domains (the bare address, for example) is redirected to the environment's first domain in alphabetical order.
+- **The service must be Authenticated or Public.** An **Internal** service cannot have a domain, and choosing **Internal** removes its domains. On an **Authenticated** service, callers still need permission and a Google identity token on the domain, exactly as on its `run.app` address.
+- **The `run.app` address keeps working.** The load balancer is another way in, not the only one: Soldeck does not restrict the service to load balancer traffic.
+- **A domain belongs to one service** in the project. Soldeck refuses to give it to a second one: "`<domain>` is already a domain of service `<name>` in this project."
+- **Cost.** About $18 a month for the project's first 5 load balancer ports (Soldeck uses 2 per environment), plus about $0.008 per GB that passes through. The address and the certificates are free. The cost estimate counts this once.
+- **Permissions and APIs.** Needs the Compute Engine API (and the Cloud DNS API when you name a zone), which Soldeck turns on with the change as it does for other resources, and the permission to create a load balancer (`compute.globalForwardingRules.create`, held by Owner, Editor and Compute Load Balancer Admin). Without it the **Domains** field is disabled and says so; a service that already has domains keeps the field, so you can still remove one.
+- **Not for adopted services.** Only a service Soldeck created can have these domains.
+
+To remove a domain, delete its line under **Edit configuration** and approve the change. Soldeck deletes its certificate, its rule and, when it created one, its DNS record. A DNS record you created yourself stays: remove it where the DNS is hosted.
+
+If a certificate stays on **Waiting for DNS**, check that the domain's **A** record points at the address shown and that the domain has no **AAAA** record pointing somewhere else. **Needs attention** comes with the reason, for example CAA records that do not allow Google (`pki.goog`) to issue a certificate.
+
+### Direct domain mapping
+
 Open **Settings → Custom domains & HTTPS** on the service page.
 
 1. Choose **Map domain**.
@@ -157,7 +193,7 @@ Open **Settings → Custom domains & HTTPS** on the service page.
 
 To remove one, choose **Remove mapping** and type the domain name (and the environment name if Protected). This does not change the service or your DNS records.
 
-Direct domain mapping is a Google Cloud preview feature, offered in 10 regions: `asia-east1`, `asia-northeast1`, `asia-southeast1`, `europe-north1`, `europe-west1`, `europe-west4`, `us-central1`, `us-east1`, `us-east4` and `us-west1`. Elsewhere the page says **Direct domain mapping unavailable in this region** and links to a **Global Load Balancer** in the console.
+Direct domain mapping is a Google Cloud preview feature, offered in 10 regions: `asia-east1`, `asia-northeast1`, `asia-southeast1`, `europe-north1`, `europe-west1`, `europe-west4`, `us-central1`, `us-east1`, `us-east4` and `us-west1`. Elsewhere the page says **Direct domain mapping unavailable in this region**: use [domains on a load balancer](#domains-on-a-load-balancer) there.
 
 ## Logs and metrics
 

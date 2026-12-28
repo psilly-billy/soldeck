@@ -29,10 +29,10 @@ Soldeck creates, changes and deletes these, as your Google account:
 - Cloud SQL for PostgreSQL instances and read replicas, with their users and logical databases
 - Cloud Storage buckets
 - Secret Manager secrets
-- what those need: a service account for each service and job, the private network a database uses, the image repository and builds for deploys from GitHub, a pull-through repository for images from ghcr.io and quay.io, and domain mappings for custom domains
+- what those need: a service account for each service and job, the private network a database uses, the image repository and builds for deploys from GitHub, a pull-through repository for images from ghcr.io and quay.io, and for custom domains an HTTPS load balancer or a domain mapping
 - in a project: who has which role, service accounts, and which APIs are on; also new projects and their billing link
 
-Soldeck does not manage virtual machines, GKE clusters, load balancers, DNS, Pub/Sub topics, MySQL or SQL Server databases, budgets, or anything outside Google Cloud. The project map shows networks, load balancers, virtual machines, GKE clusters and DNS, read-only. Resources in your projects that Soldeck did not create are listed: you can run day-to-day actions on them or delete them, but not change their settings. See [Known limits](docs/known-limits.md).
+Soldeck does not manage virtual machines, GKE clusters, load balancers and DNS beyond what a service's own domains need, Pub/Sub topics, MySQL or SQL Server databases, budgets, or anything outside Google Cloud. The project map shows networks, load balancers, virtual machines, GKE clusters and DNS, read-only. Resources in your projects that Soldeck did not create are listed: you can run day-to-day actions on them or delete them, but not change their settings. See [Known limits](docs/known-limits.md).
 
 ## What it does
 
@@ -52,7 +52,7 @@ Everything in this list works today. Each line links to its guide.
 - Deploys a service from a container image (Artifact Registry, or a public image from Docker Hub, ghcr.io or quay.io, by tag or digest), or from a GitHub repository that Cloud Build builds for you. [Guide](docs/services.md)
 - Deploys again when you push to a branch. [Guide](docs/github-deploys.md)
 - Splits traffic between revisions (deployed versions of a service), sends all traffic to one, and rolls back. [Guide](docs/services.md#deploy-history-traffic-and-rollback)
-- Maps a custom domain to a service, in the regions where Cloud Run supports it. [Guide](docs/services.md#custom-domains)
+- Gives a service your own domains over HTTPS, through a load balancer Soldeck creates for the environment (any region), or with Cloud Run's direct domain mapping where Google offers it. [Guide](docs/services.md#custom-domains)
 - Shows logs, requests, error rate and latency for each revision. [Guide](docs/services.md#logs-and-metrics)
 - Runs a job on demand or on a cron schedule, and keeps its run history and logs. [Guide](docs/jobs-and-schedules.md)
 
@@ -152,7 +152,6 @@ The [documentation index](docs/README.md) has a reading path for each kind of re
 These are plans, not promises, and have no dates.
 
 - Budget alerts set from Soldeck. Today the cost page links to Google's budgets page.
-- Custom domains, with a load balancer and DNS.
 - More database options: MySQL, and more PostgreSQL settings.
 - Pub/Sub topics and queues.
 - Kubernetes (GKE) clusters and workloads.

@@ -23,3 +23,7 @@ output "database_read_replicas" {
     }
   }
 }
+
+output "load_balancer_address" {
+  value = local.has_lb ? google_compute_global_address.lb[0].address : null
+}

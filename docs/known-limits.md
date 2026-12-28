@@ -12,7 +12,7 @@ Check what Soldeck does not do today, so you can decide whether it fits before y
 ## Scope
 
 - **Google Cloud only.** Soldeck does not manage other clouds.
-- **A short list of resource kinds.** Soldeck creates and changes Cloud Run services, Cloud Run jobs (with an optional schedule), Cloud SQL databases and read replicas, Secret Manager secrets and Cloud Storage buckets. It also creates the service accounts and private network those resources need. A deploy from GitHub creates an image repository and builds. A custom domain creates a domain mapping, and the **Access & setup** tab can create a service account. It creates no virtual machines, no Kubernetes clusters, no load balancers, and no queues or topics.
+- **A short list of resource kinds.** Soldeck creates and changes Cloud Run services, Cloud Run jobs (with an optional schedule), Cloud SQL databases and read replicas, Secret Manager secrets and Cloud Storage buckets. It also creates the service accounts and private network those resources need, and one HTTPS load balancer per environment when a service there has a domain. A deploy from GitHub creates an image repository and builds. A direct domain mapping creates a domain mapping, and the **Access & setup** tab can create a service account. It creates no virtual machines, no Kubernetes clusters, no other load balancers, and no queues or topics.
 - **Other resources are read-only.** The [project map](project-map.md) shows networks, load balancers, virtual machines, GKE clusters and DNS, but you cannot change them in Soldeck.
 - **The settings of existing resources cannot be edited.** Soldeck lists external resources (ones found in your project that Soldeck did not create). It can run day-to-day actions on them, such as moving traffic, running a job, adding a secret version or taking a database backup. It can also delete them after you confirm. It does not edit their configuration, such as CPU, memory or size. See [Existing resources](existing-resources.md).
 - **Cloud Scheduler jobs you made elsewhere** can be listed and deleted, not created or changed. A schedule that belongs to a job is part of that job.
@@ -146,6 +146,17 @@ See [Deploys from GitHub](github-deploys.md).
 - **No WordPress blueprint.** WordPress needs MySQL or MariaDB; Soldeck creates PostgreSQL only.
 
 See [Launch a blueprint](blueprints.md).
+
+## Domains on a load balancer
+
+- **One global HTTPS load balancer per environment, and nothing else to set on it.** No CDN, no Cloud Armor rules, no path rules (a domain goes to one service), no wildcard domains, no certificates of your own, no IPv6 address, and no regional or internal load balancer.
+- **Up to 5 domains per service and 15 per environment.** Google allows 15 certificates on one HTTPS proxy, and Soldeck uses one certificate per domain.
+- **The `run.app` address stays reachable.** Soldeck does not restrict a service to load balancer traffic.
+- **DNS only in Cloud DNS, and only address records.** Soldeck creates the **A** record of a domain when you name a Cloud DNS zone of the same project. It does not create zones, does not check that the zone holds the domain before the change runs, and does not touch DNS hosted elsewhere.
+- **The address changes if the last domain goes.** Removing every domain of an environment deletes its load balancer and releases the address.
+- **Not for adopted or existing services**, and an AI agent cannot propose a domain.
+
+See [Custom domains](services.md#custom-domains).
 
 ## AI agents (experimental)
 

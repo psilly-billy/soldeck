@@ -116,6 +116,10 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           ...(spec.ownUrlEnv?.length ? { own_url_env: [...spec.ownUrlEnv] } : {}),
           // CPU between requests too. Left out when off, so every other Service plans exactly as before.
           ...(spec.cpuAlwaysAllocated === true ? { cpu_always_allocated: true } : {}),
+          // Domains on the environment's load balancer, and the Cloud DNS zone their records go in.
+          // Left out when none, so a Service without a domain plans exactly as before.
+          ...(spec.domains?.length ? { domains: [...spec.domains] } : {}),
+          ...(spec.domains?.length && spec.dnsZone ? { dns_zone: spec.dnsZone } : {}),
         };
         break;
       case 'job':

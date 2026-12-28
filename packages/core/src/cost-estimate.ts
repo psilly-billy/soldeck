@@ -32,6 +32,11 @@ export type CostedResourceType = 'service' | 'job' | 'database' | 'secret' | 'bu
 export interface CostLine {
   label: string;
   monthlyUsd: number;
+  /**
+   * A charge several resources share (the environment's load balancer). `estimateCosts` and
+   * `describePlanCosts` count it on the first resource that has it and leave it out of the others.
+   */
+  shared?: 'load_balancer';
 }
 
 export interface ResourceCost {
@@ -162,7 +167,40 @@ function estimateDatabase(spec: Record<string, unknown>, region: string): Resour
   };
 }
 
+/** What every service with a domain says about the load balancer, after its own charges by use. */
+export const LOAD_BALANCER_BY_USE = `Data through the load balancer is charged by use (about $${GLOBAL_PRICES.loadBalancerDataGib.toFixed(3)} per GB).`;
+
+/**
+ * A service's own cost, plus the environment's load balancer when it has a domain. Google charges
+ * a project's first 5 forwarding rules together, so every environment and service with a domain in
+ * the project shares that one charge (up to 2 environments: each has 2 rules).
+ */
 function estimateService(spec: Record<string, unknown>, region: string): ResourceCost | UnpricedResource {
+  const cost = estimateServiceAlone(spec, region);
+  const domains = Array.isArray(spec.domains) ? spec.domains.length : 0;
+  if (!domains || isUnpriced(cost)) return cost;
+  const monthlyUsd = round2(GLOBAL_PRICES.loadBalancerFirstRulesHour * HOURS_PER_MONTH);
+  return {
+    ...cost, monthlyUsd: round2(cost.monthlyUsd + monthlyUsd),
+    lines: [...cost.lines, {
+      label: 'HTTPS load balancer for domains (one charge for the project, shared by all its domains)', monthlyUsd, shared: 'load_balancer',
+    }],
+    byUse: `${cost.byUse} ${LOAD_BALANCER_BY_USE}`,
+  };
+}
+
+/** Each shared charge counted once: kept on the first resource that has it, left out of the others. */
+function countSharedOnce<T extends ResourceCost | UnpricedResource>(costs: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return costs.map(cost => {
+    if (isUnpriced(cost)) return cost;
+    const lines = cost.lines.filter(line => !line.shared || (!seen.has(line.shared) && Boolean(seen.add(line.shared))));
+    if (lines.length === cost.lines.length) return cost;
+    return { ...cost, lines, monthlyUsd: round2(lines.reduce((sum, line) => sum + line.monthlyUsd, 0)) };
+  });
+}
+
+function estimateServiceAlone(spec: Record<string, unknown>, region: string): ResourceCost | UnpricedResource {
   const name = String(spec.name ?? '');
   const minInstances = wholeNumber(spec.minInstances, 0);
   // CPU always allocated: Cloud Run's instance-based billing charges CPU and memory for all the time an
@@ -245,7 +283,7 @@ export function isUnpriced(cost: ResourceCost | UnpricedResource): cost is Unpri
 
 /** The approximate monthly cost of several resources, and their total. */
 export function estimateCosts(resources: readonly CostedResource[], region: string): CostEstimate {
-  const costs = resources.map(resource => estimateResourceCost(resource, region));
+  const costs = countSharedOnce(resources.map(resource => estimateResourceCost(resource, region)));
   return {
     region, pricesAsOf: GCP_PRICES_AS_OF, resources: costs,
     totalMonthlyUsd: round2(costs.reduce((sum, cost) => sum + (isUnpriced(cost) ? 0 : cost.monthlyUsd), 0)),
@@ -351,8 +389,12 @@ export function describePlanCosts(
     }
     return atLive;
   });
-  const previous = new Map(beforeAtLiveSize.map(resource => [resource.id, estimateResourceCost(resource, region)]));
-  const next = new Map(after.map(resource => [resource.id, estimateResourceCost(resource, region)]));
+  const estimated = (resources: readonly CostedPlannedResource[]) => {
+    const costs = countSharedOnce(resources.map(resource => estimateResourceCost(resource, region)));
+    return new Map(resources.map((resource, index) => [resource.id, costs[index]]));
+  };
+  const previous = estimated(beforeAtLiveSize);
+  const next = estimated(after);
   const lines: string[] = [...grown];
   const label = (cost: ResourceCost | UnpricedResource) => `${KIND_LABEL[cost.resourceType]} ${cost.name}`;
   for (const [id, cost] of next) {

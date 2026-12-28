@@ -35,9 +35,18 @@ const SUPPORTING_NOUNS: Record<string, string> = {
   google_compute_subnetwork: 'private subnet',
   google_compute_global_address: 'private address range',
   google_service_networking_connection: 'private service connection',
+  google_compute_region_network_endpoint_group: 'load balancer piece',
+  google_compute_backend_service: 'load balancer piece',
+  google_compute_url_map: 'load balancer piece',
+  google_compute_target_https_proxy: 'load balancer piece',
+  google_compute_target_http_proxy: 'load balancer piece',
+  google_compute_global_forwarding_rule: 'load balancer piece',
+  google_compute_managed_ssl_certificate: 'HTTPS certificate',
+  google_dns_record_set: 'DNS record',
 };
 
 function supportingNoun(change: PlannedChange): string {
+  if (change.type === 'google_compute_global_address' && change.name === 'lb') return 'load balancer address';
   if (change.type === 'google_cloud_run_v2_service_iam_member' && change.name === 'public_invoker') return 'public access setting';
   return SUPPORTING_NOUNS[change.type] ?? 'other piece';
 }

@@ -6,6 +6,7 @@ import { ArrowUpRight, Import, LoaderCircle, Rocket, Unlink } from 'lucide-react
 import { OwnershipChangeSheet } from './ownership-change-sheet';
 import { ServiceGitDeployment } from './service-git-deployment';
 import { ServiceDomainsPanel } from './service-domains';
+import { LoadBalancerDomainsPanel } from './load-balancer-domains';
 import {
   DetailEmptyState, DetailErrorState, DetailLoadingState,
 } from '@/components/resource-detail/detail-states';
@@ -523,6 +524,7 @@ export function ServiceDetailBody({
         provisioned={provisioned}
         disconnected={disconnected}
       />
+      {origin === 'managed' && <LoadBalancerDomainsPanel resourceId={resourceId} disconnected={disconnected} />}
 
       {deploymentUrl && deploymentSettings && (
         <ServiceGitDeployment

@@ -768,3 +768,149 @@ resource "google_storage_bucket_iam_member" "runtime" {
   role     = "roles/storage.objectUser"
   member   = google_service_account.runtime[each.value.workload_key].member
 }
+
+# ---------------------------------------------------------------------------------------------------
+# Domains: one global external Application Load Balancer per environment, made when any service has
+# a domain. One address; per service with domains a serverless endpoint group and a backend; per
+# domain a Google-managed certificate and a host rule. Port 80 only redirects to HTTPS.
+# ---------------------------------------------------------------------------------------------------
+
+locals {
+  lb_services = { for id, service in var.services : id => service if length(service.domains) > 0 }
+  # Domain => the id of its service. variables.tf refuses a domain on two services.
+  lb_domains = merge([for id, service in local.lb_services : { for domain in service.domains : domain => id }]...)
+  has_lb     = length(local.lb_domains) > 0
+  # Sorted, so the host an unknown name is sent to changes only when that domain itself goes.
+  lb_first_domain = local.has_lb ? sort(keys(local.lb_domains))[0] : null
+  lb_dns_records  = { for domain, id in local.lb_domains : domain => local.lb_services[id].dns_zone if local.lb_services[id].dns_zone != null }
+}
+
+resource "google_compute_global_address" "lb" {
+  count        = local.has_lb ? 1 : 0
+  name         = "${local.environment_name}-lb"
+  description  = local.ownership_description
+  labels       = local.labels
+  address_type = "EXTERNAL"
+}
+
+resource "google_compute_region_network_endpoint_group" "lb" {
+  for_each              = local.lb_services
+  name                  = "sdl-${substr(sha256("${var.organization_id}/${var.environment_id}/service/${each.key}"), 0, 26)}"
+  description           = local.ownership_description
+  region                = var.region
+  network_endpoint_type = "SERVERLESS"
+
+  cloud_run {
+    service = google_cloud_run_v2_service.services[each.key].name
+  }
+}
+
+resource "google_compute_backend_service" "lb" {
+  for_each              = local.lb_services
+  name                  = "sdl-${substr(sha256("${var.organization_id}/${var.environment_id}/service/${each.key}"), 0, 26)}"
+  description           = local.ownership_description
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  protocol              = "HTTPS"
+
+  backend {
+    group = google_compute_region_network_endpoint_group.lb[each.key].id
+  }
+}
+
+resource "google_compute_managed_ssl_certificate" "lb" {
+  for_each    = local.lb_domains
+  name        = "sdc-${substr(sha256("${var.organization_id}/${var.environment_id}/domain/${each.key}"), 0, 26)}"
+  description = local.ownership_description
+
+  managed {
+    domains = [each.key]
+  }
+}
+
+resource "google_compute_url_map" "lb" {
+  count       = local.has_lb ? 1 : 0
+  name        = "${local.environment_name}-lb"
+  description = local.ownership_description
+
+  # A request for a name that is not one of the domains (the bare address, for example) is sent on
+  # to the first domain, so no service answers for a name it was not given.
+  default_url_redirect {
+    host_redirect  = local.lb_first_domain
+    https_redirect = true
+    strip_query    = false
+  }
+
+  dynamic "host_rule" {
+    for_each = local.lb_services
+    content {
+      hosts        = sort(tolist(host_rule.value.domains))
+      path_matcher = "s-${substr(sha256(host_rule.key), 0, 20)}"
+    }
+  }
+
+  dynamic "path_matcher" {
+    for_each = local.lb_services
+    content {
+      name            = "s-${substr(sha256(path_matcher.key), 0, 20)}"
+      default_service = google_compute_backend_service.lb[path_matcher.key].id
+    }
+  }
+}
+
+resource "google_compute_target_https_proxy" "lb" {
+  count            = local.has_lb ? 1 : 0
+  name             = "${local.environment_name}-lb"
+  description      = local.ownership_description
+  url_map          = google_compute_url_map.lb[0].id
+  ssl_certificates = [for domain in sort(keys(local.lb_domains)) : google_compute_managed_ssl_certificate.lb[domain].id]
+}
+
+resource "google_compute_global_forwarding_rule" "lb_https" {
+  count                 = local.has_lb ? 1 : 0
+  name                  = "${local.environment_name}-lb-https"
+  description           = local.ownership_description
+  labels                = local.labels
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  ip_address            = google_compute_global_address.lb[0].id
+  port_range            = "443"
+  target                = google_compute_target_https_proxy.lb[0].id
+}
+
+resource "google_compute_url_map" "lb_redirect" {
+  count       = local.has_lb ? 1 : 0
+  name        = "${local.environment_name}-lb-redirect"
+  description = local.ownership_description
+
+  default_url_redirect {
+    https_redirect         = true
+    strip_query            = false
+    redirect_response_code = "MOVED_PERMANENTLY_DEFAULT"
+  }
+}
+
+resource "google_compute_target_http_proxy" "lb_redirect" {
+  count       = local.has_lb ? 1 : 0
+  name        = "${local.environment_name}-lb-redirect"
+  description = local.ownership_description
+  url_map     = google_compute_url_map.lb_redirect[0].id
+}
+
+resource "google_compute_global_forwarding_rule" "lb_http" {
+  count                 = local.has_lb ? 1 : 0
+  name                  = "${local.environment_name}-lb-http"
+  description           = local.ownership_description
+  labels                = local.labels
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  ip_address            = google_compute_global_address.lb[0].id
+  port_range            = "80"
+  target                = google_compute_target_http_proxy.lb_redirect[0].id
+}
+
+resource "google_dns_record_set" "lb" {
+  for_each     = local.lb_dns_records
+  managed_zone = each.value
+  name         = "${each.key}."
+  type         = "A"
+  ttl          = 300
+  rrdatas      = [google_compute_global_address.lb[0].address]
+}

@@ -124,11 +124,18 @@ export const PROJECT_VISIBLE_PERMISSION = 'resourcemanager.projects.get';
  *   `roles/iam.serviceAccountAdmin` holds; they are not part of the Access capability, so a
  *   service-account admin's level is unchanged by them.
  *
+ * - `compute.globalForwardingRules.create` (`LOAD_BALANCER_PERMISSION`): giving a service its first
+ *   domain, which creates the environment's load balancer (the "Domains" field of the service form).
+ *   One permission stands for the set a load balancer needs: the roles that hold it
+ *   (`roles/compute.loadBalancerAdmin`, `roles/compute.networkAdmin`, Editor, Owner) hold the others.
+ *
  * A cached answer stored before a permission was added here does not say whether the account holds
  * it. Such a permission is listed in `GcpProjectAccess.unknown` and is never gated on until Google
  * has been asked again (packages/db/src/account-access.ts).
  */
 export const NETWORK_CLEANUP_PERMISSION = 'compute.networks.removePeering';
+/** A service's first domain creates a load balancer (apps/web/src/components/services/service-domain-fields.tsx). */
+export const LOAD_BALANCER_PERMISSION = 'compute.globalForwardingRules.create';
 /** "Delete project" in the project's Danger zone (packages/core/src/project-deletion.ts). */
 export const PROJECT_DELETE_CHECKED_PERMISSION = 'resourcemanager.projects.delete';
 /** Disable and Enable on a service account (apps/web/src/components/workspace/iam-tab.tsx). */
@@ -136,7 +143,7 @@ export const SERVICE_ACCOUNT_DISABLE_PERMISSION = 'iam.serviceAccounts.disable';
 export const SERVICE_ACCOUNT_ENABLE_PERMISSION = 'iam.serviceAccounts.enable';
 export const EXTRA_CHECKED_PERMISSIONS: readonly string[] = [
   'cloudscheduler.jobs.delete', NETWORK_CLEANUP_PERMISSION, PROJECT_DELETE_CHECKED_PERMISSION,
-  SERVICE_ACCOUNT_DISABLE_PERMISSION, SERVICE_ACCOUNT_ENABLE_PERMISSION,
+  SERVICE_ACCOUNT_DISABLE_PERMISSION, SERVICE_ACCOUNT_ENABLE_PERMISSION, LOAD_BALANCER_PERMISSION,
 ];
 
 /** Every permission Soldeck asks Google about, de-duplicated, in a stable order. */

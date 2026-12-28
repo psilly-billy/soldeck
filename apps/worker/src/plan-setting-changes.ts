@@ -223,6 +223,14 @@ export const FIELDS: Record<string, Record<string, Field>> = {
   google_service_networking_connection: {
     network: 'network', service: 'name', reserved_peering_ranges: ['reservedRanges', names],
   },
+  google_compute_region_network_endpoint_group: { name: 'name', description: 'description', region: 'region' },
+  google_compute_backend_service: { name: 'name', description: 'description' },
+  google_compute_managed_ssl_certificate: { name: 'name', description: 'description', 'managed.domains': 'domains' },
+  google_compute_url_map: { name: 'name', description: 'description' },
+  google_compute_target_https_proxy: { name: 'name', description: 'description' },
+  google_compute_target_http_proxy: { name: 'name', description: 'description' },
+  google_compute_global_forwarding_rule: { name: 'name', description: 'description', port_range: 'port' },
+  google_dns_record_set: { name: 'name', managed_zone: 'dnsZone', ttl: 'ttl', rrdatas: 'address' },
   google_service_account: {
     account_id: 'name', display_name: 'displayName', description: 'description', disabled: 'disabled',
   },
@@ -325,6 +333,8 @@ const CREATE_SUMMARY: Record<string, string[]> = {
   google_cloud_scheduler_job: ['schedule', 'time_zone'],
   google_compute_subnetwork: ['ip_cidr_range'],
   google_compute_global_address: ['prefix_length'],
+  google_compute_managed_ssl_certificate: ['managed.domains'],
+  google_dns_record_set: ['managed_zone'],
 };
 
 interface FieldReader {

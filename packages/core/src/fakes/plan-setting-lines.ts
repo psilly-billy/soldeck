@@ -31,6 +31,7 @@ const FIELDS: Record<Kind, Record<string, SettingName | readonly [SettingName, (
     invokers: ['callers', sorted], externalDatabaseIds: 'externalDatabases',
     // As Cloud Run's `cpu_idle`: true while CPU is allocated only while handling requests.
     cpuAlwaysAllocated: ['cpuAllocation', value => value !== true],
+    domains: ['domains', sorted], dnsZone: 'dnsZone',
   },
   job: {
     command: 'command', args: 'args', cpuPreset: 'cpu', memoryPreset: 'memory', maxRetries: 'maxRetries',

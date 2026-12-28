@@ -247,7 +247,7 @@ export function ServiceDomainsPanel({
           </h2>
           <p className="text-xs text-muted-foreground">
             Cloud Run direct domain mapping is a Google Cloud preview feature and is not recommended for multi-region production workloads.
-            For production global routing, use a Global External Application Load Balancer in GCP Console.
+            For a domain in any region, add it under Edit configuration: Soldeck then serves it through the environment's load balancer.
           </p>
         </div>
 
@@ -289,7 +289,7 @@ export function ServiceDomainsPanel({
 
       {data && !data.capability.supported && (
         <InlineAlert tone="info" title="Direct domain mapping unavailable in this region">
-          {data.capability.reason ?? 'Cloud Run direct domain mapping is not supported in this region. Configure a Global External Application Load Balancer in GCP Console instead.'}
+          {data.capability.reason ?? 'Cloud Run direct domain mapping is not supported in this region. Add the domain under Edit configuration instead: Soldeck then serves it through the environment\'s load balancer.'}
         </InlineAlert>
       )}
 

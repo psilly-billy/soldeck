@@ -41,14 +41,14 @@ import {
 } from '../../core/src/database-deletion';
 import {
   EnvironmentLockedError, InvalidConfirmationError, InvalidManagedResource, type ChangeApproval,
-  StructuralRecoveryConflictError, ManagedResourceNotFound, parseServiceSpec, serviceInvokers, withKeptOwnUrlEnv, authorizePublicAccess,
+  StructuralRecoveryConflictError, ManagedResourceNotFound, parseServiceSpec, serviceInvokers, serviceLoadBalancerDomains, withKeptDomains, withKeptOwnUrlEnv, authorizePublicAccess,
   exposureServiceFields, serviceExposure, withoutPlainEnv, withEnvNamesOnly, DEFAULT_SERVICE_EXPOSURE,
   type ServiceExposure, type ManagedResource, type ManagedResourceType, type StructuralChange,
   type StructuralRecoveryAccepted,
 } from '../../core/src/managed-resources';
 import {
   assertUnlocked, parseRecoveryRequest, notWaiting, lockWaitingChange, assertNoBoundSecretEnvClash,
-  assertInvokersAreServices, assertNoSecretCleanup,
+  assertDomainsAreFree, assertInvokersAreServices, assertNoSecretCleanup,
 } from './internal/structural-change-checks';
 import {
   STRUCTURAL_CHANGE_QUEUE, type TargetEnvironment, firstImageColumn, changeColumns, transaction, findEnvironment,
@@ -603,7 +603,8 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
       let intent: FirstImageDeployIntent | undefined;
       return upsertResource(environmentId, 'service', parsed.name, parsed.computeDriver, async (environment, existing, confirm) => {
         // The service form never sends the variables that get the service's own address: they are kept.
-        const spec = withKeptOwnUrlEnv(parsed, input, existing?.spec);
+        // Nor does a save that is not the service form send the domains: they are kept too.
+        const spec = withKeptDomains(withKeptOwnUrlEnv(parsed, input, existing?.spec), input, existing?.spec);
         // Keeping an already-Public service Public (any later edit) needs no new confirmation.
         authorizePublicAccess({ wasPublic: serviceExposure(existing?.spec) === 'public', isPublic, confirmPublicAccess });
         if (firstImage) {
@@ -633,6 +634,7 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         }
         await assertNoBoundSecretEnvClash(pool, organizationId, environment.id, spec);
         await assertInvokersAreServices(pool, organizationId, environment.id, spec.invokers ?? [], serviceInvokers(existing?.spec));
+        await assertDomainsAreFree(pool, organizationId, environment.id, spec.name, spec.domains ?? [], serviceLoadBalancerDomains(existing?.spec));
         return spec;
       }, undefined, { confirmOverrides, firstImage: () => intent });
     },

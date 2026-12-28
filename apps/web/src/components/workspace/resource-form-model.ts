@@ -10,7 +10,7 @@ import {
   type JobSpec,
 } from '../../../../../packages/core/src/managed-extras';
 import type { JobBucketValues, KeyValueRow } from './job-bucket-fields';
-import { ownUrlEnvClash, serviceOwnUrlEnv } from '../../../../../packages/core/src/managed-resources';
+import { MAX_SERVICE_DOMAINS, ownUrlEnvClash, serviceOwnUrlEnv } from '../../../../../packages/core/src/managed-resources';
 import { cronScheduleProblem } from '../../../../../packages/core/src/cron-schedule';
 import { databaseTierProblem } from '../../../../../packages/core/src/cloud-sql-tiers';
 import { errorMessage } from '@/lib/api';
@@ -93,6 +93,10 @@ export interface FormValues extends JobBucketValues {
   externalDatabaseIds: string[];
   /** Services of this Environment that may call this service (`invokers`). */
   invokers: string[];
+  /** Service only: the domains on the environment's load balancer, one per line (`domains`). */
+  domains: string;
+  /** Service only: the Cloud DNS zone the domains' records go in, or empty (`dnsZone`). */
+  dnsZone: string;
   /**
    * Service only: variables Soldeck sets to the service's own address (`ownUrlEnv`, set by a
    * Blueprint). Shown, never edited or sent: the server keeps them when a save leaves them out.
@@ -197,6 +201,8 @@ export function initialValues(resource?: WorkspaceResource, initialSpec?: Record
     boundWorkloads: [...new Set(specList(spec.boundWorkloads))],
     externalDatabaseIds: [...new Set(specList(spec.externalDatabaseIds))],
     invokers: [...new Set(specList(spec.invokers))],
+    domains: specList(spec.domains).join('\n'),
+    dnsZone: specText(spec.dnsZone) ?? '',
     ownUrlEnv: serviceOwnUrlEnv(spec),
     cpuAlwaysAllocated: spec.cpuAlwaysAllocated === true,
     variables: spec.variables && typeof spec.variables === 'object' && !Array.isArray(spec.variables)
@@ -230,6 +236,11 @@ function optionalWholeNumber(text: string): number | undefined {
 }
 
 /** One array element per non-empty line. */
+/** The domains typed in the form: one per line (or separated by commas or spaces), lowercase, each once. */
+export function formDomains(text: string): string[] {
+  return [...new Set(text.split(/[\s,]+/).map(domain => domain.trim().toLowerCase()).filter(Boolean))];
+}
+
 function lines(text: string): string[] {
   return text.split(/\r?\n/).filter(line => line.trim() !== '');
 }
@@ -267,6 +278,9 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
         env: serviceEnvFromRows(values.env),
         // Always sent, so clearing the last one removes its permission too. Internal allows none.
         invokers: values.exposure === 'internal' ? [] : values.invokers,
+        // Always sent, so clearing the last domain takes the service off the load balancer. Internal allows none.
+        domains: values.exposure === 'internal' ? [] : formDomains(values.domains),
+        ...(values.exposure !== 'internal' && formDomains(values.domains).length && values.dnsZone.trim() ? { dnsZone: values.dnsZone.trim() } : {}),
         // Sent when on, so saving the form keeps it (an n8n Blueprint's service needs it); off is the default.
         ...(values.cpuAlwaysAllocated ? { cpuAlwaysAllocated: true } : {}),
       };
@@ -399,6 +413,18 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
     if (envProblem) return envProblem;
     const ownAddress = serviceEnvFromRows(values.env).find(variable => values.ownUrlEnv.includes(variable.name));
     if (ownAddress) return ownUrlEnvClash(ownAddress.name);
+    if (values.exposure !== 'internal') {
+      const domains = formDomains(values.domains);
+      if (domains.length > MAX_SERVICE_DOMAINS) return `List up to ${MAX_SERVICE_DOMAINS} domains for this service.`;
+      const bad = domains.find(domain => domain.length > 64 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(domain));
+      if (bad) {
+        return `"${bad.slice(0, 80)}" is not a domain name Soldeck can use. Use a name such as www.example.com: `
+          + 'letters, numbers and hyphens, at most 64 characters. Write a name with other letters in its xn-- form.';
+      }
+      if (domains.length && values.dnsZone.trim() && !/^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(values.dnsZone.trim())) {
+        return 'Enter the name of a Cloud DNS zone in this project: lowercase letters, numbers and hyphens, starting with a letter.';
+      }
+    }
   }
   if ((kind === 'service' || kind === 'job') && values.cpuPreset === '1' && values.memoryPreset === '4Gi') {
     return '4Gi of memory needs 2 vCPU. Choose 2 vCPU or less memory.';

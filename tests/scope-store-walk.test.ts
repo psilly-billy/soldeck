@@ -162,6 +162,8 @@ const NOT_AN_ID_IN: Record<string, string> = {
   'managedResources.removeResource bucketCounted': 'The bucket name and file count its caller counted in Google Cloud, written into the audit entry; the bucket is found by resourceId.',
   'resolveResource expectedType': A_NAME, 'resolveResource allowForeignInstall': A_NAME,
   'lockTrafficService allowDisconnected': A_NAME,
+  'serviceLoadBalancer provider': 'The reader of the load balancer in Google Cloud, which is asked only after the service is found; no id.',
+  'serviceLoadBalancer now': 'The clock that stamps the answer; no id.',
   'readCloneTargets sourceOwnership': AN_ORIGIN, 'readCloneTargets targetInstanceName': A_NAME,
   'carryBlueprintImage environment': 'The environment row launchBlueprint has found and checked already, read for its name and protection: carryBlueprintImage is a helper of the managed resources store, in packages/db/src/internal, which only that package may import (eslint.config.mjs).',
   'carryBlueprintImage deploy': 'The pinned image Soldeck looked up for the Blueprint, written into the change; no id.',
