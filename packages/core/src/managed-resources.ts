@@ -1,3 +1,4 @@
+import { normalizeServiceDomain } from './service-domains';
 import type { ServiceAdoptionSummary, ServiceManagementCapabilities } from './resource-adoption';
 import type { ManageableResourceType } from './external-resources';
 import type { BucketSpec, DatabaseSpec, JobSpec, SecretMetadata } from './managed-extras';
@@ -55,7 +56,33 @@ export interface ServiceSpec {
    * need it: without it their timers and database connections stall between requests.
    */
   cpuAlwaysAllocated?: boolean;
+  /**
+   * Domains the environment's HTTPS load balancer serves for this service: lowercase host names,
+   * sorted. Missing means none. Any domain in an environment makes Soldeck create one global
+   * external Application Load Balancer there (one address, shared by every domain of the
+   * environment), with a Google-managed certificate per domain. Needs Authenticated or Public: the
+   * load balancer reaches Cloud Run from Google's front end, which an Internal service refuses.
+   * Separate from Cloud Run's own domain mappings (service-domains.ts), which are not in the spec.
+   */
+  domains?: string[];
+  /**
+   * A Cloud DNS managed zone of the service's project, by name. When set, Soldeck creates the A
+   * record of each of `domains` in it, pointing at the load balancer's address. Missing: the person
+   * creates the records where the domain's DNS is hosted. Only valid with `domains`.
+   */
+  dnsZone?: string;
   computeDriver: ComputeDriver;
+}
+
+/** How many domains one service may have on the load balancer. */
+export const MAX_SERVICE_DOMAINS = 5;
+/** How many domains an environment's load balancer serves: Google allows 15 certificates on one HTTPS proxy. */
+export const MAX_ENVIRONMENT_DOMAINS = 15;
+
+/** The load balancer domains of a Service spec (its `domains`), or none. */
+export function serviceLoadBalancerDomains(spec: unknown): string[] {
+  const domains = spec && typeof spec === 'object' ? (spec as { domains?: unknown }).domains : undefined;
+  return Array.isArray(domains) ? domains.filter((name): name is string => typeof name === 'string') : [];
 }
 
 /** How many services may be allowed to call one service. */
@@ -86,6 +113,21 @@ export function withKeptOwnUrlEnv(spec: ServiceSpec, input: unknown, stored: unk
   const kept = serviceOwnUrlEnv(stored);
   if (sent || !kept.length) return spec;
   return parseServiceSpec({ ...spec, ownUrlEnv: kept });
+}
+
+/**
+ * The spec a save stores: when the request leaves `domains` out (a deploy, a Blueprint's setup, an
+ * older client), the stored domains and their DNS zone are kept, so only the service form, which
+ * always sends them, can take a domain off the load balancer. An explicit list, empty included,
+ * replaces them. Checked again with the request's other settings, so a save that would make the
+ * service Internal while it has a domain is refused.
+ */
+export function withKeptDomains(spec: ServiceSpec, input: unknown, stored: unknown): ServiceSpec {
+  const sent = input && typeof input === 'object' && (input as { domains?: unknown }).domains !== undefined;
+  const kept = serviceLoadBalancerDomains(stored);
+  if (sent || !kept.length) return spec;
+  const zone = (stored as { dnsZone?: unknown }).dnsZone;
+  return parseServiceSpec({ ...spec, domains: kept, ...(typeof zone === 'string' && zone ? { dnsZone: zone } : {}) });
 }
 
 /** The services that may call a Service spec (its `invokers`), or none. */
@@ -695,6 +737,8 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
   if (cpuAlwaysAllocated !== undefined && typeof cpuAlwaysAllocated !== 'boolean') {
     throw new InvalidManagedResource('Set cpuAlwaysAllocated to true or false.');
   }
+  const domains = parseLoadBalancerDomains((input as { domains?: unknown }).domains, ingress);
+  const dnsZone = parseDnsZone((input as { dnsZone?: unknown }).dnsZone, domains);
   return {
     ...(externalDatabaseIds === undefined ? {} : { externalDatabaseIds }),
     ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
@@ -710,8 +754,48 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
     ...(ownUrlEnv ? { ownUrlEnv } : {}),
     // Stored only when true, so specs stored before this field existed compare equal.
     ...(cpuAlwaysAllocated === true ? { cpuAlwaysAllocated: true } : {}),
+    // Stored only when there are some, so specs stored before these fields existed compare equal.
+    ...(domains ? { domains } : {}),
+    ...(dnsZone ? { dnsZone } : {}),
     computeDriver,
   };
+}
+
+/**
+ * The domains the load balancer serves for a service: host names as `normalizeServiceDomain` takes
+ * them (ASCII, at most 64 characters, which is also the limit of a Google-managed certificate),
+ * with a last part that starts with a letter, each once, sorted. Undefined when there are none.
+ */
+function parseLoadBalancerDomains(input: unknown, ingress: ServiceSpec['ingress']): string[] | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (!Array.isArray(input) || input.length > MAX_SERVICE_DOMAINS || input.some(item => typeof item !== 'string')) {
+    throw new InvalidManagedResource(`List up to ${MAX_SERVICE_DOMAINS} domains for this service.`);
+  }
+  const domains = [...new Set((input as string[]).map(domain => {
+    let name: string;
+    try { name = normalizeServiceDomain(domain); } catch { name = ''; }
+    if (!name || !/^[a-z]/.test(name.split('.').at(-1)!)) {
+      throw new InvalidManagedResource(`"${domain.slice(0, 80)}" is not a domain name Soldeck can use. Use a name such as www.example.com: `
+        + 'letters, numbers and hyphens, at most 64 characters. Write a name with other letters in its xn-- form.');
+    }
+    return name;
+  }))].sort();
+  if (!domains.length) return undefined;
+  if (ingress !== 'public') {
+    throw new InvalidManagedResource('A service with a domain must be Authenticated or Public. '
+      + 'An Internal service accepts requests only from the project\'s network, so the load balancer could not reach it.');
+  }
+  return domains;
+}
+
+/** The Cloud DNS zone the domains' records go in: a zone name, only with at least one domain. Undefined when not set. */
+function parseDnsZone(input: unknown, domains: readonly string[] | undefined): string | undefined {
+  if (input === undefined || input === null || input === '') return undefined;
+  if (typeof input !== 'string' || !/^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(input)) {
+    throw new InvalidManagedResource('Enter the name of a Cloud DNS zone in this project: lowercase letters, numbers and hyphens, starting with a letter.');
+  }
+  if (!domains?.length) throw new InvalidManagedResource('A Cloud DNS zone is only used with a domain. Add a domain or clear the zone.');
+  return input;
 }
 
 /** How many variables may hold a service's own address. */

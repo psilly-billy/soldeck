@@ -37,6 +37,14 @@ const TYPE_LABELS: Record<string, string> = {
   google_compute_subnetwork: 'VPC subnet',
   google_compute_global_address: 'Private service range',
   google_service_networking_connection: 'Private service connection',
+  google_compute_region_network_endpoint_group: 'Load balancer endpoint',
+  google_compute_backend_service: 'Load balancer backend',
+  google_compute_managed_ssl_certificate: 'HTTPS certificate',
+  google_compute_url_map: 'Load balancer routing',
+  google_compute_target_https_proxy: 'Load balancer HTTPS proxy',
+  google_compute_target_http_proxy: 'Load balancer HTTP proxy',
+  google_compute_global_forwarding_rule: 'Load balancer port',
+  google_dns_record_set: 'DNS record',
   google_service_account: 'Service account',
 };
 

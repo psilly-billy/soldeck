@@ -85,6 +85,11 @@ export function requiredApisForResources(resources: readonly PlannedResource[]):
       case 'service':
         apis.add('iam.googleapis.com');
         apis.add('run.googleapis.com');
+        // A domain puts the service behind the environment's load balancer; a zone adds its DNS records.
+        if (resource.spec.domains?.length) {
+          apis.add('compute.googleapis.com');
+          if (resource.spec.dnsZone) apis.add('dns.googleapis.com');
+        }
         break;
       case 'job':
         apis.add('iam.googleapis.com');

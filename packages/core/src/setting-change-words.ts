@@ -128,6 +128,8 @@ export const SETTING_WORDS = {
   ingress: { label: 'Ingress', format: ingress },
   publicAccess: { label: 'Public access (anyone on the internet)', format: onOff },
   callers: { label: 'Services that may call it' },
+  domains: { label: 'Domains on the load balancer' },
+  dnsZone: { label: 'Cloud DNS zone for the domains' },
   runtimeAccount: { label: 'Runtime service account' },
   privateNetworkAccess: { label: 'Private network access', format: presence },
   cloudSqlConnections: { label: 'Cloud SQL connections' },

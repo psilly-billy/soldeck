@@ -5,7 +5,7 @@ import { hasActiveServiceTrafficOperation, reconcileOrphanedRollbacks } from '..
 import type { Pool, PoolClient } from 'pg';
 import { workloadEnvClash } from '../../../core/src/managed-extras';
 import {
-  EnvironmentLockedError, InvalidConfirmationError, InvalidManagedResource, StalePreviewError, type ChangeApproval,
+  EnvironmentLockedError, InvalidConfirmationError, InvalidManagedResource, MAX_ENVIRONMENT_DOMAINS, StalePreviewError, type ChangeApproval,
   type StructuralChange, type StructuralRecoveryRequest,
 } from '../../../core/src/managed-resources';
 import { changeColumns, activeStatuses } from './structural-change-records';
@@ -184,6 +184,44 @@ export async function assertNoBoundSecretEnvClash(db: Pool | PoolClient, organiz
       AND spec->'boundWorkloads' ? $3 ORDER BY name`, [organizationId, environmentId, spec.name]);
   const clash = workloadEnvClash({ kind: 'Service', name: spec.name, env }, rows);
   if (clash) throw new InvalidManagedResource(clash);
+}
+
+/**
+ * A domain belongs to one service of a project: its DNS can point at one load balancer only. Each
+ * domain newly given to a service must not be a domain of another live service in any environment of
+ * the same project, and the environment's load balancer serves at most `MAX_ENVIRONMENT_DOMAINS`
+ * (Google allows 15 certificates on one HTTPS proxy). Only new names are checked against other
+ * services, so a service can always be saved with the domains it has.
+ */
+export async function assertDomainsAreFree(db: Pool | PoolClient, organizationId: string, environmentId: string,
+  serviceName: string, domains: readonly string[], previous: readonly string[]) {
+  if (!domains.length) return;
+  const { rows } = await db.query<{ name: string; domains: string[]; here: boolean }>(`
+    SELECT mr.name, mr.environment_id = $2 AS here, ARRAY(SELECT DISTINCT domain FROM (
+        SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(mr.spec->'domains') = 'array' THEN mr.spec->'domains' ELSE '[]'::jsonb END) AS domain
+        UNION ALL
+        SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(mr.applied_spec->'domains') = 'array' THEN mr.applied_spec->'domains' ELSE '[]'::jsonb END)
+      ) listed) AS domains
+    FROM managed_resources mr
+    JOIN environments e ON (e.organization_id, e.id) = (mr.organization_id, mr.environment_id)
+    JOIN environments mine ON mine.organization_id = $1 AND mine.id = $2
+    WHERE mr.organization_id = $1 AND e.cloud_target_id = mine.cloud_target_id AND mr.resource_type = 'service'
+      AND mr.released_at IS NULL AND mr.status <> 'destroyed'
+      AND NOT (mr.environment_id = $2 AND mr.name = $3)`, [organizationId, environmentId, serviceName]);
+  const added = domains.filter(domain => !previous.includes(domain));
+  for (const domain of added) {
+    const owner = rows.find(row => row.domains.includes(domain));
+    if (owner) {
+      throw new InvalidManagedResource(`${domain} is already a domain of service ${owner.name} in this project. `
+        + 'A domain can belong to one service. Remove it there first.');
+    }
+  }
+  const others = new Set(rows.filter(row => row.here).flatMap(row => row.domains));
+  const total = new Set([...others, ...domains]).size;
+  if (total > MAX_ENVIRONMENT_DOMAINS && added.length) {
+    throw new InvalidManagedResource(`An environment's load balancer serves at most ${MAX_ENVIRONMENT_DOMAINS} domains, `
+      + `and this would make ${total}. Remove a domain first, or use another environment.`);
+  }
 }
 
 /**

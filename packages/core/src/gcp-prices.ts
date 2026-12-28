@@ -63,6 +63,16 @@ export const GLOBAL_PRICES = {
   artifactRegistryGib: 0.1,
   /** Artifact Registry storage free each month, per billing account, in GiB. */
   artifactRegistryFreeGib: 0.5,
+  /**
+   * A global external Application Load Balancer, per hour: the first 5 forwarding rules of a project
+   * cost this together (each further rule $0.01 an hour). Soldeck makes 2 per environment with a
+   * domain. The address is free while a forwarding rule uses it, and Google-managed certificates are
+   * free. Read 2026-12-28 from https://cloud.google.com/load-balancing/pricing and
+   * https://cloud.google.com/vpc/network-pricing.
+   */
+  loadBalancerFirstRulesHour: 0.025,
+  /** Data the load balancer processes, in and out, per GiB (same pages, same date). */
+  loadBalancerDataGib: 0.008,
 } as const;
 
 /**

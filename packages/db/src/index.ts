@@ -955,6 +955,7 @@ export { migrateServiceTrafficControl };
 export { migrateServiceCandidateRollout };
 export * from './resource-adoption';
 export * from './service-domains';
+export * from './load-balancer-domains';
 export * from './jobs';
 export * from './iam';
 export * from './apis';

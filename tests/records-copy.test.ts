@@ -355,6 +355,8 @@ describe('the records copy format', () => {
       2: '7922f8209f8ee40d140d6588eae57922fd60189d4f2e6f1b8c99f7d1c7857190',
       // The variables that get a Service's own address (`ownUrlEnv`).
       3: '2eba322aaac5fa8e048ccdc08e7222a09a4bb49f3f45ad53a652e5152f8d4997',
+      // A Service's domains on the load balancer (`domains`) and their Cloud DNS zone (`dnsZone`).
+      4: 'f2056b5933a277528cf1cb4e8c45aab4441065f476325691cc1337e15d7f46f6',
     };
     const digest = createHash('sha256').update(JSON.stringify({
       fields: environmentRecordsFieldPaths(), copy: [...ALLOWED_PATHS].sort(),

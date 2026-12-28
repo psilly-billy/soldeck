@@ -33,6 +33,7 @@ import { Field, InlineAlert, KindIcon } from './primitives';
 import { CostEstimatePanel } from './cost-estimate-panel';
 import { ServiceEnvFields } from './service-env-fields';
 import { ExposureChoice } from '@/components/services/exposure-choice';
+import { ServiceDomainFields, domainsGate } from '@/components/services/service-domain-fields';
 import {
   PUBLIC_ACCESS_STATEMENT, exposureFromSpec, publicExposureGate, turnsPublicOn,
 } from '@/components/services/service-exposure';
@@ -122,6 +123,7 @@ export function ResourceForm({ state, submitting, setSubmitting, intro, onClose 
   // Services that may call this one: the other services Soldeck created here, and any chosen before
   // (shown as removed when that service is gone).
   const [initialInvokers] = useState(values.invokers);
+  const [hadDomains] = useState(values.domains.trim() !== '');
   const callers = new Map<string, WorkloadOption>();
   for (const item of managed) {
     if (item.resourceType === 'service' && !item.releasedAt && !item.adoption && item.name !== values.name) {
@@ -453,6 +455,11 @@ export function ResourceForm({ state, submitting, setSubmitting, intro, onClose 
                     )}
                   </>
                 )}
+                <ServiceDomainFields
+                  domains={values.domains} dnsZone={values.dnsZone} internal={values.exposure === 'internal'}
+                  hadDomains={hadDomains} deniedReason={domainsGate(gate)} disabled={submitting}
+                  onDomains={value => set('domains', value)} onDnsZone={value => set('dnsZone', value)}
+                />
               </>
             )}
 

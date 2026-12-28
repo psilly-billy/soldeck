@@ -56,6 +56,15 @@ variable "services" {
     # CPU stays allocated between requests (instance-based billing). False: CPU only while a request
     # is handled (request-based billing).
     cpu_always_allocated = optional(bool, false)
+    # Domains served for this service by the environment's HTTPS load balancer: lowercase host names.
+    # Any domain in the environment creates the load balancer (one address, shared by all of them),
+    # with a Google-managed certificate per domain. Requires public ingress: the load balancer
+    # reaches Cloud Run from Google's front end, which internal ingress refuses.
+    domains = optional(set(string), [])
+    # A Cloud DNS managed zone of this project. When set, the A record of each domain of this
+    # service is created in it, pointing at the load balancer's address. Null: the person creates
+    # the records where the domain's DNS is hosted.
+    dns_zone = optional(string)
     # Names of other services of this Environment that may call this one. Each one's runtime
     # service account gets roles/run.invoker on this service only, and the address of this service
     # in SOLDECK_SERVICE_URL_<NAME>. Requires public ingress: internal ingress refuses calls from
@@ -83,6 +92,25 @@ variable "services" {
     })), [])
   }))
   default = {}
+
+  validation {
+    condition = alltrue([
+      for service in values(var.services) : (
+        (length(service.domains) == 0 || service.ingress == "public")
+        && alltrue([for domain in service.domains : length(domain) <= 64 && can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", domain))])
+        && (service.dns_zone == null || (length(service.domains) > 0 && can(regex("^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$", service.dns_zone))))
+      )
+    ])
+    error_message = "A service with domains must use public ingress, each domain must be a lowercase host name of at most 64 characters, and a DNS zone needs at least one domain."
+  }
+
+  validation {
+    condition = (
+      length(flatten([for service in values(var.services) : tolist(service.domains)])) == length(toset(flatten([for service in values(var.services) : tolist(service.domains)])))
+      && length(flatten([for service in values(var.services) : tolist(service.domains)])) <= 15
+    )
+    error_message = "A domain belongs to one service, and an environment's load balancer serves at most 15 domains."
+  }
 
   validation {
     condition     = alltrue([for service in values(var.services) : !service.allow_unauthenticated || service.ingress == "public"])

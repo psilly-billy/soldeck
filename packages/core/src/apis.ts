@@ -57,6 +57,10 @@ export interface ProjectApiUsage {
   databases: number;
   /** Databases on a private network (private services access: Service Networking and a Compute Engine network). */
   privateNetworkDatabases: number;
+  /** Services with a domain on their environment's load balancer (Compute Engine). Missing means none. */
+  domainServices?: number;
+  /** Of those, the services whose DNS records Soldeck keeps in a Cloud DNS zone. Missing means none. */
+  dnsZoneServices?: number;
   /** Workloads sending traffic into a VPC network (Direct VPC egress). */
   vpcEgress: WorkloadCount;
   /** Workloads using a Serverless VPC Access connector. */
@@ -109,6 +113,10 @@ function usageReasons(usage: ProjectApiUsage): Record<string, string[]> {
   add('compute.googleapis.com', usage.privateNetworkDatabases > 0 &&
     `Hosts the private network of ${count(usage.privateNetworkDatabases, 'database')} in this project.`);
   add('compute.googleapis.com', egress && `Carries the VPC traffic of ${egress} in this project.`);
+  add('compute.googleapis.com', (usage.domainServices ?? 0) > 0 &&
+    `Runs the load balancer that serves the domains of ${count(usage.domainServices ?? 0, 'service')} in this project.`);
+  add('dns.googleapis.com', (usage.dnsZoneServices ?? 0) > 0 &&
+    `Holds the DNS records of the domains of ${count(usage.dnsZoneServices ?? 0, 'service')} in this project.`);
   add('vpcaccess.googleapis.com', connector && `Used by the VPC connector of ${connector} in this project.`);
   add('secretmanager.googleapis.com', usage.secrets > 0 && `Used by ${count(usage.secrets, 'secret')} in this project.`);
   add('secretmanager.googleapis.com', receiver && "Holds the signing secret of Soldeck's GitHub webhook receiver.");

@@ -46,6 +46,7 @@ export const FAKE_OR_REAL_CHOOSERS = [
   'apps/web/src/database-admin-api.ts',
   'apps/web/src/database-metrics-api.ts',
   'apps/web/src/service-domains-api.ts',
+  'apps/web/src/load-balancer-api.ts',
   'apps/web/src/operations-api.ts',
   'apps/web/src/external-resources-api.ts',
   'apps/web/src/managed-extras-api.ts',
