@@ -474,7 +474,7 @@ export function activityView(event: ActivityEvent, entry: AuditLogEntry | null =
     summary: envDeleted ? 'The environment this happened in has since been deleted.'
       // Where a service's traffic went after a change gave it a new revision, in one sentence.
       : shown?.action === 'structural_service_traffic' && typeof shown.details?.summary === 'string' ? shown.details.summary
-      : proposal ? `Made from a proposal by AI agent ${String(proposal.agentName)} for service ${String(proposal.serviceName)}.`
+      : proposal ? `Made from a proposal by AI agent ${String(proposal.agentName)} for ${typeof proposal.apiName === 'string' ? `API ${proposal.apiName}` : `service ${String(proposal.serviceName)}`}.`
       // A key Soldeck registered in an agent tool itself names the tool.
       : shown?.action === 'agent_key_created' && typeof shown.details?.setUpIn === 'string' ? `Set up in ${shown.details.setUpIn} by Soldeck.`
       : null,

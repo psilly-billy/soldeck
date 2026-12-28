@@ -63,7 +63,7 @@ test('the runtime schema version tracks the newest numbered migration', () => {
   const versions = readdirSync(new URL('../packages/db/src/migrations/', import.meta.url))
     .map(name => Number(/^(\d+)-.*\.ts$/.exec(name)?.[1] ?? 0));
   expect(DATABASE_SCHEMA_VERSION).toBe(Math.max(...versions));
-  expect(DATABASE_SCHEMA_VERSION).toBe(65);
+  expect(DATABASE_SCHEMA_VERSION).toBe(66);
 });
 
 test('refuses a database from a newer Soldeck, plainly and without changing it', async () => {
@@ -193,7 +193,19 @@ test('upgrades a version-64 database cleanly, preserving existing rows and enabl
     expect(await listWaitingAgentProposals(pool, { environmentId: env!.id })).toEqual([proposal]);
 
     const used = await markAgentProposalUsed(pool, { id: proposal.id, changeId: change!.id });
-    expect(used).toMatchObject({ id: proposal.id, status: 'used', changeId: change!.id });
+    expect(used).toMatchObject({ id: proposal.id, kind: 'service', status: 'used', changeId: change!.id, deploymentId: null, apiCorrelationId: null });
+
+    // The other kinds of proposal: one about the project alone has no environment, and only that one.
+    const api = await createAgentProposal(pool, {
+      agentKeyId: 'key-v64', agentName: 'Claude Code', cloudTargetId: target!.id, kind: 'api', serviceName: 'sqladmin.googleapis.com', settings: { version: 1 },
+    });
+    expect(api).toMatchObject({ kind: 'api', environmentId: null, status: 'waiting' });
+    await expect(pool.query(`UPDATE agent_proposals SET environment_id = $2 WHERE id = $1`, [api.id, env!.id])).rejects
+      .toMatchObject({ constraint: 'agent_proposals_environment_kind_check' });
+    await expect(pool.query(`UPDATE agent_proposals SET kind = 'rollback' WHERE id = $1`, [proposal.id])).rejects
+      .toMatchObject({ constraint: 'agent_proposals_kind_check' });
+    await expect(pool.query(`UPDATE agent_proposals SET api_correlation_id = gen_random_uuid() WHERE id = $1`, [api.id])).rejects
+      .toMatchObject({ constraint: 'agent_proposals_became_check' });
 
     // Running migrate again on the upgraded database is a no-op.
     const { rows: [beforeRepeat] } = await pool.query<{ steps: number }>('SELECT count(*)::int AS steps FROM soldeck_migrations');

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- AI agents (experimental) can now leave three more kinds of proposal, each waiting for you like the first: a new image for an existing service (**Use this proposal** opens the deploy form filled in), deleting a service (it opens the usual delete confirmation; the agent must say why), and turning on a Google Cloud API (a card on the project's **APIs** page, which opens the usual **Enable Google Cloud API** dialog). Nothing is deployed, deleted or turned on until you confirm it yourself. The agent has three new tools (`propose_image`, `propose_service_deletion`, `propose_api`); the limits of 5 waiting proposals and 20 an hour count over all kinds. In Activity, a proposal now reads "AI agent leaves a proposal". The database gets three new columns on one table. See [Connect an AI agent to Soldeck](docs/ai-agents.md) and [ADR 0022](docs/adr/0022-agent-proposals-of-more-kinds.md).
+
 ## 0.1.0-alpha.7 — 2026-12-20
 
 - **Also hide project IDs** now also hides the project ID inside names and addresses (the Records copy line, bucket names on the map and Cost & Billing, full revision names, delete dialogs, tab titles) and the project's part of a Cloud Run address.

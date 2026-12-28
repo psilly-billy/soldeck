@@ -267,7 +267,8 @@ describe('MCP at the agent address', () => {
     expect((await rpc({ jsonrpc: '2.0', id: 1, method: 'ping' })).body).toEqual({ jsonrpc: '2.0', id: 1, result: {} });
     const list = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { 'mcp-protocol-version': '2025-06-18' });
     expect(list.body?.result.tools.map((tool: { name: string }) => tool.name)).toEqual([
-      'list_environments', 'get_environment', 'get_service_logs', 'propose_service', 'withdraw_proposal', 'get_proposal',
+      'list_environments', 'get_environment', 'get_service_logs', 'propose_service', 'propose_image', 'propose_service_deletion', 'propose_api',
+      'withdraw_proposal', 'get_proposal',
     ]);
     for (const tool of list.body?.result.tools ?? []) expect(tool.annotations.destructiveHint).toBe(false);
     expect((await rpc({ jsonrpc: '2.0', id: 3, method: 'resources/list' })).body).toMatchObject({ id: 3, error: { code: -32601 } });

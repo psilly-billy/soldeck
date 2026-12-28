@@ -192,6 +192,7 @@ export function makeWorkspace(overrides: Partial<WorkspaceValue> = {}): Workspac
     rotating: null,
     rotate: vi.fn(),
     removing: null,
+    removeOptions: null,
     askRemove: vi.fn(),
     activityFocus: null,
     openActivity: vi.fn(),

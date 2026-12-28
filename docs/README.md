@@ -60,7 +60,7 @@ Find the page you need: start from the path for what you want to do, or look a p
 | [Read the project map](project-map.md) | The diagram of a project and how to read it |
 | [Blueprints: launch a ready-made set of resources](blueprints.md) | The four ready-made sets of resources and what each creates |
 | [Work with resources Soldeck did not create](existing-resources.md) | External resources, taking over a service, another install's resources, outside changes |
-| [Connect an AI agent to Soldeck](ai-agents.md) | Experimental: connect a local AI agent over MCP to read one project and propose Cloud Run service changes |
+| [Connect an AI agent to Soldeck](ai-agents.md) | Experimental: connect a local AI agent over MCP to read one project and propose Cloud Run service changes, deploys, deletions and APIs |
 
 ## Running Soldeck
 
@@ -133,6 +133,7 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0019](adr/0019-deploy-images-by-tag-pinned-to-a-digest.md) | An image is deployed by tag or digest, from Artifact Registry or public Docker Hub; a tag is resolved to its digest when the deploy is requested, and both are recorded |
 | [ADR 0020](adr/0020-pull-public-registries-through-a-remote-repository.md) | Public images from ghcr.io and quay.io are pulled through a remote repository per project and region (`soldeck-ghcr`, `soldeck-quay`), created as a Soldeck system resource after the user approves it, and kept when an environment is deleted |
 | [ADR 0021](adr/0021-blueprint-database-setup.md) | A Blueprint with a database creates its database user and fills its secrets once the instance exists, then connects the main service in one follow-up change the launch's approval covers; the image waits for that change, failed tries are retried with an end and leave no billed versions, and "Try setup again" restarts the setup |
+| [ADR 0022](adr/0022-agent-proposals-of-more-kinds.md) | An AI agent may also propose a new image for a service, deleting a service and turning on an API; every kind stays an inert note the person confirms in the usual form or dialog |
 
 ## Project pages
 

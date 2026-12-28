@@ -9,6 +9,9 @@
  * - "Use this proposal" opens the existing form pre-filled for an edit, a new service, and a new
  *   service with an image, marks the proposal used only after a successful save, and leaves it
  *   waiting when the form is closed or save fails;
+ * - a proposal of a new image for an existing service opens the deploy form for that service, and a
+ *   proposal to delete a service opens the usual delete confirmation; each is marked used with what
+ *   the person's own deploy or delete became;
  * - forms behave as before when the new optional props are omitted.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -18,6 +21,7 @@ import type { ProposalCard } from '../apps/web/src/agent/proposals';
 import { ContainerImageDeploy } from '../apps/web/src/components/services/container-image-deploy';
 import { resetProjectAccessCache } from '../apps/web/src/components/project-access';
 import { AgentProposalsSection } from '../apps/web/src/components/workspace/agent-proposals';
+import { RemoveResourceDialog } from '../apps/web/src/components/workspace/remove-resource-dialog';
 import { ResourceFormSheet } from '../apps/web/src/components/workspace/resource-form-sheet';
 import { WorkspaceProvider, useWorkspace } from '../apps/web/src/components/workspace/workspace-context';
 import { ALL_CHECKED_PERMISSIONS, summarizeProjectAccess } from '../packages/core/src/gcp-permissions';
@@ -73,6 +77,7 @@ const EXISTING_SERVICE: ManagedResource = {
 function makeEditProposal(overrides: Partial<ProposalCard> = {}): ProposalCard {
   return {
     id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    kind: 'service',
     agentName: 'Claude Code',
     serviceName: 'web',
     createdAt: '2026-12-19T06:00:00.000Z',
@@ -123,6 +128,7 @@ function makeEditProposal(overrides: Partial<ProposalCard> = {}): ProposalCard {
 function makeNewServiceProposal(overrides: Partial<ProposalCard> = {}): ProposalCard {
   return {
     id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    kind: 'service',
     agentName: 'Helper',
     serviceName: 'worker-api',
     createdAt: '2026-12-19T06:05:00.000Z',
@@ -164,6 +170,7 @@ function makeNewServiceProposal(overrides: Partial<ProposalCard> = {}): Proposal
 function makeImageServiceProposal(overrides: Partial<ProposalCard> = {}): ProposalCard {
   return {
     id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+    kind: 'service',
     agentName: 'DeployBot',
     serviceName: 'api',
     createdAt: '2026-12-19T06:10:00.000Z',
@@ -216,6 +223,10 @@ function stubWorkspaceFetch(options: {
   onServicePost?: (body: Record<string, unknown>) => Response;
   onDismissPost?: (url: string) => Response;
   onUsedPost?: (url: string, body: Record<string, unknown>) => Response | Promise<Response>;
+  /** The id of the deployment a deploy to an existing service answers with. */
+  deploymentId?: string;
+  /** The id of the change a delete of a service answers with. */
+  deletionChangeId?: string;
 }) {
   const requests: RecordedRequest[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -246,6 +257,16 @@ function stubWorkspaceFetch(options: {
         change: { id: '99999999-9999-4999-8999-999999999999', status: 'planning' },
       }, { status: 202 });
     }
+    if (url === `/api/environments/${ENVIRONMENT.id}/services` && method === 'DELETE') {
+      return Response.json({
+        resource: { id: EXISTING_SERVICE_ID, name: 'web' },
+        change: { id: options.deletionChangeId ?? '99999999-9999-4999-8999-999999999998', action: 'destroy', status: 'planning' },
+      }, { status: 202 });
+    }
+    if (url === `/api/environments/${ENVIRONMENT.id}/deployments` && method === 'POST') {
+      return Response.json({ id: options.deploymentId ?? 'deployment-1', status: 'queued' }, { status: 202 });
+    }
+    if (url.startsWith('/api/deployments/')) return Response.json({ id: url.split('/').at(-1), status: 'rolling_out' });
     if (url.includes(`/api/environments/${ENVIRONMENT.id}/changes?changeId=`)) {
       return Response.json({ status: 'awaiting_confirmation' });
     }
@@ -269,7 +290,13 @@ function OpenBlankServiceFormButton() {
   return <button type="button" onClick={() => openForm('service')}>Open blank service form</button>;
 }
 
-function renderHarness(options: { disconnected?: boolean; includeBlankTrigger?: boolean } = {}) {
+function DeleteByHandButton() {
+  const { askRemove, resources } = useWorkspace();
+  const web = (resources ?? []).find(item => item.id === EXISTING_SERVICE_ID);
+  return <button type="button" onClick={() => { if (web) askRemove(web); }}>Delete web by hand</button>;
+}
+
+function renderHarness(options: { disconnected?: boolean; includeBlankTrigger?: boolean; includeDeleteTrigger?: boolean } = {}) {
   return render(
     <WorkspaceProvider
       target={TARGET}
@@ -280,7 +307,9 @@ function renderHarness(options: { disconnected?: boolean; includeBlankTrigger?: 
     >
       <AgentProposalsSection disconnected={options.disconnected} pollIntervalMs={60_000} imageDebounceMs={0} />
       <ResourceFormSheet />
+      <RemoveResourceDialog />
       {options.includeBlankTrigger && <OpenBlankServiceFormButton />}
+      {options.includeDeleteTrigger && <DeleteByHandButton />}
     </WorkspaceProvider>,
   );
 }
@@ -718,6 +747,116 @@ describe('AgentProposalsSection', () => {
     // Like the service form, the sheet closes once the change exists, so it does not cover the workspace's "Apply change".
     await waitFor(() => expect(screen.queryByTestId('agent-proposed-image')).toBeNull());
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  test('Use this proposal (new image for an existing service): opens the deploy form for that service and marks used once the deploy is accepted', async () => {
+    const image = `us-central1-docker.pkg.dev/acme-sandbox-42/apps/web@sha256:${'b'.repeat(64)}`;
+    const proposal = makeEditProposal({
+      id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', kind: 'image', agentName: 'DeployBot', note: 'The build with the fix.',
+      rows: [{ label: 'Image', current: 'Not known to Soldeck', proposed: image, changed: true, risk: "New code: approving runs this image with this service's access." }],
+      formSettings: { kind: 'service', isNewService: false, resourceId: EXISTING_SERVICE_ID, serviceName: 'web', spec: EXISTING_SERVICE.spec, image },
+    });
+    const deploymentId = '77777777-7777-4777-8777-777777777777';
+    const requests = stubWorkspaceFetch({ proposals: [proposal], deploymentId });
+
+    renderHarness();
+
+    const card = await screen.findByTestId('agent-proposal-card');
+    expect(within(card).getByRole('heading', { name: 'AI agent DeployBot proposes: a new image for service web' })).toBeTruthy();
+    expect(within(card).getByText('New code for an existing service')).toBeTruthy();
+    expect(within(card).getAllByTestId('proposal-row')).toHaveLength(1);
+    expect(within(card).getByTestId('proposal-row-risk').textContent).toContain('New code');
+    fireEvent.click(within(card).getByRole('button', { name: 'Use this proposal' }));
+
+    // The same deploy form, for that service: the image marked as the agent's, and no fields of a new service.
+    const banner = await screen.findByTestId('agent-proposed-image');
+    expect(banner.textContent).toContain('Proposed by AI agent DeployBot');
+    expect(banner.textContent).toContain(image);
+    expect(screen.getByRole('dialog').textContent).toContain('Review proposed image for service web');
+    expect(screen.getAllByTestId('proposal-note').at(-1)!.textContent).toContain('The build with the fix.');
+    expect((screen.getByLabelText(/^Image to deploy$/) as HTMLInputElement).value).toBe(image);
+    expect(screen.queryByLabelText(/^Service name/)).toBeNull();
+    expect(screen.queryByLabelText(/^Port/)).toBeNull();
+    // Nothing deployed by clicking "Use this proposal".
+    expect(requests.some(req => req.url.endsWith('/deployments') && req.method === 'POST')).toBe(false);
+
+    const deployButton = screen.getByRole('button', { name: 'Deploy' });
+    await waitFor(() => expect(deployButton.getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click(deployButton);
+
+    await waitFor(() => expect(requests.find(req => req.url === `/api/agent-proposals/${proposal.id}/used`)?.body).toEqual({ deploymentId }));
+    expect(requests.find(req => req.url === `/api/environments/${ENVIRONMENT.id}/deployments` && req.method === 'POST')?.body).toMatchObject({
+      managedResourceId: EXISTING_SERVICE_ID, action: 'stage_image', image, confirmationText: image,
+    });
+    // No service was created or changed: a deploy is not a change of settings.
+    expect(requests.some(req => req.url.endsWith('/services') && req.method !== 'GET')).toBe(false);
+    await waitFor(() => expect(screen.queryByTestId('agent-proposal-card')).toBeNull());
+    // The sheet stays open on the rollout the person just started.
+    expect(screen.getByRole('dialog').textContent).toContain('Deploying to web');
+  });
+
+  test('Use this proposal (delete a service): opens the usual delete confirmation naming the agent, and marks used with the deletion', async () => {
+    const proposal = makeEditProposal({
+      id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', kind: 'delete', agentName: 'Cleaner', note: 'Nothing has called it for a month.',
+      rows: [{ label: 'Service', current: 'web', proposed: 'Deleted from Google Cloud, with every revision', changed: true, risk: 'Deletes the service: this cannot be undone.' }],
+      formSettings: { kind: 'service', isNewService: false, resourceId: EXISTING_SERVICE_ID, serviceName: 'web', spec: EXISTING_SERVICE.spec, image: null },
+    });
+    const changeId = '88888888-8888-4888-8888-888888888888';
+    const requests = stubWorkspaceFetch({ proposals: [proposal], deletionChangeId: changeId });
+
+    renderHarness();
+
+    const card = await screen.findByTestId('agent-proposal-card');
+    expect(within(card).getByRole('heading', { name: 'AI agent Cleaner proposes: deleting service web' })).toBeTruthy();
+    expect(within(card).getByText('Delete an existing service')).toBeTruthy();
+    expect(within(card).getByTestId('proposal-row-risk').textContent).toContain('cannot be undone');
+    fireEvent.click(within(card).getByRole('button', { name: 'Use this proposal' }));
+
+    // The usual confirmation, saying whose proposal it is, with the agent's reason in view.
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('Delete service web?');
+    const intro = within(dialog).getByTestId('proposal-delete-intro');
+    expect(intro.textContent).toContain('Proposed by AI agent Cleaner');
+    expect(intro.textContent).toContain('Nothing has called it for a month.');
+    expect(requests.some(req => req.method === 'DELETE')).toBe(false);
+
+    // Cancelling deletes nothing and leaves the proposal waiting.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(requests.some(req => req.method === 'DELETE' || req.url.endsWith('/used'))).toBe(false);
+    expect(screen.getByTestId('agent-proposal-card')).toBeTruthy();
+
+    fireEvent.click(within(screen.getByTestId('agent-proposal-card')).getByRole('button', { name: 'Use this proposal' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete service' }));
+
+    await waitFor(() => expect(requests.find(req => req.url === `/api/agent-proposals/${proposal.id}/used`)?.body).toEqual({ changeId }));
+    expect(requests.find(req => req.method === 'DELETE')).toMatchObject({
+      url: `/api/environments/${ENVIRONMENT.id}/services`, body: { serviceId: EXISTING_SERVICE_ID, confirmOverrides: ['permanent_delete'] },
+    });
+    await waitFor(() => expect(screen.queryByTestId('agent-proposal-card')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  test('a delete opened by hand afterwards carries no proposal', async () => {
+    const proposal = makeEditProposal({
+      id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', kind: 'delete', agentName: 'Cleaner', note: 'Unused.',
+      formSettings: { kind: 'service', isNewService: false, resourceId: EXISTING_SERVICE_ID, serviceName: 'web', spec: EXISTING_SERVICE.spec, image: null },
+    });
+    const requests = stubWorkspaceFetch({ proposals: [proposal] });
+    renderHarness({ includeDeleteTrigger: true });
+
+    fireEvent.click(within(await screen.findByTestId('agent-proposal-card')).getByRole('button', { name: 'Use this proposal' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // The person's own delete of the same service: no agent named, and the proposal is not marked used.
+    fireEvent.click(screen.getByRole('button', { name: 'Delete web by hand' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByTestId('proposal-delete-intro')).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete service' }));
+    await waitFor(() => expect(requests.some(req => req.method === 'DELETE')).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(requests.some(req => req.url.endsWith('/used'))).toBe(false);
   });
 
   test('forms behave as before when opened without the new optional props', async () => {

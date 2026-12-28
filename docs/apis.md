@@ -15,6 +15,7 @@ This page helps you see which APIs are on in a project, turn one on or off on th
 Open a project and choose **APIs**. The tab lists the APIs that are enabled in the project. It does not list every API Google offers.
 
 - **Refresh APIs** reads the list again from Google.
+- A card above the form, `AI agent <name> proposes: turning on API <name>`, is a proposal an AI agent left for you (experimental). It turns nothing on until you click **Use this proposal** and confirm in the usual dialog. See [Review a proposal to turn on an API](ai-agents.md#review-a-proposal-to-turn-on-an-api).
 - **Enabled APIs** has a filter box.
 - Each row has the pill **Enabled**. A row also has **In use** when something in the project depends on that API.
 - If the project has more enabled APIs than Google returns in one read, a notice headed **Only part of the list** says so. Search for the API by name, or check the full list in the Google Cloud console.

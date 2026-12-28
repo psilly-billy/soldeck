@@ -88,7 +88,7 @@ Everything in this list works today. Each line links to its guide.
 
 **AI agents (experimental)**
 
-Connect an AI agent running on your computer (tested with Claude Code, Codex CLI and Antigravity CLI) to one project with its own key under **Soldeck settings → AI agents**. The agent can read a reduced view of that project and leave proposals for Cloud Run services, which change nothing until you review the card and approve the change yourself. [Guide](docs/ai-agents.md)
+Connect an AI agent running on your computer (tested with Claude Code, Codex CLI and Antigravity CLI) to one project with its own key under **Soldeck settings → AI agents**. The agent can read a reduced view of that project and leave proposals (a new service, new settings or a new image for a service, deleting a service, turning on an API), which change nothing until you review the card and confirm it yourself. [Guide](docs/ai-agents.md)
 
 ## Why you might like it
 
@@ -156,7 +156,6 @@ These are plans, not promises, and have no dates.
 - More database options: MySQL, and more PostgreSQL settings.
 - Pub/Sub topics and queues.
 - Kubernetes (GKE) clusters and workloads.
-- AI agents that can propose a deploy of new code, not only settings.
 
 The order follows what people ask for. The larger steps are on the [milestones page](https://github.com/psilly-billy/soldeck/milestones).
 

@@ -3,7 +3,8 @@
  * database: a proposal is inert (it writes its row and one Activity entry, nothing else, and blocks
  * nothing), takes only the allowed fields, refuses Protected environments and foreign images, keeps
  * to its limits, never answers with a token, an email, another project or a value the key may not
- * read, belongs to its key alone, and its card notices when the service changed since.
+ * read, belongs to its key alone, and its card notices when the service changed since. The same holds
+ * for the other kinds of proposal: a new image for a service, deleting a service, turning on an API.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { agentServer, type AgentDeps } from '../apps/web/src/agent/tools';
@@ -399,6 +400,179 @@ describe('the "check where it points" sentence', () => {
       ['FEATURE_FLAGS', 'a,b,c'], ['GREETING', 'Hello there']]) {
       expect(variableNeedsCheck(name!, value), `${name}=${value}`).toBe(false);
     }
+  });
+});
+
+describe('a new image, a deletion and an API', () => {
+  // Its own key, so these stay within the limits of the key the other tests use.
+  const kindsKey = () => key({ id: '00000000-0000-4000-8000-0000000000c1', name: 'kinds agent' });
+  const NEXT_IMAGE = 'europe-west1-docker.pkg.dev/agent-prop-a/app/web:v2';
+  afterEach(() => withdrawAll(kindsKey()));
+  const leave = (tool: string, args: Record<string, unknown>) => call(tool, args, kindsKey());
+  const onWeb = (tool: string, args: Record<string, unknown> = {}) => leave(tool, { environmentId: seen.staging, serviceName: 'web', ...args });
+  async function refused(tool: string, args: Record<string, unknown>, sentence: string | RegExp) {
+    const { result, text } = await leave(tool, args);
+    expect(result.isError, text).toBe(true);
+    expect(text).toMatch(sentence);
+  }
+  const cardOf = async (proposalId: string) => {
+    const proposal = (await getAgentProposal(harness.pool, { id: proposalId }))!;
+    return () => proposalCard(harness.pool, DEFAULT_ORGANIZATION_ID, proposal);
+  };
+
+  test('each is inert: its row and one Activity entry, nothing deployed, deleted or turned on', async () => {
+    const before = await counts();
+    const image = await onWeb('propose_image', { image: NEXT_IMAGE, note: 'The build with the fix.' });
+    expect(image.view).toMatchObject({ status: 'waiting', kind: 'image', environment: 'staging', serviceName: 'web', image: NEXT_IMAGE });
+    // One waiting proposal a service and key, whatever its kind: the deletion replaces the image.
+    const deletion = await onWeb('propose_service_deletion', { note: 'Nothing has called it for a month.' });
+    expect(deletion.view).toMatchObject({ status: 'waiting', kind: 'delete', environment: 'staging', serviceName: 'web' });
+    expect((await leave('get_proposal', { proposalId: image.view!.proposalId })).view).toMatchObject({
+      status: 'replaced', kind: 'image', serviceName: 'web', isNewService: false, proposed: { image: NEXT_IMAGE },
+    });
+    expect((await leave('get_proposal', { proposalId: deletion.view!.proposalId })).view).toMatchObject({
+      status: 'waiting', kind: 'delete', environmentId: seen.staging, proposed: { delete: true },
+    });
+    const api = await leave('propose_api', { apiName: 'sqladmin.googleapis.com', note: 'The database needs it.' });
+    expect(api.view).toMatchObject({ status: 'waiting', kind: 'api', apiName: 'sqladmin.googleapis.com' });
+    expect(await counts()).toEqual({ ...before, proposals: before.proposals + 3, activity: before.activity + 3 });
+
+    // An API is about the project: no environment on the proposal, in Activity or in the answer.
+    const asked = (await leave('get_proposal', { proposalId: api.view!.proposalId })).view!;
+    expect(asked).toMatchObject({ status: 'waiting', kind: 'api', apiName: 'sqladmin.googleapis.com', proposed: { apiName: 'sqladmin.googleapis.com' } });
+    expect(asked).not.toHaveProperty('environmentId');
+    expect(await getAgentProposal(harness.pool, { id: api.view!.proposalId })).toMatchObject({ kind: 'api', environmentId: null, serviceName: 'sqladmin.googleapis.com' });
+    const { rows } = await harness.pool.query(
+      `SELECT actor, environment_id, cloud_target_id::text, details FROM audit_log WHERE action = 'agent_proposal_left' AND details->>'proposalId' = $1`,
+      [api.view!.proposalId]);
+    expect(rows).toEqual([{ actor: 'agent kinds agent', environment_id: null, cloud_target_id: seen.projectA,
+      details: { proposalId: api.view!.proposalId, kind: 'api', apiName: 'sqladmin.googleapis.com' } }]);
+    // The same API again replaces the older proposal; another API is its own.
+    const again = await leave('propose_api', { apiName: 'sqladmin.googleapis.com' });
+    expect((await leave('get_proposal', { proposalId: api.view!.proposalId })).view?.status).toBe('replaced');
+    expect((await leave('withdraw_proposal', { proposalId: again.view!.proposalId })).view).toEqual({ proposalId: again.view!.proposalId, status: 'withdrawn' });
+  });
+
+  test('what each refuses, leaving nothing', async () => {
+    const before = await counts();
+    const staging = { environmentId: seen.staging };
+    await refused('propose_image', { ...staging, serviceName: 'nope', image: NEXT_IMAGE }, /no service with this name.*use propose_service/);
+    await refused('propose_image', { ...staging, serviceName: 'draft', image: NEXT_IMAGE }, /not set up in Google Cloud yet/);
+    await refused('propose_image', { ...staging, serviceName: 'web', image: 'docker.io/library/nginx:latest' }, /must be in this project's own Artifact Registry/);
+    await refused('propose_image', { ...staging, serviceName: 'web', image: 'europe-west1-docker.pkg.dev/agent-prop-b-other/app/web:v2' }, /own Artifact Registry/);
+    await refused('propose_image', { ...staging, serviceName: 'web' }, /own Artifact Registry/);
+    await refused('propose_image', { ...staging, serviceName: 'web', image: NEXT_IMAGE, cpu: '2' }, /cannot hold cpu/);
+    await refused('propose_image', { environmentId: seen.production, serviceName: 'web', image: NEXT_IMAGE }, /Protected/);
+    await refused('propose_image', { environmentId: seen.other, serviceName: 'web', image: NEXT_IMAGE }, /no environment with this id/);
+    await refused('propose_service_deletion', { ...staging, serviceName: 'web' }, /Say in note why/);
+    await refused('propose_service_deletion', { ...staging, serviceName: 'web', note: '   ' }, /Say in note why/);
+    await refused('propose_service_deletion', { ...staging, serviceName: 'nope', note: 'Unused.' }, /no service with this name/);
+    await refused('propose_service_deletion', { ...staging, serviceName: 'draft', note: 'Unused.' }, /not set up in Google Cloud yet/);
+    await refused('propose_service_deletion', { ...staging, serviceName: 'web', note: 'Unused.', force: true }, /cannot hold force/);
+    await refused('propose_service_deletion', { environmentId: seen.production, serviceName: 'web', note: 'Unused.' }, /Protected/);
+    for (const apiName of ['SQLADMIN.googleapis.com', 'example.com', 'sqladmin.googleapis.com/v1', '', 5, undefined]) {
+      await refused('propose_api', { apiName }, /apiName must be the name of a Google Cloud API/);
+    }
+    await refused('propose_api', { apiName: 'sqladmin.googleapis.com', environmentId: seen.staging }, /cannot hold environmentId/);
+    await refused('propose_api', { apiName: 'sqladmin.googleapis.com', note: 'a\u202eb' }, /plain text/);
+    expect(await counts()).toEqual(before);
+  });
+
+  test('a service Soldeck adopted takes neither', async () => {
+    const id = await insertResource(seen.staging, 'service', 'adopted', { ...WEB_SPEC, name: 'adopted' });
+    await harness.pool.query(`UPDATE managed_resources SET adoption = $2::jsonb WHERE id = $1`,
+      [id, JSON.stringify({ identity: { projectId: 'agent-prop-a', region: 'europe-west1', nativeName: 'adopted' } })]);
+    await refused('propose_image', { environmentId: seen.staging, serviceName: 'adopted', image: NEXT_IMAGE }, /adopted into Soldeck.*does not deploy to/);
+    await refused('propose_service_deletion', { environmentId: seen.staging, serviceName: 'adopted', note: 'Unused.' }, /adopted into Soldeck.*does not delete/);
+  });
+
+  test('the image card: the image that runs now and the proposed one; out of date only when the service or its tier changed', async () => {
+    await harness.pool.query(
+      `INSERT INTO deployments (organization_id, environment_id, managed_resource_id, source_config, commit_sha, actor, status, active, image)
+       VALUES ($1, $2, $3, $4::jsonb, 'image', 'someone', 'succeeded', true, 'europe-west1-docker.pkg.dev/agent-prop-a/app/web@sha256:1')`,
+      [DEFAULT_ORGANIZATION_ID, seen.staging, seen.web, JSON.stringify({ sourceType: 'image_digest', imageReference: 'europe-west1-docker.pkg.dev/agent-prop-a/app/web:v1' })]);
+    const now = await cardOf((await onWeb('propose_image', { image: NEXT_IMAGE, note: 'The build with the fix.' })).view!.proposalId);
+    const fresh = await now();
+    expect(fresh).toMatchObject({ kind: 'image', stale: false, isNewService: false, agentName: 'kinds agent', serviceName: 'web', note: 'The build with the fix.',
+      formSettings: { kind: 'service', isNewService: false, resourceId: seen.web, image: NEXT_IMAGE, spec: WEB_SPEC } });
+    expect(fresh.rows).toEqual([{ label: 'Image', current: 'europe-west1-docker.pkg.dev/agent-prop-a/app/web:v1', proposed: NEXT_IMAGE, changed: true,
+      risk: expect.stringMatching(/^New code: approving runs this image/) }]);
+    // A change of its settings does not matter to a deploy.
+    await harness.pool.query(`UPDATE managed_resources SET spec = jsonb_set(spec, '{maxInstances}', '7') WHERE id = $1`, [seen.web]);
+    try {
+      expect((await now()).stale).toBe(false);
+    } finally {
+      await harness.pool.query(`UPDATE managed_resources SET spec = $2::jsonb WHERE id = $1`, [seen.web, JSON.stringify(WEB_SPEC)]);
+    }
+    await harness.pool.query("UPDATE environments SET protection_tier = 'protected' WHERE id = $1", [seen.staging]);
+    try {
+      expect((await now()).stale).toBe(true);
+    } finally {
+      await harness.pool.query("UPDATE environments SET protection_tier = 'standard' WHERE id = $1", [seen.staging]);
+    }
+    await harness.pool.query('DELETE FROM deployments WHERE managed_resource_id = $1', [seen.web]);
+    expect((await now()).rows[0]).toMatchObject({ current: 'Not known to Soldeck' });
+  });
+
+  test('the deletion card: one marked row; out of date once the service is gone or another took its name', async () => {
+    const id = await insertResource(seen.staging, 'service', 'unused', { ...WEB_SPEC, name: 'unused' });
+    const { view } = await leave('propose_service_deletion', { environmentId: seen.staging, serviceName: 'unused', note: 'Nothing calls it.' });
+    const now = await cardOf(view!.proposalId);
+    expect(await now()).toMatchObject({
+      kind: 'delete', stale: false, isNewService: false, serviceName: 'unused', note: 'Nothing calls it.',
+      rows: [{ label: 'Service', current: 'unused', proposed: expect.stringMatching(/^Deleted from Google Cloud/), changed: true, risk: expect.stringMatching(/cannot be undone/) }],
+      formSettings: { kind: 'service', resourceId: id, image: null },
+    });
+    await harness.pool.query(`UPDATE managed_resources SET applied_spec = NULL, status = 'healthy' WHERE id = $1`, [id]);
+    expect(await now()).toMatchObject({ stale: true, rows: [], formSettings: { spec: null, resourceId: null } });
+    // Deleted and made again under its name (it keeps its row): not the service the agent looked at.
+    await harness.pool.query(`UPDATE managed_resources SET applied_spec = spec WHERE id = $1`, [id]);
+    expect((await now()).stale).toBe(false);
+    const { rows: [destroy] } = await harness.pool.query<{ id: string }>(
+      `INSERT INTO structural_changes (organization_id, environment_id, resource_id, action, status) VALUES ($1, $2, $3, 'destroy', 'discarded') RETURNING id`,
+      [DEFAULT_ORGANIZATION_ID, seen.staging, id]);
+    // A deletion that was given up left the service as it was.
+    expect((await now()).stale).toBe(false);
+    await harness.pool.query(`UPDATE structural_changes SET status = 'succeeded' WHERE id = $1`, [destroy!.id]);
+    expect(await now()).toMatchObject({ stale: true, rows: [], formSettings: { resourceId: null } });
+  });
+
+  test('get_proposal once used: the deployment, the deletion and the API request, by status alone', async () => {
+    const used = (proposalId: string, column: string, value: string) => harness.pool.query(
+      `UPDATE agent_proposals SET status = 'used', decided_at = clock_timestamp(), ${column} = $2 WHERE id = $1`, [proposalId, value]);
+    const image = (await onWeb('propose_image', { image: NEXT_IMAGE })).view!.proposalId as string;
+    const { rows: [deployment] } = await harness.pool.query<{ id: string }>(
+      `INSERT INTO deployments (organization_id, environment_id, managed_resource_id, source_config, commit_sha, actor, status, error_message, rollout_logs)
+       VALUES ($1, $2, $3, '{"sourceType":"image_digest"}'::jsonb, 'image', $4, 'failed', 'Container failed to start in other-proj-99', 'ROLLOUT TEXT') RETURNING id`,
+      [DEFAULT_ORGANIZATION_ID, seen.staging, seen.web, EMAIL]);
+    await used(image, 'deployment_id', deployment!.id);
+    const deployed = await leave('get_proposal', { proposalId: image });
+    expect(deployed.view).toMatchObject({ status: 'used', kind: 'image', deployment: { status: 'failed', note: 'The deployment did not succeed. The person can see why in Soldeck.' } });
+    expect(Object.keys(deployed.view!.deployment)).toEqual(['status', 'note']);
+    expect(deployed.text).not.toMatch(/ROLLOUT TEXT|other-proj|Container failed|example\.com/);
+    await harness.pool.query('DELETE FROM deployments WHERE id = $1', [deployment!.id]);
+    // The deployment went with its service: the proposal stays used, and says it no longer knows.
+    expect((await leave('get_proposal', { proposalId: image })).view).toMatchObject({ status: 'used', deployment: { status: 'unknown' } });
+
+    const deletion = (await onWeb('propose_service_deletion', { note: 'Unused.' })).view!.proposalId as string;
+    const { rows: [change] } = await harness.pool.query<{ id: string }>(
+      `INSERT INTO structural_changes (organization_id, environment_id, resource_id, action, status) VALUES ($1, $2, $3, 'destroy', 'discarded') RETURNING id`,
+      [DEFAULT_ORGANIZATION_ID, seen.staging, seen.web]);
+    await used(deletion, 'change_id', change!.id);
+    expect((await leave('get_proposal', { proposalId: deletion })).view).toMatchObject({ status: 'used', kind: 'delete', change: { status: 'discarded' } });
+
+    const api = (await leave('propose_api', { apiName: 'redis.googleapis.com' })).view!.proposalId as string;
+    const correlationId = '22222222-3333-4444-8555-666666666666';
+    await used(api, 'api_correlation_id', correlationId);
+    expect((await leave('get_proposal', { proposalId: api })).view).toMatchObject({ status: 'used', kind: 'api', request: { status: 'unknown' } });
+    await harness.pool.query(
+      `INSERT INTO audit_log (organization_id, cloud_target_id, actor, action, outcome, details) VALUES ($1, $2, $3, 'gcp_api_enable', 'queued', $4::jsonb)`,
+      [DEFAULT_ORGANIZATION_ID, seen.projectA, EMAIL, JSON.stringify({ correlationId, serviceName: 'redis.googleapis.com' })]);
+    expect((await leave('get_proposal', { proposalId: api })).view?.request).toMatchObject({ status: 'google_still_working' });
+    await harness.pool.query(
+      `INSERT INTO audit_log (organization_id, cloud_target_id, actor, action, outcome, details) VALUES ($1, $2, $3, 'gcp_api_enable', 'succeeded', $4::jsonb)`,
+      [DEFAULT_ORGANIZATION_ID, seen.projectA, EMAIL, JSON.stringify({ correlationId, serviceName: 'redis.googleapis.com' })]);
+    expect((await leave('get_proposal', { proposalId: api })).view?.request).toEqual({ status: 'succeeded' });
   });
 });
 

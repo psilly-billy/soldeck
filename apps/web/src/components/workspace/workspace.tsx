@@ -28,6 +28,7 @@ import { Button, buttonVariants } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ActivityTab } from './activity-tab';
 import { AgentProposalsSection } from './agent-proposals';
+import { ApiProposalsNotice } from './api-proposals';
 import { ApisTab } from './apis-tab';
 import { BillingTab } from './billing-tab';
 import { IamProvider, useIam } from './iam-context';
@@ -360,7 +361,7 @@ function WorkspaceBody({
   scope: WorkspaceScope;
 }) {
   const router = useRouter();
-  const { tab, setTab, resources, deployments, loadError, ready, target, architectureSummary, lastSyncedAt, refresh, recordsCopy } = useWorkspace();
+  const { tab, setTab, resources, deployments, loadError, ready, target, environment, architectureSummary, lastSyncedAt, refresh, recordsCopy } = useWorkspace();
   const [reconnectOpen, setReconnectOpen] = useState(false);
   const isProject = scope === 'project';
   const tabs = isProject ? PROJECT_TABS : ENVIRONMENT_TABS;
@@ -418,6 +419,10 @@ function WorkspaceBody({
         <LiveActivityBar />
 
         {!isProject && <AgentProposalsSection disconnected={disconnected} />}
+        {/* Proposals to turn on an API are about the project: they show on its APIs page, and everywhere else as one line. */}
+        {!(isProject && tab === 'apis') && (
+          <ApiProposalsNotice targetId={target.id} environmentId={isProject ? undefined : environment.id} disconnected={disconnected} />
+        )}
 
         <Tabs value={tab} onValueChange={value => setTab(value as WorkspaceTab)} className="mt-4 min-w-0 gap-6 md:mt-6">
           <div className="tab-scroll border-b border-border">

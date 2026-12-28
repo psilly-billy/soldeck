@@ -43,7 +43,7 @@ function RemoveForm({ resource, pending, setPending }: {
   pending: boolean;
   setPending: (pending: boolean) => void;
 }) {
-  const { askRemove, removeResource, protectedEnvironment, environment, target, locked, lockReason } = useWorkspace();
+  const { askRemove, removeOptions, removeResource, protectedEnvironment, environment, target, locked, lockReason } = useWorkspace();
   const [typed, setTyped] = useState('');
   const [backupChoice, setBackupChoice] = useState<BackupChoiceState>(INITIAL_BACKUP_CHOICE);
   const [turnOff, setTurnOff] = useState(false);
@@ -66,8 +66,11 @@ function RemoveForm({ resource, pending, setPending }: {
     setPending(true);
     setError('');
     try {
-      if (resource.kind === 'database' && databaseBackup) await removeResource(resource, typed, databaseBackup, deletionProtected && turnOff);
-      else await removeResource(resource, resource.kind === 'bucket' ? typed : undefined);
+      const result = resource.kind === 'database' && databaseBackup
+        ? await removeResource(resource, typed, databaseBackup, deletionProtected && turnOff)
+        : await removeResource(resource, resource.kind === 'bucket' ? typed : undefined);
+      // Whoever opened this dialog (an AI agent's proposal, for one) learns what the delete became.
+      await removeOptions?.onRemoved?.(result ?? {});
       askRemove(null);
     } catch (failure) {
       if (isOverrideCancelled(failure)) return;
@@ -103,6 +106,8 @@ function RemoveForm({ resource, pending, setPending }: {
           )}
         </DialogDescription>
       </DialogHeader>
+
+      {removeOptions?.intro}
 
       {dataLoss && (
         <InlineAlert tone="danger" title="This deletes data">{dataLoss}</InlineAlert>

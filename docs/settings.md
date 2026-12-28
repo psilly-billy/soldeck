@@ -162,7 +162,7 @@ Running `pnpm dev` and `pnpm worker` in two terminals does the same as `pnpm sta
 
   These choices save in your browser only. They are for screenshots and people looking at your screen, not for security. The page still loads the values, and anyone using the browser can show them.
 - **Expensive changes.** The amount, in US dollars a month, above which Soldeck asks "Are you sure?" before a change that adds to the estimated fixed charges. The default is $100; 0 asks about every change that adds a fixed charge. Choose **Save amount**. It is saved in Soldeck's database for this whole install and recorded in **Activity**. See [Billing and cost](billing-and-cost.md#asking-before-an-expensive-change).
-- **AI agents.** Connect an AI agent on this computer to read one project and leave Cloud Run service proposals for you to review, or revoke existing agent keys. See [Connect an AI agent to Soldeck](ai-agents.md).
+- **AI agents.** Connect an AI agent on this computer to read one project and leave proposals (Cloud Run services and APIs) for you to review, or revoke existing agent keys. See [Connect an AI agent to Soldeck](ai-agents.md).
 - **Install.** Shows this install's id with **Copy**, and what to do after restoring or copying a database. See [Multiple installs](multiple-installs.md).
 - **Updates.** Shows the installed version, release channel, when Soldeck last checked for updates, and any newer release with its date and release notes. Click **Check now** to check immediately, or set `SOLDECK_UPDATE_CHECK=off` in `.env` to turn update checks off. See [Upgrade Soldeck](upgrading.md).
 

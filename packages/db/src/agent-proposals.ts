@@ -2,11 +2,17 @@ import type { Pool, PoolClient } from 'pg';
 import { isUuid } from '../../core/src/applications';
 
 /**
- * Inert service proposals left by an AI agent (`agent_proposals`, migration 065).
+ * Inert proposals left by an AI agent (`agent_proposals`, migrations 065 and 066).
+ *
+ * A proposal is one of four kinds: the settings of a service (`service`), a new image for an
+ * existing service (`image`), deleting a service (`delete`), or turning on one of the project's
+ * Google Cloud APIs (`api`). The first three belong to an environment; an `api` proposal belongs
+ * to the project alone (`environmentId` is null) and its `serviceName` is the API's name.
  *
  * This module only stores and transitions proposal rows. It never writes to `managed_resources`,
- * never creates a structural change, operation or lease, and never validates the fields inside
- * `settings` (the MCP tool validates service settings before calling `createAgentProposal`).
+ * never creates a structural change, operation, deployment or lease, never asks Google anything,
+ * and never validates the fields inside `settings` (the MCP tool validates what it stores before
+ * calling `createAgentProposal`).
  */
 
 type Queryable = Pool | PoolClient;
@@ -24,20 +30,31 @@ export const AGENT_PROPOSAL_MAX_NOTE_LENGTH = 500;
 
 export type AgentProposalStatus = 'waiting' | 'dismissed' | 'withdrawn' | 'replaced' | 'used';
 
+export const AGENT_PROPOSAL_KINDS = ['service', 'image', 'delete', 'api'] as const;
+export type AgentProposalKind = typeof AGENT_PROPOSAL_KINDS[number];
+
 export interface AgentProposal {
   id: string;
   organizationId: string;
   agentKeyId: string;
   agentName: string;
   cloudTargetId: string;
-  environmentId: string;
+  kind: AgentProposalKind;
+  /** The environment of the proposed service. Null for an `api` proposal, which is about the project. */
+  environmentId: string | null;
+  /** The service's name, or for an `api` proposal the API's name. */
   serviceName: string;
   settings: Record<string, unknown>;
   note: string;
   status: AgentProposalStatus;
   createdAt: string;
   decidedAt: string | null;
+  /** The structural change a used `service` or `delete` proposal became. */
   changeId: string | null;
+  /** The deployment a used `image` proposal became. */
+  deploymentId: string | null;
+  /** The person's own request that turned on the API of a used `api` proposal, as Activity names it. */
+  apiCorrelationId: string | null;
 }
 
 export interface CreateAgentProposalInput {
@@ -45,10 +62,18 @@ export interface CreateAgentProposalInput {
   agentKeyId: string;
   agentName: string;
   cloudTargetId: string;
-  environmentId: string;
+  /** Defaults to `service`. */
+  kind?: AgentProposalKind;
+  /** Required unless `kind` is `api`, which takes none. */
+  environmentId?: string | null;
   serviceName: string;
   settings: Record<string, unknown>;
   note?: string | null;
+}
+
+export interface ListWaitingProjectAgentProposalsInput {
+  organizationId?: string;
+  cloudTargetId: string;
 }
 
 export interface ListWaitingAgentProposalsInput {
@@ -78,10 +103,13 @@ export interface DismissAgentProposalInput {
   id: string;
 }
 
+/** Exactly one of `changeId`, `deploymentId` and `apiCorrelationId`: what the proposal became. */
 export interface MarkAgentProposalUsedInput {
   organizationId?: string;
   id: string;
-  changeId: string;
+  changeId?: string;
+  deploymentId?: string;
+  apiCorrelationId?: string;
 }
 
 export interface DismissWaitingAgentProposalsForKeyInput {
@@ -142,7 +170,8 @@ interface AgentProposalRow {
   agent_key_id: string;
   agent_name: string;
   cloud_target_id: string;
-  environment_id: string;
+  kind: AgentProposalKind;
+  environment_id: string | null;
   service_name: string;
   settings: Record<string, unknown>;
   note: string;
@@ -150,11 +179,13 @@ interface AgentProposalRow {
   created_at: Date;
   decided_at: Date | null;
   change_id: string | null;
+  deployment_id: string | null;
+  api_correlation_id: string | null;
 }
 
 const PROPOSAL_COLUMNS = `id::text, organization_id::text, agent_key_id, agent_name,
-  cloud_target_id::text, environment_id::text, service_name, settings, note, status,
-  created_at, decided_at, change_id::text`;
+  cloud_target_id::text, kind, environment_id::text, service_name, settings, note, status,
+  created_at, decided_at, change_id::text, deployment_id::text, api_correlation_id::text`;
 
 function toProposal(row: AgentProposalRow): AgentProposal {
   return {
@@ -163,6 +194,7 @@ function toProposal(row: AgentProposalRow): AgentProposal {
     agentKeyId: row.agent_key_id,
     agentName: row.agent_name,
     cloudTargetId: row.cloud_target_id,
+    kind: row.kind,
     environmentId: row.environment_id,
     serviceName: row.service_name,
     settings: row.settings,
@@ -171,6 +203,8 @@ function toProposal(row: AgentProposalRow): AgentProposal {
     createdAt: row.created_at.toISOString(),
     decidedAt: row.decided_at ? row.decided_at.toISOString() : null,
     changeId: row.change_id,
+    deploymentId: row.deployment_id,
+    apiCorrelationId: row.api_correlation_id,
   };
 }
 
@@ -191,7 +225,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
  * advisory lock so concurrent calls cannot bypass any limit:
  *
  * 1. At most 20 proposals created in the last hour per `agentKeyId` (any status).
- * 2. Any older waiting proposal by the same key for the same environment and service becomes `replaced`.
+ * 2. Any older waiting proposal by the same key for the same environment and service becomes `replaced`,
+ *    whatever its kind (so a service never has two contradicting cards from one agent); for an `api`
+ *    proposal, the older waiting one for the same project and API.
  * 3. At most 5 waiting proposals per `agentKeyId`.
  *
  * `settings` is stored verbatim as JSONB without validating its fields.
@@ -206,9 +242,14 @@ export async function createAgentProposal(pool: Pool, input: CreateAgentProposal
     throw new InvalidAgentProposalError('Agent name is required.');
   }
   if (!isUuid(input.cloudTargetId)) throw new InvalidAgentProposalError('A valid project ID is required.');
-  if (!isUuid(input.environmentId)) throw new InvalidAgentProposalError('A valid environment ID is required.');
+  const kind = input.kind ?? 'service';
+  if (!(AGENT_PROPOSAL_KINDS as readonly unknown[]).includes(kind)) throw new InvalidAgentProposalError('A valid proposal kind is required.');
+  const environmentId = input.environmentId ?? null;
+  if (kind === 'api' ? environmentId !== null : !isUuid(environmentId)) {
+    throw new InvalidAgentProposalError(kind === 'api' ? 'An API proposal takes no environment ID.' : 'A valid environment ID is required.');
+  }
   if (typeof input.serviceName !== 'string' || !input.serviceName.trim()) {
-    throw new InvalidAgentProposalError('Service name is required.');
+    throw new InvalidAgentProposalError(kind === 'api' ? 'API name is required.' : 'Service name is required.');
   }
   if (!isPlainObject(input.settings)) {
     throw new InvalidAgentProposalError('Proposed settings must be a JSON object.');
@@ -228,12 +269,14 @@ export async function createAgentProposal(pool: Pool, input: CreateAgentProposal
       [keyLockName(organizationId, input.agentKeyId)],
     );
 
-    const environment = await client.query(
-      `SELECT 1 FROM environments
-       WHERE organization_id = $1 AND id = $2 AND cloud_target_id = $3`,
-      [organizationId, input.environmentId, input.cloudTargetId],
-    );
-    if (!environment.rowCount) {
+    const home = environmentId === null
+      ? await client.query('SELECT 1 FROM cloud_targets WHERE organization_id = $1 AND id = $2', [organizationId, input.cloudTargetId])
+      : await client.query(
+        `SELECT 1 FROM environments
+         WHERE organization_id = $1 AND id = $2 AND cloud_target_id = $3`,
+        [organizationId, environmentId, input.cloudTargetId],
+      );
+    if (!home.rowCount) {
       throw new AgentProposalEnvironmentNotFoundError();
     }
 
@@ -247,14 +290,25 @@ export async function createAgentProposal(pool: Pool, input: CreateAgentProposal
       throw new AgentProposalRateLimitError();
     }
 
-    await client.query(
-      `UPDATE agent_proposals
-       SET status = 'replaced', decided_at = clock_timestamp()
-       WHERE organization_id = $1 AND agent_key_id = $2
-         AND environment_id = $3 AND service_name = $4
-         AND status = 'waiting'`,
-      [organizationId, input.agentKeyId, input.environmentId, input.serviceName],
-    );
+    if (environmentId === null) {
+      await client.query(
+        `UPDATE agent_proposals
+         SET status = 'replaced', decided_at = clock_timestamp()
+         WHERE organization_id = $1 AND agent_key_id = $2
+           AND cloud_target_id = $3 AND service_name = $4
+           AND kind = 'api' AND status = 'waiting'`,
+        [organizationId, input.agentKeyId, input.cloudTargetId, input.serviceName],
+      );
+    } else {
+      await client.query(
+        `UPDATE agent_proposals
+         SET status = 'replaced', decided_at = clock_timestamp()
+         WHERE organization_id = $1 AND agent_key_id = $2
+           AND environment_id = $3 AND service_name = $4
+           AND status = 'waiting'`,
+        [organizationId, input.agentKeyId, environmentId, input.serviceName],
+      );
+    }
 
     const { rows: [waiting] } = await client.query<{ count: number }>(
       `SELECT count(*)::int AS count FROM agent_proposals
@@ -268,13 +322,13 @@ export async function createAgentProposal(pool: Pool, input: CreateAgentProposal
     const { rows: [created] } = await client.query<AgentProposalRow>(
       `INSERT INTO agent_proposals (
          organization_id, agent_key_id, agent_name, cloud_target_id,
-         environment_id, service_name, settings, note, status
+         environment_id, service_name, settings, note, status, kind
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, 'waiting')
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, 'waiting', $9)
        RETURNING ${PROPOSAL_COLUMNS}`,
       [
         organizationId, input.agentKeyId, input.agentName, input.cloudTargetId,
-        input.environmentId, input.serviceName, JSON.stringify(input.settings), note,
+        environmentId, input.serviceName, JSON.stringify(input.settings), note, kind,
       ],
     );
     await client.query('COMMIT');
@@ -303,6 +357,22 @@ export async function listWaitingAgentProposals(
      WHERE organization_id = $1 AND environment_id = $2 AND status = 'waiting'
      ORDER BY created_at DESC, id DESC`,
     [organizationId, input.environmentId],
+  );
+  return rows.map(toProposal);
+}
+
+/** Waiting `api` proposals of one project, newest first. */
+export async function listWaitingProjectAgentProposals(
+  db: Queryable,
+  input: ListWaitingProjectAgentProposalsInput,
+): Promise<AgentProposal[]> {
+  const organizationId = resolveOrganizationId(input.organizationId);
+  if (!isUuid(organizationId) || !isUuid(input.cloudTargetId)) return [];
+  const { rows } = await db.query<AgentProposalRow>(
+    `SELECT ${PROPOSAL_COLUMNS} FROM agent_proposals
+     WHERE organization_id = $1 AND cloud_target_id = $2 AND kind = 'api' AND status = 'waiting'
+     ORDER BY created_at DESC, id DESC`,
+    [organizationId, input.cloudTargetId],
   );
   return rows.map(toProposal);
 }
@@ -371,26 +441,34 @@ export async function dismissAgentProposal(
   return rows[0] ? toProposal(rows[0]) : null;
 }
 
-/** Marks a waiting proposal as `used` and records the structural change it became. Returns null if not waiting. */
+/**
+ * Marks a waiting proposal as `used` and records what it became: a structural change, a deployment
+ * or the person's own API request. Returns null if not waiting.
+ */
 export async function markAgentProposalUsed(
   db: Queryable,
   input: MarkAgentProposalUsedInput,
 ): Promise<AgentProposal | null> {
   const organizationId = resolveOrganizationId(input.organizationId);
   if (!isUuid(organizationId) || !isUuid(input.id)) return null;
-  if (!isUuid(input.changeId)) throw new InvalidAgentProposalError('A valid change ID is required.');
+  const became = [input.changeId, input.deploymentId, input.apiCorrelationId].filter(value => value !== undefined);
+  if (became.length !== 1 || !isUuid(became[0]!)) {
+    throw new InvalidAgentProposalError(input.deploymentId !== undefined ? 'A valid deployment ID is required.'
+      : input.apiCorrelationId !== undefined ? 'A valid API request ID is required.' : 'A valid change ID is required.');
+  }
   try {
     const { rows } = await db.query<AgentProposalRow>(
       `UPDATE agent_proposals
-       SET status = 'used', decided_at = clock_timestamp(), change_id = $3
+       SET status = 'used', decided_at = clock_timestamp(), change_id = $3, deployment_id = $4, api_correlation_id = $5
        WHERE organization_id = $1 AND id = $2 AND status = 'waiting'
        RETURNING ${PROPOSAL_COLUMNS}`,
-      [organizationId, input.id, input.changeId],
+      [organizationId, input.id, input.changeId ?? null, input.deploymentId ?? null, input.apiCorrelationId ?? null],
     );
     return rows[0] ? toProposal(rows[0]) : null;
   } catch (error) {
     if ((error as { code?: string } | null)?.code === '23503') {
-      throw new InvalidAgentProposalError('The change could not be linked to this proposal.');
+      throw new InvalidAgentProposalError(input.deploymentId !== undefined
+        ? 'The deployment could not be linked to this proposal.' : 'The change could not be linked to this proposal.');
     }
     throw error;
   }

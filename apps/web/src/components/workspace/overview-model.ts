@@ -143,6 +143,15 @@ export interface WaitingProposal {
   agentName: string;
   serviceName: string;
   isNewService: boolean;
+  /** Settings of a service (the default), a new image for one, or deleting one. */
+  kind?: 'service' | 'image' | 'delete';
+}
+
+/** What one waiting proposal proposes, before the service's name. */
+function proposes(proposal: WaitingProposal): string {
+  if (proposal.kind === 'image') return 'a new image for service';
+  if (proposal.kind === 'delete') return 'deleting service';
+  return proposal.isNewService ? 'a new service' : 'a change to service';
 }
 
 /** The environment page shows waiting proposals above its tabs, in a section with this id. */
@@ -217,7 +226,7 @@ export function buildAttentionItems(input: AttentionInput): AttentionItem[] {
       id: 'agent-proposals',
       tone: 'warning',
       title: only
-        ? `AI agent ${only.agentName} proposes ${only.isNewService ? 'a new service' : 'a change to service'} ${only.serviceName}`
+        ? `AI agent ${only.agentName} proposes ${proposes(only)} ${only.serviceName}`
         : `${proposals.length} AI agent proposals are waiting for you`,
       detail: only ? 'Waiting for you to use or dismiss it. It changes nothing by itself.' : names(proposals.map(item => item.serviceName)),
       action: only ? 'Review proposal' : 'Review proposals',
