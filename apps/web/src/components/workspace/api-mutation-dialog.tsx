@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Check, Copy, ExternalLink, Info, LoaderCircle, Power, PowerOff } from 'lucide-react';
 import { GOOGLE_CLOUD_TERMS_URL, type ApiMutationResult } from '@soldeck/core';
 import { ApiError, errorMessage, isOverrideCancelled, sendWithOverrides } from '@/lib/api';
@@ -46,6 +46,7 @@ export function ApiMutationDialog({
   projectId,
   serviceName,
   caution = null,
+  intro,
   onCompleted,
 }: {
   open: boolean;
@@ -56,6 +57,8 @@ export function ApiMutationDialog({
   serviceName: string;
   /** What still uses this API (from the API list), shown before disabling it, or null. */
   caution?: string | null;
+  /** Shown under the dialog's title (for example whose proposal this is, when an AI agent proposed it). */
+  intro?: ReactNode;
   onCompleted: (result: ApiMutationResult) => void;
 }) {
   const consoleHref = useConsoleHref();
@@ -146,6 +149,8 @@ export function ApiMutationDialog({
               )}
             </DialogDescription>
           </DialogHeader>
+
+          {intro}
 
           {action === 'disable' && caution && (
             <InlineAlert tone="warning" title="In use">

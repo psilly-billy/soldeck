@@ -72,7 +72,7 @@ function wait(ms: number) {
 export function ContainerImageDeploy({
   environmentId, cloudTargetId, region, protectedName, reviewChanges = false, pollIntervalMs = 3000, target = null, promote: controlledPromote,
   onPromoteChange, servicePicker, imageDebounceMs,
-  initialImage, initialName, initialSizing, initialExposure, initialEnv, proposedByAgent, onServiceCreated, firstStep = 2,
+  initialImage, initialName, initialSizing, initialExposure, initialEnv, proposedByAgent, onServiceCreated, onDeploymentRequested, firstStep = 2,
 }: {
   environmentId: string;
   cloudTargetId: string;
@@ -109,6 +109,8 @@ export function ContainerImageDeploy({
   proposedByAgent?: string;
   /** Called right after creating the new service succeeds and returns its resource and change ids. */
   onServiceCreated?: (created: { resourceId: string; changeId: string }) => void | Promise<void>;
+  /** Called right after the deploy to an existing service (`target`) was accepted, with the deployment's id. */
+  onDeploymentRequested?: (requested: { resourceId: string; deploymentId: string }) => void | Promise<void>;
   /** Number of the Image step. The Deploy flow's own step 1 is Source; a form shown on its own starts at 1. */
   firstStep?: number;
 }) {
@@ -225,6 +227,8 @@ export function ContainerImageDeploy({
       if (!isOverrideCancelled(error)) setFormError(errorMessage(error, 'Could not deploy the image. Try again.'));
       return;
     }
+    // Before following the rollout: whoever opened this form (an AI agent's proposal, for one) learns which deployment it became.
+    await onDeploymentRequested?.({ resourceId, deploymentId: deployment.id });
     if (alive.current) await follow(resourceId, deployment.id);
   }
 

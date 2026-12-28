@@ -163,7 +163,7 @@ const ACTION_LABELS: Record<string, string> = {
   // AI agents: their keys, and the proposals they leave for a person to use or dismiss
   agent_key_created: 'Create AI agent key',
   agent_key_revoked: 'Revoke AI agent key',
-  agent_proposal_left: 'AI agent proposes a service change',
+  agent_proposal_left: 'AI agent leaves a proposal',
   agent_proposal_withdrawn: 'AI agent withdraws its proposal',
   agent_proposal_dismissed: 'Dismiss AI agent proposal',
   agent_proposal_used: 'Use AI agent proposal',

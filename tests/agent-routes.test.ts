@@ -7,6 +7,7 @@
  * The signed-in account is the test default (you@example.com). Agent keys live in a folder of this
  * test only.
  */
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,9 +38,10 @@ async function send(method: Method, path: string, body?: unknown, headers: Recor
     dismiss: () => import('../apps/web/src/app/api/agent-proposals/[id]/dismiss/route'),
     used: () => import('../apps/web/src/app/api/agent-proposals/[id]/used/route'),
     list: () => import('../apps/web/src/app/api/environments/[id]/agent-proposals/route'),
+    projectList: () => import('../apps/web/src/app/api/cloud-targets/[id]/agent-proposals/route'),
   };
   const which = path === '/api/agent-keys' ? 'keys' : path.startsWith('/api/agent-keys/') ? 'key'
-    : path.endsWith('/dismiss') ? 'dismiss' : path.endsWith('/used') ? 'used' : 'list';
+    : path.endsWith('/dismiss') ? 'dismiss' : path.endsWith('/used') ? 'used' : path.startsWith('/api/cloud-targets/') ? 'projectList' : 'list';
   const module = await loaders[which]!() as Record<Method, (request: Request, context: unknown) => Promise<Response>>;
   const id = path.split('/')[3] ?? '';
   const response = await module[method](new Request(`${BASE}${path}`, {
@@ -56,12 +58,12 @@ async function newKey(projectId: string, name = 'helper'): Promise<{ key: string
   return made.body;
 }
 
-async function propose(record: AgentKeySummary, args: Record<string, unknown>) {
+async function propose(record: AgentKeySummary, args: Record<string, unknown>, tool = 'propose_service') {
   const { agentServer } = await import('../apps/web/src/agent/tools');
   const result = await agentServer({ ...record, keyHash: '0'.repeat(64) }, {
     organizationId: (await import('../packages/db/src/index')).DEFAULT_ORGANIZATION_ID, pool: async () => pool,
     googleAccount: async () => 'you@example.com', hiddenProjectIds: async () => [], readLogs: async () => ({ entries: [] }),
-  }).callTool('propose_service', { environmentId: ids.staging, ...args }, new AbortController().signal);
+  }).callTool(tool, tool === 'propose_api' ? args : { environmentId: ids.staging, ...args }, new AbortController().signal);
   expect(result.isError, result.content[0]?.text).toBeFalsy();
   return result.structuredContent!.proposalId as string;
 }
@@ -71,13 +73,32 @@ async function status(proposalId: string) {
   return row;
 }
 
-async function change(environmentId: string, serviceName: string): Promise<string> {
+async function change(environmentId: string, serviceName: string, action: 'plan_apply' | 'destroy' = 'plan_apply'): Promise<string> {
   const { rows: [resource] } = await pool.query<{ id: string }>(
     `SELECT id FROM managed_resources WHERE environment_id = $1 AND name = $2`, [environmentId, serviceName]);
   const { rows: [row] } = await pool.query<{ id: string }>(
     `INSERT INTO structural_changes (organization_id, environment_id, resource_id, action, status)
-     SELECT organization_id, environment_id, id, 'plan_apply', 'discarded' FROM managed_resources WHERE id = $1 RETURNING id`, [resource!.id]);
+     SELECT organization_id, environment_id, id, $2, 'discarded' FROM managed_resources WHERE id = $1 RETURNING id`, [resource!.id, action]);
   return row!.id;
+}
+
+/** A deployment of an image to the service, as the person's own deploy leaves it. */
+async function deployment(environmentId: string, serviceName: string): Promise<string> {
+  const { rows: [row] } = await pool.query<{ id: string }>(
+    `INSERT INTO deployments (organization_id, environment_id, managed_resource_id, source_config, commit_sha, actor, status)
+     SELECT organization_id, environment_id, id, '{"sourceType":"image_digest"}'::jsonb, 'image', 'you@example.com', 'queued'
+     FROM managed_resources WHERE environment_id = $1 AND name = $2 RETURNING id`, [environmentId, serviceName]);
+  return row!.id;
+}
+
+/** The Activity entry of the person's own "Enable API" request, as packages/db/src/apis.ts writes it. */
+async function apiEnabled(projectId: string, serviceName: string, outcome = 'succeeded'): Promise<string> {
+  const correlationId = randomUUID();
+  await pool.query(
+    `INSERT INTO audit_log (organization_id, cloud_target_id, actor, action, outcome, details)
+     SELECT organization_id, id, 'you@example.com', 'gcp_api_enable', $2, $3::jsonb FROM cloud_targets WHERE id = $1`,
+    [projectId, outcome, JSON.stringify({ correlationId, serviceName })]);
+  return correlationId;
 }
 
 beforeAll(async () => {
@@ -205,7 +226,7 @@ describe('agent keys', () => {
       { action: 'agent_key_created', actor: 'you@example.com', cloud_target_id: ids.seen, environment_id: null, details: { agentName: 'to revoke' } },
       { action: 'agent_key_revoked', actor: 'you@example.com', cloud_target_id: ids.seen, environment_id: null, details: { agentName: 'to revoke' } },
       { action: 'agent_proposal_dismissed', actor: 'you@example.com', cloud_target_id: ids.seen, environment_id: ids.staging,
-        details: { proposalId, serviceName: 'web', agentName: 'to revoke', reason: 'The agent key was revoked.' } },
+        details: { proposalId, kind: 'service', serviceName: 'web', agentName: 'to revoke', reason: 'The agent key was revoked.' } },
     ]);
     expect(JSON.stringify(rows)).not.toContain(key);
   });
@@ -376,5 +397,102 @@ describe('proposals of an environment', () => {
     expect(await used(right)).toMatchObject({ status: 200, body: { ok: true } });
     expect(await status(proposalId)).toEqual({ status: 'used', change_id: right });
     expect((await used(right)).status).toBe(409);
+  });
+});
+
+describe('the other kinds of proposal', () => {
+  const IMAGE = `europe-west1-docker.pkg.dev/${SEEN}/app/web:v2`;
+  const became = async (proposalId: string) => (await pool.query<{ status: string; change_id: string | null; deployment_id: string | null; api_correlation_id: string | null }>(
+    'SELECT status, change_id, deployment_id, api_correlation_id FROM agent_proposals WHERE id = $1', [proposalId])).rows[0];
+
+  test('a new image: its card, and used only with a deployment to that service made after it', async () => {
+    const { record } = await newKey(ids.seen, 'imaging');
+    const before = await deployment(ids.staging, 'web');
+    const proposalId = await propose(record, { serviceName: 'web', image: IMAGE, note: 'The build with the fix.' }, 'propose_image');
+    const card = (await send('GET', `/api/environments/${ids.staging}/agent-proposals`)).body.proposals.find((entry: { id: string }) => entry.id === proposalId);
+    expect(card).toMatchObject({ kind: 'image', agentName: 'imaging', serviceName: 'web', isNewService: false, stale: false, note: 'The build with the fix.',
+      rows: [{ label: 'Image', proposed: IMAGE, changed: true, risk: expect.stringMatching(/^New code/) }],
+      formSettings: { kind: 'service', isNewService: false, resourceId: expect.any(String), image: IMAGE } });
+    const used = (body: Record<string, unknown>) => send('POST', `/api/agent-proposals/${proposalId}/used`, body);
+    // A deployment from before the proposal, to another service or in another environment, is not it; nor is a change.
+    expect((await used({ deploymentId: before })).status).toBe(400);
+    expect((await used({ deploymentId: await deployment(ids.staging, 'other') })).status).toBe(400);
+    expect((await used({ deploymentId: await deployment(ids.otherEnv, 'web') })).status).toBe(400);
+    expect(await used({ changeId: await change(ids.staging, 'web') })).toMatchObject({ status: 400, body: { error: 'Send only deploymentId.' } });
+    expect(await used({})).toMatchObject({ status: 400, body: { error: 'Send the id of the deployment the proposal became.' } });
+    const right = await deployment(ids.staging, 'web');
+    expect(await used({ deploymentId: right })).toMatchObject({ status: 200, body: { ok: true } });
+    expect(await became(proposalId)).toEqual({ status: 'used', change_id: null, deployment_id: right, api_correlation_id: null });
+    expect((await used({ deploymentId: right })).status).toBe(409);
+    const { rows } = await pool.query("SELECT actor, details FROM audit_log WHERE action = 'agent_proposal_used' AND details->>'proposalId' = $1", [proposalId]);
+    expect(rows).toEqual([{ actor: 'you@example.com', details: { proposalId, deploymentId: right, kind: 'image', serviceName: 'web', agentName: 'imaging' } }]);
+  });
+
+  test('deleting a service: its card, and used only with a deletion of that service made after it', async () => {
+    const { record } = await newKey(ids.seen, 'deleting');
+    const proposalId = await propose(record, { serviceName: 'other', note: 'Nothing calls it.' }, 'propose_service_deletion');
+    const card = (await send('GET', `/api/environments/${ids.staging}/agent-proposals`)).body.proposals.find((entry: { id: string }) => entry.id === proposalId);
+    expect(card).toMatchObject({ kind: 'delete', serviceName: 'other', stale: false, note: 'Nothing calls it.',
+      rows: [{ label: 'Service', current: 'other', changed: true }], formSettings: { image: null, resourceId: expect.any(String) } });
+    const used = (body: Record<string, unknown>) => send('POST', `/api/agent-proposals/${proposalId}/used`, body);
+    // A change of its settings is not a deletion, and neither is the deletion of another service.
+    expect(await used({ changeId: await change(ids.staging, 'other') })).toMatchObject({ status: 400,
+      body: { error: 'That change is not a deletion of the proposed service made after the proposal.' } });
+    expect((await used({ changeId: await change(ids.staging, 'web', 'destroy') })).status).toBe(400);
+    expect(await used({ deploymentId: await deployment(ids.staging, 'other') })).toMatchObject({ status: 400, body: { error: 'Send only changeId.' } });
+    // A deletion the person gave up afterwards was still what the proposal became.
+    const right = await change(ids.staging, 'other', 'destroy');
+    expect(await used({ changeId: right })).toMatchObject({ status: 200, body: { ok: true } });
+    expect(await became(proposalId)).toEqual({ status: 'used', change_id: right, deployment_id: null, api_correlation_id: null });
+    // The settings proposal of a service cannot be marked used with its deletion.
+    const edit = await propose(record, { serviceName: 'web', maxInstances: 2 });
+    expect((await send('POST', `/api/agent-proposals/${edit}/used`, { changeId: await change(ids.staging, 'web', 'destroy') })).status).toBe(400);
+  });
+
+  test('an API: listed for its project alone, and used only with the person\'s own request for that API made after it', async () => {
+    const { record } = await newKey(ids.seen, 'enabling');
+    const early = await apiEnabled(ids.seen, 'sqladmin.googleapis.com');
+    const proposalId = await propose(record, { apiName: 'sqladmin.googleapis.com', note: 'The database needs it.' }, 'propose_api');
+    const listed = await send('GET', `/api/cloud-targets/${ids.seen}/agent-proposals`);
+    expect(listed.status).toBe(200);
+    expect(listed.body.proposals.find((entry: { id: string }) => entry.id === proposalId)).toEqual({
+      id: proposalId, kind: 'api', agentName: 'enabling', apiName: 'sqladmin.googleapis.com', createdAt: expect.any(String), note: 'The database needs it.',
+      rows: [{ label: 'API', current: null, proposed: 'sqladmin.googleapis.com', changed: true, risk: expect.stringMatching(/can start costs/) }],
+    });
+    // Not on an environment page; a hidden project is answered like a missing one.
+    expect((await send('GET', `/api/environments/${ids.staging}/agent-proposals`)).body.proposals.map((entry: { id: string }) => entry.id)).not.toContain(proposalId);
+    const hidden = await send('GET', `/api/cloud-targets/${ids.hidden}/agent-proposals`);
+    const missing = await send('GET', `/api/cloud-targets/${MISSING}/agent-proposals`);
+    expect(hidden.status).toBe(404);
+    expect(hidden.body).toEqual(missing.body);
+    const { key } = await newKey(ids.seen, 'knocking on APIs');
+    expect((await send('GET', `/api/cloud-targets/${ids.seen}/agent-proposals`, undefined, { authorization: `Bearer ${key}` })).status).toBe(403);
+
+    const used = (body: Record<string, unknown>) => send('POST', `/api/agent-proposals/${proposalId}/used`, body);
+    // A request from before the proposal, for another API, in another project, one Google refused, or one that never was.
+    expect((await used({ correlationId: early })).status).toBe(400);
+    expect((await used({ correlationId: await apiEnabled(ids.seen, 'redis.googleapis.com') })).status).toBe(400);
+    expect((await used({ correlationId: await apiEnabled(ids.hidden, 'sqladmin.googleapis.com') })).status).toBe(400);
+    expect((await used({ correlationId: await apiEnabled(ids.seen, 'sqladmin.googleapis.com', 'failed') })).status).toBe(400);
+    expect(await used({ correlationId: randomUUID() })).toMatchObject({ status: 400, body: { error: 'That request did not turn on the proposed API after the proposal.' } });
+    expect(await used({ changeId: await change(ids.staging, 'web') })).toMatchObject({ status: 400, body: { error: 'Send only correlationId.' } });
+    // Google accepted it and is still working: the person's request was made, so the proposal is used.
+    const right = await apiEnabled(ids.seen, 'sqladmin.googleapis.com', 'queued');
+    expect(await used({ correlationId: right })).toMatchObject({ status: 200, body: { ok: true } });
+    expect(await became(proposalId)).toEqual({ status: 'used', change_id: null, deployment_id: null, api_correlation_id: right });
+    expect((await send('GET', `/api/cloud-targets/${ids.seen}/agent-proposals`)).body.proposals.map((entry: { id: string }) => entry.id)).not.toContain(proposalId);
+
+    // Dismissed like any other; Activity keeps it with the project, since it has no environment.
+    const second = await propose(record, { apiName: 'redis.googleapis.com' }, 'propose_api');
+    expect(await send('POST', `/api/agent-proposals/${second}/dismiss`)).toMatchObject({ status: 200, body: { ok: true } });
+    const { rows } = await pool.query(
+      "SELECT action, actor, cloud_target_id::text, environment_id, details FROM audit_log WHERE details->>'proposalId' = ANY($1) AND action <> 'agent_proposal_left' ORDER BY id",
+      [[proposalId, second]]);
+    expect(rows).toEqual([
+      { action: 'agent_proposal_used', actor: 'you@example.com', cloud_target_id: ids.seen, environment_id: null,
+        details: { proposalId, correlationId: right, kind: 'api', apiName: 'sqladmin.googleapis.com', agentName: 'enabling' } },
+      { action: 'agent_proposal_dismissed', actor: 'you@example.com', cloud_target_id: ids.seen, environment_id: null,
+        details: { proposalId: second, kind: 'api', apiName: 'redis.googleapis.com', agentName: 'enabling' } },
+    ]);
   });
 });

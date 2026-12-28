@@ -95,7 +95,7 @@ describe('actions written for AI agents', () => {
   it('read naturally: keys under Access, proposals under infrastructure changes beside the change they became', () => {
     expect(auditActionLabel('agent_key_created')).toBe('Create AI agent key');
     expect(auditActionLabel('agent_key_revoked')).toBe('Revoke AI agent key');
-    expect(auditActionLabel('agent_proposal_left')).toBe('AI agent proposes a service change');
+    expect(auditActionLabel('agent_proposal_left')).toBe('AI agent leaves a proposal');
     expect(auditActionLabel('agent_proposal_withdrawn')).toBe('AI agent withdraws its proposal');
     expect(auditActionLabel('agent_proposal_dismissed')).toBe('Dismiss AI agent proposal');
     expect(auditActionLabel('agent_proposal_used')).toBe('Use AI agent proposal');

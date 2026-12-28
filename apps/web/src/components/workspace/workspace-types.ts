@@ -3,6 +3,7 @@ import type {
   Environment, EnvironmentTeardownRun, ExternalResource, ManagedResource,
   OperationRecord, OwnershipChange, StructuralChange, ProjectArchitecture, ProjectEnvironment,
 } from '@soldeck/core';
+import type { ReactNode } from 'react';
 import type { ActivityCategory } from '@/lib/audit-labels';
 import type { DatabaseDeletionBackup } from '../../../../../packages/core/src/database-deletion';
 import type { ArchitectureSummary } from '@/lib/architecture-summary';
@@ -51,6 +52,20 @@ export interface ResourceFormOptions {
   initialSpec?: Record<string, unknown>;
   /** Called after saving succeeds and returns a change id. */
   onSaved?: (changeId: string) => void | Promise<void>;
+}
+
+/** What a delete answers: the change that removes the resource, or `deleted` when it went at once. */
+export interface RemoveResourceResult {
+  deleted?: boolean;
+  change?: { id?: string };
+}
+
+/** What may go with a delete confirmation (for example one opened from an AI agent proposal). */
+export interface RemoveOptions {
+  /** Shown under the dialog's title. */
+  intro?: ReactNode;
+  /** Called after the delete was accepted, with its answer. */
+  onRemoved?: (result: RemoveResourceResult) => void | Promise<void>;
 }
 
 export interface ResourceFormState extends ResourceFormOptions {
@@ -179,7 +194,7 @@ export interface WorkspaceValue {
   /** Plans removal of a Managed Resource. Rejects with the API error. */
   /** `nameConfirmation` is the typed name (Bucket, Database); a Database also needs its backup choice. */
   removeResource: (resource: WorkspaceResource, nameConfirmation?: string, databaseBackup?: DatabaseDeletionBackup,
-    turnOffDeletionProtection?: boolean) => Promise<void>;
+    turnOffDeletionProtection?: boolean) => Promise<RemoveResourceResult | void>;
   /** Tells a detail page its resource is gone, so it returns to the list. Does nothing in the workspace. */
   afterResourceRemoved: (resource: WorkspaceResource) => void;
   /** POSTs to /api/operations, tracks the Operation in the live bar. Rejects with the API error. */
@@ -225,7 +240,9 @@ export interface WorkspaceValue {
   rotate: (resource: WorkspaceResource | null) => void;
   /** Managed Resource pending delete confirmation, or null. */
   removing: WorkspaceResource | null;
-  askRemove: (resource: WorkspaceResource | null) => void;
+  /** What goes with the pending delete confirmation, or null. */
+  removeOptions: RemoveOptions | null;
+  askRemove: (resource: WorkspaceResource | null, options?: RemoveOptions) => void;
   /** External Cloud Run Service selected for adoption preview/confirmation, or null. */
   adopting: WorkspaceResource | null;
   openAdopt: (resource: WorkspaceResource | null) => void;

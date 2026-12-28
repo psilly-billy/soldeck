@@ -14,7 +14,9 @@ import { GatedButton } from '@/components/ui/gated-button';
 import { Input } from '@/components/ui/input';
 import { isAbortError } from '@/lib/api';
 import { fetchWhenFree } from '@/lib/change-queue';
+import type { ApiProposalCard } from '@/agent/proposals';
 import { ApiMutationDialog } from './api-mutation-dialog';
+import { ApiProposalCards, ApiProposalIntro, useApiProposals } from './api-proposals';
 import { InlineAlert, Panel, StatusPill } from './primitives';
 
 const QUICK_ENABLE_APIS = [
@@ -60,7 +62,10 @@ export function ApisTab({
   const [dialog, setDialog] = useState<{
     action: 'enable' | 'disable';
     serviceName: string;
+    /** The AI agent proposal this "Enable API" dialog was opened from, if any. */
+    proposal?: ApiProposalCard;
   } | null>(null);
+  const agentProposals = useApiProposals(targetId, disconnected);
 
   const controllerRef = useRef<AbortController | null>(null);
   const genRef = useRef(0);
@@ -171,6 +176,9 @@ export function ApisTab({
         text: `The request for ${result.serviceName} timed out before confirmation (correlation ${result.correlationId}). Refresh before retrying.`,
       });
     }
+    // Google accepted the person's own request: the proposal it came from is used. Not after a
+    // timeout: then nobody knows yet whether the API is on.
+    if (dialog?.proposal && result.status !== 'unknown') void agentProposals.markUsed(dialog.proposal.id, result.correlationId);
     void loadApis();
     onMutated?.();
   }
@@ -203,6 +211,13 @@ export function ApisTab({
           Refresh APIs
         </Button>
       </div>
+
+      <ApiProposalCards
+        state={agentProposals}
+        enabledNames={enabledNames}
+        enableReason={enableReason}
+        onUse={proposal => setDialog({ action: 'enable', serviceName: proposal.apiName, proposal })}
+      />
 
       {notice && <InlineAlert tone={notice.tone}>{notice.text}</InlineAlert>}
 
@@ -358,6 +373,7 @@ export function ApisTab({
           projectId={projectId}
           serviceName={dialog.serviceName}
           caution={dialog.action === 'disable' ? data?.locks?.[dialog.serviceName] ?? null : null}
+          intro={dialog.proposal ? <ApiProposalIntro proposal={dialog.proposal} /> : undefined}
           onCompleted={handleMutationCompleted}
         />
       )}

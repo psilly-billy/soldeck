@@ -1,11 +1,11 @@
 # Connect an AI agent to Soldeck
 
-This page helps you connect an AI agent on your computer to Soldeck (experimental), review the service proposals it leaves, and disconnect it when you want.
+This page helps you connect an AI agent on your computer to Soldeck (experimental), review the proposals it leaves, and disconnect it when you want.
 
 > **In short**
 > - An AI agent on this computer connects to Soldeck with its own key, for one Google Cloud project, using MCP (Model Context Protocol, the common way AI agent tools connect to other programs).
-> - The agent can read a reduced view of that project and leave proposals for Cloud Run services. A proposal changes nothing and blocks nothing.
-> - Review each proposal card on the environment page, then click **Use this proposal** to open the usual form and approve it yourself, or click **Dismiss**.
+> - The agent can read a reduced view of that project and leave proposals: a new Cloud Run service, new settings or a new image for an existing one, deleting a service, or turning on a Google Cloud API. A proposal changes nothing and blocks nothing.
+> - Review each proposal card (on the environment page, or on the project's **APIs** page for an API), then click **Use this proposal** to open the usual form or dialog and confirm it yourself, or click **Dismiss**.
 > - This is not a barrier against an agent that can run commands on your computer: such an agent can still run `gcloud` or read Soldeck's own access key.
 > - Tested with Claude Code, Codex CLI and Antigravity CLI. Soldeck sets these up for you: you choose the tool and never copy the key.
 > - Revoke a key in **Soldeck settings → AI agents** at any time; resetting Soldeck's access key removes all agent keys.
@@ -21,15 +21,18 @@ This guide is for connecting an AI agent to your running Soldeck. For the rules 
 - Read the applications, environments and main settings of managed resources in the one project its key is for.
 - Read plain environment variable values or recent service logs, only if you ticked those options for its key.
 - Leave a proposal to create a new Cloud Run service or change settings on an existing one, in a Standard environment.
+- Leave a proposal to deploy another container image to an existing service, or to delete a service, in a Standard environment.
+- Leave a proposal to turn on one Google Cloud API in the project.
 - Withdraw a waiting proposal it left, and check what became of one (and once used, the status of your change).
 
 **What an agent cannot do**
 
-- Start, approve or block any change, deploy or teardown.
-- Put new code (a new container image) on an existing service.
+- Start, approve or block any change, deploy, delete or teardown, or turn an API on. Every proposal waits for you.
+- Propose a new image or a deletion for a service you adopted into Soldeck.
+- Turn an API off, or see which APIs are on.
 - Leave proposals in a Protected environment (it can only read one).
 - Make a service open to anyone without signing in (only you can choose **Public** in the form).
-- Change who may call a service, attach databases or buckets, or work with databases, buckets, jobs, secrets, IAM roles, APIs, rollbacks, deletes, teardowns, adoption, blueprints, other projects or remote access.
+- Change who may call a service, attach databases or buckets, or work with databases, buckets, jobs, secrets, IAM roles, rollbacks, teardowns, adoption, blueprints, other projects or remote access.
 
 ## Before you start
 
@@ -91,20 +94,21 @@ agy mcp add --header "Authorization: Bearer <key>" soldeck <address>/api/agent/m
 
 ## Review a proposal on the environment page
 
-A proposal is an inert note stored in Soldeck: "create service X with these settings" or "change these settings on service X". Leaving one changes nothing in Google Cloud, writes no resource settings, creates no change, turns on no API and takes no lock, so it never blocks your deploys or edits.
+A proposal is an inert note stored in Soldeck: "create service X with these settings", "change these settings on service X", "deploy this image to service X", "delete service X" or "turn on API Y". Leaving one changes nothing in Google Cloud, writes no resource settings, creates no change, turns on no API and takes no lock, so it never blocks your deploys or edits.
 
-Waiting proposals appear in cards above the tabs on the environment page, refreshed every 15 seconds while the tab is open.
+Waiting proposals for services appear in cards above the tabs on the environment page, refreshed every 15 seconds while the tab is open. A proposal to turn on an API belongs to the whole project, so its card is on the project's **APIs** page: see [Review a proposal to turn on an API](#review-a-proposal-to-turn-on-an-api).
 
 ### How to read a proposal card
 
-- **Header**: `AI agent <name> proposes: service <service>`, `New service` or `Change to an existing service`, and when it was left.
+- **Header**: `AI agent <name> proposes: service <service>` (for a deletion, `deleting service <service>`), then `New service`, `Change to an existing service`, `New code for an existing service` or `Delete an existing service`, and when it was left.
 - **Settings table**: for a new service, columns **Setting** and **Proposed value**, with every setting. For a change to an existing service, columns **Setting**, **Current value** and **Proposed value**, with only the settings that change (and any marked risky); **Show all settings** adds the unchanged ones and marks the changed rows **Changed**. Removed variables show **Variable removed**. Plain variable values show in full on your screen, and a new service with an image shows the full image address. Long values wrap between words.
 - **Marked risky rows**: rows that need a careful look show a warning and a plain sentence:
-  - **Image** (new service only): "New code: approving runs this image with this service's access. It comes from this project's registry, and Soldeck has not checked what is in it."
+  - **Image** (a new service, or a new image for an existing one, which shows the image that runs now beside the proposed one): "New code: approving runs this image with this service's access. It comes from this project's registry, and Soldeck has not checked what is in it."
   - Higher **CPU**, **Memory**, **Minimum instances** or **Maximum instances** on an existing service: "Can cost more."
   - **Minimum instances** above 0 on a new service: "Instances that always run cost money even without traffic."
   - **Who can reach it** set to reachable from the internet: "Reachable from the internet."
   - A removed variable: "Removes this variable: check the service does not need it."
+  - **Service** on a proposal to delete: "Deletes the service: this cannot be undone."
   - A changed or added variable whose name or value looks like an address, destination or credential (for example a URL, host name, IP address, file path or a name with `URL`, `HOST`, `KEY`, `TOKEN`, `SECRET` or `WEBHOOK`): "A variable value the service will use: check where it points."
 - **Agent note**: shown last as plain text under **The agent's own words (not checked by Soldeck)**.
 
@@ -113,7 +117,9 @@ Waiting proposals appear in cards above the tabs on the environment page, refres
 - **Use this proposal**: Soldeck checks again right at the click that the service and environment have not changed.
   - For an existing service, or a new service without an image, it opens the usual service form filled in. Its top says **Filled in from a proposal by AI agent `<name>`** and keeps the agent's note in view, under **The agent's own words (not checked by Soldeck)**. Review or edit anything you want, then save and approve it as your own change through Soldeck's normal preview and approval flow.
   - For a new service with an image, it opens the container image deploy form in a side panel (**Review proposed service `<name>`**) filled in, with the agent's note and a warning banner **Proposed by AI agent `<name>`** showing the full image address. Nothing happens until you click **Deploy**, and in an environment that reviews changes you still preview and approve the setup in the workspace.
-  - The proposal is marked used only after your save succeeds. **Activity** records the proposal (with the status **Proposed**, as it waits for you) and your action under your own Google account. (When a project is disconnected, **Use this proposal** is disabled until you reconnect it.)
+  - For a new image on an existing service, it opens the same deploy form in a side panel (**Review proposed image for service `<name>`**) with the proposed image filled in and the service's other settings as they are. Nothing happens until you click **Deploy**.
+  - For a deletion, it opens the usual delete confirmation for that service, with **Proposed by AI agent `<name>`** and the agent's note under the title. Nothing is deleted until you confirm there, exactly as when you delete the service yourself. An agent must always say why in its note.
+  - The proposal is marked used only after your save, deploy or delete succeeds. **Activity** records the proposal (with the status **Proposed**, as it waits for you) and your action under your own Google account. (When a project is disconnected, **Use this proposal** is disabled until you reconnect it.)
 - **Dismiss**: removes the waiting proposal without changing anything, and records the dismissal in **Activity**.
 
 ### When a card says Out of date
@@ -123,9 +129,20 @@ A card shows **Out of date** and **Something changed since the agent looked**, a
 - the environment became Protected after the proposal was left;
 - for a new service, that name is now in use or still listed by another resource in the environment;
 - for an existing service, the service was deleted or recreated, its stored settings changed, or an earlier change to it did not finish;
+- for a new image or a deletion, the service was deleted (or deleted and made again) after the proposal was left;
 - the agent withdrew or replaced the proposal right before you clicked **Use this proposal**.
 
 Click **Dismiss**, and ask the agent to look again if you still want a change.
+
+## Review a proposal to turn on an API
+
+An API is turned on for the whole project, not for one environment, so these proposals are on the project page: open the project and choose **APIs**. While one waits, the project's other pages and its environment pages show a short notice with a **Review proposal** link that takes you there.
+
+- **The card** reads `AI agent <name> proposes: turning on API <name>` and **For the whole project**, with one marked row: "Turning on an API lets the whole project use it and can start costs. Soldeck has not checked what this API does." The agent's note is shown last, as on every card.
+- **Use this proposal** opens the usual **Enable Google Cloud API** dialog for that API, with **Proposed by AI agent `<name>`** and the note under the title. Nothing is turned on until you confirm there. The button is disabled, with the usual sentence, when your Google account may not turn APIs on in this project.
+- The proposal is marked used once Google accepted your request. If Google did not confirm in time, the card stays so you can check the list and try again.
+- **Already on.** A card for an API that is on already says **This API is already on** and can only be dismissed. Soldeck does not ask Google about an API when the agent leaves the proposal; the card reads the list the **APIs** page loads anyway.
+- **Protected environments** do not stop these proposals: they are not about an environment, and turning an API on stays your own click.
 
 ## Revoke a key or reset the access key
 
@@ -147,23 +164,26 @@ Resetting Soldeck's access key (`pnpm access-link --reset`) deletes `agents.json
 - **An agent that can run commands on your computer.** Tools with shell access run as your operating-system user, so they can run `gcloud`, read your Google sign-in or read Soldeck's own access key. For such an agent, Soldeck is the reviewable path you tell it to use, not a barrier. (It still restricts an MCP client without terminal access, or an agent that stays inside its MCP tools.)
 - **Pushing to an auto-deployed GitHub branch.** An agent that can push to a branch Soldeck deploys automatically can trigger a deploy without a proposal card.
 - **Your AI provider.** Everything the agent reads through Soldeck (names, settings, and if ticked, plain variable values and log lines) goes to the AI provider behind it.
-- **Text from outside (prompt injection).** Log lines, resource names and Google messages can contain text written by others trying to give the agent hidden instructions. Soldeck labels those fields as data rather than instructions and keeps logs off by default; through MCP alone, an agent can at worst leave up to 5 inert proposals, which still depends on you reading them.
-- **Approving without reading.** If you click **Use this proposal** and approve without checking the table and marked rows, the review step cannot stop a mistake.
+- **Text from outside (prompt injection).** Log lines, resource names and Google messages can contain text written by others trying to give the agent hidden instructions. Soldeck labels those fields as data rather than instructions and keeps logs off by default; through MCP alone, an agent can at worst leave up to 5 inert proposals (which may now ask for new code, a deletion or an API), which still depends on you reading them.
+- **Approving without reading.** If you click **Use this proposal** and approve, deploy or delete without checking the table, the marked rows and the image address, the review step cannot stop a mistake. A proposed image runs with the service's access, and a deleted service cannot be brought back.
 
 ## Reference
 
 ### Tools the agent can call
 
-Every agent key sees six MCP tools at `POST <address>/api/agent/mcp`:
+Every agent key sees nine MCP tools at `POST <address>/api/agent/mcp`:
 
 | Tool | What it does |
 |---|---|
 | `list_environments` | Lists the key's project, applications and environments (id, name, Standard or Protected, status, resource count). |
 | `get_environment` | Lists managed services, jobs, databases, buckets and secrets in one environment with their main settings. Secrets appear by name only; variable values appear only if **May read variable values** was ticked. |
 | `get_service_logs` | Reads 1 to 200 recent log lines of one Cloud Run service (1 to 24 hours back; `all`, `warnings` or `errors`). Works only if **May read logs** was ticked. |
-| `propose_service` | Leaves a proposal for a new or existing Cloud Run service. Changes nothing and reserves nothing. |
-| `withdraw_proposal` | Takes back a waiting proposal this key left. |
-| `get_proposal` | Shows what became of a proposal this key left (`waiting`, `withdrawn`, `replaced`, `dismissed` or `used`) and, once used, your change's status. Never returns why a change failed. |
+| `propose_service` | Leaves a proposal for a new Cloud Run service or new settings for an existing one. Changes nothing and reserves nothing. |
+| `propose_image` | Leaves a proposal to deploy another container image to an existing service. Deploys nothing. |
+| `propose_service_deletion` | Leaves a proposal to delete an existing service, with a note saying why. Deletes nothing. |
+| `propose_api` | Leaves a proposal to turn on one Google Cloud API in the key's project. Turns nothing on and does not ask Google whether the API is on. |
+| `withdraw_proposal` | Takes back a waiting proposal of any kind this key left. |
+| `get_proposal` | Shows what became of a proposal this key left (`waiting`, `withdrawn`, `replaced`, `dismissed` or `used`) and, once used, the status of your change, deployment or API request. Never returns why something failed. |
 
 ### What an agent can never read
 
@@ -175,12 +195,15 @@ Every agent key sees six MCP tools at `POST <address>/api/agent/mcp`:
 
 ### Limits and allowed proposal fields
 
-- **Per key:** at most 5 waiting proposals at once, and at most 20 proposals created per rolling hour (all statuses). A newer proposal for the same service replaces the older waiting one (and counts toward the hourly limit).
-- **No new code on an existing service:** proposing an `image` for an existing service is refused, because putting new code on a service is a deploy you start yourself in Soldeck.
-- **Protected environments:** readable, but take no proposals.
+- **Per key:** at most 5 waiting proposals at once, and at most 20 proposals created per rolling hour (all statuses), counted over every kind of proposal. A newer proposal for the same service replaces the older waiting one, whatever either proposes (settings, an image or a deletion), so one service never has two cards from one agent. A newer proposal for the same API replaces the older one. Replacing counts toward the hourly limit.
+- **A new image has its own tool:** `propose_service` still refuses an `image` for an existing service. `propose_image` takes it, and you start the deploy yourself.
+- **A new image or a deletion:** only for a service Soldeck set up itself that exists in Google Cloud. A service you adopted is refused, as Soldeck itself does not deploy to or delete an adopted service. A deletion without a note is refused ("Say in note why this service should be deleted. The person reads it before deciding.").
+- **Protected environments:** readable, but take no proposals for their services.
 - **Other refusals:** a disconnected or deleted project; an existing service not set up in Google Cloud yet or with an unfinished change; a new service name still listed by another resource; or an edit that changes nothing.
 
-A proposal may hold only these fields (any other field is refused):
+`propose_image` takes only `environmentId`, `serviceName`, `image` and `note`; `propose_service_deletion` takes `environmentId`, `serviceName` and `note` (required); `propose_api` takes `apiName` (a Google Cloud API name such as `sqladmin.googleapis.com`) and `note`.
+
+A `propose_service` proposal may hold only these fields (any other field is refused):
 
 | Field | Allowed values |
 |---|---|
@@ -190,7 +213,7 @@ A proposal may hold only these fields (any other field is refused):
 | `port` | Whole number from `1` to `65535`. |
 | `ingress` | Who can reach the service: `public` (from the internet, callers need Google Cloud permission; **Authenticated** in the form) or `private` (**Internal**, inside the project's network only). Cannot set **Public** (open without sign-in). |
 | `variables`, `removeVariables` | Up to 50 plain variables per call, each value up to 4,096 characters of plain text (no control, invisible or text-direction characters). `removeVariables` is for existing services only. |
-| `image` | New service only, from this project's own Artifact Registry (Google Cloud's storage for container images): `REGION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE` with a tag or digest. Pull-through repositories (`soldeck-ghcr`, `soldeck-quay`), other projects and public registries are refused. Checked by text only, without contacting Google. |
+| `image` | New service only (`propose_image` takes the same kind of address for an existing service), from this project's own Artifact Registry (Google Cloud's storage for container images): `REGION-docker.pkg.dev/PROJECT/REPOSITORY/IMAGE` with a tag or digest. Pull-through repositories (`soldeck-ghcr`, `soldeck-quay`), other projects and public registries are refused. Checked by text only, without contacting Google. |
 | `note` | Optional plain text, up to 500 characters and 5 lines. |
 
 ## If it does not connect

@@ -17,6 +17,7 @@ import {
   getAgentProposalForKey,
   InvalidAgentProposalError,
   listWaitingAgentProposals,
+  listWaitingProjectAgentProposals,
   markAgentProposalUsed,
   withdrawAgentProposal,
 } from '../packages/db/src/index';
@@ -432,6 +433,68 @@ describe('agent proposals store', () => {
       [DEFAULT_ORGANIZATION_ID, hourlyRaceKey],
     );
     expect(hourlyTotal.rows[0]).toEqual({ total: AGENT_PROPOSAL_HOURLY_LIMIT, waiting: 1 });
+  });
+
+  it('keeps the kinds apart: one waiting proposal a service whatever its kind, API proposals by project, and what each became', async () => {
+    const dev = projectA.environments.dev!;
+    const key = `key-${randomUUID()}`;
+    const base = { agentKeyId: key, agentName: 'Kinds', cloudTargetId: dev.cloudTargetId, settings: { version: 1 } };
+    const inDev = { ...base, environmentId: dev.environmentId };
+
+    const image = await createAgentProposal(harness.pool, { ...inDev, kind: 'image', serviceName: 'kinds-web' });
+    expect(image).toMatchObject({ kind: 'image', environmentId: dev.environmentId, status: 'waiting', deploymentId: null, apiCorrelationId: null });
+    // A deletion of the same service replaces the image: never two contradicting cards from one agent.
+    const deletion = await createAgentProposal(harness.pool, { ...inDev, kind: 'delete', serviceName: 'kinds-web' });
+    expect((await getAgentProposal(harness.pool, { id: image.id }))!.status).toBe('replaced');
+
+    // An API proposal has no environment, and a service of the same name in an environment is something else.
+    const api = await createAgentProposal(harness.pool, { ...base, kind: 'api', serviceName: 'run.googleapis.com' });
+    expect(api).toMatchObject({ kind: 'api', environmentId: null, serviceName: 'run.googleapis.com' });
+    const sameName = await createAgentProposal(harness.pool, { ...inDev, serviceName: 'run.googleapis.com' });
+    const otherApi = await createAgentProposal(harness.pool, { ...base, kind: 'api', serviceName: 'redis.googleapis.com' });
+    const apiAgain = await createAgentProposal(harness.pool, { ...base, kind: 'api', serviceName: 'run.googleapis.com' });
+    expect((await getAgentProposal(harness.pool, { id: api.id }))!.status).toBe('replaced');
+    expect((await getAgentProposal(harness.pool, { id: sameName.id }))!.status).toBe('waiting');
+
+    // Each list holds its own: the project's APIs, the environment's services.
+    expect((await listWaitingProjectAgentProposals(harness.pool, { cloudTargetId: dev.cloudTargetId })).map(item => item.id))
+      .toEqual([apiAgain.id, otherApi.id]);
+    expect(await listWaitingProjectAgentProposals(harness.pool, { cloudTargetId: projectB.cloudTargetId })).toEqual([]);
+    expect(await listWaitingProjectAgentProposals(harness.pool, { cloudTargetId: 'not-a-uuid' })).toEqual([]);
+    const listed = (await listWaitingAgentProposals(harness.pool, { environmentId: dev.environmentId })).map(item => item.id);
+    expect(listed).toEqual(expect.arrayContaining([deletion.id, sameName.id]));
+    expect(listed).not.toContain(apiAgain.id);
+
+    // An environment for an API, none for a service, an unknown kind or project: refused.
+    await expect(createAgentProposal(harness.pool, { ...inDev, kind: 'api', serviceName: 'run.googleapis.com' })).rejects.toThrow(InvalidAgentProposalError);
+    await expect(createAgentProposal(harness.pool, { ...base, kind: 'delete', serviceName: 'kinds-web' })).rejects.toThrow(InvalidAgentProposalError);
+    await expect(createAgentProposal(harness.pool, { ...inDev, kind: 'rollback' as 'api', serviceName: 'kinds-web' })).rejects.toThrow(InvalidAgentProposalError);
+    await expect(createAgentProposal(harness.pool, { ...base, cloudTargetId: randomUUID(), kind: 'api', serviceName: 'run.googleapis.com' }))
+      .rejects.toThrow(AgentProposalEnvironmentNotFoundError);
+
+    // What a used proposal became: exactly one of a change, a deployment and an API request.
+    const correlationId = randomUUID();
+    expect(await markAgentProposalUsed(harness.pool, { id: apiAgain.id, apiCorrelationId: correlationId }))
+      .toMatchObject({ status: 'used', apiCorrelationId: correlationId, changeId: null, deploymentId: null });
+    await expect(markAgentProposalUsed(harness.pool, { id: otherApi.id })).rejects.toThrow(InvalidAgentProposalError);
+    await expect(markAgentProposalUsed(harness.pool, { id: otherApi.id, apiCorrelationId: correlationId, changeId: randomUUID() }))
+      .rejects.toThrow(InvalidAgentProposalError);
+    await expect(markAgentProposalUsed(harness.pool, { id: deletion.id, deploymentId: randomUUID() })).rejects.toThrow('The deployment could not be linked to this proposal.');
+
+    // A used image proposal survives its deployment: the link is cleared, the proposal stays used.
+    const { rows: [deployment] } = await harness.pool.query<{ id: string }>(
+      `WITH service AS (
+         INSERT INTO managed_resources (organization_id, environment_id, resource_type, name, compute_driver, spec, status)
+         VALUES ($1, $2, 'service', 'kinds-deployed', 'cloud_run', '{}'::jsonb, 'healthy') RETURNING organization_id, environment_id, id
+       )
+       INSERT INTO deployments (organization_id, environment_id, managed_resource_id, source_config, commit_sha, actor, status)
+       SELECT organization_id, environment_id, id, '{"sourceType":"image_digest"}'::jsonb, 'image', 'someone', 'queued' FROM service RETURNING id::text`,
+      [DEFAULT_ORGANIZATION_ID, dev.environmentId]);
+    const deployed = await createAgentProposal(harness.pool, { ...inDev, kind: 'image', serviceName: 'kinds-deployed' });
+    expect(await markAgentProposalUsed(harness.pool, { id: deployed.id, deploymentId: deployment!.id }))
+      .toMatchObject({ status: 'used', deploymentId: deployment!.id, changeId: null });
+    await harness.pool.query('DELETE FROM deployments WHERE id = $1', [deployment!.id]);
+    expect(await getAgentProposal(harness.pool, { id: deployed.id })).toMatchObject({ status: 'used', deploymentId: null });
   });
 
   it('leaves managed_resources, structural_changes, operations, and worker leases completely untouched', async () => {

@@ -20,6 +20,7 @@ import { migrateAttemptedSpecs } from './migrations/062-attempted-specs';
 import { migrateInstallSettings } from './migrations/063-install-settings';
 import { migrateStructuralChangeLeases } from './migrations/064-structural-change-leases';
 import { migrateAgentProposals } from './migrations/065-agent-proposals';
+import { migrateAgentProposalKinds } from './migrations/066-agent-proposal-kinds';
 import { ensureImageCleanupQueue } from './image-cleanup';
 import type { BackgroundWorkGate } from './background-work';
 import { ensureInstallIdentity } from './install-identity';
@@ -299,6 +300,7 @@ export async function migrate(pool: Pool) {
   await migrateInstallSettings(pool);
   await migrateStructuralChangeLeases(pool);
   await migrateAgentProposals(pool);
+  await migrateAgentProposalKinds(pool);
   // Every start (web and worker): create the install id once, and take a new one when this
   // database turns out to be a copy or restore of another install's (see ensureInstallIdentity).
   await ensureInstallIdentity(pool);
@@ -974,6 +976,7 @@ export { migrateAttemptedSpecs } from './migrations/062-attempted-specs';
 export { migrateInstallSettings } from './migrations/063-install-settings';
 export { migrateStructuralChangeLeases } from './migrations/064-structural-change-leases';
 export { migrateAgentProposals } from './migrations/065-agent-proposals';
+export { migrateAgentProposalKinds } from './migrations/066-agent-proposal-kinds';
 export * from './agent-proposals';
 export * from './environment-records';
 export * from './soldeck-session';

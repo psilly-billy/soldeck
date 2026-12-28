@@ -159,6 +159,7 @@ const DECISIONS: Record<string, string> = {
   'body requestId': 'other',
   'body buildId': 'other',
   'body changeId on /api/agent-proposals': 'address structural_changes',
+  'body correlationId on /api/agent-proposals': 'other',
   'body externalBackupId': 'other',
   'body githubInstallationId': 'other',
   'body githubRepositoryId': 'other',

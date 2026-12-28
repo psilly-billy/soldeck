@@ -11,12 +11,17 @@
  *
  * The stored `settings` (`StoredProposal`) also hold the staleness basis: whether the service
  * existed, its id and a digest of its stored settings when the proposal was left.
+ *
+ * Three more kinds of proposal hold far less (the end of this file): a new image for an existing
+ * service (`StoredImageProposal`), deleting a service (`StoredDeleteProposal`), and turning on one
+ * of the project's Google Cloud APIs (nothing stored but the API's name, in the row itself).
  */
 import { createHash } from 'node:crypto';
 import {
   cpuPresets, InvalidManagedResource, memoryPresets, parseServiceSpec, serviceExposure, workloadEnvVarNameProblem,
 } from '../../../../packages/core/src/managed-resources';
 import { ImageReferenceError, parseImageReference, pullThroughRegistryOfRepository } from '../../../../packages/core/src/image-reference';
+import { GCP_SERVICE_NAME_PATTERN } from '../../../../packages/core/src/apis';
 import { NEW_SERVICE_DEFAULTS } from '../components/workspace/service-defaults';
 
 type Spec = Record<string, unknown>;
@@ -210,10 +215,9 @@ export function checkProposal(args: Record<string, unknown>, current: Spec | nul
     if ('refusal' in checked) return checked;
     image = checked.ok;
   }
-  const note = args.note === undefined ? '' : args.note;
-  if (typeof note !== 'string') return { refusal: 'note must be text.' };
-  const noteRefusal = noteProblem(note);
-  if (noteRefusal) return { refusal: noteRefusal };
+  const checkedNote = checkNote(args.note);
+  if ('refusal' in checkedNote) return checkedNote;
+  const note = checkedNote.ok;
   if (!isNew && !Object.keys(changes).length) return { refusal: 'The proposal changes nothing. Say which settings to change.' };
   const spec = mergedSpec(serviceName, current, changes);
   try {
@@ -225,7 +229,21 @@ export function checkProposal(args: Record<string, unknown>, current: Spec | nul
   return { ok: { changes, image, note, spec } };
 }
 
-/** The image of a new service: only from the key's own project's Artifact Registry, read as text. Nothing is asked of Google. */
+/** The agent's note of a tool call (none: empty), or a refusal. */
+export function checkNote(value: unknown): Checked<string> {
+  const note = value === undefined ? '' : value;
+  if (typeof note !== 'string') return { refusal: 'note must be text.' };
+  const refusal = noteProblem(note);
+  return refusal ? { refusal } : { ok: note };
+}
+
+/** A refusal when a tool call holds a field its tool does not take, else null. Never ignored. */
+export function unknownFieldRefusal(args: Record<string, unknown>, fields: readonly string[]): string | null {
+  const unknown = Object.keys(args).filter(name => !fields.includes(name));
+  return unknown.length ? `A proposal cannot hold ${unknown.join(', ')}. It may hold only: ${fields.join(', ')}.` : null;
+}
+
+/** An image an agent may propose: only from the key's own project's Artifact Registry, read as text. Nothing is asked of Google. */
 export function checkImage(value: unknown, googleProject: string): Checked<string> {
   const refused = `The image must be in this project's own Artifact Registry: REGION-docker.pkg.dev/${googleProject}/REPOSITORY/IMAGE with a tag or digest.`;
   if (typeof value !== 'string') return { refusal: refused };
@@ -334,7 +352,7 @@ export function proposalRows(stored: StoredProposal, serviceName: string, curren
   if (isNew) rows.push({ label: 'Name', current: null, proposed: serviceName, changed: true, risk: null });
   if (stored.image) {
     rows.push({ label: 'Image', current: null, proposed: stored.image, changed: true,
-      risk: 'New code: approving runs this image with this service\'s access. It comes from this project\'s registry, and Soldeck has not checked what is in it.' });
+      risk: IMAGE_RISK });
   }
   add('CPU', current?.cpuPreset, proposed.cpuPreset, bigger('cpuPreset', cpuPresets));
   add('Memory', current?.memoryPreset, proposed.memoryPreset, bigger('memoryPreset', memoryPresets));
@@ -355,4 +373,72 @@ export function proposalRows(stored: StoredProposal, serviceName: string, curren
       changed => (changed && variableNeedsCheck(name, after.get(name), before.get(name)) ? VALUE_RISK : null));
   }
   return rows;
+}
+
+/** The fields of `propose_image`, `propose_service_deletion` and `propose_api`. Anything else is refused. */
+export const IMAGE_PROPOSAL_FIELDS = ['environmentId', 'serviceName', 'image', 'note'] as const;
+export const DELETE_PROPOSAL_FIELDS = ['environmentId', 'serviceName', 'note'] as const;
+export const API_PROPOSAL_FIELDS = ['apiName', 'note'] as const;
+
+/** `agent_proposals.settings` of an `image` proposal: the image, and the service it was left for. */
+export interface StoredImageProposal {
+  version: 1;
+  image: string;
+  basis: { resourceId: string };
+}
+
+/** `agent_proposals.settings` of a `delete` proposal: the service it was left for. */
+export interface StoredDeleteProposal {
+  version: 1;
+  basis: { resourceId: string };
+}
+
+function basisResourceId(settings: unknown): string | null {
+  const stored = settings as { version?: unknown; basis?: { resourceId?: unknown } } | null;
+  return stored && stored.version === 1 && stored.basis && typeof stored.basis === 'object' && typeof stored.basis.resourceId === 'string'
+    ? stored.basis.resourceId : null;
+}
+
+/** The stored settings of an `image` proposal, or null when this version of Soldeck did not write them. */
+export function readStoredImageProposal(settings: unknown): StoredImageProposal | null {
+  const resourceId = basisResourceId(settings);
+  const image = (settings as { image?: unknown } | null)?.image;
+  return resourceId && typeof image === 'string' && image ? { version: 1, image, basis: { resourceId } } : null;
+}
+
+/** The stored settings of a `delete` proposal, or null when this version of Soldeck did not write them. */
+export function readStoredDeleteProposal(settings: unknown): StoredDeleteProposal | null {
+  const resourceId = basisResourceId(settings);
+  return resourceId ? { version: 1, basis: { resourceId } } : null;
+}
+
+/** The API name of a tool call (`sqladmin.googleapis.com`), or a refusal. Checked by its text only. */
+export function checkApiName(value: unknown): Checked<string> {
+  if (typeof value !== 'string' || !GCP_SERVICE_NAME_PATTERN.test(value)) {
+    return { refusal: 'apiName must be the name of a Google Cloud API in lowercase, ending in .googleapis.com (for example sqladmin.googleapis.com).' };
+  }
+  return { ok: value };
+}
+
+export const IMAGE_RISK = 'New code: approving runs this image with this service\'s access. It comes from this project\'s registry, and Soldeck has not checked what is in it.';
+
+/** The one row of an `image` card: the image the service runs now, as far as Soldeck knows, and the proposed one. */
+export function imageProposalRows(image: string, currentImage: string | null): ProposalRow[] {
+  return [{ label: 'Image', current: currentImage ?? 'Not known to Soldeck', proposed: image, changed: true, risk: IMAGE_RISK }];
+}
+
+/** The one row of a `delete` card. */
+export function deleteProposalRows(serviceName: string): ProposalRow[] {
+  return [{
+    label: 'Service', current: serviceName, proposed: 'Deleted from Google Cloud, with every revision', changed: true,
+    risk: 'Deletes the service: this cannot be undone.',
+  }];
+}
+
+/** The one row of an `api` card. */
+export function apiProposalRows(apiName: string): ProposalRow[] {
+  return [{
+    label: 'API', current: null, proposed: apiName, changed: true,
+    risk: 'Turning on an API lets the whole project use it and can start costs. Soldeck has not checked what this API does.',
+  }];
 }

@@ -14,8 +14,13 @@
  * Creating and revoking a key, and each proposal dismissed with it, write an Activity entry
  * (the key's name and project, and the tool Soldeck set it up in; never the key).
  *   GET    /api/environments/{id}/agent-proposals       -> { proposals: ProposalCard[] }
+ *                                                          (about a service of the environment)
+ *   GET    /api/cloud-targets/{id}/agent-proposals      -> { proposals: ApiProposalCard[] }
+ *                                                          (about the project: turning on an API)
  *   POST   /api/agent-proposals/{id}/dismiss            -> { ok: true }
- *   POST   /api/agent-proposals/{id}/used               { changeId } -> { ok: true }
+ *   POST   /api/agent-proposals/{id}/used               { changeId } | { deploymentId } | { correlationId } -> { ok: true }
+ *                                                          (the one field of the proposal's kind: the change, the
+ *                                                          deployment or the "Enable API" request it became)
  *
  * A key's project, an environment or a proposal in a project the signed-in account cannot reach is
  * answered like one that does not exist (project-scope.ts, and again here).
@@ -39,7 +44,7 @@ import { agentToolStatuses, AgentToolSetupError, removeAgentTool, setUpAgentTool
 import { isHiddenTarget, visibleTo } from '../project-scope';
 import { getRuntime } from '../runtime';
 import {
-  dismissProposal, markProposalUsed, proposalCards, ProposalRefusal, recordAgentKeyActivity, recordProposalActivity,
+  apiProposalCards, dismissProposal, markProposalUsed, proposalCards, ProposalRefusal, recordAgentKeyActivity, recordProposalActivity,
 } from './proposals';
 import { UUID_PATTERN } from './read-views';
 
@@ -192,8 +197,10 @@ export function revokeKey(id: string, request: Request) {
     await recordAgentKeyActivity(pool, actor.organizationId, key.projectId, actor.actor, 'agent_key_revoked', key.name);
     const dismissed = await dismissWaitingAgentProposalsForKey(pool, { organizationId: actor.organizationId, agentKeyId: id });
     for (const proposal of dismissed) {
-      await recordProposalActivity(pool, actor.organizationId, proposal.environmentId, actor.actor, 'agent_proposal_dismissed',
-        { proposalId: proposal.id, serviceName: proposal.serviceName, agentName: proposal.agentName, reason: 'The agent key was revoked.' });
+      await recordProposalActivity(pool, actor.organizationId, proposal, actor.actor, 'agent_proposal_dismissed', {
+        proposalId: proposal.id, kind: proposal.kind, ...(proposal.kind === 'api' ? { apiName: proposal.serviceName } : { serviceName: proposal.serviceName }),
+        agentName: proposal.agentName, reason: 'The agent key was revoked.',
+      });
     }
     return key.setUpIn ? { ok: true, setUpIn: key.setUpIn, toolConnectionRemoved } : { ok: true };
   });
@@ -220,6 +227,18 @@ export function listProposals(environmentId: string, request: Request) {
   });
 }
 
+/** The waiting proposals about a project itself: today, to turn on one of its Google Cloud APIs. */
+export function listProjectProposals(cloudTargetId: string, request: Request) {
+  return answer(async () => {
+    const actor = await authorizeRequest(request);
+    const { pool } = await getRuntime();
+    const { rowCount } = UUID_PATTERN.test(cloudTargetId) && !isHiddenTarget(actor, cloudTargetId) ? await pool.query(
+      'SELECT 1 FROM cloud_targets WHERE organization_id = $1 AND id = $2', [actor.organizationId, cloudTargetId]) : { rowCount: 0 };
+    if (!rowCount) throw notFound();
+    return { proposals: await apiProposalCards(pool, actor.organizationId, cloudTargetId, await liveKeyIds(actor.organizationId)) };
+  });
+}
+
 /** The proposal, when it exists and the account reaches its project. */
 async function visibleProposal(actor: ActorContext, id: string) {
   const proposal = await getAgentProposal((await getRuntime()).pool, { organizationId: actor.organizationId, id });
@@ -240,9 +259,9 @@ export function markUsed(id: string, request: Request) {
   return answer(async () => {
     const actor = await authorizeRequest(request);
     const body = await jsonBody(request);
-    if (Object.keys(body).some(name => name !== 'changeId')) throw new BadRequest('Send only changeId.');
     await visibleProposal(actor, id);
-    await markProposalUsed((await getRuntime()).pool, actor.organizationId, id, body.changeId, actor.actor);
+    // Which field names what the proposal became depends on its kind, so the body is checked against the proposal.
+    await markProposalUsed((await getRuntime()).pool, actor.organizationId, id, body, actor.actor);
     return { ok: true };
   });
 }

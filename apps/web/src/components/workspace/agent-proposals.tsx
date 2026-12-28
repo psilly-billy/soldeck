@@ -11,6 +11,11 @@
  * (in its own sheet, which names the agent and keeps its note in view). Nothing is applied by clicking
  * "Use this proposal"; the proposal is marked used only after the person's own save succeeds.
  *
+ * Two more kinds of proposal open what the person would have used anyway: a new image for an
+ * existing service opens the image deploy form for that service, and deleting a service opens the
+ * usual delete confirmation. Each names the agent and shows its note. (A proposal to turn on an API
+ * is about the project, and shows on the project's APIs page: api-proposals.tsx.)
+ *
  * That save changes the service, so a proposal list read while it is being marked used would show
  * the proposal "Out of date" because of its own use. A proposal the person saved is therefore never
  * taken from a later list again: it leaves the page once it is marked used, and stays as it was
@@ -46,6 +51,7 @@ function isProposalCard(value: unknown): value is ProposalCard {
   if (!value || typeof value !== 'object') return false;
   const record = value as Partial<ProposalCard>;
   return typeof record.id === 'string'
+    && (record.kind === 'service' || record.kind === 'image' || record.kind === 'delete')
     && typeof record.agentName === 'string'
     && typeof record.serviceName === 'string'
     && typeof record.createdAt === 'string'
@@ -62,7 +68,24 @@ function formatCellValue(value: string | null): string {
   return value;
 }
 
+/** What a card proposes, after "AI agent <name> proposes:" and before the service's name. */
+const PROPOSES: Record<ProposalCard['kind'], string> = { service: 'service', image: 'a new image for service', delete: 'deleting service' };
+
+function kindLine(proposal: ProposalCard): string {
+  if (proposal.kind === 'image') return 'New code for an existing service';
+  if (proposal.kind === 'delete') return 'Delete an existing service';
+  return proposal.isNewService ? 'New service' : 'Change to an existing service';
+}
+
+/** What the person did when a proposal of each kind was used, for the sentence when marking it used fails. */
+const DONE: Record<ProposalCard['kind'], string> = {
+  service: 'Your service change was saved', image: 'Your deploy was started', delete: 'Your delete was started',
+};
+
 function staleExplanation(proposal: ProposalCard): string {
+  if (proposal.kind !== 'service' && proposal.rows.length > 0) {
+    return 'This service or its environment changed after the agent looked (for example, the environment is Protected now), so this proposal cannot be used. Dismiss it and ask the agent to look again if you still want this.';
+  }
   if (proposal.isNewService) {
     return 'This environment changed after the agent looked (for example, this name is in use now, or the environment is Protected), so this proposal cannot be used. Dismiss it and ask the agent to look again if you still want a change.';
   }
@@ -134,6 +157,18 @@ function ProposalFormIntro({ proposal }: { proposal: ProposalCard }) {
   );
 }
 
+/** Under the title of the delete confirmation opened from a proposal: whose proposal it is, and the agent's note. */
+function ProposalDeleteIntro({ proposal }: { proposal: ProposalCard }) {
+  return (
+    <div className="grid gap-3" data-testid="proposal-delete-intro">
+      <InlineAlert tone="warning" title={`Proposed by AI agent ${proposal.agentName}`}>
+        <p>Deleting is your own decision. Nothing is deleted until you confirm below.</p>
+      </InlineAlert>
+      {proposal.note && <AgentNote note={proposal.note} />}
+    </div>
+  );
+}
+
 /**
  * One setting of a proposal. A new service has no current values, so its rows have two columns
  * (`current` false) and no "Changed" tag; a change shows the tag only when unchanged rows are shown too.
@@ -199,7 +234,7 @@ export function AgentProposalsSection({
   imageDebounceMs?: number;
 } = {}) {
   const {
-    target, environment, protectedEnvironment, resources, managed, refresh,
+    target, environment, protectedEnvironment, resources, managed, refresh, askRemove,
   } = useWorkspace();
 
   const [proposals, setProposals] = useState<ProposalCard[]>([]);
@@ -271,13 +306,15 @@ export function AgentProposalsSection({
     });
   }, []);
 
-  const markUsed = useCallback(async (proposalId: string, changeId: string) => {
+  /** `became` names what the person's own action made: the change of a save or a delete, or the deployment of a deploy. */
+  const markUsed = useCallback(async (proposalId: string, became: { changeId: string } | { deploymentId: string },
+    kind: ProposalCard['kind'] = 'service') => {
     // Before the request: a list read meanwhile must not bring it back as out of date.
     usedIds.current.add(proposalId);
     try {
       await sendJson<{ ok: boolean }>(
         `/api/agent-proposals/${encodeURIComponent(proposalId)}/used`,
-        { changeId },
+        became,
       );
       removeProposal(proposalId);
     } catch (error) {
@@ -288,7 +325,7 @@ export function AgentProposalsSection({
       const detail = errorMessage(error, 'Could not mark this proposal as used.');
       setCardErrors(current => ({
         ...current,
-        [proposalId]: `Your service change was saved, but Soldeck could not mark this proposal as used: ${detail}`,
+        [proposalId]: `${DONE[kind]}, but Soldeck could not mark this proposal as used: ${detail}`,
       }));
     }
   }, [removeProposal]);
@@ -341,13 +378,47 @@ export function AgentProposalsSection({
     if (!spec) return;
 
     // New service with an image: open the existing ContainerImageDeploy form filled in.
-    if (formSettings.isNewService && formSettings.image) {
+    if (proposal.kind === 'service' && formSettings.isNewService && formSettings.image) {
       setImageProposal(proposal);
       return;
     }
 
+    /** The service an `image` or `delete` proposal is for, as this page has it. */
+    const serviceOnPage = () => {
+      const found = (resources ?? []).find(item => item.origin === 'managed' && item.kind === 'service' && item.id === formSettings.resourceId);
+      if (!found) {
+        setCardErrors(current => ({
+          ...current,
+          [proposal.id]: 'Could not find this service in this environment. Refresh the page and check this proposal again.',
+        }));
+        void loadProposals();
+      }
+      return found ?? null;
+    };
+
+    // A new image for an existing service: the same deploy form, for that service.
+    if (proposal.kind === 'image') {
+      if (formSettings.image && serviceOnPage()) setImageProposal(proposal);
+      return;
+    }
+
+    // Deleting a service: the usual delete confirmation, which says whose proposal it is.
+    if (proposal.kind === 'delete') {
+      const service = serviceOnPage();
+      if (!service) return;
+      askRemove(service, {
+        intro: <ProposalDeleteIntro proposal={proposal} />,
+        onRemoved: async result => {
+          if (result.change?.id) await markUsed(proposal.id, { changeId: result.change.id }, 'delete');
+          // Removed at once, with no change to name: the card goes out of date by itself.
+          else void loadProposals();
+        },
+      });
+      return;
+    }
+
     const onSaved = async (changeId: string) => {
-      await markUsed(proposal.id, changeId);
+      await markUsed(proposal.id, { changeId });
     };
     const openServiceForm = (state: ResourceFormState) =>
       setFormProposal(current => ({ proposal, state, session: (current?.session ?? shownForm?.session ?? 0) + 1 }));
@@ -383,6 +454,13 @@ export function AgentProposalsSection({
   }
 
   const imageInitial = imageProposal ? imageDeployInitialProps(imageProposal.formSettings) : null;
+  // An `image` proposal deploys to the service it names; a new service with an image has none yet.
+  const imageTarget = imageProposal?.kind === 'image' && imageProposal.formSettings.resourceId
+    ? {
+      id: imageProposal.formSettings.resourceId, name: imageProposal.serviceName,
+      exposure: imageProposal.formSettings.spec ? exposureFromSpec(imageProposal.formSettings.spec) : null,
+    }
+    : null;
 
   if (proposals.length === 0 && !imageProposal && !shownForm) return null;
 
@@ -417,11 +495,11 @@ export function AgentProposalsSection({
                     />
                     <div className="min-w-0">
                       <h2 className="break-words text-sm font-semibold leading-snug text-foreground">
-                        AI agent {proposal.agentName} proposes: service{' '}
+                        AI agent {proposal.agentName} proposes: {PROPOSES[proposal.kind]}{' '}
                         <span className="font-mono">{proposal.serviceName}</span>
                       </h2>
                       <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                        <span>{proposal.isNewService ? 'New service' : 'Change to an existing service'}</span>
+                        <span>{kindLine(proposal)}</span>
                         <span aria-hidden="true">·</span>
                         <RelativeTime value={proposal.createdAt} />
                       </p>
@@ -525,7 +603,9 @@ export function AgentProposalsSection({
               <SheetHeading
                 className="border-b border-border px-6 py-5 pr-16"
                 icon={<Bot size={17} />}
-                title={<>Review proposed service <span className="font-mono">{imageProposal.serviceName}</span></>}
+                title={imageTarget
+                  ? <>Review proposed image for service <span className="font-mono">{imageProposal.serviceName}</span></>
+                  : <>Review proposed service <span className="font-mono">{imageProposal.serviceName}</span></>}
                 description={`Filled in from a proposal by AI agent ${imageProposal.agentName}. Nothing happens until you click Deploy below.`}
               />
               <div className="grid min-h-0 flex-1 content-start gap-5 overflow-y-auto px-6 py-5">
@@ -546,8 +626,14 @@ export function AgentProposalsSection({
                   initialEnv={imageInitial.env}
                   proposedByAgent={imageProposal.agentName}
                   firstStep={1}
+                  target={imageTarget}
+                  onDeploymentRequested={async ({ deploymentId }) => {
+                    // The sheet stays open: the form follows the rollout it just started.
+                    await markUsed(imageProposal.id, { deploymentId }, 'image');
+                    void refresh();
+                  }}
                   onServiceCreated={async ({ changeId }) => {
-                    await markUsed(imageProposal.id, changeId);
+                    await markUsed(imageProposal.id, { changeId });
                     // Like the service form: once the change exists, the sheet closes so the person previews
                     // and approves it in the workspace (Soldeck deploys the image itself once the service is set up).
                     setImageProposal(null);

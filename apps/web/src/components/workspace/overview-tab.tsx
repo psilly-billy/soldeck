@@ -64,7 +64,10 @@ function useWaitingProposals(environmentId: string): readonly WaitingProposal[] 
           if (stopped || !data || !Array.isArray(data.proposals)) return;
           setProposals(data.proposals.flatMap((item: Partial<WaitingProposal> | null) => (
             item && typeof item.agentName === 'string' && typeof item.serviceName === 'string'
-              ? [{ agentName: item.agentName, serviceName: item.serviceName, isNewService: item.isNewService === true }]
+              ? [{
+                agentName: item.agentName, serviceName: item.serviceName, isNewService: item.isNewService === true,
+                ...(item.kind === 'image' || item.kind === 'delete' ? { kind: item.kind } : {}),
+              }]
               : []
           )));
         })

@@ -280,6 +280,8 @@ export const PARAMETER_DECISIONS: readonly ParameterDecision[] = [
   { where: 'body', name: 'projectId', on: ['/api/agent-keys'], kind: 'address', tables: CLOUD_TARGET, reason: 'The one project an agent key is for.' },
   { where: 'body', name: 'changeId', on: ['/api/agent-proposals'], kind: 'address', tables: ['structural_changes'],
     reason: 'The change a proposal became, recorded on it.' },
+  { where: 'body', name: 'correlationId', on: ['/api/agent-proposals'], kind: 'other', tables: NO_ROW,
+    reason: 'The id Activity gave the person\'s own "Enable API" request that a proposal became. No row has it as its id; the handler looks for it only in the Activity entries of the proposal\'s own project.' },
   { where: 'body', name: 'applicationId', kind: 'address', tables: APPLICATION, reason: 'The Application to act on.' },
   { where: 'body', name: 'environmentId', kind: 'address', tables: ENVIRONMENT, reason: 'The Environment to act in.' },
   { where: 'body', name: 'targetEnvironmentId', kind: 'address', tables: ENVIRONMENT, reason: 'The Environment a copy or a move goes to.' },

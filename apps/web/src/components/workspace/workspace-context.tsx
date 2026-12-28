@@ -40,7 +40,7 @@ import {
 } from './model';
 import type {
   WorkspaceValue, WorkspaceTab, LiveDatabaseState, Toast, ResourceFormOptions, ResourceFormState, SaveResourceResult,
-  ActivityFocus, ActivityFocusOptions,
+  ActivityFocus, ActivityFocusOptions, RemoveOptions, RemoveResourceResult,
 } from './workspace-types';
 import {
   ACTIVE_TEARDOWN,
@@ -57,7 +57,7 @@ import {
 export { fetchDatabaseStates, summarizeDiscoveryRun } from './workspace-context-model';
 export type {
   WorkspaceTab, SettingsFocus, DeploymentSource, Toast, ResourceFormOptions, ResourceFormState, SaveResourceResult,
-  ActivityFocusOptions, ActivityFocus, LiveDatabaseState, WorkspaceValue,
+  ActivityFocusOptions, ActivityFocus, LiveDatabaseState, WorkspaceValue, RemoveOptions, RemoveResourceResult,
 } from './workspace-types';
 import { useWorkspaceNavigation } from './use-workspace-navigation';
 import { useWorkspaceData } from './use-workspace-data';
@@ -129,7 +129,12 @@ export function WorkspaceProvider({
   });
   const [form, setForm] = useState<ResourceFormState | null>(null);
   const [rotating, rotate] = useState<WorkspaceResource | null>(null);
-  const [removing, askRemove] = useState<WorkspaceResource | null>(null);
+  const [removal, setRemoval] = useState<{ resource: WorkspaceResource; options: RemoveOptions | null } | null>(null);
+  const removing = removal?.resource ?? null;
+  const removeOptions = removal?.options ?? null;
+  const askRemove = useCallback((resource: WorkspaceResource | null, options?: RemoveOptions) => {
+    setRemoval(resource ? { resource, options: options ?? null } : null);
+  }, []);
   const [adopting, openAdopt] = useState<WorkspaceResource | null>(null);
   const [releasing, openRelease] = useState<WorkspaceResource | null>(null);
   const [activityFocus, setActivityFocus] = useState<ActivityFocus | null>(null);
@@ -379,6 +384,7 @@ export function WorkspaceProvider({
     }
     await refresh();
     onResourceRemoved?.(resource);
+    return result as RemoveResourceResult | undefined;
   }, [base, notify, onResourceRemoved, refresh]);
 
   const afterResourceRemoved = useCallback((resource: WorkspaceResource) => {
@@ -520,7 +526,7 @@ export function WorkspaceProvider({
     refresh, sync, runAudit, saveResource, removeResource, afterResourceRemoved, runOperation, confirmLiveItem, discardLiveItem, requestTeardown, resourceName,
     toasts, notify, dismissToast,
     tab, setTab, resourceKind, setResourceKind, mapView, setMapView, settingsFocus, openResources, openMap, openSettings,
-    form, openForm, closeForm, rotating, rotate, removing, askRemove,
+    form, openForm, closeForm, rotating, rotate, removing, removeOptions, askRemove,
     adopting, openAdopt, releasing, openRelease,
     openActivity, activityFocus, liveDatabaseStates, reportDatabaseState,
   }), [
@@ -532,7 +538,7 @@ export function WorkspaceProvider({
     lockReason, syncStartedAt, auditing, refresh, sync, runAudit, saveResource, removeResource, afterResourceRemoved, runOperation,
     confirmLiveItem, discardLiveItem, requestTeardown, resourceName, toasts, notify, dismissToast, tab, setTab, resourceKind, setResourceKind, mapView, setMapView, settingsFocus,
     openResources, openMap, openSettings, form, openForm,
-    closeForm, rotating, removing, adopting, releasing, openActivity, activityFocus, liveDatabaseStates, reportDatabaseState,
+    closeForm, rotating, removing, removeOptions, askRemove, adopting, releasing, openActivity, activityFocus, liveDatabaseStates, reportDatabaseState,
   ]);
 
   return (

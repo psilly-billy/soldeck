@@ -251,3 +251,126 @@ describe('ApisTab & ApiMutationDialog', () => {
     });
   });
 });
+
+describe('AI agent proposals to turn on an API', () => {
+  const RISK = 'Turning on an API lets the whole project use it and can start costs. Soldeck has not checked what this API does.';
+  const proposal = (overrides: Record<string, unknown> = {}) => ({
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', kind: 'api', agentName: 'Claude Code', apiName: 'sqladmin.googleapis.com',
+    createdAt: '2026-12-19T06:00:00.000Z', note: 'The database needs it.',
+    rows: [{ label: 'API', current: null, proposed: 'sqladmin.googleapis.com', changed: true, risk: RISK }],
+    ...overrides,
+  });
+
+  /** Stubs the APIs list, the account's access, the project's proposals and the enable, used and dismiss calls. */
+  function stubProposals({ proposals, granted, onEnable }: {
+    proposals: unknown[];
+    granted?: string[];
+    onEnable?: (body: Record<string, unknown>) => Response;
+  }) {
+    const requests: { url: string; method: string; body?: Record<string, unknown> }[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined;
+      requests.push({ url, method, body });
+      if (url.includes('/access')) return Response.json(accessAnswer({ granted }));
+      if (url.endsWith('/agent-proposals')) return Response.json({ proposals });
+      if (url.endsWith('/apis/enable')) {
+        return onEnable?.(body ?? {}) ?? Response.json({ status: 'succeeded', serviceName: body?.serviceName, correlationId: 'corr-9' });
+      }
+      if (url.endsWith('/used') || url.endsWith('/dismiss')) return Response.json({ ok: true });
+      if (url.endsWith('/apis')) return Response.json(apisList());
+      return Response.json({});
+    }));
+    return requests;
+  }
+
+  async function useProposal() {
+    const button = within(await screen.findByTestId('api-proposal-card')).getByRole('button', { name: 'Use this proposal' });
+    await waitFor(() => expect(isBlocked(button)).toBe(false));
+    fireEvent.click(button);
+    return screen.findByRole('dialog');
+  }
+
+  it('shows the card, opens the usual Enable dialog naming the agent, and marks the proposal used once Google accepted', async () => {
+    const requests = stubProposals({ proposals: [proposal()] });
+    renderTab();
+    const card = await screen.findByTestId('api-proposal-card');
+    expect(within(card).getByRole('heading', { name: 'AI agent Claude Code proposes: turning on API sqladmin.googleapis.com' })).toBeTruthy();
+    expect(within(card).getByTestId('api-proposal-risk').textContent).toBe(RISK);
+    expect(within(card).getByTestId('proposal-note').textContent).toContain('The database needs it.');
+    expect(requests.find(request => request.url.endsWith('/agent-proposals'))?.url).toBe('/api/cloud-targets/target-1/agent-proposals');
+
+    const dialog = await useProposal();
+    expect(dialog.textContent).toContain('Enable Google Cloud API');
+    expect(dialog.textContent).toContain('sqladmin.googleapis.com');
+    const intro = within(dialog).getByTestId('api-proposal-intro');
+    expect(intro.textContent).toContain('Proposed by AI agent Claude Code');
+    expect(intro.textContent).toContain('The database needs it.');
+    // Nothing turned on by clicking "Use this proposal"; cancelling leaves the proposal waiting.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(requests.some(request => request.url.endsWith('/apis/enable') || request.url.endsWith('/used'))).toBe(false);
+    expect(screen.getByTestId('api-proposal-card')).toBeTruthy();
+
+    const again = await useProposal();
+    await act(async () => { fireEvent.click(within(again).getByRole('button', { name: 'Enable API' })); });
+    await waitFor(() => expect(requests.find(request => request.url.endsWith('/used'))).toEqual({
+      url: '/api/agent-proposals/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/used', method: 'POST', body: { correlationId: 'corr-9' },
+    }));
+    expect(requests.find(request => request.url.endsWith('/apis/enable'))?.body).toEqual({ serviceName: 'sqladmin.googleapis.com' });
+    await waitFor(() => expect(screen.queryByTestId('api-proposal-card')).toBeNull());
+  });
+
+  it('an API the person turns on by hand marks no proposal used', async () => {
+    const requests = stubProposals({ proposals: [proposal()] });
+    renderTab();
+    await screen.findByTestId('api-proposal-card');
+    fireEvent.change(screen.getByPlaceholderText(/googleapis\.com/), { target: { value: 'redis.googleapis.com' } });
+    const enable = screen.getByRole('button', { name: 'Enable API' });
+    await waitFor(() => expect(isBlocked(enable)).toBe(false));
+    fireEvent.click(enable);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByTestId('api-proposal-intro')).toBeNull();
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Enable API' })); });
+    await waitFor(() => expect(requests.some(request => request.url.endsWith('/apis/enable'))).toBe(true));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(requests.some(request => request.url.endsWith('/used'))).toBe(false);
+    expect(screen.getByTestId('api-proposal-card')).toBeTruthy();
+  });
+
+  it('an API that is on already says so and can only be dismissed', async () => {
+    const requests = stubProposals({ proposals: [proposal({ apiName: 'translate.googleapis.com' })] });
+    renderTab();
+    const card = await screen.findByTestId('api-proposal-card');
+    await within(card).findByTestId('api-proposal-already-on');
+    expect(within(card).getByText('Already on')).toBeTruthy();
+    expect(within(card).queryByRole('button', { name: 'Use this proposal' })).toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(screen.queryByTestId('api-proposal-card')).toBeNull());
+    expect(requests.find(request => request.url.endsWith('/dismiss'))).toMatchObject({ method: 'POST', url: '/api/agent-proposals/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/dismiss' });
+  });
+
+  it('a request Google did not confirm in time leaves the proposal waiting', async () => {
+    const requests = stubProposals({
+      proposals: [proposal()],
+      onEnable: body => Response.json({ status: 'unknown', serviceName: body.serviceName, correlationId: 'corr-late' }, { status: 503 }),
+    });
+    renderTab();
+    const dialog = await useProposal();
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Enable API' })); });
+    expect(await screen.findByText(/timed out before confirmation/)).toBeTruthy();
+    expect(requests.some(request => request.url.endsWith('/used'))).toBe(false);
+    expect(screen.getByTestId('api-proposal-card')).toBeTruthy();
+  });
+
+  it('disables Use this proposal with the exact permission sentence when the Google account may not turn APIs on', async () => {
+    stubProposals({ proposals: [proposal()], granted: allBut('serviceusage.services.enable') });
+    renderTab();
+    const button = within(await screen.findByTestId('api-proposal-card')).getByRole('button', { name: 'Use this proposal' });
+    await waitFor(() => expect(gatedReason(button)).toBe(deniedReason('serviceusage.services.enable')));
+    expect(isBlocked(button)).toBe(true);
+    // Dismissing needs no Google permission.
+    expect(isBlocked(within(screen.getByTestId('api-proposal-card')).getByRole('button', { name: 'Dismiss' }))).toBe(false);
+  });
+});
