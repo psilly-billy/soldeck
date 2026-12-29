@@ -65,6 +65,10 @@ variable "services" {
     # service is created in it, pointing at the load balancer's address. Null: the person creates
     # the records where the domain's DNS is hosted.
     dns_zone = optional(string)
+    # The service answers only on its domains: Cloud Run ingress accepts internal traffic and the
+    # load balancer, so the run.app address refuses requests from the internet. Needs a domain, and
+    # no invokers: a caller is given the run.app address, which would refuse it.
+    domains_only = optional(bool, false)
     # Names of other services of this Environment that may call this one. Each one's runtime
     # service account gets roles/run.invoker on this service only, and the address of this service
     # in SOLDECK_SERVICE_URL_<NAME>. Requires public ingress: internal ingress refuses calls from
@@ -110,6 +114,16 @@ variable "services" {
       && length(flatten([for service in values(var.services) : tolist(service.domains)])) <= 15
     )
     error_message = "A domain belongs to one service, and an environment's load balancer serves at most 15 domains."
+  }
+
+  validation {
+    condition     = alltrue([for service in values(var.services) : !service.domains_only || length(service.domains) > 0])
+    error_message = "A service that answers only on its domains needs at least one domain."
+  }
+
+  validation {
+    condition     = alltrue([for service in values(var.services) : !service.domains_only || length(service.invokers) == 0])
+    error_message = "A service that answers only on its domains cannot have invokers: they call its run.app address, which would refuse them."
   }
 
   validation {

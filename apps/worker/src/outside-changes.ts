@@ -19,7 +19,7 @@ import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 import type { CoveredPaths } from './service-env';
 import { planNameMap, planResourceLabel, planResourceName } from './plan-names';
 import { grewByItself, plainSettingFor } from './plan-setting-changes';
-import { oneLine } from '../../../packages/core/src/setting-change-words';
+import { oneLine, settingValue } from '../../../packages/core/src/setting-change-words';
 
 type Value = unknown;
 type Segment = string | number;
@@ -130,7 +130,7 @@ const serviceTemplate: Record<string, Setting> = {
 const SETTINGS: Record<string, Record<string, Setting>> = {
   google_cloud_run_v2_service: {
     ...Object.fromEntries(Object.entries(serviceTemplate).map(([path, setting]) => [`template.${path}`, setting])),
-    ingress: { label: 'ingress' },
+    ingress: { label: 'ingress', format: value => settingValue('ingress', value) },
     invoker_iam_disabled: { label: 'the invoker check (IAM)', format: disabledFlag },
     default_uri_disabled: { label: 'the default run.app URL', format: disabledFlag },
     binary_authorization: { label: 'the Binary Authorization settings', plural: true },

@@ -88,7 +88,8 @@ const growthLimit: Format = value => number(value) === 0 ? 'no limit' : gigabyte
 const INGRESS: Record<string, string> = {
   INGRESS_TRAFFIC_ALL: 'all traffic (reachable from the internet)',
   INGRESS_TRAFFIC_INTERNAL_ONLY: 'internal only',
-  INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER: 'internal and load balancer',
+  // A service that answers only on its domains: still reachable from the internet, through them.
+  INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER: 'only through its domains (the load balancer)',
   public: 'all traffic (reachable from the internet)',
   private: 'internal only',
 };

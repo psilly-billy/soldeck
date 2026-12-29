@@ -20,7 +20,7 @@ import { Sensitive, SensitiveProjectText } from '@/components/sensitive';
 import { ORIGIN_LABELS } from '@/lib/ui-labels';
 import { Button } from '@/components/ui/button';
 import { deployHref, projectHref, workspaceHref } from '@/lib/workspace-urls';
-import { serviceProxyCommand } from '@soldeck/core';
+import { serviceLoadBalancerDomains, serviceProxyCommand } from '@soldeck/core';
 import { exposureFromSpec } from './service-exposure';
 import { ADOPTED_SERVICE_REASON, EXTERNAL_SERVICE_REASON } from './deploy-target';
 import { InlineAlert, KindIcon, Panel } from '@/components/workspace/primitives';
@@ -112,6 +112,11 @@ export function ServiceDetailBody({
 
   const overview = data?.serviceOverview;
   const serviceUrl = data?.serviceUrl || overview?.uri;
+  const activeSpec = origin === 'managed' && !isAdopted ? (appliedSpec ?? managedSpec) : null;
+  const domainsOnly = activeSpec?.domainsOnly === true;
+  const loadBalancerDomains = serviceLoadBalancerDomains(activeSpec);
+  const primaryDomainUrl = domainsOnly && loadBalancerDomains.length > 0 ? `https://${loadBalancerDomains[0]}` : null;
+  const openUrl = primaryDomainUrl ?? serviceUrl;
   const authenticated = isAuthenticatedService(origin === 'managed' && !isAdopted ? exposureFromSpec(managedSpec) : null, overview);
   const consoleUrl = data?.consoleUrl || initialConsoleUrl;
   const serviceStatus = statusFromCloudRunConditions({
@@ -362,21 +367,35 @@ export function ServiceDetailBody({
     <>
       {deploymentErrorState}
 
-      {serviceUrl && (
+      {openUrl && (
         <Panel className="p-4">
           <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Service URL</p>
           <div className="mt-2 flex items-center gap-2 rounded-xl border border-border bg-muted/40 py-1.5 pl-3 pr-1.5">
             <a
-              href={serviceUrl}
+              href={openUrl}
               target="_blank"
               rel="noreferrer"
               className="inline-flex min-w-0 flex-1 items-center gap-1 break-all font-mono text-xs text-primary hover:underline"
             >
-              <SensitiveProjectText text={serviceUrl} projectId={target.projectId} interactive={false} />
+              <SensitiveProjectText text={openUrl} projectId={target.projectId} interactive={false} />
               <ArrowUpRight size={12} className="shrink-0" aria-hidden="true" />
             </a>
-            <CopyButton value={serviceUrl} label="Service URL" />
+            <CopyButton value={openUrl} label="Service URL" />
           </div>
+          {primaryDomainUrl && serviceUrl && (
+            <p className="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="service-run-app-note">
+              Cloud Run address:{' '}
+              <span className="break-all font-mono text-foreground">
+                <SensitiveProjectText text={serviceUrl} projectId={target.projectId} interactive={false} />
+              </span>
+              . It does not answer from the internet because this service answers only on its domains.
+            </p>
+          )}
+          {!primaryDomainUrl && domainsOnly && serviceUrl && (
+            <p className="mt-2 text-xs leading-relaxed text-muted-foreground" data-testid="service-run-app-note">
+              This address does not answer from the internet because this service answers only on its domains.
+            </p>
+          )}
           {authenticated && (
             <div className="mt-3 grid gap-1.5" data-testid="service-proxy">
               <p className="text-xs leading-relaxed text-muted-foreground">

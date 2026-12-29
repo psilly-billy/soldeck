@@ -373,6 +373,9 @@ describe('the shared words', () => {
     expect(settingChangeLine('requestTimeout', 300, '300s')).toBe('');
     expect(settingChangeLine('diskAutoresizeLimit', 0, 200)).toBe('  Storage increase limit: no limit → 200 GB');
     expect(settingChangeLine('ingress', 'private', 'INGRESS_TRAFFIC_ALL')).toBe('  Ingress: internal only → all traffic (reachable from the internet)');
+    // Answering only on its domains: still reachable from the internet, so never worded as internal.
+    expect(settingChangeLine('ingress', 'INGRESS_TRAFFIC_ALL', 'INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER'))
+      .toBe('  Ingress: all traffic (reachable from the internet) → only through its domains (the load balancer)');
     expect(settingChangeLine('availability', 'ZONAL', 'REGIONAL')).toBe('  Availability: one zone → two zones (high availability)');
   });
 });

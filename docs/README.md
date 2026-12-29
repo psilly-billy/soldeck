@@ -135,6 +135,7 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0021](adr/0021-blueprint-database-setup.md) | A Blueprint with a database creates its database user and fills its secrets once the instance exists, then connects the main service in one follow-up change the launch's approval covers; the image waits for that change, failed tries are retried with an end and leave no billed versions, and "Try setup again" restarts the setup |
 | [ADR 0022](adr/0022-agent-proposals-of-more-kinds.md) | An AI agent may also propose a new image for a service, deleting a service and turning on an API; every kind stays an inert note the person confirms in the usual form or dialog |
 | [ADR 0023](adr/0023-domains-on-an-environment-load-balancer.md) | A domain is a setting of a service; all domains of an environment share one HTTPS load balancer that the environment's change creates, with a certificate per domain |
+| [ADR 0024](adr/0024-a-service-may-answer-only-on-its-domains.md) | A service with domains may close its `run.app` address to the internet; this is a tick on the domains, not a fourth reach, and it excludes callers and own-address variables |
 
 ## Project pages
 

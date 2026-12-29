@@ -49,6 +49,11 @@ export interface ServiceLoadBalancerResponse extends LoadBalancerObservation {
   waitingForChange: string[];
   /** The Cloud DNS zone Soldeck keeps the domains' records in, or null: the person creates them. */
   dnsZone: string | null;
+  /**
+   * The service answers only on its domains, as the last finished change set it: its run.app
+   * address refuses requests from the internet. False when no finished change set it.
+   */
+  domainsOnly: boolean;
   consoleUrl: string;
 }
 
