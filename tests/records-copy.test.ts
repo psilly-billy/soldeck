@@ -357,6 +357,10 @@ describe('the records copy format', () => {
       3: '2eba322aaac5fa8e048ccdc08e7222a09a4bb49f3f45ad53a652e5152f8d4997',
       // A Service's domains on the load balancer (`domains`) and their Cloud DNS zone (`dnsZone`).
       4: 'f2056b5933a277528cf1cb4e8c45aab4441065f476325691cc1337e15d7f46f6',
+      // Whether a Service answers only on its domains (`domainsOnly`).
+      5: '93c0e47ab43f2c6ada0b9ae69c1d465851bcbb39f19cef72ab29c561d92d3744',
+      // Topics (`topic`): their publishers, push targets and pullers.
+      6: '8265874a8b5364cae8e1a21beddf1dc6da563de76eead4ea14db679dc8c0b044',
     };
     const digest = createHash('sha256').update(JSON.stringify({
       fields: environmentRecordsFieldPaths(), copy: [...ALLOWED_PATHS].sort(),

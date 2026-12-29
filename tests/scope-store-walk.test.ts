@@ -275,6 +275,7 @@ const inputs = (): Record<string, Record<string, unknown>> => ({
   'managedExtras.upsertJob': { input: { name: 'walked-job', image: 'europe-west1-docker.pkg.dev/example/walked/job:1' } },
   'managedExtras.upsertDatabase': { input: { name: 'walked-database' } },
   'managedExtras.upsertSecret': { input: { name: 'walked-secret' } },
+  'managedExtras.upsertTopic': { input: { name: 'walked-topic' } },
   'databaseAdministration.reconcileMutation': { body: {} },
   'databaseAdministration.createUser': { body: { name: 'walked', password: 'A-walked-password-of-some-length-1!' } },
   'databaseAdministration.rotatePassword': { body: { name: 'walked', password: 'A-walked-password-of-some-length-1!' } },

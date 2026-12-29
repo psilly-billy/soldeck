@@ -88,7 +88,8 @@ const growthLimit: Format = value => number(value) === 0 ? 'no limit' : gigabyte
 const INGRESS: Record<string, string> = {
   INGRESS_TRAFFIC_ALL: 'all traffic (reachable from the internet)',
   INGRESS_TRAFFIC_INTERNAL_ONLY: 'internal only',
-  INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER: 'internal and load balancer',
+  // A service that answers only on its domains: still reachable from the internet, through them.
+  INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER: 'only through its domains (the load balancer)',
   public: 'all traffic (reachable from the internet)',
   private: 'internal only',
 };
@@ -103,6 +104,14 @@ const cpuIdle: Format = value => value === true ? 'only while handling requests'
 const lastSegment: Format = value => typeof value === 'string' && value ? value.slice(value.lastIndexOf('/') + 1) : plainValue(value);
 const presence: Format = value => value === true ? 'on' : value === false ? 'off' : plainValue(value);
 const prefix: Format = value => number(value) === null ? plainValue(value) : `/${number(value)}`;
+/** "604800s" → "7 days"; shorter or uneven durations as `duration` reads them. */
+const keptFor: Format = value => {
+  const seconds = typeof value === 'string' && /^\d+s$/.test(value) ? Number(value.slice(0, -1)) : number(value);
+  if (seconds !== null && seconds >= 86400 && seconds % 86400 === 0) return `${seconds / 86400} day${seconds === 86400 ? '' : 's'}`;
+  return duration(value);
+};
+/** An empty time to live: the subscription is never deleted for being idle. */
+const idleExpiry: Format = value => value === '' ? 'never' : keptFor(value);
 const utcTime: Format = value => typeof value === 'string' && /^\d{2}:\d{2}$/.test(value) ? `${value} UTC` : plainValue(value);
 
 export interface SettingWords {
@@ -211,6 +220,32 @@ export const SETTING_WORDS = {
   reservedRanges: { label: 'Reserved ranges' },
   role: { label: 'Role' },
   member: { label: 'Member' },
+  // Topics and their subscriptions
+  topic: { label: 'Topic', format: lastSegment },
+  topicRetention: { label: 'Messages kept by the topic', format: keptFor },
+  encryptionKey: { label: 'Encryption key', valuesHidden: true },
+  schema: { label: 'Schema', valuesHidden: true },
+  storagePolicy: { label: 'Message storage regions', valuesHidden: true },
+  ingestion: { label: 'Import from another source', valuesHidden: true },
+  messageTransforms: { label: 'Message transforms', valuesHidden: true },
+  ackDeadline: { label: 'Time to acknowledge a message', format: duration },
+  messageRetention: { label: 'Messages kept', format: keptFor },
+  retainAcked: { label: 'Keep acknowledged messages', format: onOff },
+  idleExpiry: { label: 'Deleted when unused for', format: idleExpiry },
+  retryMinimumBackoff: { label: 'First retry after', format: duration },
+  retryMaximumBackoff: { label: 'Longest wait between retries', format: duration },
+  pushEndpoint: { label: 'Sends each message to' },
+  pushAccount: { label: 'Signs in to the service as' },
+  pushAudience: { label: 'Sign-in audience' },
+  pushOptions: { label: 'Push request options', valuesHidden: true },
+  deadLetter: { label: 'Dead-letter topic', valuesHidden: true },
+  messageFilter: { label: 'Message filter', valuesHidden: true },
+  messageOrdering: { label: 'Message ordering', format: onOff },
+  exactlyOnce: { label: 'Exactly-once delivery', format: onOff },
+  exportTarget: { label: 'Export to BigQuery or Cloud Storage', valuesHidden: true },
+  publishers: { label: 'May publish' },
+  pushTargets: { label: 'Gets each message' },
+  pullers: { label: 'Fetches messages' },
 } satisfies Record<string, SettingWords>;
 
 export type SettingName = keyof typeof SETTING_WORDS;

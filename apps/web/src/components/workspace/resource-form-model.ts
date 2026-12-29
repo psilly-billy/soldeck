@@ -10,14 +10,15 @@ import {
   type JobSpec,
 } from '../../../../../packages/core/src/managed-extras';
 import type { JobBucketValues, KeyValueRow } from './job-bucket-fields';
-import { MAX_SERVICE_DOMAINS, ownUrlEnvClash, serviceOwnUrlEnv } from '../../../../../packages/core/src/managed-resources';
+import { DOMAINS_ONLY_WITH_OWN_ADDRESS, MAX_SERVICE_DOMAINS, ownUrlEnvClash, serviceOwnUrlEnv } from '../../../../../packages/core/src/managed-resources';
 import { cronScheduleProblem } from '../../../../../packages/core/src/cron-schedule';
 import { databaseTierProblem } from '../../../../../packages/core/src/cloud-sql-tiers';
 import { errorMessage } from '@/lib/api';
 import {
   RESOURCE_KINDS, bucketStorageClasses, cpuPresets, databaseTiers, memoryPresets,
-  type ManageableKind as ResourceKind, type WorkspaceResource,
+  type ManageableKind, type WorkspaceResource,
 } from './model';
+type ResourceKind = Exclude<ManageableKind, 'topic'>;
 import { NEW_SERVICE_DEFAULTS } from './service-defaults';
 import { serviceEnvFromRows, serviceEnvProblem } from './service-env-fields';
 import { DEFAULT_EXPOSURE, exposureFromSpec, exposureSpec, type ServiceExposure } from '@/components/services/service-exposure';
@@ -95,6 +96,8 @@ export interface FormValues extends JobBucketValues {
   invokers: string[];
   /** Service only: the domains on the environment's load balancer, one per line (`domains`). */
   domains: string;
+  /** Service only: answer only through its domains, not its run.app address from the internet (`domainsOnly`). */
+  domainsOnly: boolean;
   /** Service only: the Cloud DNS zone the domains' records go in, or empty (`dnsZone`). */
   dnsZone: string;
   /**
@@ -202,6 +205,7 @@ export function initialValues(resource?: WorkspaceResource, initialSpec?: Record
     externalDatabaseIds: [...new Set(specList(spec.externalDatabaseIds))],
     invokers: [...new Set(specList(spec.invokers))],
     domains: specList(spec.domains).join('\n'),
+    domainsOnly: spec.domainsOnly === true,
     dnsZone: specText(spec.dnsZone) ?? '',
     ownUrlEnv: serviceOwnUrlEnv(spec),
     cpuAlwaysAllocated: spec.cpuAlwaysAllocated === true,
@@ -263,7 +267,9 @@ function signedWholeNumber(text: string): number {
 export function buildSpec(kind: ResourceKind, values: FormValues): Record<string, unknown> {
   const { name, boundWorkloads, cpuPreset, memoryPreset } = values;
   switch (kind) {
-    case 'service':
+    case 'service': {
+      // Always sent, so clearing the last domain takes the service off the load balancer. Internal allows none.
+      const domains = values.exposure === 'internal' ? [] : formDomains(values.domains);
       return {
         name, port: wholeNumber(values.port), cpuPreset, memoryPreset,
         ...(values.maxConcurrency !== '' ? { maxConcurrency: wholeNumber(values.maxConcurrency) } : {}),
@@ -278,12 +284,14 @@ export function buildSpec(kind: ResourceKind, values: FormValues): Record<string
         env: serviceEnvFromRows(values.env),
         // Always sent, so clearing the last one removes its permission too. Internal allows none.
         invokers: values.exposure === 'internal' ? [] : values.invokers,
-        // Always sent, so clearing the last domain takes the service off the load balancer. Internal allows none.
-        domains: values.exposure === 'internal' ? [] : formDomains(values.domains),
-        ...(values.exposure !== 'internal' && formDomains(values.domains).length && values.dnsZone.trim() ? { dnsZone: values.dnsZone.trim() } : {}),
+        domains,
+        // Always sent with domains: true only when ticked and at least one domain is entered.
+        domainsOnly: domains.length > 0 && values.domainsOnly,
+        ...(domains.length && values.dnsZone.trim() ? { dnsZone: values.dnsZone.trim() } : {}),
         // Sent when on, so saving the form keeps it (an n8n Blueprint's service needs it); off is the default.
         ...(values.cpuAlwaysAllocated ? { cpuAlwaysAllocated: true } : {}),
       };
+    }
     case 'job': {
       const schedule = values.schedule.trim();
       const env = filledRows(values.env).map(row => ({ name: row.key.trim(), value: row.value }));
@@ -420,6 +428,13 @@ export function validate(kind: ResourceKind, values: FormValues, databaseContext
       if (bad) {
         return `"${bad.slice(0, 80)}" is not a domain name Soldeck can use. Use a name such as www.example.com: `
           + 'letters, numbers and hyphens, at most 64 characters. Write a name with other letters in its xn-- form.';
+      }
+      if (values.domainsOnly && !domains.length) {
+        return 'Add at least one domain to make this service answer only on its domains.';
+      }
+      if (values.domainsOnly && values.ownUrlEnv.length > 0) return DOMAINS_ONLY_WITH_OWN_ADDRESS;
+      if (values.domainsOnly && values.invokers.length > 0) {
+        return 'A service that other services may call cannot answer only on its domains, because callers use its run.app address.';
       }
       if (domains.length && values.dnsZone.trim() && !/^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(values.dnsZone.trim())) {
         return 'Enter the name of a Cloud DNS zone in this project: lowercase letters, numbers and hyphens, starting with a letter.';

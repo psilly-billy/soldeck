@@ -392,6 +392,22 @@ describe('Managed Service provisioning', () => {
     expect(await (await listServices(env.id, get)).json()).toMatchObject([{ id: created.resource.id, status: 'healthy', spec: editedSpec }]);
   });
 
+  it('does not create a change for a save that changes nothing', async () => {
+    const env = await environment('noop-service');
+    const created = await submit(env.id);
+    await waitForChange(env.id, created.change.id, 'succeeded');
+    const changesBefore = await (await listStructuralChanges(env.id, get)).json();
+    // The same settings in another key order: nothing to preview, nothing to approve.
+    const { name, ...rest } = serviceSpec;
+    const again = await upsertService(env.id, json({ ...rest, name }), get);
+    expect(again.status).toBe(202);
+    expect(await again.json()).toMatchObject({ unchanged: true, change: null, resource: { id: created.resource.id, status: 'healthy' } });
+    expect(await (await listStructuralChanges(env.id, get)).json()).toHaveLength(changesBefore.length);
+    // The environment is not held: a real edit goes through straight after.
+    const edited = await submit(env.id, { ...serviceSpec, port: 9191 });
+    await waitForChange(env.id, edited.change.id, 'succeeded');
+  });
+
   it('turns Public on only for an account that confirms it, and keeps or removes it without a new confirmation', async () => {
     const env = await environment('public-access');
     const operator = { actor: 'operator@example.test', organizationId: DEFAULT_ORGANIZATION_ID } as const;

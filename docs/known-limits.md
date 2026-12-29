@@ -12,7 +12,7 @@ Check what Soldeck does not do today, so you can decide whether it fits before y
 ## Scope
 
 - **Google Cloud only.** Soldeck does not manage other clouds.
-- **A short list of resource kinds.** Soldeck creates and changes Cloud Run services, Cloud Run jobs (with an optional schedule), Cloud SQL databases and read replicas, Secret Manager secrets and Cloud Storage buckets. It also creates the service accounts and private network those resources need, and one HTTPS load balancer per environment when a service there has a domain. A deploy from GitHub creates an image repository and builds. A direct domain mapping creates a domain mapping, and the **Access & setup** tab can create a service account. It creates no virtual machines, no Kubernetes clusters, no other load balancers, and no queues or topics.
+- **A short list of resource kinds.** Soldeck creates and changes Cloud Run services, Cloud Run jobs (with an optional schedule), Cloud SQL databases and read replicas, Secret Manager secrets, Cloud Storage buckets and Pub/Sub topics (with push and pull subscriptions). It also creates the service accounts and private network those resources need, and one HTTPS load balancer per environment when a service there has a domain. A deploy from GitHub creates an image repository and builds. A direct domain mapping creates a domain mapping, and the **Access & setup** tab can create a service account. It creates no virtual machines, no Kubernetes clusters, no other load balancers, and no queues (Cloud Tasks).
 - **Other resources are read-only.** The [project map](project-map.md) shows networks, load balancers, virtual machines, GKE clusters and DNS, but you cannot change them in Soldeck.
 - **The settings of existing resources cannot be edited.** Soldeck lists external resources (ones found in your project that Soldeck did not create). It can run day-to-day actions on them, such as moving traffic, running a job, adding a secret version or taking a database backup. It can also delete them after you confirm. It does not edit their configuration, such as CPU, memory or size. See [Existing resources](existing-resources.md).
 - **Cloud Scheduler jobs you made elsewhere** can be listed and deleted, not created or changed. A schedule that belongs to a job is part of that job.
@@ -93,7 +93,7 @@ Image cleanup sees only Cloud Run in the same project. How it works: [Keep old i
 - **Prices before you create something are approximate.** The forms, the blueprint launch and the change preview show about what a month costs, from Google's list prices for the project's region on the date shown. They leave out requests, network traffic, storage and backups as they are used, taxes, free allowances and discounts, and they do not know about prices your billing account negotiated. A region Soldeck has no prices for shows no figure. See [Billing and cost](billing-and-cost.md#approximate-cost-before-you-create-something).
 - **The cost scan counts fixed charges only.** **Run cost scan** prices databases and warm minimum instances from the bundled list prices; what is charged by use gets no amount. See [Billing and cost](billing-and-cost.md).
 - **Soldeck shows estimates, not your bill.** Actual spend is in Google's billing report, linked from **Cost & Billing**.
-- **No budgets and no spending limits.** Soldeck shows existing budgets. It does not create them and stops nothing when one is passed.
+- **Budget alerts do not cap spending.** Soldeck can create, edit and delete monthly budget alerts with a set amount for a single project (up to 5 per project). Budgets covering multiple projects, the whole billing account, custom periods, last-period spend or extra filters stay read-only and are changed in Google Cloud. Alerts only email you; Google stops nothing when a budget is passed.
 
 ## Changes
 
@@ -151,12 +151,21 @@ See [Launch a blueprint](blueprints.md).
 
 - **One global HTTPS load balancer per environment, and nothing else to set on it.** No CDN, no Cloud Armor rules, no path rules (a domain goes to one service), no wildcard domains, no certificates of your own, no IPv6 address, and no regional or internal load balancer.
 - **Up to 5 domains per service and 15 per environment.** Google allows 15 certificates on one HTTPS proxy, and Soldeck uses one certificate per domain.
-- **The `run.app` address stays reachable.** Soldeck does not restrict a service to load balancer traffic.
+- **Closing the `run.app` address cannot be combined with Services that may call it.** By default the `run.app` address stays reachable alongside your domains. Ticking **Only answer on these domains** closes it to requests from the internet, so callers configured under **Services that may call it** (which call the `run.app` address) cannot be used with it. You also need at least one domain to turn it on.
 - **DNS only in Cloud DNS, and only address records.** Soldeck creates the **A** record of a domain when you name a Cloud DNS zone of the same project. It does not create zones, does not check that the zone holds the domain before the change runs, and does not touch DNS hosted elsewhere.
 - **The address changes if the last domain goes.** Removing every domain of an environment deletes its load balancer and releases the address.
 - **Not for adopted or existing services**, and an AI agent cannot propose a domain.
 
 See [Custom domains](services.md#custom-domains).
+
+## Pub/Sub topics
+
+- **Only topics Soldeck creates.** Topics created outside Soldeck are not listed or adoptable.
+- **Fixed delivery settings.** Every push and pull subscription uses a 60-second acknowledgement deadline, 7-day retention, no idle expiration and 10-second to 10-minute retry backoff. There is no dead-letter topic, ordering, filtering, schema, BigQuery subscription or Cloud Storage subscription.
+- **Environment workloads only.** Only services and jobs Soldeck created in the same environment can publish, receive pushed messages (services only) or pull messages. Limits: 20 topics per environment, 20 publishers, 5 push targets and 5 pullers per topic.
+- **No queues (Cloud Tasks)**, and an AI agent cannot propose a topic.
+
+See [Pub/Sub topics](topics.md).
 
 ## AI agents (experimental)
 

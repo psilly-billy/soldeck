@@ -16,6 +16,8 @@ import {
   serviceInvokers, serviceOwnUrlEnv, serviceUrlEnvVarName, type PlannedResource, type ServiceSpec, type WorkloadEnvVar,
 } from '../../../packages/core/src/managed-resources';
 import { secretVariableName } from '../../../packages/core/src/managed-extras';
+import { topicEnvFor, topicVariableWords } from '../../../packages/core/src/topics';
+import { settingValue } from '../../../packages/core/src/setting-change-words';
 import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 import { googleFetch, isTransientAnswer, transientReadReason, type TransientReadOptions } from '@soldeck/gcp/transient-read';
 import { explainGoogleRefusal } from '@soldeck/gcp/gcp-denied';
@@ -134,6 +136,16 @@ function serviceUrlEnvNamesFor(serviceName: string, ...lists: readonly (readonly
 }
 
 /**
+ * Names under which Soldeck gives one Service or Job the path of a topic it publishes to
+ * (`SOLDECK_TOPIC_<NAME>`) or of its subscription of a topic it pulls from
+ * (`SOLDECK_SUBSCRIPTION_<NAME>`): every topic of the Environment that names this workload, in the
+ * plan or at its last apply (so a topic it is taken off in this change still counts), by variable name.
+ */
+export function topicEnvNamesFor(workloadName: string, ...lists: readonly (readonly PlannedResource[])[]) {
+  return topicEnvFor(workloadName, lists.flat().flatMap(resource => resource.resourceType === 'topic' ? [resource.spec] : []));
+}
+
+/**
  * Names under which Soldeck gives one Service its own address (`ownUrlEnv`), in the plan or at its
  * last apply (so a name being dropped in this change still counts).
  */
@@ -165,6 +177,7 @@ export function keepOutsideServiceEnv(
       .flatMap(item => [...envNames((item.spec as ServiceSpec).env)]);
     const soldeck = new Set([...envNames(resource.spec.env), ...ownedEnv,
       ...serviceUrlEnvNamesFor(resource.spec.name, resources, applied).keys(),
+      ...topicEnvNamesFor(resource.spec.name, resources, applied).keys(),
       ...ownUrlEnvNamesFor(resource.id, [resource], applied), 'SOLDECK_EXTERNAL_DATABASES']);
     const seen = new Set<string>();
     const kept = variables.filter(variable => {
@@ -213,7 +226,11 @@ const sameSecretReference = (a: LiveEnvVar, b: LiveEnvVar) =>
   a.secret !== undefined && b.secret !== undefined && lastSegment(a.secret) === lastSegment(b.secret);
 
 /** Settings shown in Soldeck, read from the plan JSON of a service, with their Soldeck value. */
-const SHOWN_SETTINGS: { label: string; path: string; live: (service: Block) => unknown; saved: (spec: ServiceSpec) => unknown }[] = [
+const SHOWN_SETTINGS: {
+  label: string; path: string; live: (service: Block) => unknown; saved: (spec: ServiceSpec) => unknown;
+  /** How a value reads, when Cloud Run's own value is not plain words. */
+  words?: (value: unknown) => string;
+}[] = [
   { label: 'minimum instances', path: 'template.scaling.min_instance_count', live: s => first(first(s.template)?.scaling)?.min_instance_count ?? 0, saved: spec => spec.minInstances },
   { label: 'maximum instances', path: 'template.scaling.max_instance_count', live: s => first(first(s.template)?.scaling)?.max_instance_count, saved: spec => spec.maxInstances },
   { label: 'maximum concurrency', path: 'template.max_instance_request_concurrency', live: s => first(s.template)?.max_instance_request_concurrency, saved: spec => spec.maxConcurrency },
@@ -224,9 +241,18 @@ const SHOWN_SETTINGS: { label: string; path: string; live: (service: Block) => u
   { label: 'memory', path: 'template.containers.resources.limits.memory', live: s => (first(first(first(s.template)?.containers)?.resources)?.limits as Block | undefined)?.memory,
     saved: spec => spec.memoryPreset },
   { label: 'port', path: 'template.containers.ports.container_port', live: s => first(first(first(s.template)?.containers)?.ports)?.container_port, saved: spec => spec.port },
-  { label: 'ingress', path: 'ingress', live: s => s.ingress,
-    saved: spec => spec.ingress === 'public' ? 'INGRESS_TRAFFIC_ALL' : 'INGRESS_TRAFFIC_INTERNAL_ONLY' },
+  { label: 'ingress', path: 'ingress', live: s => s.ingress, saved: cloudRunIngress, words: value => settingValue('ingress', value) },
 ];
+
+/**
+ * The Cloud Run ingress the module sets for a Service spec (infra/opentofu/serverless-core/main.tf):
+ * a service that answers only on its domains takes internal and load balancer traffic, which is
+ * Soldeck's own setting and not a change made outside Soldeck.
+ */
+export function cloudRunIngress(spec: Pick<ServiceSpec, 'ingress' | 'domainsOnly' | 'domains'>): string {
+  if (spec.ingress !== 'public') return 'INGRESS_TRAFFIC_INTERNAL_ONLY';
+  return spec.domainsOnly === true && (spec.domains?.length ?? 0) > 0 ? 'INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER' : 'INGRESS_TRAFFIC_ALL';
+}
 
 /** A value on one line: a line break in a value set outside Soldeck must never start a line of its own. */
 const shown = (value: unknown) => value === undefined || value === null ? 'not set' : String(value).replace(/\s*[\r\n]+\s*/g, ' ');
@@ -285,12 +311,15 @@ export function describeServiceChanges(
   for (const change of view.resource_changes ?? []) {
     if (change.mode !== 'managed' || change.type !== 'google_cloud_run_v2_service') continue;
     if (change.change.actions.join(',') === 'create') {
-      // A new Service: its create line lists no variables, so the ones Soldeck sets to its own address are
-      // named here, as an update names them.
+      // A new Service: its create line lists no variables, so the ones Soldeck sets to its own address and
+      // to the topics it uses are named here, as an update names them.
       const created = resources.find(item => item.id === (change as { index?: unknown }).index && item.resourceType === 'service');
-      const own = created ? serviceOwnUrlEnv(created.spec) : [];
-      if (created && own.length) {
-        lines.push(`Service ${(created.spec as PlannedServiceSpec).name}, environment variables: adds ${names(own.map(name => `${name} (the address of this service)`))}.`);
+      const own = created ? serviceOwnUrlEnv(created.spec).map(name => `${name} (the address of this service)`) : [];
+      const topicWords = created
+        ? [...topicEnvNamesFor((created.spec as PlannedServiceSpec).name, resources)].map(([name, topic]) => topicVariableWords(name, topic))
+        : [];
+      if (created && (own.length || topicWords.length)) {
+        lines.push(`Service ${(created.spec as PlannedServiceSpec).name}, environment variables: adds ${names([...own, ...topicWords])}.`);
       }
       continue;
     }
@@ -315,6 +344,9 @@ export function describeServiceChanges(
     // Its own address, after this change and in any of them.
     const ownAddress = new Set(serviceOwnUrlEnv(spec));
     const anyOwnAddress = ownUrlEnvNamesFor(resource.id, [resource], applied);
+    // The topics it publishes to and pulls from, after this change and in any of them.
+    const topicVariables = topicEnvNamesFor(spec.name, resources);
+    const anyTopicVariables = topicEnvNamesFor(spec.name, resources, applied);
 
     // Variables.
     const was = planEnv(before);
@@ -336,6 +368,18 @@ export function describeServiceChanges(
             named(name);
             outside(`${label}: the variable ${name} was changed outside Soldeck. This change sets it back to the address of Service ${callee}.`,
               'template.containers.env');
+          }
+          continue;
+        }
+        const topic = topicVariables.get(name);
+        if (topic) {
+          // Soldeck's own: the path of a topic it publishes to, or of its subscription.
+          if (!was.has(name)) adds.push(topicVariableWords(named(name), topic));
+          else if (!sameEntry(was.get(name)!, entry)) {
+            named(name);
+            outside(`${label}: the variable ${name} was changed outside Soldeck. This change sets it back to `
+              + `${topic.kind === 'topic' ? `the path of the topic ${topic.topic}` : `the path of its subscription of the topic ${topic.topic}`}.`,
+            'template.containers.env');
           }
           continue;
         }
@@ -379,6 +423,7 @@ export function describeServiceChanges(
         if (savedValues.has(name) || attemptedNames.has(name)) removes.push(named(name));
         else if (anyAddresses.has(name)) removes.push(`${named(name)} (it may no longer call Service ${anyAddresses.get(name)})`);
         else if (anyOwnAddress.has(name)) removes.push(`${named(name)} (the address of this service)`);
+        else if (anyTopicVariables.has(name)) removes.push(topicVariableWords(named(name), anyTopicVariables.get(name)!));
         // Listed under the Service line with the other variables no sentence names (plan-setting-changes.ts).
         else if (name === 'SOLDECK_EXTERNAL_DATABASES' || secrets.has(name)) continue;
         else if (named(name)) outside(`${label}: removes the variable ${name}, which was set outside Soldeck.`, 'template.containers.env');
@@ -405,8 +450,9 @@ export function describeServiceChanges(
         const planned = setting.live(after);
         if (live === undefined || planned === undefined) continue;
         if (String(live) === String(expected) || String(live) === String(planned)) continue;
-        outside(`${label}: ${setting.label} is ${shown(live)} in Google Cloud, changed outside Soldeck. ` +
-          `This change sets it to ${shown(planned)}.`, setting.path);
+        const words = setting.words ?? shown;
+        outside(`${label}: ${setting.label} is ${words(live)} in Google Cloud, changed outside Soldeck. ` +
+          `This change sets it to ${words(planned)}.`, setting.path);
       }
     }
 

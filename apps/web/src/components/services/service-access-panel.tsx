@@ -1,6 +1,7 @@
 'use client';
 
 import { serviceInvokers, serviceOwnUrlEnv, serviceUrlEnvVarName } from '@soldeck/core';
+import { topicEnvFor, topicVariableWords } from '../../../../../packages/core/src/topics';
 import { Panel, StatusPill } from '@/components/workspace/primitives';
 import { EXPOSURE_REACH, exposureFromSpec } from './service-exposure';
 import {
@@ -12,17 +13,19 @@ import {
 } from './service-detail-model';
 
 /** Overview panel: who can reach the Service and how callers must sign in. */
-export function ServiceAccessPanel({ origin, isAdopted, managedSpec, appliedSpec, overview, serviceName }: {
+export function ServiceAccessPanel({ origin, isAdopted, managedSpec, appliedSpec, overview, serviceName, topicSpecs = [] }: {
   origin: ServiceDetailProps['origin'];
   isAdopted: boolean;
   managedSpec: ServiceDetailProps['managedSpec'];
   appliedSpec: ServiceDetailProps['appliedSpec'];
   overview: ServiceObservation['serviceOverview'];
   serviceName: string;
+  topicSpecs?: readonly { name: string; publishers?: unknown; pullers?: unknown }[];
 }) {
   const ingress = formatIngressLabel(overview?.ingress);
   // Soldeck's own setting; an adopted Service keeps its access configuration in GCP.
   const configuredExposure = origin === 'managed' && !isAdopted ? exposureFromSpec(managedSpec) : null;
+  const domainsOnly = configuredExposure !== null && managedSpec?.domainsOnly === true;
   // Services of the same environment allowed to call this one (Soldeck setting).
   // A caller may call the service once its grant is applied; one only in the saved settings is pending.
   const chosenCallers = configuredExposure ? serviceInvokers(managedSpec) : [];
@@ -32,6 +35,8 @@ export function ServiceAccessPanel({ origin, isAdopted, managedSpec, appliedSpec
   const leavingCallers = appliedCallers.filter(name => !chosenCallers.includes(name));
   // Variables in which Soldeck gives the service its own address (set by a Blueprint, such as n8n's).
   const ownUrlEnv = configuredExposure ? serviceOwnUrlEnv(managedSpec) : [];
+  // Variables Soldeck sets on this service from Pub/Sub topics in this environment.
+  const topicVariables = configuredExposure ? [...topicEnvFor(serviceName, topicSpecs)] : [];
   const authInfo = overview?.authentication;
   const authStyle = accessPresentation(authInfo?.state ?? 'unknown', authInfo?.evidence);
   const AuthIcon = authStyle.Icon;
@@ -44,7 +49,9 @@ export function ServiceAccessPanel({ origin, isAdopted, managedSpec, appliedSpec
             <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Who can reach it (Soldeck setting)</p>
             <p className="mt-1 text-sm font-medium text-foreground">{EXPOSURE_OPTION_LABEL[configuredExposure]}</p>
             <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              {EXPOSURE_REACH[configuredExposure][0].toUpperCase() + EXPOSURE_REACH[configuredExposure].slice(1)}. Change it in Settings.
+              {EXPOSURE_REACH[configuredExposure][0].toUpperCase() + EXPOSURE_REACH[configuredExposure].slice(1)}.
+              {domainsOnly ? ' Answers only on its domains; its run.app address does not answer from the internet.' : ''}{' '}
+              Change it in Settings.
             </p>
           </div>
         )}
@@ -87,6 +94,20 @@ export function ServiceAccessPanel({ origin, isAdopted, managedSpec, appliedSpec
             <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
               Soldeck sets {ownUrlEnv.length === 1 ? 'this variable' : 'these variables'} to the service&apos;s run.app address,{' '}
               <span className="font-mono">https://{serviceName}-&lt;project number&gt;.&lt;region&gt;.run.app</span>. A custom domain is not used.
+              {domainsOnly ? ' Because this service answers only on its domains, that run.app address does not answer from the internet.' : ''}
+            </p>
+          </div>
+        )}
+        {topicVariables.length > 0 && (
+          <div className="rounded-xl border border-border bg-muted/30 p-3.5" data-testid="service-topic-variables">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">Pub/Sub topic variables (Soldeck setting)</p>
+            <ul className="mt-1 grid gap-1 font-mono text-xs text-foreground">
+              {topicVariables.map(([variable, about]) => (
+                <li key={variable} className="break-all">{topicVariableWords(variable, about)}</li>
+              ))}
+            </ul>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              Soldeck sets these variables from this environment&apos;s topics. Change them on each topic&apos;s page.
             </p>
           </div>
         )}

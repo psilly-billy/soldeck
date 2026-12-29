@@ -34,6 +34,7 @@ function isResponse(value: unknown): value is ServiceLoadBalancerResponse {
   const candidate = value as Record<string, unknown>;
   return (candidate.address === null || typeof candidate.address === 'string') && Array.isArray(candidate.domains)
     && Array.isArray(candidate.waitingForChange) && typeof candidate.observedAt === 'string' && typeof candidate.consoleUrl === 'string'
+    && (candidate.domainsOnly === undefined || typeof candidate.domainsOnly === 'boolean')
     && candidate.domains.every(item => item && typeof item === 'object' && typeof (item as { domain?: unknown }).domain === 'string'
       && typeof (item as { certificate?: unknown }).certificate === 'string');
 }
@@ -121,6 +122,12 @@ export function LoadBalancerDomainsPanel({ resourceId, disconnected }: { resourc
             created yet. Approve and apply the change in the environment to create {data.waitingForChange.length === 1 ? 'it' : 'them'}.
           </span>
         </InlineAlert>
+      )}
+
+      {data?.domainsOnly && (
+        <p className="text-xs leading-relaxed text-muted-foreground" data-testid="load-balancer-domains-only">
+          This service answers only on these domains. Its <span className="font-mono">run.app</span> address does not answer from the internet.
+        </p>
       )}
 
       {data && data.domains.length > 0 && (

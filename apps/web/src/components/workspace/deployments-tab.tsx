@@ -63,6 +63,9 @@ function strategyLabel(strategy: DeploymentSourceConfig['buildStrategy']): strin
   return strategy === 'buildpacks' ? 'Buildpacks' : 'Dockerfile';
 }
 
+/** What deploys: a Managed Service or Job. */
+type Workload = ManagedResource & { resourceType: 'service' | 'job' };
+
 function Dot() {
   return <span aria-hidden="true" className="text-muted-foreground/50">·</span>;
 }
@@ -77,7 +80,7 @@ function Dot() {
  * (Settings → Git deployment); Jobs have no such control on their page yet, so it stays here.
  */
 function SourceForm({ resource, config, protectedName, onDone }: {
-  resource: ManagedResource; config: DeploymentSourceConfig | undefined; protectedName: string | undefined; onDone: () => void;
+  resource: Workload; config: DeploymentSourceConfig | undefined; protectedName: string | undefined; onDone: () => void;
 }) {
   const { environment, managed, refresh, notify } = useWorkspace();
   const [repo, setRepo] = useState(config?.repo ?? '');
@@ -299,7 +302,7 @@ function SourceForm({ resource, config, protectedName, onDone }: {
 /* ------------------------------------------------------------------ */
 
 function SourceRow({ resource, config, authorized, githubConnection, protectedName, latest, serving, onConfigure }: {
-  resource: ManagedResource;
+  resource: Workload;
   config: DeploymentSourceConfig | undefined;
   authorized: boolean;
   /** Whose GitHub connection the source uses. `other`: it keeps deploying, and this account cannot change it. */
@@ -616,9 +619,9 @@ function LoadingPanel({ label }: { label: string }) {
 export function DeploymentsTab() {
   const { deployments, deploymentHistoryCursor, deploymentProtectionNames, deploymentSources, environment, managed, liveItems, ready, resourceName, protectedEnvironment } = useWorkspace();
   const inspector = useInspector();
-  const [configuring, setConfiguring] = useState<ManagedResource | null>(null);
+  const [configuring, setConfiguring] = useState<Workload | null>(null);
   // Keeps the form on screen while the sheet animates closed.
-  const [shownConfiguring, setShownConfiguring] = useState<ManagedResource | null>(null);
+  const [shownConfiguring, setShownConfiguring] = useState<Workload | null>(null);
   const [filter, setFilter] = useState('');
   const [limit, setLimit] = useState(HISTORY_PAGE);
   const [older, setOlder] = useState<{ rows: Deployment[]; cursor?: string }>();
@@ -648,7 +651,7 @@ export function DeploymentsTab() {
   if (configuring && configuring !== shownConfiguring) setShownConfiguring(configuring);
 
   const workloads = managed
-    .filter(resource => resource.resourceType === 'service' || resource.resourceType === 'job')
+    .filter((resource): resource is Workload => resource.resourceType === 'service' || resource.resourceType === 'job')
     .sort((a, b) => a.name.localeCompare(b.name));
   const protectionFor = (resourceId: string) => deploymentProtectionNames?.[resourceId] ?? (protectedEnvironment ? environment.name : undefined);
   // Each source arrives with `githubConnection` from the deployments API (the database layer computes it).

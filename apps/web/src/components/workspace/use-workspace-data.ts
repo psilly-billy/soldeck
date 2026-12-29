@@ -193,12 +193,13 @@ export function useWorkspaceData({ target, base, targetPath, initialExternalReso
       const snapshot = await snapshotSource.poll(signal);
       if (signal.aborted) return;
       const { changes: nextChanges, ownershipChanges: nextOwnership, deployments: history, teardowns: nextTeardowns } = snapshot;
-      // The order the five lists of one kind gave: Services, Jobs, Databases, Secrets, Buckets.
-      const nextManaged = MANAGED_ORDER.flatMap(kind => snapshot.managed.filter(resource => resource.resourceType === kind));
+      // The order the workspace lists managed kinds: Services, Jobs, Databases, Secrets, Buckets, Topics.
+      const nextManaged = MANAGED_ORDER.flatMap(kind => snapshot.managed.filter(
+        (resource): resource is ManagedResource & { resourceType: typeof kind } => resource.resourceType === kind));
       for (const resource of nextManaged) {
         seenResources.current.set(resource.id, { name: resource.name, kind: resource.resourceType });
       }
-      keepIfEqual(setManaged, nextManaged);
+      keepIfEqual<ManagedResource[]>(setManaged, nextManaged);
       keepIfEqual(setChanges, nextChanges);
       keepIfEqual(setOwnershipChanges, nextOwnership);
       keepIfEqual(setDeployments, history.deployments);

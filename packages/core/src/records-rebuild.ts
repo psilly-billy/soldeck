@@ -170,6 +170,7 @@ const STATE_BLOCKS: Record<string, { type: string; kind: string; recordType: str
   'google_sql_database_instance.read_replicas': { type: 'google_sql_database_instance', kind: 'Cloud SQL read replica', recordType: 'database' },
   'google_secret_manager_secret.secrets': { type: 'google_secret_manager_secret', kind: 'secret', recordType: 'secret' },
   'google_storage_bucket.buckets': { type: 'google_storage_bucket', kind: 'Cloud Storage bucket', recordType: 'bucket' },
+  'google_pubsub_topic.topics': { type: 'google_pubsub_topic', kind: 'Pub/Sub topic', recordType: 'topic' },
 };
 
 interface TofuStateResource {

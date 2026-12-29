@@ -3,6 +3,7 @@ import { describePlanCosts } from '../cost-estimate';
 import type { OpenTofuEnvironment, OpenTofuExecutionPort, OpenTofuPlan, PlannedResource, StructuralRecoveryCommand, StructuralRecoveryResult } from '../managed-resources';
 import { fakeCreateLines, fakeKindLabel, fakeSettingLines } from './plan-setting-lines';
 import { StructuralRecoveryConflictError, serviceInvokers, serviceOwnUrlEnv } from '../managed-resources';
+import { TOPIC_PLAN_LABELS, topicEnvFor, topicPublishers, topicPullers, topicPushTargets, topicVariableWords } from '../topics';
 
 export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
   readonly plans: string[] = [];
@@ -110,12 +111,47 @@ export class FakeOpenTofuExecutionAdapter implements OpenTofuExecutionPort {
     for (const grant of grantsBefore) {
       if (!grantsAfter.has(grant)) { diffSummary.toDestroy++; lines.push(`- Delete Permission to call (Cloud Run invoker) Service ${grant}`); }
     }
+    // A topic's grants and subscriptions, named as the real preview names them: only for workloads that exist.
+    const topicItems = (list: Iterable<PlannedResource>) => {
+      const all = [...list];
+      const kinds = new Map(all.flatMap(resource => resource.resourceType === 'service' || resource.resourceType === 'job'
+        ? [[resource.spec.name, resource.resourceType === 'service' ? 'Service' : 'Job'] as const] : []));
+      const items = new Set<string>();
+      for (const resource of all) {
+        if (resource.resourceType !== 'topic') continue;
+        const topic = resource.spec.name;
+        const named = (name: string) => `${topic} for ${kinds.get(name)} ${name}`;
+        for (const name of topicPublishers(resource.spec)) if (kinds.has(name)) items.add(`${TOPIC_PLAN_LABELS.publisher} ${named(name)}`);
+        for (const { service } of topicPushTargets(resource.spec)) {
+          if (kinds.get(service) === 'Service') items.add(`${TOPIC_PLAN_LABELS.push} ${named(service)}`);
+        }
+        for (const name of topicPullers(resource.spec)) {
+          if (!kinds.has(name)) continue;
+          items.add(`${TOPIC_PLAN_LABELS.pull} ${named(name)}`);
+          items.add(`${TOPIC_PLAN_LABELS.puller} ${named(name)}`);
+        }
+      }
+      return items;
+    };
+    const topicItemsBefore = topicItems(previous?.values() ?? []);
+    const topicItemsAfter = topicItems(resources);
+    for (const item of topicItemsAfter) if (!topicItemsBefore.has(item)) { diffSummary.toAdd++; lines.push(`+ Create ${item}`); }
+    for (const item of topicItemsBefore) if (!topicItemsAfter.has(item)) { diffSummary.toDestroy++; lines.push(`- Delete ${item}`); }
     this.saved.set(environment.changeId, structuredClone({ environment, resources }));
     lines.push(`Plan: ${diffSummary.toAdd} to add, ${diffSummary.toChange} to change, ${diffSummary.toDestroy} to destroy.`);
     // As the real preview (service-env.ts): a new Service's variables set to its own address.
+    // And the variables a topic gives a workload, added or removed.
+    const topicSpecs = (list: Iterable<PlannedResource>) => [...list].flatMap(resource => resource.resourceType === 'topic' ? [resource.spec] : []);
     for (const { id, spec, resourceType } of resources) {
       const own = resourceType === 'service' && !previous?.has(id) ? serviceOwnUrlEnv(spec) : [];
-      if (own.length) lines.push(`Service ${spec.name}, environment variables: adds ${own.map(name => `${name} (the address of this service)`).join(', ')}.`);
+      if (resourceType !== 'service' && resourceType !== 'job') continue;
+      const was = previous?.has(id) ? topicEnvFor(spec.name, topicSpecs(previous.values())) : new Map();
+      const now = topicEnvFor(spec.name, topicSpecs(resources));
+      const adds = [...own.map(name => `${name} (the address of this service)`),
+        ...[...now].filter(([name]) => !was.has(name)).map(([name, topic]) => topicVariableWords(name, topic))];
+      const removes = [...was].filter(([name]) => !now.has(name)).map(([name, topic]) => topicVariableWords(name, topic));
+      const words = [adds.length ? `adds ${adds.join(', ')}` : '', removes.length ? `removes ${removes.join(', ')}` : ''].filter(Boolean);
+      if (words.length) lines.push(`${resourceType === 'service' ? 'Service' : 'Job'} ${spec.name}, environment variables: ${words.join('; ')}.`);
     }
     // The same cost lines as the real runner's preview.
     lines.push(...describePlanCosts(environment.appliedDatabaseWorkloads ?? [...previous?.values() ?? []], resources, environment.region));

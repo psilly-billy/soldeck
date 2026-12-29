@@ -25,6 +25,7 @@ export const NEW_RESOURCE_HINT: Record<ManageableKind, string> = {
   database: 'Managed PostgreSQL on Cloud SQL',
   secret: 'Versioned value in Secret Manager',
   bucket: 'Object storage on Cloud Storage',
+  topic: 'Pub/Sub topic for messages between services and jobs',
 };
 
 export function NewResourceMenu({ disconnected = false, variant = 'default', size = 'default' }: {

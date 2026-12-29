@@ -81,7 +81,8 @@ locals {
 
   # The project number, read only when a service gets an address (another service's or its own): it
   # is part of a service's address.
-  needs_project_number = length(local.service_invoker_bindings) > 0 || anytrue([for service in values(var.services) : length(service.own_url_env) > 0])
+  # A topic's push subscription sends to a service's address too (pubsub.tf).
+  needs_project_number = length(local.service_invoker_bindings) > 0 || anytrue([for service in values(var.services) : length(service.own_url_env) > 0]) || local.has_topic_push
   project_number       = one(data.google_project.current[*].number)
 
   # The address of each service a service may call, by variable name. The address is the service's
@@ -102,7 +103,7 @@ locals {
   }
 
   # Every variable name each service gets: plain, kept from outside Soldeck, bound Secrets, the
-  # addresses of the services it may call and its own address.
+  # addresses of the services it may call, its own address and its topics (pubsub.tf).
   service_env_names = {
     for id, service in var.services : id => concat(
       [for variable in service.env : variable.name],
@@ -110,6 +111,7 @@ locals {
       [for secret in values(local.injectable_secrets) : lookup(secret.variables, service.name, secret.env_name) if contains(secret.bound_workloads, service.name)],
       keys(local.service_url_env[id]),
       keys(local.own_url_env[id]),
+      keys(local.topic_env["service/${id}"]),
     )
   }
 
@@ -181,11 +183,13 @@ resource "google_service_account" "runtime" {
   }
 }
 
+# A service that answers only on its domains takes internal traffic and the load balancer's, so its
+# run.app address refuses requests from the internet while its domains keep working.
 resource "google_cloud_run_v2_service" "services" {
   for_each            = var.services
   name                = each.value.name
   location            = var.region
-  ingress             = each.value.ingress == "public" ? "INGRESS_TRAFFIC_ALL" : "INGRESS_TRAFFIC_INTERNAL_ONLY"
+  ingress             = each.value.ingress != "public" ? "INGRESS_TRAFFIC_INTERNAL_ONLY" : each.value.domains_only ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" : "INGRESS_TRAFFIC_ALL"
   deletion_protection = false
   labels              = local.labels
 
@@ -296,6 +300,14 @@ resource "google_cloud_run_v2_service" "services" {
           value = env.value
         }
       }
+      # The topics it publishes to and the subscriptions it pulls from (pubsub.tf). None: no block.
+      dynamic "env" {
+        for_each = local.topic_env["service/${each.key}"]
+        content {
+          name  = env.key
+          value = env.value
+        }
+      }
     }
 
     dynamic "vpc_access" {
@@ -317,7 +329,7 @@ resource "google_cloud_run_v2_service" "services" {
 
     precondition {
       condition     = length(local.service_env_names[each.key]) == length(toset(local.service_env_names[each.key]))
-      error_message = "A plain environment variable of service ${each.value.name} has the same name as a bound Secret, a variable set outside Soldeck, the address of a service it may call, or a variable that gets its own address. Rename the variable or unbind the Secret."
+      error_message = "A plain environment variable of service ${each.value.name} has the same name as a bound Secret, a variable set outside Soldeck, the address of a service it may call, a variable that gets its own address, or a topic variable. Rename the variable or unbind the Secret."
     }
   }
 
@@ -434,6 +446,14 @@ resource "google_cloud_run_v2_job" "jobs" {
                 }
               }
             }
+          }
+        }
+        # The topics it publishes to and the subscriptions it pulls from (pubsub.tf). None: no block.
+        dynamic "env" {
+          for_each = local.topic_env["job/${each.key}"]
+          content {
+            name  = env.key
+            value = env.value
           }
         }
       }

@@ -6,6 +6,7 @@ import type { BucketLifecycle, BucketSpec, DatabaseReadReplicaSpec, DatabaseSpec
 import type { ServiceSpec, WorkloadEnvVar } from './managed-resources';
 import type { AdoptionDependency, AdoptionLimitation, ServiceAdoptionSummary, ServiceNativeIdentity } from './resource-adoption';
 import type { StateBucketSource } from './state-location';
+import type { TopicPushTarget, TopicSpec } from './topics';
 
 /*
  * The records copy: one JSON object per environment, `soldeck/<org>/<env>/records.json`, in the
@@ -34,7 +35,7 @@ export const ENVIRONMENT_RECORDS_FORMAT = 'soldeck-environment-records';
  * of each version are pinned in tests/records-copy.test.ts, so a new field does not pass the
  * tests until this number is raised with it.
  */
-export const ENVIRONMENT_RECORDS_FORMAT_VERSION = 4;
+export const ENVIRONMENT_RECORDS_FORMAT_VERSION = 6;
 
 /** `soldeck/<org>/<env>/records.json` in the environment's state bucket. */
 export function environmentRecordsKey(scope: { organizationId: string; environmentId: string }): string {
@@ -54,8 +55,8 @@ export function noRecordsBucketMessage(options: { fake?: boolean } = {}): string
       + "project's records bucket (or creates one if there is none) and saves the copy then.";
 }
 
-export type RecordedResourceType = 'service' | 'job' | 'database' | 'secret' | 'bucket';
-export const RECORDED_RESOURCE_TYPES: readonly RecordedResourceType[] = ['service', 'job', 'database', 'secret', 'bucket'];
+export type RecordedResourceType = 'service' | 'job' | 'database' | 'secret' | 'bucket' | 'topic';
+export const RECORDED_RESOURCE_TYPES: readonly RecordedResourceType[] = ['service', 'job', 'database', 'secret', 'bucket', 'topic'];
 export type RecordedResourceStatus = 'pending' | 'healthy' | 'failed';
 const RESOURCE_STATUSES: readonly RecordedResourceStatus[] = ['pending', 'healthy', 'failed'];
 
@@ -195,7 +196,7 @@ const SERVICE_SPEC_SHAPE: ShapeOf<ServiceSpec> = {
   externalDatabaseIds: 'strings', name: 'string', port: 'number', cpuPreset: 'string', memoryPreset: 'string',
   maxConcurrency: 'number', requestTimeoutSeconds: 'number', minInstances: 'number', maxInstances: 'number',
   ingress: 'string', allowUnauthenticated: 'boolean', env: { array: { object: ENV_VAR_SHAPE } }, invokers: 'strings',
-  ownUrlEnv: 'strings', cpuAlwaysAllocated: 'boolean', domains: 'strings', dnsZone: 'string',
+  ownUrlEnv: 'strings', cpuAlwaysAllocated: 'boolean', domains: 'strings', dnsZone: 'string', domainsOnly: 'boolean',
   computeDriver: 'string',
 };
 
@@ -230,8 +231,15 @@ const BUCKET_SPEC_SHAPE: ShapeOf<BucketSpec> = {
   publicAccessPrevention: 'string', lifecycle: { object: LIFECYCLE_SHAPE },
 };
 
+const TOPIC_PUSH_SHAPE: ShapeOf<TopicPushTarget> = { service: 'string', path: 'string' };
+
+const TOPIC_SPEC_SHAPE: ShapeOf<TopicSpec> = {
+  name: 'string', publishers: 'strings', push: { array: { object: TOPIC_PUSH_SHAPE } }, pullers: 'strings',
+};
+
 const SPEC_SHAPES: Record<RecordedResourceType, Record<string, Shape>> = {
   service: SERVICE_SPEC_SHAPE, job: JOB_SPEC_SHAPE, database: DATABASE_SPEC_SHAPE, secret: SECRET_SPEC_SHAPE, bucket: BUCKET_SPEC_SHAPE,
+  topic: TOPIC_SPEC_SHAPE,
 };
 
 /**

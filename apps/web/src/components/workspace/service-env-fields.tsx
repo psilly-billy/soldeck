@@ -31,12 +31,14 @@ export function serviceEnvProblem(rows: readonly KeyValueRow[], secretEnvNames?:
   return clash ? secretEnvClash.variable(clash.name, secretEnvNames!.get(clash.name)!) : null;
 }
 
-export function ServiceEnvFields({ rows, onChange, disabled, ownUrlEnv = [] }: {
+export function ServiceEnvFields({ rows, onChange, disabled, ownUrlEnv = [], topicEnv = [] }: {
   rows: KeyValueRow[];
   onChange: (rows: KeyValueRow[]) => void;
   disabled: boolean;
   /** Variables Soldeck sets to the service's own address (`ownUrlEnv`): shown, not editable. */
   ownUrlEnv?: readonly string[];
+  /** Variables Soldeck sets from Pub/Sub topics: shown, not editable. */
+  topicEnv?: readonly string[];
 }) {
   return (
     <>
@@ -62,6 +64,12 @@ export function ServiceEnvFields({ rows, onChange, disabled, ownUrlEnv = [] }: {
       <p className="text-xs leading-relaxed text-muted-foreground" data-testid="own-url-env">
         Set by Soldeck to this service&apos;s address (https://{'<name>-<project number>.<region>'}.run.app), not editable here:{' '}
         <span className="break-all font-mono text-foreground">{ownUrlEnv.join(', ')}</span>.
+      </p>
+    )}
+    {topicEnv.length > 0 && (
+      <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2" data-testid="service-topic-env">
+        Set by Soldeck from Pub/Sub topics, not editable here:{' '}
+        <span className="break-all font-mono text-foreground">{topicEnv.join(', ')}</span>.
       </p>
     )}
     </>

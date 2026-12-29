@@ -4,8 +4,13 @@ import type { ManageableResourceType } from './external-resources';
 import type { BucketSpec, DatabaseSpec, JobSpec, SecretMetadata } from './managed-extras';
 import type { ProtectionTier } from './applications';
 import type { CloudSqlInstanceDeletion } from './database-deletion';
+import type { TopicSpec } from './topics';
 
-export type ManagedResourceType = ManageableResourceType;
+/**
+ * Every kind Soldeck creates in an environment. A topic is not among the kinds discovery lists and
+ * compares (`MANAGEABLE_RESOURCE_TYPES`): Soldeck neither lists nor adopts topics it did not create.
+ */
+export type ManagedResourceType = ManageableResourceType | 'topic';
 export type ComputeDriver = 'cloud_run';
 export const cpuPresets = ['1', '2'] as const;
 export const memoryPresets = ['512Mi', '1Gi', '2Gi', '4Gi'] as const;
@@ -56,6 +61,13 @@ export interface ServiceSpec {
    * need it: without it their timers and database connections stall between requests.
    */
   cpuAlwaysAllocated?: boolean;
+  /**
+   * The service answers only through its domains: Cloud Run accepts internal traffic and traffic
+   * from a load balancer, so the run.app address refuses requests from the internet. Missing means
+   * false. Needs at least one domain and no `invokers`: a caller is given the run.app address,
+   * which would stop answering it. A save that leaves `domains` out keeps this with them.
+   */
+  domainsOnly?: boolean;
   /**
    * Domains the environment's HTTPS load balancer serves for this service: lowercase host names,
    * sorted. Missing means none. Any domain in an environment makes Soldeck create one global
@@ -117,17 +129,24 @@ export function withKeptOwnUrlEnv(spec: ServiceSpec, input: unknown, stored: unk
 
 /**
  * The spec a save stores: when the request leaves `domains` out (a deploy, a Blueprint's setup, an
- * older client), the stored domains and their DNS zone are kept, so only the service form, which
- * always sends them, can take a domain off the load balancer. An explicit list, empty included,
- * replaces them. Checked again with the request's other settings, so a save that would make the
- * service Internal while it has a domain is refused.
+ * older client), the stored domains, their DNS zone and whether the service answers only on them
+ * are kept, so only the service form, which always sends them, can take a domain off the load
+ * balancer. An explicit list, empty included, replaces them, and `domainsOnly` then comes from the
+ * same request. Checked again with the request's other settings, so a save that would make the
+ * service Internal while it has a domain, or give callers to a service that answers only on its
+ * domains, is refused.
  */
 export function withKeptDomains(spec: ServiceSpec, input: unknown, stored: unknown): ServiceSpec {
   const sent = input && typeof input === 'object' && (input as { domains?: unknown }).domains !== undefined;
   const kept = serviceLoadBalancerDomains(stored);
   if (sent || !kept.length) return spec;
   const zone = (stored as { dnsZone?: unknown }).dnsZone;
-  return parseServiceSpec({ ...spec, domains: kept, ...(typeof zone === 'string' && zone ? { dnsZone: zone } : {}) });
+  return parseServiceSpec({
+    ...spec,
+    domains: kept,
+    ...(typeof zone === 'string' && zone ? { dnsZone: zone } : {}),
+    ...(serviceDomainsOnly(stored) ? { domainsOnly: true } : {}),
+  });
 }
 
 /** The services that may call a Service spec (its `invokers`), or none. */
@@ -490,6 +509,7 @@ export type PlannedResource = { id: string } & (
   | { resourceType: 'secret'; spec: SecretMetadata }
   | { resourceType: 'bucket'; spec: BucketSpec }
   | { resourceType: 'job'; spec: JobSpec }
+  | { resourceType: 'topic'; spec: TopicSpec }
 );
 
 export interface ResolvedExternalDatabaseBinding {
@@ -739,6 +759,7 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
   }
   const domains = parseLoadBalancerDomains((input as { domains?: unknown }).domains, ingress);
   const dnsZone = parseDnsZone((input as { dnsZone?: unknown }).dnsZone, domains);
+  const domainsOnly = parseDomainsOnly((input as { domainsOnly?: unknown }).domainsOnly, domains, invokers, ownUrlEnv);
   return {
     ...(externalDatabaseIds === undefined ? {} : { externalDatabaseIds }),
     ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
@@ -757,8 +778,43 @@ export function parseServiceSpec(input: unknown): ServiceSpec {
     // Stored only when there are some, so specs stored before these fields existed compare equal.
     ...(domains ? { domains } : {}),
     ...(dnsZone ? { dnsZone } : {}),
+    // Stored only when true, so specs stored before this field existed compare equal.
+    ...(domainsOnly ? { domainsOnly: true } : {}),
     computeDriver,
   };
+}
+
+/** The message when a service that answers only on its domains would have services that may call it. */
+export const DOMAINS_ONLY_WITH_INVOKERS = 'A service that only answers on its domains cannot have services that may call it: '
+  + 'they call its run.app address, which would stop answering them. Remove the services that may call it, '
+  + 'or turn off answering only on its domains.';
+
+/** The message when a service that answers only on its domains has variables holding its own run.app address. */
+export const DOMAINS_ONLY_WITH_OWN_ADDRESS = 'This service gives its own run.app address to itself in a variable '
+  + '(its Blueprint set that up), and that address would stop answering from the internet. '
+  + 'Leave answering only on its domains turned off for this service.';
+
+/**
+ * Whether the service answers only on its domains. It needs a domain to be reachable at all;
+ * services that may call it are given its run.app address, which then refuses them; and a service
+ * told its own run.app address (`ownUrlEnv`) hands that address to the outside world, as n8n does
+ * for its webhooks. All three are refused.
+ */
+function parseDomainsOnly(
+  input: unknown, domains: readonly string[] | undefined, invokers: readonly string[] | undefined, ownUrlEnv: readonly string[] | undefined,
+): boolean {
+  if (input === undefined || input === null) return false;
+  if (typeof input !== 'boolean') throw new InvalidManagedResource('Set domainsOnly to true or false.');
+  if (!input) return false;
+  if (!domains?.length) throw new InvalidManagedResource('A service that only answers on its domains needs at least one domain.');
+  if (invokers?.length) throw new InvalidManagedResource(DOMAINS_ONLY_WITH_INVOKERS);
+  if (ownUrlEnv?.length) throw new InvalidManagedResource(DOMAINS_ONLY_WITH_OWN_ADDRESS);
+  return true;
+}
+
+/** Whether a Service spec answers only on its domains (its `domainsOnly`). */
+export function serviceDomainsOnly(spec: unknown): boolean {
+  return Boolean(spec && typeof spec === 'object' && (spec as { domainsOnly?: unknown }).domainsOnly === true);
 }
 
 /**

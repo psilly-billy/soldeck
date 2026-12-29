@@ -237,3 +237,109 @@ run "reject_invalid_domain_and_zone_without_domain" {
 
   expect_failures = [var.services]
 }
+
+run "domains_only_lets_only_the_load_balancer_in" {
+  command = plan
+
+  variables {
+    services = {
+      web = {
+        name          = "web"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "public"
+        domains       = ["example.com"]
+        domains_only  = true
+      }
+      api = {
+        name          = "api"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "public"
+        domains       = ["api.example.com"]
+      }
+      worker = {
+        name          = "worker"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "private"
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.services["web"].ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" &&
+      google_cloud_run_v2_service.services["api"].ingress == "INGRESS_TRAFFIC_ALL" &&
+      google_cloud_run_v2_service.services["worker"].ingress == "INGRESS_TRAFFIC_INTERNAL_ONLY"
+    )
+    error_message = "Only a service that answers only on its domains takes internal and load balancer traffic; the others keep their ingress."
+  }
+
+  assert {
+    condition     = toset(keys(google_compute_backend_service.lb)) == toset(["web", "api"])
+    error_message = "A service that answers only on its domains is still served by the load balancer."
+  }
+}
+
+run "reject_domains_only_without_a_domain" {
+  command = plan
+
+  variables {
+    services = {
+      web = {
+        name          = "web"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "public"
+        domains_only  = true
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "reject_domains_only_with_invokers" {
+  command = plan
+
+  variables {
+    services = {
+      web = {
+        name          = "web"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "public"
+        domains       = ["example.com"]
+        domains_only  = true
+        invokers      = ["api"]
+      }
+      api = {
+        name          = "api"
+        port          = 8080
+        cpu           = "1"
+        memory        = "512Mi"
+        min_instances = 0
+        max_instances = 3
+        ingress       = "public"
+      }
+    }
+  }
+
+  expect_failures = [var.services]
+}

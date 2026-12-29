@@ -21,6 +21,7 @@ import {
   createSummaryLine, databaseFlagLine, envChangeLine, labelLine, lifecycleRuleLines, lifecycleRuleWords, otherSettingsLine,
   oneLine, settingChangeLine, settingValue, SETTING_LINE_INDENT, SETTING_WORDS, type SettingName, type SettingWords,
 } from '../../../packages/core/src/setting-change-words';
+import { topicVariableWords } from '../../../packages/core/src/topics';
 
 type Value = unknown;
 type Block = Record<string, Value>;
@@ -239,6 +240,35 @@ export const FIELDS: Record<string, Record<string, Field>> = {
   google_secret_manager_secret_iam_member: { secret_id: ['name', names], role: 'role', member: 'member' },
   google_storage_bucket_iam_member: { bucket: 'name', role: 'role', member: 'member' },
   google_project_iam_member: { role: 'role', member: 'member' },
+  google_pubsub_topic: {
+    name: 'name', message_retention_duration: 'topicRetention', kms_key_name: 'encryptionKey', schema_settings: 'schema',
+    message_storage_policy: 'storagePolicy', ingestion_data_source_settings: 'ingestion', message_transforms: 'messageTransforms',
+  },
+  google_pubsub_subscription: {
+    name: 'name',
+    topic: ['topic', names],
+    ack_deadline_seconds: 'ackDeadline',
+    message_retention_duration: 'messageRetention',
+    retain_acked_messages: 'retainAcked',
+    'expiration_policy.ttl': 'idleExpiry',
+    'retry_policy.minimum_backoff': 'retryMinimumBackoff',
+    'retry_policy.maximum_backoff': 'retryMaximumBackoff',
+    'push_config.push_endpoint': 'pushEndpoint',
+    'push_config.oidc_token.service_account_email': ['pushAccount', serviceAccountName],
+    'push_config.oidc_token.audience': 'pushAudience',
+    'push_config.attributes': 'pushOptions',
+    'push_config.no_wrapper': 'pushOptions',
+    dead_letter_policy: 'deadLetter',
+    filter: 'messageFilter',
+    enable_message_ordering: 'messageOrdering',
+    enable_exactly_once_delivery: 'exactlyOnce',
+    bigquery_config: 'exportTarget',
+    cloud_storage_config: 'exportTarget',
+    message_transforms: 'messageTransforms',
+  },
+  google_pubsub_topic_iam_member: { topic: ['name', names], role: 'role', member: 'member' },
+  google_pubsub_subscription_iam_member: { subscription: ['name', names], role: 'role', member: 'member' },
+  google_service_account_iam_member: { service_account_id: ['name', names], role: 'role', member: 'member' },
 };
 
 /**
@@ -335,6 +365,7 @@ const CREATE_SUMMARY: Record<string, string[]> = {
   google_compute_global_address: ['prefix_length'],
   google_compute_managed_ssl_certificate: ['managed.domains'],
   google_dns_record_set: ['managed_zone'],
+  google_pubsub_subscription: ['push_config.push_endpoint'],
 };
 
 interface FieldReader {
@@ -498,6 +529,9 @@ function envWords(name: string, was: Value, now: Value): string {
     return `${name} (no longer from a Secret)`;
   }
   if (name === 'SOLDECK_EXTERNAL_DATABASES') return `${name} (the external databases it connects to)`;
+  // A topic's name has no underscores, so the variable gives it back (topics.ts).
+  const topic = /^SOLDECK_(TOPIC|SUBSCRIPTION)_([A-Z0-9_]+)$/.exec(name);
+  if (topic) return topicVariableWords(name, { topic: topic[2]!.toLowerCase().replace(/_/g, '-'), kind: topic[1] === 'TOPIC' ? 'topic' : 'subscription' });
   return name;
 }
 
@@ -739,6 +773,8 @@ function createLines(change: PlanResourceChange): string[] {
     // leaves out: Google picks its default. Only a value set but not yet known reads "known after the change".
     const parent = path.includes('.') ? path.slice(0, path.lastIndexOf('.')) : null;
     if (parent && maskAt(unknown, parent) === true && pick(after, parent) === undefined) return [];
+    // Only a private range has a size. A public address (the load balancer's) is one address.
+    if (field.setting === 'rangeSize' && pick(after, 'address_type') !== 'INTERNAL') return [];
     const value = field.read(pick(after, path));
     // CPU allocation is named only when it is not Cloud Run's default (CPU only while handling requests).
     if (field.setting === 'cpuAllocation' && value !== false) return [];

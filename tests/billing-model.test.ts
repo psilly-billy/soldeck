@@ -38,6 +38,7 @@ describe('billing-model helpers', () => {
         resourceAncestors: ['folders/123'],
       },
       consoleUrl: 'https://console.cloud.google.com/billing',
+      etag: null, emailProjectOwners: false, editable: false, deletable: false,
     })).toEqual(['1 service filter', 'Credits: INCLUDE_ALL_CREDITS', '1 ancestor filter', '1 label filter']);
   });
 });

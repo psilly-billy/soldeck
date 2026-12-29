@@ -65,6 +65,10 @@ variable "services" {
     # service is created in it, pointing at the load balancer's address. Null: the person creates
     # the records where the domain's DNS is hosted.
     dns_zone = optional(string)
+    # The service answers only on its domains: Cloud Run ingress accepts internal traffic and the
+    # load balancer, so the run.app address refuses requests from the internet. Needs a domain, and
+    # no invokers: a caller is given the run.app address, which would refuse it.
+    domains_only = optional(bool, false)
     # Names of other services of this Environment that may call this one. Each one's runtime
     # service account gets roles/run.invoker on this service only, and the address of this service
     # in SOLDECK_SERVICE_URL_<NAME>. Requires public ingress: internal ingress refuses calls from
@@ -110,6 +114,16 @@ variable "services" {
       && length(flatten([for service in values(var.services) : tolist(service.domains)])) <= 15
     )
     error_message = "A domain belongs to one service, and an environment's load balancer serves at most 15 domains."
+  }
+
+  validation {
+    condition     = alltrue([for service in values(var.services) : !service.domains_only || length(service.domains) > 0])
+    error_message = "A service that answers only on its domains needs at least one domain."
+  }
+
+  validation {
+    condition     = alltrue([for service in values(var.services) : !service.domains_only || length(service.invokers) == 0])
+    error_message = "A service that answers only on its domains cannot have invokers: they call its run.app address, which would refuse them."
   }
 
   validation {
@@ -389,5 +403,54 @@ variable "buckets" {
       )
     ])
     error_message = "Bucket public access prevention must be enforced or inherited, labels must not use reserved soldeck/goog/managed-by keys, and lifecycle limits must be in range (noncurrent version limits need versioning)."
+  }
+}
+
+# Pub/Sub topics (pubsub.tf), by Soldeck resource id. Workloads are named as in Soldeck: a name that
+# is not a service (push) or a service or job (publishers, pullers) of this environment makes nothing.
+variable "topics" {
+  type = map(object({
+    name       = string
+    publishers = optional(set(string), [])
+    push = optional(list(object({
+      service = string
+      path    = optional(string, "/")
+    })), [])
+    pullers = optional(set(string), [])
+  }))
+  default = {}
+
+  validation {
+    condition = length(var.topics) <= 20 && alltrue([
+      for topic in values(var.topics) : (
+        can(regex("^[a-z]([a-z0-9-]{0,46}[a-z0-9])?$", topic.name)) && length(topic.name) >= 3 && !startswith(topic.name, "goog")
+      )
+    ])
+    error_message = "An environment has at most 20 topics, each named with 3 to 48 lowercase letters, numbers or hyphens, starting with a letter, ending with a letter or number, and not starting with goog."
+  }
+
+  validation {
+    condition     = length([for topic in values(var.topics) : topic.name]) == length(toset([for topic in values(var.topics) : topic.name]))
+    error_message = "Topic names must be unique within the environment."
+  }
+
+  validation {
+    condition = alltrue([
+      for topic in values(var.topics) : (
+        length(topic.publishers) <= 20 && length(topic.push) <= 5 && length(topic.pullers) <= 5
+        && length(topic.push) == length(toset([for target in topic.push : target.service]))
+        && alltrue([for name in concat(tolist(topic.publishers), tolist(topic.pullers), [for target in topic.push : target.service]) : can(regex("^[a-z]([a-z0-9-]{0,46}[a-z0-9])?$", name))])
+      )
+    ])
+    error_message = "A topic has at most 20 publishers, 5 services it pushes to (each once) and 5 pullers, named as services and jobs are."
+  }
+
+  validation {
+    condition = alltrue([
+      for topic in values(var.topics) : alltrue([
+        for target in topic.push : startswith(target.path, "/") && length(target.path) <= 200 && !can(regex("[?#[:space:][:cntrl:]]", target.path))
+      ])
+    ])
+    error_message = "A push path starts with /, has at most 200 characters, and has no ? or # or spaces."
   }
 }

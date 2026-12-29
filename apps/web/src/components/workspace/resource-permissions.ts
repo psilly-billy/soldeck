@@ -4,10 +4,10 @@
  * appear here: an unchecked one would always read as missing. `null` means Soldeck can't tell in
  * advance (for example bucket settings, which Google decides per bucket), so nothing is disabled.
  */
-import { NETWORK_CLEANUP_PERMISSION } from '../../../../../packages/core/src/gcp-permissions';
+import { NETWORK_CLEANUP_PERMISSION, PUBSUB_TOPIC_PERMISSION } from '../../../../../packages/core/src/gcp-permissions';
 import type { ManageableKind, ResourceKind } from './model';
 
-export { NETWORK_CLEANUP_PERMISSION };
+export { NETWORK_CLEANUP_PERMISSION, PUBSUB_TOPIC_PERMISSION };
 
 export const CREATE_PERMISSION: Record<ManageableKind, string> = {
   service: 'run.services.create',
@@ -15,6 +15,7 @@ export const CREATE_PERMISSION: Record<ManageableKind, string> = {
   database: 'cloudsql.instances.create',
   secret: 'secretmanager.secrets.create',
   bucket: 'storage.buckets.create',
+  topic: PUBSUB_TOPIC_PERMISSION,
 };
 
 export const UPDATE_PERMISSION: Record<ResourceKind, string | null> = {
@@ -23,6 +24,7 @@ export const UPDATE_PERMISSION: Record<ResourceKind, string | null> = {
   database: 'cloudsql.instances.update',
   secret: null,
   bucket: null,
+  topic: PUBSUB_TOPIC_PERMISSION,
   // Soldeck never changes a schedule made outside it.
   schedule: null,
 };
@@ -33,6 +35,7 @@ export const DELETE_PERMISSION: Record<ResourceKind, string> = {
   database: 'cloudsql.instances.delete',
   secret: 'secretmanager.secrets.delete',
   bucket: 'storage.buckets.delete',
+  topic: PUBSUB_TOPIC_PERMISSION,
   // A Cloud Scheduler job made outside Soldeck: listed, and deleted through "Delete from Google Cloud".
   schedule: 'cloudscheduler.jobs.delete',
 };

@@ -14,6 +14,8 @@ import {
 } from '../../core/src/managed-edits';
 import { InvalidManagedResource, ManagedResourceNotFound, serviceOwnUrlEnv, type ManagedResource } from '../../core/src/managed-resources';
 import { managedResources } from './managed-resources';
+import { assertTopicLimit, assertTopicWorkloads } from './internal/topic-records';
+import { parseTopicSpec, type TopicSpec } from '../../core/src/topics';
 import { secretValueWrites } from './managed-extras-secret-value';
 import { findBucket } from './buckets';
 import { bucketDeleteWarning, countBuckets, type CountedBucket } from './bucket-deletion-contents';
@@ -59,7 +61,7 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
    * An edit that matches what is stored and applied changes nothing, so it creates no structural
    * change. Only a healthy resource counts: a failed one may be re-planned with the same spec.
    */
-  async function unchangedEdit(environmentId: string, resourceType: 'bucket' | 'job', name: string,
+  async function unchangedEdit(environmentId: string, resourceType: 'bucket' | 'job' | 'topic', name: string,
     parse: (previous: Record<string, unknown>) => object) {
     if (!isUuid(environmentId)) return null;
     await assertReachable(environmentId);
@@ -280,6 +282,24 @@ export function managedExtras(pool: Pool, boss: PgBoss, scope: string | ActorCon
         assertEditRisksConfirmed(bucketEditRisks(spec, existing
           ? [existing.spec as Partial<BucketSpec>, existing.appliedSpec as Partial<BucketSpec> | null]
           : []), confirmed);
+        return spec;
+      }, undefined, { confirmOverrides });
+    },
+
+    /**
+     * Creates a Topic, or edits it in place (same name). Every workload newly named on it must be a
+     * service or job Soldeck created in this Environment (`assertTopicWorkloads`), and an Environment
+     * has at most `TOPIC_LIMITS.maxTopicsPerEnvironment` topics. The variables it gives its publishers and
+     * pullers are set by the same change.
+     */
+    async upsertTopic(environmentId: string, input: unknown, confirmOverrides?: ReadonlySet<string>) {
+      const spec = parseTopicSpec(input);
+      const unchanged = await unchangedEdit(environmentId, 'topic', spec.name, () => spec);
+      if (unchanged) return unchanged;
+      return resources.upsertResource(environmentId, 'topic', spec.name, null, async (environment, existing) => {
+        if (!existing) await assertTopicLimit(pool, organizationId, environment.id, spec.name);
+        await assertTopicWorkloads(pool, organizationId, environment.id, spec,
+          (existing?.spec ?? existing?.appliedSpec) as Partial<TopicSpec> | undefined);
         return spec;
       }, undefined, { confirmOverrides });
     },

@@ -47,7 +47,7 @@ export interface CostedChange {
 }
 
 const KIND: Record<CostedResource['resourceType'], string> = {
-  service: 'service', job: 'job', database: 'database', secret: 'secret', bucket: 'bucket',
+  service: 'service', job: 'job', database: 'database', secret: 'secret', bucket: 'bucket', topic: 'topic',
 };
 
 function priced(resource: CostedResource | null, region: string): ResourceCost | null {

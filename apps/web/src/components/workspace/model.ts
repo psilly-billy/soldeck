@@ -25,7 +25,7 @@ export { cpuPresets, memoryPresets } from '../../../../../packages/core/src/mana
 import { undoesOutsideChanges } from '../../../../../packages/core/src/managed-resources';
 export { bucketStorageClasses, databaseTiers } from '../../../../../packages/core/src/managed-extras';
 
-export type ResourceKind = 'service' | 'job' | 'database' | 'secret' | 'bucket' | 'schedule';
+export type ResourceKind = 'service' | 'job' | 'database' | 'secret' | 'bucket' | 'topic' | 'schedule';
 /** Kinds Soldeck can create and change. A `schedule` (a Cloud Scheduler job made outside Soldeck) is only listed and deleted. */
 export type ManageableKind = Exclude<ResourceKind, 'schedule'>;
 export type ResourceOrigin = 'managed' | 'external';
@@ -39,6 +39,7 @@ export const RESOURCE_KINDS: Record<ResourceKind, {
   database: { label: 'Database', plural: 'Databases', path: 'databases', gcpName: 'Cloud SQL instance', group: 'data' },
   secret: { label: 'Secret', plural: 'Secrets', path: 'secrets', gcpName: 'Secret Manager secret', group: 'data' },
   bucket: { label: 'Bucket', plural: 'Buckets', path: 'buckets', gcpName: 'Cloud Storage bucket', group: 'data' },
+  topic: { label: 'Topic', plural: 'Topics', path: 'topics', gcpName: 'Pub/Sub topic', group: 'data' },
   schedule: { label: 'Schedule', plural: 'Schedules', path: 'schedules', gcpName: 'Cloud Scheduler job', group: 'workloads' },
 };
 
@@ -183,7 +184,7 @@ export function unifyResources(
   }
 
   const managedRows = managed
-    .filter(resource => !resource.releasedAt)
+    .filter((resource): resource is ManagedResource & { resourceType: ResourceKind } => !resource.releasedAt)
     .map((resource): WorkspaceResource => {
       const change = latestChange.get(resource.id);
       const adopted = Boolean(resource.adoption);
@@ -439,7 +440,7 @@ export interface ResourceNameLookup {
 
 /** Best-effort resource kind from plan text such as `+ Create Service web` or `- Delete Bucket 0`. */
 function kindFromPlan(planOutput: string | null): ResourceKind | null {
-  const match = planOutput?.match(/^[+~-]\s*(?:Create |Update |Delete )?(Service|Job|Database|Secret|Bucket)\b(?! Account)/im);
+  const match = planOutput?.match(/^[+~-]\s*(?:Create |Update |Delete )?(Service|Job|Database|Secret|Bucket|Topic)\b(?! Account)/im);
   return match ? (match[1].toLowerCase() as ResourceKind) : null;
 }
 

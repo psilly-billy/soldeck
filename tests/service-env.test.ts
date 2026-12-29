@@ -241,6 +241,30 @@ describe('the change preview of a Service', () => {
       .toEqual([]);
   });
 
+  it('takes the ingress of a service that answers only on its domains as Soldeck\'s own, and names a real difference plainly', () => {
+    const domainsOnly = service({ ingress: 'public', domains: ['example.com'], domainsOnly: true });
+    const live = (ingress: string) => ({ ...cloudRun([]), ingress });
+    // Cloud Run reports internal and load balancer traffic: that is what Soldeck set.
+    expect(describeServiceChanges(planView(live('INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER'), live('INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER')),
+      [domainsOnly], [domainsOnly])).toMatchObject({ lines: [], outsideChanges: [] });
+    // Opened to all traffic outside Soldeck: named, in plain words, and set back.
+    expect(describeServiceChanges(planView(live('INGRESS_TRAFFIC_ALL'), live('INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER')),
+      [domainsOnly], [domainsOnly]).outsideChanges).toEqual([
+      'Service api: ingress is all traffic (reachable from the internet) in Google Cloud, changed outside Soldeck. '
+        + 'This change sets it to only through its domains (the load balancer).',
+    ]);
+    // The other way round, for a service that answers on its run.app address too.
+    const everywhere = service({ ingress: 'public', domains: ['example.com'] });
+    expect(describeServiceChanges(planView(live('INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER'), live('INGRESS_TRAFFIC_ALL')),
+      [everywhere], [everywhere]).outsideChanges).toEqual([
+      'Service api: ingress is only through its domains (the load balancer) in Google Cloud, changed outside Soldeck. '
+        + 'This change sets it to all traffic (reachable from the internet).',
+    ]);
+    // Turning it on in Soldeck is the person's own change, not one made outside Soldeck.
+    expect(describeServiceChanges(planView(live('INGRESS_TRAFFIC_ALL'), live('INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER')),
+      [domainsOnly], [everywhere]).outsideChanges).toEqual([]);
+  });
+
   it('says nothing about a Service whose live settings match Soldeck\'s', () => {
     const applied = [service()];
     expect(describeServiceChanges(planView(cloudRun([]), cloudRun([])), [service()], applied))

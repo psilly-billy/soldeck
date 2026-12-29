@@ -87,7 +87,8 @@ export class FakeCloudAuditAdapter implements CloudAuditPort {
       return structuredClone(configured);
     }
 
-    const managedItems: CloudAuditItem[] = context.managedResources.map(resource => ({
+    // The project scan lists no topics, as the real one does not.
+    const managedItems: CloudAuditItem[] = context.managedResources.flatMap(resource => resource.resourceType === 'topic' ? [] : [{
       resourceType: resource.resourceType,
       nativeName: resource.name,
       region: context.defaultRegion,
@@ -97,7 +98,7 @@ export class FakeCloudAuditAdapter implements CloudAuditPort {
       estimatedMonthlyUsd: resource.resourceType === 'database' ? 45 : resource.resourceType === 'service' ? 12 : 2,
       environmentId: resource.environmentId,
       notes: resource.status === 'failed' ? 'Managed Resource is in failed state and may have partial drift.' : undefined,
-    }));
+    }]);
 
     const externalItems: CloudAuditItem[] = context.externalResources.map(resource => ({
       resourceType: resource.resourceType,

@@ -1,5 +1,13 @@
-import { billingAccountBudgetsConsoleUrl, type BillingApiError, type BillingBudget, type CloudAuditItem } from '@soldeck/core';
+import {
+  billingAccountBudgetsConsoleUrl, type BillingApiError, type BillingBudget, type BillingGuidance,
+  type CloudAuditItem, type CloudTargetBilling,
+} from '@soldeck/core';
 import { fetchWhenFree } from '@/lib/change-queue';
+
+export interface BudgetMutationResponse {
+  budget: BillingBudget | null;
+  billing: CloudTargetBilling;
+}
 
 export class BillingClientError extends Error {
   constructor(
@@ -7,6 +15,7 @@ export class BillingClientError extends Error {
     readonly status: number,
     readonly code: string | null,
     readonly retryAfterSeconds: number | null,
+    readonly guidance: BillingGuidance | null = null,
   ) {
     super(message);
     this.name = 'BillingClientError';
@@ -34,6 +43,9 @@ export async function billingRequestJson<T>(url: string, init?: RequestInit): Pr
     const retryAfter = typeof body.retryAfterSeconds === 'number'
       ? body.retryAfterSeconds
       : Number.isFinite(headerRetry) && headerRetry > 0 ? headerRetry : null;
+    const guidance = body.guidance && typeof body.guidance === 'object' && typeof body.guidance.message === 'string'
+      ? body.guidance
+      : null;
     throw new BillingClientError(
       typeof body.error === 'string' && body.error.trim()
         ? body.error
@@ -41,6 +53,7 @@ export async function billingRequestJson<T>(url: string, init?: RequestInit): Pr
       response.status,
       typeof body.code === 'string' ? body.code : null,
       retryAfter,
+      guidance,
     );
   }
   return payload as T;

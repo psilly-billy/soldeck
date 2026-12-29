@@ -53,6 +53,7 @@ Find the page you need: start from the path for what you want to do, or look a p
 | [Create and run databases](databases.md) | Cloud SQL for PostgreSQL: creating, connecting, users, backups, restore, clone, replicas, deleting |
 | [Create and manage buckets](buckets.md) | Cloud Storage buckets: creating, giving a service access, emptying and deleting |
 | [Store and use secrets](secrets.md) | Secret Manager secrets: creating, setting and rotating a value, how a value reaches a service |
+| [Pub/Sub topics](topics.md) | Pub/Sub topics: creating, publishers, push and pull delivery, variables and fixed settings |
 | [See and change who has access to a project](access.md) | Who has access to a project, roles and service accounts |
 | [Turn Google Cloud APIs on and off](apis.md) | The project's Google Cloud APIs, and the ones Soldeck turns on by itself |
 | [Check what your project costs](billing-and-cost.md) | The cost scan estimate, budgets, and where to see actual spend |
@@ -135,6 +136,9 @@ Short records of why Soldeck is built the way it is.
 | [ADR 0021](adr/0021-blueprint-database-setup.md) | A Blueprint with a database creates its database user and fills its secrets once the instance exists, then connects the main service in one follow-up change the launch's approval covers; the image waits for that change, failed tries are retried with an end and leave no billed versions, and "Try setup again" restarts the setup |
 | [ADR 0022](adr/0022-agent-proposals-of-more-kinds.md) | An AI agent may also propose a new image for a service, deleting a service and turning on an API; every kind stays an inert note the person confirms in the usual form or dialog |
 | [ADR 0023](adr/0023-domains-on-an-environment-load-balancer.md) | A domain is a setting of a service; all domains of an environment share one HTTPS load balancer that the environment's change creates, with a certificate per domain |
+| [ADR 0024](adr/0024-a-service-may-answer-only-on-its-domains.md) | A service with domains may close its `run.app` address to the internet; this is a tick on the domains, not a fourth reach, and it excludes callers and own-address variables |
+| [ADR 0025](adr/0025-pubsub-topics.md) | A Pub/Sub topic is a resource of an environment that names who publishes and who receives; grants are per topic and per subscription, pushes sign in as one delivery account per environment, and delivery settings are fixed |
+| [ADR 0026](adr/0026-budget-alerts-live-in-google-cloud.md) | A budget alert is written straight to the project's billing account and read back; Soldeck changes only monthly budgets for that one project, sends only the fields its form shows, and asks the billing account for the permission |
 
 ## Project pages
 

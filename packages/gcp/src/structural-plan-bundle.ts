@@ -31,8 +31,16 @@ import {
  * platform, every `init` uses it with `-lockfile=readonly`, and every new plan bundle carries it.
  */
 export const lockFile = '.terraform.lock.hcl';
+/** The module's Pub/Sub topics (infra/opentofu/serverless-core/pubsub.tf). */
+export const pubsubFile = 'pubsub.tf';
 /** The module's files: copied into every working folder and saved in every plan bundle. */
-export const moduleFiles = ['versions.tf', 'variables.tf', 'main.tf', 'outputs.tf', lockFile] as const;
+export const moduleFiles = ['versions.tf', 'variables.tf', 'main.tf', 'outputs.tf', pubsubFile, lockFile] as const;
+/**
+ * Module files a saved bundle may lack: a bundle saved by an older Soldeck has no lock file of its
+ * own, and none of the topics file. Such a bundle is the whole module as it was then (its main.tf
+ * and variables.tf never refer to topics), so it applies as it was planned.
+ */
+const optionalBundleFiles: readonly string[] = [lockFile, pubsubFile];
 export const planFile = 'approved.tfplan';
 export const varsFile = 'terraform.tfvars.json';
 export const approvedVarsFile = 'approved.tfvars.json';
@@ -44,7 +52,7 @@ export const planViewFile = 'approved-plan.json';
  * version, same hashes). A destroy plan has always carried its own (see `loadSavedPlanBundle`).
  */
 export const mandatoryBundleFiles: readonly string[] = [
-  ...moduleFiles.filter(file => file !== lockFile),
+  ...moduleFiles.filter(file => !optionalBundleFiles.includes(file)),
   planFile,
   approvedVarsFile,
   planMetadataFile,
@@ -160,7 +168,7 @@ export async function loadSavedPlanBundle(
   const digests = manifest.files ?? {};
   if (
     mandatoryBundleFiles.some(file => !Object.hasOwn(digests, file)) ||
-    Object.keys(digests).some(file => file !== lockFile && !mandatoryBundleFiles.includes(file))
+    Object.keys(digests).some(file => !optionalBundleFiles.includes(file) && !mandatoryBundleFiles.includes(file))
   ) {
     throw new Error('Saved OpenTofu plan bundle is incomplete or invalid.');
   }

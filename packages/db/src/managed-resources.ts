@@ -21,6 +21,7 @@ import { adoptionSummaryForReader } from './resource-adoption';
 import { assertEnvironmentNotInConflict } from './install-identity';
 import { resolveExternalDatabaseIdentities } from './external-database-bindings';
 import { isDeepStrictEqual } from 'node:util';
+import { sameManagedSpec } from '../../core/src/managed-edits';
 import type { FirstDeployEnd, FirstImageDeployIntent } from './deployments';
 import type { ImageResolverPort } from '../../core/src/image-reference';
 import { confirmsImage, parseFirstImageRequest, pullThroughWarning } from './internal/image-deploy';
@@ -55,11 +56,20 @@ import {
   findChange, changeConfirmedOverrides, appendAudit, enqueue, activeJobStates, reconcileStuckChanges,
   recoveryAuditDetails, forgetCallers,
 } from './internal/structural-change-records';
+import { forgetTopicWorkloads } from './internal/topic-records';
 
 const resourceColumns = `id, organization_id AS "organizationId", environment_id AS "environmentId",
   resource_type AS "resourceType", name, compute_driver AS "computeDriver", spec, status,
   console_url AS "consoleUrl", created_at::text AS "createdAt", updated_at::text AS "updatedAt"`;
 type StoredResource = ManagedResource & { appliedSpec: ManagedResource['spec'] | null };
+
+/**
+ * A service save that matches what is stored and applied. It ends the request before anything is
+ * written, and the route answers it as a success with no change, as it does for a job or a bucket.
+ */
+export class UnchangedServiceSave extends Error {
+  constructor(readonly resource: ManagedResource) { super('Nothing changed.'); }
+}
 
 export interface UpsertResourceOptions {
   /** Only a linked database-admin cutover rollout may bypass its own admin reservation. */
@@ -635,6 +645,13 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
         await assertNoBoundSecretEnvClash(pool, organizationId, environment.id, spec);
         await assertInvokersAreServices(pool, organizationId, environment.id, spec.invokers ?? [], serviceInvokers(existing?.spec));
         await assertDomainsAreFree(pool, organizationId, environment.id, spec.name, spec.domains ?? [], serviceLoadBalancerDomains(existing?.spec));
+        // As for a job, bucket or topic: a healthy service saved with the settings it already has
+        // gets no change, which would only be an empty preview waiting for approval.
+        if (!firstImage && existing?.status === 'healthy' && existing.appliedSpec
+          && sameManagedSpec(spec, existing.spec) && sameManagedSpec(spec, existing.appliedSpec)) {
+          const { appliedSpec: _applied, ...resource } = existing;
+          throw new UnchangedServiceSave(resource);
+        }
         return spec;
       }, undefined, { confirmOverrides, firstImage: () => intent });
     },
@@ -913,6 +930,8 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
             AND id = ANY($3::uuid[])`, [...keys, removed.map(resource => resource.id)]);
           await forgetCallers(client, organizationId, waiting.environmentId,
             removed.filter(resource => resource.resourceType === 'service').map(resource => resource.name));
+          await forgetTopicWorkloads(client, organizationId, waiting.environmentId,
+            removed.filter(resource => resource.resourceType === 'job').map(resource => resource.name));
         }
         return { ...discarded, ...(removed.length ? { removedFromSoldeck } : {}) };
       }, requestQueue(pending.environmentId));

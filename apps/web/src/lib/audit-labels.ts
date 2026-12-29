@@ -172,6 +172,9 @@ const ACTION_LABELS: Record<string, string> = {
   billing_refresh: 'Refresh billing data',
   billing_export_config_saved: 'Save billing export settings',
   billing_export_config_cleared: 'Clear billing export settings',
+  billing_budget_create: 'Create budget alert',
+  billing_budget_update: 'Change budget alert',
+  billing_budget_delete: 'Delete budget alert',
 };
 
 const OUTCOME_LABELS: Record<string, string> = {
@@ -305,6 +308,9 @@ const ACTION_CATEGORIES: Record<string, ActivityEventCategory> = {
   billing_refresh: 'billing',
   billing_export_config_saved: 'billing',
   billing_export_config_cleared: 'billing',
+  billing_budget_create: 'billing',
+  billing_budget_update: 'billing',
+  billing_budget_delete: 'billing',
 
   // Environments, blueprints, and structural changes
   application_created: 'infrastructure',

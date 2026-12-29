@@ -233,6 +233,15 @@ describe('the settings a Job, Database, Bucket and Scheduler job update changes'
       '  Range size: /16 → /20',
       '  Replaced because Google Cloud cannot change range size in place.',
     ]);
+    // A new private range names its size. A load balancer's public address is one address and has none.
+    expect(describePlannedSettings(change('google_compute_global_address.private_services[0]', 'google_compute_global_address', 0,
+      'private_services', ['create'], null, after, { after_unknown: { address: true, id: true, self_link: true } })))
+      .toEqual(['  Range size: /20']);
+    const publicAddress = { name: 'env-1-lb', description: 'Managed by Soldeck', labels: ownership, effective_labels: ownership,
+      terraform_labels: ownership };
+    expect(describePlannedSettings(change('google_compute_global_address.lb[0]', 'google_compute_global_address', 0,
+      'lb', ['create'], null, publicAddress, { after_unknown: { address: true, address_type: true, prefix_length: true,
+        id: true, self_link: true } }))).toEqual([]);
   });
 
   it('lists a grant\'s member being replaced', () => {
@@ -373,6 +382,9 @@ describe('the shared words', () => {
     expect(settingChangeLine('requestTimeout', 300, '300s')).toBe('');
     expect(settingChangeLine('diskAutoresizeLimit', 0, 200)).toBe('  Storage increase limit: no limit → 200 GB');
     expect(settingChangeLine('ingress', 'private', 'INGRESS_TRAFFIC_ALL')).toBe('  Ingress: internal only → all traffic (reachable from the internet)');
+    // Answering only on its domains: still reachable from the internet, so never worded as internal.
+    expect(settingChangeLine('ingress', 'INGRESS_TRAFFIC_ALL', 'INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER'))
+      .toBe('  Ingress: all traffic (reachable from the internet) → only through its domains (the load balancer)');
     expect(settingChangeLine('availability', 'ZONAL', 'REGIONAL')).toBe('  Availability: one zone → two zones (high availability)');
   });
 });

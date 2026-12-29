@@ -280,7 +280,9 @@ export function computeDriftItems(
     diffs.push({ field: 'Request timeout', configured: `${managedSpec.requestTimeoutSeconds}s`, observed: overview.timeout });
   }
   if (typeof managedSpec.ingress === 'string' && overview.ingress) {
-    const expectedIngress = managedSpec.ingress === 'public' ? 'INGRESS_TRAFFIC_ALL' : 'INGRESS_TRAFFIC_INTERNAL_ONLY';
+    const expectedIngress = managedSpec.ingress === 'public'
+      ? (managedSpec.domainsOnly === true ? 'INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER' : 'INGRESS_TRAFFIC_ALL')
+      : 'INGRESS_TRAFFIC_INTERNAL_ONLY';
     if (expectedIngress !== overview.ingress) {
       diffs.push({
         field: 'Ingress',
@@ -322,4 +324,6 @@ export interface ServiceStructuralControls {
   dangerZone: ReactNode;
   /** Dialogs and toasts the in-place controls need. */
   dialogs?: ReactNode;
+  /** Managed topics in this environment, when the workspace provider is mounted. */
+  topicSpecs?: readonly { name: string; publishers?: unknown; pullers?: unknown }[];
 }

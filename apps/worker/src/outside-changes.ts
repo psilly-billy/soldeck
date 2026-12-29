@@ -19,7 +19,7 @@ import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 import type { CoveredPaths } from './service-env';
 import { planNameMap, planResourceLabel, planResourceName } from './plan-names';
 import { grewByItself, plainSettingFor } from './plan-setting-changes';
-import { oneLine } from '../../../packages/core/src/setting-change-words';
+import { oneLine, settingValue } from '../../../packages/core/src/setting-change-words';
 
 type Value = unknown;
 type Segment = string | number;
@@ -130,7 +130,7 @@ const serviceTemplate: Record<string, Setting> = {
 const SETTINGS: Record<string, Record<string, Setting>> = {
   google_cloud_run_v2_service: {
     ...Object.fromEntries(Object.entries(serviceTemplate).map(([path, setting]) => [`template.${path}`, setting])),
-    ingress: { label: 'ingress' },
+    ingress: { label: 'ingress', format: value => settingValue('ingress', value) },
     invoker_iam_disabled: { label: 'the invoker check (IAM)', format: disabledFlag },
     default_uri_disabled: { label: 'the default run.app URL', format: disabledFlag },
     binary_authorization: { label: 'the Binary Authorization settings', plural: true },
@@ -227,6 +227,31 @@ const SETTINGS: Record<string, Record<string, Setting>> = {
     display_name: { label: 'the display name' },
     description: { label: 'the description' },
     disabled: { label: 'disabling', format: onOff },
+  },
+  google_pubsub_topic: {
+    labels: { label: 'label', map: true },
+    message_retention_duration: { label: 'how long the topic keeps messages' },
+    kms_key_name: { label: 'the encryption key' },
+    schema_settings: { label: 'the schema settings', plural: true },
+    message_storage_policy: { label: 'the message storage regions', plural: true },
+    ingestion_data_source_settings: { label: 'the import settings', plural: true },
+    message_transforms: { label: 'the message transforms', plural: true },
+  },
+  google_pubsub_subscription: {
+    labels: { label: 'label', map: true },
+    ack_deadline_seconds: { label: 'the time to acknowledge a message (seconds)' },
+    message_retention_duration: { label: 'how long messages are kept' },
+    retain_acked_messages: { label: 'keeping acknowledged messages', format: onOff },
+    expiration_policy: { label: 'the expiry when unused' },
+    retry_policy: { label: 'the retry settings', plural: true },
+    push_config: { label: 'the push settings', plural: true },
+    dead_letter_policy: { label: 'the dead-letter topic' },
+    filter: { label: 'the message filter' },
+    enable_message_ordering: { label: 'message ordering', format: onOff },
+    enable_exactly_once_delivery: { label: 'exactly-once delivery', format: onOff },
+    bigquery_config: { label: 'the BigQuery export', plural: false },
+    cloud_storage_config: { label: 'the Cloud Storage export', plural: false },
+    message_transforms: { label: 'the message transforms', plural: true },
   },
 };
 
@@ -577,7 +602,7 @@ export interface UnfinishedChangeContext {
 }
 
 const RESOURCE_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
-const KIND_LABELS: Record<string, string> = { service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket' };
+const KIND_LABELS: Record<string, string> = { service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic' };
 
 function listed(items: readonly string[]) {
   return items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
