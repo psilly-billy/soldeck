@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { ArrowUpRight, Plus } from 'lucide-react';
 import type { BillingApiError, BillingBudget, CloudTargetBilling } from '@soldeck/core';
 import { GoogleAccountNote, useConsoleHref } from '@/components/google-account';
@@ -39,12 +39,6 @@ export function ConfiguredBudgetsPanel({
 
   const newBudgetBtnRef = useRef<HTMLButtonElement | null>(null);
   const returnFocusToRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    setEditor(null);
-    setDeleting(null);
-    setNotice(null);
-  }, [targetId]);
 
   const budgets = billing.budgets;
   const createReason = createBudgetGateReason(billing, disconnected);

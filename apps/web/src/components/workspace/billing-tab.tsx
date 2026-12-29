@@ -730,7 +730,9 @@ export function BillingTab({ disconnected = false }: { disconnected?: boolean })
             </Panel>
 
             {/* Configured Budgets */}
+            {/* Keyed by project: an open dialog or a notice never carries over to another project. */}
             <ConfiguredBudgetsPanel
+              key={target.id}
               targetId={target.id}
               projectId={target.projectId}
               billing={billing}
