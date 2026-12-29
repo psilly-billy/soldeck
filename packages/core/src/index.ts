@@ -97,6 +97,7 @@ export * from './external-resources';
 export * from './drift-review';
 export * from './managed-resources';
 export * from './managed-extras';
+export * from './topics';
 export * from './cost-estimate';
 export * from './cost-confirmation';
 export * from './cloud-sql-tiers';

@@ -7,7 +7,8 @@
  * applied specs and those attempted specs). A setting such an apply may have written is Soldeck's,
  * so taking it out in Soldeck removes it, instead of it being kept as if someone else had set it.
  * - A Job's variables: the plain variables listed on the Job in Soldeck, the variables it injects for
- *   Secrets bound to the Job, and SOLDECK_EXTERNAL_DATABASES. Every other variable is kept.
+ *   Secrets bound to the Job, the paths of the topics and subscriptions it uses (topics.ts), and
+ *   SOLDECK_EXTERNAL_DATABASES. Every other variable is kept.
  * - A Database's flags (and each read replica's): the flags Soldeck sets (its custom flags, IAM
  *   login, maximum connections, slow query logging, statement tracking), by flag name. Every other
  *   flag is kept.
@@ -24,7 +25,7 @@
  */
 import type { BucketSpec, DatabaseSpec, JobSpec, PlannedResource, WorkloadEnvVar } from '@soldeck/core';
 import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
-import { secretEnvNamesFor, type LiveEnvVar } from './service-env';
+import { secretEnvNamesFor, topicEnvNamesFor, type LiveEnvVar } from './service-env';
 
 /** A lifecycle rule as the OpenTofu module takes it; only the conditions that are set. */
 export interface KeptLifecycleRule {
@@ -200,7 +201,7 @@ export function keepOutsideSettings(
         if (!job) return resource;
         const secrets = secretEnvNamesFor(resource.spec.name, resources, applied);
         const soldeck = new Set([...names(resource.spec.env), ...ownedSpecs(applied, resource.id, 'job').flatMap(spec => names(spec.env)),
-          'SOLDECK_EXTERNAL_DATABASES']);
+          ...topicEnvNamesFor(resource.spec.name, resources, applied).keys(), 'SOLDECK_EXTERNAL_DATABASES']);
         const seen = new Set<string>();
         const kept = jobEnv(job).filter(variable => {
           if (soldeck.has(variable.name) || secrets.has(variable.name) || seen.has(variable.name)) return false;

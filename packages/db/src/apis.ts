@@ -25,6 +25,7 @@ interface UsageRow {
   databases: number;
   secrets: number;
   buckets: number;
+  topics: number;
   schedules: number;
 }
 
@@ -114,6 +115,7 @@ export async function projectApiUsage(db: Pool | PoolClient, projectId: string,
       count(*) FILTER (WHERE resource_type = 'database')::int AS databases,
       count(*) FILTER (WHERE resource_type = 'secret')::int AS secrets,
       count(*) FILTER (WHERE resource_type = 'bucket')::int AS buckets,
+      count(*) FILTER (WHERE resource_type = 'topic')::int AS topics,
       count(*) FILTER (WHERE resource_type = 'schedule')::int AS schedules
     FROM counted GROUP BY kind`, [projectId, registry]);
   const { rows: [flags] } = await db.query<{ stateInProject: boolean; receiverFound: boolean }>(`SELECT
@@ -137,6 +139,7 @@ export async function projectApiUsage(db: Pool | PoolClient, projectId: string,
     vpcConnector: workloads('vpc_connector'),
     secrets: row('all')?.secrets ?? 0,
     buckets: row('all')?.buckets ?? 0,
+    topics: row('all')?.topics ?? 0,
     outsideSchedules: row('all')?.schedules ?? 0,
     otherInstall: {
       services: row('other_install')?.services ?? 0,

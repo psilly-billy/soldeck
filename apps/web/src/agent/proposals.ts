@@ -104,7 +104,11 @@ async function nameListed(db: Queryable, organizationId: string, environmentId: 
   const { rowCount } = await db.query(
     `SELECT 1 FROM managed_resources mr WHERE mr.organization_id = $1 AND mr.environment_id = $2 AND mr.released_at IS NULL
        AND (mr.spec->'boundWorkloads' ? $3 OR mr.applied_spec->'boundWorkloads' ? $3
-         OR mr.spec->'invokers' ? $3 OR mr.applied_spec->'invokers' ? $3)`,
+         OR mr.spec->'invokers' ? $3 OR mr.applied_spec->'invokers' ? $3
+         OR mr.spec->'publishers' ? $3 OR mr.applied_spec->'publishers' ? $3
+         OR mr.spec->'pullers' ? $3 OR mr.applied_spec->'pullers' ? $3
+         OR mr.spec->'push' @> jsonb_build_array(jsonb_build_object('service', $3::text))
+         OR mr.applied_spec->'push' @> jsonb_build_array(jsonb_build_object('service', $3::text)))`,
     [organizationId, environmentId, name],
   );
   return Boolean(rowCount);
@@ -199,7 +203,7 @@ export async function proposeService(scope: ReadScope, args: Record<string, unkn
   if (service && unfinished(service)) {
     return { refusal: 'An earlier change of this service did not finish, so its settings in Soldeck are not what runs. Wait until the person finishes or discards it, then propose a change.' };
   }
-  // A name a database, bucket, secret or another service still lists would get that access at once.
+  // A name a database, bucket, secret, topic or another service still lists would get that access at once.
   if (!service && await nameListed(pool, organizationId, environment.id, name)) {
     return { refusal: 'Another resource in this environment still lists a service of this name. Choose another name.' };
   }

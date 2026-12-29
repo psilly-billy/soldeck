@@ -73,6 +73,13 @@ export const GLOBAL_PRICES = {
   loadBalancerFirstRulesHour: 0.025,
   /** Data the load balancer processes, in and out, per GiB (same pages, same date). */
   loadBalancerDataGib: 0.008,
+  /**
+   * Pub/Sub message delivery, per TiB, after the free allowance. A topic and its subscriptions have no
+   * fixed charge. From https://cloud.google.com/pubsub/pricing.
+   */
+  pubsubDeliveryTib: 40,
+  /** Pub/Sub message delivery free each month, per billing account, in GiB (same page). */
+  pubsubFreeGib: 10,
 } as const;
 
 /**

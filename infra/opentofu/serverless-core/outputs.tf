@@ -5,6 +5,7 @@ output "native_names" {
     { for id, resource in google_sql_database_instance.databases : id => resource.name },
     { for id, resource in google_secret_manager_secret.secrets : id => resource.secret_id },
     { for id, resource in google_storage_bucket.buckets : id => resource.name },
+    { for id, resource in google_pubsub_topic.topics : id => resource.name },
   )
 }
 

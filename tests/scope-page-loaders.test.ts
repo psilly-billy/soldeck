@@ -96,6 +96,12 @@ beforeAll(async () => {
     VALUES ($1, $2, 'service', 'cloud_run', 'seen-taken', '{}'::jsonb, '{}'::jsonb, 'healthy', $3::jsonb) RETURNING id`,
   [org, visible.rows.environments, JSON.stringify({ identity: { projectId: visible.projectId, region: REGION, nativeName: 'seen-taken' }, dependencies })]);
   veiled.managed = hidden.rows.managed_resources!;
+  // A topic Soldeck created in each project: topics have only a managed page.
+  const topic = (environment: string, name: string) => one(`INSERT INTO managed_resources
+      (organization_id, environment_id, resource_type, name, spec, applied_spec, status)
+    VALUES ($1, $2, 'topic', $3, $4::jsonb, $4::jsonb, 'healthy') RETURNING id`, [org, environment, name, JSON.stringify({ name })]);
+  seen.topic = await topic(visible.rows.environments!, 'seen-topic');
+  veiled.topic = await topic(hidden.rows.environments!, 'veiled-topic');
   hiddenMarks = [...marksOf(hidden), ...Object.values(veiled), 'veiled'];
 }, 120_000);
 
@@ -174,6 +180,7 @@ function addresses(of: { target: string; environment: string; service: string; m
     ['/services/[origin]/[id]', `/services/managed/${of.managedService}`, { origin: 'managed', id: of.managedService }],
     ...(of.adopted ? [['/services/[origin]/[id]', `/services/managed/${of.adopted}`, { origin: 'managed', id: of.adopted }] as [string, string, Record<string, string>]] : []),
     ...detail('secret', 'secrets'), ...detail('database', 'databases'), ...detail('bucket', 'buckets'), ...detail('job', 'jobs'),
+    ['/topics/[origin]/[id]', `/topics/managed/${of.topic}`, { origin: 'managed', id: of.topic! }],
   ];
   return list;
 }
@@ -292,7 +299,7 @@ describe('every page, with a project the account cannot reach in the database', 
     // Every async server component the app defines ran inside some page, so what it shows was compared too.
     expect((await asyncServerComponentNames()).filter(name => !ranAsync.includes(name))).toEqual([]);
     for (const address of ['/', '/activity', '/settings', '/services/external/<id>', '/services/managed/<id>', '/secrets/external/<id>',
-      '/databases/external/<id>', '/buckets/external/<id>', '/jobs/external/<id>', '/projects/<id>/environments/<id>', '/projects/<id>?tab=settings']) {
+      '/databases/external/<id>', '/buckets/external/<id>', '/jobs/external/<id>', '/topics/managed/<id>', '/projects/<id>/environments/<id>', '/projects/<id>?tab=settings']) {
       expect(outcomes[address], address).toBe('RENDERED');
     }
   }, 240_000);

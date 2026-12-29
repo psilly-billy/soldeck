@@ -27,6 +27,7 @@ import {
   reconcileStuckChangesEverywhere, recoveryAuditDetails, confirmedDatabaseDeletions, forgetCallers,
   rememberAttemptedApply, forgetAttemptedApplies,
 } from './structural-change-records';
+import { forgetTopicWorkloads } from './topic-records';
 import {
   STRUCTURAL_LEASE_RENEW_MS, STRUCTURAL_LEASE_SECONDS, StructuralLeaseLostError, claimChange, leasedStatusOf, lockLeasedChange,
   releaseLease, renewWhileRunning, retryAfterLease, settle, type Settled, type StructuralLease,
@@ -55,7 +56,7 @@ async function loadDesiredResources(client: PoolClient, execution: OpenTofuEnvir
       SELECT id, resource_type AS "resourceType", applied_spec AS spec
       FROM managed_resources WHERE organization_id = $1 AND environment_id = $2
         AND adoption IS NULL AND released_at IS NULL
-        AND applied_spec IS NOT NULL AND resource_type IN ('database', 'service', 'job', 'secret', 'bucket')
+        AND applied_spec IS NOT NULL AND resource_type IN ('database', 'service', 'job', 'secret', 'bucket', 'topic')
       ORDER BY id`, [execution.organizationId, execution.environmentId]);
     execution.appliedDatabaseWorkloads = rows;
     // What applies since the last successful one tried to set, and may have written (migration 062).
@@ -63,7 +64,7 @@ async function loadDesiredResources(client: PoolClient, execution: OpenTofuEnvir
       SELECT id, resource_type AS "resourceType", attempt.value AS spec
       FROM managed_resources CROSS JOIN LATERAL jsonb_array_elements(attempted_specs) WITH ORDINALITY AS attempt(value, position)
       WHERE organization_id = $1 AND environment_id = $2 AND adoption IS NULL AND released_at IS NULL
-        AND resource_type IN ('database', 'service', 'job', 'secret', 'bucket')
+        AND resource_type IN ('database', 'service', 'job', 'secret', 'bucket', 'topic')
       ORDER BY id, attempt.position`, [execution.organizationId, execution.environmentId]);
     execution.attemptedSpecs = attempted;
     // When those applies ran (first reached 'applying', ended) and how each ended, per resource: a
@@ -123,6 +124,9 @@ async function finish(client: PoolClient, environment: TargetEnvironment, change
     // A deleted service is no longer anybody's caller: a service that later takes its name gets nothing.
     if (change.action === 'destroy' && done?.resourceType === 'service') {
       await forgetCallers(client, change.organizationId, change.environmentId, [done.name]);
+    }
+    if (change.action === 'destroy' && done?.resourceType === 'job') {
+      await forgetTopicWorkloads(client, change.organizationId, change.environmentId, [done.name]);
     }
     const { rows: members } = await client.query<{ id: string; name: string; resourceType: ManagedResourceType }>(`
       SELECT id, name, resource_type AS "resourceType" FROM managed_resources

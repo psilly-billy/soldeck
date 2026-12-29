@@ -28,6 +28,7 @@ const DESTROYS: Record<ResourceKind, string> = {
   database: 'its Cloud SQL instance',
   secret: 'its Secret Manager secret, including every version',
   bucket: 'its Cloud Storage bucket',
+  topic: 'its Pub/Sub topic, its subscriptions and their permissions',
   // Never shown: a schedule is not a Managed Resource (it goes through "Delete from Google Cloud").
   schedule: 'its Cloud Scheduler job',
 };
@@ -208,7 +209,8 @@ function RemoveForm({ resource, pending, setPending }: {
 export function RemoveResourceDialog() {
   const { removing: asked, askRemove, refresh, target, afterResourceRemoved } = useWorkspace();
   // An adopted Service is released first; everything else Soldeck did not create is deleted in Google Cloud.
-  const external = asked && asked.origin !== 'managed' ? asked : null;
+  // Topics are only ever managed by Soldeck.
+  const external = asked && asked.origin !== 'managed' && asked.kind !== 'topic' ? asked : null;
   const removing = external ? null : asked;
   const shown = useLastPresent(removing);
   const [pending, setPending] = useState(false);
@@ -224,7 +226,7 @@ export function RemoveResourceDialog() {
         </DialogContent>
       </Dialog>
       <ExternalDeleteDialog
-        target={external ? { id: external.id, kind: external.kind, name: external.name, projectId: target.projectId } : null}
+        target={external && external.kind !== 'topic' ? { id: external.id, kind: external.kind, name: external.name, projectId: target.projectId } : null}
         onClose={() => askRemove(null)}
         onAccepted={() => void refresh()}
         onFinished={operation => {

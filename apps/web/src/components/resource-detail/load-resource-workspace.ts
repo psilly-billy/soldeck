@@ -19,8 +19,8 @@ import { getApplicationsRuntime, getRuntime } from '@/runtime';
 import type { ResourceWorkspaceProps } from './resource-workspace';
 import type { DetailResourceSeed } from './resource-workspace';
 
-/** Jobs and Buckets are workspace-backed only when Managed: their Settings edit them in place. */
-export type WorkspaceBackedKind = 'database' | 'secret' | 'service' | 'job' | 'bucket';
+/** Jobs, Buckets and Topics are workspace-backed when Managed: their Settings edit them in place. */
+export type WorkspaceBackedKind = 'database' | 'secret' | 'service' | 'job' | 'bucket' | 'topic';
 
 export type LoadedResourceWorkspace =
   | { status: 'not_found' }

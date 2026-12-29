@@ -16,7 +16,7 @@ import {
 type Spec = Record<string, unknown>;
 type Kind = PlannedResource['resourceType'];
 
-const KIND_LABELS: Record<Kind, string> = { service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket' };
+const KIND_LABELS: Record<Kind, string> = { service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic' };
 
 const tier = (preset: unknown) => typeof preset === 'string' && preset in DATABASE_MACHINES
   ? DATABASE_MACHINES[preset as keyof typeof DATABASE_MACHINES].machineType : preset;
@@ -49,6 +49,9 @@ const FIELDS: Record<Kind, Record<string, SettingName | readonly [SettingName, (
     publicAccessPrevention: ['publicAccessPrevention', value => value ?? 'enforced'],
   },
   secret: { boundWorkloads: ['usedBy', sorted], hasValue: 'secretValue', version: 'secretValue' },
+  // Who publishes, gets and fetches messages are grants and subscriptions of their own in the preview
+  // (managed-resources.ts), never settings of the topic.
+  topic: {},
 };
 
 /** Fields that are not settings (the name is on the plan line; the compute driver has one value). */
@@ -124,6 +127,7 @@ export function fakeSettingLines(kind: Kind, specBefore: Spec, specAfter: Spec):
   for (const field of new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (NOT_SETTINGS.has(field) || same(before[field], after[field])) continue;
     if (field === 'env' || FLAG_FIELDS.has(field) || field === 'labels' || field === 'lifecycle' || field === 'variables') continue;
+    if (kind === 'topic' && (field === 'publishers' || field === 'push' || field === 'pullers')) continue;
     const mapped = FIELDS[kind][field];
     if (!mapped) { other += 1; continue; }
     const [setting, read] = typeof mapped === 'string' ? [mapped, (value: unknown) => value] as const : mapped;
@@ -168,6 +172,7 @@ const CREATE_SUMMARY: Record<Kind, string[]> = {
   database: ['postgresVersion', 'tierPreset', 'storageGb', 'availabilityType', 'backupEnabled', 'pointInTimeRecovery', 'deletionProtection'],
   bucket: ['storageClass', 'versioning', 'publicAccessPrevention'],
   secret: [],
+  topic: [],
 };
 
 /** The main settings of a resource being created, on one line. */

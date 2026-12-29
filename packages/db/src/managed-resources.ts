@@ -55,6 +55,7 @@ import {
   findChange, changeConfirmedOverrides, appendAudit, enqueue, activeJobStates, reconcileStuckChanges,
   recoveryAuditDetails, forgetCallers,
 } from './internal/structural-change-records';
+import { forgetTopicWorkloads } from './internal/topic-records';
 
 const resourceColumns = `id, organization_id AS "organizationId", environment_id AS "environmentId",
   resource_type AS "resourceType", name, compute_driver AS "computeDriver", spec, status,
@@ -913,6 +914,8 @@ export function managedResources(pool: Pool, boss: PgBoss, scope: string | Actor
             AND id = ANY($3::uuid[])`, [...keys, removed.map(resource => resource.id)]);
           await forgetCallers(client, organizationId, waiting.environmentId,
             removed.filter(resource => resource.resourceType === 'service').map(resource => resource.name));
+          await forgetTopicWorkloads(client, organizationId, waiting.environmentId,
+            removed.filter(resource => resource.resourceType === 'job').map(resource => resource.name));
         }
         return { ...discarded, ...(removed.length ? { removedFromSoldeck } : {}) };
       }, requestQueue(pending.environmentId));

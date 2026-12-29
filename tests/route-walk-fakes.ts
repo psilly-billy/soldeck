@@ -106,7 +106,7 @@ export async function fakeGitHubApp(base: string) {
 /** Rows added to a `WalkWorld` so every route and page of the visible project finds what it is about. */
 export interface MainPathRows {
   /** One Soldeck-made resource of each kind in the visible project (`service` is the fixture's own). */
-  kinds: Record<'service' | 'database' | 'bucket' | 'job' | 'secret', string>;
+  kinds: Record<'service' | 'database' | 'bucket' | 'job' | 'secret' | 'topic', string>;
   /** A project deleted from Soldeck by this account 2 days ago, which Google shows to nobody now. */
   gone: { id: string; projectId: string };
   /** A records-copy listing and an environment rebuild the visible project queued, still waiting for the worker (none runs in tests). */
@@ -128,6 +128,11 @@ export async function seedMainPathRows(world: WalkWorld, tag: string): Promise<M
         (organization_id, environment_id, resource_type, name, spec, applied_spec, status)
       VALUES ($1, $2, $3, $4, '{}'::jsonb, '{}'::jsonb, 'healthy') RETURNING id`, [world.organizationId, environmentId, kind, `seen-${kind}`])).rows[0]!.id;
   }
+  // A topic's page reads its name from its spec, as a saved topic always has it.
+  kinds.topic = (await world.pool.query<{ id: string }>(`INSERT INTO managed_resources
+      (organization_id, environment_id, resource_type, name, spec, applied_spec, status)
+    VALUES ($1, $2, 'topic', 'seen-topic', '{"name":"seen-topic"}'::jsonb, '{"name":"seen-topic"}'::jsonb, 'healthy') RETURNING id`,
+  [world.organizationId, environmentId])).rows[0]!.id;
   await world.pool.query(`UPDATE managed_resources SET applied_spec = spec WHERE id = $1`, [kinds.service]);
   // The fixture's database user change belongs to a database of its own: it is moved to this database,
   // so `/api/databases/{id}/mutations/{mutationId}` names a change of the database in its address.
@@ -169,7 +174,7 @@ export const OTHER_SEGMENT_VALUES: Record<string, string> = {
  * segment's rule names (project-scope.ts).
  */
 export function mainPathSegment(world: WalkWorld, rows: MainPathRows, addressRules: AddressRules, template: string, name: string): string {
-  const kind = /^(?:\/api)?\/(service|database|bucket|job|secret)s\//.exec(template)?.[1] as keyof MainPathRows['kinds'] | undefined;
+  const kind = /^(?:\/api)?\/(service|database|bucket|job|secret|topic)s\//.exec(template)?.[1] as keyof MainPathRows['kinds'] | undefined;
   if (name === 'id' && kind) return rows.kinds[kind];
   if (template.startsWith('/api/audit-log/') && name === 'id') return world.visible.auditEntry;
   if (OTHER_SEGMENT_VALUES[name]) return OTHER_SEGMENT_VALUES[name]!;

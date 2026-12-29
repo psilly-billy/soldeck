@@ -4,8 +4,13 @@ import type { ManageableResourceType } from './external-resources';
 import type { BucketSpec, DatabaseSpec, JobSpec, SecretMetadata } from './managed-extras';
 import type { ProtectionTier } from './applications';
 import type { CloudSqlInstanceDeletion } from './database-deletion';
+import type { TopicSpec } from './topics';
 
-export type ManagedResourceType = ManageableResourceType;
+/**
+ * Every kind Soldeck creates in an environment. A topic is not among the kinds discovery lists and
+ * compares (`MANAGEABLE_RESOURCE_TYPES`): Soldeck neither lists nor adopts topics it did not create.
+ */
+export type ManagedResourceType = ManageableResourceType | 'topic';
 export type ComputeDriver = 'cloud_run';
 export const cpuPresets = ['1', '2'] as const;
 export const memoryPresets = ['512Mi', '1Gi', '2Gi', '4Gi'] as const;
@@ -504,6 +509,7 @@ export type PlannedResource = { id: string } & (
   | { resourceType: 'secret'; spec: SecretMetadata }
   | { resourceType: 'bucket'; spec: BucketSpec }
   | { resourceType: 'job'; spec: JobSpec }
+  | { resourceType: 'topic'; spec: TopicSpec }
 );
 
 export interface ResolvedExternalDatabaseBinding {

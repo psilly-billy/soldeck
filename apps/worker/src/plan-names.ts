@@ -3,6 +3,7 @@
  * kind ("Service", "Bucket") and the name the user gave the resource in Soldeck, never its id.
  */
 import type { PlannedResource } from '../../../packages/core/src/managed-resources';
+import { TOPIC_PLAN_LABELS } from '../../../packages/core/src/topics';
 import type { TofuPlanView } from '@soldeck/gcp/structural-apply-recovery';
 
 export const resourceLabels = new Map([
@@ -30,6 +31,10 @@ export const resourceLabels = new Map([
   ['google_secret_manager_secret_iam_member', 'Secret access grant'],
   ['google_storage_bucket_iam_member', 'Bucket access grant'],
   ['google_project_iam_member', 'Cloud SQL IAM login grant'],
+  ['google_pubsub_topic', TOPIC_PLAN_LABELS.topic],
+  ['google_pubsub_topic_iam_member', TOPIC_PLAN_LABELS.publisher],
+  ['google_pubsub_subscription_iam_member', TOPIC_PLAN_LABELS.puller],
+  ['google_service_account_iam_member', TOPIC_PLAN_LABELS.tokenCreator],
 ]);
 
 /**
@@ -47,6 +52,10 @@ export function planResourceLabel(type: string, resourceName?: string): string {
   if (type === 'google_cloud_run_v2_service_iam_member' && resourceName === 'service_invoker') {
     return 'Permission to call (Cloud Run invoker) Service';
   }
+  // A topic's subscriptions (infra/opentofu/serverless-core/pubsub.tf): one kind, two blocks.
+  if (type === 'google_pubsub_subscription') return resourceName === 'push' ? TOPIC_PLAN_LABELS.push : TOPIC_PLAN_LABELS.pull;
+  if (type === 'google_cloud_run_v2_service_iam_member' && resourceName === 'pubsub_push') return TOPIC_PLAN_LABELS.pushInvoker;
+  if (type === 'google_service_account' && resourceName === 'pubsub_push') return TOPIC_PLAN_LABELS.pushAccount;
   return resourceLabels.get(type) ?? type;
 }
 
@@ -57,6 +66,7 @@ const NAME_ATTRIBUTE: Record<string, string> = {
   google_sql_database_instance: 'name',
   google_storage_bucket: 'name',
   google_secret_manager_secret: 'secret_id',
+  google_pubsub_topic: 'name',
 };
 
 /**

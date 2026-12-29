@@ -42,6 +42,7 @@ const WORDS: Record<string, [string, string]> = {
   database: ['Cloud SQL database', 'Cloud SQL databases'],
   secret: ['secret', 'secrets'],
   bucket: ['bucket', 'buckets'],
+  topic: ['Pub/Sub topic', 'Pub/Sub topics'],
   schedule: ['Cloud Scheduler job', 'Cloud Scheduler jobs'],
 };
 

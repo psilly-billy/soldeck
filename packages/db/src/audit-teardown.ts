@@ -171,7 +171,7 @@ export function cloudAuditsAndTeardown(pool: Pool, boss: PgBoss, scope: string |
 
         const { rows: resources } = await client.query<{
           id: string;
-          resourceType: ManageableResourceType;
+          resourceType: ManageableResourceType | 'topic';
           name: string;
           status: string;
           deletionProtected: boolean;

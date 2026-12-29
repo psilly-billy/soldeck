@@ -41,7 +41,7 @@ export function ServiceDetail(props: ServiceDetailProps) {
 
 function ManagedServiceDetail(props: ServiceDetailProps & { workspaceSeed: DetailResourceSeed }) {
   const resource = useDetailResource(props.workspaceSeed);
-  const { locked, lockReason, openForm, target } = useWorkspace();
+  const { locked, lockReason, openForm, target, managed } = useWorkspace();
   const gate = useWorkspaceGate();
   const { loading: accessLoading } = useProjectAccess({ cloudTargetId: target.id, project: target.displayName || target.projectId });
   const disconnected = props.disconnected;
@@ -65,11 +65,14 @@ function ManagedServiceDetail(props: ServiceDetailProps & { workspaceSeed: Detai
   }, [accessLoading, disconnected, gate, lockReason, locked, openForm, props.initialAction, resource]);
 
   if (!resource) return <ServiceDetailBody {...props} structural={linkedStructuralControls(props)} />;
+  const topicSpecs = managed.flatMap(item =>
+    item.resourceType === 'topic' && !item.releasedAt ? [{ ...item.spec, name: item.name }] : []);
   return (
     <ServiceDetailBody
       {...props}
       structural={{
         menuItems: structuralItems,
+        topicSpecs,
         settings: (
           <ResourceConfigurationSettings
             resource={resource}

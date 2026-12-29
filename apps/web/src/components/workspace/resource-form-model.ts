@@ -16,8 +16,9 @@ import { databaseTierProblem } from '../../../../../packages/core/src/cloud-sql-
 import { errorMessage } from '@/lib/api';
 import {
   RESOURCE_KINDS, bucketStorageClasses, cpuPresets, databaseTiers, memoryPresets,
-  type ManageableKind as ResourceKind, type WorkspaceResource,
+  type ManageableKind, type WorkspaceResource,
 } from './model';
+type ResourceKind = Exclude<ManageableKind, 'topic'>;
 import { NEW_SERVICE_DEFAULTS } from './service-defaults';
 import { serviceEnvFromRows, serviceEnvProblem } from './service-env-fields';
 import { DEFAULT_EXPOSURE, exposureFromSpec, exposureSpec, type ServiceExposure } from '@/components/services/service-exposure';

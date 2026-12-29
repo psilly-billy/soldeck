@@ -1,7 +1,7 @@
 import { teardownPreviewText } from './teardown-preview';
 import type { ProtectionTier } from './applications';
 import type { CloudSqlInstanceDeletion } from './database-deletion';
-import { InvalidConfirmationError } from './managed-resources';
+import { InvalidConfirmationError, type ManagedResourceType } from './managed-resources';
 import type { ManageableResourceType, ResourceOwnership } from './external-resources';
 
 export type CloudAuditStatus = 'queued' | 'running' | 'succeeded' | 'failed';
@@ -68,7 +68,7 @@ export interface EnvironmentTeardownRun {
 export interface CloudAuditManagedResourceInput {
   id: string;
   environmentId: string;
-  resourceType: ManageableResourceType;
+  resourceType: ManagedResourceType;
   name: string;
   status: string;
 }
@@ -100,7 +100,7 @@ export interface PostTeardownAuditContext {
   region: string;
   destroyedResources: readonly {
     id: string;
-    resourceType: ManageableResourceType;
+    resourceType: ManagedResourceType;
     name: string;
   }[];
   signal?: AbortSignal;
@@ -274,7 +274,7 @@ export interface CloudAuditPort {
 
 export interface EnvironmentDestroyResourceInput {
   id: string;
-  resourceType: ManageableResourceType;
+  resourceType: ManagedResourceType;
   name: string;
   spec: Record<string, unknown>;
   /** False for a database Soldeck never recorded as applied (an apply that created it did not finish). */
@@ -441,8 +441,8 @@ export function isTeardownFinishing(run: Pick<EnvironmentTeardownRun, 'status' |
   return run.status === 'recovery_required' && !!run.recoveryReason?.startsWith(TEARDOWN_FINISHING_LEAD);
 }
 
-const PREVIEW_LABELS: Record<ManageableResourceType, string> = {
-  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket',
+const PREVIEW_LABELS: Record<ManagedResourceType, string> = {
+  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic',
 };
 
 /**
@@ -451,7 +451,7 @@ const PREVIEW_LABELS: Record<ManageableResourceType, string> = {
  */
 export function buildDestroyPreview(
   environmentName: string,
-  resources: readonly { resourceType: ManageableResourceType; name: string }[],
+  resources: readonly { resourceType: ManagedResourceType; name: string }[],
 ): string {
   return teardownPreviewText({
     environmentName,
