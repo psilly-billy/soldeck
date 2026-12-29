@@ -107,6 +107,11 @@ export function requiredApisForResources(resources: readonly PlannedResource[]):
       case 'bucket':
         apis.add('storage.googleapis.com');
         break;
+      case 'topic':
+        apis.add('pubsub.googleapis.com');
+        // The account that delivers pushed messages.
+        if (resource.spec.push?.length) apis.add('iam.googleapis.com');
+        break;
     }
   }
   return [...apis].sort();

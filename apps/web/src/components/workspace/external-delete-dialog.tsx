@@ -31,10 +31,12 @@ import { deleteActionLabel, RESOURCE_KINDS, type ResourceKind } from './model';
 import { InlineAlert } from './primitives';
 import { DELETE_PERMISSION } from './resource-permissions';
 
+export type ExternalDeleteKind = Exclude<ResourceKind, 'topic'>;
+
 export interface ExternalDeleteTarget {
   /** The discovered resource's id. */
   id: string;
-  kind: ResourceKind;
+  kind: ExternalDeleteKind;
   name: string;
   projectId: string;
 }
@@ -357,7 +359,7 @@ export function ExternalDeleteDialog({ target, onClose, onAccepted, onFinished, 
  * the account lacks the delete permission, or the project is disconnected (Soldeck cannot reach
  * Google for it at all). The danger-zone card and the header menu item share it.
  */
-export function useExternalDeleteReason(kind: ResourceKind, access: { cloudTargetId: string; project: string }, disconnected = false) {
+export function useExternalDeleteReason(kind: ExternalDeleteKind, access: { cloudTargetId: string; project: string }, disconnected = false) {
   const { gate } = useProjectAccess(access);
   return disconnected ? 'Reconnect this project to delete its resources.' : gate(DELETE_PERMISSION[kind]);
 }

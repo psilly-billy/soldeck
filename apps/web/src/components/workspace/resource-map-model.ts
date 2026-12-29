@@ -1,5 +1,6 @@
 import type { ExternalResource, ManagedResource, StructuralChange } from '@soldeck/core';
 import { scheduleCadenceText, scheduleTargetSummary } from '../../../../../packages/core/src/external-resources';
+import { topicPublishers, topicPullers, topicPushTargets } from '../../../../../packages/core/src/topics';
 import { makeStatus, type ResourceStatus } from '../../lib/status';
 import { unifyResources, type ResourceKind, type Tone, type WorkspaceResource } from './model';
 import { resourceDisplayStatus } from './resource-status';
@@ -100,6 +101,26 @@ export function buildResourceMap({ managed, external, changes, environmentId, ta
       for (const id of strings(applied.externalDatabaseIds)) {
         const database = externalDatabases.get(id);
         if (database) connect(row.key, database.key, 'Database binding', 'Applied configuration');
+      }
+      continue;
+    }
+
+    if (row.kind === 'topic') {
+      const envPrefix = `${row.managed?.environmentId ?? ''}/`;
+      for (const name of topicPublishers(applied)) {
+        for (const workload of managedWorkloads.get(`${envPrefix}${name}`) ?? []) {
+          connect(workload.key, row.key, 'Publishes to topic', 'Applied configuration');
+        }
+      }
+      for (const target of topicPushTargets(applied)) {
+        for (const workload of managedWorkloads.get(`${envPrefix}${target.service}`) ?? []) {
+          connect(workload.key, row.key, 'Gets topic messages', 'Applied configuration');
+        }
+      }
+      for (const name of topicPullers(applied)) {
+        for (const workload of managedWorkloads.get(`${envPrefix}${name}`) ?? []) {
+          connect(workload.key, row.key, 'Fetches topic messages', 'Applied configuration');
+        }
       }
       continue;
     }

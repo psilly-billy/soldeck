@@ -29,10 +29,11 @@ Soldeck creates, changes and deletes these, as your Google account:
 - Cloud SQL for PostgreSQL instances and read replicas, with their users and logical databases
 - Cloud Storage buckets
 - Secret Manager secrets
+- Pub/Sub topics, with publisher grants and push or pull subscriptions
 - what those need: a service account for each service and job, the private network a database uses, the image repository and builds for deploys from GitHub, a pull-through repository for images from ghcr.io and quay.io, and for custom domains an HTTPS load balancer or a domain mapping
 - in a project: who has which role, service accounts, and which APIs are on; also new projects and their billing link
 
-Soldeck does not manage virtual machines, GKE clusters, load balancers and DNS beyond what a service's own domains need, Pub/Sub topics, MySQL or SQL Server databases, budgets, or anything outside Google Cloud. The project map shows networks, load balancers, virtual machines, GKE clusters and DNS, read-only. Resources in your projects that Soldeck did not create are listed: you can run day-to-day actions on them or delete them, but not change their settings. See [Known limits](docs/known-limits.md).
+Soldeck does not manage virtual machines, GKE clusters, load balancers and DNS beyond what a service's own domains need, queues (Cloud Tasks), MySQL or SQL Server databases, budgets, or anything outside Google Cloud. The project map shows networks, load balancers, virtual machines, GKE clusters and DNS, read-only. Resources in your projects that Soldeck did not create are listed: you can run day-to-day actions on them or delete them, but not change their settings. See [Known limits](docs/known-limits.md).
 
 ## What it does
 
@@ -67,10 +68,11 @@ Everything in this list works today. Each line links to its guide.
 
 ![A database page: instance facts, start, stop and restart, and the services connected to it](docs/images/database.png)
 
-**Buckets and secrets**
+**Buckets, secrets and topics**
 
 - Creates a bucket with versioning, lifecycle rules and public access prevention. [Guide](docs/buckets.md)
 - Creates a secret, sets its value and rotates it. The value goes straight to Secret Manager; Soldeck does not keep it. [Guide](docs/secrets.md)
+- Creates a Pub/Sub topic with chosen publishers, HTTPS push delivery to services and pull subscriptions for services and jobs, setting `SOLDECK_TOPIC_<NAME>` and `SOLDECK_SUBSCRIPTION_<NAME>` automatically. [Guide](docs/topics.md)
 - Connects a service or job to a database, bucket or secret. Each service and job runs as its own service account, with access only to what you connected. [Guide](docs/service-operations.md)
 
 **Access, APIs and cost**
@@ -153,7 +155,6 @@ These are plans, not promises, and have no dates.
 
 - Budget alerts set from Soldeck. Today the cost page links to Google's budgets page.
 - More database options: MySQL, and more PostgreSQL settings.
-- Pub/Sub topics and queues.
 - Kubernetes (GKE) clusters and workloads.
 
 The order follows what people ask for. The larger steps are on the [milestones page](https://github.com/psilly-billy/soldeck/milestones).

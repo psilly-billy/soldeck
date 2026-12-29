@@ -45,7 +45,7 @@ export const DEFAULT_WORKSPACE_TAB: WorkspaceTabId = 'overview';
  * kept for the old Workloads and Data & Secrets tabs. `schedule` is Cloud Scheduler jobs made
  * outside Soldeck that start something in the environment.
  */
-export const RESOURCE_KIND_FILTERS = ['all', 'service', 'job', 'database', 'bucket', 'secret', 'schedule', 'workloads', 'data'] as const;
+export const RESOURCE_KIND_FILTERS = ['all', 'service', 'job', 'database', 'bucket', 'secret', 'topic', 'schedule', 'workloads', 'data'] as const;
 export type ResourceKindFilter = (typeof RESOURCE_KIND_FILTERS)[number];
 
 /** View of the Map tab (`?tab=map&view=…`). `unassigned` lists project resources not in any environment; `changes` is the drift review ("Outside changes"). */
@@ -552,12 +552,12 @@ export function legacyEnvironmentHref(environmentId: string, options?: Workspace
  * The resource kinds that have a detail page: every kind Soldeck can manage. A `schedule` (a Cloud
  * Scheduler job made outside Soldeck) is only listed, so it has none.
  */
-export type ResourceDetailKind = 'service' | 'job' | 'database' | 'secret' | 'bucket';
+export type ResourceDetailKind = 'service' | 'job' | 'database' | 'secret' | 'bucket' | 'topic';
 export type ResourceDetailOrigin = 'managed' | 'external';
 
 /** First path segment of each kind's detail page: `/{segment}/{origin}/{id}`. */
 export const RESOURCE_DETAIL_SEGMENTS: Readonly<Record<ResourceDetailKind, string>> = {
-  service: 'services', job: 'jobs', database: 'databases', secret: 'secrets', bucket: 'buckets',
+  service: 'services', job: 'jobs', database: 'databases', secret: 'secrets', bucket: 'buckets', topic: 'topics',
 };
 
 /**

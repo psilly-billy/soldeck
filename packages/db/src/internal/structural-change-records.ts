@@ -3,6 +3,7 @@
  * Shared by structural change requests and the structural worker.
  */
 import { isBlueprintMember } from '../blueprints';
+import { forgetTopicWorkloads } from './topic-records';
 import { refuseHidden } from '../project-reach';
 import { currentJobState, liveJobCondition } from '../job-queue-store';
 import { queuedBehindChanges, waitBrieflyForLocks, type ChangeQueueScope } from '../change-queue';
@@ -336,6 +337,8 @@ export async function confirmedDatabaseDeletions(db: Pool | PoolClient, organiza
  */
 export async function forgetCallers(db: Pool | PoolClient, organizationId: string, environmentId: string, names: readonly string[]) {
   if (!names.length) return;
+  // Nor does it publish to, get or fetch messages from any topic.
+  await forgetTopicWorkloads(db, organizationId, environmentId, names);
   for (const column of ['spec', 'applied_spec'] as const) {
     await db.query(`UPDATE managed_resources SET ${column} = CASE
         WHEN NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(${column}->'invokers') AS caller(caller_name)

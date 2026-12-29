@@ -114,6 +114,11 @@ export const DETAIL_TAB_SPECS: Readonly<Record<ResourceKind, DetailTabSpec>> = {
     observability: false,
     aliases: {},
   },
+  topic: {
+    tabs: [],
+    observability: false,
+    aliases: {},
+  },
 };
 
 /** Every tab id of a kind, in display order. */

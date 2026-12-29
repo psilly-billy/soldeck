@@ -20,6 +20,7 @@ const OWN_NAME: Record<string, string> = {
   google_sql_database_instance: 'name',
   google_secret_manager_secret: 'secret_id',
   google_storage_bucket: 'name',
+  google_pubsub_topic: 'name',
 };
 
 /** What each supporting piece is called in the preview's "and N supporting pieces" line. */
@@ -43,6 +44,10 @@ const SUPPORTING_NOUNS: Record<string, string> = {
   google_compute_global_forwarding_rule: 'load balancer piece',
   google_compute_managed_ssl_certificate: 'HTTPS certificate',
   google_dns_record_set: 'DNS record',
+  google_pubsub_topic_iam_member: 'access grant',
+  google_pubsub_subscription_iam_member: 'access grant',
+  google_service_account_iam_member: 'access grant',
+  google_pubsub_subscription: 'topic subscription',
 };
 
 function supportingNoun(change: PlannedChange): string {

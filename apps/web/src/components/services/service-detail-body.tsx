@@ -396,7 +396,8 @@ export function ServiceDetailBody({
               This address does not answer from the internet because this service answers only on its domains.
             </p>
           )}
-          {authenticated && (
+          {/* The proxy calls the run.app address from this computer, which a service that answers only on its domains refuses. */}
+          {authenticated && !domainsOnly && (
             <div className="mt-3 grid gap-1.5" data-testid="service-proxy">
               <p className="text-xs leading-relaxed text-muted-foreground">
                 This service is Authenticated, so a plain browser visit gets 403 Forbidden. To open it from this computer as your
@@ -421,6 +422,7 @@ export function ServiceDetailBody({
           appliedSpec={appliedSpec}
           overview={overview}
           serviceName={serviceName}
+          topicSpecs={structural.topicSpecs}
         />
 
         <ServiceTrafficPanel

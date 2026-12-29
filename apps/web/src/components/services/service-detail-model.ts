@@ -324,4 +324,6 @@ export interface ServiceStructuralControls {
   dangerZone: ReactNode;
   /** Dialogs and toasts the in-place controls need. */
   dialogs?: ReactNode;
+  /** Managed topics in this environment, when the workspace provider is mounted. */
+  topicSpecs?: readonly { name: string; publishers?: unknown; pullers?: unknown }[];
 }

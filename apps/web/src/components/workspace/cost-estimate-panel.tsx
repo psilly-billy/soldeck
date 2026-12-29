@@ -8,7 +8,7 @@ import {
 } from '../../../../../packages/core/src/cost-estimate';
 
 const KIND_LABEL: Record<CostedResource['resourceType'], string> = {
-  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket',
+  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic',
 };
 
 function ResourceCostRow({ cost, before, showName }: {

@@ -12,7 +12,7 @@ import { hasResourceDetailPage, resourceDetailHref } from '@/lib/workspace-urls'
 import { RESOURCE_KINDS } from './model';
 import { EmptyState, KindIcon, StatusBadge } from './primitives';
 import { buildResourceMap, type MapConnection, type MapNode, type MapScope } from './resource-map-model';
-import { resourceDisplayStatus, statusFromExternalResource } from './resource-status';
+import { resourceDisplayStatus, statusFromExternalResource, statusFromStructuralResource } from './resource-status';
 import type { ClaimOptions } from './claim-resource-sheet';
 import { SystemResourcesGroup } from './system-resources';
 import { useProjectResources } from './use-project-resources';
@@ -33,14 +33,16 @@ function edgePath(from: MapNode, to: MapNode, positions: Map<string, number>) {
   return `M 350 ${y1} C 491 ${y1}, 509 ${y2}, 656 ${y2}`;
 }
 
-const order = { service: 0, job: 1, database: 2, secret: 3, bucket: 4, schedule: 5 } as const;
+const order = { service: 0, job: 1, database: 2, secret: 3, bucket: 4, topic: 5, schedule: 6 } as const;
 
 function byKindAndName(a: MapNode, b: MapNode) {
   return order[a.kind] - order[b.kind] || a.name.localeCompare(b.name) || a.region.localeCompare(b.region);
 }
 
 function nodeStatusOf(node: MapNode) {
-  return node.statusInfo ?? statusFromExternalResource({ resourceType: node.kind, status: node.status });
+  if (node.statusInfo) return node.statusInfo;
+  if (node.kind === 'topic') return statusFromStructuralResource({ status: node.status, provisioned: true });
+  return statusFromExternalResource({ resourceType: node.kind, status: node.status });
 }
 
 function GraphNode({ id, node, selected, related, top, onSelect }: {

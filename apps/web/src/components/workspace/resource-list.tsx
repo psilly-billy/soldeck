@@ -32,6 +32,7 @@ import { serviceExposure as exposureFromSpec, type ServiceExposure } from '@sold
 import { secretVariablesByWorkload, sharedSecretVariable } from '@/components/secrets/secret-variables-model';
 // Leaf module: the `@soldeck/core` barrel pulls in node:crypto.
 import { scheduleTargetSummary } from '../../../../../packages/core/src/external-resources';
+import { topicPublishers, topicPullers, topicPushTargets } from '../../../../../packages/core/src/topics';
 import { errorMessage, isOverrideCancelled } from '@/lib/api';
 import { BackupConfirmDialog, backupStoppedReason } from '@/components/databases/backup-confirm';
 import { boundWorkloadLabel, type BoundWorkload } from './bound-workloads-model';
@@ -187,6 +188,14 @@ function summaryParts(resource: WorkspaceResource, liveDiskSizeGb: number | unde
         </span>
       ));
     }
+  } else if (resource.kind === 'topic') {
+    const publishers = topicPublishers(spec);
+    const push = topicPushTargets(spec).map(target => target.service);
+    const pullers = topicPullers(spec);
+    const formatNames = (list: string[]) => (list.length > 2 ? `${list.slice(0, 2).join(', ')} +${list.length - 2}` : list.join(', '));
+    add('publishers', publishers.length > 0 && `Publishers: ${formatNames(publishers)}`);
+    add('push', push.length > 0 && `Push: ${formatNames(push)}`);
+    add('pullers', pullers.length > 0 && `Pull: ${formatNames(pullers)}`);
   } else {
     const storageClass = specText(spec.storageClass);
     add('class', storageClass && `${storageClassLabel(storageClass)} storage`);
@@ -662,6 +671,7 @@ const EMPTY_COPY: Record<ResourceKind, string> = {
   database: 'A database is managed PostgreSQL your services and jobs can connect to.',
   secret: 'A secret is a sensitive value given to services and jobs when they run.',
   bucket: 'A bucket stores files such as uploads and exports.',
+  topic: 'A topic carries messages from services and jobs to others.',
   schedule: 'No schedule made outside Soldeck starts a job in this environment. A job you create here has its own schedule.',
 };
 
@@ -781,7 +791,7 @@ export function EnvironmentEmptyState() {
       title="Nothing here yet"
       description={(
         <>
-          Deploy a service, or add a database, bucket or secret. If some already exist in this GCP project,{' '}
+          Deploy a service, or add a database, bucket, secret or topic. If some already exist in this GCP project,{' '}
           <SyncLink>sync</SyncLink> to show them here.
         </>
       )}

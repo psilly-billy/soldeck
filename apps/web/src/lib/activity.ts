@@ -228,10 +228,10 @@ function subjectOf(entries: readonly AuditLogEntry[]): string | null {
   for (const entry of entries) {
     const details = entry.details as {
       spec?: { name?: unknown }; name?: unknown; resourceName?: unknown; jobName?: unknown; serviceName?: unknown;
-      bucketName?: unknown; nativeName?: unknown; secretName?: unknown; databaseName?: unknown; agentName?: unknown;
+      bucketName?: unknown; nativeName?: unknown; secretName?: unknown; databaseName?: unknown; topicName?: unknown; agentName?: unknown;
     };
     const name = text(details.resourceName) ?? text(details.spec?.name) ?? text(details.name) ?? text(details.jobName)
-      ?? text(details.serviceName) ?? text(details.bucketName) ?? text(details.secretName) ?? text(details.nativeName)
+      ?? text(details.serviceName) ?? text(details.bucketName) ?? text(details.secretName) ?? text(details.topicName) ?? text(details.nativeName)
       ?? text(details.agentName);
     if (name) return name;
   }
@@ -247,7 +247,7 @@ function firstDetail(entries: readonly AuditLogEntry[], key: string): string | n
 }
 
 const KIND_TITLE_WORDS: Record<ResourceDetailKind, string> = {
-  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket',
+  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic',
 };
 
 /**
@@ -386,6 +386,7 @@ function inferResourceKind(entries: readonly AuditLogEntry[]): ResourceDetailKin
     if (action.startsWith('database_') || action.startsWith('managed_database_') || action.startsWith('db_')) return 'database';
     if (action.startsWith('secret_') || action.startsWith('managed_secret_')) return 'secret';
     if (action.startsWith('bucket_') || action.startsWith('managed_bucket_')) return 'bucket';
+    if (action.startsWith('topic_') || action.startsWith('managed_topic_')) return 'topic';
   }
   return null;
 }

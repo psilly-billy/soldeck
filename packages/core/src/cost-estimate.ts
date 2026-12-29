@@ -27,7 +27,7 @@ export const DATABASE_MACHINES = {
   medium: { machineType: 'db-custom-2-7680', vcpu: 2, memoryGib: 7.5, label: '2 vCPU, 7.5 GB memory' },
 } as const satisfies Record<typeof databaseTiers[number], { machineType: string; label: string; vcpu?: number; memoryGib?: number }>;
 
-export type CostedResourceType = 'service' | 'job' | 'database' | 'secret' | 'bucket';
+export type CostedResourceType = 'service' | 'job' | 'database' | 'secret' | 'bucket' | 'topic';
 
 export interface CostLine {
   label: string;
@@ -274,8 +274,14 @@ export function estimateResourceCost(resource: CostedResource, region: string): 
         resourceType: 'bucket', name: String(spec.name ?? ''), monthlyUsd: 0, lines: [],
         byUse: 'Stored data, operations and network traffic are charged by use.',
       };
+    case 'topic':
+      return { resourceType: 'topic', name: String(spec.name ?? ''), monthlyUsd: 0, lines: [], byUse: TOPIC_BY_USE };
   }
 }
+
+/** What a topic costs: nothing fixed, its messages by use. */
+export const TOPIC_BY_USE = `Messages are charged by use: the first ${GLOBAL_PRICES.pubsubFreeGib} GB of message data a month `
+  + `in a billing account are free, then about $${GLOBAL_PRICES.pubsubDeliveryTib} per TB.`;
 
 export function isUnpriced(cost: ResourceCost | UnpricedResource): cost is UnpricedResource {
   return 'unpricedRegion' in cost;
@@ -342,7 +348,7 @@ export interface CostedPlannedResource extends CostedResource {
 }
 
 const KIND_LABEL: Record<CostedResourceType, string> = {
-  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket',
+  service: 'Service', job: 'Job', database: 'Database', secret: 'Secret', bucket: 'Bucket', topic: 'Topic',
 };
 
 function sameCost(a: ResourceCost, b: ResourceCost): boolean {
@@ -534,6 +540,7 @@ export function estimateScannedCost(resource: ScannedCostInput): ScannedCost {
     case 'job':
     case 'bucket':
     case 'secret':
+    case 'topic':
       return {};
   }
 }

@@ -96,6 +96,7 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
   const databases: Record<string, unknown> = Object.create(null);
   const secrets: Record<string, unknown> = Object.create(null);
   const buckets: Record<string, unknown> = Object.create(null);
+  const topics: Record<string, unknown> = Object.create(null);
   for (const { id, resourceType, spec } of resources) {
     switch (resourceType) {
       case 'service':
@@ -192,6 +193,16 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
           ...keptLifecycleRuleVariables(spec),
         };
         break;
+      case 'topic':
+        // Workloads by name, as Soldeck stores them; the module makes nothing for a name that is not a
+        // service or job of this environment (pubsub.tf). A push path left out is `/`.
+        topics[id] = {
+          name: spec.name,
+          ...(spec.publishers?.length ? { publishers: [...spec.publishers] } : {}),
+          ...(spec.push?.length ? { push: spec.push.map(target => ({ service: target.service, ...(target.path ? { path: target.path } : {}) })) } : {}),
+          ...(spec.pullers?.length ? { pullers: [...spec.pullers] } : {}),
+        };
+        break;
     }
   }
 
@@ -204,5 +215,7 @@ export function buildOpenTofuVariables(target: Target, resources: readonly Plann
     ...(target.installId ? { install_id: target.installId } : {}),
     ...(target.protectionTier === 'protected' ? { database_deletion_protection: true } : {}),
     services, jobs, databases, secrets, buckets,
+    // Left out when there are none, so an environment without topics plans exactly as before.
+    ...(Object.keys(topics).length ? { topics } : {}),
   };
 }

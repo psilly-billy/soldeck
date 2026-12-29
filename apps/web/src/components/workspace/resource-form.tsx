@@ -52,14 +52,29 @@ import { MONO_INPUT, ToggleRow } from './resource-form-controls';
 import { DatabaseSettingsFields } from './database-settings-fields';
 import { SecretVariableFields } from '@/components/secrets/secret-variable-fields';
 import { secretVariablesProblem } from '@/components/secrets/secret-variables-model';
+import { TopicForm } from '@/components/topics/topic-form';
+import { topicEnvFor, topicVariableWords } from '../../../../../packages/core/src/topics';
 
-export function ResourceForm({ state, submitting, setSubmitting, intro, onClose }: {
+export function ResourceForm(props: {
   state: ResourceFormState;
   submitting: boolean;
   setSubmitting: (submitting: boolean) => void;
   /** Shown above the fields, for example where the values come from (an AI agent's proposal). */
   intro?: ReactNode;
   /** Closes the sheet this form is in, when that is not the workspace's own form sheet. */
+  onClose?: () => void;
+}) {
+  if (props.state.kind === 'topic') {
+    return <TopicForm {...props} />;
+  }
+  return <NonTopicResourceForm {...props} state={props.state as ResourceFormState & { kind: Exclude<ResourceFormState['kind'], 'topic'> }} />;
+}
+
+function NonTopicResourceForm({ state, submitting, setSubmitting, intro, onClose }: {
+  state: ResourceFormState & { kind: Exclude<ResourceFormState['kind'], 'topic'> };
+  submitting: boolean;
+  setSubmitting: (submitting: boolean) => void;
+  intro?: ReactNode;
   onClose?: () => void;
 }) {
   const {
@@ -165,6 +180,12 @@ export function ResourceForm({ state, submitting, setSubmitting, intro, onClose 
   const externalDatabaseOptions = [...externalDatabasesMap.values()].sort((a, b) => a.name.localeCompare(b.name));
 
   const name = values.name;
+  // Topic variables Soldeck sets on this Service or Job (read-only; managed on each topic).
+  const topicSpecs = managed.flatMap(item =>
+    item.resourceType === 'topic' && !item.releasedAt ? [{ ...item.spec, name: item.name }] : []);
+  const workloadTopicVars = (kind === 'service' || kind === 'job') && name.trim()
+    ? [...topicEnvFor(name.trim(), topicSpecs)].map(([variable, about]) => topicVariableWords(variable, about))
+    : [];
   // Variable names this Service's bound Secrets are injected under (the chosen one or the default); a plain variable may not take one.
   const boundSecretEnvNames = new Map(managed.flatMap(item => item.resourceType === 'secret' && !item.releasedAt &&
     specList(item.spec.boundWorkloads).includes(name) ? [[secretVariableName({ ...item.spec, name: item.name }, name), item.name] as const] : []));
@@ -416,7 +437,13 @@ export function ResourceForm({ state, submitting, setSubmitting, intro, onClose 
                     className={MONO_INPUT}
                   />
                 </Field>
-                <ServiceEnvFields rows={values.env} onChange={rows => set('env', rows)} disabled={submitting} ownUrlEnv={values.ownUrlEnv} />
+                <ServiceEnvFields
+                  rows={values.env}
+                  onChange={rows => set('env', rows)}
+                  disabled={submitting}
+                  ownUrlEnv={values.ownUrlEnv}
+                  topicEnv={workloadTopicVars}
+                />
                 <ExternalDatabaseBindings
                   options={externalDatabaseOptions}
                   selected={values.externalDatabaseIds}
@@ -519,6 +546,12 @@ export function ResourceForm({ state, submitting, setSubmitting, intro, onClose 
                 </Field>
                 {sizing}
                 <JobRunSettingsFields values={values} set={setJobBucket} disabled={submitting} />
+                {workloadTopicVars.length > 0 && (
+                  <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-2" data-testid="job-topic-env">
+                    Set by Soldeck from Pub/Sub topics, not editable here:{' '}
+                    <span className="break-all font-mono text-foreground">{workloadTopicVars.join(', ')}</span>.
+                  </p>
+                )}
                 <ExternalDatabaseBindings
                   options={externalDatabaseOptions}
                   selected={values.externalDatabaseIds}

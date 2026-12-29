@@ -357,7 +357,8 @@ export function assertStructuralMutationAllowed(
 export function gcpConsoleUrl(
   projectId: string,
   region: string,
-  type: ExternalResourceType,
+  /** A topic is one of Soldeck's own kinds only: discovery never lists one. */
+  type: ExternalResourceType | 'topic',
   name: string,
 ): string {
   const project = encodeURIComponent(projectId);
@@ -377,6 +378,8 @@ export function gcpConsoleUrl(
       return `https://console.cloud.google.com/storage/browser/${resource}?project=${project}`;
     case 'schedule':
       return `https://console.cloud.google.com/cloudscheduler/jobs/details/${loc}/${resource}?project=${project}`;
+    case 'topic':
+      return `https://console.cloud.google.com/cloudpubsub/topic/detail/${resource}?project=${project}`;
   }
 }
 

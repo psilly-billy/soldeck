@@ -176,6 +176,8 @@ export const ADDRESS_TEMPLATES: readonly (readonly [template: string, rules: Rea
   ['/projects/[id]/environments/[envId]', { envId: ENVIRONMENT }],
   ['/secrets/[origin]/[id]', { origin: NOT_AN_ID('the word "managed" or "external"'), id: RESOURCE }],
   ['/services/[origin]/[id]', { origin: NOT_AN_ID('the word "managed" or "external"'), id: RESOURCE }],
+  // Only topics Soldeck created have a page.
+  ['/topics/[origin]/[id]', { origin: NOT_AN_ID('the word "managed"'), id: MANAGED }],
 ];
 
 /**
@@ -204,9 +206,10 @@ export interface ParameterDecision {
 }
 
 const NO_ROW: readonly ScopedRowTable[] = [];
-/** The four routes that remove one resource of an Environment by `?resourceId=`. */
+/** The routes that remove one resource of an Environment by `?resourceId=`. */
 const REMOVE_ONE_RESOURCE = [
   '/api/environments/[id]/buckets', '/api/environments/[id]/databases', '/api/environments/[id]/jobs', '/api/environments/[id]/secrets',
+  '/api/environments/[id]/topics',
 ];
 
 /**

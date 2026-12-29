@@ -553,6 +553,7 @@ const ARCH_TO_WORKSPACE_KIND: Record<string, ResourceDetailKind> = {
   'cloud-sql': 'database',
   bucket: 'bucket',
   secret: 'secret',
+  'pubsub-topic': 'topic',
 };
 
 export function findMatchingWorkspaceResource(

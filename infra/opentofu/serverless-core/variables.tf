@@ -405,3 +405,52 @@ variable "buckets" {
     error_message = "Bucket public access prevention must be enforced or inherited, labels must not use reserved soldeck/goog/managed-by keys, and lifecycle limits must be in range (noncurrent version limits need versioning)."
   }
 }
+
+# Pub/Sub topics (pubsub.tf), by Soldeck resource id. Workloads are named as in Soldeck: a name that
+# is not a service (push) or a service or job (publishers, pullers) of this environment makes nothing.
+variable "topics" {
+  type = map(object({
+    name       = string
+    publishers = optional(set(string), [])
+    push = optional(list(object({
+      service = string
+      path    = optional(string, "/")
+    })), [])
+    pullers = optional(set(string), [])
+  }))
+  default = {}
+
+  validation {
+    condition = length(var.topics) <= 20 && alltrue([
+      for topic in values(var.topics) : (
+        can(regex("^[a-z]([a-z0-9-]{0,46}[a-z0-9])?$", topic.name)) && length(topic.name) >= 3 && !startswith(topic.name, "goog")
+      )
+    ])
+    error_message = "An environment has at most 20 topics, each named with 3 to 48 lowercase letters, numbers or hyphens, starting with a letter, ending with a letter or number, and not starting with goog."
+  }
+
+  validation {
+    condition     = length([for topic in values(var.topics) : topic.name]) == length(toset([for topic in values(var.topics) : topic.name]))
+    error_message = "Topic names must be unique within the environment."
+  }
+
+  validation {
+    condition = alltrue([
+      for topic in values(var.topics) : (
+        length(topic.publishers) <= 20 && length(topic.push) <= 5 && length(topic.pullers) <= 5
+        && length(topic.push) == length(toset([for target in topic.push : target.service]))
+        && alltrue([for name in concat(tolist(topic.publishers), tolist(topic.pullers), [for target in topic.push : target.service]) : can(regex("^[a-z]([a-z0-9-]{0,46}[a-z0-9])?$", name))])
+      )
+    ])
+    error_message = "A topic has at most 20 publishers, 5 services it pushes to (each once) and 5 pullers, named as services and jobs are."
+  }
+
+  validation {
+    condition = alltrue([
+      for topic in values(var.topics) : alltrue([
+        for target in topic.push : startswith(target.path, "/") && length(target.path) <= 200 && !can(regex("[?#[:space:][:cntrl:]]", target.path))
+      ])
+    ])
+    error_message = "A push path starts with /, has at most 200 characters, and has no ? or # or spaces."
+  }
+}

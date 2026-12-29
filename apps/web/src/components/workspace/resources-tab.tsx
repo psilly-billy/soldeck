@@ -15,9 +15,9 @@ import { DeletedDatabaseBackups } from './deleted-database-backups';
 import { InventoryCoverageNotice } from './inventory-coverage-notice';
 import { BlueprintSetupStatusList } from './blueprint-setup-status';
 
-const ALL_KINDS: readonly ResourceKind[] = ['service', 'job', 'database', 'bucket', 'secret', 'schedule'];
+const ALL_KINDS: readonly ResourceKind[] = ['service', 'job', 'database', 'bucket', 'secret', 'topic', 'schedule'];
 const WORKLOAD_KINDS: readonly ResourceKind[] = ['service', 'job'];
-const DATA_KINDS: readonly ResourceKind[] = ['database', 'bucket', 'secret'];
+const DATA_KINDS: readonly ResourceKind[] = ['database', 'bucket', 'secret', 'topic'];
 
 const TOOLBAR_THRESHOLD = 5;
 
@@ -30,6 +30,7 @@ const KIND_CHIPS: readonly { value: KindChipValue; label: string }[] = [
   { value: 'database', label: RESOURCE_KINDS.database.plural },
   { value: 'bucket', label: RESOURCE_KINDS.bucket.plural },
   { value: 'secret', label: RESOURCE_KINDS.secret.plural },
+  { value: 'topic', label: RESOURCE_KINDS.topic.plural },
   // Shown only when the environment has one (see `visibleChips`): Soldeck does not create schedules as resources.
   { value: 'schedule', label: RESOURCE_KINDS.schedule.plural },
 ];
@@ -157,6 +158,7 @@ export function ResourcesTab() {
       database: 0,
       bucket: 0,
       secret: 0,
+      topic: 0,
       schedule: 0,
     };
     for (const resource of resources) {

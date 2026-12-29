@@ -102,9 +102,10 @@ const SEGMENTS_THAT_ARE_NOT_ROW_IDS: Record<string, string> = {
   '/jobs/[origin]/[id] origin': 'The word "managed" or "external".',
   '/secrets/[origin]/[id] origin': 'The word "managed" or "external".',
   '/services/[origin]/[id] origin': 'The word "managed" or "external".',
+  '/topics/[origin]/[id] origin': 'The word "managed": only topics Soldeck created have a page.',
 };
 
-const REMOVE_ONE_RESOURCE = '/api/environments/[id]/buckets /api/environments/[id]/databases /api/environments/[id]/jobs /api/environments/[id]/secrets';
+const REMOVE_ONE_RESOURCE = '/api/environments/[id]/buckets /api/environments/[id]/databases /api/environments/[id]/jobs /api/environments/[id]/secrets /api/environments/[id]/topics';
 /**
  * Every decision of `PARAMETER_DECISIONS`: where the parameter is, its name, the addresses it is
  * for when not all, then its kind and its tables. Compared with the table: taking an entry out,
@@ -309,6 +310,8 @@ const PAGES_WITHOUT_THE_ACCOUNT_CHECK: Record<string, string> = {
 
 let world: ScopeWorld;
 let mainPath: MainPathRows;
+/** A topic Soldeck created in the hidden project: its page must answer like the page of nothing. */
+let hiddenTopic: string;
 let scope: Scope;
 let session: typeof import('../apps/web/src/google-session');
 let updateApi: typeof import('../apps/web/src/update-api');
@@ -317,6 +320,10 @@ let cookie: string;
 beforeAll(async () => {
   world = await startScopeWorld('parity', await createTestDatabase({ template: inject('soldeckTemplateDatabase') }));
   mainPath = await seedMainPathRows(world, 'parity');
+  hiddenTopic = (await world.pool.query<{ id: string }>(`INSERT INTO managed_resources
+      (organization_id, environment_id, resource_type, name, spec, applied_spec, status)
+    SELECT organization_id, id, 'topic', 'hidden-topic', '{"name":"hidden-topic"}'::jsonb, '{"name":"hidden-topic"}'::jsonb, 'healthy'
+    FROM environments WHERE id = $1 RETURNING id`, [world.hidden.rows.environments])).rows[0]!.id;
   scope = await import('../apps/web/src/project-scope');
   session = await import('../apps/web/src/google-session');
   updateApi = await import('../apps/web/src/update-api');
@@ -428,6 +435,7 @@ const REACHABLE_NON_SUCCESS: Record<string, { answer: number; why: string }> = {
   'DELETE /api/environments/[id]/databases': { answer: 404, why: 'without `?resourceId=` it names no database to remove' },
   'DELETE /api/environments/[id]/jobs': { answer: 404, why: 'without `?resourceId=` it names no job to remove' },
   'DELETE /api/environments/[id]/secrets': { answer: 404, why: 'without `?resourceId=` it names no secret to remove' },
+  'DELETE /api/environments/[id]/topics': { answer: 404, why: 'without `?resourceId=` it names no topic to remove' },
   'POST /api/environments/[id]/forget': { answer: 409, why: "only an Environment from another install's database can be forgotten, and the answer says how to remove this one" },
   'POST /api/environments/[id]/teardown': { answer: 409, why: 'POST /api/databases/[id]/backups, earlier in the walk, queued a backup that waits for the worker (none runs here): no teardown while it waits' },
   'PUT /api/external-resources/[id]': { answer: 403, why: 'Soldeck never reconfigures what it did not create; the answer says what can be done instead' },
@@ -1040,7 +1048,8 @@ describe('an address that names nothing is answered exactly like the address of 
       for (const name of segmentsOf(template)) {
         const rule = rules.get(name)!.rule;
         if ('exempt' in rule) continue;
-        refusedAlike(template, `${template} [${name}]`, await open(template, load, idsFor(rule), (_what, id) => {
+        const sent = template.startsWith('/topics/') ? { ...idsFor(rule), 'a hidden topic': hiddenTopic } : idsFor(rule);
+        refusedAlike(template, `${template} [${name}]`, await open(template, load, sent, (_what, id) => {
           const { pathname, params } = addressOf(template, { [name]: id });
           return { address: pathname, params };
         }));
